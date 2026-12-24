@@ -50,7 +50,8 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   `admin_orgs_by_device` is the reading with a device for many devices at once, in one statement
   (`ADMIN_ORGS_BY_DEVICE`, the same `ON_DEVICE`): the placement of a new session asks it for every candidate device
   (`agent_hub.scheduler.reach.admin_subscriptions`), with the volume bound counted over each device's own set, every
-  distinct set in one statement (`withheld_sets`), so it prefers a device on which the decision finds an access by the same rule (#2397).
+  distinct set in one statement (`withheld_sets`), so it prefers a device on which the decision finds an access by the
+  same rule (#2397).
   `admin_orgs_of` reads the same as the reading without a device for several private organizations at once (the figure
   of `agent_hub.subscriptions.summary`, the job `urgency.sweep`, the occasions). The list
   (`usable_by`) needs no change: the owner is an active member of each of them, so the

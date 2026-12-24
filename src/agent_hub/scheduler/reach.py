@@ -50,7 +50,8 @@ decision reads it) and the workgroup's organization is private (`agent_hub.sched
 organization in one statement), the placement asks the same one
 rule for every candidate at once (`shared.admin_orgs_by_device`, `ON_DEVICE` in one statement; the volume bound counted
 over each device's own set, every distinct set in one statement, `shared.withheld_sets`, fail closed: a device whose set
-is above it keeps the private organization's own accesses, the others keep their sets). Each device then opens what the decision there may take:
+is above it keeps the private organization's own accesses, the others keep their sets). Each device then opens what
+the decision there may take:
 
 - for a walk of the first program, the further subscriptions the rule releases for the private organization and for
   the organizations served on that device (one `released_in` with `private` over all of them, which holds the volume
@@ -75,10 +76,10 @@ and a session of a private organization on whose candidates the rule serves no o
 `ADMIN_ORGS_BY_DEVICE` (and the one count of `shared.withheld_sets` when it finds a set) before it is judged as before.
 
 The served records are read once over the private organization and the union of the organizations served on any
-candidate whose set the bound did not withhold (`released_in` with `private`, `shared.admin_records`), which hold the volume bound over that union: when each
-device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the union is over it, the placement falls back to the private
-organization's own releases (fail closed, the former placement), while the decision on a device whose own set is under
-the bound would serve them.
+candidate whose set the bound did not withhold (`released_in` with `private`, `shared.admin_records`), which hold the
+volume bound over that union: when each such device's set is under `shared.ADMIN_PRIVATE_LIMIT` but their union is over
+it, the placement falls back to the private organization's own releases (fail closed, the former placement), while the
+decision on a device whose own set is under the bound would serve them.
 
 A device that opens none is not taken while another candidate that the scheduler could choose (online, with the keys,
 at the minimum runner version, paid, running the task's model) opens one; when none does, every candidate stays as it
