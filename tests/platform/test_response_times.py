@@ -73,6 +73,18 @@ def test_an_older_or_equally_old_measurement_never_replaces_a_row(tmp_path: Path
     assert text == held
 
 
+def test_a_time_in_the_future_never_holds_a_row(tmp_path: Path) -> None:
+    """It comes from a wrong clock: a real measurement replaces it, in any order of the lines, and never the reverse."""
+    late = line("2999-01-01T00:00:00Z", "GET", "/v1/me", "9.0")
+    real = line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0")
+    want = HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.000Z\n"
+    held = HEADER + "GET /v1/me,9.0,2999-01-01T00:00:00.000Z\n"
+    assert run(tmp_path, held, real)[1] == want
+    assert run(tmp_path, None, late, real)[1] == want
+    assert run(tmp_path, None, real, late)[1] == want
+    assert run(tmp_path, want, late)[1] == want
+
+
 def test_times_compare_at_the_milliseconds_the_file_keeps(tmp_path: Path) -> None:
     """Review 1 of #2507 at 38862a2d: a line older than the row but in its millisecond never replaces it, and a
     second feed of such a line reports nothing replaced."""

@@ -518,7 +518,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   - The list is [`docs/platform/measurements/response-times.csv`](docs/platform/measurements/response-times.csv); after adding or removing a route, `python3 scripts/response_times.py --routes` adds or removes its row.
   - `python scripts/response_times_touched.py --list` names the endpoints a change touches; `platform-pr-check` runs it without `--list` as the check.
   - `python scripts/measure_response_time.py "<endpoint>"` measures one endpoint with a PostgreSQL of its own (`apt-get install -y postgresql`) and prints the line that `python3 scripts/response_times.py` enters.
-  - `python3 -I scripts/response_times_check.py` names every endpoint that is due.
+  - `python3 -I scripts/response_times_check.py` names every endpoint that is due; the release gate runs it for `staging` -> `main` as its item `response times`.
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 

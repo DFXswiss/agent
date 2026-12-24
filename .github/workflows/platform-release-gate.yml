@@ -24,9 +24,11 @@
 # succeed) is `failure` ("failed: <conclusion>; start a new run by hand"). The item `heavy results` is `success` when
 # every heavy test passed and each last run is younger than 72 hours at the moment of judging, `failure` with the counts
 # and the first tests when one failed, is missing, is too old, was skipped or lies in the future, and `pending` when
-# the head could not be read. A record kind without any entry is `pending` ("not recorded yet"), one that passes the
-# record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall `release
-# gate` is `success` only when every item (the light checks and the head included) is `success`, `failure` when any
+# the head could not be read. The item `response times` follows the same states for the measurement of every endpoint
+# of the hub (scripts/response_times_check.py, docs/platform/measurements/response-times.csv). A record kind without
+# any entry is `pending` ("not recorded yet"), one that passes the record rule below is `success`, a `fail` or a
+# blocked entry is `failure` with its fixed reason. The overall `release gate` is `success` only when every item (the
+# light checks and the head included) is `success`, `failure` when any
 # item is `failure`, else `pending` ("N of M passed; waiting for: ..."): a review record not posted yet, like a light
 # check still running, is `pending`, never `failure`.
 #
@@ -193,11 +195,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'pull_request' && 1 || 3 }}
     steps:
-      # the heavy results check, of the commit of this workflow file and never of the head it judges
+      # the checks of the two lists, of the commit of this workflow file and never of the head it judges
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
-          sparse-checkout: scripts
+          sparse-checkout: |
+            /scripts/
+            /tests/platform/hub_call_inventory.py
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Judge the release pull request and post the release gate statuses
         shell: python3 -I {0}
@@ -226,6 +231,12 @@ jobs:
           LIGHT = {"platform-static.yml": "platform-static", "platform-pr-check.yml": "platform-pr-check"}
           HEAVY = "heavy results"
           HEAVY_KIND = "results of the heavy tests"
+          RESPONSE = "response times"
+          RESPONSE_KIND = "measurements of the endpoints"
+          LISTS = (
+              (HEAVY, HEAVY_KIND, "heavy_results_check.py", "docs/platform/test-results.csv"),
+              (RESPONSE, RESPONSE_KIND, "response_times_check.py", "docs/platform/measurements/response-times.csv"),
+          )
           # the status a person's run of platform-heavy-results-check.yml posts on the head of the release pull request
           # develop -> staging, with the time in its description until which it holds; this gate only ends it
           STAGING_CONTEXT = "heavy results check"
@@ -552,38 +563,43 @@ jobs:
               return item(name, None, "success", f"passed (attempt {attempt})", url)
 
 
-          def heavy_item(repo, head):
-              """The item of the heavy tests: the results in docs/platform/test-results.csv of exactly this head. The
-              check comes from the commit of this workflow file and reads the head as data; it starts no test. A head
-              that could not be read is pending, which holds the merge as well, and is read again on the next event."""
+          def list_item(repo, head, name, kind, script, path):
+              """The item of one of the two lists, the file `path` of exactly this head: the results of the heavy tests
+              or the response times. The check `script` comes from the commit of this workflow file and reads the head
+              as data; it starts no test and measures nothing. A head that could not be read is pending, which holds
+              the merge as well, and is read again on the next event."""
               server = os.environ.get("SERVER", "https://github.com")
-              url = f"{server}/{repo}/blob/{head}/docs/platform/test-results.csv"
+              url = f"{server}/{repo}/blob/{head}/{path}"
               with tempfile.TemporaryDirectory() as directory:
                   answer = os.path.join(directory, "verdict.json")
                   done = subprocess.run(
-                      [sys.executable, "-I", os.path.join(os.environ["SCRIPTS"], "heavy_results_check.py"),
+                      [sys.executable, "-I", os.path.join(os.environ["SCRIPTS"], script),
                        "--commit", head, "--url", f"{server}/{repo}.git", "--json", answer],
                       check=False, capture_output=True, text=True,
                   )
                   if done.returncode not in (0, 1, 2) or not os.path.exists(answer):
-                      raise RuntimeError(f"the heavy results check broke: {done.stderr[-2000:]}")
+                      raise RuntimeError(f"the {name} check broke: {done.stderr[-2000:]}")
                   with open(answer, encoding="utf-8") as file:
                       verdict = json.load(file)
               passed = done.returncode == 0 and verdict["verdict"] == "passed" and outdated(verdict["message"]) is False
               if verdict["verdict"] != "error" and not passed:
                   summarize(done.stdout)
               state = "success" if passed else "pending" if verdict["verdict"] == "error" else "failure"
-              return item(HEAVY, None, state, verdict["message"], url, HEAVY_KIND)
+              return item(name, None, state, verdict["message"], url, kind)
 
 
-          def outdated(text):
-              """Whether the time a green text of the heavy results check names, the end of the 72 hours, is reached;
-              None for a text without such a time."""
+          def end_of(text):
+              """The time a green text of a list's check names, the end of the 72 hours; None for a text without it."""
               found = VALID_UNTIL.search(text)
               if found is None:
                   return None
-              end = datetime.strptime(found[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-              return datetime.now(timezone.utc) >= end
+              return datetime.strptime(found[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+          def outdated(text):
+              """Whether the time a green text names is reached; None for a text without such a time."""
+              end = end_of(text)
+              return None if end is None else datetime.now(timezone.utc) >= end
 
 
           def expire(repo):
@@ -681,8 +697,9 @@ jobs:
                   passed = len(items) - len(waiting)
                   text = f"{passed} of {len(items)} passed; waiting for: " + ", ".join(waiting)
                   return item(CONTEXT, CONTEXT, "pending", text, url, "")
-              heavy_text = next(entry["description"] for entry in items if entry["name"] == HEAVY)
-              return item(CONTEXT, CONTEXT, "success", f"both records passed; {heavy_text}", url, "")
+              # the list whose time ends first says until when the head may be merged
+              first = min((entry["description"] for entry in items if entry["name"] in (HEAVY, RESPONSE)), key=end_of)
+              return item(CONTEXT, CONTEXT, "success", f"both records passed; {first}", url, "")
 
 
           def judge(repo, pull, allowed):
@@ -690,7 +707,7 @@ jobs:
               head = pull["head"]["sha"]
               cache = {}
               items = [suite_item(repo, workflow, name, head, cache) for workflow, name in LIGHT.items()]
-              items.append(heavy_item(repo, head))
+              items += [list_item(repo, head, *entry) for entry in LISTS]
               items += record_items(repo, pull, allowed)
               verdict = overall(repo, pull, items)
               for entry in [*items, verdict]:

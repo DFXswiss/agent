@@ -227,7 +227,9 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
                 continue
             row = found[endpoint]
             line = next(line for line in lines if times.measurement(line) == row)
-            times.update(file, lines, [endpoint])
+            replaced, added, *_ = times.update(file, lines, [endpoint])
+            if not replaced + added:
+                raise Unmeasured("the file already holds a measurement that is as new; its row stays")
             over = f", over {BOUND_MS:.0f} ms" if float(row.duration_ms) > BOUND_MS else ""
             print(f"{endpoint}: {row.duration_ms} ms{over}, measured {times.written(row.measured_at)} in {test}")
             print(line)
@@ -251,7 +253,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("\n".join(tests))
             return 0
         return measure(args.endpoint, tests, args.file)
-    except Unmeasured as error:
+    except (Unmeasured, OSError, ValueError) as error:  # also a file of another form or one that cannot be written
         print(f"{args.endpoint}: not measured: {error}", file=sys.stderr)
         return 2
 

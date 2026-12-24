@@ -140,7 +140,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "df80bae5830ad7b7c08a1270dad5b74bd91372283b3f8ad3be3c377a0b4fbabf",
+    RELEASE_GATE_FILE: "8d2f91bdd6850fe51049dacff91fa399b335cd339db5b67f28be117207ce09a7",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -149,13 +149,23 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_results_check.py": "8a2334350edda49f953293a4eea7da3c77eb06db5551729780af7ea1b94d151a",
     "scripts/heavy_tests.py": "b46d9f86de5eae9be6753b619e102c5fc720f0b4ee1f8665c0ab7bb3138a7038",
     "scripts/last_test_results.py": "3c3060d1871519168d72b9b6e775d271acbd1adf5ce9e0bdb6526bae292e1912",
+    "scripts/measure_response_time.py": "06be5b8bfcdcc67d333f5aeed7784abb0dec0b4e6c7b9359437470fe7ffe8991",
+    "scripts/response_times.py": "6ec8d271d72b8c75ff3fc64bb4f256d1ad32215a3a81e8cc8d8e026ccea0b239",
+    "scripts/response_times_check.py": "38864f4e55a57183343f9d2fad9ee8aaa6c5cd4267eaf8de288dc51c4a9c6d98",
+    "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
+    "tests/platform/hub_call_inventory.py": "a2c7f131311035e4c2af899f091b4d363050bab5eb095dad7fb5cdc5d29e317f",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
 the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so
 a heavy command appended to it would pass. A changed or new script fails until the pin is updated here."""
-CONTROL_STARTS = {RELEASE_GATE_FILE: frozenset({"scripts/heavy_results_check.py"})}
+CONTROL_STARTS = {
+    RELEASE_GATE_FILE: frozenset(
+        {"scripts/heavy_results_check.py", "scripts/response_times_check.py", "tests/platform/hub_call_inventory.py"}
+    )
+}
 """Scripts a control job starts by a path it puts together, which `SCRIPT` does not find in its commands: the release
-gate runs the heavy results check from the checkout of its own workflow file (ADR-2559)."""
+gate runs the checks of the two lists from the checkout of its own workflow file (ADR-2559), and the check of the
+response times loads the reader of the route files, which lies outside of `scripts/`."""
 SCRIPT = re.compile(
     r"(?<![\w./-])(?:\./)?((?:scripts|\.github|tools|ci|bin)/[\w./-]+\.(?:sh|bash|py|js|mjs|ts|rb|pl))\b"
 )
@@ -172,7 +182,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "65c2f9479c7d873f9d3e5c7fdfc9ef814f45a2c2f75d07492533250a4decd42f",
+    f"{WF}{RELEASE_GATE_FILE}": "0539676aa13f5245fcdbbc699cb6732b313a9cb36c69e83a8be4cf8586399fcc",
     f"{WF}{HEAVY_CHECK_FILE}": "f4be0238e034458fcae06dd14c39c713959724d31e2daa5368d049eb1c48c492",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
