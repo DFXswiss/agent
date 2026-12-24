@@ -3038,3 +3038,78 @@ def test_a_withdrawal_interrupted_after_its_guest_write_is_finished_over_the_rea
         assert (held.purges, held.transitions) == ({}, {})
 
     case(store_dsn, tmp_path, body)
+
+
+def test_a_purge_whose_sessions_could_not_be_listed_is_decided_for_every_session_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2375 at c40d6018, finding 1, over the real runner store: the cache purges the owner's own
+    subscription while the listing of the live sessions fails once (`gateways.live_sessions`, `records.listed`). The
+    purge is kept for every session (`gateways.ANY_SESSION`), and the next `refresh_all` gives it to each session it
+    keeps (`_prune_kept`): the session on the owner's login is withdrawn exactly once, the session on an entry of the
+    organization's pool keeps its credential, and no obligation is left."""
+
+    async def body(found: FKit) -> None:
+        owner = desired().owner_id
+        own = await started(found, 1, order(1, "subscription"))
+        pooled = await started(found, 2, on_file("a"))
+        once_failing(monkeypatch, session_records, "listed", [RuntimeError("store")])
+        await gateways.on_purge(found.context, owner, "claude_subscription")
+        held = access.provisions(found.context)
+        assert set(held.purges) == {gateways.ANY_SESSION}
+        assert f"purge_failed session_id={gateways.ANY_SESSION} error=RuntimeError retry=true" in found.log()
+        assert (withdrawals(found, own), withdrawals(found, pooled)) == (0, 0)
+        for _run in range(2):
+            await gateways.refresh_all(found.kit.session_env, set())
+        assert (withdrawals(found, own), await held_holder(found, own)) == (1, access.HELD_NONE)
+        assert await transitioned(found, own)
+        assert (withdrawals(found, pooled), await held_holder(found, pooled)) == (0, "entry:a")
+        assert (await found.stored(pooled)).state == "working"
+        assert held.purges == {}
+
+    case(store_dsn, tmp_path, body)
+
+
+async def deleted_row(found: FKit, sid: str) -> None:
+    """The session's row is gone (`runner.session`), as after its end."""
+    async with found.env.pool.connection() as conn:
+        await conn.execute("DELETE FROM runner.session WHERE id = %s", (sid,))
+
+
+@pytest.mark.parametrize("gone", ["before", "during"])
+def test_an_unfinished_withdrawal_of_a_session_whose_row_is_gone_is_dropped_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gone: str
+) -> None:
+    """Review 1 of #2375 at c40d6018, finding 1, over the real runner store: a session's guest took the withdrawal of
+    a purged subscription, and its pause or failure failed once, so its transition is pending
+    (`Provisions.transitions`). Its row is then deleted - before `refresh_all` (`before`: `_prune_kept` drops the
+    transition and the purge of a session that ended), or after `refresh_all` listed the sessions (`during`:
+    `finish_withdrawal` finds no row under the session's lock and drops it). Either way nothing is recorded for it:
+    no pause, no failure, no second withdrawal and no `refresh_failed`."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, order(1, "subscription"))
+        failures: list[Exception] = [RuntimeError("store")]
+        once_failing(monkeypatch, pauses, "record", failures)
+        once_failing(monkeypatch, gateways, "fail", failures)
+        await gateways.on_purge(found.context, desired().owner_id, "claude_subscription")
+        held = access.provisions(found.context)
+        assert (sid in held.transitions, sid in held.purges, withdrawals(found, sid)) == (True, True, 1)
+        if gone == "before":
+            await deleted_row(found, sid)
+        else:
+            real = operator.prune
+
+            async def prune(context: Any, keep: set[str]) -> None:
+                await deleted_row(found, sid)  # after both listings of `refresh_all`, before its loop
+                await real(context, keep)
+
+            monkeypatch.setattr(operator, "prune", prune)
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert (held.transitions, held.purges, withdrawals(found, sid)) == ({}, {}, 1)
+        assert f"access_withdrawn session_id={sid}" not in found.log()
+        assert f"refresh_failed session_id={sid}" not in found.log()
+        assert ("failed", access.UNAVAILABLE) not in await found.kit.transitions(sid)
+        assert await found.pause_row(sid) is None
+
+    case(store_dsn, tmp_path, body)
