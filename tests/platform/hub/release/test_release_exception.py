@@ -685,6 +685,29 @@ def test_checks_that_passed_since_the_refusal_need_no_exception(release: Release
     assert release.stored() == []
 
 
+@pytest.mark.parametrize("held", ["a required check still runs", "GitHub still computes the merge"])
+def test_a_release_refused_while_something_still_ran_is_approved_again(checkpoints: Checkpoints, held: str) -> None:
+    """The request ends with the reason `assessment_failed`; its blockers say that it was the checks or GitHub's word."""
+    release = Release(checkpoints)
+    _green(checkpoints)
+    assert release.give()[1]["state"] == "ordered"
+    if held.startswith("GitHub"):
+        pull_facts(checkpoints, mergeable=False)  # as the reader keeps `mergeable` null
+    else:
+        overview_row(checkpoints, required=("unit",))
+        check(checkpoints, "unit", None, status="in_progress")
+        pull_facts(checkpoints, gate="pending", checks="pending")
+    reason, blockers = _refused(release)
+    assert reason == "assessment_failed"
+    assert set(blockers) <= exception.RENEWABLE
+    assert _shown(release)["renewable"] is True
+    checkpoints.outbox.hub.clock.advance(1)
+    _green(checkpoints)
+    status, body = release.give()
+    assert (status, body["state"]) == (200, "ordered"), body
+    assert len(release.run()[0].calls) == 1
+
+
 def test_a_release_refused_for_another_rule_is_not_approved_again(release: Release) -> None:
     release.order()
     pull_facts(release.checkpoints, **RED_FACTS, changes_requested=True)
