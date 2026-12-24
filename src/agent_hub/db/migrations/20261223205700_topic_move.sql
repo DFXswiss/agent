@@ -96,6 +96,36 @@ CREATE TABLE hub.topic_move_scan (
 REVOKE ALL ON hub.topic_move_scan FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.topic_move_scan TO {writer};
 
+-- An archive the previous hub code writes records no move: a task that holds the archived status waits for a move no
+-- row names until the job's round records it (`agent_hub.workflows.moves.reconcile`), and taking the archive back
+-- reads only the moves (`agent_hub.workflows.store._waiting`). So the database notes such an archive: whenever a
+-- status's `archived_at` changes, `archive_noted_at` is the start of the writing transaction (`now()`) when the status
+-- is archived by a writer that does not record its moves, and null otherwise - this code's `put_workflow` says that it
+-- records them (`agent_hub.moves_recorded` on in its transaction). Taking back such an archive waits until a round of
+-- the reconciliation that began later went over every topic (`hub.topic_move_scan.settled_at`). Not during a restore
+-- (`agent_hub.restoring`), which writes the exported row as it is.
+ALTER TABLE hub.workflow_status ADD COLUMN archive_noted_at timestamptz NULL;
+
+CREATE FUNCTION hub.workflow_status_archive_noted() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF current_setting('agent_hub.restoring', true) IS NOT DISTINCT FROM 'on' THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' OR NEW.archived_at IS DISTINCT FROM OLD.archived_at THEN
+    NEW.archive_noted_at := CASE
+      WHEN NEW.archived_at IS NOT NULL
+        AND current_setting('agent_hub.moves_recorded', true) IS DISTINCT FROM 'on' THEN now()
+    END;
+  ELSE
+    NEW.archive_noted_at := OLD.archive_noted_at;
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER workflow_status_archive_noted BEFORE INSERT OR UPDATE ON hub.workflow_status
+  FOR EACH ROW EXECUTE FUNCTION hub.workflow_status_archive_noted();
+
 -- A task that comes into a topic with its own status, or comes to hold one (an insert, another topic, another status),
 -- holds the row of that status's workflow `FOR SHARE` until its commit - as a status change of a task holds it
 -- (`agent_hub.workflows.status`), and for every writer: the follow job of a parent's sub-tasks, a change of the task's

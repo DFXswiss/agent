@@ -381,6 +381,12 @@ the contract changes `contracts/changes/WM-02.md`).
      under the previous trigger that committed after the backfill of `20261223205700_topic_move`, and tasks the
      previous code moved back into a status below a move's cursor, which the move passed and which the next round
      records again.
+     The round notes when it began (by the database's clock, no later than the oldest open transaction of the hub) and,
+     once it went over every topic, keeps that time as the last settled round (`hub.topic_move_scan.settled_at`): a move
+     whose statuses were last added before it is `reconciled` in the move's read (the tool's outcome is `reconciling`
+     until then), and an archive of the previous code - which the trigger `workflow_status_archive_noted` notes, because
+     it records no move - is taken back only after such a round (`409 moving` before; the round records the move of its
+     tasks, which the take-back then waits for like any other).
      No trigger records the previous code's changes: the round finds them, and a change of the topic probes them
      itself, so a trigger would only shorten the time until the job finds them (the tests of
      `test_topic_move_reconcile` show each such change finished by the round with the end state the triggers gave).

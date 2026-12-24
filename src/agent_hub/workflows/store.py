@@ -414,6 +414,9 @@ def put_workflow(
     if not is_uuid7(str(workflow)):
         raise HubError("not_found")
     _lock_org(connection, org)
+    # this request records the moves of the statuses it archives (`topic_moves.record_archive`): the trigger
+    # `workflow_status_archive_noted` notes no archive of it (migration `20261223205700_topic_move`)
+    connection.execute("SELECT pg_catalog.set_config('agent_hub.moves_recorded', 'on', true)")
     held = _lock_workflow(connection, workflow)
     if held is not None and held[0] != org:
         raise HubError("id_conflict")
@@ -499,10 +502,20 @@ def _waiting(connection: Connection, org: UUID, workflow: UUID, statuses: Sequen
     the job), and else take them out of the moves of those topics (they are live again, `topic_moves.forget_live`).
     Only the topics whose move runs or failed and names one are probed, each status above the move's cursor and the
     tasks a step passed over below it: never the index entries a finished move left behind, and never the tasks of a
-    status in every topic. A task that holds an archived status no move names yet (`topic_moves.reconcile`: a write of
-    the previous hub code) has not begun to move: taking the archive back gives it its own status again, as if the
-    status had never gone."""
+    status in every topic. An archive no move names - the previous hub code's, which records no move, noted by the
+    trigger `workflow_status_archive_noted` in `archive_noted_at` - counts as waiting until a round of the
+    reconciliation that began after it went over every topic (`hub.topic_move_scan.settled_at`): that round records the
+    move of every task that still holds the status (`topic_moves.reconcile`), which the probe above then finds; a status
+    so seen whose tasks all moved is taken back like any other."""
     named = list(statuses)
+    unseen = connection.execute(
+        "SELECT 1 FROM hub.workflow_status s WHERE s.id = ANY(%s::uuid[]) AND s.archive_noted_at IS NOT NULL"
+        " AND NOT coalesce((SELECT c.settled_at > s.archive_noted_at FROM hub.topic_move_scan c WHERE c.id = 1), false)"
+        " LIMIT 1",
+        (named,),
+    ).fetchone()
+    if unseen is not None:
+        return True
     found = connection.execute(
         "SELECT 1 FROM hub.topic_workflow w JOIN hub.topic_move m ON m.topic_id = w.topic_id AND m.state <> 'done'"
         " AND m.org_id = %s AND m.statuses && %s::uuid[] CROSS JOIN LATERAL unnest(m.statuses) c"

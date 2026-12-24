@@ -2229,7 +2229,9 @@ topic's `mapping`.
 A status change of a waiting task and the transitions read start from that final status.
 Two
 changes wait for the job and are `409 conflict` with `detail.reason` `moving` meanwhile: taking back the archive of a
-status whose tasks still wait, and giving a topic back a workflow some of its tasks still wait to leave.
+status whose tasks still wait - also an archive the previous hub code wrote, which records no move, until a round of
+the job's reconciliation that began after it went over every topic -, and giving a topic back a workflow some of its
+tasks still wait to leave.
 A change whose configuration rows another transaction holds - a step of the job that moves the topic's tasks, or a
 task that enters a status of the workflow and has not committed - waits for that transaction's commit and is then
 taken.

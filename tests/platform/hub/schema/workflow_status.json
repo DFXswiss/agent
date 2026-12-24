@@ -8,7 +8,8 @@
     ["category_default", "boolean"],
     ["archived_at", "timestamp with time zone"],
     ["archived_by", "uuid"],
-    ["move_to", "uuid"]
+    ["move_to", "uuid"],
+    ["archive_noted_at", "timestamp with time zone"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"]
 }
