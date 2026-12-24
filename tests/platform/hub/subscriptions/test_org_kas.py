@@ -1,10 +1,10 @@
 """U-HUB-credentials, ADR-418 and ADR-1892 as amended on 2026-12-23: the organization's KAS login
-(`agent_hub.credentials.orgkas`, switch `org_kas`). Every active admin reads, stores, replaces, reveals and removes the
-organization's one `kas` record - a second admin who did not store it as well as the first -, a member that is no
-admin, a former admin and an admin of another organization get `404 not_found`; a user's own record from before moves
-to the organization in one statement and is never lost; the organization's key rotation seals it again; the password
-reaches no table, audit row or log of the hub in clear. Switched off, none of it exists and a user stores a `kas`
-record as before."""
+(`agent_hub.credentials.orgkas`, switches `org_kas` and `org_subscriptions`). Every active admin reads, stores,
+replaces, reveals and removes the organization's one `kas` record - a second admin who did not store it as well as the
+first -, a member that is no admin, a former admin and an admin of another organization get `404 not_found`; a user's
+own record from before moves to the organization in one statement and is never lost; the organization's key rotation
+seals it again; the password reaches no table, audit row or log of the hub in clear. Switched off, none of it exists
+and a user stores a `kas` record as before."""
 
 from __future__ import annotations
 

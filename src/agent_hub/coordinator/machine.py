@@ -1117,7 +1117,18 @@ def _asked_out(facts: Facts, state: State) -> bool:
     """While the hub leads, a conflict ends the question to the person about a review without a result or checks that
     did not finish: the merge of the base brings a new head, whose steps start again."""
     reason = None if state.order is None else state.order.reason
-    return facts.leads and facts.mergeable == "conflict" and reason in (NO_VERDICT, CHECKS_REASON)
+    return facts.leads and facts.mergeable == "conflict" and reason in _CONFLICT_ENDS
+
+
+_CONFLICT_ENDS = (NO_VERDICT, CHECKS_REASON)
+"""The reasons of a question to the person that a conflict ends (`_asked_out`)."""
+
+
+def asks_on(stored: dict[str, Any]) -> bool:
+    """Whether the kept state `stored` (`State.json`) asks the person for a reason a conflict does not end (`no_push`,
+    `rounds`): the machine then orders no conflict of its head, so auto-fix does (`store.leading`)."""
+    reason = (stored.get("order") or {}).get("reason")
+    return stored.get("step") == ASKED and reason not in _CONFLICT_ENDS
 
 
 _BY_STEP = {
