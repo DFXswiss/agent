@@ -1833,7 +1833,7 @@
           "type": "null"
         }
       ],
-      "description": "why no result file of the run is kept, else null: limit (more files or bytes than one run may hand over), task_limit (more than the runs of one task may keep), not_collected (the command did not run or was cancelled, the VM did not answer, or its lifetime left no time), not_kept (the device could not store them)"
+      "description": "why no result file of the run is kept, else null: limit (more files or bytes than one run may hand over), task_limit (more than the runs of one task may keep), not_collected (the command did not run or was cancelled, the VM did not answer, its lifetime left no time, or the files did not arrive from the device that ran it), not_kept (the device could not store them or holds the most it may keep for all tasks)"
     },
     "test_run_files": {
       "type": "object",

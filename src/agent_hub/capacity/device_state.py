@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.capacity import ci_retry
-from agent_hub.device.features import CAPACITY_MOVE, announced
+from agent_hub.device.features import CAPACITY_MOVE
 from agent_hub.device.state import OMIT, Section, StateRequest
 
 API = 1
@@ -30,7 +30,7 @@ API = 1
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """`capacity_move` for a runner of `capacity.move`, `queue_move` and `ci_retry` always (module docstring)."""
-    moves = announced(request.connection, request.device_id, CAPACITY_MOVE)
+    moves = request.announced(CAPACITY_MOVE)
     return {
         "capacity_move": {"api": API} if moves else OMIT,
         "queue_move": {"api": API},

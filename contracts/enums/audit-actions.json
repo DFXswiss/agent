@@ -570,6 +570,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.named",
+      "group": "pr"
+    },
+    {
       "action": "pr.same",
       "group": "pr"
     },
@@ -2367,6 +2371,26 @@
     },
     {
       "action": "read.org.board.backlog.tasks",
+      "group": "read"
+    },
+    {
+      "action": "read.org.sprint.burndown",
+      "group": "read"
+    },
+    {
+      "action": "read.org.sprint.burnup",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board.velocity",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.cumulative_flow",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.created_resolved",
       "group": "read"
     },
     {

@@ -29,7 +29,8 @@ and no other VM is touched.
   whose VM went silent on its own device).
 - `ended` (`report` `ended` with the run's state), or `cancelled` by the source (`cancel`: its operation ended, its
   session ended or its task closed). An ended attempt's result can be taken for `RESULT_KEEP`; after that the source's
-  poll answers the reason `result_expired` (`ended_outcome`), and the source ends the run `result_lost`.
+  poll answers the reason `result_expired` (`ended_outcome`), and the source ends the run `result_lost`, or
+  with the result it already checked when only the run's files were still on their way (ADR-2488).
 
 **One authorization per operation**: at most one live attempt of a test operation and at most one that ever started,
 whatever ticket carries it (`of_operation`, the `started` guard of `report`, and the unique indexes
@@ -400,7 +401,8 @@ def ended_outcome(connection: Connection, work_start: int, now: datetime) -> dic
     """The newest attempt of the ticket once it ended while running (`lost` after its start, or `ended`): the source
     then takes the result over the stream, or fails the run `vm_lost` (`lost`). An `ended` attempt whose result is
     older than `RESULT_KEEP` answers the reason `result_expired`: the result stream is closed, and the source ends the
-    run `result_lost` (the hub decides it, rule E-76). None otherwise."""
+    run `result_lost` (the hub decides it, rule E-76), or with a result that only waited for its files (ADR-2488).
+    None otherwise."""
     row = connection.execute(
         "SELECT id, target, state, reason, outcome, ended_at FROM hub.run_placement WHERE work_start = %s"
         " AND started_at IS NOT NULL ORDER BY created_at DESC LIMIT 1",

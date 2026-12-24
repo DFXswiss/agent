@@ -298,6 +298,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "wording": False,
         "merge_methods": [],
         "red_checks": True,
+        "light_unread": True,
         "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
     } | {"migrations": "failure"}
     assert built.checked == hubfacts.Checked(False, None)
@@ -479,6 +480,9 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
         read.answers[f"/repos/{REPO}/actions/runs"] = change["runs"]
     found = build(read).facts
     assert {name: found[name] for name in facts} == facts
+    # unread workflow runs leave `light_missing` false: only this fact tells it from light checks that ran
+    required = change.get("lifecycle", CONFIG["lifecycle"]).get("required_workflows")
+    assert found.get(hubfacts.LIGHT_UNREAD, False) is ("runs" in change and bool(required))
 
 
 def _workflow(path: str, status: str, suite: int) -> dict[str, Any]:

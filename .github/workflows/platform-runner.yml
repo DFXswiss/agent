@@ -149,7 +149,8 @@ jobs:
     # the PostgreSQL service on the four CPUs, the release suites of staging 43e2a805 (run 51277376431) measured
     # `COMMIT` and the pool's reset at 100 to 600 ms against the 100 ms statement budget, at a load of up to 6.1. A shard
     # holds half the worker-seconds instead (SHARD_SECONDS 180, 90 per worker as before), so it takes no longer, and
-    # `plan` computes about twice the shards (127 instead of 64 at develop 4ef743ad). The budget stays as it is.
+    # `plan` computes about twice the shards of four workers (133 instead of 67 at develop 5d985088, a figure that grows
+    # with the suite). The budget stays as it is.
     # A test file above SHARD_SECONDS runs in pieces of its tests in several shards (PYTEST_SHARD_SPLIT below): alone
     # in a shard of two workers it would give each worker more than 90 worker-seconds (five files of 201 to 302).
     # The image is pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where

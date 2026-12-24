@@ -110,6 +110,13 @@ def test_a_light_run_only_its_time_limit_ended_waits_for_its_second_start() -> N
     # the second start ended red again, with other runs: a red head
     assert order_of(step(replace(red, timed_out=(43,)), waiting, MINUTE)).kind == "fix_checks"
     assert order_of(step(replace(red, timed_out=()), waiting, MINUTE)).kind == "fix_checks"
+    # that start is the head's one retry, also in a repository whose red runs the hub re-runs
+    rerunnable = replace(red, repo="DFXswiss/api", rerun=((41, 1),))
+    assert order_of(step(replace(rerunnable, timed_out=()), State())).kind == "rerun"
+    started = step(rerunnable, State())
+    assert (started.wait_reason, started.limited) == ("rerun_pending", (41, 42))
+    assert order_of(step(rerunnable, started, machine.RERUN_WAIT + MINUTE)).kind == "fix_checks"
+    assert order_of(step(replace(rerunnable, timed_out=()), started, MINUTE)).kind == "fix_checks"
     # before a clean Review 1 the hub starts no light run, so there is nothing to wait for
     assert order_of(step(replace(red, review1=None), State())).kind == "fix_checks"
 

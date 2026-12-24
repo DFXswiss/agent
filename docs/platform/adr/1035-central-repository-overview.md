@@ -43,6 +43,7 @@ for pull requests linked to tasks.
 The hub cannot read GitHub (it holds no credential, rule [E-62](../KONZEPT.md#e-62)) and stores no repository, commit, pull request number or
 text in the clear (04-crypto.md section 7; ADR-608 for links, ADR-798 A1.3a for webhook deliveries).
 Changed by rule E-83 (2026-12-14) for the core repositories: the hub reads their pull requests itself and keeps them in the clear (ADR-1137).
+Changed by decision D-2 of ADR-1316 (2026-12-22) for linked pull requests: a named link keeps its repository and number in the clear (`hub.pr_link_pull`).
 The central
 executor holds the credentials, the workgroup keys of the organizations it serves and the platform key the webhook
 deliveries are sealed for (ADR-538, ADR-798 addendum 1).

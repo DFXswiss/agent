@@ -121,8 +121,9 @@ BOUNDS: dict[str, str] = {
     "/v1/device/notices": "capped:100",
     # pull request records: the local CI records of one head, at most `records.device_local_ci.MAX_RUNS` (20)
     "/v1/device/core-local-ci/{owner}/{name}/{number}": "capped:20",
-    # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
-    "/v1/device/core-repos": "structural: the listed core repositories of docs/a38.md (a closed list)",
+    # ADR-1137 section 6 and ADR-1316 D-2: the listed core repositories of the one core organization and the
+    # repositories its installation reaches, at most `agent_hub.pulls.tasks.DEVICE_LIST_MAX` (`pulls.tasks.device_list`)
+    "/v1/device/core-repos": "capped:1000",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
     "/v1/device/core-reviews/{owner}/{name}/{head}": ONE,  # pull request records (`pulls.device_reviews`)
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
@@ -310,6 +311,18 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/boards/{board}/sprints": "paged",
     "/v1/orgs/{org}/sprints/{sprint}": ONE,
     "/v1/orgs/{org}/sprints/{sprint}/health": "structural: the figures of one sprint per category (closed list)",
+    # ADR-906 section 7 (WM-12), agent_hub.reports.view: a page of a sprint's or a topic's report holds at most
+    # DAYS_PAGE (92) days, fewer for a reader of many workgroups of the scope (page_days: PROBES_MAX 4,000 probes,
+    # a reader of more than WORKGROUPS_MAX 2,000 is refused 413), `from` and `next_from` page; a day of the
+    # cumulative flow holds at most BANDS_MAX (34) bands - the BANDS_KEPT (33: LIVE_STATUSES 30 of a workflow and the
+    # 3 default statuses) statuses with the most tasks over the page and the band `other` of the rest -, so its page
+    # holds at most 92 x 34 = 3,128 bands; the velocity pages its closed sprints by `before` and `limit` (1 to 20, at
+    # most PROBES_MAX divided by the reader's workgroups, over 4,000 refused 413)
+    "/v1/orgs/{org}/sprints/{sprint}/reports/burndown": "capped:92",
+    "/v1/orgs/{org}/sprints/{sprint}/reports/burnup": "capped:92",
+    "/v1/orgs/{org}/boards/{board}/reports/velocity": "paged",
+    "/v1/orgs/{org}/topics/{topic}/reports/cumulative-flow": "capped:3128",
+    "/v1/orgs/{org}/topics/{topic}/reports/created-resolved": "capped:92",
     "/v1/orgs/{org}/boards/{board}/backlog": "capped:110",
     "/v1/orgs/{org}/boards/{board}/backlog/tasks": "paged",
     # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
