@@ -16,7 +16,7 @@ import {
   readTaskTodos,
   todoErrorReason,
 } from '../../../src/core/records/api';
-import { blockersFirst, type Finding, HEAD_RECORDS, isTodo, leftBy } from '../../../src/core/records/model';
+import { blockersFirst, type Finding, HEAD_RECORDS, isTodo, leftBy, PAGE } from '../../../src/core/records/model';
 import { OPERATION_PARAMS, TASK_TODO, TEXT_PAGES, todoValid } from '../../../src/core/records/sealed';
 import { dropEvents, type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { type TaskWorld, taskWorld } from '../tasks/world';
@@ -35,6 +35,7 @@ import todoPost from './contract/todo-post.json';
 import todoPostRequest from './contract/todo-post-request.json';
 import todosBasic from './contract/todos-basic.json';
 import todosEmpty from './contract/todos-empty.json';
+import todosReviewRuns from './contract/todos-review-runs.json';
 import {
   AT,
   counts,
@@ -569,6 +570,51 @@ describe('the to-dos of a task', () => {
       nextAfter: null,
       openTodos: 0,
     });
+  });
+
+  it('gives a review to-do the run of its record from review_runs of the contract fixture (#2413)', async () => {
+    const t = await taskWorld();
+    const task = todosReviewRuns.todos[0]!.task_id;
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    t.client.on(`GET /v1/tasks/${task}/todos`, () => todosReviewRuns);
+    const page = await readTaskTodos(t.context, t.org, t.wg, task, null);
+    expect(page.rows.map((row) => row.run)).toEqual([1, 2, undefined]);
+    // a person's to-do carries no run, also when review_runs named its ID
+    const person = todoRow(TODO1, 1);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({ ...todosAnswer([person], 1), review_runs: { [TODO1]: 2 } }));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows[0]).not.toHaveProperty('run');
+    // an older hub answers no review_runs: no run
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([reviewTodo(TODO2, 1)], 1));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows[0]).not.toHaveProperty('run');
+  });
+
+  it('refuses review_runs out of form', async () => {
+    const t = await taskWorld();
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    for (const runs of [{ [R1]: 3 }, { record: 1 }, [], null]) {
+      t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({
+        ...todosAnswer([reviewTodo(TODO1, 1)], 1),
+        review_runs: runs,
+      }));
+      expect(await rejects(readTaskTodos(t.context, t.org, t.wg, TASK, null))).toBe('unavailable');
+    }
+  });
+
+  it('takes review_runs of at most a page of records and refuses one more (maxProperties)', async () => {
+    const t = await taskWorld();
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    const records = Array.from(
+      { length: PAGE + 1 },
+      (_, i) => `0000000${i % 10}-0000-7000-8000-${String(i).padStart(12, '0')}`,
+    );
+    const runs = (count: number): Record<string, 1 | 2> =>
+      Object.fromEntries(records.slice(0, count).map((record, i): [string, 1 | 2] => [record, i % 2 === 0 ? 1 : 2]));
+    const answer = (count: number) => ({ ...todosAnswer([reviewTodo(TODO1, 1)], 1), review_runs: runs(count) });
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => answer(PAGE));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows).toHaveLength(1);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => answer(PAGE + 1));
+    expect(Object.keys(runs(PAGE + 1))).toHaveLength(PAGE + 1);
+    expect(await rejects(readTaskTodos(t.context, t.org, t.wg, TASK, null))).toBe('unavailable');
   });
 
   it('reads a page by position with the texts of the workgroup events and pages with after and next_after', async () => {

@@ -27,6 +27,7 @@ import {
   type TodoItem,
   todoAttributes,
   todoKey,
+  todoName,
   TodoSummary,
 } from '../../../records/TodoList';
 import { useTodoPages } from '../../../records/useTodoPages';
@@ -75,11 +76,12 @@ function TodosPage({ row }: { readonly row: TaskRow }) {
     ],
     [t],
   );
-  // the search covers what a row says: the opened text, or the words of a text that cannot be opened here
+  // the search covers what a row says: the opened text, a review's finding, or the words of a text that cannot be
+  // opened here
   const text = useCallback(
     (item: TodoItem) =>
       [
-        item.row.text ?? t('records.todo.sealed'),
+        todoName(t, item.row),
         t(`records.origin.${item.row.todo.origin}`),
         t(`records.todo.state.${item.row.todo.state}`),
       ].join(' '),
