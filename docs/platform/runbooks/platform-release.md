@@ -329,7 +329,7 @@ A production rollout closes the runner devices for its release request, opens th
 They run on the hub's host with the hub's environment, like `agent-hub migrate`, and talk to the database directly:
 
 ```sh
-agent-hub release devices                                  # one JSON line: every runner device
+agent-hub release devices                                  # one JSON line: every runner device of the platform
 agent-hub release pause  <device_id> <commit> <request>    # close it for new sessions
 agent-hub release runs   <device_id> <commit>              # prove that it runs this release
 agent-hub release reopen <device_id> <commit> <request>    # open it again
@@ -341,15 +341,20 @@ Every command may be repeated at any time, also in parallel.
 
 | Exit code | `pause` | `reopen` | `runs` |
 |---|---|---|---|
-| 0 | the device is closed, by this request or by somebody before | the device is open, or somebody else closed it and it stays closed | the device is connected and runs exactly this commit |
-| 1 | the hub knows no such runner device | the hub knows no such runner device | not connected, another release, no commit named, or no such runner device |
+| 0 | the device is closed: for this request, by an operator before, or for a newer request | the device is open, or an operator or another request holds it closed and it stays so | the device is connected and runs exactly this commit |
+| 1 | no such runner device, or one that belongs to an organization | the same | not connected, another release, no commit named, no such runner device, or one that belongs to an organization |
 | 2 | an argument or the hub's configuration is wrong | the same | the same |
 | 3 | the database is not reachable or refused the work: repeat the call | the same | the same |
+| 70 | an unexpected error, a defect of the command: the outcome is unknown, stop the rollout and report it | the same | the same |
 
+A rollout of the platform never closes a device an organization owns: the commands refuse it with exit 1 and `devices` does not list it; it updates itself (§1.2).
+A newer release request takes over the pause of an older one, never that of an operator: then the older request's `reopen` leaves the device closed (exit 0) and the newer one's opens it.
 A rollout waits for `runs` by repeating it: exit 1 is normal until the new runner has connected.
 A runner from before these commands names no commit, so the first release that brings them proves nothing about a device before that device runs it.
 A device closed for new sessions keeps what runs on it (no drain, §2.2).
 After a rollout that ended early, open its devices with `reopen` and the same request, or as a platform operator with `agent-platform device resume` ([device-certification.md §5](device-certification.md#5-closing-a-device-for-new-sessions)).
+Before you roll the hub back to a release from before the migration `20261224111851_device_release_pause`, open every device a release holds closed (`devices` shows `pause.release`).
+The older hub knows no such pause: its overview shows a device closed by nobody, and an operator's `device resume` there fails on the check of the table, so the device stays closed.
 
 ## 2. A runner device's side
 

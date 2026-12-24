@@ -180,6 +180,8 @@ DEVICE_WATCHED = (
     "placement_paused_at",
     "placement_paused_by",
     "placement_pause_reason",
+    "placement_paused_release",
+    "runner_commit",
 )
 """Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at`/`free_milli`/
 `free_binding` (a copy of the newest row of the append-only `device_load`, written with it on every heartbeat: the

@@ -1466,8 +1466,8 @@ records carry a ref (`operation` or `session`; none for `needs_decision/merge`, 
 #### 4.6.2 Scheduler (deterministic)
 
 Candidates = devices assigned to the workgroup, `active`, online; never a device a central certificate names (ADR-538 §1, step P1, §4.16a: a central executor runs no session VM).
-**A device a platform operator closed for new
-sessions** (`device.placement_paused_at`, `PUT /v1/platform/devices/{device}/pause`, §4.11; ADR-075 addendum 11)
+**A device a platform operator or a production release closed for new
+sessions** (`device.placement_paused_at`, `PUT /v1/platform/devices/{device}/pause`, §4.11, or the operator command `agent-hub release pause` on the hub's host; ADR-075 addenda 11 and 12)
 counts as offline: the hub reads the switch from the database on every placement (a new main session, the
 next session after a stop, the next attempt after a refusal, re-scheduling, the move after a device failure of §4.6.5),
 so a task whose chosen device is closed goes to another device and a workgroup whose every device is closed waits

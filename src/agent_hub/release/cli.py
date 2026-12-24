@@ -4,16 +4,21 @@ Run on the hub host with the hub's environment (like `agent-hub ghmirror rebuild
 directly, so it works whether or not the hub serves. The rules are in `agent_hub.release.rollout`.
 
 - `pause <device> <commit> <request>`: close the device for new sessions for this release request;
-- `reopen <device> <commit> <request>`: open it again, only if this request closed it;
+- `reopen <device> <commit> <request>`: open it again, only while it is closed for this request;
 - `runs <device> <commit>`: prove that the device is connected and its runner runs exactly this release;
-- `devices`: one JSON line with every runner device, whether it is online, its release commit and its pause.
+- `devices`: one JSON line with every runner device of the platform, whether it is online, its release commit and its
+  pause.
+
+The first three refuse a device that belongs to an organization (exit 1).
 
 `<device>` is the hub's device ID, `<commit>` the release commit (40 lower-case hex), `<request>` the ID of the release
 request (64 lower-case hex, `agent_hub.release.text.request_id`). The first three print one sentence on stdout and may
 be repeated at any time, also in parallel.
 
 Exit codes: 0 done and proven, 1 not (nothing was changed; stdout says why), 2 usage or configuration error, 3 the
-database is not reachable or refused the work (for `pause` and `reopen` the outcome is then unknown: repeat the call).
+database is not reachable or refused the work (for `pause` and `reopen` the outcome is then unknown: repeat the call),
+70 any other error, a defect of the command (its class on stderr; the outcome is unknown as well). Without the last one
+Python would end such a call with 1, which says that the hub found the device not ready.
 """
 
 from __future__ import annotations
@@ -41,6 +46,8 @@ from agent_hub.release.text import SHA
 EXIT_NOT_DONE = 1
 EXIT_USAGE = 2
 EXIT_UNAVAILABLE = 3
+EXIT_DEFECT = 70
+"""An unexpected error (`EX_SOFTWARE` of sysexits.h), never one of the answers above."""
 CONNECT_TIMEOUT_SECONDS = 30.0
 CLOCK: list[Callable[[], datetime]] = [system_clock]
 """The clock of the commands (tests replace it)."""
@@ -109,6 +116,9 @@ def command(args: argparse.Namespace) -> int:
     except psycopg.Error as error:
         print(f"agent-hub: the hub database refused the work ({type(error).__name__})", file=sys.stderr)
         return EXIT_UNAVAILABLE
+    except Exception as error:  # a defect must not look like exit 1 (module docstring); its text may name a secret
+        print(f"agent-hub: unexpected error ({type(error).__name__})", file=sys.stderr)
+        return EXIT_DEFECT
     if isinstance(found, rollout.Outcome):
         print(found.text)
         return 0 if found.done else EXIT_NOT_DONE
@@ -133,6 +143,6 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
         sub.set_defaults(handler=command, work=work)
 
     add("pause", "close a device for new sessions for a release request", _pause, "device", "commit", "request")
-    add("reopen", "open a device this release request closed", _reopen, "device", "commit", "request")
+    add("reopen", "open a device closed for this release request", _reopen, "device", "commit", "request")
     add("runs", "prove that a connected device runs a release commit", _runs, "device", "commit")
-    add("devices", "print every runner device with its release commit and pause", _devices)
+    add("devices", "print every runner device of the platform with its release commit and pause", _devices)
