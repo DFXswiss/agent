@@ -1338,7 +1338,8 @@ audit row.
     ADR-524), one `telegram_bot` record per user (the user's Telegram bot of the hosted orchestrator, hub migration `0099_telegram_bot`, which also admits the kind in `credential_notice`; ADR-706);
     the records of an organization by the check `credential_org_check`: its company `github` records and its `claude_subscription` records never primary (hub migration `20261221110000_subscription_transfer`, ADR-1892),
     and at most one primary `openai_subscription` record, its subscription of the second agent program (hub migration `20261221215857_org_program_subscription`, ADR-1882 as amended on 2026-12-21);
-    on disconnect the live row is deleted (only mutable content table);    its metadata stays in `row_history` (E-66, §2.10) and `ct` is never kept, except for a `personal_rules` record (the user's own text, kept sealed); nothing reads the kept row, so the record stays unusable
+    on disconnect the live row is deleted (only mutable content table);
+    its metadata stays in `row_history` (E-66, §2.10) and `ct` is never kept, except for a `personal_rules` record (the user's own text, kept sealed); nothing reads the kept row, so the record stays unusable
   - Index `credential_owner_kinds` (`owner_id`, `kind`) (rule E-87, hub migration `20261217172331_quota_push_indexes`): an owner's subscription records by kind, which the election of the polling device joins (`agent_hub.usage.polling._ELIGIBLE_OWNERS`), not every stored record.
 - Table: `github_default`
   - Columns: (`scope` CHECK in (`org`,`wg`), `scope_id`) PK, `identity_id` → `credential.id` ON DELETE CASCADE, `set_by`, `set_at`

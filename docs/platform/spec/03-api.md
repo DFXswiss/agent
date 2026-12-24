@@ -3014,7 +3014,8 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
     `account_ref` only for `claude_subscription` (else `400 params_invalid`): the account behind the sealed token, `409 subscription_duplicate_account` and nothing stored when it is already a subscription of one of the caller's organizations (HOT-39, ADR-081 §8)
 - Endpoint: `DELETE /v1/me/credentials/{kind}`
   - Right: user
-  - Request → Response: → `{}`; the live row is deleted, its metadata stays in `row_history` without `ct` (E-66); hint `credentials` to all eligible devices (they purge caches); for `telegram_bot` the row of `hub.telegram_bot_use` is not deleted but marked `removed_at` and unclaimed (E-66, ADR-706)- Endpoint: `GET /v1/me/telegram` **(ADR-706)**
+  - Request → Response: → `{}`; the live row is deleted, its metadata stays in `row_history` without `ct` (E-66); hint `credentials` to all eligible devices (they purge caches); for `telegram_bot` the row of `hub.telegram_bot_use` is not deleted but marked `removed_at` and unclaimed (E-66, ADR-706)
+- Endpoint: `GET /v1/me/telegram` **(ADR-706)**
   - Right: user
   - Request → Response: → `{telegram: null | {bot_id, state, state_at, refused, blocked}}`: the status of the user's Telegram bot of the hosted orchestrator as the device reports it (`state` `unchecked` until a device reports and again after a new record version of the same bot written through `PUT /v1/me/credentials/telegram_bot` or the device write of a link - a `CK` rotation (`records.rotate`)
     keeps the token and the state -, then `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`; `refused` and `blocked` counters), metadata only; `null` without a `telegram_bot` record; read audit `read.me.telegram`
