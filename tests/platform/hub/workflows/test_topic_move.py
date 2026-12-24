@@ -281,6 +281,27 @@ def test_the_index_of_a_topics_tasks_by_status_and_its_probe_name_the_organizati
     assert moves.HELD_SQL.count("t.org_id = %(org)s AND t.topic_id = %(topic)s") == 2
 
 
+def test_a_change_of_a_topics_workflow_probes_only_the_live_statuses_of_its_old_workflow(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A change of a topic's workflow reads no index range of a status the topic's tasks left: the previous code's moves
+    leave dead entries there until vacuum, and a skip scan over them took 402.0 to 420.3 ms with a cold cache in the
+    request (inventory V-PR2190-b). It asks whether the topic's tasks hold each live status of the old workflow, and
+    takes every other status from the configuration - the topic's move, the old workflow's archived statuses and the
+    stored mapping (`store.put_topic_workflow`); a status no move names is the reconciliation's (`moves.reconcile`)."""
+    old, (a1, _a2) = _flow(desk)
+    new, own = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    _tasks(desk, subject, a1, 2)
+    sent = _statements(monkeypatch)
+    assert assign(desk, subject, new.id, {a1: own[0]}).status_code == 200
+    monkeypatch.undo()
+    assert sent
+    assert not [query for query in sent if "WITH RECURSIVE held" in query]
+    assert desk.rows("SELECT statuses::text[] FROM hub.topic_move WHERE topic_id = %s", subject) == [([a1],)]
+
+
 def test_a_status_live_again_leaves_the_move_and_its_new_tasks_are_not_pending(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
