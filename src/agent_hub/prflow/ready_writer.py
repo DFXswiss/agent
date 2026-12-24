@@ -20,6 +20,11 @@ reader row, or a row the hub keeps outside them - the caller decided before (`pr
 
 The same registration makes the hub's own Ready of the core repositories writable (`readying.writes_for`,
 `prflow.ready`), which no writer reached before; it is behind the same switch.
+
+While the switch `hub_pr_live` is on, nothing is registered: `prflow.live` and the shadow job would then hand every
+other write of the organization (the status, the dispatch, the re-run, the cancel, the approval) to this writer, which
+refuses it, so those intents would end refused instead of waiting for a full writer (`prflow.dispatch`, module
+docstring). The full writer of `prflow.live` stays an operator's registration.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ from agent_hub import github_access
 from agent_hub.coordinator.writes import RATE_LIMITED
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
+from agent_hub.features import HUB_PR_LIVE
 
 from . import live
 
@@ -59,11 +65,11 @@ class ReadyWriter:
         self,
         org: str,
         scope: Callable[[], github_access.Scope | None],
-        source: Callable[[], DfxAppProvider | None] = shared.current,
+        source: Callable[[], DfxAppProvider | None] | None = None,
     ) -> None:
         self._org = org.lower()
         self._scope = scope
-        self._source = source
+        self._source = shared.current if source is None else source
 
     def available(self) -> bool:
         """The provider is ready and acts for this organization, from memory only."""
@@ -116,6 +122,8 @@ def register(config: Any) -> bool:
     org, switches = getattr(config, "core_repos_org", None), getattr(config, "features", None)
     if org is None or getattr(config, "dfx_app", None) is None or switches is None or not outside_read.acting(switches):
         return False
+    if switches.enabled(HUB_PR_LIVE):
+        return False  # `prflow.live` would take every other write of the organization to this writer, which refuses it
     if live.WRITER[0].available():
         return False  # a writer something else put in place and that can write stays
     writer = ReadyWriter(str(org), lambda: github_access.scope_for(config))

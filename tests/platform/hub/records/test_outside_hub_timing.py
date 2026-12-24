@@ -31,6 +31,17 @@ from agent_hub.operations import limits
 from agent_hub.prflow import live
 from agent_hub.records import outside, outside_read, outside_ready, outside_write
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.conftest import (
+    checkpoints,
+    desk,
+    fleet,
+    fresh_chains,
+    fresh_state,
+    outbox,
+    published,
+    task_signals,
+    world,
+)
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
 from tests.platform.hub.device.support import Fleet
@@ -75,6 +86,19 @@ WHERE p.org_id = %(org)s AND p.repo <> %(repo)s
 """The other pull requests outside the core repositories, read by the hub, some due and some with a waiting Ready."""
 SEEDED = ("hub.pull_record_pull", "hub.pull_record")
 OPERATIONS = "POST /v1/device/operations"
+__all__ = [
+    "checkpoints",
+    "desk",
+    "fleet",
+    "fresh_chains",
+    "fresh_state",
+    "outbox",
+    "published",
+    "task_signals",
+    "world",
+]
+"""The fixtures of the contexts suites (`tests/platform/hub/contexts/conftest.py`), which this module outside that
+directory takes as the suites without a conftest of their own take theirs."""
 
 
 @pytest.fixture(autouse=True)
@@ -111,7 +135,8 @@ def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_100_ms
     pull = {"repo": REPO, "number": 1, "head_sha": HEAD}
     assert involve(ops, session, created, "created", pull=pull) == (200, {"replayed": False})
     for run in (1, 2):
-        recorded = ops.register(verdict(ops, session, repo=REPO, number=1, run=run, findings=[])).json()
+        body = verdict(ops, session, repo=REPO, number=1, head_sha=HEAD, run=run, findings=[])
+        recorded = ops.register(body).json()
         assert told(recorded) == ACCEPTED
     now = ops.hub.clock()
     params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}

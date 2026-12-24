@@ -531,9 +531,9 @@ only while `pull_records` and `pull_records_all_repositories` are on as well. On
 rows of `hub.pull_record_pull` in the repositories the hub's existing installation reaches, check H3e decides a Ready of
 such a pull request from that read and its review records instead of `not_coordinated`, the job
 `records.outside_write` marks an accepted one ready, and the hub's start registers the Ready-only writer of the
-installation's organization (`agent_hub.prflow.ready_writer`), which also lets the hub write Ready in the core
-repositories. Off, all of that is exactly as before: nothing reads GitHub for such a pull request, H3e answers
-`not_coordinated` and no writer is registered."""
+installation's organization (`agent_hub.prflow.ready_writer`, not while `hub_pr_live` is on), which also lets the hub
+write Ready in the core repositories. Off, all of that is exactly as before: nothing reads GitHub for such a pull
+request, H3e answers `not_coordinated` and no writer is registered."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,

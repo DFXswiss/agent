@@ -4,8 +4,8 @@
 - it writes only Ready and the way back to draft, for its organization, in a repository the installation reaches, with
   the node ID it is given and exactly the provider's lifecycle mutations (which equal what `prflow.live` sends);
 - every other write, organization or repository is refused before the provider is asked;
-- the start registers it only while the switch `pull_records_outside_hub` acts and the one App is configured, never over
-  a writer that can write, and the stop removes exactly it."""
+- the start registers it only while the switch `pull_records_outside_hub` acts, `hub_pr_live` is off and the one App is
+  configured, never over a writer that can write, and the stop removes exactly it."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import pytest
 
 from agent_hub import features
 from agent_hub.dfx_app import provider as dfx_provider
+from agent_hub.dfx_app import shared as dfx_shared
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.prflow import live, ready_writer
 from tests.platform.feature_switches import without
@@ -146,21 +147,26 @@ def test_it_is_available_only_while_the_provider_is_ready_for_its_organization()
 def empty(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(live, "WRITER", [live.OrgWriters()])
     monkeypatch.setattr(ready_writer, "REGISTERED", [None])
+    provider = Provider(Client())
+    monkeypatch.setattr(dfx_shared, "current", lambda: provider)
 
 
 APP = SimpleNamespace(app_id=1)
 """The one App of DFX Agent, configured (`config.dfx_app`)."""
+ACTING = without(features.HUB_PR_LIVE)
+"""The hub acts outside the core repositories, and `prflow.live` writes nothing."""
 
 
-def config(switches: features.Switches = ON, *, app: Any = APP, org: Any = ORG) -> SimpleNamespace:
+def config(switches: features.Switches = ACTING, *, app: Any = APP, org: Any = ORG) -> SimpleNamespace:
     return SimpleNamespace(core_repos_org=org, dfx_app=app, features=switches)
 
 
 @pytest.mark.usefixtures("empty")
 def test_the_start_registers_it_only_while_the_hub_acts_outside_and_the_stop_removes_it() -> None:
     for off in (
-        config(without(features.PULL_RECORDS_OUTSIDE_HUB)),
-        config(without(features.PULL_RECORDS_ALL_REPOSITORIES)),
+        config(without(features.HUB_PR_LIVE, features.PULL_RECORDS_OUTSIDE_HUB)),
+        config(without(features.HUB_PR_LIVE, features.PULL_RECORDS_ALL_REPOSITORIES)),
+        config(ON),  # `prflow.live` would take the organization's other writes to it
         config(app=None),
         config(org=None),
     ):
