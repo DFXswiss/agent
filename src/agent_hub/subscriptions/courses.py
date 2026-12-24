@@ -115,6 +115,13 @@ def record_scope(owner: UUID | str) -> str:
     return ruled(str(owner))
 
 
+FOREIGN = "foreign"
+"""The scope of the rows of a record with a sample stored under another owner (`agent_hub.subscriptions.prepared`,
+`_mark`): they hold no step, and no request takes them (no owner's scope), so the request computes the record from its
+samples; the job keeps the record among its series and prepares it again once no such sample is left (a transfer
+back, a pruned sample), also without a new sample."""
+
+
 def file_scope(orgs: Sequence[UUID | str], devices: Mapping[str, Mapping[str, Sequence[str]]], label: str) -> str:
     """The scope of a token file's series as an operator is shown it (module docstring): a fingerprint of the
     (organization, device) pairs of the operator's granted organizations `orgs` whose devices list `label` now

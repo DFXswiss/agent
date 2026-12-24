@@ -325,6 +325,18 @@ def _foreign_samples(keys: Keys, record: str, minutes: tuple[int, ...], used: in
     return other
 
 
+def _scopes_of(keys: Keys, record: str) -> set[str]:
+    """The scopes of the rows of `record`'s series of every step."""
+    rows = keys.rows(
+        "SELECT scope, octet_length(codes) FROM hub.subscription_course_series WHERE series = %s",
+        courses.record_series(record),
+    )
+    assert len(rows) == len(courses.STEPS)
+    # the rows of a record with a sample of another owner hold no step (`prepared._mark`)
+    assert all(length == 0 for scope, length in rows if scope == courses.FOREIGN)
+    return {str(scope) for scope, _length in rows}
+
+
 def test_samples_of_another_owner_never_enter_the_callers_course(keys: Keys) -> None:
     """A record's samples stored under another owner (`subscription_sample.owner_id`) inside the span are not counted,
     as the request reads only the caller's own samples there (`history.OWN_SAMPLES`): the record has no series (the job
@@ -334,9 +346,7 @@ def test_samples_of_another_owner_never_enter_the_callers_course(keys: Keys) -> 
     user, records, query = _records(keys)
     _foreign_samples(keys, records[0], (40, 30, 20))
     run_pass(keys.hub)
-    assert keys.rows(
-        "SELECT count(*) FROM hub.subscription_course_series WHERE series = %s", courses.record_series(records[0])
-    ) == [(0,)]
+    assert _scopes_of(keys, records[0]) == {courses.FOREIGN}
     found, _prepared = _request(keys, user, query, {})
     assert {row.key: key for row, _columns, key in found} == {
         records[0]: None,
@@ -400,15 +410,17 @@ def test_a_record_that_came_back_keeps_the_rule_of_develop(keys: Keys) -> None:
     for fable, key in ((False, "general"), (True, "fable")):
         assert _without_time(answer[key]["history"]) == expected[fable]
     columns, prepared_course = _columns(keys, user, query, {})
-    assert courses.record_series(records[0]) not in prepared_course.series
+    assert prepared_course.series[courses.record_series(records[0])].scope == courses.FOREIGN
+    assert [key for row, _columns, key in _request(keys, user, query, {})[0] if row.key == records[0]] == [None]
     assert summary.NO_SAMPLE not in set(columns[records[0]].codes[: 21 * 12])
     assert set(columns[records[1]].codes[: 21 * 12]) == {summary.NO_SAMPLE}
 
 
 def test_a_record_that_gets_a_sample_of_another_owner_loses_its_series(keys: Keys) -> None:
     """A record whose series a pass prepared gets a former owner's sample (stored late, as the outbox of a transfer
-    may): until the next pass the request reads the series as that pass left it; the next pass removes the series
-    (`prepared.DROP`), and the request computes the record from its samples, as develop."""
+    may): until the next pass the request reads the series as that pass left it; the next pass marks its rows
+    (`prepared._mark`: no step, the scope `courses.FOREIGN`), and the request computes the record from its samples, as
+    develop."""
     user, records, query = _records(keys)
     run_pass(keys.hub)
     stored = _columns(keys, user, query, {})[0][records[0]]
@@ -416,12 +428,134 @@ def test_a_record_that_gets_a_sample_of_another_owner_loses_its_series(keys: Key
     assert _plain_columns(_columns(keys, user, query, {})[0][records[0]]) == _plain_columns(stored)
     keys.hub.clock.advance(300)
     run_pass(keys.hub)
-    assert keys.rows(
-        "SELECT count(*) FROM hub.subscription_course_series WHERE series = %s", courses.record_series(records[0])
-    ) == [(0,)]
+    assert _scopes_of(keys, records[0]) == {courses.FOREIGN}
     found, _prepared = _request(keys, user, query, {})
     assert [key for row, _columns, key in found if row.key == records[0]] == [None]
     assert _without_time(_course(keys, query)["general"]["history"]) == _computed(keys, user, query)[False]
+
+
+def _course_holds(keys: Keys, user: str, query: dict[str, str]) -> None:
+    """The answered course of `query` equals the one computed from every sample (`_computed`), in both variants."""
+    answer = _course(keys, query)
+    expected = _computed(keys, user, query)
+    for fable, key in ((False, "general"), (True, "fable")):
+        assert _without_time(answer[key]["history"]) == expected[fable]
+
+
+def _sample(keys: Keys, record: str, owner: str, at: datetime, used: int) -> None:
+    """A sample of `record` stored under `owner` at `at` (the reading and states of the newest sample of any record
+    of `owner`), at `used` % of five hours that reset five hours after it."""
+    reading, state, fable = keys.rows(
+        "SELECT reading, state, fable_state FROM hub.subscription_sample WHERE owner_id = %s"
+        " ORDER BY bucket DESC LIMIT 1",
+        owner,
+    )[0]
+    keys.bill.meter.execute(
+        "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        record,
+        owner,
+        bucket_start(at),
+        at,
+        Jsonb({**reading, "windows": [window("five_hour", used, format_time(at + timedelta(hours=5)))]}),
+        Jsonb(state),
+        Jsonb(fable),
+    )
+
+
+def test_a_span_that_ends_within_a_second_has_every_step_of_its_chart(keys: Keys) -> None:
+    """Review 2 of #2028 at 46899235 (a): a span from 11:00 to 11:05:00.500 at step 300 has two steps, as the chart
+    has two times (`summary.series_steps` counts milliseconds). `history.steps_of` counted whole seconds and gave one,
+    so a prepared row had one part and a live one two, and their line raised `ValueError` (the default end now cuts a
+    step the same way). A line of a prepared record and a record computed from its samples answers both steps."""
+    user, records, _query = _records(keys)
+    _foreign_samples(keys, records[0], (25 * 60,))  # computed from its samples by the request
+    run_pass(keys.hub)
+    since = courses.window(300, keys.hub.clock()).until - timedelta(hours=1)
+    until = since + timedelta(seconds=300, milliseconds=500)
+    assert history.steps_of(history.Query(since, until, 300)) == 2
+    query = {"since": format_time(since), "until": format_time(until), "step": "300"}
+    assert {row.key: key for row, _columns, key in _request(keys, user, query, {})[0]} == {
+        records[0]: None,
+        records[1]: courses.record_series(records[1]),
+    }
+    _course_holds(keys, user, query)
+    assert len(_course(keys, query)["general"]["history"]["x"]) == 2
+
+
+def test_a_last_step_the_end_cuts_counts_no_sample_after_the_end(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+    """Review 2 of #2028 at 46899235 (b): the first record's first sample lies 4 minutes into a step, its series is
+    prepared after it. The span of the step's first 2 minutes has no sample of it (develop: null); the prepared step
+    holds the whole step with that sample, so the request computes a step the end cuts from the samples before the
+    end. The whole step takes the sample."""
+    user, records, _query = _records(keys)
+    since = courses.window(300, keys.hub.clock()).until - timedelta(hours=1)
+    owner.execute("DELETE FROM hub.subscription_sample WHERE credential_id = %s", (records[0],))
+    _sample(keys, records[0], user, since + timedelta(minutes=4), 50)
+    run_pass(keys.hub)
+    cut = {"since": format_time(since), "until": format_time(since + timedelta(minutes=2)), "step": "300"}
+    columns, course = _columns(keys, user, cut, {})
+    assert set(course.keys) == {courses.record_series(record) for record in records}
+    assert columns[records[0]].codes == bytes([summary.NO_SAMPLE])
+    _course_holds(keys, user, cut)
+    whole = {**cut, "until": format_time(since + timedelta(minutes=5))}
+    assert _columns(keys, user, whole, {})[0][records[0]].codes != bytes([summary.NO_SAMPLE])
+    _course_holds(keys, user, whole)
+
+
+def test_a_series_of_a_pass_that_failed_before_its_row_takes_a_late_sample(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2028 at 46899235 (c): on empty tables the first pass writes the series and fails before its row
+    (`prepared.PASSED`); a sample of a step before that pass's now arrives late; the next pass, 15 minutes later,
+    succeeds. With no pass row it read nothing as stored since and advanced the series from their preparation, so the
+    late sample stayed out for good; it computes every such series again over its whole window."""
+    user, records, _query = _records(keys)
+
+    def fails(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("the pass fails before its row")
+
+    monkeypatch.setattr(prepared, "_forget", fails)
+    with pytest.raises(RuntimeError):
+        run_pass(keys.hub)
+    monkeypatch.undo()
+    assert keys.rows("SELECT count(*) FROM hub.subscription_course_pass") == [(0,)]
+    assert keys.rows("SELECT count(*) FROM hub.subscription_course_series") == [(len(records) * len(courses.STEPS),)]
+    failed = keys.hub.clock()
+    keys.hub.clock.advance(900)
+    _sample(keys, records[1], user, bucket_start(failed) - timedelta(minutes=15, seconds=-30), 3)
+    run_pass(keys.hub)
+    span = courses.window(300, keys.hub.clock())
+    query = {"since": format_time(span.until - timedelta(days=1)), "until": format_time(span.until), "step": "300"}
+    _course_holds(keys, user, query)
+
+
+def test_a_record_whose_former_owners_sample_is_gone_gets_its_series_back(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    """Review 2 of #2028 at 46899235 (d): a prepared record gets a former owner's sample and loses its series; the
+    sample is then removed (`subscriptions.prune_history`, or a transfer back) and no new sample of the record comes.
+    Its rows of the scope `courses.FOREIGN` keep it among the known series, so the next pass prepares it again
+    (discovery ran once; a removed series was neither known nor stored since), and the course equals the computed
+    one."""
+    user, records, query = _records(keys)
+    run_pass(keys.hub)
+    other = _foreign_samples(keys, records[0], (25 * 60,), used=10)
+    keys.hub.clock.advance(300)
+    run_pass(keys.hub)
+    assert [key for row, _columns, key in _request(keys, user, query, {})[0] if row.key == records[0]] == [None]
+    owner.execute("DELETE FROM hub.subscription_sample WHERE credential_id = %s AND owner_id = %s", (records[0], other))
+    keys.execute("UPDATE hub.subscription_sample SET stored_at = stored_at - interval '1 day'")
+    keys.hub.clock.advance(300)
+    done = run_pass(keys.hub)
+    assert done.filled == len(courses.STEPS)
+    assert keys.rows("SELECT discovered FROM hub.subscription_course_pass") == [(True,)]
+    assert _scopes_of(keys, records[0]) == {courses.record_scope(user)}
+    span = courses.window(300, keys.hub.clock())
+    query = {"since": format_time(span.until - timedelta(days=1)), "until": format_time(span.until), "step": "300"}
+    found, _prepared = _request(keys, user, query, {})
+    assert {key for _row, _columns, key in found} == {courses.record_series(record) for record in records}
+    _course_holds(keys, user, query)
 
 
 def _samples_of(keys: Keys, record: str, owner: Any, moments: list[datetime], used: float) -> None:
@@ -556,7 +690,8 @@ def _live_parts(keys: Keys, user: str, span: history.Query, records: dict[str, s
 
 
 def _stored_parts(keys: Keys, span: history.Query) -> dict[str, tuple[datetime, list[bool], summary.Columns]]:
-    """Every prepared series of the step of `span`: its preparation, the steps of `span` it holds and its parts."""
+    """Every prepared series of the step of `span`: its preparation, the steps of `span` it holds and its parts (not
+    the rows of a record with a sample of another owner, `courses.FOREIGN`, which hold no step)."""
     count = history.steps_of(span)
     rows = keys.rows("SELECT series FROM hub.subscription_course_series WHERE step = %s", span.step)
     with keys.hub.pool.connection() as connection:
@@ -564,6 +699,7 @@ def _stored_parts(keys: Keys, span: history.Query) -> dict[str, tuple[datetime, 
     return {
         key: (series.prepared_at, _held(series, span, count), summary.prepared_columns(series, span, count))
         for key, series in found.items()
+        if series.scope != courses.FOREIGN
     }
 
 
@@ -830,15 +966,21 @@ def _rows_hold(scene: _Scene, names: dict[str, str], label: str, at_last_pass: L
     live: Live = {}
     for step in courses.STEPS:
         window_of = courses.window(step, now)
-        for first in (0, scene.rng.randrange(1, history.steps_of(window_of))):
+        whole = history.steps_of(window_of)
+        cut = scene.rng.randrange(0, whole - 1)
+        cut_since = window_of.since + timedelta(seconds=cut * step)
+        # Review 2 of #2028 at 46899235: also a span whose end cuts its last step, half a second after a whole second
+        cut_until = cut_since + timedelta(seconds=scene.rng.randrange(1, (whole - cut) * step), milliseconds=500)
+        spans = [(0, window_of.until), (scene.rng.randrange(1, whole), window_of.until), (cut, cut_until)]
+        for first, until in spans:
             since = window_of.since + timedelta(seconds=first * step)
-            query = {"since": format_time(since), "until": format_time(window_of.until), "step": str(step)}
+            query = {"since": format_time(since), "until": format_time(until), "step": str(step)}
             found, course = _request(keys, scene.writer, query, names)
             expected_rows = _reference(keys, scene.writer, query, names).by_key()
             asked = history.checked(query["since"], query["until"], query["step"], now)
             count = history.steps_of(asked)
             starts = [summary.ms_of(asked.since) + index * step * 1000 for index in range(count)]
-            if first == 0:
+            if until == window_of.until and first == 0:
                 live[step] = {
                     row.key: {start: _step(expected_rows[row.key], index) for index, start in enumerate(starts)}
                     for row, _columns, _key in found
@@ -855,8 +997,11 @@ def _rows_hold(scene: _Scene, names: dict[str, str], label: str, at_last_pass: L
                     continue
                 assert at_last_pass is not None, tag
                 held = _held(series, asked, count)
+                tail = summary.last_step(asked) is not None
                 for index, start in enumerate(starts):
                     expected = at_last_pass[step][row.key][start] if held[index] else (summary.NO_SAMPLE, None, None)
+                    if tail and index == count - 1 and held[index]:  # a step the end cuts: from its samples
+                        expected = _step(expected_rows[row.key], index)
                     assert _step(columns, index) == expected, (tag, index)
     return live
 

@@ -528,8 +528,12 @@ def _params(query: Query, **more: Any) -> dict[str, Any]:
 
 
 def steps_of(query: Query) -> int:
-    """The steps of a span, the last one cut at its end (`PIECE_STEPS`)."""
-    return -(-int((query.until - query.since).total_seconds()) // query.step)
+    """The steps of a span, the last one cut at its end (`PIECE_STEPS`), counted from the span's length in ms as the
+    course counts its times (`agent_hub.subscriptions.summary.series_steps`, `course_values`): a span that ends half a
+    second after a step has that step too (Review 2 of #2028 at 46899235: whole seconds counted one step fewer than the
+    chart's times)."""
+    length = (query.until - query.since) // timedelta(milliseconds=1)
+    return max(0, -(-length // (query.step * 1000)))
 
 
 def own_rows(
@@ -575,6 +579,16 @@ def named_rows(connection: Connection, org: UUID, labels: list[str], query: Quer
         return []
     params = _params(query, org=org, labels=labels)
     return [row for statement in (NAMED_BEFORE, NAMED_SAMPLES) for row in connection.execute(statement, params)]
+
+
+def file_tail_rows(connection: Connection, org: UUID, labels: list[str], query: Query) -> list[tuple[Any, ...]]:
+    """The rows of `operator_rows` of an organization's token files `labels` only (`LABEL_BEFORE`, `NAMED_SAMPLES`),
+    in a span on no grid of the buckets: the last step of a request's span that its end cuts, which the request computes
+    from the samples of its prepared token files (`agent_hub.subscriptions.summary.last_step`)."""
+    if not labels:
+        return []
+    params = _params(query, org=org, labels=labels)
+    return [row for statement in (LABEL_BEFORE, NAMED_SAMPLES) for row in connection.execute(statement, params)]
 
 
 def file_devices(connection: Connection, org: UUID) -> dict[str, tuple[str, ...]]:

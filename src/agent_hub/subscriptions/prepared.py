@@ -17,8 +17,11 @@ those series from there, and what a pass did is done, so passes that each do par
 **Scope.** Only two kinds of series are prepared (option 3 of #2028): a record's own samples and a token file. A
 record's series reads only the samples stored under the record's owner (`history.record_rows`, as the request reads the
 caller's own samples), and only a record without a sample stored under another owner has one (`OWNERS`, `foreign`):
-the series of a record that has such a sample is removed (`DROP`) and the request computes that record from its
-samples, as it does the subscriptions of other owners and a record named like a token file. A token file's series
+the rows of a record that has such a sample hold no step and the scope `courses.FOREIGN` (`_mark`), and the request
+computes that record from its samples, as it does the subscriptions of other owners and a record named like a token
+file; the rows keep the record among the known series, so a pass prepares it again once it has no such sample. A
+series of a pass that failed before its row (`PASSED`) while no pass has stored one is computed again over its whole
+window: no later pass reads the samples stored since it (`unpassed`). A token file's series
 reads the samples of the devices of the operator's granted organizations that list the file now. Both change without
 any new sample (a transfer of the record to another owner; a device drops or adds the file, a device is added or
 removed, an organization is granted or no longer granted).
@@ -231,9 +234,6 @@ OWNERS = f"SELECT c.id, c.owner_id, {FOREIGN} FROM hub.credential c WHERE c.id =
 of their series; and whether a record has a sample of another owner (`FOREIGN`): such a record has no series, its
 course is computed by the request (option 3 of #2028: its own samples and a former owner's sample before the span, the
 rule of develop, would make a stored step depend on the start of the window)."""
-DROP = "DELETE FROM hub.subscription_course_series WHERE series = ANY(%s)"
-"""The series of records that have a sample of another owner (`_drop`; at most `WRITE_BATCH` keys of each step through
-the primary key): a request then computes their course from the samples."""
 STORE = (
     "INSERT INTO hub.subscription_course_series (series, step, since, prepared_at, codes, general, fable, scope)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (series, step) DO UPDATE SET since = EXCLUDED.since,"
@@ -461,12 +461,21 @@ def _owners(context: Any, records: list[str]) -> tuple[dict[str, str], set[str]]
     return found, foreign
 
 
-def _drop(context: Any, keys: list[str]) -> None:
-    """Remove the series `keys` of every step (`DROP`), `WRITE_BATCH` keys per transaction."""
-    ordered = sorted(keys)
-    for first in range(0, len(ordered), WRITE_BATCH):
-        with transaction(context.pool) as connection:
-            connection.execute(DROP, (ordered[first : first + WRITE_BATCH],))
+def _mark(context: Any, now: datetime, known: Mapping[tuple[str, int], Known], records: set[str]) -> None:
+    """The rows of the records `records` (each with a sample of another owner) of every step, of the scope
+    `courses.FOREIGN` without a step (`STORE`, `WRITE_BATCH` rows per transaction), where a row has another scope or is
+    missing: no request takes them, and the record stays among the known series (`KNOWN`), so a later pass prepares it
+    again over its whole window (`_start`, another scope) once it has no such sample, also without a new sample
+    (Review 2 of #2028 at 46899235: a removed series was neither known nor stored since, and discovery runs once)."""
+    values = [
+        (key, step, courses.window(step, now).since, now, b"", b"", b"", courses.FOREIGN)
+        for key in sorted(courses.record_series(record) for record in records)
+        for step in courses.STEPS
+        if (key, step) not in known or known[(key, step)][2] != courses.FOREIGN
+    ]
+    for first in range(0, len(values), WRITE_BATCH):
+        with transaction(context.pool) as connection, connection.cursor() as cursor:
+            cursor.executemany(STORE, values[first : first + WRITE_BATCH])
 
 
 def _redo(context: Any, left: dict[tuple[str, int], datetime]) -> None:
@@ -550,11 +559,17 @@ class _Scope:
     taken: set[tuple[str, int]] = field(default_factory=set)
     """The series and steps this pass prepares or leaves over its budget; a computation left on any other is
     cleared (`_forget`)."""
+    unpassed: bool = False
+    """No pass has stored its row yet (`PASS`): every stored series is of a pass that failed before it, which no later
+    pass read the samples stored since for (`_dirty` reads back from the last pass's row only), so each is computed
+    again over its whole window (Review 2 of #2028 at 46899235: a late sample of a step before that pass's now stayed
+    out)."""
 
     def start(self, key: str, dirty: datetime | None, window: history.Query, scope: str) -> datetime:
         """Where the series `key` of the step of `window` is computed from (`_start`), taken by this pass."""
         self.taken.add((key, window.step))
-        return _start(self.known.get((key, window.step)), dirty, window, scope, self.last)
+        known = None if self.unpassed else self.known.get((key, window.step))
+        return _start(known, dirty, window, scope, self.last)
 
     def leave(self, keys: list[str], step: int, start: datetime) -> None:
         """The computations of the series `keys` from `start`, left over the budget: counted, and kept for a later
@@ -676,11 +691,12 @@ def prepare_courses(context: Any) -> Pass:
     if not discovered:
         records |= set(_discovered(context))
     owners, foreign = _owners(context, sorted(records))
-    # a record with a sample of another owner has no series (`OWNERS`): its course is computed by the request
-    _drop(context, sorted({courses.record_series(record) for record in foreign} & {key for key, _step in known}))
+    # a record with a sample of another owner has no series (`OWNERS`): its course is computed by the request, and its
+    # rows of no step keep it known until it has none (`_mark`)
+    _mark(context, now, known, foreign)
     records &= set(owners)  # a record that is gone has no row to show its series
     records -= foreign
-    scope = _Scope(began, now, known, done, devices, last=passed)
+    scope = _Scope(began, now, known, done, devices, last=passed, unpassed=found is None)
     for step in courses.STEPS:
         window = courses.window(step, now)
         _advance_records(context, scope, {record: dirty.get(record) for record in records}, owners, window)

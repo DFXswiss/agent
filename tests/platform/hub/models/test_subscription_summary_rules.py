@@ -10,7 +10,7 @@ import itertools
 import random
 import time
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -822,8 +822,9 @@ def test_the_course_from_the_database_rows_is_the_one_from_the_samples() -> None
     assert summary.compute(summary.Inputs(rows), query, now)["general"]["history"] is None
 
 
-@pytest.mark.timing  # it bounds a whole read of 200 subscriptions over 90 days from the database's rows
-def test_the_summary_of_200_subscriptions_over_90_days_from_the_database_rows_takes_little_time() -> None:
+def _ninety_days_of_rows() -> tuple[list[Row], list[tuple[Any, ...]], datetime, summary.Query]:
+    """200 subscriptions with a sample in every step of 6 hours over 90 days (72,200 rows of the database) and the
+    query of the range of 90 days with its preview of 90 days."""
     rows = [row(f"0193002d-0000-7000-8000-{index:012d}") for index in range(MAX_SUBSCRIPTIONS)]
     step = 21_600
     since = NOW - 361 * step * 1000
@@ -835,6 +836,27 @@ def test_the_summary_of_200_subscriptions_over_90_days_from_the_database_rows_ta
             database.append((item.key, summary.EPOCH + timedelta(milliseconds=at), reading, state, state))
     now = summary.EPOCH + timedelta(milliseconds=NOW)
     query = summary.checked({"since": summary.when(since) or "", "step": str(step), "ahead": str(90 * 86_400)}, now)
+    return rows, database, now, query
+
+
+@pytest.mark.timing  # it bounds a whole read of 200 subscriptions over 90 days from the database's rows
+def test_the_summary_of_200_subscriptions_over_90_days_from_the_database_rows_takes_little_time() -> None:
+    """The request's whole computation (`summary.compute`) of 200 subscriptions over 90 days, every row computed from
+    its 361 samples as develop computed it (no row has a prepared series: a subscription of another owner, a record
+    that came back), with the rest of the summary and the preview of 90 days: the bound of develop, unchanged."""
+    rows, database, now, query = _ninety_days_of_rows()
+    countable = [item for item in rows if not summary.unverifiable(item)]
+    computed = summary.PreparedCourse({}, [None] * len(countable))
+    started = time.perf_counter()
+    found = summary.compute(summary.Inputs(rows, database, [], computed), query, now)
+    elapsed = time.perf_counter() - started
+    assert len(found["general"]["history"]["x"]) == 361
+    assert elapsed < 2.5
+
+
+@pytest.mark.timing  # it bounds the job's computation of 200 subscriptions over 90 days from the database's rows
+def test_the_course_of_200_subscriptions_over_90_days_from_the_database_rows_takes_little_time() -> None:
+    rows, database, now, query = _ninety_days_of_rows()
     assert query.span is not None
     # the computation of the job that prepares the course from the rows (`agent_hub.subscriptions.prepared`): the
     # samples (`course_of`) and every row's part of every step (`series_steps`), then the lines (`course_values`)

@@ -1617,6 +1617,37 @@ class Inputs:
     own: list[tuple[Any, ...]] | None = None
     files: list[list[tuple[Any, ...]]] | None = None
     prepared: PreparedCourse | None = None
+    tail: Tail | None = None
+
+
+@dataclass(frozen=True)
+class Tail:
+    """The last step of a span that its end cuts (`last_step`), of the rows whose prepared series holds it: their keys
+    and the database's rows of their samples in that step (`own`: `history.own_rows` of the records, `files`: per
+    granted organization `history.file_tail_rows`), which the request computes as it computes a row without a series."""
+
+    keys: frozenset[str]
+    own: list[tuple[Any, ...]]
+    files: list[list[tuple[Any, ...]]]
+
+
+def last_step(span: history.Query) -> history.Query | None:
+    """The last step of `span` from its start to `until` when `until` cuts it (a span of no whole number of steps, as
+    the default end now gives it), else None. A prepared series holds the whole step, computed from the samples up to
+    the step's end, which lie after `until`: the request computes that step of its prepared rows from their samples
+    before `until`, as it computes a row without a series (Review 2 of #2028 at 46899235)."""
+    start = span.since + timedelta(seconds=(history.steps_of(span) - 1) * span.step)
+    if start + timedelta(seconds=span.step) <= span.until:
+        return None
+    return history.Query(start, span.until, span.step)
+
+
+def holds(series: courses.Series | None, moment: datetime, step: int) -> bool:
+    """`series` holds the step that starts at `moment`."""
+    if series is None:
+        return False
+    index = int((moment - series.since).total_seconds()) // step
+    return 0 <= index < len(series.codes)
 
 
 def series_key(row: Row, user: UUID | str, named: Iterable[str] = ()) -> str | None:
@@ -1777,9 +1808,11 @@ def read(
         else key
         for row, key in zip(countable, wanted, strict=True)
     ]
+    course = PreparedCourse(series, keys, courses.filled(connection), scopes)
+    tail = _tail(connection, user, countable, course, span, orgs=found.orgs, programs=programs)
     computed = [row for row, key in zip(countable, keys, strict=True) if key is None]
     if not computed:
-        return Inputs(rows, prepared=PreparedCourse(series, keys, courses.filled(connection), scopes))
+        return Inputs(rows, prepared=course, tail=tail)
     # the reads of the request before #2028, of these rows only: the caller's samples of each (`OWN_SAMPLES`, also of
     # a subscription of another owner, as before), every sample of the subscriptions of other owners, the token files
     # a record is named like
@@ -1790,7 +1823,40 @@ def read(
     names = {row.name for row in computed if row.name is not None}
     labels = [label for label in found.labels if name_key(label) in names]
     files = [history.named_rows(connection, org, labels, span) for org in found.orgs] if labels else []
-    return Inputs(rows, records, files, PreparedCourse(series, keys, courses.filled(connection), scopes))
+    return Inputs(rows, records, files, course, tail)
+
+
+def _tail(
+    connection: Connection,
+    user: UUID,
+    countable: Sequence[Row],
+    course: PreparedCourse,
+    span: history.Query,
+    *,
+    orgs: Sequence[UUID],
+    programs: bool,
+) -> Tail | None:
+    """The samples of the last step of `span` that its end cuts (`last_step`) of the rows whose prepared series holds
+    that step (`prepared_steps` takes their parts from it), restricted to them as `read` reads a row without a series:
+    an own record's samples (`history.own_rows`), a token file's by its rule (`history.file_tail_rows`); None when the
+    span ends with a whole step or no such row is prepared."""
+    step = last_step(span)
+    if step is None:
+        return None
+    held = [
+        row
+        for row, key in zip(countable, course.keys, strict=True)
+        if key is not None
+        and holds(courses.of_scope(course.series.get(key), course.scopes.get(key, "")), step.since, span.step)
+        and (row.source != "operator" or course.filled_at is not None)
+    ]
+    if not held:
+        return None
+    records = [UUID(row.key) for row in held if row.source != "operator"]
+    labels = [row.key.removeprefix("operator:") for row in held if row.source == "operator"]
+    own = history.own_rows(connection, user, step, families=programs, records=records)
+    files = [history.file_tail_rows(connection, org, labels, step) for org in orgs] if labels else []
+    return Tail(frozenset(row.key for row in held), own, files)
 
 
 def owner_keys(rows: Sequence[Row]) -> list[str]:
@@ -1947,12 +2013,29 @@ def course_steps(
 ) -> tuple[list[Columns], datetime | None]:
     """Each row's `Columns` that verifies (`unverifiable`), in the order of the rows: from its prepared series
     (`prepared_steps`), or from its samples read in the request's transaction (`live`: `course_of` and `series_steps`
-    of those rows, as the request computed every row before #2028), with the oldest preparation of the series used."""
+    of those rows, as the request computed every row before #2028), with the oldest preparation of the series used. A
+    last step that the span's end cuts is computed from the samples of that step (`Inputs.tail`, `last_step`) also for
+    a row whose series holds it, never taken from the series."""
     countable = [row for row in inputs.rows if not unverifiable(row)]
     found, prepared_at = prepared_steps(countable, prepared, span)
     computed = live(countable, prepared)
     rest = iter(series_steps(course_of(inputs, span), computed, span, now, variants=variants) if computed else ())
-    return [next(rest) if columns is None else columns for columns in found], prepared_at
+    steps = [next(rest) if columns is None else columns for columns in found]
+    tail, step = inputs.tail, last_step(span)
+    if tail is None or step is None:
+        return steps, prepared_at
+    cut = [row for row in countable if row.key in tail.keys]
+    course = course_of(Inputs(cut, tail.own, tail.files), step)
+    ends = dict(zip((row.key for row in cut), series_steps(course, cut, step, now, variants=variants), strict=True))
+    for index, row in enumerate(countable):
+        if row.key in ends:
+            columns, end = steps[index], ends[row.key]
+            steps[index] = Columns(
+                columns.codes[:-1] + end.codes,
+                [*columns.general[:-1], *end.general],
+                [*columns.fable[:-1], *end.fable],
+            )
+    return steps, prepared_at
 
 
 def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
