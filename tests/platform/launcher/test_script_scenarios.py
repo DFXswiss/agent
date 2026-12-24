@@ -1081,7 +1081,11 @@ def test_a_vm_without_a_living_driver_fails_the_rehearsal(device: Device) -> Non
 @pytest.mark.parametrize(
     ("last", "passes", "message"),
     [
-        ("last terminating signal = Killed: 9", True, "launchd names the rehearsal's kill -9 as the launcher's last end"),
+        (
+            "last terminating signal = Killed: 9",
+            True,
+            "launchd names the rehearsal's kill -9 as the launcher's last end",
+        ),
         ("last exit code = 0", True, "PASS"),
         ("last exit code = 78", False, "xpcproxy ended the launcher with exit 78"),
         ("last terminating signal = Terminated: 15", False, "another last end of the launcher than the rehearsal's"),

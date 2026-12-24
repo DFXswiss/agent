@@ -110,8 +110,8 @@ call, a host agent's pid file, the order file beside an instance and its lima.ya
 
 def test_every_kept_file_is_read_within_its_bound_and_never_through_a_link() -> None:
     """The files the launcher reads back (its markers and call records, Lima's pid file and lima.yaml, the order file)
-    go through whole.Read with a bound of their kind: no link is followed, no special file is opened to block, and a file
-    beyond its bound is no file of its kind (whole.ErrInvalid), told apart from a read that failed."""
+    go through whole.Read with a bound of their kind: no link is followed, no special file is opened to block, and a
+    file beyond its bound is no file of its kind (whole.ErrInvalid), told apart from a read that failed."""
     files = go_files()
     read = files["internal/whole/whole.go"]
     assert "syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)" in read
