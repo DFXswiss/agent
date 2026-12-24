@@ -271,6 +271,8 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
   A delivery that fails again in the replay keeps its object's reason open or opens one when the object has none of that cause; only a reason of kind `delivery` is not recorded again.
   A replayed delivery that applies without error repairs its object's reasons up to its own `seq` when its fact is new or newer, and a `label` `created` repairs its label's; a tie repairs nothing.
   Corrected on 2026-12-24 (follow-up of the second review of #2256): a replayed fact that changes nothing repairs only the reasons of its own delivery (`store.REPAIR_OWN`), so a stale fact that arrived later never closes the reason of another delivery that still fails.
+  Corrected on 2026-12-24 (second review of #2432): a `label` `created` whose label is held already changes nothing and repairs only the reasons of its own delivery as well.
+  A delivery that fails again in the replay while the open reason of its object and cause names a later delivery, which the replay has not reached, takes the reason over (`store.SUPERSEDE`: the later one's is closed, one at the replayed delivery opened), so the later delivery's repair of itself leaves the earlier failure its reason; a later delivery that fails again takes it back.
 
 ### 4.2 The projector
 

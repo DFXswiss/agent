@@ -13,7 +13,8 @@ deliveries in the same order write the same rows (the projector's rebuild replay
   (`END_REVIEW`);
 - the reason of a delivery the projector could not apply names the newest failing delivery of its object and cause: a
   later failure supersedes an open one (`SUPERSEDE`: closed, and one at the later delivery opened), so a replay's
-  `REPAIR` of an earlier delivery never closes the reason of a later one that still fails;
+  `REPAIR` of an earlier delivery never closes the reason of a later one that still fails; a delivery that fails
+  again in a replay takes the reason over from a later one the replay has not reached (`SUPERSEDE`);
 - `OPEN`, `CLOSE`, `REPAIR`, `REPAIR_OWN` and `SUPERSEDE` move the running totals of the open reasons by kind and
   cause in the same
   statement (`hub.gh_total`, `agent_hub.ghmirror.totals`), so the figures count no reason;
@@ -247,7 +248,7 @@ OPEN = (
 """The opening of a reason; `head_sha` is the commit a reason of S4's kinds names (`Subject.head_sha`), else NULL."""
 SUPERSEDE = (
     "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %(now)s, closed_seq = %(seq)s WHERE kind = %(kind)s"
-    " AND object_id = %(object)s AND owner = %(owner)s AND cause = %(cause)s AND closed_at IS NULL AND seq < %(seq)s"
+    " AND object_id = %(object)s AND owner = %(owner)s AND cause = %(cause)s AND closed_at IS NULL AND seq <> %(seq)s"
     " RETURNING kind, cause),"
     " o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, detail, seq, opened_at,"
     " head_sha) SELECT %(id)s, kind, %(object)s, %(repository)s, %(owner)s, cause, %(detail)s, %(seq)s, %(now)s,"
@@ -256,10 +257,13 @@ SUPERSEDE = (
     " sum(n) FROM (SELECT kind, cause, -1 AS n FROM c UNION ALL SELECT kind, cause, 1 FROM o) m GROUP BY kind, cause"
     " ON CONFLICT (figure, label, name) DO UPDATE SET count = hub.gh_total.count + EXCLUDED.count"
 )
-"""A later delivery that fails for an object with an open reason of the same cause: the older reason is closed by it
-and one at its `seq` opened in its place, in one statement with the totals' move, so the open reason always names the
-newest failing delivery and a replay's `REPAIR` of an earlier one never closes it (`gh_sync_reason` keeps every row,
-closed once)."""
+"""A delivery that fails for an object with an open reason of the same cause from another delivery: that reason is
+closed by it and one at its `seq` opened in its place, in one statement with the totals' move (`gh_sync_reason` keeps
+every row, closed once). Outside a rebuild the other delivery is an earlier one, as the projector takes the deliveries
+in the order of `seq`: the open reason names the newest failing delivery, and a replay's `REPAIR` of an earlier one
+never closes it. In a rebuild's replay the open reason may name a later delivery, not replayed yet: the reason then
+names the replayed delivery that fails again, so the later one's own repair (`REPAIR_OWN`) never closes the only
+reason of the earlier failure; when the later delivery fails again too, its replay takes the reason back."""
 FIND_OPEN = (
     "SELECT cause FROM hub.gh_sync_reason WHERE kind = %s AND object_id = %s AND owner = %s AND closed_at IS NULL"
 )
@@ -349,16 +353,18 @@ def note_reason(
     connection: Any, subject: Subject, cause: str, seq: int, now: datetime, *, detail: str | None = None
 ) -> None:
     """The reason of a delivery the projector could not apply: recorded closed for a delivery whose object cannot be
-    read (`record_reason`), else opened for the object; when the object has an open one of the same cause from an
-    earlier delivery, that one is superseded by one at this delivery (`SUPERSEDE`), so the open reason always names the
-    newest failing delivery. A replay calls it too for a delivery that fails again, for kind `delivery` only where the
-    record names a commit no record of its delivery names yet (S4, `agent_hub.ghmirror.projector._failed`)."""
+    read (`record_reason`), else opened for the object; when the object has an open one of the same cause from
+    another delivery, that one is superseded by one at this delivery (`SUPERSEDE`), so the open reason names the
+    failing delivery the projector took last: the newest one outside a rebuild. A replay calls it too for a delivery
+    that fails again - also where the open reason names a later delivery the replay has not reached -, for kind
+    `delivery` only where the record names a commit no record of its delivery names yet (S4,
+    `agent_hub.ghmirror.projector._failed`)."""
     if subject.kind == "delivery":
         record_reason(connection, subject, cause, seq, now, detail=detail)
         return
     if cause not in open_causes(connection, subject):
         open_reason(connection, subject, cause, seq, now, detail=detail)
-    else:  # the statement supersedes the open reason only when it names an earlier delivery
+    else:  # the statement supersedes the open reason only when it names another delivery
         connection.execute(
             SUPERSEDE,
             {
@@ -604,11 +610,10 @@ def _pull(step: _Step, pull: PullFact) -> None:
 def _labels(step: _Step, labels: tuple[LabelFact, ...], *, created: bool = False) -> None:
     """The labels a pull request or a `label` `created` (`created`) names, inserted when new (their changes come with
     `label` `edited` and `deleted`); a replayed `label` `created` repairs the reasons its failed first projection left
-    on the label (`_Step.repair`), as it applies without error."""
-    if created and not step.record:
-        for entry in labels:
-            step.repair(step.subject("label", entry.id, entry.repository_id))
-    step.connection.execute(
+    on the label (`_Step.repair`), as it applies without error: up to its delivery where it inserts the label, and
+    only its own delivery's (`own`) where the label is held already and the insert changes nothing, so the reason of
+    another delivery that still fails stays open."""
+    inserted = step.connection.execute(
         ADD_LABELS,
         (
             step.delivery.owner,
@@ -620,7 +625,10 @@ def _labels(step: _Step, labels: tuple[LabelFact, ...], *, created: bool = False
             [entry.color for entry in labels],
             [fact_digest(entry) for entry in labels],
         ),
-    )
+    ).rowcount
+    if created and not step.record:
+        for entry in labels:  # a `label` `created` names one label
+            step.repair(step.subject("label", entry.id, entry.repository_id), own=inserted < len(labels))
 
 
 def _label(step: _Step, entry: LabelFact) -> None:
