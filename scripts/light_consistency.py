@@ -308,7 +308,12 @@ def raise_guard() -> int:
 
 def touched_guard(what: str) -> int:
     """What this change touches, each measured or run again (`TOUCHED_GUARDS`). It reads the history `raise_guard`
-    fetched. Without that history (exit 2) a run outside GitHub Actions goes on, as there."""
+    fetched. Without that history (exit 2) a run outside GitHub Actions goes on, as there. A merge queue tests one
+    squashed commit, which no longer shows the rows the branch entered, so the heavy test runs are judged on the head of
+    the pull request only."""
+    if what == "heavy test runs" and os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
+        print(f"touched {what}: judged on the head of the pull request")
+        return 0
     done = subprocess.run([sys.executable, *TOUCHED_GUARDS[what]], cwd=ROOT, check=False)
     if done.returncode == 2 and os.environ.get("GITHUB_ACTIONS") != "true":
         print(f"touched {what} not checked: no git history of origin/develop here", file=sys.stderr)

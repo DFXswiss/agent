@@ -28,6 +28,7 @@ hub/basics,0,0,,
 hub/billing and costs,0,0,,
 hub/boards,0,0,,
 hub/boards: room and unseen,0,0,,
+hub/calls,2026-12-24T18:26:55Z,86.642,1,pass
 hub/capacity,0,0,,
 hub/capacity: rebalance and run placement,0,0,,
 hub/capacity: work start,0,0,,
@@ -44,8 +45,8 @@ hub/contexts: pull request watch,0,0,,
 hub/coordinator,0,0,,
 hub/core,0,0,,
 hub/credentials,0,0,,
-hub/credentials: device login occupancy,0,0,,
-hub/credentials: own login occupancy,0,0,,
+hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass
+hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 hub/credentials: program login,0,0,,
 hub/crypto and db,0,0,,
 hub/dates and events,0,0,,

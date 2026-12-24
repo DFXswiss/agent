@@ -2279,7 +2279,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die leichten Prüfungen.
   Vor jedem Merge von `staging` → `main` sind auf genau seinem Head ein Release-Review und das Cloudflare-Security-Review bestanden.
   Dazu braucht er seit 2026-12-24 in jedem Kern-Repository frische Ergebnisse der aufwendigen Tests, wie [What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) sagt.
-  Die aufwendigen Plattform-Prüfungen des CI-Controllers startet dort seit 2026-12-21 der Controller selbst (ADR-1929, unten).
+  Die aufwendigen Plattform-Prüfungen des CI-Controllers startet der Controller dort seit 2026-12-21 selbst, aber nur für ein Repository, dessen Eintrag die Release-Regel `staging>main` nennt, also nie für `DFXswiss/agent` (ADR-1929 und ADR-2559, unten).
   Keine andere Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
