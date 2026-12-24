@@ -435,9 +435,12 @@ The platform's view, the monitoring and every other reader of `store.views` go b
 The store runs the same statements either way, and no contract, lane, rate or floor formula changes.
 
 - The daemon decides its limit, remaining, reset, floors, their end and the sessions together in one place (`quota.Budget.basis`), so every one of them comes from the window of the figures it goes by; `current`, `low`, `left`, `fair`, `recheck` and `hold` read them from there, and no other place decides floors.
-- A word of another window than the answered view's, heard after the report, that shows more used than the view has no floors of the hub yet: it is compared with the view's floors of a window from its start (`following`), the highest the hub's floors reach for the rates it measured, and with the daemon's own floors where a view names none.
+- A word of another window than the answered view's - heard after the report, or after the view's reset while the view has not run out - has no floors of the hub yet: it is compared with the view's floors of a window from its start (`following`), the highest the hub's read and fair floors reach for the rates it measured, and with the daemon's own floors where a view names none.
 - Where that word's limit is higher than the view's, each of those floors is scaled up to it and rounded up, so no read passes that window's write reserve: a floor's limit parts grow in proportion to the limit, and its rate parts do not depend on it.
-- Such a hold ends at the latest when that view runs out (`view.VALID_FOR_S`, 60 s; `quota.Budget.recheck`), and the next answer (`view.NEXT_S`, 10 s) is the view of the new word's window with its own floors.
+- Background work gets the following floor without the hub's pacing (`view.floors` with `background_spent` 0), since the daemon does not know what background work that window already counted; the hub's paced floor of that window comes with its next answer.
+- Following floors hold at most until the view that named them runs out, `valid_for` after that answer arrived (`budgets.take`; the hub's `view.VALID_FOR_S`, 60 s), and the next answer the daemon takes (`next`, `view.NEXT_S`, 10 s) is the view of its word's window with its own floors, the paced background floor included.
+- Without that answer the daemon's own floors follow, also without pacing, as for a hub out of reach before; and a word that names another window again after that report starts the same at most 60 s anew.
+- The daemon counts each request in the window its own answer names (`quota.Budget.spend` after the client noted the answer, also on the streaming paths): only a request of the view's window is taken from the view, and a session's reads count per window, so the fair share compares a session's reads of the window the daemon goes by alone; a window that has ended is dropped.
 - A new word that shows less used than the answer is no mismatch: the daemon goes by the answer, its reset and its floors.
 - A daemon's word of an ended window or with limit 0 gives the newest word's window; an old reading of a window that has not ended still counts, as for the daemon.
 - A write never waits, and the read floor stays the write reserve, now of the window the daemon goes by.
@@ -454,7 +457,8 @@ Which of the paths above named it is not recorded either, so this addendum chang
 
 Open: whether GitHub's two resets of one installation are two buckets or two readings of one bucket; the data suggests two budgets in use, and neither the code nor GitHub's documentation shows it.
 Tests: `tests/platform/hub/test_github_budgets_one_window.py` uses the recorded limit, remainders and resets and sets the order of `seen` per case, as the two cases the data shows: the newest word in another window than the daemon's own, and the newest word in its own window.
-It covers the view and the daemon's scheduler, the most used of a window, ended and old words, a word heard after the answer in both directions and switching back and forth, a later word of a higher limit than the view's, and one table of cases that pins `view.goes_by_own` against `quota.Budget.current`.
+It covers the view and the daemon's scheduler, the most used of a window, ended and old words, a word heard after the answer in both directions and switching back and forth, and one table of cases that pins `view.goes_by_own` against `quota.Budget.current`.
+It also covers a later word of a higher limit than the view's on both sides of the answered reset, reads counted in the other window, and a session's reads of another window.
 `tests/platform/hub/monitoring/test_github_budgets_one_window.py` takes two devices through the route and the store with the platform's view unchanged, and one device with two reporters whose row holds the later window; `tests/platform/runner/github/test_budget_floor_log.py` takes the daemon's line; each is red on the state before.
 
 ## Rejected alternatives

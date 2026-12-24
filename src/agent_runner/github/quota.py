@@ -429,8 +429,8 @@ class Shared:
     window that follows the reset (`following`: held operations go on at the reset, all at once, before the next view
     arrives), whether the
     hub raised the low alarm (`low`), and the wall-clock time until which the view holds (`until`: the hub's
-    `valid_for` after the answer arrived). `spent` is what this daemon counted since the view arrived: it is taken
-    from `remaining`."""
+    `valid_for` after the answer arrived). `spent` is what this daemon counted in the view's window since the view
+    arrived (`Budget.spend`): it is taken from `remaining`."""
 
     limit: int
     remaining: int
@@ -467,8 +467,8 @@ def _more_used(found: tuple[int, int, float | None], other: tuple[int, int, floa
 
 @dataclass
 class Budget:
-    """GitHub's last word on one resource of one account (module docstring), the counted requests of each session
-    in the window that ends at `window` (`spent`, for the fair share) and the hub's view of the budget across every
+    """GitHub's last word on one resource of one account (module docstring), the counted reads of each session per
+    window, by the window's reset (`spent`, for the fair share), and the hub's view of the budget across every
     daemon (`shared`). `seen` is the wall-clock time of GitHub's last word; `counted`, `held` and `longest` are the
     counted requests, the holds and the longest hold per lane since the last report to the hub (`drained`)."""
 
@@ -476,8 +476,7 @@ class Budget:
     remaining: int | None = None
     reset: float | None = None
     blocked_until: float = 0.0
-    window: float | None = None
-    spent: dict[str, int] = field(default_factory=dict)
+    spent: dict[float | None, dict[str, int]] = field(default_factory=dict)
     shared: Shared | None = None
     seen: float | None = None
     counted: dict[str, int] = field(default_factory=dict)
@@ -519,39 +518,36 @@ class Budget:
     def basis(self, now: float) -> Basis | None:
         """The one place where the limit, the remaining, the reset and the floors the scheduler goes by are decided
         together, so they come from one window (module docstring, "Shared view"; ADR-1051 addendum of 2026-12-24).
-        Of GitHub's last word to this daemon while its window has not ended and the hub's view while it holds (its
-        remaining less what this daemon counted since), the one that shows the most used (`_more_used`, as the hub's
-        `view.limit_and_remaining`: an App installation's limit can change within a window, and a word before the
-        change must not lend its remaining to the new limit); while the limits agree the lower remaining. The view
-        comes with its reset, floors, end and sessions, and so does a word of its window (the same reset, or none
-        named). A word of another window, heard after the report, has no floors of the hub yet: it gets the view's
-        floors of a window from its start (`Shared.following`, the highest the hub's floors reach for the rates it
-        measured), each scaled up to the word's own limit where that is higher than the view's (the hub's floors grow
-        with the limit at most in proportion), until that view runs out (`Basis.until`), and the next answer is the
-        view of its window (`agent_hub.github_budgets.view.window_for`); without them the daemon's own floors.
-        Without a view the word with the hub's floors `_named` names, else the daemon's own. None while neither names
-        a budget (the quota is full)."""
+        Of GitHub's last word to this daemon while its window has not ended and the hub's view while its window has
+        not ended either (`view`; its remaining less what this daemon counted in it since), the one that shows the
+        most used (`_more_used`, as the hub's `view.limit_and_remaining`: an App installation's limit can change within
+        a window, and a word before the change must not lend its remaining to the new limit); while the limits agree
+        the lower remaining. The view comes with its reset, floors, end and sessions, and so does a word of its window
+        (the same reset, or none named). A word of another window - heard after the report, or after the view's reset
+        while the view has not run out - has no floors of the hub yet: it gets the view's floors of a window from its
+        start (`Shared.following`, the highest the hub's read floors reach for the rates it measured), each scaled up
+        to the word's own limit where that is higher than the view's (the hub's floors grow with the limit at most in
+        proportion), until that view runs out (`Basis.until`), and the next answer is the view of its window
+        (`agent_hub.github_budgets.view.window_for`). Without a view that holds, or without following floors, the
+        daemon's own floors. None while neither names a budget (the quota is full)."""
         local: tuple[int, int, float | None] | None = None
         limit, remaining, reset = self.limit, self.remaining, self.reset
         if limit is not None and remaining is not None and limit > 0 and (reset is None or reset > now):
             local = (limit, remaining, reset)
+        shared = self.shared if self.shared is not None and self.shared.until > now and self.shared.limit > 0 else None
         found = self.view(now)
-        if found is None or found.limit <= 0:
-            return None if local is None else self._basis_of(local, self._named(now))
-        viewed: tuple[int, int, float | None] = (found.limit, max(found.remaining - found.spent, 0), found.reset)
-        if local is None or _more_used(viewed, local):
-            local = viewed
-        if local[2] is None or local[2] == found.reset:  # the view's window: its floors, their end and its sessions
-            floors = self._kept(local[0], found.floors)
-            return Basis(local[0], local[1], found.reset, floors, found.until, found.sessions)
-        scale = max(local[0] / found.limit, 1.0)  # a word of a higher limit: the following floors scaled to it
-        following = {lane: math.ceil(floor * scale) for lane, floor in found.following.items()}
-        return self._basis_of(local, following or None)
-
-    def _basis_of(self, word: tuple[int, int, float | None], named: Mapping[str, int] | None) -> Basis:
-        """`word` with the hub's floors `named` until its view runs out, or with the daemon's own floors (None)."""
-        until = None if named is None or self.shared is None else self.shared.until
-        return Basis(word[0], word[1], word[2], self._kept(word[0], named), until)
+        if found is not None and found.limit > 0:
+            viewed = (found.limit, max(found.remaining - found.spent, 0), found.reset)
+            if local is None or _more_used(viewed, local):
+                local = viewed
+            if local[2] is None or local[2] == found.reset:  # the view's window: its floors, their end and its sessions
+                floors = self._kept(local[0], found.floors)
+                return Basis(local[0], local[1], found.reset, floors, found.until, found.sessions)
+        if local is None or shared is None or not shared.following:  # the daemon's own floors
+            return None if local is None else Basis(local[0], local[1], local[2], self._kept(local[0], None))
+        scale = max(local[0] / shared.limit, 1.0)  # a word of a higher limit: the following floors scaled to it
+        following = {lane: math.ceil(floor * scale) for lane, floor in shared.following.items()}
+        return Basis(local[0], local[1], local[2], self._kept(local[0], following), shared.until)
 
     def current(self, now: float) -> tuple[int, int, float | None] | None:
         """`(limit, remaining, reset)` the scheduler goes by (`basis`); None while neither names a budget."""
@@ -563,15 +559,6 @@ class Budget:
         has ended (the quota is full again then)."""
         found = self.current(now)
         return None if found is None else found[1] / found[0]
-
-    def _named(self, now: float) -> dict[str, int] | None:
-        """The hub's floors of a word that `basis` takes without a view to go by: while the hub's view has not run out
-        (`Shared.until`), the floors of its window while that has not ended, else those of the following window
-        (`Shared.following`); None when it names none."""
-        found = self.shared
-        if found is None or found.until <= now:
-            return None
-        return found.floors if found.reset > now else (found.following or None)
 
     @staticmethod
     def _kept(limit: int, named: Mapping[str, int] | None) -> dict[str, float]:
@@ -592,23 +579,22 @@ class Budget:
         found = self.basis(now)
         return found is not None and found.remaining < found.floors["background"]
 
-    def opened(self, reset: float | None) -> None:
-        """GitHub named the window that ends at `reset`: a new window starts with nothing spent."""
-        if reset != self.window:
-            self.window = reset
-            self.spent.clear()
-
     def spend(self, kind: str, session: str | None, lane: str = "read") -> None:
-        """One counted request of `lane` and `session` in the current window: counted for the next report and taken
-        from the hub's view; background work done for a session (`keeper`, `outcomes`) is not the session's own and
-        is not counted for its fair share, and neither is a write: the fair share (`fair`) splits the limit without
-        the write reserve between the sessions' reads, and a write never waits, so a session that commits, pushes or
-        comments a lot does not lose its reads to its writes (incident of 2026-12-22)."""
+        """One counted request of `lane` and `session` in the window its own answer names (`reset`: the client notes
+        the answer first): counted for the next report, taken from the hub's view of that window, and counted for the
+        session in that window, where a window that has ended by GitHub's last word (`seen`) is dropped. Background
+        work done for a session (`keeper`, `outcomes`) is not the session's own and is not counted for its fair share,
+        and neither is a write: the fair share (`fair`) splits the limit without the write reserve between the
+        sessions' reads, and a write never waits, so a session that commits, pushes or comments a lot does not lose
+        its reads to its writes (incident of 2026-12-22)."""
         self.counted[lane] = self.counted.get(lane, 0) + 1
-        if self.shared is not None:
+        if self.shared is not None and self.reset in (None, self.shared.reset):
             self.shared.spent += 1
         if session is not None and kind not in BACKGROUND_KINDS and lane != "write":
-            self.spent[session] = self.spent.get(session, 0) + 1
+            seen = self.seen or 0.0
+            self.spent = {reset: found for reset, found in self.spent.items() if reset is None or reset > seen}
+            window = self.spent.setdefault(self.reset, {})
+            window[session] = window.get(session, 0) + 1
 
     def waited(self, lane: str, seconds: float) -> None:
         """A request of `lane` was held for `seconds` (by the scheduler or GitHub's own 0), for the next report."""
@@ -634,13 +620,17 @@ class Budget:
         return share < self.left(now)
 
     def fair(self, now: float | None = None) -> float:
-        """A session's even part of the window: the limit without the write reserve `FLOOR_READ`, split between the
-        sessions that spent a read of their own in it (`spend`: neither background work nor writes count) - on every
-        daemon while the hub's view of that window holds (`Basis.sessions`); the limit is the one `basis` goes by."""
+        """A session's even part of the window `basis` goes by: the limit without the write reserve `FLOOR_READ`, split
+        between the sessions that spent a read of their own in that window (`spend`: neither background work nor writes
+        count) - on every daemon while the hub's view of that window holds (`Basis.sessions`)."""
         found = None if now is None else self.basis(now)
-        sessions = max(len(self.spent), 0 if found is None else found.sessions)
+        sessions = max(len(self._spent(found)), 0 if found is None else found.sessions)
         limit = found.limit if found is not None else (self.limit or 0)
         return limit * (1 - FLOOR_READ) / max(sessions, 1)
+
+    def _spent(self, found: Basis | None) -> dict[str, int]:
+        """The counted reads per session of the window `found` goes by (without one, of GitHub's last word)."""
+        return self.spent.get(self.reset if found is None else found.reset, {})
 
     def recheck(self, wait: float, now: float) -> float:
         """The wait of a request held below a floor (`hold`): at most until the hub's view that named the floors runs
@@ -692,7 +682,7 @@ class Budget:
             self._noted("read", floors["read"], remaining, limit=limit, now=now)
             return self.recheck(wait, now)
         share = remaining / limit
-        over = session is not None and self.spent.get(session, 0) > self.fair(now)
+        over = session is not None and self._spent(found).get(session, 0) > self.fair(now)  # in the window it goes by
         covered = floors.get("fair")  # the hub's floor of the fair share; None: as before
         if share < FAIR_FROM and over and self.behind(share, now) and (covered is None or remaining < covered):
             paced = min(wait, (self.left(now) - share) * WINDOW_S)  # Review 2: on pace again, the session goes on

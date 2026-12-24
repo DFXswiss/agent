@@ -88,7 +88,6 @@ def gate(ctx: Any, key: str = "installation:31") -> RateGate:
 
 def seen(budget: quota.Budget, remaining: int = 4000, *, reset: float = 3600.0) -> quota.Budget:
     budget.limit, budget.remaining, budget.reset, budget.seen = 6750, remaining, reset, 990.0
-    budget.opened(reset)
     return budget
 
 

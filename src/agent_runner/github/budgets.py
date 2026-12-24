@@ -210,7 +210,8 @@ def collect(gates: Mapping[str, Any], *, breakdown: bool = False) -> tuple[list[
                 continue
             counted, held, longest = budget.drained()
             identity = identity_of(key)
-            sessions = sorted(session for session in budget.spent if _SESSION_RE.fullmatch(session))
+            own = budget.spent.get(budget.reset, {})  # the sessions of the window of the reported word
+            sessions = sorted(session for session in own if _SESSION_RE.fullmatch(session))
             item: dict[str, Any] = {
                 "identity": identity,
                 "resource": resource,

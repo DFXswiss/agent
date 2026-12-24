@@ -64,8 +64,15 @@ def heard(budget: quota.Budget, remaining: int, reset: float, at: float) -> view
     """GitHub's next answer to the daemon of device `a`, noted on its budget as the client notes it
     (`agent_runner.github.client.GitHubClient._note_limit`); the word its next report names."""
     budget.limit, budget.remaining, budget.reset, budget.seen = DFX, remaining, reset, at
-    budget.opened(reset)
     return word("a", remaining, reset, at)
+
+
+def counted(budget: quota.Budget, remaining: int, reset: float, at: float, session: str = "s") -> view.Word:
+    """A counted read of `session` whose answer names `remaining` of the window to `reset`: the client notes the answer
+    first and then counts the request in the window it names (`agent_runner.github.client.GitHubClient._request`)."""
+    found = heard(budget, remaining, reset, at)
+    budget.spend("github.get_checks", session, "read")
+    return found
 
 
 def reserve(reset: float) -> int:
@@ -207,19 +214,66 @@ def test_a_later_word_of_another_window_never_admits_a_read_below_that_window_s_
 def test_a_later_word_of_a_higher_limit_meets_the_following_floors_scaled_to_its_limit() -> None:
     """Review 1 of #2416: answered for a window of limit 5 000, whose following read floor is 3 750, the daemon hears
     3 800 left of 7 850 in the window to 01:58:07, whose write reserve is about 3 870. Red without the scaling: the
-    read went at 3 800, above 3 750 and below that window's write reserve."""
+    read went at 3 800, above 3 750 and below that window's write reserve. Review 2 of #2416 at 77dcb471, finding 1:
+    the same holds after the answered window's reset while its view has not run out, also for a word first heard
+    after that reset; red on that state, where the floors after the reset were the unscaled 3 750."""
     low = word("a", 1500, A_RESET, NOW - 10, limit=5000)
     answered = merged([low, B], low)
     assert (answered.limit, answered.following["read"]) == (5000, 3750)
-    budget = daemon(low, answered)
-    heard(budget, 3800, B_RESET, NOW + 1)
-    found = budget.basis(NOW + 2)
+    scaled = math.ceil(answered.following["read"] * DFX / 5000)
+    assert scaled >= reserve(B_RESET) > 3800  # at least the write reserve of the word's window
+    for first in (NOW + 1, A_RESET - 4, A_RESET + 1):  # heard long before, just before and just after the reset
+        budget = keep(quota.Budget(limit=5000, remaining=1500, reset=A_RESET, seen=NOW - 10), answered, first - 1)
+        heard(budget, 3800, B_RESET, first)
+        for at in (first + 1, first + 40):
+            found = budget.basis(at)
+            assert found is not None
+            assert (found.limit, found.remaining, found.reset, found.floors["read"]) == (DFX, 3800, B_RESET, scaled)
+            assert budget.hold("read", None, at) is not None, at
+            assert budget.hold("write", None, at) is None, at  # a write never waits
+
+
+def test_reads_counted_in_another_window_are_not_taken_from_the_answered_view() -> None:
+    """Review 2 of #2416 at 77dcb471, finding 2: answered for the window to 01:20:04 with 3 601 left, the daemon
+    counts two reads whose answers name 3 601 and 3 600 left in the window to 01:58:07. Red on the state before: both
+    were taken from the answered view (3 599), which then won with its read floor of about 1 470."""
+    own = word("a", 3601, A_RESET, NOW - 10)
+    budget = daemon(own, merged([own, B], own))
+    counted(budget, 3601, B_RESET, NOW + 1)
+    counted(budget, 3600, B_RESET, NOW + 2)
+    assert budget.shared is not None
+    assert budget.shared.spent == 0
+    found = budget.basis(NOW + 3)
     assert found is not None
-    assert (found.limit, found.remaining, found.reset) == (DFX, 3800, B_RESET)
-    assert found.floors["read"] == math.ceil(answered.following["read"] * DFX / 5000)
-    assert found.floors["read"] >= reserve(B_RESET) > 3800  # at least the write reserve of the word's window
-    assert budget.hold("read", None, NOW + 2) is not None
-    assert budget.hold("write", None, NOW + 2) is None  # a write never waits
+    assert (found.remaining, found.reset) == (3600, B_RESET)
+    assert found.floors["read"] >= reserve(B_RESET) > 3600
+    assert budget.hold("read", "s", NOW + 3) is not None
+    assert budget.hold("write", "s", NOW + 3) is None  # a write never waits
+    counted(budget, 3590, A_RESET, NOW + 4)  # back in the answered window: taken from its view
+    assert budget.shared.spent == 1
+    assert budget.spent == {A_RESET: {"s": 1}, B_RESET: {"s": 2}}  # each read in the window its answer named
+
+
+def test_a_session_s_reads_of_another_window_never_hold_it_in_the_window_it_goes_by() -> None:
+    """Review 2 of #2416 at 77dcb471, finding 3: a session read 200 times in the window to 01:20:04, and the daemon
+    goes by the view of the window to 01:58:07 (3 500 left, 40 sessions, an even part of about 167). Red on the state
+    before: those 200 reads held it there with every renewed view, although it read nothing in that window."""
+    budget = quota.Budget(limit=DFX, remaining=3900, reset=A_RESET, seen=NOW - 30)
+    for _ in range(200):
+        counted(budget, 3700, A_RESET, NOW - 20)
+    floors = {"read": 3000, "fair": 4000, "background": 3000}
+    for at in (NOW, NOW + 10, NOW + 20):  # the hub's view, renewed with each report
+        budget.shared = quota.Shared(DFX, 3500, B_RESET, 40, floors, low=False, until=at + view.VALID_FOR_S)
+        found = budget.basis(at)
+        assert found is not None
+        assert (found.remaining, found.reset) == (3500, B_RESET)
+        assert budget.hold("read", "s", at) is None, at
+    for _ in range(167):  # over its even part of that window by its own reads there
+        counted(budget, 3500, B_RESET, NOW + 30)
+    assert budget.hold("read", "s", NOW + 31) is not None
+    assert budget.spent == {A_RESET: {"s": 200}, B_RESET: {"s": 167}}
+    counted(budget, 3400, B_RESET, A_RESET + 1)
+    assert budget.spent == {B_RESET: {"s": 168}}  # the ended window is dropped
 
 
 def test_switching_back_and_forth_keeps_the_remaining_and_the_floors_of_one_window() -> None:

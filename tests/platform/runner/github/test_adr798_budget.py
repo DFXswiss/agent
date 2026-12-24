@@ -37,8 +37,9 @@ def caller(kind: str, session: str | None = None) -> Any:
 
 
 def budget(remaining: int, *, reset: float = 1000.0, spent: dict[str, int] | None = None) -> quota.Budget:
-    found = quota.Budget(limit=LIMIT, remaining=remaining, reset=reset, window=reset)
-    found.spent.update(spent or {})
+    found = quota.Budget(limit=LIMIT, remaining=remaining, reset=reset)
+    if spent:
+        found.spent[reset] = dict(spent)  # the reads of each session in that window
     return found
 
 
@@ -155,7 +156,7 @@ def test_below_half_and_behind_its_window_a_session_gets_no_more_than_its_even_p
     assert budget(2499, reset=early, spent=spent).hold("write", "busy", now) is None
     assert budget(2499, reset=1000.0, spent=spent).hold("read", "busy", now) is None  # 25 % of the window left
     nameless = quota.Budget(limit=LIMIT, remaining=2499)
-    nameless.spent.update(spent)
+    nameless.spent[None] = spent
     assert nameless.hold("read", "busy", now) == quota.DEFAULT_WAIT_S  # no reset named: the whole window is left
     assert quota.Budget().fair() == 0.0
 
@@ -220,18 +221,16 @@ def test_a_repository_answer_is_fresh_only_while_it_grants_push() -> None:
 
 
 def test_a_new_window_starts_with_nothing_spent() -> None:
-    found = quota.Budget()
-    found.opened(1000.0)
+    found = quota.Budget(reset=1000.0, seen=100.0)
     found.spend("github.get_checks", "s")
     found.spend("github.commit", "s")
     found.spend("keeper", "s")  # background work done for the session is not its own
     found.spend("outcomes", "s")
     found.spend("other", None)
-    assert found.spent == {"s": 2}
-    found.opened(1000.0)
-    assert found.spent == {"s": 2}
-    found.opened(4600.0)
-    assert (found.window, found.spent) == (4600.0, {})
+    assert found.spent == {1000.0: {"s": 2}}
+    found.reset, found.seen = 4600.0, 1000.0  # GitHub's word of the next window, as its reset passed
+    found.spend("github.get_checks", "t")
+    assert found.spent == {4600.0: {"t": 1}}  # the ended window is dropped
 
 
 def test_a_held_background_read_fails_rate_limited_and_is_noted(github: GitHub) -> None:
@@ -271,7 +270,8 @@ def test_the_reserve_holds_while_writes_and_reads_go(github: GitHub) -> None:
                 assert answer.status == 201
         finally:
             quota.CALLER.reset(token)
-        assert gate.budget("core").spent == {"s": 1}  # the read: the comment is a write, outside the fair share
+        found = gate.budget("core")
+        assert found.spent == {found.reset: {"s": 1}}  # the read: the comment is a write, outside the fair share
 
     run(body)
 

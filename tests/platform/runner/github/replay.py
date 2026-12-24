@@ -268,7 +268,7 @@ class _Replay:
             bucket[2][lane] = max(bucket[2].get(lane, 0.0), longest.get(lane, 0.0))
         for minute in [minute for minute in self.counts if now - minute >= view.RATE_S]:
             del self.counts[minute]
-        self.sessions.setdefault(budget.reset, set()).update(budget.spent)
+        self.sessions.setdefault(budget.reset, set()).update(budget.spent.get(budget.reset, {}))
         found = [view.Count(minute, *values) for minute, values in self.counts.items()]
         sessions = len(self.sessions.get(budget.reset, ()))
         merged = view.merge("installation:1", "core", list(self.words.values()), found, sessions=sessions, now=now)
@@ -316,8 +316,7 @@ class _Replay:
             self.result.refused += now >= self.measured
             budget.waited(lane, reset - now)
             return max(reset - now, 1.0)
-        budget.limit, budget.remaining, budget.reset = self.limit, self.github.remaining, reset
-        budget.opened(budget.reset)
+        budget.limit, budget.remaining, budget.reset, budget.seen = self.limit, self.github.remaining, reset, now
         budget.spend(kind, session, lane)
         if now >= self.measured:
             self.result.lowest = min(self.result.lowest, self.github.remaining)
