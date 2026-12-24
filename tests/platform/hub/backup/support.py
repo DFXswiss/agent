@@ -614,9 +614,16 @@ class Estate:
                 # revision of the organization's freeze below and the first revision of its repository (ADR-2363
                 # point 5)
                 "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
-                " blockers, rule_version, assessed_at, freeze_revision, repo_revision)"
-                " VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s, 1, 1)",
-                (core_repo, org, "b" * 40, "b" * 40, now),
+                " blockers, rule_version, assessed_at, freeze_revision, repo_revision, rules)"
+                " VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s, 1, 1, %s)",
+                (
+                    core_repo,
+                    org,
+                    "b" * 40,
+                    "b" * 40,
+                    now,
+                    json.dumps({"head": "b" * 40, "stage": "feature", "rules": [["review2", "fail", "missing"]]}),
+                ),
             ),
             (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
