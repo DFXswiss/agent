@@ -4,7 +4,7 @@
 // - One answer first: how many points hold and which are missing, with a bar of one segment per point. A segment is a
 //   shortcut for a pointer that opens its point; it is hidden from a screen reader, since the row below says the same.
 // - One row per entry: the ring and the word of its state, its name and what was found. What is missing stands out, what
-//   holds is quiet; the order never changes. A group that misses exactly one entry says that entry's finding.
+//   holds is quiet; the order never changes. A group that does not hold says the finding that holds it.
 // - A row opens the next level, or at the lowest one what was asked, what was found, when it was read and where it can be
 //   looked at. Levels are nested lists of disclosure buttons, not `role="tree"`, whose items may hold no link; the arrow
 //   keys, Home and End move through them as in a tree.
@@ -92,20 +92,21 @@ function useWords() {
         return t('merge.tree.found.attempt_failed', { reason: t(reasonKey(values.reason ?? '')) });
       return t(`merge.tree.found.${code}`, values);
     };
-    /** The finding of a row: a group that misses exactly one entry says that entry's, with how many hold. */
+    /** The first entry below a group that gives it its state, null at the lowest level. A group of checks alike
+     *  (`from`) speaks for all of them, and one that is only unknown has no cause: both keep their count. */
+    const cause = (entry: Entry): Entry | null =>
+      entry.found.code === 'part' && entry.found.values.from === undefined && entry.state !== 'unknown'
+        ? (entry.children.find((child) => child.state === entry.state) ?? null)
+        : null;
+    /** The finding of a row: a group that does not hold says why, with how many of its entries hold; one that holds says
+     *  only its count, since its state stands beside it. */
     const short = (entry: Entry): string => {
-      const missing = entry.children.filter((child) => !isDone(child));
-      if (entry.found.code !== 'part' || missing.length !== 1) return found(entry);
-      let last = missing[0]!;
-      for (let next = last; next.children.length > 0; ) {
-        const below = next.children.filter((child) => !isDone(child));
-        if (next.found.code !== 'part' || below.length !== 1) break;
-        next = below[0]!;
-        last = next;
-      }
+      if (entry.found.code === 'part' && isDone(entry)) return t('merge.tree.count', entry.found.values);
+      let last = cause(entry);
+      for (let next = last; next !== null; next = cause(next)) last = next;
       const { done = '', total = '' } = entry.found.values;
       // two counts beside each other would say nothing: the group keeps its own
-      return last.found.code === 'part'
+      return last === null || last.found.code === 'part'
         ? found(entry)
         : t('merge.tree.short', { found: found(last), done, total });
     };
@@ -245,7 +246,7 @@ function Row({ entry, path, shared }: { readonly entry: Entry; readonly path: st
     >
       <button
         type="button"
-        className={`grid min-h-11 w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto_1rem] items-center gap-x-3 py-2 text-left text-sm hover:bg-gray-50 motion-safe:transition-colors motion-safe:duration-150 sm:grid-cols-[1rem_minmax(0,1fr)_minmax(0,1.2fr)_7rem_1rem] ${changed ? 'bg-blue-50' : ''} ${FOCUS}`}
+        className={`grid min-h-11 w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto_1rem] items-center gap-x-3 py-2 text-left text-sm hover:bg-gray-50 motion-safe:transition-colors motion-safe:duration-150 sm:grid-cols-[1rem_minmax(0,1fr)_minmax(0,1.4fr)_5.5rem_1rem] ${changed ? 'bg-blue-50' : ''} ${FOCUS}`}
         aria-expanded={open}
         aria-controls={below}
         onClick={() => shared.toggle(path)}
@@ -409,9 +410,7 @@ export function ConditionTree({
   const total = String(tree.points.length);
   const named = missing.slice(0, NAMED).join(', ');
   const names =
-    missing.length > NAMED
-      ? t('merge.tree.head.more', { names: named, count: String(missing.length - NAMED) })
-      : named;
+    missing.length > NAMED ? t('merge.tree.head.more', { names: named, count: String(missing.length - NAMED) }) : named;
   const shared: Shared = { place, opened, changed, onlyOpen, toggle };
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="merge.conditions" data-judged={tree.judged}>

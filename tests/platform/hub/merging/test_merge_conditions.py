@@ -1,0 +1,292 @@
+"""U-HUB-merging: `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions`
+(`agent_hub.merging.conditions`) answers every condition of the hub's merge as a tree, from the hub's own rows and in
+the form of its contract.
+
+- Only a reader of a workgroup whose task is linked to the pull request gets it, everyone else `404 not_found`.
+- The entries carry the outcomes the stored decision keeps, the checks and the review records of the head, the reason a
+  required check has not started and how long a running one usually takes.
+- A new head makes everything that rests on the decision unknown until the hub judged it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+from typing import Any
+
+import jsonschema
+from psycopg.types.json import Jsonb
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.mergepolicy import engine, tree
+from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.merging.support import HEAD, pull, repo_id, set_pull, switch_on
+from tests.platform.hub.sessions.test_question_rule import _registry
+
+NUMBER = 42
+NEW_HEAD = "d" * 40
+RESPONSE = "https://agent.dfx.swiss/contracts/api/workgroup-merge-conditions.response.json"
+WORDS = {"checks": "success", "merge_method": "squash", "review1": "clean", "review2": "clean", "guard": "success",
+         "migrations": "untouched", "not_eligible": "tests"}  # fmt: skip
+
+
+def path(checkpoints: Checkpoints, number: int = NUMBER, wg: str | None = None, name: str = "DFXswiss/agent") -> str:
+    return f"/v1/workgroups/{wg or checkpoints.scene.wg}/pulls/{name}/{number}/merge-conditions"
+
+
+def rules(**outcomes: tuple[str, str | None]) -> dict[str, Any]:
+    codes = (*tree.FEATURE_RULES, "not_eligible")
+    found = [[code, *outcomes.get(code, ("pass", WORDS.get(code)))] for code in codes]
+    return {"head": HEAD, "stage": tree.FEATURE, "authorization": "unattended", "rules": found}
+
+
+def decided(checkpoints: Checkpoints, stored: dict[str, Any], *, blockers: tuple[str, ...] = ()) -> None:
+    """The stored decision of the pull request at `HEAD`."""
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
+        " rule_version, assessed_at, facts_built_at, rules) VALUES (%s, %s, %s, %s, %s, 'wait', %s, %s, %s, %s, %s)"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET rules = EXCLUDED.rules, blockers = EXCLUDED.blockers",
+        repo_id(checkpoints),
+        NUMBER,
+        desk.org,
+        HEAD,
+        HEAD,
+        list(blockers),
+        engine.VERSION,
+        now,
+        now,
+        Jsonb(stored),
+    )
+
+
+def facts(checkpoints: Checkpoints, **details: Any) -> None:
+    """The kept facts of `HEAD` with the details of its checks."""
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    kept = {"approvals": 0, "check_details": {"not_started": [], "helpers": [], "time_limit": [], **details}}
+    desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, %s, now() + interval '1 day')",
+        repo_id(checkpoints),
+        NUMBER,
+        desk.org,
+        HEAD,
+        Jsonb(kept),
+        now,
+    )
+
+
+def check(
+    checkpoints: Checkpoints,
+    name: str,
+    ident: int,
+    *,
+    head: str = HEAD,
+    conclusion: str | None = "success",
+    started: datetime | None = None,
+    seconds: int = 60,
+) -> None:
+    """One check run of the workflow `CI`; without a conclusion it still runs."""
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    began = started or now - timedelta(hours=1)
+    desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at, started_at, completed_at) VALUES (%s, %s, %s, %s, 'check_run', 'CI', %s, %s, %s, %s, %s,"
+        " %s, %s)",
+        uuid7(),
+        desk.org,
+        repo_id(checkpoints),
+        head,
+        name,
+        "in_progress" if conclusion is None else "completed",
+        conclusion,
+        ident,
+        now,
+        began,
+        None if conclusion is None else began + timedelta(seconds=seconds),
+    )
+
+
+def review(checkpoints: Checkpoints, run: int, harms: tuple[str, ...] = ()) -> None:
+    """The record of a review run at `HEAD` with a merge blocker per harm."""
+    desk, now, ident = checkpoints.outbox.desk, checkpoints.outbox.hub.clock(), uuid7()
+    desk.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+        " passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, %s, 1,"
+        " ARRAY['model-a'], %s, 0, 0)",
+        ident,
+        desk.org,
+        desk.wg,
+        repo_id(checkpoints),
+        NUMBER,
+        HEAD,
+        uuid7(),
+        uuid7(),
+        now,
+        run,
+        len(harms),
+    )
+    for position, harm in enumerate(harms, start=1):
+        desk.execute(
+            "INSERT INTO hub.pull_finding (record_id, position, org_id, class, harm)"
+            " VALUES (%s, %s, %s, 'merge_blocker', %s)",
+            ident,
+            position,
+            desk.org,
+            harm,
+        )
+
+
+def started(checkpoints: Checkpoints, outcome: str) -> None:
+    """The hub's start of the light checks of `HEAD` with its outcome."""
+    desk, now, key = checkpoints.outbox.desk, checkpoints.outbox.hub.clock(), "1" * 64
+    desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, %s, %s, 'ci_dispatch', %s, 'live', '{}'::jsonb, %s)",
+        uuid7(),
+        desk.org,
+        repo_id(checkpoints),
+        NUMBER,
+        HEAD,
+        key,
+        now,
+    )
+    for one in ("claimed", outcome):
+        desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            uuid7(),
+            desk.org,
+            key,
+            one,
+            now,
+        )
+
+
+def read(checkpoints: Checkpoints) -> dict[str, Any]:
+    """The answer to a reader of the workgroup, in the form of its contract."""
+    status, body = error(checkpoints.scene.reader.browser.get(path(checkpoints)))
+    assert status == 200, body
+    registry = _registry()
+    jsonschema.Draft202012Validator({"$ref": RESPONSE}, registry=registry).validate(body)
+    return dict(body)
+
+
+def entries(nodes: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    for node in nodes:
+        yield node
+        yield from entries(node["children"])
+
+
+def entry(found: dict[str, Any], kind: str, name: str | None = None) -> dict[str, Any]:
+    return next(node for node in entries(found["points"]) if node["kind"] == kind and node["name"] == name)
+
+
+def test_only_a_reader_of_a_linked_workgroup_reads_the_tree(checkpoints: Checkpoints) -> None:
+    client = checkpoints.scene.reader.browser
+    missing = (404, {"error": "not_found"})
+    assert error(client.get(path(checkpoints))) == missing, "a pull request the hub does not keep"
+    pull(checkpoints, NUMBER)
+    assert error(client.get(path(checkpoints)))[0] == 200
+    assert error(client.get(path(checkpoints, NUMBER + 1))) == missing
+    assert error(client.get(path(checkpoints, name="DFXswiss/other"))) == missing
+    assert error(client.get(path(checkpoints, wg=str(uuid7()))))[0] in (403, 404)
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, %s, title, author, draft, state, base, head, head_sha, created_at, updated_at, class, counted,"
+        " merge_ready, release, read_at, written_by FROM hub.core_pull WHERE number = %s",
+        uuid7(),
+        NUMBER + 2,
+        NUMBER,
+    )
+    assert error(client.get(path(checkpoints, NUMBER + 2))) == missing, "no task of the workgroup is linked to it"
+
+
+def test_a_pull_request_the_hub_has_not_judged_yet_is_unknown_and_never_met(checkpoints: Checkpoints) -> None:
+    pull(checkpoints, NUMBER)
+    found = read(checkpoints)
+    assert (found["repo"], found["number"], found["head_sha"]) == ("dfxswiss/agent", NUMBER, HEAD)
+    assert (found["stage"], found["judged"], found["assessed_at"]) == ("feature", False, None)
+    assert {entry(found, kind)["state"] for kind in ("no_draft", "review1_given", "all_checks")} == {"unknown"}
+    assert len(found["points"]) == 10
+
+
+def test_the_tree_shows_the_stored_outcomes_the_records_and_the_checks_of_the_head(checkpoints: Checkpoints) -> None:
+    pull(checkpoints, NUMBER)
+    set_pull(checkpoints, NUMBER, mergeable="clean")
+    switch_on(checkpoints)
+    now = checkpoints.outbox.hub.clock()
+    facts(checkpoints, not_started=[["report", False]], helpers=["cancel older runs"], time_limit=[104])
+    decided(
+        checkpoints,
+        rules(checks=("fail", "failure"), review2=("fail", "defects"), merge_blockers=("fail", None)),
+        blockers=("review2", "checks", "merge_blockers"),
+    )
+    review(checkpoints, 1)
+    review(checkpoints, 2, ("money", "build"))
+    for index, seconds in enumerate((240, 300, 600)):
+        check(checkpoints, "tests", 200 + index, head=f"{index:040x}", seconds=seconds)
+    check(checkpoints, "lint", 101)
+    check(checkpoints, "tests", 102, conclusion=None, started=now - timedelta(minutes=4))
+    check(checkpoints, "cancel older runs", 103, conclusion="skipped")
+    check(checkpoints, "types", 104, conclusion="cancelled")
+    started(checkpoints, "done")
+
+    found = read(checkpoints)
+    assert (found["judged"], found["stage"]) == (True, "feature")
+    states = {point["kind"]: point["state"] for point in found["points"]}
+    assert states["review1"] == "met"
+    assert (states["review2"], states["checks"]) == ("open", "open")
+    blockers = entry(found, "review2_blockers")["children"]
+    assert [node["found"]["code"] for node in blockers] == ["harm_money", "harm_build"]
+    assert entry(found, "review2_given")["link"] == {"kind": "review", "run": 2}
+    # the median of the three earlier runs, whatever commit they ran at
+    running = entry(found, "check", "tests")
+    assert running["found"] == {"code": "check_running_usual", "values": {"minutes": 4, "usual": 5}}
+    assert running["link"] == {"kind": "run", "id": 102}
+    assert entry(found, "check", "types")["found"]["code"] == "check_timed_out"
+    assert entry(found, "check", "report")["found"]["code"] == "not_started_sent"
+    assert "cancel older runs" not in {node["name"] for node in entries(found["points"])}
+    assert entry(found, "switch")["state"] == "met"
+
+
+def test_a_new_head_takes_every_outcome_of_the_decision_away(checkpoints: Checkpoints) -> None:
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    review(checkpoints, 1)
+    assert entry(read(checkpoints), "review1_given")["state"] == "met"
+    set_pull(checkpoints, NUMBER, head_sha=NEW_HEAD)
+    found = read(checkpoints)
+    assert (found["head_sha"], found["judged"]) == (NEW_HEAD, False)
+    assert entry(found, "review1_given")["state"] == "unknown"
+    assert entry(found, "review1_given")["link"] is None, "the record is of the older commit"
+    assert entry(found, "same_commit")["state"] == "running"
+
+
+def test_the_freeze_and_a_merge_into_the_same_base_hold_the_point_of_the_hub(checkpoints: Checkpoints) -> None:
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    desk = checkpoints.outbox.desk
+    assert entry(read(checkpoints), "hub")["state"] == "met"
+    desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " policy_version, idempotency_key, state, claim_id, lease_until, created_at, updated_at) VALUES (%s, %s, %s,"
+        " 'dfxswiss/agent', 7, 'develop', %s, 'hub', 'auto_merge', 'v1', 'other-key', 'running', %s,"
+        " now() + interval '1 minute', now(), now())",
+        uuid7(),
+        desk.org,
+        desk.wg,
+        HEAD,
+        uuid7(),
+    )
+    busy = read(checkpoints)
+    assert (entry(busy, "base_idle")["state"], entry(busy, "hub")["state"]) == ("running", "running")
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+    frozen = read(checkpoints)
+    assert (entry(frozen, "no_freeze")["state"], entry(frozen, "hub")["state"]) == ("open", "open")

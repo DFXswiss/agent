@@ -147,7 +147,7 @@ async def post_merge_request_cancel(
 
 def _conditions(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return conditions.read(connection, user, wg, repo, number, context.clock())
+        return conditions.read(connection, user, wg, (repo, number), context.clock())
 
 
 @router.get(

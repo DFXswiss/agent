@@ -44,6 +44,9 @@ CODES = {
     decide.FAILED,
 }
 """Every code that can hold a merge."""
+OF_THE_LINK = ("approvals", "named_checks", "quiet_time")
+"""The extra conditions of a link: the tree reads them from the links, the stored decision never asks for one (`HOLDS`
+holds their cases)."""
 
 
 def rules_of(stage: str, **outcomes: tuple[str, str | None]) -> dict[str, Any]:
@@ -124,7 +127,8 @@ def test_every_place_is_an_entry_of_a_tree() -> None:
 
 
 @pytest.mark.parametrize(
-    ("stage", "code"), [(stage, code) for stage, codes in tree.STAGE_RULES.items() for code in codes]
+    ("stage", "code"),
+    [(stage, code) for stage, codes in tree.STAGE_RULES.items() for code in codes if code not in OF_THE_LINK],
 )
 def test_a_failing_rule_opens_its_entry_and_every_group_above(stage: str, code: str) -> None:
     changes: dict[str, Any] = {"rules": rules_of(stage, **{code: ("fail", None)})}
@@ -158,7 +162,7 @@ def test_without_rules_of_exactly_this_commit_nothing_that_rests_on_them_is_met(
     assert found["judged"] is False
     assert found["done"] == 1, "only the workgroup's own settings are read beside the decision"
     for code in tree.STAGE_RULES[tree.FEATURE]:
-        if code not in ("merge_criteria", "approvals", "named_checks", "quiet_time"):
+        if code not in ("merge_criteria", *OF_THE_LINK):
             assert path_of(found, tree.PLACES[code])[-1]["state"] == tree.UNKNOWN, code
 
 
@@ -247,7 +251,7 @@ def test_any_number_of_checks_fits_and_failed_and_running_ones_come_first(count:
         assert states[1] == tree.RUNNING
     if count == 40:
         assert [entry["kind"] for entry in entries[1:]] == [
-            "checks_failed", "checks_running", "checks_passed", "checks_passed", "checks_passed", "checks_passed",
+            "checks_open", "checks_running", "checks_passed", "checks_passed", "checks_passed", "checks_passed",
         ]  # fmt: skip
         assert entries[-1]["found"]["values"] == {"done": 8, "total": 8, "from": 31, "to": 38, "of": 38}
     if count == 400:
@@ -288,9 +292,104 @@ def test_a_check_of_both_commits_is_one_entry_with_the_worse_state_and_the_hubs_
 def test_a_check_the_passed_rule_does_not_count_needs_nothing() -> None:
     found = answer(source(checks=(check("tests"), check("cancel", "failure"), check("extra", "skipped"))))
     assert_shape(found)
-    codes = {entry["name"]: (entry["state"], entry["found"]["code"]) for entry in path_of(found, "checks")[-1]["children"]}
-    assert codes["cancel"] == (tree.NOT_NEEDED, "check_ignored")
-    assert codes["extra"] == (tree.NOT_NEEDED, "check_skipped")
+    entries = {entry["name"]: entry for entry in path_of(found, "checks")[-1]["children"]}
+    assert (entries["cancel"]["state"], entries["cancel"]["found"]["code"]) == (tree.NOT_NEEDED, "check_ignored")
+    assert (entries["extra"]["state"], entries["extra"]["found"]["code"]) == (tree.NOT_NEEDED, "check_skipped")
+
+
+def named(found: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The single checks of a tree with fewer than ten, by name."""
+    return {entry["name"]: entry for entry in path_of(found, "checks")[-1]["children"] if entry["name"]}
+
+
+RUNNING = ("fail", "pending")
+
+
+def test_a_running_check_says_since_when_how_long_it_usually_takes_and_links_to_its_run() -> None:
+    since = NOW - timedelta(minutes=4, seconds=5)
+    going = replace(check("tests", None, "in_progress", ident=11), started_at=since)
+    found = answer(
+        source(
+            rules=rules_of(tree.FEATURE, checks=RUNNING),
+            checks=(
+                replace(going, usual_seconds=290.0),
+                replace(going, name="first run", github_id=12),
+                replace(going, name="waits", status="queued", github_id=13),
+                check("no start known", None, "queued"),
+            ),
+            details=tree.Details(),
+        )
+    )
+    assert_shape(found)
+    checks = named(found)
+    assert {entry["state"] for entry in checks.values()} == {tree.RUNNING}
+    assert checks["tests"]["found"] == {"code": "check_running_usual", "values": {"minutes": 4, "usual": 5}}
+    assert checks["tests"]["link"] == {"kind": "run", "id": 11}
+    assert checks["first run"]["found"] == {"code": "check_running_since", "values": {"minutes": 4}}
+    assert checks["waits"]["found"] == {"code": "check_queued_since", "values": {"minutes": 4}}
+    assert checks["no start known"]["found"] == {"code": "check_queued", "values": {}}
+    assert path_of(found, "all_checks")[-1]["found"]["code"] == "checks_pending"
+
+
+def test_skipped_and_helper_jobs_are_no_checks_and_are_not_shown() -> None:
+    found = answer(
+        source(
+            checks=(check("tests"), check("cancel older runs", "skipped"), check("nothing to run")),
+            details=tree.Details(helpers=frozenset({"cancel older runs", "nothing to run"})),
+        )
+    )
+    assert set(named(found)) == {"tests"}
+    assert path_of(found, "checks")[-1]["found"] == {"code": "checks_part", "values": {"done": 1, "total": 1}}
+
+
+@pytest.mark.parametrize(
+    ("review1", "start", "reason"),
+    [
+        (("fail", "missing"), None, "not_started_review1"),
+        (("fail", "defects"), "done", "not_started_review1"),
+        (("pass", "clean"), None, "not_started_waits"),
+        (("pass", "clean"), "recorded", "not_started_waits"),
+        (("pass", "clean"), "stale", "not_started_waits"),
+        (("pass", "clean"), "claimed", "not_started_sent"),
+        (("pass", "clean"), "done", "not_started_sent"),
+        (("pass", "clean"), "failed", "not_started_refused"),
+        (("pass", "clean"), "refused:rights_denied", "not_started_refused"),
+    ],
+)
+def test_a_check_that_never_started_is_open_and_says_why(
+    review1: tuple[str, str], start: str | None, reason: str
+) -> None:
+    found = answer(
+        source(
+            rules=rules_of(tree.FEATURE, checks=RUNNING, review1=review1),
+            checks=(check("lint"),),
+            details=tree.Details(not_started=(("tests", False), ("report", True), ("lint", False))),
+            start=start,
+        )
+    )
+    assert_shape(found)
+    checks = named(found)
+    assert (checks["tests"]["state"], checks["tests"]["found"]["code"]) == (tree.OPEN, reason)
+    assert (checks["report"]["state"], checks["report"]["found"]["code"]) == (tree.OPEN, "not_started_step")
+    assert checks["lint"]["state"] == tree.MET, "it started after the facts were built"
+    overall = path_of(found, "all_checks")[-1]
+    assert (overall["state"], overall["found"]["code"]) == (tree.OPEN, "checks_not_started"), "nothing runs"
+
+
+def test_a_run_the_time_limit_stopped_says_so_and_is_no_failed_test() -> None:
+    found = answer(
+        source(
+            rules=rules_of(tree.FEATURE, checks=("fail", "failure")),
+            checks=(
+                check("tests", "cancelled", ident=21),
+                check("types", "cancelled", ident=22),
+                check("lint", "failure"),
+            ),
+            details=tree.Details(time_limit=frozenset({21})),
+        )
+    )
+    codes = {name: entry["found"]["code"] for name, entry in named(found).items()}
+    assert codes == {"tests": "check_timed_out", "types": "check_cancelled", "lint": "check_failed"}
 
 
 def test_nothing_the_pull_request_does_not_touch_is_needed_and_still_counts_as_met() -> None:

@@ -1,5 +1,5 @@
-"""Every condition of the hub's merge of one pull request as a tree (contracts/changes/HUB-MERGE-REQUESTS.md, "The tree of
-the merge conditions"): pure, no read, no write. `agent_hub.merging.conditions` reads what it needs.
+"""Every condition of the hub's merge of one pull request as a tree (contracts/changes/HUB-MERGE-REQUESTS.md, "The tree
+of the merge conditions"): pure, no read, no write. `agent_hub.merging.conditions` reads what it needs.
 
 Three levels at most and at most `WIDTH` entries per level. The first level is the points of the stage: a feature branch
 into `develop`, a release into `staging` or `main`, or a direct change of `main`. A point is one condition or a group.
@@ -8,16 +8,16 @@ Nothing is judged here a second time:
 
 - A rule of the assessment (`agent_hub.mergepolicy.assess`) has the outcome the stored decision keeps
   (`hub.core_pull_decision.rules`, written by `agent_hub.evaluation.decide` with `stored`): `pass` is met, `fail` open,
-  `unknown` unknown and `not_applicable` not needed. Rules of another commit than the current one count for nothing: every
-  entry that rests on them is unknown.
+  `unknown` unknown and `not_applicable` not needed. Rules of another commit than the current one count for nothing:
+  every entry that rests on them is unknown.
 - The workgroup's own constraints are judged by the executor's check itself (`constraints.kept_states`,
   `constraints.fact_states`), the extra conditions of a link by auto-merge's own predicates (`conditions.CHECKS`).
-- The single checks and the merge blockers of a review are the rows the hub keeps; the rule of the decision stands beside
-  them as an entry of its own, so a group is never met while the decision's rule is not.
+- The single checks and the merge blockers of a review are the rows the hub keeps; the rule of the decision stands
+  beside them as an entry of its own, so a group is never met while the decision's rule is not.
 
-A group is met only when every entry below it is met or not needed. `PLACES` names the entry of every code the assessment,
-auto-merge, the kept constraints and the executor know; `tests/platform/hub/mergepolicy/test_tree.py` fails when a code
-has no place or its entry is missing in a tree.
+A group is met only when every entry below it is met or not needed. `PLACES` names the entry of every code the
+assessment, auto-merge, the kept constraints and the executor know; `tests/platform/hub/mergepolicy/test_tree.py` fails
+when a code has no place or its entry is missing in a tree.
 """
 
 from __future__ import annotations
@@ -318,7 +318,8 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
     if found.stage == FEATURE and facts is not None:
         # the class is the authorization of the feature stage, not one of its rules (`assess`)
         holds = classed(facts)
-        rules.append(["not_eligible", "pass" if holds else "fail", facts.change_class if holds else class_reason(facts)])
+        word = facts.change_class if holds else class_reason(facts)
+        rules.append(["not_eligible", "pass" if holds else "fail", word])
     return {"head": head_sha, "stage": found.stage, "authorization": found.authorization, "rules": rules}
 
 
@@ -545,9 +546,7 @@ class Tree:
         counted = sum(node.state != NOT_NEEDED for node in alone)
         if counted and (green == counted) == (point.state == MET):
             # the figures of the checks themselves say more than those of their groups
-            return Node(
-                point.kind, point.state, "checks_part", values={"done": green, "total": counted}, children=point.children
-            )  # fmt: skip
+            return replace(point, found="checks_part", values={"done": green, "total": counted})
         return point
 
     def not_started(self) -> list[Node]:
@@ -724,9 +723,7 @@ class Tree:
                     "new_commit",
                     open_state=RUNNING,
                 ),
-                self.flag(
-                    "same_policy", source.policy_current, "policy_current", "policy_changed", open_state=RUNNING
-                ),
+                self.flag("same_policy", source.policy_current, "policy_current", "policy_changed", open_state=RUNNING),
                 self.assessor(),
                 self.flag("base_idle", not source.base_busy, "base_idle", "base_busy", open_state=RUNNING),
                 self.last_attempt(),
@@ -917,7 +914,9 @@ def check_nodes(
             word, values = _progress(check, now)
         elif state == OPEN and details is not None and check.github_id in details.time_limit:
             word = "check_timed_out"
-        link = {"kind": "run", "id": check.github_id} if check.kind == "check_run" else CHECKS_TAB
+        link: Mapping[str, str | int] = CHECKS_TAB
+        if check.kind == "check_run":
+            link = {"kind": "run", "id": check.github_id}
         key = _slug(check.kind, check.workflow, check.name)
         node = Node("check", state, word, key=key, values=values, name=check.name, read_at=check.read_at, link=link)
         known = entries.get(key)
@@ -989,6 +988,7 @@ def answer(source: Source, format_time: Callable[[datetime], str]) -> dict[str, 
     hold, and the points."""
     tree = build(source)
     points = tree.points()
+    entries = [_answer(point, key, format_time) for point, key in zip(points, _keys(points), strict=True)]
     return {
         "head_sha": source.head_sha,
         "base": source.base,
@@ -997,7 +997,5 @@ def answer(source: Source, format_time: Callable[[datetime], str]) -> dict[str, 
         "judged": tree.current,
         "assessed_at": None if source.assessed_at is None else format_time(source.assessed_at),
         "done": sum(point.state in DONE for point in points),
-        "points": [
-            _answer(point, key, format_time) for point, key in zip(points, _keys(points), strict=True)
-        ],  # fmt: skip
+        "points": entries,
     }

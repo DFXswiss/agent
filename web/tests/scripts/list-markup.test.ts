@@ -708,6 +708,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
   },
+  'src/ui/merges/ConditionTree.tsx': {
+    count: 2,
+    reason:
+      'the points of the merge as the segments of one bar and the entries of one level of the tree (each at most ten, ' +
+      'the bound of workgroup-merge-conditions.response.json)',
+  },
   // milestones (ADR-1049 section 9)
   'src/ui/records/PullRecords.tsx': {
     count: 3,

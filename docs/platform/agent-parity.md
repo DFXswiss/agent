@@ -992,7 +992,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `wg auto-merge --wg --on|--off --identity|--no-identity`
   - State: done
 - Action: merge-target
-  - Screen: screens/github-pull (the section "Merge by the hub": the pull request as the hub keeps it - base, head, state, draft - with one line of state and the conditions of its merge, ADR-1660)
+  - Screen: screens/github-pull (the section "Merge by the hub": the pull request as the hub keeps it - base, head, state, draft - with one line of state and the tree of every condition of its merge, ADR-1660)
   - Command: `merge target --wg`
   - State: done
 - Action: merge-request
@@ -2090,6 +2090,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: merge-freeze
 - Route: `GET /v1/orgs/{org}/merge-managers`
   - Actions: merge-managers
+- Route: `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions`
+  - Actions: merge-target
 - Route: `GET /v1/workgroups/{wg}/merge-constraints`
   - Actions: wg-settings
 - Route: `PUT /v1/workgroups/{wg}/merge-constraints`

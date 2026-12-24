@@ -20,7 +20,6 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - The card says what the hub does and offers no control that asks for a merge: no confirmation of a merge, no button for one, no word of a request that is missing.
 - It shows one line of state: the hub merges once every condition holds, the merge waits in its queue, runs, happened (with `merged_at`), or ended at this head with its reason and what happens next.
 - It shows the conditions of the merge as the tree of the hub (below) while the pull request is open: how many of the points hold and which do not, one segment per point, and every point with what lies under it.
-- While the decision's verdict is `person` for another base than `main`, the line says that the hub does not merge the pull request by itself yet.
 - The approval of a person is a condition only of a release into `main`: for DFXswiss/agent the card points to the production release of the page (ADR-1821), for another repository a person with write access approves the shown head there, which sends `POST /v1/workgroups/{wg}/merge-requests` for exactly that target.
 - It reads the pull request, its tree and the list of the workgroup again every 30 seconds while the pull request is open, no merge waits or runs and the page is visible.
 
@@ -31,6 +30,9 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - An entry has a `state`: `met`, `open`, `running`, `unknown` or `not_needed`; a group is met only when everything under it is met or not needed, and `found` of a group says how many entries are.
 - The state of a rule is the outcome the hub's stored decision of exactly this head kept (`hub.core_pull_decision.rules`, ADR-1869); without such a decision `judged` is false and the rule is `unknown`, never met.
 - The workgroup's constraints, its switch, the freeze, the queue of the base and the last merge request are the hub's own rows, judged by the executor's own check; the checks and the merge blockers of a review are the rows the hub keeps.
+- A running check says since when it runs and how long its last ten successful runs usually took, in minutes the hub computes, and links to its run; one that waits for a runner says that instead.
+- A required check without a run is `open` and says why: Review 1 is not clean, the hub's start is still to come, sent or failed, or its run waits for earlier steps.
+- A run stopped by its time limit says so and is no failed test; a skipped helper job, whose workflow the trusted configuration ignores, is no check and has no entry.
 - The answer holds codes, numbers, the base branch and the names of the checks: the client has the words for each `kind` and `found.code` in German and English, computes no state and never reads GitHub.
 - A rule of the hub without a place in the tree fails `tests/platform/hub/mergepolicy/test_tree.py`, and a code without words fails `tests/platform/hub/mergepolicy/test_tree_words.py`.
 

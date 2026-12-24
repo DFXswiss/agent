@@ -50,7 +50,7 @@ def test_every_entry_of_the_tree_has_words(language: str) -> None:
     assert words(texts, "tree.asked.") == kinds() - tree.GROUPS
     assert words(texts, "tree.found.") == set(tree.FOUND)
     assert words(texts, "tree.state.") == set(tree.STATES)
-    assert tree.ATTEMPT_REASONS <= words(texts, "reason."), "a failed merge without words for its reason"
+    assert words(texts, "reason.") >= tree.ATTEMPT_REASONS, "a failed merge without words for its reason"
 
 
 @pytest.mark.parametrize("language", list(TEXTS))

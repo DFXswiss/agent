@@ -9,6 +9,7 @@ import {
   listManagers,
   setManager,
   listRequests,
+  loadConditions,
   loadFreeze,
   loadTarget,
   mergeErrorReason,
@@ -21,7 +22,7 @@ import {
   loadHistory,
   type MergeTarget,
 } from '../../../src/core/merges/api';
-import { conditionsOf, lineOf } from '../../../src/core/merges/conditions';
+import { lineOf, needsApproval } from '../../../src/core/merges/conditions';
 import { FOLLOW_MS, nextReadIn, requestOf } from '../../../src/core/merges/live';
 import {
   eventOfAuditRow,
@@ -33,11 +34,22 @@ import {
   reasonKey,
   RULES,
 } from '../../../src/core/merges/model';
+import { changedPlaces, statesOf, treeOf, withParents } from '../../../src/core/merges/tree';
 import de from '../../../src/core/i18n/lazy/merge.de.json';
 import en from '../../../src/core/i18n/lazy/merge.en.json';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { Decision } from '../../../src/core/records/model';
 import { FakeClient } from '../tasks/world';
+import {
+  blockedReview,
+  group,
+  leaf,
+  metPoints,
+  mixedChecks,
+  pointsWith,
+  type RawEntry,
+  treeAnswer,
+} from './tree-answers';
 
 const ORG = '0193002d-0000-7000-8000-000000000001';
 const WG = '0193002d-0000-7000-8000-000000000002';
@@ -179,7 +191,7 @@ describe('forms', () => {
   });
 });
 
-describe('the conditions and the line of state', () => {
+describe('the line of state', () => {
   const decision = (changes: Partial<Decision> = {}): Decision => ({
     verdict: 'wait',
     blockers: [],
@@ -204,56 +216,14 @@ describe('the conditions and the line of state', () => {
     ...changes,
   });
   const merge = (changes: Record<string, unknown> = {}) => request(changes) as MergeRequest;
-  const states = (of: MergeTarget, by: MergeRequest | null = null) =>
-    Object.fromEntries(conditionsOf(of, by).map(({ id, code, state }) => [code ?? id, state]));
 
-  it('says each condition as the stored decision does, and leaves no blocker out', () => {
-    expect(states(target())).toEqual({
-      review1: 'met',
-      review2: 'met',
-      merge_blockers: 'met',
-      checks: 'met',
-      finished: 'met',
-      conflict: 'met',
-      freeze: 'met',
-    });
-    const blockers = ['frozen', 'draft', 'review2', 'checks', 'migrations', 'protected_path', 'later_rule'];
-    expect(states(target({ decision: decision({ blockers }) }))).toEqual({
-      review1: 'met',
-      review2: 'open',
-      merge_blockers: 'met',
-      checks: 'open',
-      finished: 'open',
-      conflict: 'met',
-      freeze: 'open',
-      protected_path: 'open',
-      later_rule: 'open',
-    });
-  });
-
-  it('never says a condition is met that the hub did not judge', () => {
-    expect(new Set(Object.values(states(target({ decision: null }))))).toEqual(new Set(['unknown']));
-    for (const code of ['facts', 'facts_pending', 'stage', 'assessment_failed', 'decision_contradictory']) {
-      const found = states(target({ decision: decision({ verdict: 'unknown', blockers: ['frozen', code] }) }));
-      expect(found).toMatchObject({ review1: 'unknown', checks: 'unknown', freeze: 'open', [code]: 'open' });
-      expect(Object.values(found)).not.toContain('met');
-    }
-  });
-
-  it('asks the approval of a person only for a release into main, for exactly its head', () => {
-    const staging = target({ base: 'staging', release: true });
-    expect(states(staging)).toEqual({ checks_release: 'met', finished: 'met', conflict: 'met', freeze: 'met' });
-    const main = target({ base: 'main', release: true });
-    expect(states(main).approval).toBe('open');
-    for (const state of ['queued', 'running', 'merged'])
-      expect(states(main, merge({ base: 'main', state })).approval).toBe('met');
-    expect(states(main, merge({ base: 'main', origin: 'release' })).approval).toBe('met');
-    for (const other of [
-      { base: 'main', state: 'refused' },
-      { base: 'main', head_sha: 'b'.repeat(40) },
-      { base: 'main', actor_kind: 'hub', actor_id: null, origin: 'coordinator' },
-    ])
-      expect(states(main, merge(other)).approval).toBe('open');
+  it('needs the approval of a person only for a release into main', () => {
+    expect(['develop', 'staging', 'main', 'Main'].map((base) => needsApproval({ base }))).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
   });
 
   it('says one state: of the pull request, of the merge of its head, or what the hub waits for', () => {
@@ -265,10 +235,100 @@ describe('the conditions and the line of state', () => {
     // an ended merge of an older head says nothing of this one, a live one still does
     expect(lineOf(target(), merge({ state: 'refused', head_sha: 'b'.repeat(40) }))).toBe('waits');
     expect(lineOf(target(), merge({ state: 'running', head_sha: 'b'.repeat(40) }))).toBe('running');
-    // every rule holds and the hub still waits for a person's word: never "the hub merges"
-    const person = decision({ verdict: 'person' });
-    expect(lineOf(target({ decision: person }), null)).toBe('not_yet');
-    expect(lineOf(target({ decision: person, base: 'main', release: true }), null)).toBe('waits');
+  });
+});
+
+describe('the tree of the merge conditions', () => {
+  const PATH = `GET /v1/workgroups/${WG}/pulls/DFXswiss/agent/42/merge-conditions`;
+  const tree = (points = metPoints()) => treeOf(treeAnswer(points), 'DFXswiss/agent', 42)!;
+
+  it("reads the hub's answer as it is, from the hub alone", async () => {
+    const client = new FakeClient();
+    client.on(PATH, () => treeAnswer(pointsWith(mixedChecks())));
+    const found = await loadConditions(context(client), WG, 'DFXswiss/agent', 42);
+    expect(found).toMatchObject({ headSha: HEAD, judged: true, done: 9 });
+    const point = found.points[6]!;
+    expect(point).toMatchObject({ kind: 'checks', state: 'open' });
+    expect(point.children[3]).toMatchObject({
+      name: 'types',
+      state: 'running',
+      found: { code: 'check_running_usual', values: { minutes: '4', usual: '5' } },
+      link: { kind: 'run', id: 103, run: null },
+    });
+    expect(onlyHub(client)).toBe(true);
+    client.on(PATH, () => ({ ...treeAnswer(), number: 43 }));
+    await expect(loadConditions(context(client), WG, 'DFXswiss/agent', 42)).rejects.toThrow();
+  });
+
+  it('refuses an answer of another pull request or out of form', () => {
+    const [first, ...rest] = metPoints() as [RawEntry, ...RawEntry[]];
+    const withFirst = (changes: Record<string, unknown>) => treeAnswer([{ ...first, ...changes } as RawEntry, ...rest]);
+    const deep = group('a', [group('b', [group('c', [leaf('d', 'met', 'open')])])]);
+    for (const bad of [
+      null,
+      treeAnswer(metPoints(), { repo: 'dfxswiss/api' }),
+      treeAnswer(metPoints(), { repo: 7 }),
+      treeAnswer(metPoints(), { head_sha: 'x' }),
+      treeAnswer(metPoints(), { base: '' }),
+      treeAnswer(metPoints(), { judged: 'yes' }),
+      treeAnswer(metPoints(), { done: 11 }),
+      treeAnswer(metPoints(), { done: -1 }),
+      treeAnswer([]),
+      treeAnswer([...metPoints(), leaf('text', 'met', 'text_ok')]),
+      treeAnswer([deep]),
+      treeAnswer(metPoints(), { points: ['x'] }),
+      withFirst({ state: 'done' }),
+      withFirst({ key: 'A key' }),
+      withFirst({ kind: 'Kind' }),
+      withFirst({ name: 7 }),
+      withFirst({ found: null }),
+      withFirst({ found: { code: 'Part', values: {} } }),
+      withFirst({ found: { code: 'part', values: null } }),
+      withFirst({ found: { code: 'part', values: { done: 1.5 } } }),
+      withFirst({ read_at: 'soon' }),
+      withFirst({ link: { kind: 'elsewhere' } }),
+      withFirst({ link: { kind: 'run' } }),
+      withFirst({ link: { kind: 'run', id: 0 } }),
+      withFirst({ link: { kind: 'review' } }),
+      withFirst({ link: { kind: 'review', run: 3 } }),
+      withFirst({ children: 'x' }),
+    ])
+      expect(treeOf(bad, 'dfxswiss/agent', 42), JSON.stringify(bad)?.slice(0, 200)).toBeNull();
+  });
+
+  it('names the places of an address, and what changed between two answers', () => {
+    expect(withParents('checks.checks_passed-2.check-1')).toEqual([
+      'checks',
+      'checks.checks_passed-2',
+      'checks.checks_passed-2.check-1',
+    ]);
+    expect(withParents('')).toEqual([]);
+    const before = statesOf(tree());
+    const after = statesOf(tree(pointsWith(mixedChecks())));
+    // a check only one of the answers has is no change
+    expect([...changedPlaces(before, after)]).toEqual([
+      'checks',
+      'checks.all_checks',
+      'checks.check-0000000001',
+      'checks.check-0000000002',
+      'checks.check-0000000003',
+    ]);
+    expect(changedPlaces(after, after).size).toBe(0);
+  });
+
+  it('has words in both languages for every entry and finding of the answers', () => {
+    const texts: readonly Record<string, string>[] = [de, en];
+    const walk = (entries: readonly RawEntry[]) => {
+      for (const entry of entries) {
+        for (const catalog of texts) {
+          expect(catalog).toHaveProperty([`tree.kind.${entry.kind}`]);
+          expect(catalog).toHaveProperty([`tree.found.${entry.found.code}`]);
+          if (entry.children.length === 0) expect(catalog).toHaveProperty([`tree.asked.${entry.kind}`]);
+        }
+        walk(entry.children);
+      }
+    };
+    walk(pointsWith(mixedChecks(), blockedReview()));
   });
 });
 

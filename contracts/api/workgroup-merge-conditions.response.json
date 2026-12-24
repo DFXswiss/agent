@@ -44,7 +44,7 @@
     "assessed_at": {
       "anyOf": [
         {
-          "$ref": "../common.json#/$defs/timestamp"
+          "$ref": "../common.json#/$defs/time"
         },
         {
           "type": "null"
@@ -133,7 +133,7 @@
         "read_at": {
           "anyOf": [
             {
-              "$ref": "../common.json#/$defs/timestamp"
+              "$ref": "../common.json#/$defs/time"
             },
             {
               "type": "null"

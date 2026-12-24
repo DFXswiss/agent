@@ -5,8 +5,8 @@ It reads the hub's own tables only, in at most five statements, each by a key or
 (ADR-1191), and judges nothing itself:
 
 - `PULL`: the reader's row of the pull request, its kept facts, the stored decision with the outcome of every rule
-  (`hub.core_pull_decision.rules`), the hub's newest start of its light checks and the organization's freeze; no row, `404 not_found`, unless a task of the
-  workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
+  (`hub.core_pull_decision.rules`), the hub's newest start of its light checks and the organization's freeze; no row,
+  `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
 - `CHECKS`: the check runs and statuses of the head and of GitHub's merge commit, and how long a running one usually
   takes;
 - `REVIEWS`: the review records of the head and the harm of each merge blocker, never a text of a finding;
@@ -42,8 +42,8 @@ READ_AUDIT = "read.workgroup.merge_conditions"
 PULL = (
     "SELECT r.id, r.org_id, p.state, p.base, p.head_sha, p.mergeable, p.read_at, p.created_at,"
     " f.head_sha, CASE WHEN f.facts IS NULL THEN NULL ELSE jsonb_build_object('approvals', f.facts -> 'approvals',"
-    " 'head_at', f.facts -> 'head_at', 'check_details', f.facts -> 'check_details') END, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
-    " r.read_error, r.read_failure, f.checks_read, f.merge_sha,"
+    " 'head_at', f.facts -> 'head_at', 'check_details', f.facts -> 'check_details') END, f.failure, f.built_at,"
+    " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, f.checks_read, f.merge_sha,"
     " d.head_sha, d.blockers, d.rule_version, d.assessed_at, d.facts_built_at, d.rules, COALESCE(z.frozen, false),"
     " (SELECT COALESCE((SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key"
     " ORDER BY x.outcome = 'claimed' LIMIT 1), 'recorded') FROM hub.core_pull_intent i"
@@ -102,7 +102,7 @@ REQUESTS = (
     " AND n.repo = %(repo)s AND n.number = %(number)s ORDER BY n.created_at DESC, n.id DESC LIMIT 1) q ON true"
 )
 """The running request of the base (`merge_request_running`) and the newest one of the pull request
-(`merge_request_by_pull`)."""
+(`merge_request_newest`)."""
 UNREAD: tuple[constraints.State, ...] = (
     (constraints.UNREAD, None),
     (constraints.NOT_GREEN, None),
@@ -216,7 +216,8 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
     )
 
 
-def read(connection: Connection, user: UUID, wg: UUID, repo: str, number: int, now: datetime) -> dict[str, Any]:
-    """The route's answer (module docstring)."""
+def read(connection: Connection, user: UUID, wg: UUID, pull: tuple[str, int], now: datetime) -> dict[str, Any]:
+    """The route's answer (module docstring) for the pull request `pull`, its repository and number."""
+    repo, number = pull
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
     return {"repo": repo, "number": number, **tree.answer(source(connection, wg, repo, number, now), format_time)}
