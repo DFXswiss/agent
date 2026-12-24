@@ -46,10 +46,11 @@ delivery, and the request holds no lock beyond its one insert. After the commit 
 in memory (`agent_hub.webhooks.sizes`, ADR-2032 S0), without a statement.
 
 **The feed** (`GET /v1/device/github-events`): `store.feed` - the deliveries after `after` (none without it: a device
-that starts reads from the current end), `next`, `more` and the owners of the active hooks with their last delivery.
-The feed carries repositories, commits and pull request numbers of every hooked owner, so only platform devices read it
-(`403 forbidden` for an organization's device): they run the GitHub steps of every organization (ADR-538). A malformed
-`after` is `400 request_invalid`.
+that starts reads from the current end), `next`, `more` and the owners of the active hooks with their last delivery, in
+one statement (`store.FEED`, ADR-1191). The feed carries repositories, commits and pull request numbers of every hooked
+owner, so only platform devices read it (`403 forbidden` for an organization's device, decided on the device's kind the
+key lookup read, `agent_hub.device.keys.resolve_device`, before the route takes a thread or a connection): they run the
+GitHub steps of every organization (ADR-538). A malformed `after` is `400 request_invalid`.
 
 **Hooks**: `POST /v1/platform/github-hooks {owner, kind?, app_id?}` creates one (`store.create_hook`) and answers
 `{id, owner, kind, app_id?, url, content_type, events, secret, rotated}` - `secret` the 64 hex characters to paste into
@@ -75,12 +76,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER
 from agent_hub.db.pool import transaction
-from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.device.keys import ActiveDevice
 from agent_hub.errors import HubError
 from agent_hub.features import GITHUB_HOOK_KINDS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import REQUEST_BODY_BYTES, HubRouter
-from agent_hub.models.dfx import platform_device
+from agent_hub.models.dfx import PLATFORM
 from agent_hub.platform.fleet import is_admin, require_admin
 from agent_hub.webhooks import deliveries, sizes, store
 
@@ -266,14 +267,10 @@ async def get_events(
     principal: ActiveDevice,
     after: Annotated[str | None, Query(pattern=_AFTER_PATTERN)] = None,
 ) -> dict[str, Any]:
-    device, now = device_id(principal), context.clock()
-
-    def work(connection: Any) -> dict[str, Any]:
-        if not platform_device(connection, device):
-            raise HubError("forbidden")
-        return store.feed(connection, None if after is None else int(after), now)
-
-    return await _in_transaction(context, work)
+    if principal.attributes.get("kind") != PLATFORM:  # read with the key: no statement (`keys.resolve_device`)
+        raise HubError("forbidden")
+    now, position = context.clock(), None if after is None else int(after)
+    return await _in_transaction(context, lambda connection: store.feed(connection, position, now))
 
 
 def _user(principal: Any) -> UUID:
