@@ -1,30 +1,42 @@
-"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the placements a model-access decision counts are read
-within 100 ms at 100,000 sessions placed on the organization's subscriptions over time, every single statement.
+"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the placements a model-access decision counts are
+counted by the database within 100 ms, every single statement, at a volume like production's and at 100,000 sessions.
 
 The decision read the order of every session ever placed on its candidates (`OLD_PLACED` of
-`tests/platform/hub/models/test_access_placed.py`): an ended session's order stays in `hub.session_access` for good
-(E-66), so the read grew with the history and ran in every pass of the job `models.access_review`. It now reads the
-live sessions from `session_live` (`access.PLACED`) and counts the others after each reading by the index
-`session_access_placed` (`access.PLACED_SINCE`, hub migration 20261224093006_session_access_placed).
+`tests/platform/hub/models/test_access_placed.py`) and counted them in Python: an ended session's order stays in
+`hub.session_access` for good (E-66), so the rows sent to the hub grew with the history, and the job
+`models.access_review` ran the read for every live session on a further subscription in every pass. Now the database
+counts: `access.PLACED` returns one row per subscription for the live sessions (from `session_live`) and
+`access.PLACED_SINCE` one count per subscription and reading time by the index `session_access_placed` (hub migration
+20261224093006_session_access_placed).
 
-The volume (`_load`): `SESSIONS` sessions of the writer's organization, `LIVE` of them live, most placed on one of
-`RECORDS` further subscriptions released for the organization, one placement a minute back in time; the subscriptions
-read five minutes ago, one a day ago, one never. It is an estimate of production's: no production row was read. Each
-statement is timed by the hub's own measure (`agent_hub.http.timing`, the statement's largest duration under the
-test's owner), by the client and by the database server (`EXPLAIN ANALYZE`); the read before the change is measured
-the same way in the same run and printed as the figure before (it decides nothing)."""
+Two volumes (`VOLUMES`), estimates, no production row was read:
+
+- `production`: the figures production reported on 2026-12-24 - 18,895 orders that a runner carried out, the
+  decision's twelve further subscriptions holding 4,416 of them (the largest 755), 94 runs of the read in a pass of the
+  job; the other orders on subscriptions of other organizations or on the sessions' own subscriptions;
+- `growth`: 100,000 sessions, 85 % on ten further subscriptions, as the history grows.
+
+One placement a minute back in time; the first `Volume.live` sessions live; the subscriptions read five minutes ago,
+one a day ago and one never. Each statement is timed by the hub's own measure (`agent_hub.http.timing`, its largest
+duration under the test's owner), by the client and by the database server (`EXPLAIN ANALYZE`), each of `TRIES` single
+runs and a pass of `PASS` runs. At the volume like production's the read before the change and its counting in Python
+are measured the same way in the same run and printed as the figures before (they decide nothing), and the answers of
+both are compared."""
 
 from __future__ import annotations
 
 import json
+import random
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from agent_hub.models import access
 from agent_hub.scheduler import settings
@@ -33,7 +45,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide, _further, _session
-from tests.platform.hub.models.test_access_placed import OLD_PLACED
+from tests.platform.hub.models.test_access_placed import OLD_PLACED, new_answers, old_answers
 from tests.platform.hub.models.test_program_limits_timing import clone
 from tests.platform.hub.quiet import quiet
 
@@ -42,32 +54,48 @@ pytestmark = pytest.mark.timing
 BOUND = 0.1
 """ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
 TRIES = 20
-SESSIONS = 100_000
-LIVE = 300
-RECORDS = 10
-OWNER = "access-placed-timing"
-"""The owner of the timed statements in the hub's measure (`timing.attributed`)."""
+PASS = 94
+"""Runs of the read in one pass of the job `models.access_review`, as production reported."""
+
+
+@dataclass(frozen=True)
+class Volume:
+    """A volume of the test (module docstring)."""
+
+    sessions: int
+    live: int
+    candidates: tuple[int, ...]
+    """The orders on each of the decision's further subscriptions."""
+    elsewhere: int
+    """The orders on subscriptions of other organizations; every other order names the session's own subscription."""
+
+
+VOLUMES = {
+    "production": Volume(18_895, 150, (755, 640, 520, 450, 400, 350, 300, 280, 250, 200, 150, 121), 7_000),
+    "growth": Volume(100_000, 300, (8_500,) * 10, 0),
+}
 _SESSION = {
-    "id": "md5('placed' || i)::uuid",
-    "task_id": "md5('placed-task' || i)::uuid",
+    "id": "md5(%(prefix)s || i)::uuid",
+    "task_id": "md5(%(prefix)s || 'task' || i)::uuid",
     "state": "CASE WHEN i <= %(live)s THEN 'working' WHEN i %% 7 = 0 THEN 'failed' ELSE 'stopped' END",
     "created_at": "%(now)s - i * interval '1 minute'",
 }
-"""Sessions of the writer's organization, the first `LIVE` live, one a minute back in time."""
+"""Sessions of the writer's organization, the first `live` live, one a minute back in time."""
 _ORDERS = """
 INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at, placed_at)
-SELECT md5('placed' || i)::uuid, 1, 'subscription', CASE WHEN i %% 20 < 17 THEN 'shared' ELSE 'own' END,
-  CASE WHEN i %% 20 < 17 THEN (%(records)s::text[])[1 + i %% %(count)s] END, NULL,
+SELECT md5(%(prefix)s || i)::uuid, 1, 'subscription', CASE WHEN k.key IS NULL THEN 'own' ELSE 'shared' END, k.key,
+  CASE WHEN i %% 9 = 0 THEN '{"until": "2026-12-08T13:00:00.000Z", "dfx_choice": false}'::jsonb END,
   '{"trigger": "start", "reason": null}'::jsonb, true,
   %(now)s - i * interval '1 minute', %(now)s - i * interval '1 minute'
-FROM generate_series(1, %(sessions)s) i
+FROM generate_series(1, %(sessions)s) i CROSS JOIN LATERAL (SELECT (%(keys)s::text[])[i] AS key) k
 """
-"""Their orders: 85 % on one of the further subscriptions, the others on their own subscription."""
+"""Their orders, each on the subscription `keys` names for it (NULL: the session's own subscription); every ninth
+waits."""
 
 
-def _readings(now: datetime) -> list[datetime | None]:
+def _readings(now: datetime, count: int) -> list[datetime | None]:
     """The times of the subscriptions' readings: the first a day ago, the second never, the others five minutes ago."""
-    return [now - timedelta(days=1), None, *[now - timedelta(minutes=5)] * (RECORDS - 2)]
+    return [now - timedelta(days=1), None, *[now - timedelta(minutes=5)] * (count - 2)]
 
 
 @pytest.fixture(autouse=True)
@@ -77,35 +105,48 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-@pytest.fixture
-def estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> tuple[str, list[str], datetime]:
+@pytest.fixture(params=sorted(VOLUMES))
+def estate(
+    request: pytest.FixtureRequest, keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> tuple[str, list[str], datetime, str]:
     """The volume (module docstring), loaded as the fixture's setup (`statement_budget.fixture_setup`): the asking
-    session, the further subscriptions and the time of the decisions."""
+    session, the further subscriptions, the time of the decisions and the volume's name."""
     with statement_budget.fixture_setup("estate"):
-        return _load(keys, owner, migrated_db)
+        name = str(request.param)
+        return (*_load(keys, owner, migrated_db, VOLUMES[name]), name)
 
 
-def _load(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> tuple[str, list[str], datetime]:
+def _load(
+    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase, volume: Volume
+) -> tuple[str, list[str], datetime]:
     now = keys.hub.clock()
     writer = keys.bill.scene.writer.id
     # a record never read counts the live placements alone
     records = [
         _further(keys, writer) if fetched is None else _further(keys, writer, 10.0, fetched=fetched)
-        for fetched in _readings(now)
+        for fetched in _readings(now, len(volume.candidates))
     ]
+    others = [f"operator:other-{number}" for number in range(40)]
+    assigned: list[str | None] = []
+    for record, count in zip(records, volume.candidates, strict=True):
+        assigned += [record] * count
+    assigned += [others[number % len(others)] for number in range(volume.elsewhere)]
+    assigned += [None] * (volume.sessions - len(assigned))
+    random.Random(7).shuffle(assigned)
     template = _session(keys)
+    prefix = f"placed-{uuid7()}"
     with keys.hub.pool.connection() as connection, connection.transaction():
-        clone(connection, "session", template, SESSIONS, _SESSION, now=now, live=LIVE)
-        connection.execute(_ORDERS, {"now": now, "records": records, "count": RECORDS, "sessions": SESSIONS})
+        clone(connection, "session", template, volume.sessions, _SESSION, now=now, live=volume.live, prefix=prefix)
+        connection.execute(_ORDERS, {"now": now, "keys": assigned, "sessions": volume.sessions, "prefix": prefix})
     owner.execute("ANALYZE hub.session, hub.session_access")
     quiet(migrated_db, "hub.session", "hub.session_access")
     return _session(keys), records, now
 
 
-def _timed(call: Callable[[], object]) -> list[float]:
-    """The durations of `TRIES` calls in seconds, each on its own (ADR-1191 section 2: every single call)."""
+def _timed(call: Callable[[], object], tries: int = TRIES) -> list[float]:
+    """The durations of `tries` calls in seconds, each on its own (ADR-1191 section 2: every single call)."""
     found = []
-    for _ in range(TRIES):
+    for _ in range(tries):
         with contracts_after():
             started = time.perf_counter()
             call()
@@ -129,72 +170,96 @@ def _server(connection: Any, statement: str, params: tuple[Any, ...]) -> tuple[f
     return float(document[0]["Execution Time"]) / 1000, scanned
 
 
-def _largest(shape: timing.Shape) -> float:
-    """The largest duration of the statement `shape` under the test's owner in the hub's measure, in seconds."""
+def _largest(owner: str, shape: timing.Shape) -> float:
+    """The largest duration of the statement `shape` under `owner` in the hub's measure, in seconds."""
     found = [
         item.largest
         for item in timing.TIMINGS.snapshot().statements
-        if OWNER in item.owner and item.shape.digest == shape.digest
+        if item.owner.endswith(owner) and item.shape.digest == shape.digest
     ]
-    assert found, f"the hub's measure holds no statement {shape.text!r} of {OWNER}"
+    assert found, f"the hub's measure holds no statement {shape.text!r} of {owner}"
     return max(found)
 
 
-def test_the_placements_of_a_decision_are_read_within_100_ms_at_100000_sessions(
-    keys: Keys, estate: tuple[str, list[str], datetime]
+def test_the_placements_of_a_decision_are_counted_within_100_ms(
+    keys: Keys, estate: tuple[str, list[str], datetime, str]
 ) -> None:
-    session, records, now = estate
-    readings = _readings(now)
+    session, records, now, name = estate
+    volume = VOLUMES[name]
+    owner = f"access-placed-{name}"
+    # the read before the change is measured at the volume like production's: at 100,000 sessions it is the statement
+    # this change repairs and may reach the bound on a slow machine, which would fail the statement budget
+    measure_before = name == "production"
+    readings = _readings(now, len(records))
     wanted = list(zip(records, readings, strict=True))
     since = [(key, at) for key, at in wanted if at is not None]
+    probation = {records[2]: now - timedelta(hours=2)}  # one record on probation: its newest running placement
     figures: dict[str, list[float]] = {}
     server: dict[str, float] = {}
+    rows: dict[str, int] = {}
     with keys.hub.pool.connection() as connection:
-        # before: the read of every order ever placed (the figure before the change; it decides nothing)
-        before = _timed(lambda: connection.execute(OLD_PLACED, (records, session)).fetchall())
-        server["before: the full read"], _scanned = _server(connection, OLD_PLACED, (records, session))
-        with timing.attributed(OWNER):
-            live: dict[str, list[datetime]] = {}
-            figures["access.PLACED"] = _timed(lambda: live.update(access.placements(connection, session, records)[0]))
-            figures["access.PLACED_SINCE"] = _timed(lambda: access.counted(connection, session, live, wanted))
-        server["access.PLACED"], scanned_live = _server(connection, access.PLACED, (records, session))
-        server["access.PLACED_SINCE"], scanned_since = _server(
-            connection,
-            access.PLACED_SINCE,
-            ([key for key, _at in since], [at for _key, at in since], session),
-        )
-        hub = {
-            "access.PLACED": _largest(timing.shape_of(access.PLACED)),
-            "access.PLACED_SINCE": _largest(timing.shape_of(access.PLACED_SINCE)),
-        }
-        counts = access.counted(connection, session, live, wanted)
+
+        def before() -> None:
+            # the read before the change and the decision's counting of its rows in Python (`old_answers`)
+            old_answers(connection, session, records, readings, [probation.get(records[2])])
+
+        def after() -> None:
+            live = access.placements(connection, session, records, probation)
+            access.counted(connection, session, live, wanted)
+
+        hub: dict[str, float] = {}
+        if measure_before:
+            with timing.attributed(owner + "-before"):
+                figures["before: read and count in Python"] = _timed(before)
+                figures[f"before: a pass of {PASS} runs (total)"] = [sum(_timed(before, PASS))]
+            hub["before: OLD_PLACED"] = _largest(owner + "-before", timing.shape_of(OLD_PLACED))
+            server["before: OLD_PLACED"], _scanned = _server(connection, OLD_PLACED, (records, session))
+            rows["before: OLD_PLACED"] = len(connection.execute(OLD_PLACED, (records, session)).fetchall())
+        with timing.attributed(owner):
+            figures["after: PLACED and PLACED_SINCE"] = _timed(after)
+            figures[f"after: a pass of {PASS} runs (total)"] = [sum(_timed(after, PASS))]
+        hub["after: access.PLACED"] = _largest(owner, timing.shape_of(access.PLACED))
+        hub["after: access.PLACED_SINCE"] = _largest(owner, timing.shape_of(access.PLACED_SINCE))
+        placed_args = (records, [probation.get(key) for key in records], records, session)
+        since_args = ([key for key, _at in since], [at for _key, at in since], session)
+        server["after: access.PLACED"], scanned_live = _server(connection, access.PLACED, placed_args)
+        server["after: access.PLACED_SINCE"], scanned_since = _server(connection, access.PLACED_SINCE, since_args)
+        rows["after: access.PLACED"] = len(connection.execute(access.PLACED, placed_args).fetchall())
+        rows["after: access.PLACED_SINCE"] = len(connection.execute(access.PLACED_SINCE, since_args).fetchall())
+        if measure_before:
+            # the same answers at the volume, for the readings and the probation of the decision
+            sinces = [None, probation[records[2]]]
+            assert new_answers(connection, session, records, readings, sinces) == old_answers(
+                connection, session, records, readings, sinces
+            )
     # the whole decision of a session over these candidates, every statement of it in the hub's measure
-    with timing.attributed(OWNER + "-decide"):
+    with timing.attributed(owner + "-decide"):
         figures["access.decide (start)"] = _timed(lambda: _decide(keys, session, now))
-    decided = [item for item in timing.TIMINGS.snapshot().statements if OWNER + "-decide" in item.owner]
+    decided = [item for item in timing.TIMINGS.snapshot().statements if item.owner.endswith(owner + "-decide")]
     print(
-        f"\nE-87 before, the full read: client {max(before) * 1000:.1f} ms (slowest of {TRIES}), server"
-        f" {server['before: the full read'] * 1000:.1f} ms"
+        f"\nE-87 volume {name}: {volume.sessions} sessions, {volume.live} live, {sum(volume.candidates)} orders on the"
+        f" {len(records)} candidates (largest {max(volume.candidates)})"
         + "".join(
-            f"\nE-87 {name}: client {max(found) * 1000:.1f} ms (slowest of {TRIES}); every call ms"
+            f"\nE-87 {name} {label}: client {max(found) * 1000:.1f} ms (slowest); every call ms"
             f" {[round(value * 1000, 1) for value in found]}"
-            for name, found in figures.items()
+            for label, found in figures.items()
         )
-        + "".join(f"\nE-87 {name}: hub {value * 1000:.2f} ms (largest)" for name, value in hub.items())
-        + "".join(f"\nE-87 {name}: server {value * 1000:.2f} ms" for name, value in server.items())
+        + "".join(f"\nE-87 {name} {label}: hub {value * 1000:.2f} ms (largest)" for label, value in hub.items())
+        + "".join(f"\nE-87 {name} {label}: server {value * 1000:.2f} ms" for label, value in server.items())
+        + "".join(f"\nE-87 {name} {label}: {count} rows to the hub" for label, count in rows.items())
         + "".join(
-            f"\nE-87 decide statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:100]}"
+            f"\nE-87 {name} decide statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:100]}"
             for item in sorted(decided, key=lambda found: -found.largest)[:5]
         )
     )
-    # the volume is what the module docstring says: thousands of ended placements on each subscription
-    assert len(live[records[2]]) < LIVE
-    assert counts[(records[0], readings[0])] > 100  # a day of placements after the day-old reading
-    assert counts[(records[1], None)] == len(live.get(records[1], ()))
+    assert rows["after: access.PLACED"] == len(records)
+    assert rows["after: access.PLACED_SINCE"] == len(since)
     assert scanned_live == [], scanned_live
     assert scanned_since == [], scanned_since
-    assert all(max(found) < BOUND for found in figures.values()), figures
-    assert all(value < BOUND for value in hub.values()), hub
-    assert server["access.PLACED"] < BOUND, server
-    assert server["access.PLACED_SINCE"] < BOUND, server
+    assert max(figures["after: PLACED and PLACED_SINCE"]) < BOUND, figures
+    assert max(figures["access.decide (start)"]) < BOUND, figures
+    assert hub["after: access.PLACED"] < BOUND, hub
+    assert hub["after: access.PLACED_SINCE"] < BOUND, hub
+    assert server["after: access.PLACED"] < BOUND, server
+    assert server["after: access.PLACED_SINCE"] < BOUND, server
     assert all(item.largest < BOUND for item in decided), [(item.shape.text, item.largest) for item in decided]

@@ -980,16 +980,19 @@ def _former(connection: Connection, scope: Scope, known: set[str]) -> list[Draft
 
 
 PLACED = (
-    "SELECT a.key, COALESCE(a.placed_at, a.decided_at), a.wait IS NULL, a.decided_at"
+    "SELECT k.n, count(l.key), max(l.decided_at) FILTER (WHERE l.runs AND l.decided_at >= k.since)"
+    " FROM unnest(%s::text[], %s::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
+    " LEFT JOIN (SELECT a.key, a.wait IS NULL AS runs, a.decided_at"
     " FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
-    " WHERE s.state NOT IN ('stopped', 'failed') AND a.applied AND a.key = ANY(%s) AND a.session_id <> %s"
+    " WHERE s.state NOT IN ('stopped', 'failed') AND a.applied AND a.key = ANY(%s) AND a.session_id <> %s) l"
+    " ON l.key = k.key GROUP BY k.n"
 )
-"""The other live sessions placed on some subscriptions, read from the partial index `session_live`: since when each
-is on it (`placed_at`: the time of the order that put it there, which a later order for the same subscription keeps - a
-wait that ended or a runner that starts to obey is no new start in flight), whether it runs on it (its order does not
-wait) and since when its current order holds (`decided_at`: a session that waited on it runs on it from then). An
-ended session's order stays in `hub.session_access` for good (E-66), so the ended ones are never read here: they count
-only after a reading (`PLACED_SINCE`)."""
+"""The other live sessions placed on some subscriptions, read from the partial index `session_live` and counted by
+the database, one row per subscription with its position (from 1): how many there are, and the newest time since which
+the current order of one that runs on it (its order does not wait) holds (`decided_at`: a session that waited on it
+runs on it from then), among those since the subscription's probation began (None without a probation or without such
+a session; `_on_probation`). An ended session's order stays in `hub.session_access` for good (E-66), so the ended ones
+are never read here: they count only after a reading (`PLACED_SINCE`)."""
 PLACED_SINCE = (
     "SELECT k.n, x.placed FROM unnest(%s::text[], %s::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
     " CROSS JOIN LATERAL (SELECT count(*) AS placed FROM hub.session_access a"
@@ -1002,32 +1005,37 @@ key and time with its position (from 1). Each count reads only the orders placed
 it - the whole history of the subscription - are never read (ADR-1191 section 4)."""
 
 
+@dataclass(frozen=True)
+class Live:
+    """The other live sessions on one subscription (`PLACED`): how many, and the newest time since which one that runs
+    on it holds its order, since the subscription's probation began (None: no probation or no such session)."""
+
+    count: int
+    tried: datetime | None
+
+
 def placements(
-    connection: Connection, session: Any, keys: Sequence[str]
-) -> tuple[dict[str, list[datetime]], dict[str, list[datetime]]]:
-    """The other live sessions on the subscriptions `keys` (`PLACED`): by key, since when each is on it, and since when
-    the current order of each one that runs on it holds."""
-    live: dict[str, list[datetime]] = {}
-    running: dict[str, list[datetime]] = {}
-    for key, at, runs, since in connection.execute(PLACED, (list(keys), session)).fetchall():
-        live.setdefault(key, []).append(at)
-        if runs:
-            running.setdefault(key, []).append(since)
-    return live, running
+    connection: Connection, session: Any, keys: Sequence[str], probation: Mapping[str, datetime | None]
+) -> dict[str, Live]:
+    """The other live sessions on the subscriptions `keys` by key (`PLACED`), each with its probation's start from
+    `probation` (`limits.probation`)."""
+    unique = list(dict.fromkeys(keys))
+    rows = connection.execute(PLACED, (unique, [probation.get(key) for key in unique], unique, session)).fetchall()
+    return {unique[int(position) - 1]: Live(int(count), tried) for position, count, tried in rows}
 
 
 def counted(
     connection: Connection,
     session: Any,
-    live: Mapping[str, Sequence[datetime]],
+    live: Mapping[str, Live],
     wanted: Iterable[tuple[str, datetime | None]],
 ) -> dict[tuple[str, datetime | None], int]:
     """The placements that count for each pair of a subscription and the time of its reading in `wanted`: the other
     sessions placed on it after the reading, live or ended (`PLACED_SINCE`); without a reading the other live ones
-    (`live` of `placements`). One statement for every pair with a reading, none without one."""
+    (`placements`). One statement for every pair with a reading, none without one."""
     pairs = list(dict.fromkeys(wanted))
     found: dict[tuple[str, datetime | None], int] = {
-        (key, None): len(live.get(key, ())) for key, at in pairs if at is None
+        (key, None): live[key].count if key in live else 0 for key, at in pairs if at is None
     }
     since = [(key, at) for key, at in pairs if at is not None]
     if since:
@@ -1039,15 +1047,14 @@ def counted(
     return found
 
 
-def _on_probation(since: datetime | None, running: Sequence[datetime]) -> datetime | None:
-    """Until when a record on probation since `since` (`limits.probation`) is deferred for a further session: one
-    session at a time is placed on it, so `limits.PROBATION_SPACING` after the newest placement of another live
-    session that runs on it (`running`: the times its order that does not wait was made, `placements`) since then;
-    None while it is on no probation or nobody was placed on it since."""
-    if since is None:
+def _on_probation(live: Live | None) -> datetime | None:
+    """Until when a record on probation (`limits.probation`) is deferred for a further session: one session at a time
+    is placed on it, so `limits.PROBATION_SPACING` after the newest placement of another live session that runs on it
+    since its probation began (`Live.tried`: the time its order that does not wait was made); None while it is on no
+    probation or nobody was placed on it since."""
+    if live is None or live.tried is None:
         return None
-    tried = [at for at in running if at >= since]
-    return max(tried) + limits.PROBATION_SPACING if tried else None
+    return live.tried + limits.PROBATION_SPACING
 
 
 def _kept(kept: dict[Any, Any], key: Any, read: Callable[[], Any]) -> Any:
@@ -1074,10 +1081,10 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     refusals = limits.refusals_in(held, model=scope.model)
     # the subscriptions that refused this session itself with a `429` lately: it leaves them (`RATE_LIMITED`)
     limited = limits.rate_limited(connection, scope.session, keys, scope.now)
-    live, running = placements(connection, scope.session, keys)
     unproven = _kept(
         kept, ("probation", tuple(sorted(set(keys))), scope.now), lambda: limits.probation(connection, keys, scope.now)
     )
+    live = placements(connection, scope.session, keys, unproven)
     judged = []
     for draft in drafts:
         # what excludes it for this session only counts before a deferral, which a session on it would keep
@@ -1096,7 +1103,7 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
             if reason == draft.reason
             else None
         )
-        tried = _on_probation(unproven.get(draft.key), running.get(draft.key, ()))
+        tried = _on_probation(live.get(draft.key))
         if reason is None and tried is not None and tried > scope.now:
             reason, until = DEFERRED, tried
         if reason is None:
