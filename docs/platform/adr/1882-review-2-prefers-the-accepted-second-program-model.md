@@ -459,7 +459,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 ### Built: the hub chooses among the records
 
 1. **The device feature.**
-   A runner that keeps the organization's records by ID announces `model.program_records` (`features.PROGRAM_RECORDS`); no runner does yet ("Built: the runner keeps the records by ID" below, point 9).
+   A runner that keeps the organization's records by ID announces `model.program_records` (`features.PROGRAM_RECORDS`; "Built: the runner keeps the records by ID" below, point 9).
    The hub orders a further record only to a session on such a device (`Facts.takes_further`).
    Everything that says what can start counts one only while an active device that runs sessions, assigned to a workgroup of the organization, announced it (`shared.taking_further`).
    That holds for the reviewer's request, the live read of a task that cannot start the preferred model and the model picker, so what the hub names before a reviewer is asked for is what the request then decides.
@@ -528,10 +528,9 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The hub keeps it for the kind (`agent_hub.subscriptions.need`) and passes a record over whose renewal the provider refused (`access.NEEDS_LOGIN`).
    It tells the organization's admins once per record, as for the first program's subscriptions.
 9. **The announcement.**
-   The runner does not announce `model.program_records` yet.
+   The runner announces `model.program_records`, with the raise file of the runner version (ADR-1299).
    It lists, renews and reports records by ID only towards a hub that announces `subscriptions.api` 9; towards an older one it does what the release before did.
-   No hub announces 9 before its routes by record ID exist, so a runner that announced the feature now would promise renewals it cannot make, and a further record would end with its token.
-   The change that raises `subscriptions.api` to 9 announces the feature, with the raise file of the runner version (ADR-1299).
+   The hub announces 9 since the same change, while `multi_agent` is on: its routes by record ID exist ("Built: the records are managed by ID"), and the feature promises a renewal of each record.
 
 ### Design
 
@@ -628,7 +627,6 @@ The session that runs this task took these decisions under the owner's order; th
 
 ### Not built
 
-- The hub's announcement of `subscriptions.api` 9, which starts the runner's list, renewal and report by record ID, and with it the runner's announcement of `model.program_records`; until a runner announces it, no login of a named subscription starts.
 - The hub's judgement of an organization's only record by its reported need of a login (the decision "An only record that needs a login" above).
 - The transfer to and from a further record.
 - The commands of the agent tool and the rows of the web, with the check of point 8.

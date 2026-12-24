@@ -87,8 +87,7 @@ class SubscriptionHub:
 
     def listing(self, query: dict[str, list[str]]) -> tuple[int, Json]:
         kind = query.get("kind", [KIND])[0]
-        if kind == KIND:  # the contract takes the second program's kind with the hub's part of ADR-1882
-            self.hub.check("api/device-subscriptions-list.request.json", {k: v[0] for k, v in query.items()})
+        self.hub.check("api/device-subscriptions-list.request.json", {k: v[0] for k, v in query.items()})
         owner = query["owner_id"][0]
         if owner in self.list_refusals:
             return self.list_refusals[owner]

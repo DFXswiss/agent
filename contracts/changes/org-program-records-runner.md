@@ -6,11 +6,12 @@ Additive; no schema changes with this entry.
 
 ## The runner feature `model.program_records`
 
-- `Agent-Features` of `GET /v1/device/ws` (ADR-060 decision 6, `agent_hub.device.features.PROGRAM_RECORDS`): the runner of this change does not announce `model.program_records` yet, although it keeps, opens and withdraws the records by their ID.
-  The feature promises the renewal of each record by its ID as well, which needs `subscriptions.api` 9 (below); the change that raises that level announces it.
+- `Agent-Features` of `GET /v1/device/ws` (ADR-060 decision 6, `agent_hub.device.features.PROGRAM_RECORDS`): the runner of this change announces `model.program_records`.
+  It opens exactly the record an order names, renews each record by its ID and withdraws a deleted one from the sessions that hold exactly it.
 - The hub orders a further record of an organization only to a device that announced it.
-- So no runner gets a further record ordered yet, and none a login that names one; the organization's primary record keeps working there through `/v1/device/credentials/{org}/openai_subscription`.
-- The runner version stays: it rises with the announcement (ADR-1299).
+- An older runner does not announce it, so it never gets a further record ordered and never a login that names one; the organization's primary record keeps working there through `/v1/device/credentials/{org}/openai_subscription`.
+- The runner version rises by one raise file of the kind `rule` (`runner_raises/PR-2634.json` of both packages, ADR-1299); the minimum runner version stays (ADR-1932).
+- No change of the bound: a fully configured central executor announces 54 tokens, which fit the hub's 56 (`agent_hub.device.features.MAX_FEATURES`).
 
 ## The outbox item `quota` of a record of the second program
 
@@ -21,4 +22,5 @@ Additive; no schema changes with this entry.
 ## `subscriptions.api` 9
 
 - The runner lists (`GET /v1/device/subscriptions?owner_id=&kind=openai_subscription`), renews (`PUT /v1/device/subscriptions/{id}`) and reports records of the second program by ID only towards a hub whose device state carries `subscriptions.api` 9 or higher.
-- The hub announces 9 with its routes by record ID; until then the runner renews the primary record as before.
+- The hub announces 9 since this change, only while the feature `multi_agent` is on (else 6): its routes by record ID came with [org-program-subscriptions-manage.md](org-program-subscriptions-manage.md).
+  Towards an older hub the runner renews the primary record as before.
