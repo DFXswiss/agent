@@ -547,6 +547,7 @@ For these tests:
   The store is never replaced by a fake.
 - The tests are **self-contained**.
   They do not call GitHub, a model provider, the hub, or any other deployed service.
+  The one exception is a run of the shared browser tests against a running agent.dfx.swiss, started by hand or by the live check and never by CI: it only reads ([07-testing.md](docs/platform/spec/07-testing.md) section 6.1).
 - **All external services are fully mocked**: GitHub, model and subscription providers, the hub, and every other outbound integration.
   Every response form a service is known to return (success, each error, each empty or partial shape) is simulated and exercised by a test.
   Fixtures contain no personal data and no secrets.
@@ -614,12 +615,13 @@ Light means format, lint, types, build and unit tests without a service, databas
 The fast consistency tests are light: a test file that checks repository files (closed lists, contracts, ADR anchors, documentation, hygiene, pins), alone, together with the code they describe or through a double on the loopback interface, needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process.
 Such a test runs in the required job `check` of `platform-pr-check`, which every merge the platform makes into develop requires, so the platform does not merge a pull request that breaks one (a person's merge by hand is not held by GitHub, the correction of ADR-1921).
 `tests/platform/light-consistency.json` lists them for the platform suite and the web client, `scripts/light_consistency.py` runs them, and `tests/platform/test_light_consistency.py` keeps the list, the script and the job in step; a new test of that kind belongs on the list.
+That test file also bounds the planned seconds of the platform part (`PLANNED_SECONDS`), so the list does not grow into the time limit of `check`.
 Run the platform part outside the job, for an agent with `test.run` in a test VM, the way the job runs it: in a git clone of the head (in a test VM a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`), with a Python 3.12 virtual environment whose `bin` is first in `PATH`:
 `python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install -e ".[platform,platform-test]" && python3 -I scripts/light_consistency.py platform`, all inside that clone.
 Before any test runs, the script ends with exit 2 and names the remedy when a test would fail for the setup alone: no `.git`, a platform package imported from outside the clone's `src` (an editable install of another checkout), or a console script of the interpreter that `PATH` does not find first.
 `tests/platform/light-consistency-inventory.md` names the consistency tests that the scans of the test files kept heavy although they pass without PostgreSQL, each with the point of the rule it misses, and the counts of those scans, which cover most but not every test file.
 A test of that kind that is on neither file is added to the list by the change that finds it.
-The release build checks of the web client (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget) are light: the required job `check` of `platform-pr-check` runs them on a dispatch whose change touches `web/`, `src/agent_platform/guide.md`, the `Makefile` or that workflow against the tip of develop, and when that comparison fails.
+The release build checks of the web client (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget) are light: the required job `check` of `platform-pr-check` runs them on a dispatch whose branch changes, since its merge base with develop, `web/`, `src/agent_platform/guide.md`, the `Makefile` or that workflow, and when that comparison fails.
 A push runs them no more ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)): the release head gets the same `npm ci` and `npm run build:check` in the job `web` of `platform-web` in the release suites, which the release gate requires before `main`.
 Every release build runs `web/scripts/build-check.mjs` itself and refuses a build that fails it, so no environment deploys such a build.
 A dispatch on develop or main always runs them, since on develop that comparison would compare the tip with itself.
@@ -629,7 +631,7 @@ No such run starts while no merge queue of develop is applied (the correction of
 The light target `make platform-static-web` runs the ESLint and Prettier commands of `npm run lint` separately alongside `npm run typecheck` for `web/` and checks `e2e/platform` with ESLint, Prettier, tsc, Ruff and mypy.
 On merge groups `check` always runs them, with the web consistency and UI tests.
 On a feature PR it runs them only when the branch itself changes, since its merge base with develop, something they read ([ADR-2546](docs/platform/adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
-That is `web/`, `e2e/platform/`, `contracts/`, `src/agent_platform/guide.md`, `docs/platform/calm-pages-work-packages.md`, `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml`.
+That is `web/`, `e2e/platform/`, `contracts/`, `src/agent_platform/guide.md`, `docs/platform/calm-pages-work-packages.md`, `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile`, `platform-pr-check.yml` or an `.editorconfig` above `web/` or `e2e/platform`.
 Otherwise the part says so in one line and runs only the Python checks of `e2e/platform`; a comparison that fails runs everything.
 Only light checks run automatically ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), so that the 10 minutes of the default CI budget suffice.
 So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event, and `check` skips both web steps on a push and sets up no Node there; its push run keeps the JSON, Markdown and platform consistency checks.
@@ -637,7 +639,7 @@ On the release head they run in `platform-web` of the manual `release suites` on
 The release gate requires all three jobs on exactly the release head before the merge into `main`.
 The check of the launcher (`make launcher-check`: format, vet, its Go tests and its darwin build) follows the same rule since the amendment of 2026-12-24 to ADR-1998.
 On merge groups `check` always runs it, as a part beside the platform tests and after the web checks; no push run of develop, staging or main runs it, and on the release head it runs in the job `e2e static` of `platform-web`.
-On a feature PR `check` runs it only when the head differs from develop in what the check reads: `launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml`.
+On a feature PR `check` runs it only when the branch changes, since its merge base with develop, what the check reads: `launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml`.
 Otherwise the part says in one line that no launcher check is needed; a comparison that fails runs the check.
 A manual run of `check` on staging runs what the push run of staging runs: the JSON, Markdown and platform consistency checks, without the web parts, the release build checks and the check of the launcher.
 A person starts it for a staging head whose push run did not end green, the release gate counts it as that head's `check`, and the gate requires the jobs of `platform-web` that run the parts left out on exactly the same head.

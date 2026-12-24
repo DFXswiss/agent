@@ -59,7 +59,7 @@ Two stages: a temporary tolerance, then a smaller first load.
    group `start` with rolldown's built-in tag `$initial`: the app modules imported statically from the entry.
    The
    first load is now three scripts (framework, start, runtime).
-   The E2E time check and `e2e/notfound.spec.ts` find the
+   The E2E time check and `e2e/shared/notfound.spec.ts` find the
    entry scripts through `index.html` instead of the single name `index-`.
    4a.
    **The lazy screens share one chunk (`screens`).**
