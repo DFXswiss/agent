@@ -62,6 +62,25 @@ describe('the key steps', () => {
     expect(made.hub.users.get(made.userId)!.approvalKeys).toHaveLength(1);
   });
 
+  it('adds a further key once the needed one is registered', async () => {
+    const made = await signedIn();
+    let added = 0;
+    inApp(made, <ApprovalKeys needed={1} onAdded={() => (added += 1)} />);
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
+    expect(screen.queryByTestId('release.keys.further')).toBeNull();
+    fireEvent.click(screen.getByTestId('release.keys.create'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
+    expect(added).toBe(0);
+    fireEvent.click(screen.getByTestId('release.keys.further'));
+    expect(keys()).toHaveAttribute('data-step', 'further');
+    expect(screen.getByTestId('release.keys.step')).toHaveTextContent('Create a further approval key');
+    fireEvent.click(screen.getByTestId('release.keys.create.other'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
+    expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('Your further approval key is registered');
+    expect(added).toBe(1);
+    expect(made.hub.users.get(made.userId)!.approvalKeys).toHaveLength(2);
+  });
+
   it('creates the first and the second key; the operator details hold their fingerprints', async () => {
     const made = await signedIn();
     const counts: number[] = [];

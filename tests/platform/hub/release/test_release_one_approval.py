@@ -71,8 +71,18 @@ def test_the_executor_takes_the_one_approval_and_refuses_it_once_withdrawn(check
     assert _refusal(checkpoints) == "release_unapproved"
 
 
-@pytest.mark.parametrize("wrong", ["unlisted", "retired", "foreign_text", "moved_main"])
-def test_an_approval_that_does_not_hold_orders_nothing(checkpoints: Checkpoints, wrong: str) -> None:
+@pytest.mark.parametrize(
+    ("wrong", "refused"),
+    [
+        ("unlisted", (403, "forbidden", {"reason": "key_not_allowlisted"})),
+        ("retired", (400, "credential_invalid", None)),
+        ("foreign_text", (401, "signature_invalid", None)),
+        ("moved_main", (409, "conflict", {"reason": "stale_base"})),
+    ],
+)
+def test_an_approval_that_does_not_hold_orders_nothing(
+    checkpoints: Checkpoints, wrong: str, refused: tuple[int, str, dict[str, str] | None]
+) -> None:
     writer, device, release = _ready(checkpoints)
     key = enroll(checkpoints, writer.id, allowlisted=wrong != "unlisted")
     signature = None
@@ -83,7 +93,7 @@ def test_an_approval_that_does_not_hold_orders_nothing(checkpoints: Checkpoints,
     elif wrong == "moved_main":
         facts(checkpoints, main="1" * 40)
     status, body = approve(checkpoints, writer, device, key, release, signature=signature)
-    assert status != 200, body
+    assert (status, body["error"], body.get("detail")) == refused
     assert _merges(checkpoints) == []
 
 

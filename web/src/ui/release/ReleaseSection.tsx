@@ -47,6 +47,7 @@ import type { DeepLinkHit } from '../../core/pulls/deeplink';
 import type { PullRef } from '../../core/pulls/address';
 import { mergeRequestsOn } from '../../core/work/features';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
+import { Disclosure } from '../calm/Disclosure';
 import { OverviewList } from '../calm/Overview';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -56,7 +57,7 @@ import type { RowProps } from '../lists/WindowedList';
 import { PersonName } from '../merges/parts';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
-import { ApprovalKeys } from './ApprovalKeys';
+import { ApprovalKeys, QUIET } from './ApprovalKeys';
 import { useReleaseGrant } from './ReleaseCard';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -261,8 +262,10 @@ function Flow({
     [reread],
   );
 
-  // the keys the hub refused as not allowlisted (credential IDs): the next registered key is offered before them
-  const [unlisted, setUnlisted] = useState<readonly string[]>([]);
+  // the keys passed over (credential IDs), the latest last: refused by the hub as not allowlisted, or set aside by the
+  // person with "Use another key"; the next registered key is offered before them
+  const [passed, setPassed] = useState<readonly string[]>([]);
+  const passOver = useCallback((id: string) => setPassed((list) => [...list.filter((item) => item !== id), id]), []);
 
   // the approval signed by the person's gesture and not yet taken by the hub: kept in memory, sent again unchanged
   const [kept, setKept] = useState<Signed | null>(null);
@@ -289,9 +292,7 @@ function Flow({
         // the hub refused: the same bytes would be refused again
         setKept(null);
         const { credentialId } = failed.signed.key;
-        if (reason === 'key_not_allowlisted') {
-          setUnlisted((list) => [...list.filter((id) => id !== credentialId), credentialId]);
-        }
+        if (reason === 'key_not_allowlisted') passOver(credentialId);
         setNotice({ kind: 'error', code: requestErrorCode(cause), reason });
         return;
       }
@@ -380,13 +381,23 @@ function Flow({
           open={open}
           view={view}
           busy={busy}
-          unlisted={unlisted}
+          passed={passed}
           kept={kept !== null && kept.proposal.request.requestId === view.proposal.request.requestId ? kept : null}
           onApprove={(key) => void give(view, key)}
+          onPassOver={(key) => {
+            setNotice(null);
+            passOver(key.credentialId);
+          }}
           onResend={(signed) => void resend(view, signed)}
         />
       )}
       {notice !== null && <NoticeLine notice={notice} />}
+      {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
+        // the keys stay in reach once one is registered: a further key replaces a lost one
+        <Disclosure summary={t('release.keys.title')} testId="release.approve.keys">
+          <ApprovalKeys needed={REQUIRED_KEYS} onAdded={reread} />
+        </Disclosure>
+      )}
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
         <button type="button" className={BUTTON} onClick={reread} disabled={busy} data-testid="release.approve.reload">
           {t('release.approve.reload')}
@@ -482,18 +493,20 @@ function Ready({
   open,
   view,
   busy,
-  unlisted,
+  passed,
   kept,
   onApprove,
+  onPassOver,
   onResend,
 }: {
   readonly org: string;
   readonly open: boolean;
   readonly view: Extract<View, { kind: 'ready' }>;
   readonly busy: boolean;
-  readonly unlisted: readonly string[];
+  readonly passed: readonly string[];
   readonly kept: Signed | null;
   readonly onApprove: (key: ApprovalKey) => void;
+  readonly onPassOver: (key: ApprovalKey) => void;
   readonly onResend: (signed: Signed) => void;
 }) {
   const { t } = useI18n();
@@ -510,11 +523,12 @@ function Ready({
   // new approval, so nothing more is asked of anyone here - only a fresh proposal of the device can be released
   const stalled = state === 'open' && count >= REQUIRED_KEYS;
   const offered = state === 'open' && withheld === null && !stalled;
-  // the key to approve with: one the hub has not refused as not allowlisted, else the one refused longest ago (an
-  // operator may have allowlisted it since)
-  const next = [...unusedKeys(keys, approval)].sort(
-    (a, b) => unlisted.indexOf(a.credentialId) - unlisted.indexOf(b.credentialId),
-  )[0];
+  // the key to approve with: one not passed over yet, else the one passed over longest ago (an operator may have
+  // allowlisted a refused one since)
+  const usable = [...unusedKeys(keys, approval)].sort(
+    (a, b) => passed.indexOf(a.credentialId) - passed.indexOf(b.credentialId),
+  );
+  const next = usable[0];
   const merge = approval?.mergeRequest ?? null;
   // the approvals the hub stored for this request (at most the hub's bound): one row each of the shared list
   const given = (approval?.approvals ?? []).map((item): Given => ({ ...item, org }));
@@ -610,6 +624,21 @@ function Ready({
         >
           {busy ? t('release.approve.working') : t('release.approve.give')}
         </button>
+      )}
+      {kept === null && offered && next !== undefined && usable.length > 1 && (
+        // several keys: which one the button asks for, numbered as in the operator's details, and the way to another
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700">
+          <span data-testid="release.approve.key">{t('release.keys.item', { n: keys.indexOf(next) + 1 })}</span>
+          <button
+            type="button"
+            className={QUIET}
+            disabled={busy}
+            onClick={() => onPassOver(next)}
+            data-testid="release.approve.other_key"
+          >
+            {t('release.approve.other_key')}
+          </button>
+        </div>
       )}
     </>
   );

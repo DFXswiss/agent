@@ -393,6 +393,39 @@ describe('the release action', () => {
     expect(made.auth.state.gestures).toBe(3);
   });
 
+  it('offers another key after a cancelled gesture, and names the key the button asks for', async () => {
+    const made = await setup();
+    await made.propose();
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    const give = () => screen.getByTestId('release.approve.give');
+    const named = () => screen.getByTestId('release.approve.key');
+    expect(named()).toHaveTextContent('Approval key 1');
+    // the first key is lost: its gesture is cancelled, nothing is refused by the hub
+    made.auth.state.refuse = 'NotAllowedError';
+    fireEvent.click(give());
+    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-kind', 'cancelled'));
+    await waitFor(() => expect(give()).toBeEnabled());
+    expect(give()).toHaveAttribute('data-credential', made.keys[0]!.id);
+    fireEvent.click(screen.getByTestId('release.approve.other_key'));
+    expect(screen.queryByTestId('release.approve.notice')).toBeNull();
+    expect(give()).toHaveAttribute('data-credential', made.keys[1]!.id);
+    expect(named()).toHaveTextContent('Approval key 2');
+    fireEvent.click(screen.getByTestId('release.approve.other_key'));
+    expect(give()).toHaveAttribute('data-credential', made.keys[0]!.id);
+  });
+
+  it('offers no other key to a person with one, and keeps the keys in reach', async () => {
+    const made = await setup({ keys: 1 });
+    await made.propose();
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    expect(screen.getByTestId('release.approve.give')).toBeVisible();
+    expect(screen.queryByTestId('release.approve.other_key')).toBeNull();
+    fireEvent.click(screen.getByTestId('release.approve.keys.toggle'));
+    expect(await screen.findByTestId('release.keys.further')).toBeVisible();
+  });
+
   it('says every refusal of an approval in words', async () => {
     const made = await setup();
     await made.propose();
