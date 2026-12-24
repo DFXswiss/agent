@@ -483,6 +483,8 @@ def ranked_device(
     disks: dict[str, int] | None = None,
     unmeasured: set[str] | None = None,
     admits: Callable[[list[Any], Mapping[str, str | None]], list[Any]] = admitted,
+    found: list[Any] | None = None,
+    reads: diskroom.Reads | None = None,
 ) -> str | None:
     """The first of the platform runner devices the scheduler offers the workgroup `wg_id` that announced `feature` and
     has room for a VM of `cores` (module docstring, point 4: the order of ADR-1452), or None while none has room; the
@@ -505,14 +507,30 @@ def ranked_device(
     that has room, in MiB, which the placement records as its reservation (`hub.vm_image_build.disk_mib`);
     `unmeasured` takes the devices that announced `feature` and would be judged but report no measured disk figure, so
     the placement can say why a build waits. `admits` (the images' placement, `agent_hub.images.store._booking`) keeps
-    those of the candidates with room that also hold the VM beside the hub's bookings, given the candidates' classes."""
+    those of the candidates with room that also hold the VM beside the hub's bookings, given the candidates' classes.
+
+    `found` (the images' placement, `agent_hub.images.store.place_pass`): the workgroup's candidates the caller read
+    before it took the placement lock, without their reservations (`load.candidates` with `reserved_now` false, the
+    plan). Then the workgroup's candidates are not read again here: the plan's devices are checked against their rows
+    now, after the lock (`load.current`, one statement: a device paused, retired, unassigned or disconnected since the
+    plan is left out), the rest get their occupancy, round and disk reservations read now (`load.refreshed`, as
+    `capacity.room.pick` and
+    `capacity.balance.consider` decide on a plan read before their lock), and the classes, the admission (`admits`) and
+    the announced feature are read now as without it, so every promise another transaction committed between the plan
+    and the lock counts. The reported figures of a candidate are the plan's: while the hub counts the image builds, a
+    heartbeat between the plan and the lock that changed a stamped disk figure makes that device take none in this call
+    (`Reserved.measured` in `capacity.disk.judge`). Without `found` (the central builds, `device_for`) the candidates
+    are read here, after the caller's lock, as before. `reads` (required with `sized`, the images' placement, else a
+    ValueError): the disk reservations of the caller's hold of the placement lock, read once per device for all the
+    builds it ranks (`diskroom.Reads`, its own placed builds counted with `Reads.placed_image`)."""
     from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     taken = placed or {}
     classes: dict[str, str | None] = {}
     blocked: set[str] = set()
     run = sized is not None
-    reads = diskroom.Reads(connection, now) if run else None
+    if run and reads is None:
+        raise ValueError("sized goes only with the reads of the caller's hold of the placement lock")
 
     def room(candidate: Any) -> bool:
         if sized is not None:
@@ -542,15 +560,17 @@ def ranked_device(
         return fits
 
     # ADR-1452: the occupancy of now, after the placement lock (the pass holds its own lock `LOCK` first, then this one,
-    # in the order every pass takes them, right before its claims, `_audit_lock`; the placements run last, `_place`)
+    # in the order every pass takes them, right before its claims, `_audit_lock`; the placements run last, `_place`);
+    # a plan read before the lock (`found`) is never read again: its devices are checked once against their rows now
+    # (`load.current`: still assigned, active, connected and not closed), then refreshed
+    plan = (
+        load.candidates(connection, wg_id, now, online_seconds, run=run, reads=reads)
+        if found is None
+        else load.current(connection, wg_id, found, now, online_seconds, run=run)
+    )
     listed = [
         candidate
-        for candidate in load.refreshed(
-            connection,
-            load.candidates(connection, wg_id, now, online_seconds, run=run, reads=reads),
-            run=run,
-            reads=reads,
-        )
+        for candidate in load.refreshed(connection, plan, run=run, reads=reads)
         if candidate.online
         and not candidate.below_minimum
         and not candidate.unpaid
@@ -560,12 +580,12 @@ def ranked_device(
     if sized is not None and listed:
         rows = connection.execute(CLASSES, ([candidate.device_id for candidate in listed],)).fetchall()
         classes.update({str(row[0]): None if row[1] is None else str(row[1]) for row in rows})
-    found = admits([candidate for candidate in listed if room(candidate)], classes)
-    asked = [candidate.device_id for candidate in found] + sorted(blocked)
+    fitting = admits([candidate for candidate in listed if room(candidate)], classes)
+    asked = [candidate.device_id for candidate in fitting] + sorted(blocked)
     announced = {str(device) for (device,) in connection.execute(ANNOUNCED, (asked, feature)).fetchall()}
     if unmeasured is not None:
         unmeasured.update(blocked & announced)
-    eligible = [candidate for candidate in found if candidate.device_id in announced]
+    eligible = [candidate for candidate in fitting if candidate.device_id in announced]
     # ADR-1452: the smallest occupancy once it takes the build (the builds this pass placed are rows of this
     # transaction already, so they count), then the lowest load score - or, while every eligible build device has a
     # free figure (only with the switch `placement_free_figure` on), the highest figure (`core.free_key`, ML-22) -,

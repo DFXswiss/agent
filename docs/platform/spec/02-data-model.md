@@ -2043,7 +2043,8 @@ The backup exports none of them: a restored hub projects its audit again.
     The counts are changed by `agent_hub.records.store.insert_record` in the transaction of a review record, and by a new head; no read counts.
     Never deleted; every change is kept in `row_history` (trigger `pull_record_pull_history`, E-66), a change of `updated_at` alone keeps no version.
     Exported with its organization.
-  - Since migration `20261224101011_pull_record_pull_hub`, behind the switch `pull_records_outside_hub`, all NULL without a default: `state` text (CHECK `open`, `closed`, `merged`, `out_of_scope` - a repository the hub does not read, due again only at a new head), `facts` jsonb (CHECK an object), `read_at` timestamptz - the hub's own read (`agent_hub.records.outside_read`).
+  - Since migration `20261224101011_pull_record_pull_hub`, behind the switch `pull_records_outside_hub`, all NULL without a default: `state` text, `facts` jsonb (CHECK an object) and `read_at` timestamptz, the hub's own read (`agent_hub.records.outside_read`).
+    `state` has the CHECK `open`, `closed`, `merged` or `out_of_scope`, the last for a repository the hub does not read, due again at a new head and, since `20261224133446_pull_record_pull_recheck`, every half hour for a week.
     `ready_head` text (CHECK a full SHA), `ready_operation` uuid, `ready_actor` bigint (CHECK > 0), `ready_at` timestamptz and `ready_outcome` text (CHECK `^[a-z][a-z0-9_:]{0,63}$`): the Ready check H3e accepted and what the job `records.outside_write` made of it; head, operation and time all or none (CHECK `pull_record_pull_ready`).
     Partial indexes `pull_record_pull_due` (`org_id`, `read_at` NULLS FIRST, `id`) of the rows open or unread, or with a new head, and `pull_record_pull_ready_due` (`ready_at`, `id`) of the Readies without an outcome.
     The history trigger also keeps no version for a change of `read_at` alone.
@@ -2059,6 +2060,9 @@ The backup exports none of them: a restored hub projects its audit again.
     `merge_built_at` timestamptz: the time of the last build; `merge_asked` text (a SHA): the head the job last asked the merge executor for, so it asks once per head.
     Partial index `pull_record_pull_merge_due` (`org_id`, `updated_at`, `id`) of the open rows the last read names no draft, green and mergeable, and `pull_record_pull_merge_ready` (`merge_built_at`, `id`) of the open rows with a build and no failure.
     The history trigger keeps no version for a change of the six columns alone, and `hub.merge_request.origin` also admits `records_outside`.
+  - Since migration `20261224133446_pull_record_pull_recheck`, behind the same switch: `pull_record_pull_due` is made anew on every row that is not merged, so a closed row and one `out_of_scope` are read again every half hour, until `read_due_at` is `infinity` after a week without a change.
+    Partial indexes `pull_record_pull_ready_claimed` (`updated_at`, `id`) of the Readies `claimed` or `reverting` and `pull_record_pull_light_claimed` (`updated_at`, `id`) of the starts `claimed`, which the jobs settle after a stop of the hub.
+  - Since migration `20261224160514_pull_record_pull_merge_built` (#2598), behind the same switch: `pull_record_pull_merge_due` is made anew as (`org_id`, `merge_built_at` NULLS FIRST, `id`) over the same rows, so the reader builds a row never built first, then the oldest build.
 - Table: `pull_finding` [AO] **(new, [pull request records](../pull-request-records.md))**
   - Columns: (`record_id` → `pull_record`, `position` smallint 1 to 50) PK, `org_id`, `class` (`merge_blocker`, `task_todo`, `hint`), `harm` NULL (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `todo_id` NULL → `task_todo_item`
   - Keys: CHECK `harm` set exactly for a `merge_blocker` (`pull_finding_harm`), `todo_id` only on a `task_todo` (`pull_finding_todo`)

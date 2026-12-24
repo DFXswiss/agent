@@ -277,12 +277,17 @@ Notes:
     Amended on 2026-12-24: #2531 gives the operation `pull.lifecycle` a caller behind the switch `pull_records_outside_hub`, the writer `prflow.ready_writer` (H-73).
 15. The read budget of H-97 (#2549): the pass of 1 s takes at most `PER_PASS` 5 rows, so without a further bound it could send 18,000 reads an hour.
     `HOUR_MAX` bounds H-97 to 360 requests in any hour of the hub process, whatever the number of rows; a row that does not fit waits for the next room, the oldest read first.
+    The budget is kept in the memory of each process (`Budget`): it bounds the one reader of one hub process and starts empty after a restart, so two hub processes reading with the same installation would each have their own 360.
     A row is read at most once per `READ_SECONDS` 60 s, and that often only while it is busy: a Ready or a start of its light checks waits, or its head, its records or the facts read changed within `RECENT_SECONDS` 30 min.
-    Otherwise its next read is `QUIET_SECONDS` 30 min after the last one, so 100 quiet open pull requests cost 200 requests an hour.
-    `tests/platform/hub/contexts/test_outside_read_budget.py` holds the hour's bound and both intervals.
-    `outside_read.QUERY` reads the guard file, the state, the draft, the head and its branch, whether GitHub can merge it, the checks and the draft events; the read keeps `state`, `facts`, `read_at` and `read_due_at` of `hub.pull_record_pull`.
+    While the checks of its head are pending its next read is `PENDING_SECONDS` 5 min away; otherwise it is `QUIET_SECONDS` 30 min after the last one, so 100 quiet open pull requests cost 200 requests an hour.
+    A closed row and one `out_of_scope` are read again every `QUIET_SECONDS`, never sooner, until they have not changed for `RECHECK_SECONDS` 7 days; an `out_of_scope` row sends no request at all.
+    A refusal of Ready that a newer read may change makes its row due for the next pass, never sooner than `READ_SECONDS` after its last read.
+    `tests/platform/hub/contexts/test_outside_read_budget.py` holds the hour's bound and the intervals.
+    `outside_read.QUERY` reads the guard file, the state, the draft, the head and its branch, the base (#2598), whether GitHub can merge it, the checks and the draft events; the read keeps `state`, `facts`, `read_at` and `read_due_at` of `hub.pull_record_pull`.
+    A row whose build of its head waits for the merge without a hold counts busy (#2598), so a retarget is read within a minute; it adds no request beyond the 360 an hour.
 16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
     Only a row whose last read of H-97 names it open, no draft, green and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.
+    A row never built goes first, then the oldest build; a build held for good (its head asked already, `held:release_base`, `held:person`) is built again only once the row changed, and a row out of scope spends no build (#2598).
     Each build is the requests of H-14 to H-56 of one build of a core pull request, mostly conditional, so they add at most 30 builds an hour to B.
     `tests/platform/hub/contexts/test_merge_outside_hub.py` holds the hour's bound.
 
@@ -323,6 +328,7 @@ Notes:
 | `INTERVAL_SECONDS`, `MAX_ATTEMPTS` | `prflow/ready.py`, `operations/readying.py` | 10 s, 3 per head | H-73 for the hub's own Ready and its `draft_hold` (WP-29b, #1939) |
 | `READ_SECONDS`, `PER_PASS`, `EVENTS_MAX` | `records/outside_read.py` | 60 s, 5, 30 | H-97 (#2531) |
 | `QUIET_SECONDS`, `RECENT_SECONDS`, `HOUR_MAX` | `records/outside_read.py` | 30 min, 30 min, 360 per hour | The read budget of H-97 (#2549, note 15) |
+| `PENDING_SECONDS`, `RECHECK_SECONDS` | `records/outside_read.py` | 5 min, 7 days | The read budget of H-97 (the review findings of #2549, note 15) |
 | `INTERVAL_SECONDS`, `LIMIT` | `records/outside_write.py` | 10 s, 20 | H-73 for a Ready outside the core list (#2531) |
 | `PER_PASS`, `HOUR_MAX` | `records/outside_merge.py` | 1, 30 per hour | H-14 to H-56 of a pull request outside the core list (#2558, note 16) |
 | `INTERVAL_SECONDS`, `LIMIT` | `records/outside_merge.py` | 10 s, 20 | Job `records.outside_merge`: asks E4, no request to GitHub (#2558) |

@@ -170,6 +170,9 @@
       "TOKEN_KEEP_S": "transport",
       "TOKEN_MARGIN_S": "transport"
     },
+    "agent_runner.ci.starts": {
+      "OFF_S": "transport"
+    },
     "agent_runner.crypto.centralsecrets.buildrule": {
       "TIMEOUT_DEFAULT": "format",
       "TIMEOUT_RANGE": "format"
@@ -317,6 +320,9 @@
     },
     "agent_runner.metrics.workvm": {
       "LIST_TIMEOUT_S": "transport"
+    },
+    "agent_runner.model.gateways": {
+      "retry_purges": "transport"
     },
     "agent_runner.model.ordered": {
       "POLL_S": "transport"

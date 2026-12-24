@@ -476,7 +476,55 @@ def test_checks_that_changed_after_the_decision_are_never_shown_as_met(
     assert (entry["state"], entry["found"]["code"]) == (state, code)
     fresh = path_of(found, "fresh_facts")[-1]
     assert (fresh["state"], fresh["found"]["code"]) == (tree.RUNNING, "facts_waiting")
-    assert found["done"] == len(found["points"]) - 2, "the checks and the hub, nothing else"
+    assert unmet(found) == {"review1", "checks", "files", "hub"}, "what rests on the checks, nothing else"
+
+
+def unmet(found: dict[str, Any]) -> set[str]:
+    return {point["kind"] for point in found["points"] if point["state"] not in tree.DONE}
+
+
+@pytest.mark.parametrize(
+    ("stage", "code", "kind"),
+    [
+        (tree.FEATURE, "guard", "verdict"),
+        (tree.FEATURE, "migrations", "migrations"),
+        (tree.STAGING, "release_gate", "release_gate"),
+    ],
+)
+def test_a_passed_rule_on_a_check_waits_while_the_decision_is_outdated(stage: str, code: str, kind: str) -> None:
+    """Red on the old state: a gate that turned red after the decision still read as passed in its own entry."""
+    entry = path_of(answer(source(stage, outdated=True)), kind)[-1]
+    assert (entry["state"], entry["found"]["code"]) == (tree.RUNNING, "facts_waiting")
+    failed = path_of(answer(source(stage, outdated=True, rules=rules_of(stage, **{code: ("fail", "failure")}))), kind)
+    assert failed[-1]["state"] == tree.OPEN
+
+
+@pytest.mark.parametrize(
+    ("stage", "code", "word", "kind"),
+    [
+        (tree.FEATURE, "guard", "by_reviews", "verdict"),
+        (tree.FEATURE, "migrations", "untouched", "migrations"),
+        (tree.STAGING, "release_gate", "none", "release_gate"),
+    ],
+)
+def test_a_rule_that_asks_for_no_check_never_waits(stage: str, code: str, word: str, kind: str) -> None:
+    rules = rules_of(stage, **{code: ("pass", word)})
+    assert path_of(answer(source(stage, outdated=True, rules=rules)), kind)[-1]["state"] in tree.DONE
+
+
+@pytest.mark.parametrize(
+    ("mergeable", "state", "code"),
+    [
+        ("clean", tree.MET, "no_conflict"),
+        ("conflict", tree.OPEN, "conflict"),
+        (None, tree.RUNNING, "facts_waiting"),
+    ],
+)
+def test_a_conflict_after_the_decision_is_shown_at_once(mergeable: str | None, state: str, code: str) -> None:
+    """Red on the old state: a conflict the hub had already read stayed "no conflict" until the next decision."""
+    entry = path_of(answer(source(outdated=True, mergeable=mergeable)), "no_conflict")[-1]
+    assert (entry["state"], entry["found"]["code"]) == (state, code)
+    assert path_of(answer(source(mergeable=mergeable)), "no_conflict")[-1]["state"] == tree.MET
 
 
 def test_a_failing_rule_of_the_checks_stays_open_while_the_decision_is_outdated() -> None:

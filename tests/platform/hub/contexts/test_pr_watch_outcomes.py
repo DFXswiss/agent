@@ -49,8 +49,11 @@ def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
 
 
 def context_of(checkpoints: Checkpoints) -> Any:
+    """What the jobs of `agent_hub.contexts.jobs` read of the hub's context; the switches are the test hub's own
+    (`pulls_done` binds `task_todos` from them)."""
     hub = checkpoints.outbox.hub
-    return SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
+    config = SimpleNamespace(device_online_seconds=120, features=hub.config.features)
+    return SimpleNamespace(pool=hub.pool, clock=hub.clock, config=config)
 
 
 def merge_base_link(ops: Ops) -> tuple[str, str]:

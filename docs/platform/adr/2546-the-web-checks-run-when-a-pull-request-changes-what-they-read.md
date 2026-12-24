@@ -40,6 +40,7 @@ Its amendment of 2026-12-24 (below) applies the same comparison to the launcher 
    It names develop by its full ref `refs/remotes/origin/develop`: git reads the short `origin/develop` as a tag or a local branch of that name first, so a head branch named `origin/develop` would be compared with itself and skip every web check.
 5. What a feature run leaves out still runs before the release: the jobs `web`, `vitest` and `e2e static` of `platform-web.yml` hold all of it.
    Today the release gate requires the three on the release head; this decision needs only that their results are required before the release, not where they run.
+   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): both releases need their results of the last 72 hours, from an ordered run on `develop`.
 6. No limit changes.
 
 ## Consequences
