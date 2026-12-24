@@ -461,8 +461,11 @@ the contract changes `contracts/changes/WM-02.md`).
      beside checkpoints, a whole round of the reconciliation over 2,004 topics, and every step of the job (5 tasks)
      with its wait to acquire the audit lock and the time from its acquisition to its commit, against one audited write
      of one row; M-PR2190 names the figures and the cells over 100 ms.
-     Every request of the moves stayed within 100 ms there, and so did every pass of the reconciliation (at most 37.2
-     ms); 17 of 47,755 steps did not, the slowest two at 5,329.2 and 5,336.1 ms, `COMMIT`s that waited for the disk
+     Every request of the moves stayed within 100 ms there (head 67492c13); every pass of the reconciliation did too
+     (at most 37.2 ms), but that was the reconciliation before 4b2bc189, which read a topic in one statement, and the
+     head's read of one status per statement is measured only in one topic's read (302 probes, about 17 ms warm; at
+     most 65.6 ms per statement cold), so the volume-gate run measures the round again; 17 of 47,755 steps did not
+     stay within 100 ms, the slowest two at 5,329.2 and 5,336.1 ms, `COMMIT`s that waited for the disk
      while the whole work VM stalled on I/O (a read outside every lock and a statement of another job of the hub took
      5,168.4 and 3,155.2 ms in the same seconds).
      A step waited at most 4.8 ms to acquire the audit lock and held it 0.6 to 0.7 ms in the median to its commit, a
