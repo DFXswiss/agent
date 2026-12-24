@@ -15,7 +15,9 @@ the event with `agent_hub.events.read`. `parse` checks a payload and returns it 
   `agent_hub.events.watched`) to the org's browsers through `agent_hub.stream.publish` (the stream
   filters by the scopes and watched sessions of each browser, HUB-07);
 - the device hint `events {scope_id, scope_seq}` to every active device that reads the scope, except the author
-  (not for a watched kind, which device pulls never return);
+  (`StoredEvent.devices`), only for a kind the device's pull returns of that scope (`agent_hub.events.device_kinds`,
+  the one definition of `GET /v1/device/pull`; never for a watched kind): a hint for any other kind costs every reading
+  device one pull that finds nothing new (ADR-1191);
 - the internal signal `event.appended` (`agent_hub.signals`, ADR-027 section 4) with `event_id`, `org_id`, `scope`,
   `scope_id`, `scope_seq`, `kind`, `author_id`, `notify` (1 for a `whiteboard.entry` sent with `notify:true`, else
   0) and, when set, `wg_id`, `task_id`, `session_id` and `ref` (only when `ref` is identifier text in the sense of
@@ -143,7 +145,6 @@ def announce(stored: list[StoredEvent]) -> None:
 def _announce(item: StoredEvent) -> None:
     data = {"scope_id": item.scope_id, "scope_seq": item.scope_seq, "event": item.event}
     publish(Audience("org", UUID(item.org_id)), watched.frame_of(item.kind), data)
-    hinted = () if item.kind in watched.KINDS else sorted(item.devices)  # device pulls never return watched kinds
-    for device in hinted:
+    for device in sorted(item.devices):  # empty for a kind the device pull never returns (module docstring)
         publish(Audience("device", UUID(device)), "events", {"scope_id": item.scope_id, "scope_seq": item.scope_seq})
     signals.emit(SIGNAL, **signal_ids(item))

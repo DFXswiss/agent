@@ -78,7 +78,7 @@ from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, parse_time, require_keys
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import ERROR_STATUSES, HubError
-from agent_hub.events import hooks
+from agent_hub.events import device_kinds, hooks
 from agent_hub.events import notify as event_notify
 from agent_hub.log.events import (
     DEVICE_ASSIGNED_WG_SESSION,
@@ -89,7 +89,7 @@ from agent_hub.log.events import (
     check_replay,
 )
 from agent_hub.log.platform import PlatformState
-from agent_hub.log.state import AGENT, DEVICE, USER
+from agent_hub.log.state import AGENT, DEVICE, USER, OrgState
 from agent_hub.log.verify import VerifiedLog
 from agent_hub.orgs import logs
 from agent_hub.support import store as support
@@ -134,7 +134,8 @@ class StoredEvent:
     ref: str = ""
     notify: bool = False
     devices: frozenset[str] = field(default_factory=frozenset)
-    """Active devices that read the scope (without the author): receivers of the `events` hint."""
+    """Active devices that read the scope (without the author): receivers of the `events` hint; empty for a kind the
+    device pull never returns of the scope (`agent_hub.events.device_kinds`)."""
 
     def result(self) -> dict[str, Any]:
         """The item of `results` in the response of `POST /v1/events`."""
@@ -318,6 +319,20 @@ def content_free(header: Mapping[str, object]) -> None:
         raise HubError("client_outdated")
 
 
+def hint_devices(
+    state: OrgState, scope: str, scope_id: str, kind: str, *, author: str, excluded: frozenset[str]
+) -> frozenset[str]:
+    """The receivers of the `events` hint of a new event (`StoredEvent.devices`): the active devices that read the
+    scope, without the author, and none for a kind the device's pull never returns of this scope
+    (`agent_hub.events.device_kinds`, the one definition of `GET /v1/device/pull`): such a hint would cost every
+    reading device a pull that finds nothing new (ADR-1191). Decided from the verified log alone, no statement."""
+    if not device_kinds.pulled(scope, kind):
+        return frozenset()
+    return frozenset(
+        p for p in state.readers(scope, scope_id, excluded) if p != author and state.principals[p].kind == DEVICE
+    )
+
+
 def _check(
     connection: Connection,
     index: int,
@@ -348,13 +363,7 @@ def _check(
         ci_run_binding(connection, header)
     _task_in_scope(connection, header, created)
     author = cast(str, header["author"])
-    readers = log.state.readers(scope, scope_id, excluded)
-    devices = frozenset(
-        p
-        for p in readers
-        # devices never pull `ci.check` (`agent_hub.device.pull`): no hint for it
-        if p != author and log.state.principals[p].kind == DEVICE and header["kind"] != CI_CHECK
-    )
+    devices = hint_devices(log.state, scope, scope_id, cast(str, header["kind"]), author=author, excluded=excluded)
     principal = log.state.member(author)
     return _Checked(
         index=index,

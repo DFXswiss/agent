@@ -5,7 +5,7 @@ Every cursor must name a scope the device reads (`agent_hub.device.access`): the
 (`device:wg`) or the org scope of an org in which the device is assigned to a workgroup (`device:org`); any other scope,
 known or not, is `404 not_found`. Without a cursor the pull covers every scope the device reads from the start.
 
-What a scope returns:
+What a scope returns (`agent_hub.events.device_kinds`, the one definition the device hint reads as well):
 
 - workgroup scope: every kind except the watched kinds (`agent_hub.events.watched`: the browser record is read only
   by browsers, ADR-085), `support.info` (ADR-096), `ci.check` (ADR-691), `task.fields` (ADR-455) and
@@ -72,7 +72,7 @@ import psycopg
 
 from agent_hub.device.access import DeviceView, OrgView
 from agent_hub.errors import HubError
-from agent_hub.events import watched
+from agent_hub.events import device_kinds
 from agent_hub.events.read import PAGE_BYTES, EventPage, first_older_seq, first_seq, read_events
 from agent_hub.events.read import heads as read_heads
 from agent_hub.events.store import served
@@ -86,27 +86,10 @@ HELD = LogCache(4096)
 """`log_held_epoch` per `(org, log head seq, log head hash, device, scope, scope_id)`: a head fixes the log."""
 PAGE_DEFAULT = 200
 PAGE_MAX = 1000
-WG_KINDS = (
-    frozenset(rule.kind for rule in KIND_RULES if rule.scope != ORG)
-    - watched.KINDS
-    - {"support.info", "ci.check", "task.fields", "milestone.profile", "milestone.item"}
-)
-"""Every workgroup kind but the watched ones, `support.info` (names for support persons only, ADR-096), `ci.check`
-(the CI page of the web reads it; no device needs it, and a device of an older version knows no such kind, ADR-691),
-`task.fields` (custom field values of captured tasks: sessions never need them, ADR-455) and `milestone.profile` and
-`milestone.item` (the web and the hub read them, they are not delivered to devices, ADR-1049)."""
-ORG_KINDS = frozenset(
-    {
-        "org.profile",
-        "wg.profile",
-        "member.profile",
-        "device.profile",
-        "whiteboard.entry",
-        "whiteboard.edit",
-        "whiteboard.delete",
-        "settings.skills",
-    }
-)
+WG_KINDS = device_kinds.WG_KINDS
+"""The kinds a workgroup scope returns (`agent_hub.events.device_kinds`, the one definition the device hint reads)."""
+ORG_KINDS = device_kinds.ORG_KINDS
+"""The kinds an org scope returns (`agent_hub.events.device_kinds`, the one definition the device hint reads)."""
 KNOWN_KINDS = frozenset(rule.kind for rule in KIND_RULES)
 ANY_EPOCH_KINDS = frozenset({"settings.skills"})
 """Org-scope kinds a device gets of every epoch, also one it can never open (module docstring)."""
