@@ -20,7 +20,9 @@ supersedes in the same workflow or where either run's workflow is unknown (empty
 of the run's check suite (`gh_workflow_run.check_suite_id`), empty when the mirror holds no workflow run of
 that suite. An empty workflow could let a newer run of one workflow hide a failing older run of another, so a
 GitHub Actions run (App `github-actions`, whose suite always belongs to a workflow run) whose workflow run the
-mirror does not hold makes the state `unknown` (`unsettled`) until that workflow run is held; a run of
+mirror does not hold makes the state `unknown` (`unsettled`) until that workflow run is held, and so does one
+whose held workflow run names no readable file (`checks._workflow_run` keeps a missing, empty or too long
+`path` as none), until a workflow run of the suite with a file is held; a run of
 another App has no workflow, as the pull reader keeps it too. A run's result is its conclusion and none
 before it completed, a status's its state and none while `pending`. The state is `success`, `failure` or
 `pending` only while the facts are current, and `unknown` with its `reasons` otherwise, the lists then empty:
@@ -43,7 +45,7 @@ before it completed, a status's its state and none while `pending`. The state is
 - `unsettled`: a run or a counted status has an open reason (a tie, a refused time, a failed delivery), an
   open reason of a check run, a status or a workflow run names the commit (also one whose first delivery
   failed or was refused, so that the mirror holds no row of it), the record of a delivery whose object ID could
-  not be read names it, or a GitHub Actions run's workflow run is not held (above);
+  not be read names it, or a GitHub Actions run's workflow run is not held or names no readable file (above);
 - `too_many`: the commit has more than `MAX_ROWS` runs, statuses or workflow runs.
 
 Missing or outdated data never counts as green: a gate takes only `success`, and `unknown` blocks like `pending`
@@ -106,8 +108,8 @@ Only the projector's steps write the mirror's tables of S4 (`agent_hub.ghmirror.
 `.rebuild`); on the projector's row of `gh_position` the operator's request of a rebuild (`rebuild.REQUEST`) only sets
 the marker that `POSITION` and `AGAIN` read as `rebuilding`. The projector's steps alone also write
 `gh_sync_reason`, which `RUNS`, `STATUSES` and `UNHELD` read: every statement that writes it is in
-`agent_hub.ghmirror.store` (`OPEN`, `CLOSE`, `REPAIR`, `REPLAY_CLOSE`, `SUPERSEDE`, `RECORD`), called through
-`store.apply`, `note_reason` and `record_reason` by a delivery's step of `agent_hub.ghmirror.projector` and
+`agent_hub.ghmirror.store` (`OPEN`, `CLOSE`, `REPAIR`, `REPAIR_OWN`, `REPLAY_CLOSE`, `SUPERSEDE`, `RECORD`), called
+through `store.apply`, `note_reason` and `record_reason` by a delivery's step of `agent_hub.ghmirror.projector` and
 `.checkstore`, in the transaction that moves `seq`; a rebuild's start and clearing do not write it. Every step outside
 a rebuild moves `seq` in the transaction that writes its rows. The start of a rebuild is `rebuild.START`, which sets
 the rebuild state and raises `checks_rebuilds` in its own transaction; the clearing batches that follow it write
@@ -128,7 +130,8 @@ RUNS = (
 )
 """The commit's runs of the owner; the last column is the workflow file of the run's suite in a workflow run of the
 same owner, `''` for a held workflow run without a file and NULL when the mirror holds no workflow run of the suite
-for that owner. The mirror keeps a row per attempt of a workflow run (`gh_workflow_run`), so the suite of every attempt
+for that owner; for a GitHub Actions run both leave the commit `unknown` (`head_checks`).
+The mirror keeps a row per attempt of a workflow run (`gh_workflow_run`), so the suite of every attempt
 is found, whether GitHub keeps the suite across a re-run's attempts or gives each attempt a new one; a suite belongs to
 one commit, so the lookup reads the index `gh_workflow_run_suite` (`repository_id`, `check_suite_id`, `owner`, `id`,
 `attempt`) backward and stops at its first entry; the runs are read by the index `gh_check_run_head`
@@ -264,7 +267,9 @@ def head_checks(
     newest_statuses: dict[str, Any] = {}
     for row in statuses:  # newest first: the first status of a context is its newest (the highest ID)
         newest_statuses.setdefault(row[1], row)
-    flow_missing = any(row[2] == ACTIONS_SLUG and row[9] is None for row in runs)
+    # no workflow run of the suite held (NULL), or one held without a readable file (`''`): either way the workflow
+    # the pull reader's rule needs is unknown
+    flow_missing = any(row[2] == ACTIONS_SLUG and not row[9] for row in runs)
     times = [row[7] for row in runs] + [row[4] for row in newest_statuses.values()]
     unsettled = unheld or flow_missing or any(row[8] for row in runs) or any(row[5] for row in newest_statuses.values())
     reasons = [

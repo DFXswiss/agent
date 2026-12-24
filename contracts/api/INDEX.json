@@ -3896,6 +3896,28 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions",
+      "name": "workgroup-merge-conditions",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-merge-conditions.request.json",
+      "response": "api/workgroup-merge-conditions.response.json",
+      "read_resource": "workgroup.merge_conditions",
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/merge-freeze",
       "name": "org-merge-freeze",
       "section": "4.5",
@@ -5504,6 +5526,76 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/images",
+      "name": "device-images",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-images.request.json",
+      "response": "api/device-images.response.json",
+      "read_resource": "device.images",
+      "streaming": false,
+      "owner": "ML-05"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/image-builds/{id}/report",
+      "name": "device-image-builds-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-image-builds-report.request.json",
+      "response": "api/device-image-builds-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-05"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/image-builds",
+      "name": "platform-image-builds",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-image-builds.request.json",
+      "response": "api/platform-image-builds.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/images",
+      "name": "platform-images",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-images.request.json",
+      "response": "api/platform-images.response.json",
+      "read_resource": "platform.images",
+      "streaming": false,
+      "owner": "ML-05"
+    },
+    {
+      "method": "GET",
       "path": "/v1/platform/github-budgets",
       "name": "platform-github-budgets",
       "section": "4.17",
@@ -5906,6 +5998,101 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1892"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/kas",
+      "name": "org-kas-get",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-kas-get.request.json",
+      "response": "api/org-kas-get.response.json",
+      "read_resource": "org.kas",
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/kas",
+      "name": "org-kas-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-kas-put.request.json",
+      "response": "api/org-kas-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/orgs/{org}/kas",
+      "name": "org-kas-delete",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-kas-delete.request.json",
+      "response": "api/org-kas-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/kas/reveal",
+      "name": "org-kas-reveal",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-kas-reveal.request.json",
+      "response": "api/org-kas-reveal.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/kas/move",
+      "name": "org-kas-move",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-kas-move.request.json",
+      "response": "api/org-kas-move.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
     },
     {
       "method": "GET",
@@ -7313,6 +7500,27 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/core-local-ci/{owner}/{name}/{number}",
+      "name": "device-core-local-ci",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/device-core-local-ci.request.json",
+      "response": "api/device-core-local-ci.response.json",
+      "read_resource": "device.core_local_ci",
+      "streaming": false,
+      "owner": "PULL-RECORDS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/core-repos",
       "name": "device-core-repos",
       "section": "6.1",
@@ -8686,6 +8894,46 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/workflow/move",
+      "name": "org-topic-move",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-move.request.json",
+      "response": "api/org-topic-move.response.json",
+      "read_resource": "org.topic.move",
+      "streaming": false,
+      "owner": "TOPIC-MOVE"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/topics/{topic}/workflow/move/retry",
+      "name": "org-topic-move-retry",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-topic-move-retry.request.json",
+      "response": "api/org-topic-move-retry.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TOPIC-MOVE"
+    },
+    {
+      "method": "GET",
       "path": "/v1/tasks/{task}/transitions",
       "name": "task-transitions",
       "section": "4.6",
@@ -9398,6 +9646,26 @@
       "owner": "WM-14"
     },
     {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/rules/{rule}/switch",
+      "name": "org-rule-switch",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "rule": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-rule-switch.request.json",
+      "response": "api/org-rule-switch.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-14"
+    },
+    {
       "method": "GET",
       "path": "/v1/orgs/{org}/rules/{rule}/runs",
       "name": "org-rule-runs",
@@ -9862,6 +10130,26 @@
       "request_kind": "body",
       "request": "api/task-todo-drop.request.json",
       "response": "api/task-todo-drop.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TASK-TODOS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/todos/{todo}/reopen",
+      "name": "task-todo-reopen",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "todo": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-todo-reopen.request.json",
+      "response": "api/task-todo-reopen.response.json",
       "read_resource": null,
       "streaming": false,
       "owner": "TASK-TODOS"

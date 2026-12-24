@@ -715,7 +715,7 @@ function Ready({
             <p className="m-0 text-sm text-gray-800">
               {t(keys.length === 0 ? 'deploy.keys.none' : 'deploy.keys.more')}
             </p>
-            <ApprovalKeys onCount={keyCount} />
+            <ApprovalKeys needed={REQUIRED} onCount={keyCount} />
           </div>
         )}
         {keys.length > 0 && <KeyList items={keyItems(load, busy, kept, onSign)} allTo={allTo} />}

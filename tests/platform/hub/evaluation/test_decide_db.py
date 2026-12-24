@@ -21,6 +21,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from agent_hub.automerge import review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
@@ -58,6 +59,7 @@ def _facts() -> dict[str, Any]:
     data["head_at"] = format_time(facts.head_at)
     data["merge_methods"] = list(facts.merge_methods or ())
     data[KEY] = {"config": config_subset(APP.config()), "release_gate": None}
+    data[review_columns.BUILT] = True  # built as a hub of the switch `records_decide` builds them
     return data
 
 
@@ -153,7 +155,7 @@ def _write(
     `at`; the rows it wrote."""
     head, assessed, verdict, blockers, built, changed = computed
     params = (repo, OPEN_WITH_FACTS, ORG, head, assessed, verdict, blockers, engine.VERSION, at, built, changed)
-    return int(connection.execute(decide._WRITE_GUARDED, (*params, revision, repo_revision)).rowcount)
+    return int(connection.execute(decide._WRITE_GUARDED, (*params, revision, repo_revision, None)).rowcount)
 
 
 def _waiting(watch: psycopg.Connection[Any], backend: list[int]) -> None:

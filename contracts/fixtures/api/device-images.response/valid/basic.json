@@ -1,0 +1,51 @@
+{
+  "images": [
+    {
+      "kind": "golden",
+      "sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+      "size_bytes": 4294967296,
+      "source_commit": "0123456789abcdef0123456789abcdef01234567",
+      "state": "current",
+      "address": "https://archive.example.com/archive/v1/images/3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+      "published_at": "2026-12-23T12:00:00.000Z"
+    },
+    {
+      "kind": "work",
+      "sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "size_bytes": 2147483648,
+      "source_commit": "0123456789abcdef0123456789abcdef01234567",
+      "state": "retired",
+      "address": null,
+      "published_at": "2026-12-23T12:00:00.000Z"
+    }
+  ],
+  "builds": [
+    {
+      "id": "01930028-0000-7000-8000-0000000000e1",
+      "kind": "golden",
+      "source_commit": "0123456789abcdef0123456789abcdef01234567",
+      "task_id": "01930028-0000-7000-8000-0000000000e2",
+      "org_id": "01930028-0000-7000-8000-0000000000e5",
+      "wg_id": "01930028-0000-7000-8000-0000000000e6",
+      "cpus": 4,
+      "timeout_seconds": 3600,
+      "max_bytes": 17179869184,
+      "state": "placed",
+      "executor_id": "01930028-0000-7000-8000-0000000000e4",
+      "channel": "https://archive.example.com",
+      "placements": 1
+    }
+  ],
+  "stores": [
+    {
+      "id": "01930028-0000-7000-8000-0000000000e1",
+      "kind": "golden",
+      "device_id": "01930028-0000-7000-8000-0000000000e3",
+      "max_bytes": 17179869184,
+      "state": "built",
+      "sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+      "size_bytes": 4294967296,
+      "placements": 1
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "summary": "get_context.limits admits no 0 for subagent_max_task_live and subagent_max_device_waiting, which the hub sends from 1 to 1000 (E-92-V5, the second review of #2046).",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

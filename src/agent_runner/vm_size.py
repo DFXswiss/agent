@@ -122,7 +122,7 @@ def vm_class(value: object) -> str:
 
 CODE = str(_CATALOGUE["error_code"])
 SENTENCE = str(_CATALOGUE["message"])
-"""The fixed first sentence of a refused size of a session or CI VM: the sizes of the class sold."""
+"""The fixed first sentence of a refused size of a session, test or CI VM: the sizes of the class sold."""
 WORK_CPUS: tuple[int, ...] = tuple(int(cpus) for cpus in _CATALOGUE["work_vm"]["cpus"])
 """The sizes a work VM is offered in (`work_vm.cpus` of the catalogue, ADR-2054): 1 core only. Whether a larger request
 is refused at run time is the hub's cap (`work_cap`), not this value; no text of a work VM offers another size."""

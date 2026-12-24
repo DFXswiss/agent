@@ -83,7 +83,7 @@ This belongs to the model-driven run below.
 
 ### Request abuse, verified by runner tests (WVM-08)
 
-- Attack: Size above `decisions.workvm.max_size` (12 cores with the default 8), or not a size of the class table (no `cpus`, 0, 3, 9 or 13 cores, RAM that does not belong to the size, a size name; ADR-1085)
+- Attack: Size above `decisions.workvm.max_size` (12 cores with the default 8; for a test VM above what the device physically has), or not a size of the class table (no `cpus`, 0, 3, 9 or 13 cores, RAM that does not belong to the size, a size name; ADR-1085)
   - Expected: `limit_exceeded` above the cap, `vm_size_invalid` outside the packages; neither retryable
   - Test: `tests/platform/runner/workvm/test_manager.py::test_requests_that_cannot_be_served`, `::test_sizes_fit`
 - Attack: More VMs than allowed per task, per organization, per task owner

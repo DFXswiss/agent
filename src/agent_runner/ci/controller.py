@@ -111,7 +111,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    intent and asks the same end again, also after a restart, and the hub answers the repeat of its own end with the
    same state. The hub's end is conditional, so a start applies at most once, also across restarts and between two
    controllers. The hub alone decides the head and the open pull request: it no longer lists a start whose head was
-   pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it.
+   pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it
+   until the hub offers the action (the runner's `starts` answers `action` true, the hub's switch `ci_start_action`,
+   turned on in the one activation): from then on a new command is handled and starts nothing (`comments_end`,
+   `ci.order_dropped reason=start_action`), also one of another head, and the action alone starts checks; while that
+   read fails a new command waits unseen for the next poll. Before a command starts checks, and when a command of
+   another head is read the first time, the controller reads the action afresh, at most once per poll
+   (`comments_fresh`), since the runner's read rests after the hub answered `404`.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -652,12 +658,15 @@ class Run:
     after every restart (the escape hatch of #889, `_grow_runs`)."""
     waiting: tuple[str, str] | None = None
     """Why the queued check did not start on the last tick although it may (`WAITS`) and the text its status shows
-    after "queued: " (`Controller._wait`); None while it is held, paused, backs off or runs."""
+    after "queued: " (`Controller._wait`); None while it is held (but for `held_wait`), paused, backs off or runs."""
     wait_since: float | None = None
     """Since when (wall clock) the check may start but waits; the status names it (`since HH:MM UTC`)."""
     wait_at: float | None = None
     """When (the controller's clock) the shown text of `waiting` last changed: another reason replaces it only a
     `poll_seconds` later, so a reason that changes on every tick posts no status on every tick (GitHub's budget)."""
+    held_wait: bool = False
+    """`waiting` is the runner's reason of a held check whose Review 1 read the runner did not answer
+    (`Controller._hold`): once the check is released, the reason is gone at once and its next wait counts anew."""
 
     @property
     def suffix(self) -> str:
@@ -780,11 +789,11 @@ class Head:
         unstarted = self.unstarted()
         if state == "success" and unstarted:
             return "pending", aggregate.shorten(f"{description}; {len(unstarted)} light not started: {PAUSED}")
-        # a held head has no waiting check: `Controller._wait` runs only for a check of a reviewed head, and a check
-        # held again (`Controller._review1`) drops its wait (`Controller._advance_runs`), so the held aggregate never
-        # gets a reason. Only a queued check has a `waiting`: `_wait` sets it on a queued check alone, and every start
-        # and end clears it (`_start`, `_take_end`); the cancels of `_end_head` end every check of the head, so its
-        # aggregate is not pending.
+        # a held head's checks wait only for the runner that did not answer the read of their Review 1 (`WAIT_RUNNER`,
+        # `Controller._hold`), so the held aggregate names that reason alone; a check held otherwise drops its wait.
+        # Only a queued check has a `waiting`: `_wait` sets it on a queued check alone, and every start and end clears
+        # it (`_start`, `_take_end`); the cancels of `_end_head` end every check of the head, so its aggregate is not
+        # pending.
         why = next((run.waiting[1] for run in self.runs if run.waiting is not None), None)
         if state == "pending" and why is not None:
             return state, fitted(f"{description}: {why}")
@@ -1349,6 +1358,16 @@ class Controller:
     the ledger."""
     starts_on: bool = True
     """The runner reads the hub's starts (`_read_starts`); False once it answers `unknown_op` (an older runner)."""
+    comments_end: bool | None = False
+    """Whether the comment command ended (module docstring, step 2b), set by each poll's `_read_starts`: True while the
+    hub offers the start of checks as an action - a new command is then handled and starts nothing; None while that
+    read failed - a new command then waits unseen for the next poll, so it never starts while the action may be on;
+    False while the hub does not offer it, the runner relays no `action` or is older - the command works as before."""
+    comments_fresh: bool = False
+    """Whether this poll's `comments_end` comes from a fresh read (`_read_starts` with `fresh`): `_orders` reads afresh
+    once per poll, and only when a new command would start checks or a command of another head is read the first
+    time, since the runner's read rests for `OFF_S` of `agent_runner.ci.starts` after the hub answered that the action
+    does not exist."""
     start_intents: dict[str, StartIntent] = field(default_factory=dict)
     """Start ID -> a hub's start whose end the hub has not confirmed yet (`_starts`, at most `ORDERS_SEEN_MAX`, oldest
     out first); kept in the ledger (`starts`), so a restart asks its end again instead of taking it anew."""
@@ -1548,7 +1567,9 @@ class Controller:
         gate. Whether the head is reviewed now is `_review1`, the one rule a queued check asks as well, with the
         runner's fresh answer of `review` alone naming the rule: the comment rule (GitHub read at most once per
         `poll_seconds` per head, a counted comment kept) or the hub's record, and with a clean record the gate starts
-        nothing, since the hub dispatches the light checks of the record (`ci_dispatch`). A followed head with a held
+        nothing: the hub dispatches the light workflows of the record (`ci_dispatch`), or, in a repository whose light
+        checks the platform runs itself (the hub's `light.PLATFORM`), none, and the record releases this controller's
+        own held checks (`_advance`). A followed head with a held
         check is the tick's to read in the same round (poll, then advance), as before; every other head is read here,
         also an unreviewed one whose checks all started."""
         key = (repository.key, pull.number, pull.head_sha)
@@ -1567,7 +1588,7 @@ class Controller:
         self.gate_read_at[key] = now
         source, _wait = await self._review1(repository, pull.number, pull.head_sha, head=head)
         if source in (None, BY_RECORD):
-            return  # held (`_review1` named why), or the hub dispatches the light checks of the clean record
+            return  # held (`_review1` named why), or the clean record starts the light checks (docstring above)
         outcome = await self._gate_outcome(repository, pull, source != BY_GITHUB)
         if outcome is None:
             return
@@ -2265,23 +2286,50 @@ class Controller:
         for order in sorted(found, key=lambda order: order.comment_id):
             if order.comment_id in self.seen:
                 continue
+            fresh = self.comments_end is False and not self.comments_fresh
             if heads.get(order.number) != order.sha:
-                # not applied, and not marked seen: the head may be newer than this poll's list of pull requests (a
-                # push and its command between the two reads), so the command applies once its head is listed
-                if order.comment_id not in self.dropped:
-                    self.dropped[order.comment_id] = None
-                    while len(self.dropped) > ORDERS_SEEN_MAX:
-                        del self.dropped[next(iter(self.dropped))]
-                    self.log(f"ci.order_dropped number={order.number} reason=not_the_head")
+                if fresh and order.comment_id not in self.dropped:
+                    await self._read_starts(fresh=True)  # read once, when the command is new: the read may rest
+                self._other_head(repository, order)
                 continue
-            self.seen[order.comment_id] = None
-            while len(self.seen) > ORDERS_SEEN_MAX:
-                del self.seen[next(iter(self.seen))]
-            self.handled[order.comment_id] = (repository.key, order.number, order.sha, order.names)
-            while len(self.handled) > ORDERS_SEEN_MAX:
-                del self.handled[next(iter(self.handled))]
+            if fresh:
+                await self._read_starts(fresh=True)  # the runner's read may rest from before the activation
+            if self.comments_end is None:
+                continue  # not marked seen: the next poll reads the hub's starts again (`_read_starts`)
+            self._handle(repository, order)
+            if self.comments_end:
+                self.log(f"ci.order_dropped number={order.number} reason=start_action")
+                continue
             self._add_pending((repository.key, order.number), order.sha, order.names)
             self.log(f"ci.order number={order.number} checks={len(order.names) or 'heavy'}")
+
+    def _other_head(self, repository: Repository, order: Order) -> None:
+        """A new command of a head that is not the current head of its open pull request (`_orders`). While the action
+        is on (`comments_end`) no command starts anything, also this one: it is handled now, so it never applies after
+        the way back once its head is current again. Otherwise it is not applied and not marked seen: the head may be
+        newer than this poll's list of pull requests (a push and its command between the two reads), so the command
+        applies once its head is listed. While the read failed (`comments_end` None) it stays out of `dropped` as well,
+        so the next poll reads afresh for it again."""
+        if self.comments_end:
+            self._handle(repository, order)
+            self.log(f"ci.order_dropped number={order.number} reason=start_action")
+            return
+        if self.comments_end is None:
+            return
+        if order.comment_id not in self.dropped:
+            self.dropped[order.comment_id] = None
+            while len(self.dropped) > ORDERS_SEEN_MAX:
+                del self.dropped[next(iter(self.dropped))]
+            self.log(f"ci.order_dropped number={order.number} reason=not_the_head")
+
+    def _handle(self, repository: Repository, order: Order) -> None:
+        """Mark a command seen and handled in the ledger (`_orders`), so no later poll or restart applies it."""
+        self.seen[order.comment_id] = None
+        while len(self.seen) > ORDERS_SEEN_MAX:
+            del self.seen[next(iter(self.seen))]
+        self.handled[order.comment_id] = (repository.key, order.number, order.sha, order.names)
+        while len(self.handled) > ORDERS_SEEN_MAX:
+            del self.handled[next(iter(self.handled))]
 
     def _add_pending(self, key: tuple[str, int], sha: str, names: tuple[str, ...]) -> None:
         """A manual start of `sha` - a comment's command (`_orders`) or a hub's start the hub confirmed taken
@@ -2335,22 +2383,32 @@ class Controller:
             del self.handled[next(iter(self.handled))]
         self.log(f"ci.orders_seeded commands={len(found)}")
 
-    async def _read_starts(self) -> list[Mapping[str, Any]] | None:
+    async def _read_starts(self, *, fresh: bool = False) -> list[Mapping[str, Any]] | None:
         """The open starts of the hub (step 2b of the module docstring), once per poll through the runner (`starts`):
         those of the workgroups the device is assigned to whose head is still the head of the open pull request. None
         while the runner cannot read them (`unknown_op`: an older runner, logged once) or the read failed (asked again
-        on the next poll)."""
+        on the next poll).
+
+        The read also sets `comments_end`: True while the runner relays that the hub offers the start as an action (the
+        answer's `action`, the hub's switch `ci_start_action`), None while the read failed, else False. `fresh` asks
+        the runner to read the hub also while its read rests (`comments_fresh`)."""
+        self.comments_end = False
+        self.comments_fresh = fresh
         if not self.starts_on:
             return None
         try:
-            answer = await self._call("starts")
+            answer = await (self._call("starts", fresh=True) if fresh else self._call("starts"))
         except LinkRefused as refused:
             if refused.code == "unknown_op":
                 self.starts_on = False
                 self.log("ci.starts_off reason=unknown_op")
+            else:
+                self.comments_end = None
             return None
         except LinkDown:
+            self.comments_end = None
             return None
+        self.comments_end = answer.get("action") is True
         found = answer.get("starts")
         return [start for start in found if isinstance(start, Mapping)] if isinstance(found, list) else None
 
@@ -2881,40 +2939,43 @@ class Controller:
         # head's own other checks may start. `ahead` is that first check's wait, which the later heads' checks name.
         ahead: tuple[str, str] | None = None
         for head in sorted(self.heads.values(), key=lambda found: found.order):
-            waits = ahead
+            review_wait: tuple[str, str] | None = None
             if any(run.state == "queued" for run in head.runs):  # nothing starts on a remembered Review 1
-                _source, wait = await self._review1(head.repository, head.number, head.sha, head=head)
-                waits = wait or ahead
-            found = await self._advance_runs(head, fits, waits)
+                _source, review_wait = await self._review1(head.repository, head.number, head.sha, head=head)
+            found = await self._advance_runs(head, fits, ahead, review_wait=review_wait)
             ahead = ahead or found
             await self._post(head)
             if head.done:
                 self._drop_archive(head)
 
     async def _advance_runs(
-        self, head: Head, fits: dict[int, tuple[str, str] | None], ahead: tuple[str, str] | None
+        self,
+        head: Head,
+        fits: dict[int, tuple[str, str] | None],
+        ahead: tuple[str, str] | None,
+        *,
+        review_wait: tuple[str, str] | None = None,
     ) -> tuple[str, str] | None:
         """Hold, start or follow each check of the head (`advance`); `ahead`: the wait `(WAITS code, text)` of a check
         of an earlier head that found no room or no answer of the runner, so none of this head starts. The wait of the
         first check of this head that found either, else None. A queued check that may start but does not names why in
         its status (`_wait`): behind an earlier head's wait for the runner the same runner reason (`WAIT_RUNNER`) - the
-        runner is away for every head alike -, behind its wait for room `WAIT_BEHIND`."""
+        runner is away for every head alike -, behind its wait for room `WAIT_BEHIND`. A held check names the runner's
+        wait of this tick's Review 1 read (`review_wait`, `_review1`) while the runner did not answer it, else
+        `HELD`."""
         deferred: tuple[str, str] | None = None
         for run in head.runs:
             if run.awaiting is not None:
                 self._judge(head, run, run.awaiting)
                 continue
             if head.held(run):
-                # a held check waits for nothing else: a head's `reviewed` goes back to False when `_review1` holds it
-                # again, and its wait is shown anew once released
-                self._unwait(run)
-                run.want = ("pending", HELD)
-                self.metrics.held += 1
+                self._hold(run, review_wait)
             elif head.paused(run):
                 self._unwait(run)
                 run.want = ("pending", PAUSED)
             elif run.state == "queued":
-                if run.want in (("pending", HELD), ("pending", PAUSED)):
+                if run.want in (("pending", HELD), ("pending", PAUSED)) or run.held_wait:
+                    self._unwait(run)  # the runner's reason of a hold is gone once Review 1 counts (`_hold`)
                     run.want = ("pending", "queued")  # Review 1 or the label is there: it waits for capacity only
                 if run.not_before is not None and self.clock() < run.not_before:
                     continue  # the hub's schedule queued it again: it waits out its backoff, holding no room
@@ -2930,6 +2991,20 @@ class Controller:
             elif run.state == "running":
                 await self._follow(head, run)
         return deferred
+
+    def _hold(self, run: Run, review_wait: tuple[str, str] | None) -> None:
+        """A held check waits for its Review 1 alone (a head's `reviewed` goes back to False when `_review1` holds it
+        again): while the runner did not answer this tick's read (`review_wait`, `WAIT_RUNNER`) its status names the
+        runner's reason, one status per change (`_wait`); else `HELD`, and its wait is shown anew once released."""
+        self.metrics.held += 1
+        if review_wait is not None:
+            if not run.held_wait:
+                self._unwait(run)  # a fresh hold: no wait from before it stays shown
+            self._wait(run, *review_wait)
+            run.held_wait = True
+            return
+        self._unwait(run)
+        run.want = ("pending", HELD)
 
     def _wait(self, run: Run, code: str, why: str) -> None:
         """The queued check may start but did not on this tick (`WAITS`): its status says why and since when, e.g.
@@ -2952,6 +3027,7 @@ class Controller:
         """The check no longer waits for room, the runner or GitHub (it started, ended or is paused): a later wait
         counts its "since" anew and posts its reason again."""
         run.waiting = run.wait_since = run.wait_at = None
+        run.held_wait = False
 
     async def _review1(
         self, repository: Repository, number: int, sha: str, *, head: Head | None

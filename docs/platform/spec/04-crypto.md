@@ -521,9 +521,14 @@ imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110
 prompt?}` (the user's personal harness rules, at most 20 000 characters, no line that starts with `# Level `, loaded
 into every new session of the user; ADR-344 – no secret, but user content the hub must not read; without `wg` the
 general record, with `wg` the user's record for that workgroup, whose text may be empty, ADR-478 §3; `quote` and
-`prompt` only together and only with `wg`), `kas {login, password}` (the login of the user's KAS account at the mail
-provider; only the user's agent tool uses it, for `subscriptions mailbox --from-kas`, 11-agent-access.md section 8.4;
-devices cache it like every record of the user, no device request uses it), `telegram_bot {token, bot_id,
+`prompt` only together and only with `wg`), `kas {login, password, takeover?}` (the login of the organization's KAS
+account at the mail provider; `takeover {by, run, until}` only in the organization's record, the reservation of one
+running `--from-kas`, no secret; ADR-418 and ADR-1892 as amended on 2026-12-23: with the switch `org_kas` on an organization holds at
+most one primary `kas` record sealed under its credential key, read by its active admins and their agents and by no
+device, and a user's record from before stays, sealed under the user's `CK`, until its owner moves it - same ID, the
+same body sealed again under the organization's key; only the agent tool and the web client use it, for `subscriptions
+mailbox --from-kas`, 11-agent-access.md section 8.4, and to show the password to an admin's own identity; no device
+request uses it), `telegram_bot {token, bot_id,
 bot_username|null, accounts:[{user_id, chat_id, linked_at}], notice_confirmed_at}` (ADR-706: the user's own Telegram
 bot of the hosted orchestrator, one record per user; `bot_id` the token's numeric prefix, also sent in plaintext with
 the `PUT` and kept in `hub.telegram_bot_use`; `accounts` the explicitly linked Telegram accounts, at most 10, each
@@ -641,6 +646,11 @@ plaintext that is not exactly this form (`header_invalid`).
 Writers: the client that opened the record - its owner for a person's record, an active admin for an organization's -
 under the organization's current epoch; the hub checks the length, the target organizations and the epoch and opens
 nothing (03-api.md, `PUT /v1/subscriptions/{id}/addresses`).
+Each write names the record version the writer opened and that record's signature; the hub refuses another version or
+signature, so an address sealed from a record a login replaced meanwhile, or from a record deleted and created again
+under the same ID and version, is never stored.
+A writer whose verified record names no address sends `sealed` null for the organization, which ends its stored address;
+nothing is sealed then, and a record that does not verify or open is never written.
 Readers: every member of the organization with `OK_e`; a member of another organization holds no key of it.
 Vector: one fixed sealed address (zero nonce) that the reference, its runner copy and the web client each reproduce
 byte for byte (`tests/platform/hub/crypto/test_subaddress.py`, `tests/platform/runner/crypto/test_subaddress.py`,
@@ -1613,7 +1623,9 @@ A build rule of the image builds of branch heads, signed by the platform root an
   - a branch `main`, `master`, `HEAD` or a name that may resolve to another branch, in any case (`build_branch_production`);
   - the channel tag `latest` or one of the form of a commit SHA (`build_tag_reserved`);
   - cores that are no size of the package catalogue (`vm_size_invalid`);
-  - any other field out of form, a `timeout_seconds` outside 60 to 21600 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
+  - any other field out of form, a `timeout_seconds` outside 60 to 5280 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
+    5280 is the work time of the build's VM (13-work-vm.md §12.2b, ADR-1849); the operator CLI names that limit in its refusal before it signs (`--timeout-seconds may be at most 5280: ...`).
+    A version stored before this bound with a larger value stays listed; the central executor refuses to build it (`build_rule_invalid`) until the operator stores a new version.
 - **Across the rules.**
   The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`).
   The hub also refuses a label a version of another ID ever carried (`label_taken`: a label belongs to one ID for good, so a removed rule comes back under its own ID), a version that renames its rule (`label_changed`) and a fixed task it does not know (`task_unknown`).
@@ -2431,7 +2443,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The names of workflows, statuses, transitions and resolutions are sealed events (`workflow.profile`, `resolution.profile`) and never reach the hub in clear
   - Purpose: enforcing transitions and conditions, the moves a task may take, moving the tasks of a status that goes, filters and reports
 - Data: Issue types, the hierarchy and keys (ADR-906 §2): the own issue types of an organization (`hub.issue_type`: IDs, level, icon code, colour name, times), the types a topic offers (`hub.topic_type`), a task's type, own type, parent and an epic's colour, the start of a topic's keys and every key number a task was given in a topic (`hub.topic_key_counter`, `hub.task_key`:
-  IDs, numbers, times), and the audit rows of each change.
+  IDs, numbers, times), the version of a topic's list of types (`hub.topic_type_list`: IDs and a number), and the audit rows of each change.
   A key number tells how far its topic's numbering has run (ADR-906 §12, invariant 2).
   The name of an own type and the key prefix of a topic are sealed events (`type.profile`, `topic.key`) and never reach the hub in clear
   - Purpose: enforcing the hierarchy, the progress of children, numbering keys for every writer, resolving a key to its task, filters
@@ -2440,8 +2452,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   the audit rows `task.worklog` and `task.worklog_void` with the remaining estimate before and after.
   Never the note of a log: it stays sealed in the workgroup event `task.worklog`
   - Purpose: the time spent on a task and the sums over its children, the order and the query of a list by an estimate or the time spent, who may correct or void which log
-- Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail)
-  - Purpose: scheduling, the platform overview, audit `device.pause`/`device.resume`
+- Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail); or the ID of the release request the platform closed it for, and the release commit each device's runner names (addendum 12)
+  - Purpose: scheduling, the platform overview, the production rollout, audit `device.pause`/`device.resume`
 - Data: Production logs (ADR-775): which workgroups are released for them, by whom and since when; for every attempt of a session's `loki.query` the LogQL text, the time range, limit, direction, outcome and number of entries, with task, session, task owner, the person of the turn and device (`hub.log_query`; audit `loki.read` with the text's SHA-256).
   While it runs the query the hub holds the query's result in memory only and relays it to the device; it never stores, caches or logs it - the session's history keeps it sealed under the workgroup key
   - Purpose: the hub runs the query with its own read login at the log store; release, bounds, audit

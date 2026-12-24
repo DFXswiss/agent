@@ -61,6 +61,8 @@ LAUNCHER_ORDER = "01930028-0000-7000-8000-0000000000d2"
 """The ID of the estate's queued start of the minimal VM launcher, with boot data (ML-03)."""
 GUEST_LINK = "01930028-0000-7000-8000-0000000000d3"
 """The ID of the estate's link of a work VM's guest to the hub (ML-06)."""
+VM_IMAGE_BUILD = "01930028-0000-7000-8000-0000000000d4"
+"""The build of the estate's published image of the VMs (ML-05)."""
 CONTENT_SIZE = contents.CAP_BYTES + 1
 """The size of the estate's event content above the cap that the cleanup class removes (`Estate._stored_content`)."""
 
@@ -305,7 +307,7 @@ class Estate:
         outside_pull, outside_record = new_id(), new_id()
         merge_obligation, release_id = new_id(), new_id()
         automation_rule, automation_run = new_id(), new_id()
-        workflow, statuses = new_id(), (new_id(), new_id())
+        workflow, statuses, moved_topic = new_id(), (new_id(), new_id()), new_id()
         own_type, keyed_topic = new_id(), new_id()
         board, board_column = new_id(), new_id()
         milestone, mac_booking = new_id(), new_id()
@@ -436,7 +438,13 @@ class Estate:
             (
                 "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
                 " VALUES (%s, %s, %s, %s, %s)",
-                (new_id(), org, workflow, writer.id, now),
+                (moved_topic, org, workflow, writer.id, now),
+            ),
+            (
+                # a finished move of the topic's tasks after its workflow was given (inventory V-PR2190-b)
+                "INSERT INTO hub.topic_move (topic_id, org_id, requested_by, requested_at, state, next_at, finished_at)"
+                " VALUES (%s, %s, %s, %s, 'done', %s, %s)",
+                (moved_topic, org, writer.id, now, now, now),
             ),
             # an own issue type offered by a topic, and the keys of a topic with the task's key (ADR-906 section 2)
             (
@@ -579,11 +587,18 @@ class Estate:
             ),
             (
                 # a pull request outside the core repositories a session of the task pushed to and its review record
-                # (docs/platform/pull-request-records.md, last step)
+                # (docs/platform/pull-request-records.md, last step), with the hub's own read of it and a Ready it
+                # accepted and wrote and the start of its light checks, every column filled (migrations
+                # 20261224101011_pull_record_pull_hub and 20261224111500_pull_record_pull_light)
                 "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
-                " open_blockers, todos_left, created_at, updated_at)"
-                " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s)",
-                (outside_pull, org, wg, "d" * 40, self.task, now, now, now),
+                " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
+                " ready_operation, ready_actor, ready_at, ready_outcome, light_head, light_at, light_outcome,"
+                " read_due_at) VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open',"
+                " '{\"draft\": false}', %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s)",
+                (
+                    *(outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
+                    *("d" * 40, now, now),
+                ),
             ),
             (
                 "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id,"
@@ -603,9 +618,16 @@ class Estate:
                 # revision of the organization's freeze below and the first revision of its repository (ADR-2363
                 # point 5)
                 "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
-                " blockers, rule_version, assessed_at, freeze_revision, repo_revision)"
-                " VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s, 1, 1)",
-                (core_repo, org, "b" * 40, "b" * 40, now),
+                " blockers, rule_version, assessed_at, freeze_revision, repo_revision, rules)"
+                " VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s, 1, 1, %s)",
+                (
+                    core_repo,
+                    org,
+                    "b" * 40,
+                    "b" * 40,
+                    now,
+                    json.dumps({"head": "b" * 40, "stage": "feature", "rules": [["review2", "fail", "missing"]]}),
+                ),
             ),
             (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
@@ -646,6 +668,11 @@ class Estate:
                 "INSERT INTO hub.core_pull_revert (id, org_id, repo_id, number, by_number, found_at)"
                 " VALUES (%s, %s, %s, 7, 8, %s)",
                 (new_id(), org, core_repo, now),
+            ),
+            (
+                # the repository's open request of the count of its release pull requests (task_todos)
+                "INSERT INTO hub.release_todos_due (repo_id, org_id, requested_at) VALUES (%s, %s, %s)",
+                (core_repo, org, now),
             ),
             (
                 # the core pull request merged without Review 1: the task's merge obligation and its first step
@@ -1198,6 +1225,12 @@ class Estate:
                 "INSERT INTO hub.device_response (request_id, seq, envelope, created_at) VALUES (%s, 1, 'reply', %s)",
                 (request, now),
             ),
+            # the binding of a login request to its record, outside the request's row (migration
+            # 20261224005232_request_binding; no foreign key, so any request of the org's users stands for one here)
+            (
+                "INSERT INTO hub.request_binding (request_id, credential_id) VALUES (%s, %s)",
+                (request, new_id()),
+            ),
             # one load measurement of the device (ADR-819 section 3: the append-only history behind its score)
             (
                 "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score)"
@@ -1395,6 +1428,24 @@ class Estate:
                 "INSERT INTO hub.central_build_read (rule_id, head, failure, failure_text, at)"
                 " VALUES (%s, NULL, 'not_found', 'Branch not found', %s)",
                 (new_id(), now),
+            ),
+            # a published image of the VMs and its build (ADR-2020 D-2020-8, ML-05): hub-wide like the central builds
+            (
+                "INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes,"
+                " state, device_id, executor_id, placements, sha256, size_bytes, created_at, placed_at, ended_at,"
+                " ordinal) VALUES (%s, 'golden', %s, %s, 4, 3600, 17179869184, 'published', %s, %s, 1, %s, 4294967296,"
+                " %s, %s, %s, 1)",
+                (VM_IMAGE_BUILD, "b" * 40, new_id(), device.id, device.id, "c" * 64, now, now, now),
+            ),
+            (
+                "INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id, ordinal,"
+                " published_at) VALUES (%s, 'golden', 4294967296, %s, %s, %s, 1, %s)",
+                ("c" * 64, VM_IMAGE_BUILD, "b" * 40, device.id, now),
+            ),
+            # the executor the job of the images last verified as a keeper of images (ML-05): hub-wide, derived
+            (
+                "INSERT INTO hub.vm_image_executor (executor_id, verified_at) VALUES (%s, %s)",
+                (device.id, now),
             ),
             # the boot key of the org's session and a grant of the central model relay sealed to it (ADR-538 3a)
             (
@@ -1601,6 +1652,12 @@ class Estate:
                     Jsonb({"usable": True, "binding": None, "release": None}),
                 ),
             ),
+            # a step of that course (migration 20261224091001_subscription_step)
+            (
+                "INSERT INTO hub.subscription_step (credential_id, step, ts, owner_id, at, general, fable)"
+                " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",
+                (self.subscription, writer.id),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"
@@ -1761,6 +1818,11 @@ class Estate:
                 " VALUES (%s, 'seat-a', %s, %s, %s)",
                 (device.id, now, now, Jsonb({"label": "seat-a"})),
             ),
+            (
+                "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
+                " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z', '2026-11-21T12:01:00Z', true, 10.0, 0.0)",
+                (device.id,),
+            ),
             ("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device.id, now)),
             (
                 "INSERT INTO hub.dfx_key (request_id, org_id, device_id, requested_at, issuer_device_id, key_ref,"
@@ -1907,6 +1969,16 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.pr_link_outcome_compare_day (day, kind, changes) VALUES (%s, 'time', 1)",
+                (now.date(),),
+            ),
+            # the hub's booking of its outcome and the day's count of a device's item for it (ADR-1316 P8)
+            (
+                "INSERT INTO hub.pr_link_outcome_booking (wg_id, epoch, tag, outcome, outcome_at, booked_at)"
+                " VALUES (%s, 1, 'tag', 'merged', %s, %s)",
+                (wg, now, now),
+            ),
+            (
+                "INSERT INTO hub.pr_link_outcome_report_day (day, kind, items) VALUES (%s, 'agrees', 1)",
                 (now.date(),),
             ),
             # its auto-merge setting and the hub's decision on it (ADR-695)

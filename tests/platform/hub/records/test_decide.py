@@ -3,11 +3,11 @@ comment" and "Order of the work", step "The record decides"; switch `records_dec
 `agent_hub.records.store` decides - in the transaction that stores it, `store.decide_review` writes its row of
 `hub.core_review`, the review columns and the derived ones of `hub.core_pull` with their change rows
 (`agent_hub.pulls.records`) and records the dispatch of the light checks of a clean Review 1 as the flow's intent
-(`agent_hub.prflow.jobs.on_record`); the job `evaluation.decide` decides again in its next cycle, which assesses every
-open pull request anyway, by the review columns while the switch is on; the reader sets nothing from a parsed review
-comment then (`agent_hub.pulls.store.write_pull`). Only in a listed coordinated repository; switch off, everything is
-as before: the record decides nothing and the comment decides. Every statement reads by a key or one index range
-(ADR-1191)."""
+(`agent_hub.prflow.jobs.plan_record` and `record_planned`); the job `evaluation.decide` decides again in its next
+cycle, which assesses every open pull request anyway, by the review columns while the switch is on; the reader sets
+nothing from a parsed review comment then (`agent_hub.pulls.store.write_pull`). Only in a listed coordinated
+repository; switch off, everything is as before: the record decides nothing and the comment decides. Every statement
+reads by a key or one index range (ADR-1191)."""
 
 from __future__ import annotations
 
@@ -36,7 +36,17 @@ from agent_hub.records.store import Finding, NewRecord
 from tests.platform.fixtures.a38_review_comments import generate as comments
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.mergepolicy.corpus import REPOS, feature_facts
-from tests.platform.hub.records.test_store import HEAD, NOW, NUMBER, OTHER, Explaining, Scene, make_scene, review
+from tests.platform.hub.records.test_store import (
+    HEAD,
+    NOW,
+    NUMBER,
+    OTHER,
+    Explaining,
+    Scene,
+    ci_facts,
+    make_scene,
+    review,
+)
 
 ON = features.Switches("local", frozenset({features.RECORDS_DECIDE}))
 OFF = features.Switches("local", frozenset())
@@ -101,7 +111,7 @@ def one_model(new: NewRecord, model: str = "model-one") -> NewRecord:
 def test_off_a_record_decides_nothing(writer: psycopg.Connection[Any], scene: Scene) -> None:
     before = columns(writer, scene)
     _stored, decided = decide(writer, review(scene), OFF)
-    assert decided == store.Decided(False, False, "off")
+    assert decided == store.Decided(False)
     assert (reviews(writer, scene), columns(writer, scene), changes(writer, scene)) == ([], before, [])
 
 
@@ -115,7 +125,7 @@ def test_a_repository_the_hub_does_not_coordinate_keeps_its_comments(
     before = columns(writer, scene)
     owner.execute(f"UPDATE hub.core_repo SET {change} WHERE id = %s", (scene.repo,))
     _stored, decided = decide(writer, review(scene), FLOW)
-    assert decided == store.Decided(False, False, "outside")
+    assert decided == store.Decided(False)
     assert (reviews(writer, scene), columns(writer, scene)) == ([], before)
 
 
@@ -130,9 +140,10 @@ def test_a_record_of_another_kind_decides_nothing(writer: psycopg.Connection[Any
         session=scene.session,
         task=scene.task,
         at=NOW,
+        ci=ci_facts(NOW),
     )
     _stored, decided = decide(writer, new)
-    assert decided == store.Decided(False, False, "off")
+    assert decided == store.Decided(False)
     assert reviews(writer, scene) == []
 
 
@@ -141,7 +152,8 @@ def test_a_record_of_another_kind_decides_nothing(writer: psycopg.Connection[Any
 
 def test_a_clean_review_1_record_sets_the_review_facts_once(writer: psycopg.Connection[Any], scene: Scene) -> None:
     stored, decided = decide(writer, review(scene))
-    assert decided == store.Decided(True, True, "off")
+    # the review row was written: the registration puts the pull request into the reader's queue (`read`)
+    assert decided == store.Decided(True, read=True)
     # the row of the record: no comment, the author of the pull request (the coordinator reads the author's reviews)
     assert reviews(writer, scene) == [(1, HEAD, "no_defect", 0, None, None, "dev-one", None, stored.record.id)]
     assert columns(writer, scene)[:7] == (1, "no_defect", HEAD, True, 0, None, None)
@@ -150,16 +162,19 @@ def test_a_clean_review_1_record_sets_the_review_facts_once(writer: psycopg.Conn
     # the same record again: its row exists, nothing changes; the columns are as the kept rows count them
     with writer.transaction():
         again = store.decide_review(writer, stored, switches=ON, now=NOW + timedelta(seconds=1))
-    assert again == store.Decided(False, False, "known")
+    assert again == store.Decided(False)
     assert len(reviews(writer, scene)) == 1
     assert not kept.write_reviews(writer, scene.repo, NUMBER, NOW)
 
 
 def test_a_review_1_with_a_merge_blocker_has_defects_and_starts_no_check(
-    writer: psycopg.Connection[Any], scene: Scene
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, chained: None
 ) -> None:
-    stored, decided = decide(writer, review(scene, Finding("merge_blocker", "security"), Finding("task_todo")))
-    assert (decided.written, decided.dispatch) == (True, "not_clean")
+    """With the facts and the chain under which a clean Review 1 records its dispatch
+    (`test_a_clean_review_1_record_records_the_dispatch_of_the_light_checks`), only the merge blocker keeps it out."""
+    facts_of(owner, scene)
+    stored, _decided = decide(writer, review(scene, Finding("merge_blocker", "security"), Finding("task_todo")), FLOW)
+    assert recorded(writer, scene) == []
     assert reviews(writer, scene) == [(1, HEAD, "defects", 1, None, None, "dev-one", None, stored.record.id)]
     assert columns(writer, scene)[:4] == (1, "defects", HEAD, True)
 
@@ -167,8 +182,7 @@ def test_a_review_1_with_a_merge_blocker_has_defects_and_starts_no_check(
 def test_review_2_records_its_model_only_when_its_lanes_name_one_and_its_block(writer: psycopg.Connection[Any]) -> None:
     blocked = make_scene(writer)
     decide(writer, review(blocked))
-    stored, decided = decide(writer, one_model(review(blocked, Finding("merge_blocker", "data"), run=2)))
-    assert (decided.written, decided.dispatch) == (True, "not_clean")
+    stored, _decided = decide(writer, one_model(review(blocked, Finding("merge_blocker", "data"), run=2)))
     assert reviews(writer, blocked)[1] == (2, HEAD, "defects", 1, "model-one", True, "dev-one", None, stored.record.id)
     assert columns(writer, blocked)[4:7] == (1, "defects", HEAD)
     clean = make_scene(writer)
@@ -184,7 +198,7 @@ def test_a_review_2_of_another_model_than_the_policy_s_counts_for_nothing(
     monkeypatch.setattr(pulls, "review2_model", lambda repo, base: "model-policy")
     before = columns(writer, scene)
     _stored, decided = decide(writer, one_model(review(scene, run=2)))
-    assert (decided.written, decided.changed) == (True, True)
+    assert decided == store.Decided(True, read=True)
     after = columns(writer, scene)
     assert (after[5:8], after[:4]) == ((None, None, "model-policy"), before[:4])
     assert "review" not in [kind for kind, _cause in changes(writer, scene)]
@@ -197,11 +211,11 @@ def test_a_changed_class_is_one_change_row(writer: psycopg.Connection[Any], scen
     assert columns(writer, scene)[8] != "draft"
 
 
-def test_the_one_review_waiver_is_derived_as_the_hand_off_derives_it(
+def test_a_listed_author_is_waived_no_review_2_as_the_hand_off_derives_it(
     writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
-    """With the repository's waiver list the author decides the waiver (`handoff.derived`); without it nothing is
-    waived. Both derive from the same kept rows."""
+    """A record derives as the hand-off does (`handoff.derived`): an author `one_review_authors` lists is waived no
+    Review 2 (ADR-1153), so Review 1 alone is not ready to merge, with the list or without it."""
     waived = make_scene(writer)
     writer.execute("UPDATE hub.core_repo SET one_review_authors = ARRAY['DEV-ONE'] WHERE id = %s", (waived.repo,))
     for each in (scene, waived):
@@ -209,9 +223,7 @@ def test_the_one_review_waiver_is_derived_as_the_hand_off_derives_it(
     merge_ready = "SELECT merge_ready FROM hub.core_pull WHERE repo_id = %s"
     plain = writer.execute(merge_ready, (scene.repo,)).fetchone()
     listed = writer.execute(merge_ready, (waived.repo,)).fetchone()
-    assert plain is not None
-    assert listed is not None
-    assert plain[0] is False
+    assert (plain, listed) == ((False,), (False,))
     assert columns(writer, waived)[:4] == columns(writer, scene)[:4]
 
 
@@ -280,7 +292,8 @@ def facts_of(owner: psycopg.Connection[Any], scene: Scene, **changes: Any) -> No
         " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, now(), now())",
         (scene.repo, NUMBER, scene.org, HEAD, kept_facts(**changes)),
     )
-    owner.execute("UPDATE hub.core_repo SET reader = 'ok' WHERE id = %s", (scene.repo,))  # the reader reads it
+    # the reader reads it; a reading reader has its reconciliation period (`core_repo`'s check of `reader = 'ok'`)
+    owner.execute("UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60 WHERE id = %s", (scene.repo,))
 
 
 def recorded(writer: psycopg.Connection[Any], scene: Scene) -> list[tuple[str, str, str, str]]:
@@ -299,24 +312,78 @@ def chained(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_clean_review_1_record_records_the_dispatch_of_the_light_checks(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, chained: None
 ) -> None:
-    """The intent the planner would plan, with its key, in the record's transaction; `prflow.live` carries it out (in
-    the mode `shadow` while `hub_pr_live` is off). Nothing waits for GitHub."""
+    """The intent the planner would plan, with its key, in the record's transaction: the marked start the hub carries
+    out itself (`plan.hub_starts`), in the mode `live` for `prflow.dispatch` also while `hub_pr_live` is off. Nothing
+    waits for GitHub."""
     facts_of(owner, scene)
-    _stored, decided = decide(writer, review(scene), FLOW)
-    assert decided.dispatch == "recorded"
-    key = plan.intent_key(NAME, NUMBER, HEAD, "ci_dispatch")
-    assert recorded(writer, scene) == [("ci_dispatch", intents.SHADOW, key, HEAD)]
+    decide(writer, review(scene), FLOW)
+    key = plan.intent_key(NAME, NUMBER, HEAD, "ci_dispatch", plan.RECORDS)
+    assert recorded(writer, scene) == [("ci_dispatch", intents.LIVE, key, HEAD)]
     with writer.transaction():
-        assert flow.on_record(writer, scene.repo, NUMBER, HEAD, switches=FLOW, now=NOW) == "known"
+        planned = flow.plan_record(writer, scene.repo, NUMBER, HEAD, switches=FLOW, now=NOW)
+        assert flow.record_planned(writer, planned, switches=FLOW, now=NOW) == "known"
     assert len(recorded(writer, scene)) == 1
 
 
-def test_the_dispatch_is_live_where_the_organization_has_a_writer(
+TARGETS = ("platform-web", "platform-pr-check", "platform-runner", "test", "platform-web-e2e", "platform-static")
+CHAIN = (
+    "cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / platform-pr-check"
+)
+CANCELLER = (*(f"cancel older runs ({target}) / nothing to run" for target in TARGETS), f"{CHAIN} / nothing to run")
+"""The canceller's skipped runs on every head of DFXswiss/agent (ADR-957), workflow `ci cancel`: the six check runs of
+#2474 at e539dff8a and the one row of its chain (ADR-957, addendum "One canceller row"), seen on #2526 at 1bc6fda0."""
+Run = tuple[str, str, str, str | None]
+"""A check run of the head: its workflow, name, status and conclusion."""
+
+
+def check_run(owner: psycopg.Connection[Any], scene: Scene, run: Run) -> None:
+    """A check run of the scene's head as the reader keeps it (`hub.core_check`), with a GitHub ID of its own."""
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) VALUES (%s, %s, %s, %s, 'check_run', %s, %s, %s, %s,"
+        " (SELECT count(*) + 1 FROM hub.core_check), now())",
+        (uuid7(), scene.org, scene.repo, HEAD, *run),
+    )
+
+
+@pytest.mark.parametrize(
+    ("runs", "started"),
+    [
+        ((), True),  # only the canceller's skipped runs: the start of #2474 that never happened
+        ((("platform-static", "static", "completed", "skipped"),), True),  # a light workflow's skipped run is none
+        ((("agent-core DEV", "build", "completed", "success"),), True),  # another workflow's run is none
+        ((("platform-pr-check", "check", "in_progress", None),), False),  # the light checks run already
+        ((("platform-static", "static", "completed", "failure"),), False),
+    ],
+    ids=["canceller-only", "light-skipped", "other-workflow", "light-running", "light-failed"],
+)
+@pytest.mark.usefixtures("chained")
+def test_the_cancellers_skipped_runs_never_hold_back_the_start_on_the_record(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, runs: tuple[Run, ...], started: bool
+) -> None:
+    """Cause 1 of #2474 (develop e539dff8a): the head carried the canceller's six skipped runs, any check run counted as
+    a seen light check (`prflow.store.read_pull`), and the clean Review 1 record started nothing. Now only a run of a
+    light workflow of the repository (`light.RUNS`) that was not skipped holds the start back."""
+    for name in CANCELLER:
+        check_run(owner, scene, ("ci cancel", name, "completed", "skipped"))
+    for run in runs:
+        check_run(owner, scene, run)
+    facts_of(owner, scene)  # after the runs, whose rows move the pull request's time of change
+    decide(writer, review(scene), FLOW)
+    key = plan.intent_key(NAME, NUMBER, HEAD, "ci_dispatch", plan.RECORDS)
+    assert recorded(writer, scene) == ([("ci_dispatch", intents.LIVE, key, HEAD)] if started else [])
+
+
+def test_the_dispatch_is_live_whether_or_not_the_organization_has_a_writer_of_prflow_live(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     scene: Scene,
     chained: None,
 ) -> None:
+    """Step 1.2 of the activation (pull request #2441): the start the record plans is carried out by `prflow.dispatch`
+    through the coordinator role, so its mode no longer depends on `hub_pr_live` or on the organization's writer of
+    `prflow.live` (`live.WRITER`, which also decides Ready and stays untouched)."""
+
     class Writer:
         def __init__(self, org: UUID | None) -> None:
             self.org = org
@@ -332,11 +399,11 @@ def test_the_dispatch_is_live_where_the_organization_has_a_writer(
     writers: Any = live.WRITER
     shipped = writers[0]
     try:
-        writers[0] = Writer(uuid7())  # another organization's writer: shadow
+        writers[0] = Writer(uuid7())  # another organization's writer: still `live`, for `prflow.dispatch`
         other = make_scene(writer)
         facts_of(owner, other)
         decide(writer, review(other), switches)
-        assert [mode for _kind, mode, _key, _head in recorded(writer, other)] == [intents.SHADOW]
+        assert [mode for _kind, mode, _key, _head in recorded(writer, other)] == [intents.LIVE]
         writers[0] = Writer(scene.org)
         decide(writer, review(scene), switches)
         assert [mode for _kind, mode, _key, _head in recorded(writer, scene)] == [intents.LIVE]
@@ -351,19 +418,20 @@ def test_no_dispatch_without_the_flow_its_chain_its_pull_request_or_a_known_head
     chained: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def on_record(number: int = NUMBER, head: str = HEAD, switches: Any = FLOW) -> str:
+    def planned(number: int = NUMBER, head: str = HEAD, switches: Any = FLOW) -> str:
         with writer.transaction():
-            return flow.on_record(writer, scene.repo, number, head, switches=switches, now=NOW)
+            plan_ = flow.plan_record(writer, scene.repo, number, head, switches=switches, now=NOW)
+            return flow.record_planned(writer, plan_, switches=switches, now=NOW)
 
-    assert on_record(switches=ON) == "off"  # the workflow that listens for the comment still starts the checks
-    assert on_record(number=NUMBER + 1) == "gone"
-    assert on_record() == "none"  # no facts of the head: a fork's head is never dispatched to, an unknown one neither
+    assert planned(switches=ON) == "off"  # the workflow that listens for the comment still starts the checks
+    assert planned(number=NUMBER + 1) == "gone"
+    assert planned() == "none"  # no facts of the head: a fork's head is never dispatched to, an unknown one neither
     facts_of(owner, scene, fork=True)
-    assert on_record() == "none"
+    assert planned() == "none"
     owner.execute("UPDATE hub.core_pull_facts SET facts = %s WHERE repo_id = %s", (kept_facts(), scene.repo))
-    assert on_record(head=OTHER) == "none"  # the record names a head the pull request has left
+    assert planned(head=OTHER) == "none"  # the record names a head the pull request has left
     monkeypatch.setattr(flow, "chains", lambda entries=None: {})
-    assert on_record() == "unchained"
+    assert planned() == "unchained"
     assert recorded(writer, scene) == []
 
 
@@ -390,8 +458,8 @@ def test_no_dispatch_where_the_planners_transitions_plan_none(
         owner.execute("UPDATE hub.core_pull_facts SET head_sha = %s WHERE repo_id = %s", (OTHER, scene.repo))
     else:
         facts_of(owner, scene, **changes)
-    _stored, decided = decide(writer, review(scene), FLOW)
-    assert (decided.written, decided.dispatch) == (True, "none")
+    stored, _decided = decide(writer, review(scene), FLOW)
+    assert [row[8] for row in reviews(writer, scene)] == [stored.record.id]
     assert recorded(writer, scene) == []
 
 
@@ -432,7 +500,7 @@ def pull_of(*bodies: str) -> graphql.Pull:
 
 def read(writer: psycopg.Connection[Any], scene: Scene, pull: graphql.Pull, *, records: bool) -> None:
     repo = pulls.Repo(scene.repo, scene.org, NAME, None, "develop", None, "ok", None, None, ())
-    context = pulls.Context(frozenset(), (), records_decide=records)
+    context = pulls.Context(frozenset(), records_decide=records)
     with writer.transaction():
         pulls.write_pull(writer, repo, pull, context, cause="read", now=NOW)
 
@@ -577,8 +645,8 @@ def test_every_statement_of_the_decision_reads_by_key_or_one_index_range(
         for setting in ("enable_seqscan", "enable_bitmapscan"):
             writer.execute(f"SET LOCAL {setting} = off")
         explaining: Any = Explaining(writer)
-        decided = store.decide_review(explaining, stored, switches=FLOW, now=NOW)
-    assert decided.dispatch == "recorded"
+        store.decide_review(explaining, stored, switches=FLOW, now=NOW)
+    assert [kind for kind, _mode, _key, _head in recorded(writer, scene)] == ["ci_dispatch"]
     statements = {query for query, _ in explaining.plans}
     assert {
         store.COORDINATED,
@@ -589,19 +657,20 @@ def test_every_statement_of_the_decision_reads_by_key_or_one_index_range(
         kept.WRITE,
     } <= statements
     expected = {
-        store.COORDINATED: "core_repo_pkey",
-        kept.PULL: "core_pull_repo_id_number_key",
-        kept.REPO: "core_repo_pkey",
+        # by the primary key, or by the organization's range of its repositories: both one bounded index read
+        store.COORDINATED: ("core_repo_pkey", "core_repo_org"),
+        kept.PULL: ("core_pull_repo_id_number_key",),
+        kept.REPO: ("core_repo_pkey",),
         # the review row of each record of the head by the record's unique key
-        pulls.HEAD_REVIEWS: "core_review_record",
-        pulls.RECORD_COUNTS: "core_review_number",
-        kept.WRITE: "core_pull_repo_id_number_key",
+        pulls.HEAD_REVIEWS: ("core_review_record",),
+        pulls.RECORD_COUNTS: ("core_review_number",),
+        kept.WRITE: ("core_pull_repo_id_number_key",),
     }
     for query, found in explaining.plans:
         if query in expected:  # the flow's own statements are those of its passes, planned there
             assert "Seq Scan" not in found, found
             assert "Sort" not in found, found
-            assert expected[query] in found, found
+            assert any(index in found for index in expected[query]), found
         if query == pulls.HEAD_REVIEWS:
             # the records of the head: one range of an index of `hub.pull_record` by pull request and head, never the
             # pull request's many kept review rows

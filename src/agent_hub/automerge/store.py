@@ -41,7 +41,10 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   `red_checks` (`conditions`); kept facts without one fail closed on it. The hub orders the merge with the method
   `conditions.method_of` chooses (`method`, kept with the attempt), and - once per head (`dispatched`) - the start of
   the light checks of a head that has none (`dispatch`, `conditions.dispatch_wanted`): the answer names the head key
-  and the CI gate's workflow (`DISPATCH_WORKFLOW`), and the device starts it with the merge account.
+  and the CI gate's workflow (`DISPATCH_WORKFLOW`), and the device starts it with the merge account. While the review
+  records decide for the pull request (switch `records_decide`, in its scope) no start is ordered and nothing of the
+  head is spent: the gate reads the Review 1 comment and would start nothing, and the hub's flow starts the light
+  checks on the Review 1 record (`agent_hub.prflow`).
 - **Ready** (owner decision of 2026-12-14): a finished pull request often stays a draft (#1195), and a draft is never
   merged. When the only condition a candidate misses is that it is a draft - no person's draft hold, both reviews
   clean, no red check but the verdicts on A38, and every other condition holds but those only its checks or GitHub's
@@ -874,9 +877,14 @@ def _facts(
     facts: Facts | None,
     now: datetime,
     unread: tuple[str, dict[str, Any]] | None = None,
+    *,
+    records: bool = False,
 ) -> None:
     """The decision of a candidate without an open attempt on the facts of the report (module docstring); `unread` is
-    the reason and detail of a report without facts (`reads.reason_of` of the report's prefetch)."""
+    the reason and detail of a report without facts (`reads.reason_of` of the report's prefetch). With `records` (the
+    switch `records_decide`, a pull request in its scope) no start of the CI gate is ordered: the gate reads the
+    Review 1 comment and starts nothing then; the hub's flow starts the light checks on the Review 1 record
+    (`agent_hub.prflow.plan.record_dispatch`)."""
     state = replace(decision.state or State(WAITING), classed=link.by_class)
     if facts is None:
         reason, detail = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
@@ -894,7 +902,7 @@ def _facts(
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
     if missing is not None:
         why = class_reason(facts, asked=link.by_class) if missing == NOT_ELIGIBLE else None  # ADR-1276
-        if dispatch_wanted(facts, missing) and state.dispatched != facts.head_key:
+        if not records and dispatch_wanted(facts, missing) and state.dispatched != facts.head_key:
             # a head with a clean Review 1 and no run of a required light workflow: its CI gate is started once per
             # head (module docstring, "Finished"); a red check never starts it
             state = replace(state, dispatched=facts.head_key)
@@ -1675,7 +1683,7 @@ def _decided(
     unread = None
     if facts is None:
         unread = reads.reason_of(prefetched.reads.get(key, reads.NOT_TIED))
-    _facts(decision, link, facts, now, unread)
+    _facts(decision, link, facts, now, unread, records=records)
     if decision.ordered is not None:
         # an attempt goes only to the hub's merge executor, never to a device (WP-29a, RG-04); `_facts` orders only on
         # facts, so `found` is there

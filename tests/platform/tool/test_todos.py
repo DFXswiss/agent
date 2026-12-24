@@ -1,15 +1,15 @@
 """`agent_platform.todos` on scripted answers of the hub (pull-request-records.md, "The to-do list of a task"): the
 switch read as off for every answer but `true` and asked before any other request, `add` sealing the text before it
 asks the hub, `list` opening the text of each to-do of its page by its own `ref` (a person's and a session's, locked
-and missing), its pages and the answers that do not verify, the paths and bodies of `done`, `drop` and `pull`, the
-hub's refusals named (`todo_state`, `todo_exists`, `head`, `pull`, `open_todos_limit`) or passed on, and the
-arguments checked before a request."""
+and missing), its pages and the answers that do not verify, the paths and bodies of `done`, `drop`, `reopen` and
+`pull`, the hub's refusals named (`todo_state`, `todo_exists`, `head`, `pull`, `open_todos_limit`) or passed on, and
+the arguments checked before a request."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -96,6 +96,43 @@ def test_drop_and_pull_ask_their_routes() -> None:
     assert pulled == {"org_id": ORG, "pull": "example-org/example-repo#42", "todos": [], "next_before": None}
 
 
+def test_reopen_asks_its_route_with_an_empty_body() -> None:
+    hub: Any = Hub({"todo": {"id": TODO, "state": "open"}, "open_todos": 1})
+    found = todos.todo_reopen(hub, TASK, TODO)
+    assert hub.asked == [("POST", f"/v1/tasks/{TASK}/todos/{TODO}/reopen", {})]
+    assert found == {"task_id": TASK, "todo": {"id": TODO, "state": "open"}, "open_todos": 1}
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_reopen_asks_the_switch_first(on: bool) -> None:
+    """`todo reopen` is registered behind `command` like every command of the list: while the hub's switch is off it
+    ends `hub_refused` `task_todos_off` after the one question, and with it on it asks its route."""
+    features = ON if on else {"features": {todos.FEATURE: False}}
+    hub: Any = Hub(features, {"todo": {"id": TODO, "state": "open"}, "open_todos": 1})
+    work = todos.command(todos._reopen)
+    args, context = SimpleNamespace(task=TASK, todo=TODO), cast(Any, None)
+    if on:
+        assert work(hub, args, context)["open_todos"] == 1
+        assert hub.asked[1:] == [("POST", f"/v1/tasks/{TASK}/todos/{TODO}/reopen", {})]
+        return
+    with pytest.raises(PlatformError) as caught:
+        work(hub, args, context)
+    assert caught.value.fields.get("reason") == todos.SWITCHED_OFF
+    assert hub.asked == [("GET", todos.CONFIG, None)]
+
+
+@pytest.mark.parametrize(
+    ("code", "detail", "reason"),
+    [("conflict", {"reason": "todo_state"}, "todo_state"), ("quota_exceeded", {}, "open_todos_limit")],
+)
+def test_reopen_names_the_refusal_of_the_hub(code: str, detail: dict[str, Any], reason: str) -> None:
+    """A to-do that is open already is `todo_state`, one more open to-do than the task may hold `open_todos_limit`."""
+    hub: Any = Hub(refused(code, **detail))
+    with pytest.raises(PlatformError) as caught:
+        todos.todo_reopen(hub, TASK, TODO)
+    assert (caught.value.fields.get("hub_error"), caught.value.fields.get("reason")) == (code, reason)
+
+
 @pytest.mark.parametrize(
     ("code", "detail", "reason"),
     [
@@ -139,6 +176,7 @@ def test_an_error_without_a_code_of_the_hub_comes_as_it_is() -> None:
         (lambda hub: todos.todo_done(hub, TASK, TODO, "example-org/example-repo", HEAD), "pull_request"),
         (lambda hub: todos.todo_done(hub, TASK, "not-a-todo", "example-org/example-repo#42", HEAD), None),
         (lambda hub: todos.todo_drop(hub, "not-a-task", TODO), None),
+        (lambda hub: todos.todo_reopen(hub, TASK, "not-a-todo"), None),
         (lambda hub: todos.todo_list(hub, "not-a-task"), None),
         (lambda hub: todos.todo_add(hub, "not-a-task", "what is left"), None),
         (lambda hub: todos.todo_pull(hub, ORG, "nope"), "pull_request"),

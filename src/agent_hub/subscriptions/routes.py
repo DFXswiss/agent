@@ -65,9 +65,11 @@ from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.notify import account_change
+from agent_hub.agents.scope import session_paired
 from agent_hub.credentials import notices, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, ORG_SUBSCRIPTIONS, URGENCY_QUOTA_PAUSE, WORKSPACE_USAGE
@@ -92,6 +94,8 @@ Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 KIND = records.SUBSCRIPTION
 _org_program_records = records.org_program_records
 """The module's function under a name the query parameter `records` of `get_org_subscriptions` does not shadow."""
+_KAS = records.KAS
+"""The kind of the organization's KAS login, under a name the same query parameter does not shadow."""
 
 
 class UseBody(BaseModel):
@@ -399,6 +403,8 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         change = records.delete_identity(
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
+        # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
+        addresses.clear_for_login(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=KIND)
         _decide_again(connection, effects, identity.owner.id, record_id, now)
         return change, account, identity.owner.id
@@ -411,18 +417,21 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
 
 class AddressBody(BaseModel):
     """One address of `PUT /v1/subscriptions/{id}/addresses`: sealed for the members of `org_id` under the current
-    epoch of its scope key (04-crypto.md section 4.4d)."""
+    epoch of its scope key (04-crypto.md section 4.4d), or `sealed` null when the opened version names no address."""
 
     model_config = ConfigDict(extra="forbid")
     org_id: Uuid
     epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
-    sealed: Annotated[str, Field(min_length=496, max_length=496, pattern="^[A-Za-z0-9_-]+$")]
+    sealed: Annotated[str, Field(min_length=496, max_length=496, pattern="^[A-Za-z0-9_-]+$")] | None
 
 
 class AddressesBody(BaseModel):
-    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c)."""
+    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c): the version of the signed header and the
+    signature (`sig`) of the record the writer opened, and its addresses."""
 
     model_config = ConfigDict(extra="forbid")
+    version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+    sig: Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")]
     addresses: list[AddressBody] = Field(min_length=1, max_length=addresses.MAX_WRITE)
 
 
@@ -432,11 +441,14 @@ async def put_subscription_addresses(
 ) -> dict[str, Any]:
     """The addresses of a subscription record sealed for the members of its organizations (`addresses.write`, ADR-1892
     section 6c): the owner's client for a person's own record, an active admin's client for a record of the
-    organization; every other caller `404 not_found`. Appends one row per address in one statement."""
+    organization; every other caller `404 not_found`; a stored record other than the opened one (another version, or
+    the same version of a record created again) `409 version_conflict`. Appends one row per changed address in one
+    statement."""
     user, record_id, now = user_id(principal), _path(id), context.clock()
     items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
-    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, items, now))
-    return {"written": written}
+    opened = addresses.Opened(body.version, b64u_decode(body.sig))
+    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, opened, items, now=now))
+    return written.body()
 
 
 @router.get("/v1/device/subscriptions", auth="device", right="device_eligible", read_resource="device.subscriptions")
@@ -529,9 +541,10 @@ async def put_device_subscription(
             root_key=context.config.platform_root_key,
             kind=KIND,
         )
-        if body.request_id is not None:
+        if body.request_id is not None and change.stored:
             # Limit 1 of ADR-1892 section 6c: a login may name a new account, and the device holds no member key, so
-            # the stored addresses are cleared with the record's write; renewals and re-seals keep them
+            # the stored addresses are cleared with the record's write; renewals and re-seals keep them, and so does an
+            # idempotent repeat of a login whose version is stored already (an address written since stays)
             addresses.clear_for_login(connection, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now)
         return change
@@ -556,26 +569,35 @@ async def get_org_subscriptions(
     context: Context, principal: CurrentPrincipal, org: str, *, records: str | None = None
 ) -> Response:
     """The organization's subscriptions with reading, state and need, as the owner's list shows its own
-    (`store.rows_for`), its subscription of the second agent program (`program_records`, ADR-1882 as amended on
-    2026-12-21: the sealed record itself, at most one per kind, which an admin's client opens with the organization's
-    key and seals again with every rotation of it), whether its credential key waits for a rotation (`rotation_due`)
-    and which of them wait for an admin's login or check (`owner_requests`, the rule of the tile "Needs a decision",
-    `summary.org_owner_keys`, so the page lists exactly the cases the tile counts): every active admin reads the same;
-    anybody else `404 not_found`. With `records=sealed` also every subscription record sealed as stored (`records`,
-    `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so an admin's client opens them in one request, and
-    their addresses sealed for the members with the ones that are due (`addresses`, `addresses.org_addresses`, ADR-1892
-    section 6c), which that client then writes."""
+    (`store.rows_for`), its subscription of the second agent program and its KAS login (`program_records`, ADR-1882 as
+    amended on 2026-12-21, ADR-418 as amended on 2026-12-23: the sealed record itself, at most one per kind, which an
+    admin's client opens with the organization's key and seals again with every rotation of it), whether its credential
+    key waits for a rotation (`rotation_due`) and which of them wait for an admin's login or check (`owner_requests`,
+    the rule of the tile "Needs a decision", `summary.org_owner_keys`, so the page lists exactly the cases the tile
+    counts): every active admin reads the same; anybody else `404 not_found`. With `records=sealed` also every
+    subscription record sealed as stored (`records`, `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so an
+    admin's client opens them in one request, and their addresses sealed for the members with the ones that are due
+    (`addresses`, `addresses.org_addresses`, ADR-1892 section 6c), which that client then writes. An admin's agent
+    paired to a platform session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to a session"): its
+    `kas` item is left out of `program_records`."""
     user, found, now = user_id(principal), path_id(org), context.clock()
-    root = context.config.platform_root_key
+    root, session = context.config.platform_root_key, session_paired(principal)
     if records not in (None, "sealed"):
         raise HubError("request_invalid", detail={"pointers": ["/records"]})
     sealed = records == "sealed"
 
     def work(connection: Any) -> dict[str, Any]:
+        # one snapshot for the admin right and every record, the KAS login among `program_records` included: a record
+        # stored after the caller's demotion committed is never served on a right read before it (ADR-418 as amended);
+        # no statement of it takes a row lock (`rotation_due` reads its readers with `share=False`), so an append to
+        # the organization's log after the snapshot began never fails it with a serialization error
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))
         due = orgowned.rotation_due(connection, found, root)
         program = _org_program_records(connection, found)
+        if session:
+            program = [item for item in program if item["kind"] != _KAS]
         asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now)
         return {
             "subscriptions": rows,
@@ -618,13 +640,13 @@ class TransferItemBody(BaseModel):
 class RotateBody(BaseModel):
     """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2): `records` holds every record the
     organization can hold - its subscriptions, its `github` records and one primary record per kind of
-    `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended on 2026-12-21)."""
+    `records.ORG_SINGLE_KINDS` (ADR-1882 as amended on 2026-12-21; its KAS login, ADR-418 as amended on 2026-12-23)."""
 
     model_config = ConfigDict(extra="forbid")
     epoch: Annotated[int, Field(strict=True, ge=1, le=2147483647)]
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
     records: list[dict[str, Any]] = Field(
-        max_length=records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_PRIMARY_KINDS)
+        max_length=records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
     )
 
 
@@ -766,8 +788,9 @@ async def put_subscription_transfer_item(
 )
 async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: str, body: RotateBody) -> dict[str, Any]:
     """Rotate the organization's credential key (`orgowned.rotate_org`): an active admin's client after an admin
-    left."""
+    left; an admin's agent paired to a platform session not while the organization holds its KAS login (`session`)."""
     user, found, now = user_id(principal), path_id(org), context.clock()
+    session = session_paired(principal)
 
     def work(connection: Any) -> records.Rotation:
         return orgowned.rotate_org(
@@ -780,6 +803,7 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
             record_list=body.records,
             now=now,
             root_key=context.config.platform_root_key,
+            session=session,
         )
 
     rotation = await _in_transaction(context, work)

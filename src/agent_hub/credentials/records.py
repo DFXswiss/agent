@@ -22,19 +22,25 @@ record per owner. The
 owner is a user (`owner_kind = user`, sealed under the user's `CK`) or an organization (`org`). An organization's
 records are its company `github` records and its further `claude_subscription` records (ADR-1892), never primary, and
 one primary record of each kind of `ORG_PRIMARY_KINDS` (`openai_subscription`, its subscription of the second agent
-program, ADR-1882 as amended on 2026-12-21). They are sealed under the **org credential key** (the `cred` scope of the
+program, ADR-1882 as amended on 2026-12-21) and its KAS login (`kas`, the owner decision of 2026-12-23,
+`agent_hub.credentials.orgkas`). They are sealed under the **org credential key** (the `cred` scope of the
 org, KM-35), whose readers are the org's devices assigned to a workgroup and, since ADR-1892, its active admins and
 their agents: the admin who writes a company record creates the next epoch with every write
 (`key {epoch, wraps}`: epoch = current + 1, else `409 version_conflict`; one wrap of that epoch for every reader device,
 else `request_invalid` with pointer `/key/wraps`; the wraps pass W3 of `agent_hub.wraps.rules` with the admin as
-wrapper), and the record carries that epoch. A user has at most one **primary** record of each kind (every record of a
-kind outside `MULTI_KINDS` is primary). `put_record`, `get_record`, `delete_record` and `list_records` (the endpoints
-from before) address user-owned primary records: a create (`expected_version` 0) without a primary record stores a
-new primary record, and after the primary record is deleted they answer as if there were no record (no other record is
-promoted). `put_record`, `get_record` and `stored_epoch` with `owner_kind` `org` address the organization's primary
-record of a kind of `ORG_PRIMARY_KINDS` the same way, for a device that holds the organization's key (the device
-routes check `writes_for` and `holds`, the rule of its first-program subscriptions, ADR-1882 amendment of 2026-12-23;
-any other kind of an organization is `403 forbidden` for the write).
+wrapper), and the record carries that epoch. Such a write re-seals no other record of the organization, so while the
+organization holds its KAS login whose author is no reader of the organization's key any more (an admin or admin's
+agent that left, by the rule of `agent_hub.wraps.rules.org_cred_readers` with `admins`), the new epoch is refused with
+`409 conflict` and reason `org_rotate_first` and nothing is stored (`_new_org_epoch`, ADR-418 as amended on
+2026-12-23): a client opens a former author's record only under the newest epoch it holds, so an admin who stays
+rotates the key first, which seals that record again under its own name. A user has at most one **primary** record of
+each kind (every record of a kind outside `MULTI_KINDS` is primary). `put_record`, `get_record`, `delete_record` and
+`list_records` (the endpoints from before) address user-owned primary records: a create (`expected_version` 0)
+without a primary record stores a new primary record, and after the primary record is deleted they answer as if there
+were no record (no other record is promoted). `put_record`, `get_record` and `stored_epoch` with `owner_kind` `org`
+address the organization's primary record of a kind of `ORG_PRIMARY_KINDS` the same way, for a device that holds the
+organization's key (the device routes check `writes_for` and `holds`, the rule of its first-program subscriptions,
+ADR-1882 amendment of 2026-12-23; any other kind of an organization is `403 forbidden` for the write).
 `put_identity` / `delete_identity` address one record of a kind in `MULTI_KINDS` by its ID (`make_primary` a `github`
 record) (`agent_hub.github`, `agent_hub.subscriptions`): a new user `github` record becomes primary only when
 the user has no primary record, a new `claude_subscription` record never (ADR-090 section 1: measure only until its
@@ -86,7 +92,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.telegram import store as telegram
-from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
+from agent_hub.wraps.rules import cred_epoch, org_cred_reader_sets, store_wraps
 
 Connection = psycopg.Connection[Any]
 KINDS = credential_format.KINDS
@@ -101,6 +107,7 @@ SUBSCRIPTION = "claude_subscription"
 MAILBOX = "mailbox"
 PERSONAL_RULES = "personal_rules"
 TELEGRAM_BOT = "telegram_bot"
+KAS = "kas"
 MULTI_KINDS = frozenset({GITHUB, SUBSCRIPTION, MAILBOX, PERSONAL_RULES})
 
 
@@ -133,6 +140,11 @@ ORG_PRIMARY_KINDS = frozenset({"openai_subscription"})
 subscription login held by the organization like its Claude subscriptions, ADR-1892), sealed under the organization's
 credential key: the device routes address it with the organization as owner (`put_record`, `get_record`,
 `stored_epoch` with `owner_kind` `org`); every other kind of an organization stays behind the routes of its own area."""
+ORG_SINGLE_KINDS = ORG_PRIMARY_KINDS | {KAS}
+"""Every kind an organization holds one primary record of: those of `ORG_PRIMARY_KINDS` and, since the owner decision
+of 2026-12-23 (ADR-418 and ADR-1892 as amended), its KAS login (`kas`), which only the routes of
+`agent_hub.credentials.orgkas` address and no device reads. Each is listed for the rotation of the organization's key
+(`org_program_records`) and sealed again by it."""
 _PRIMARY = "owner_kind = %s AND is_primary"
 """`_LEGACY` for either kind of owner: the owner's primary record (an organization's only of `ORG_PRIMARY_KINDS`)."""
 
@@ -192,12 +204,14 @@ class Stored:
 class Change:
     """The outcome of a write: the version now stored, the devices that got a change notice and the recipients of
     the wraps stored with it (a company record's new key epoch); `stored` false for an idempotent repeat of the bytes
-    stored already, which writes no version (`put_record`)."""
+    stored already, which writes no version (`put_record`, `put_identity`); `record` the ID of the record a deletion
+    removed (`delete_record`), None otherwise."""
 
     version: int
     devices: tuple[UUID, ...]
     recipients: frozenset[str] = frozenset()
     stored: bool = True
+    record: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -351,6 +365,16 @@ def _insert(
     except psycopg.errors.UniqueViolation:
         raise HubError("id_conflict") from None
     return record_id
+
+
+def _created_under(connection: Connection, kind: str, record_id: UUID, now: datetime) -> None:
+    """A new subscription record ends every address stored under its ID (ADR-1892 section 6c): a caller names the ID of
+    a new record, so a record created under the ID of a deleted one never shows that record's address
+    (`agent_hub.subscriptions.addresses.clear_for_login`, one statement, in the transaction of the insert)."""
+    from agent_hub.subscriptions import addresses  # noqa: PLC0415 - the subscriptions area imports this module
+
+    if kind in addresses.KINDS:
+        addresses.clear_for_login(connection, record_id, now)
 
 
 def _update(
@@ -510,6 +534,7 @@ def put_record(
     user = Owner(owner, owner_kind)
     if stored is None:
         record_id = _insert(connection, owner=user, kind=kind, header=header, content=content, now=now, primary=True)
+        _created_under(connection, kind, record_id, now)
     elif str(stored.id) != header["id"]:
         raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
@@ -526,7 +551,8 @@ def put_record(
 
 
 def delete_record(connection: Connection, *, owner: Author, kind: str, now: datetime, root_key: bytes) -> Change:
-    """Hard-delete the user's primary record of `kind` (`404 not_found` when there is none)."""
+    """Hard-delete the user's primary record of `kind` (`404 not_found` when there is none); the change names the
+    deleted record (`record`), whose row the deletion holds until the transaction ends."""
     lock_owner(connection, owner.id)
     row = connection.execute(
         f"DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s AND {_LEGACY} RETURNING id, version",
@@ -546,7 +572,7 @@ def delete_record(connection: Connection, *, owner: Author, kind: str, now: date
         detail={"kind": kind, "version": row[1], "owner_kind": USER},
     )
     devices = notices.note_change(connection, owner.id, [kind], now, root_key=root_key)
-    return Change(version=row[1], devices=tuple(devices))
+    return Change(version=row[1], devices=tuple(devices), record=UUID(str(row[0])))
 
 
 @dataclass(frozen=True)
@@ -637,6 +663,22 @@ def load_identity(connection: Connection, record_id: UUID, kind: str = GITHUB) -
     return None if row is None else identity_of(row)
 
 
+_KAS_AUTHOR = (
+    "SELECT header_text FROM hub.credential WHERE owner_id = %s AND kind = %s AND owner_kind = 'org' AND is_primary"
+)
+"""The header of the organization's KAS login: one probe of the unique index `credential_owner_primary`."""
+
+
+def _kas_author_left(connection: Connection, org: UUID, persons: frozenset[str]) -> bool:
+    """Whether the organization holds its KAS login and the record's author is none of `persons`, the active admins
+    and their agents that read the organization's key (`org_cred_reader_sets`): the author left (module docstring)."""
+    row = connection.execute(_KAS_AUTHOR, (org, KAS)).fetchone()
+    if row is None:
+        return False
+    author = json.loads(row[0]).get("author")
+    return author not in persons
+
+
 def _new_org_epoch(
     connection: Connection,
     org: UUID,
@@ -649,14 +691,18 @@ def _new_org_epoch(
 ) -> frozenset[str]:
     """Store the next epoch of the org's credential key and its wraps (module docstring); their recipients. The wraps
     must reach every reader device; wraps for active admins and their agents are stored as well (KM-35 as amended by
-    ADR-1892), and an admin without one gets it by catch-up."""
+    ADR-1892), and an admin without one gets it by catch-up. Not the rotation (`orgowned.rotate_org`, which seals every
+    record again): while the organization's KAS login has an author that is no reader any more, `409 conflict` with
+    reason `org_rotate_first` (module docstring; `_kas_author_left`)."""
     current = cred_epoch(connection, str(org)) or 0
     if key.epoch != current + 1:
         raise HubError("version_conflict", detail={"expected": current + 1})
     for index, wrap in enumerate(key.wraps):
         if (wrap.get("scope"), wrap.get("scope_id"), wrap.get("epoch")) != (CRED, str(org), key.epoch):
             raise HubError("request_invalid", detail={"pointers": [f"{pointer}/{index}"]})
-    readers = org_cred_readers(connection, org, root_key)
+    readers, persons = org_cred_reader_sets(connection, org, root_key)
+    if _kas_author_left(connection, org, persons):
+        raise HubError("conflict", detail={"reason": "org_rotate_first"})
     if not readers <= {wrap.get("recipient_id") for wrap in key.wraps}:
         raise HubError("request_invalid", detail={"pointers": [pointer]})
     connection.execute(
@@ -721,7 +767,7 @@ def put_identity(
         if kind == GITHUB and github_app(connection, record_id) != app:
             raise HubError("request_invalid", detail={"pointers": ["/app"]})
         unchanged()
-        return Change(version=row[2], devices=())
+        return Change(version=row[2], devices=(), stored=False)
     current = 0 if row is None else row[2]
     if expected_version != current:
         raise HubError("version_conflict", detail={"expected": current})
@@ -731,6 +777,7 @@ def put_identity(
     if row is None:
         primary = login and _new_primary(connection, owner, kind)
         _insert(connection, owner=owner, kind=kind, header=header, content=content, now=now, primary=primary)
+        _created_under(connection, kind, record_id, now)
     else:
         if not login and _is_primary(connection, record_id):
             raise HubError("request_invalid", detail={"pointers": ["/login"]})
@@ -934,13 +981,15 @@ def stored_epoch(connection: Connection, owner: UUID, kind: str, owner_kind: str
 
 
 def org_program_records(connection: Connection, org: UUID) -> list[dict[str, Any]]:
-    """The organization's primary records of `ORG_PRIMARY_KINDS` (at most one per kind, one statement), each as
+    """The organization's primary records of `ORG_SINGLE_KINDS` (at most one per kind, one statement), each as
     `{kind, record}`, ordered by kind: what every admin's list shows and the rotation of the organization's key seals
-    again with its other records (`agent_hub.subscriptions.orgowned.rotate_org`)."""
+    again with its other records (`agent_hub.subscriptions.orgowned.rotate_org`). The `kas` record is listed whatever
+    the switch `org_kas`: a client from before ADR-418 as amended seals it again like the program's record, by its
+    header, so its rotation stays complete."""
     rows = connection.execute(
         "SELECT kind, header_text, ct, sig FROM hub.credential WHERE owner_id = %s AND owner_kind = 'org'"
         " AND is_primary AND kind = ANY(%s::text[]) ORDER BY kind",
-        (org, sorted(ORG_PRIMARY_KINDS)),
+        (org, sorted(ORG_SINGLE_KINDS)),
     ).fetchall()
     return [{"kind": kind, "record": record_json(text, bytes(ct), bytes(sig))} for kind, text, ct, sig in rows]
 

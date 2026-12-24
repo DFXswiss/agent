@@ -220,8 +220,10 @@ function View({
     <button
       type="button"
       className={
+        // inline: never wider than the caller's row, so a long summary (the preview of a message) breaks into lines
+        // inside it instead of letting the page scroll sideways on a phone (ADR-796 C12)
         inline
-          ? `inline-flex min-h-11 min-w-11 shrink-0 items-center gap-1 text-sm text-gray-700 ${FOCUS}`
+          ? `inline-flex min-h-11 min-w-11 max-w-full shrink-0 items-center gap-1 text-sm text-gray-700 ${FOCUS}`
           : `flex min-h-11 w-full min-w-0 items-center gap-2 ${FOCUS}`
       }
       aria-expanded={open}
@@ -232,7 +234,9 @@ function View({
       data-testid={`${testId}.toggle`}
     >
       <Chevron open={open} />
-      <span className={inline ? 'underline' : 'min-w-0 break-words font-medium'}>{summary}</span>
+      <span className={inline ? 'min-w-0 underline [overflow-wrap:anywhere]' : 'min-w-0 break-words font-medium'}>
+        {summary}
+      </span>
       {hint !== undefined && <span className="text-sm text-gray-600">{hint}</span>}
     </button>
   );

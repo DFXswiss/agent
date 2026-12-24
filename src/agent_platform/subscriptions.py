@@ -146,6 +146,7 @@ import base64
 import json
 import re
 import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -175,13 +176,16 @@ from agent_platform.reader import excluded
 from agent_platform.resign import Resigner, left
 from agent_platform.sessions import metas
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
-from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
+from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
 
 KIND = "claude_subscription"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
+KEY_MISSING = "org_key_missing"
+"""An organization's record under an epoch above every epoch of its key the caller holds (`open_own` with `org`;
+`agent_platform.orgsubs`, module docstring)."""
 REVOKE_AT = "https://claude.ai/settings"
 PRIMARY_NAME = "own sessions"
 DEFAULT_WAIT_S = 30
@@ -286,6 +290,96 @@ def valid_body(body: object) -> bool:
     )
 
 
+MAX_SCOPES = 32
+UUID7_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
+IMAP_USER_RE = re.compile(r"^[ -~]{1,256}$")
+MAILBOX_KEYS = frozenset({"imap_host", "imap_port", "imap_user", "imap_password", "email"})
+
+
+def _text(value: object, pattern: re.Pattern[str]) -> bool:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _address(value: object) -> bool:
+    return _text(value, EMAIL_RE) and len(str(value)) <= 254
+
+
+def _contract_time(value: object) -> bool:
+    try:
+        parse_time(value)
+    except CryptoError:
+        return False
+    return True
+
+
+def _contract_use(value: object) -> bool:
+    """`use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
+    `uniqueItems`)."""
+    if not isinstance(value, dict) or set(value) != {"pool", "orgs"} or not isinstance(value["pool"], bool):
+        return False
+    orgs = value["orgs"]
+    return (
+        isinstance(orgs, list)
+        and len(orgs) <= MAX_ORGS
+        and all(_text(org, UUID7_RE) for org in orgs)
+        and len(set(orgs)) == len(orgs)
+    )
+
+
+def _contract_mailbox(value: object) -> bool:
+    if not isinstance(value, dict) or set(value) != MAILBOX_KEYS:
+        return False
+    port, password = value["imap_port"], value["imap_password"]
+    return (
+        _text(value["imap_host"], HOST_RE)
+        and type(port) is int
+        and 1 <= port <= 65535
+        and _text(value["imap_user"], IMAP_USER_RE)
+        and isinstance(password, str)
+        and 1 <= len(password) <= 1024
+        and _address(value["email"])
+    )
+
+
+def _scopes(value: object) -> bool:
+    return isinstance(value, list) and len(value) <= MAX_SCOPES and all(_text(item, SCOPE_RE) for item in value)
+
+
+CONTRACT: dict[str, Callable[[object], bool]] = {
+    "token": lambda value: _text(value, TOKEN_RE),
+    "email": lambda value: value is None or _address(value),
+    "kind": lambda value: isinstance(value, str) and value in KINDS,
+    "expires_at": _contract_time,
+    "refresh_token": lambda value: _text(value, TOKEN_RE),
+    "scopes": _scopes,
+    "subscription_type": lambda value: _text(value, LABEL_RE),
+    "rate_limit_tier": lambda value: _text(value, LABEL_RE),
+    "relogin": lambda value: isinstance(value, str) and value == RELOGIN,
+    "name": lambda value: label(value, LIMITS["name"]),
+    "note": lambda value: label(value, LIMITS["note"]),
+    "use": _contract_use,
+    "mailbox": _contract_mailbox,
+}
+"""The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths, enum,
+bounds and, for `use` and `mailbox`, their own fields (`additionalProperties` false, every required one)."""
+REQUIRED = ("email", "kind")
+
+
+def contract_body(body: object) -> bool:
+    """Exactly what `contracts/credentials/claude_subscription.json` allows, every constraint of it: an object, its
+    required fields (`REQUIRED`), no field it does not name and each field as `CONTRACT` checks it (`expires_at` in the
+    time form of a signed header, at most `MAX_SCOPES` scopes, `use.orgs` at most `MAX_ORGS` UUIDv7, each at
+    most once). The address writers (`agent_platform.subaddresses`, ADR-1892) admit only such a body;
+    every other operation keeps the lenient `valid_body`, which keeps the fields of a later version."""
+    return (
+        isinstance(body, dict)
+        and all(name in body for name in REQUIRED)
+        and set(body) <= set(CONTRACT)
+        and all(CONTRACT[name](value) for name, value in body.items())
+    )
+
+
 # --- the hub's list and records ---
 
 
@@ -387,6 +481,14 @@ def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | N
     return key
 
 
+def _left_above(account: Account, org: str, header: dict[str, Any], record: Any, keys: dict[int, bytes]) -> bool:
+    """An organization's record whose author left (no reader now) under an epoch above every one in `keys`: the key
+    case of `agent_platform.orgsubs` (`orgsubs.above_held`), not a foreign author."""
+    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs imports this module
+
+    return orgsubs.above_held(account.org_log(org), org, header.get("author"), record, keys)
+
+
 def open_own(
     account: Account,
     record_id: str,
@@ -398,7 +500,9 @@ def open_own(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The checked header and body of an own subscription record (module docstring), or with `org` of one of that
     organization (ADR-1892); `Unverifiable` otherwise. Only the re-seal after a rotation (`resign_replaced`) passes
-    `resigner`."""
+    `resigner`. A record of an organization under an epoch above every one in `keys` is `org_key_missing`
+    (`agent_platform.orgsubs`, module docstring), also when its author left (`_left_above`); every other epoch the
+    caller lacks is `epoch_stale`, every other author `author_not_writer`."""
     owner = account.user_id if org is None else org
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
@@ -408,10 +512,18 @@ def open_own(
         or (header.get("id"), header.get("owner"), header.get("kind")) != (record_id, owner, KIND)
     ):
         raise Unverifiable("header_invalid")
-    key = _author_key(account, header, resigner, org)
+    try:
+        key = _author_key(account, header, resigner, org)
+    except Unverifiable as error:
+        if org is not None and error.code == "author_not_writer" and _left_above(account, org, header, record, keys):
+            raise Unverifiable(KEY_MISSING) from None
+        raise
     try:
         checked = verify_credential(record, key)
-        ck = keys.get(int(str(checked["epoch"])))
+        epoch = int(str(checked["epoch"]))
+        if org is not None and epoch > max(keys, default=0):
+            raise Unverifiable(KEY_MISSING)
+        ck = keys.get(epoch)
         if ck is None:
             raise Unverifiable("epoch_stale")
         body = parse_json(open_credential(ck, record, key))
@@ -450,18 +562,29 @@ def _plan(body: dict[str, Any]) -> dict[str, Any] | None:
     return {"type": body.get("subscription_type"), "tier": body.get("rate_limit_tier")}
 
 
-def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes], resigner: Resigner) -> dict[str, Any] | None:
+def _entry(
+    account: Account,
+    meta: dict[str, Any],
+    keys: dict[int, bytes],
+    resigner: Resigner,
+    versions: dict[str, tuple[int, str]] | None = None,
+) -> dict[str, Any] | None:
+    """One own record of `list`; `versions` receives the version of its verified header and its signature (`sig`)
+    when it opened and its body passes `contract_body`."""
     answer = fetch(account, meta["id"])
     if answer is None:
         return None
     entry: dict[str, Any] = {"id": meta["id"], "primary": meta["primary"], **_reading(meta)}
     try:
-        _header, body = open_own(account, meta["id"], answer, keys)
+        header, body = open_own(account, meta["id"], answer, keys)
     except Unverifiable as error:
         # never usable, never offered to a session (ADR-082 section 9.14): no name, no use; the rotation of `CK` as
         # `next` only when it re-signs this record (a replaced agent of the user wrote it)
         hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
         return {**entry, "status": "unverifiable", "code": error.code, **hint}
+    if versions is not None and contract_body(body):
+        # only a body the contract allows exactly is admitted to the address writers (ADR-1892)
+        versions[str(meta["id"])] = (int(str(header["version"])), str(answer["record"]["sig"]))
     reading, need = meta.get("reading"), meta.get("need")
     unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
     if isinstance(need, dict):
@@ -584,16 +707,22 @@ def _shared_groups(
     return groups
 
 
-def overview(account: Account, named: bool = True, addresses: dict[str, object] | None = None) -> dict[str, Any]:
+def overview(
+    account: Account,
+    named: bool = True,
+    addresses: dict[str, object] | None = None,
+    versions: dict[str, tuple[int, str]] | None = None,
+) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
     Without `named` the organizations and owners of `shared` are not read (the callers that need the own entries only:
     `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
-    each shared row (`_shared_groups`)."""
+    each shared row (`_shared_groups`); `versions` the version of the verified header and the signature of every
+    own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write)."""
     found, shared = listing(account)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
-    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner)) is not None]
+    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, versions)) is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
         entry.update(subaddresses.own_title(entry))
@@ -1120,6 +1249,8 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
         return kas_mailbox.from_kas(account, args, context)
     if args.all_missing or args.dry_run:
         raise PlatformError("invalid_argument", reason="kas_target")
+    if getattr(args, "org", None) is not None:
+        raise PlatformError("invalid_argument", reason="kas_org_option")
     if args.id is None:
         raise PlatformError("invalid_argument", reason="mailbox")
     found = _mailbox_option(args, context)
@@ -1151,15 +1282,26 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
 # --- changes by the owner ---
 
 
-def change(account: Account, record_id: str, edit: Any, resigner: Resigner | None = None) -> dict[str, Any]:
+PINNED_ANY = object()
+"""`change(..., owner=PINNED_ANY)`: the record's current owner, whoever it is (the default)."""
+
+
+def change(
+    account: Account, record_id: str, edit: Any, resigner: Resigner | None = None, *, owner: object = PINNED_ANY
+) -> dict[str, Any]:
     """Open the own further subscription, apply `edit(body)` and seal it again (module docstring); its version. With
-    `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well."""
+    `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
+    the caller expects - an organization's ID, or None for the user's own - in every attempt: a record that changed
+    owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
             raise PlatformError("not_found")
         if answer.get("primary") is not False:
             raise PlatformError("invalid_argument", reason="primary")
+        # the pinned owner is compared before any key of the record's owner is read
+        if owner is not PINNED_ANY and answer.get("owner_id") != (account.user_id if owner is None else owner):
+            raise PlatformError("hub_refused", reason="owner_changed")
         org, keys = owner_keys(account, answer)
         try:
             header, body = open_own(account, record_id, answer, keys, resigner, org=org)
@@ -1274,7 +1416,7 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
     # the line of every category of the page and the line "Action needed", from the hub (`subscriptions summary` has
     # every figure), every subscription named as the list names it
     titles = {
-        str(item["id"]): str(item["title"])
+        str(item["id"]): subsummary.naming_of(item)
         for group in found["shared"]
         for item in group["subscriptions"]
         if isinstance(item.get("title"), str)
@@ -1887,6 +2029,11 @@ def _register_mailbox(tree: Tree, group: Any) -> None:
     )
     sub.add_argument("--all-missing", action="store_true", help="with --from-kas: every subscription without one")
     sub.add_argument("--dry-run", action="store_true", help="with --from-kas: only list what would change")
+    sub.add_argument(
+        "--org",
+        help="with --from-kas: the organization whose KAS login and subscriptions it takes (default: your only team "
+        "organization; only on a hub with org_kas)",
+    )
     sub.add_argument("--device", help="the platform device of the check (default: an online one that can do it)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the check (0-600)")
 

@@ -14,12 +14,20 @@
   passed, oldest first, each signed by the hub's key (section 4: the launcher checks the signature and the schema
   before it acts). The signature is Ed25519 over `SIGNED_PREFIX` and the canonical JSON of the order without `key_id`
   and `sig` (`agent_hub.crypto.encoding.canonical`); it is computed when the order is served, from the stored row,
-  and Ed25519 is deterministic, so every hand-out of one order carries the same bytes.
+  and Ed25519 is deterministic, so every hand-out of one order carries the same bytes. A start names the hub's
+  `RESERVE_GIB` (`reserve_gib`), set when it is served and never stored, so no producer chooses it.
 - `record_result` (`POST /v1/device/launcher/orders/{id}/result`): the first result of a queued order ends it `done`
   or `failed` (its fault and tail), clears the boot data and is audited; a result of an order that ended already -
   a repeat, a different late one, or one after the expiry - changes nothing and answers the recorded state
-  (`unchanged`). An order of another device, or none, is `404 not_found`. The update is one conditional statement
-  (`state = 'queued'`), so two results racing end the order once and take no lock before it.
+  (`unchanged`). An order of another device, or none, is `404 not_found`. The queued order's row is claimed first
+  without waiting (`FOR NO KEY UPDATE NOWAIT`, as `agent_hub.workflows.status.place` claims a workflow's row): while
+  another transaction holds it - a second result, or the job `launcher.expire` before its commit - the request changes
+  nothing and answers `503 unavailable` with `Retry-After: 1` (`agent_hub.errors.busy`), so neither result nor job is
+  waited for (ADR-1191), and the launcher keeps the result and sends it again; the update after the claim is one
+  conditional statement (`state = 'queued'`), so two results end the order once. The order is read again only when the
+  claim found no queued row or the update ended none; that read is a later snapshot (read committed), so an order it
+  finds queued - committed by a producer meanwhile - is answered `busy` as well, never with the state `queued`, which
+  is no answer of a result; the update itself checks no foreign key, because it keeps `device_id`.
 - Every audit row of an order (`queued`, `done`, `failed`, `expired`) is written by `_record`, which never waits for the
   global audit lock (ADR-1191): appended at once while the lock is free, else stored in `hub.audit_read_wait` in the
   writer's transaction, and a step of an order whose earlier step still waits there waits behind it, so the steps of
@@ -49,7 +57,7 @@ from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
-from agent_hub.errors import HubError
+from agent_hub.errors import HubError, busy
 
 from . import models
 from .models import ResultRequest
@@ -73,6 +81,12 @@ SIGNED_PREFIX = b"agent-launcher-order/v1\n"
 """The domain of the hub's signature of an order: no other signed text of the hub starts with it."""
 REPORT_S = 15
 """The period of the launcher's report (E-71), named in every answer of the order route."""
+RESERVE_GIB = 8
+"""The room in GiB that must stay free on a device's VM volume after the launcher fetched the image of a start, for the
+disks of the VMs there: the hub's one value, named in every start order it serves (`reserve_gib`); the launcher applies
+it and has none of its own (E-76, ADR-2020 amendment of 2026-12-23)."""
+RESERVED = "reserve_gib"
+"""The start parameter that carries `RESERVE_GIB`: the hub sets it, a producer of orders never names it."""
 QUEUED, DONE, FAILED, EXPIRED = "queued", "done", "failed", "expired"
 COLUMNS = "id, device_id, kind, spec, boot, state, created_at, expires_at, ended_at, fault, tail"
 _PLATFORM = "SELECT kind = 'platform' FROM hub.device WHERE id = %s"
@@ -87,6 +101,12 @@ _INSERT = (
     "INSERT INTO hub.launcher_order (id, device_id, kind, spec, boot, state, created_at, expires_at)"
     " VALUES (%s, %s, %s, %s, %s, 'queued', %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id"
 )
+_CLAIM = (
+    "SELECT 1 FROM hub.launcher_order WHERE id = %s AND device_id = %s AND state = 'queued' FOR NO KEY UPDATE NOWAIT"
+)
+"""The claim of a queued order's row before its result, never waited for (module docstring): `LockNotAvailable` while
+another result or the job `launcher.expire` holds the row; the lock of an update of the row (`_END`), which excludes
+both, as `agent_hub.sessions.taskstate.ROW_LOCK` does for a task's writers."""
 _END = (
     "UPDATE hub.launcher_order SET state = %s, ended_at = %s, fault = %s, tail = %s, boot = NULL"
     " WHERE id = %s AND device_id = %s AND state = 'queued' RETURNING kind"
@@ -131,10 +151,13 @@ class Order:
     tail: str | None
 
     def params(self) -> dict[str, Any]:
-        """The order's parameters as the contract names them: the stored spec, and for a start its boot data."""
+        """The order's parameters as the contract names them: the stored spec, and for a start its boot data and the
+        hub's `RESERVE_GIB`, which no stored spec holds."""
         found = dict(self.spec)
-        if self.kind == "start" and self.boot is not None:
-            found["boot"] = b64u_encode(self.boot)
+        if self.kind == "start":
+            found[RESERVED] = RESERVE_GIB
+            if self.boot is not None:
+                found["boot"] = b64u_encode(self.boot)
         return found
 
 
@@ -162,16 +185,32 @@ def platform_device(connection: Connection, device: UUID) -> bool:
     return row is not None and bool(row[0])
 
 
+def lock_queue(connection: Connection, device: UUID | str) -> bool:
+    """The device's queue lock of `enqueue` in the caller's transaction, taken only when free (the lock is re-entrant
+    within the transaction, so `enqueue` takes it again at once); False while another producer queues for the device.
+    A producer that must look at the device's queued orders before it queues one (`agent_hub.images.store._deletes`:
+    no delete of an image a queued start names) looks under it, so no order of another producer comes between."""
+    row = connection.execute(_LOCK, (device,)).fetchone()
+    return row is not None and bool(row[0])
+
+
 def checked_params(kind: str, params: Mapping[str, Any]) -> dict[str, Any]:
-    """The parameters of an order of `kind`, checked by the contract (`models.PARAMS`); `ValueError` otherwise."""
+    """The parameters of an order of `kind` as a producer names them, checked by the contract (`models.PARAMS`) with
+    the hub's `RESERVE_GIB` for a start, and returned without it (it is set when the order is served, `Order.params`);
+    `ValueError` otherwise, also for a producer that names the reserve itself."""
     model = models.PARAMS.get(kind)
     if model is None:
         raise ValueError(f"unknown order kind {kind!r}")
+    if RESERVED in params:
+        raise ValueError(f"{RESERVED} is the hub's value, never a producer's")
+    given = {**params, RESERVED: RESERVE_GIB} if kind == "start" else dict(params)
     try:
-        found: BaseModel = model.model_validate(dict(params))
+        found: BaseModel = model.model_validate(given)
     except ValidationError as error:
         raise ValueError(f"order parameters out of the contract: {error.error_count()} errors") from None
-    return found.model_dump(mode="json", exclude_none=True)
+    checked = found.model_dump(mode="json", exclude_none=True)
+    checked.pop(RESERVED, None)
+    return checked
 
 
 def _audit(
@@ -278,9 +317,18 @@ def wire(order: Order, signer: HubSigner) -> dict[str, Any]:
 def record_result(
     connection: Connection, device: UUID, order_id: UUID, body: ResultRequest, *, now: datetime
 ) -> dict[str, Any]:
-    """`POST /v1/device/launcher/orders/{id}/result` (module docstring): `{state}`."""
+    """`POST /v1/device/launcher/orders/{id}/result` (module docstring): `{state}`, or `agent_hub.errors.busy` while
+    another transaction holds the queued order's row (`_CLAIM`) or the order is still queued after it."""
     state = DONE if body.outcome == "done" else FAILED
-    ended = connection.execute(_END, (state, now, body.fault, body.tail, order_id, device)).fetchone()
+    try:
+        claimed = connection.execute(_CLAIM, (order_id, device)).fetchone()
+    except psycopg.errors.LockNotAvailable:
+        # a second result or the job `launcher.expire` holds the row: nothing changed, and the launcher keeps the
+        # result and sends it again after the pause (`503 unavailable` with `Retry-After: 1`)
+        raise busy() from None
+    ended: tuple[Any, ...] | None = None
+    if claimed is not None:
+        ended = connection.execute(_END, (state, now, body.fault, body.tail, order_id, device)).fetchone()
     if ended is not None:
         row = (order_id, device, str(ended[0]))
         _record(connection, [_audit(row, state, now, ("device", device), body.fault)])
@@ -288,8 +336,13 @@ def record_result(
     found = connection.execute(_ONE, (order_id,)).fetchone()
     if found is None or _order(found).device_id != device:
         raise HubError("not_found")
+    order = _order(found)
+    if order.state == QUEUED:
+        # a queued order this later statement sees but the claim did not (read committed: a producer committed it
+        # between the two), or one the update did not end: no state to answer, so the launcher sends the result again
+        raise busy()
     unchanged()  # a repeated or late result of an order that ended: the recorded state, nothing changes
-    return {"state": _order(found).state}
+    return {"state": order.state}
 
 
 def expire(connection: Connection, now: datetime) -> list[tuple[UUID, UUID, str]]:

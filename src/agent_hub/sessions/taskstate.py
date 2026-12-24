@@ -117,6 +117,16 @@ def lock_task(connection: Connection, task_id: UUID | str, *, key: bool = False)
     return lock_tasks(connection, [task], key=key).get(task)
 
 
+def try_lock_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
+    """`lock_task` without waiting (`ROW_LOCK NOWAIT`), for a job that waits for no row another transaction holds
+    (ADR-1191): None for an unknown task; `psycopg.errors.LockNotAvailable` while another transaction holds the row,
+    which aborts the caller's transaction (the caller rolls it back and leaves the task for a later pass)."""
+    row = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.task WHERE id = %s {ROW_LOCK} NOWAIT", (UUID(str(task_id)),)
+    ).fetchone()
+    return None if row is None else _task(row)
+
+
 def lock_tasks(connection: Connection, task_ids: Sequence[UUID], *, key: bool = False) -> dict[UUID, TaskRow]:
     """The tasks held `FOR NO KEY UPDATE` in one statement, locked in the order of their IDs (the lock order of a
     request that changes several tasks, `agent_hub.tasks.completion.report`), by ID; an unknown task is left out.

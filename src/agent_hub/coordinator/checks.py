@@ -113,6 +113,33 @@ async def kinds(
     return found
 
 
+TIME_LIMIT = re.compile(r"exceeded the maximum execution time", re.IGNORECASE)
+"""GitHub's annotation of a job its `timeout-minutes` stopped."""
+
+
+async def time_limited(
+    read: Any, repo: str, runs: Sequence[Mapping[str, Any]], verdicts: frozenset[str]
+) -> list[int]:  # fmt: skip
+    """GitHub's IDs of the check runs the time limit of their job stopped, by the annotations of at most `READS`
+    cancelled or failed ones; a run whose annotations do not read is not named."""
+    ended = [
+        run["id"]
+        for run in runs
+        if run.get("conclusion") in ("cancelled", "failure")
+        and run.get("name") not in verdicts
+        and isinstance(run.get("id"), int)
+    ]
+    found: list[int] = []
+    for ident in ended[:READS]:
+        annotations = await _annotations(read, repo, ident)
+        messages = [item.get("message") for item in annotations if isinstance(item, dict)] if isinstance(
+            annotations, list
+        ) else []  # fmt: skip
+        if any(isinstance(message, str) and TIME_LIMIT.search(message) for message in messages):
+            found.append(ident)
+    return found
+
+
 async def _workflow_runs(read: Any, repo: str, head: str) -> list[dict[str, Any]] | None:
     try:
         found = await read.items(

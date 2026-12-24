@@ -79,7 +79,7 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     "person",
     ("DELETE", "/v1/passkeys/{credential_id}"): "removes a passkey of the account: the account's security stays with "
     "the person",
-    ("POST", "/v1/me/approval-passkeys/register/begin"): "adds an approval key of the two-key release of production: "
+    ("POST", "/v1/me/approval-passkeys/register/begin"): "adds an approval key of the release of production: "
     "a WebAuthn ceremony of the person's authenticator",
     ("POST", "/v1/me/approval-passkeys/register/finish"): "finishes adding an approval key of the release of "
     "production (the person's authenticator)",

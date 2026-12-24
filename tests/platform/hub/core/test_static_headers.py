@@ -305,8 +305,25 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # timeline of a topic, a view of the topic shell, and its full list (WM-22, #2179: a direct load of either was
     # answered 404), routes of work management as well; and the settings of a topic, a view of the topic shell, and the
     # full list of the types it offers (WM-19b), routes of work management too; and the approval page of a production
-    # deploy request and its sub-page of every approval key (ADR-849 section 7)
-    assert len(SPA_ROUTES) == 119
+    # deploy request and its sub-page of every approval key (ADR-849 section 7); and the automation rules (WM-15a): the
+    # organization's page and its full list, the page of a rule and the full list of its runs, and a topic's view
+    # "Automation" with its full list, routes of work management as well; and the sub-page of every start of checks of a
+    # pull request in one workgroup (its section "Heavy checks"); and the status board of a topic, a view of the topic
+    # shell, with the full list of one of its columns and the list of its lanes (WM-20), routes of work management too
+    assert len(SPA_ROUTES) == 129
+    assert {
+        "/o/{org}/topics/{topic}/board",
+        "/o/{org}/topics/{topic}/board/columns/{column}",
+        "/o/{org}/topics/{topic}/board/lanes",
+    } <= set(SPA_ROUTES)
+    assert {
+        "/o/{org}/settings/automation",
+        "/o/{org}/settings/automation/all",
+        "/o/{org}/settings/automation/rules/{rule}",
+        "/o/{org}/settings/automation/rules/{rule}/runs",
+        "/o/{org}/topics/{topic}/automation",
+        "/o/{org}/topics/{topic}/automation/all",
+    } <= set(SPA_ROUTES)
     assert {"/o/{org}/t/{task}/watchers", "/o/{org}/t/{task}/worklogs"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics", "/o/{org}/topics/all", "/o/{org}/topics/{topic}"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics/{topic}/timeline", "/o/{org}/topics/{topic}/timeline/all"} <= set(SPA_ROUTES)

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/topic.move_retry.json",
+  "title": "audit detail topic.move_retry",
+  "description": "detail of audit rows with action topic.move_retry: an admin took the failed move of a topic's tasks up again (POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry, ADR-906 section 1, inventory V-PR2190-b); the actor is the admin, the target the topic. reason is the reason the move had failed with, generation the identity of the move the retry started (one above the failed one). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "type": "string",
+      "enum": [
+        "attempts_exhausted"
+      ]
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 2
+    }
+  },
+  "required": [
+    "reason",
+    "generation"
+  ],
+  "additionalProperties": false
+}
