@@ -9,7 +9,8 @@
       "called_by": null,
       "check": "legacy",
       "discovery": "pytest",
-      "rows": ["tests/"]
+      "rows": ["tests/"],
+      "jobs": ["pytest"]
     },
     {
       "name": "platform-runner",
@@ -17,7 +18,8 @@
       "called_by": null,
       "check": "platform",
       "discovery": "pytest",
-      "rows": ["tests/platform/", "tests/platform/hub/volume/test_measured_whole.py"]
+      "rows": ["tests/platform/", "tests/platform/hub/volume/test_measured_whole.py"],
+      "jobs": ["combine"]
     },
     {
       "name": "platform-guest-linux",
@@ -25,7 +27,8 @@
       "called_by": "platform-runner",
       "check": null,
       "discovery": "pytest",
-      "rows": ["tests/platform/guest_linux/"]
+      "rows": ["tests/platform/guest_linux/"],
+      "jobs": []
     },
     {
       "name": "platform-hub-volume",
@@ -33,7 +36,8 @@
       "called_by": null,
       "check": null,
       "discovery": "pytest",
-      "rows": ["tests/platform/hub/volume/"]
+      "rows": ["tests/platform/hub/volume/"],
+      "jobs": []
     },
     {
       "name": "platform-web",
@@ -41,7 +45,8 @@
       "called_by": null,
       "check": "web",
       "discovery": "vitest",
-      "rows": ["web/tests/"]
+      "rows": ["web/tests/"],
+      "jobs": ["web", "vitest", "e2e static"]
     },
     {
       "name": "platform-web-e2e",
@@ -49,7 +54,8 @@
       "called_by": null,
       "check": null,
       "discovery": "playwright",
-      "rows": ["web/e2e/"]
+      "rows": ["web/e2e/"],
+      "jobs": ["e2e merge"]
     }
   ],
   "discovery": {
@@ -116,6 +122,20 @@
         "tests/platform/runner/ci/test_signing_registry.py::test_push_sign_verify_and_read_back_the_digest"
       ],
       "reason": "marker `live`: needs a real agent program or a real registry, which no hosted suite has"
+    },
+    {
+      "tests": [
+        "tests/platform/images/test_workvm_crypt.py::test_on_a_real_device_nothing_the_task_wrote_is_on_the_disk",
+        "tests/platform/images/test_workvm_sizing.py::test_a_one_core_work_vm_holds_each_measured_case"
+      ],
+      "reason": "needs a real dm-crypt volume as root: runs by hand on a device with `AGENT_CRYPT_REAL=1`, which no hosted suite sets"
+    },
+    {
+      "tests": [
+        "tests/platform/guest/test_fscrypt.py::test_on_a_real_file_system_nothing_of_a_session_is_on_the_disk_once_its_key_is_gone",
+        "tests/platform/guest/test_journalseal.py::test_on_a_real_file_system_no_record_content_of_a_session_is_on_the_disk"
+      ],
+      "reason": "needs a real encrypted ext4 file system as root: runs by hand on a device with `AGENT_FSCRYPT_REAL=1`, which no hosted suite sets"
     }
   ]
 }

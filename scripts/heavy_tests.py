@@ -15,11 +15,16 @@ ends with `/` is a directory, any other one is exactly that file.
 - Vitest and Playwright: the calls of `describe`, `it` and `test` with the titles they spell (`scan`). Vitest names a
   title with a placeholder by its spelling, as `vitest list` does; Playwright only knows the finished title.
 
+A check of a heavy suite that is no test (the build, the lint, a coverage gate) has a row as well, one per job the
+definition names under `jobs` of its suite: `job::<suite>/<job>`, the job with the name GitHub shows.
+
 A title the source does not spell out (`it(check.name, ...)`, a Playwright title with `${...}`) is a pattern: at least
 one row must fit it, and every row that fits is judged. So a value that is new in the data of such a title is not
 noticed as missing, and neither is a second test of the same name: both are cases of one row. A test that code of
 another file registers is not seen; the row its run writes is one without a test, so the check says so. A file this
-module cannot read for certain is named as unreadable, never passed over.
+module cannot read for certain is named as unreadable, never passed over: so is one with a form of a test it does not
+follow, such as a test inside of an `if` or `try` of a pytest file, `it` with `.each` on the next line, a skipped test
+with a computed title, or a test under another name than `it` or `test`.
 """
 
 from __future__ import annotations
@@ -33,6 +38,8 @@ from typing import Any, NamedTuple
 
 DEFINITION = Path("tests/platform/heavy-suites.json")
 SCHEMA = "heavy-suites/v1"
+JOB = "job::"
+"""What the row of a job starts with."""
 LIGHT = "light"
 """What `Definition.suite_of` answers for a light test."""
 
@@ -56,6 +63,8 @@ class Suite(NamedTuple):
     discovery: str
     """The kind of `Definition.discovery` that finds its tests."""
     rows: tuple[str, ...]
+    jobs: tuple[str, ...]
+    """The jobs of the workflow whose result no test row holds, by the names GitHub shows."""
 
 
 class Discovery(NamedTuple):
@@ -78,11 +87,17 @@ class Definition(NamedTuple):
 
     def suite_of(self, row: str) -> str | None:
         """The heavy suite of a row, `LIGHT` for a light one, None for a row nothing claims."""
+        if row.startswith(JOB):
+            name = row.removeprefix(JOB).partition("/")[0]
+            return name if name in {suite.name for suite in self.suites} else None
         file = file_of(row)
         if fitting(file, self.light_rows) or any(name in self.light_tests for name in names_of(row)):
             return LIGHT
         claims = [(length, suite.name) for suite in self.suites if (length := fitting(file, suite.rows))]
         return max(claims)[1] if claims else None
+
+    def job_rows(self) -> list[str]:
+        return [f"{JOB}{suite.name}/{job}" for suite in self.suites for job in suite.jobs]
 
 
 def file_of(row: str) -> str:
@@ -139,6 +154,7 @@ def load(root: Path) -> Definition:
                     check=suite["check"],
                     discovery=suite["discovery"],
                     rows=texts(suite["rows"], f"rows of {suite['name']}"),
+                    jobs=() if suite["jobs"] == [] else texts(suite["jobs"], f"jobs of {suite['name']}"),
                 )
                 for suite in data["suites"]
             ),
@@ -181,8 +197,9 @@ class Inventory(NamedTuple):
 
 
 def tests_of(root: Path, definition: Definition) -> Inventory:
-    """Every test of the source, and why a file could not be read."""
-    tests: list[Found] = []
+    """Every test of the source and every job with a row, and why a file is not readable. An `OSError` is no fact about
+    a file and goes to the caller."""
+    tests = [Found(row) for row in definition.job_rows()]
     unreadable: dict[str, str] = {}
     for kind, (top, patterns) in definition.discovery.items():
         for path in sorted({path for pattern in patterns for path in (root / top).rglob(pattern)}):
@@ -194,14 +211,37 @@ def tests_of(root: Path, definition: Definition) -> Inventory:
     return Inventory(tests, unreadable)
 
 
+def functions(nodes: Iterable[ast.AST]) -> Iterator[str]:
+    for node in nodes:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test"):
+            yield node.name
+
+
+def conditional(node: ast.AST) -> Iterator[ast.stmt]:
+    """The functions and classes a statement defines when it runs: those of an `if`, a `try`, a `with` or a loop."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            yield child
+        elif isinstance(child, ast.stmt | ast.excepthandler | ast.match_case):
+            yield from conditional(child)
+
+
+def certain(body: Iterable[ast.stmt], nested: bool = False) -> None:
+    """Refuses a test that pytest collects from another place than the body of the module or of a class of it."""
+    for node in body:
+        if isinstance(node, ast.ClassDef) and not nested:
+            certain(node.body, nested=True)
+        elif not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            for inner in [node] if isinstance(node, ast.ClassDef) else conditional(node):
+                members = inner.body if isinstance(inner, ast.ClassDef) else [inner]
+                if any(functions(members)) or (isinstance(inner, ast.ClassDef) and inner.name.startswith("Test")):
+                    raise SourceError(f"line {inner.lineno}: a test inside of another statement or class")
+
+
 def pytest_tests(source: str, file: str) -> Iterator[Found]:
     body = ast.parse(source).body
+    certain(body)
     classes = {node.name: node for node in body if isinstance(node, ast.ClassDef)}
-
-    def functions(nodes: Iterable[ast.stmt]) -> Iterator[str]:
-        for node in nodes:
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test"):
-                yield node.name
 
     def lineage(node: ast.ClassDef) -> Iterator[ast.ClassDef]:
         yield node
@@ -221,11 +261,24 @@ def pytest_tests(source: str, file: str) -> Iterator[Found]:
 
 CALL = re.compile(r"(?<![\w$.])(describe|suite|it|test)((?:\.\w+)*)\s*(?=[(`<])")
 LINE_CALL = re.compile(r"^[ \t]*(?=(?:it|test)(?:\.\w+)*\()", re.MULTILINE)
+WORD = re.compile(r"(?<![\w$.])(?:describe|suite|it|test)(?![\w$])")
+STEP = re.compile(r"(?:\s|//[^\n]*\n|/\*.*?\*/)*\??\.(?:\s|//[^\n]*\n|/\*.*?\*/)*(\w+)", re.DOTALL)
+"""One `.name` behind a word, also on the next line or behind a comment."""
 PLAIN = {".only", ".skip", ".fixme", ".fail", ".fails", ".concurrent", ".sequential", ".serial", ".parallel", ".todo"}
 TABLES = {".each", ".for", ".runIf", ".skipIf"}
 """Modifiers that are called themselves before the call with the title."""
-ANNOTATIONS = {".skip", ".fail", ".fixme", ".only"}
-"""Playwright calls these inside a test as well, with a condition in place of a title."""
+HOOKS = {".beforeAll", ".beforeEach", ".afterAll", ".afterEach", ".step", ".use", ".configure", ".info", ".setTimeout"}
+"""What `test` and `describe` offer besides tests, some of it with a title."""
+ANNOTATIONS = {".skip", ".fail", ".fixme"}
+"""Playwright calls these with a condition and a reason in place of a title and a body as well."""
+ALIAS = re.compile(
+    r"(?<![\w$.])(?:(?:describe|suite|it|test)\s+as\s+([\w$]+)"
+    r"|([\w$]+)\s*(?::[^=;(){}]*)?=\s*(?:[\w$.]+\.extend\b"
+    r"|(?:[^;=]*\?\s*)?(?:describe|suite|it|test)(?:\.\w+)*\s*(?![\w$.(<`])))"
+)
+"""Another name for a function that registers tests."""
+NAMED_LIKE_ONE = re.compile(r"(?<![\w$.])[\w$]*(?:Test|It|_test|_it)(?![\w$])")
+"""A name that says so, such as one of `test.extend` in another file."""
 BEFORE_REGEX = {"return", "typeof", "case", "of", "in", "do", "else", "await", "yield", "void", "delete", "throw"}
 REGEX = re.compile(r"/(?![*/>])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/[a-z]*")
 SPACE = re.compile(r"(?:\s|//[^\n]*\n|/\*.*?\*/)*", re.DOTALL)
@@ -345,25 +398,84 @@ def outline(source: str) -> tuple[dict[int, re.Match[str]], dict[int, int]]:
         if source[place] in "([{":
             opened.append(place)
         elif source[place] in ")]}" and opened:
+            if source[opened[-1]] + source[place] not in ("()", "[]", "{}"):
+                raise SourceError(f"line {line(source, place)}: a bracket that closes another one")
             ends[opened.pop()] = place + 1
     if opened:
         raise SourceError(f"line {line(source, opened[-1])}: a bracket without an end")
     calls = {call.start(): call for call in CALL.finditer(source) if call.start() in places}
+    other_forms(source, places, calls, ends)
     for found in LINE_CALL.finditer(source):
         if found.end() not in calls:
             raise SourceError(f"line {line(source, found.end())}: a test inside of a string or comment")
     return calls, ends
 
 
-def title_bracket(source: str, call: re.Match[str], table: bool, ends: Mapping[int, int]) -> int | None:
-    """The bracket before the title of `call`, behind its type and its table; None for a call without one."""
+def other_forms(
+    source: str, places: set[int], calls: Mapping[int, re.Match[str]], ends: Mapping[int, int]
+) -> None:
+    """Refuses a file that calls `it` or `test` in a form `CALL` does not follow, or under another name."""
+    for word in WORD.finditer(source):
+        if word.start() not in places or word.start() in calls:
+            continue
+        at = word.end()
+        steps: set[str] = set()
+        while step := STEP.match(source, at):
+            at = step.end()
+            steps.add(f".{step.group(1)}")
+        at = skip_space(source, at)
+        if source[at : at + 1] == ")":  # `(slow ? it.skip : it)('title', ...)`
+            at = skip_space(source, at + 1)
+        called = source[at : at + 1] in ("(", "<", "`") or re.match(r"\?\.\(|\[\s*['\"]", source[at:])
+        if called and steps <= PLAIN | TABLES | {".describe"}:
+            raise SourceError(f"line {line(source, word.start())}: a call of {word.group()} in a form not followed")
+    names = {name for found in ALIAS.finditer(source) if found.start() in places for name in found.groups() if name}
+    names -= {"describe", "suite", "it", "test"}
+    for name in sorted(names):
+        for used in re.finditer(rf"(?<![\w$.]){re.escape(name)}((?:\.\w+)*)\s*[(<`]", source):
+            modifiers = set(re.findall(r"\.\w+", used.group(1)))
+            if used.start() in places and modifiers <= PLAIN | TABLES | {".describe"}:
+                raise SourceError(f"line {line(source, used.start())}: a test under the name {name}")
+    for used in NAMED_LIKE_ONE.finditer(source):
+        bracket = skip_space(source, used.end())
+        if used.start() in places and bracket in ends and like_a_test(source, bracket, ends):
+            raise SourceError(f"line {line(source, used.start())}: a test under the name {used.group()}")
+
+
+def arguments(source: str, bracket: int, ends: Mapping[int, int]) -> list[int]:
+    """The start of every argument of the call whose bracket opens at `bracket`."""
+    starts, inner = [skip_space(source, bracket + 1)], bracket
+    for place in code(source, bracket + 1):
+        if place >= ends[bracket] - 1:
+            break
+        if place >= inner and source[place] in "([{":
+            inner = ends[place]
+        elif place >= inner and source[place] == ",":
+            starts.append(skip_space(source, place + 1))
+    return [start for start in starts if start < ends[bracket] - 1]
+
+
+def like_a_test(source: str, bracket: int, ends: Mapping[int, int]) -> bool:
+    """A call with a spelled title and something to run."""
+    given = arguments(source, bracket, ends)
+    return source[bracket] == "(" and len(given) > 1 and source[given[0]] in "'\"`"
+
+
+def title_bracket(source: str, call: re.Match[str], table: bool, ends: Mapping[int, int]) -> int:
+    """The bracket before the title of `call`, behind its type and its table."""
     bracket = call.end()
     if source[bracket] == "<":
-        bracket = source.find("(", bracket)
+        end = source.find("(", bracket)
+        kind = source[bracket:end].rstrip()
+        if end < 0 or kind.count("<") != kind.count(">") or not kind.endswith(">"):
+            raise SourceError(f"line {line(source, call.start())}: a test with a type not followed")
+        bracket = end
     if table:
         bracket = template_end(source, bracket) if source[bracket] == "`" else ends[bracket]
         bracket = skip_space(source, bracket)
-    return bracket if source[bracket : bracket + 1] == "(" else None
+    if source[bracket : bracket + 1] != "(":
+        raise SourceError(f"line {line(source, call.start())}: a test without a title")
+    return bracket
 
 
 def scan(source: str) -> Iterator[tuple[Title, ...]]:
@@ -372,21 +484,35 @@ def scan(source: str) -> Iterator[tuple[Title, ...]]:
     open_groups: list[tuple[int, Title]] = []
     test_end = 0
     for at, call in sorted(calls.items()):
-        if at < test_end:
-            continue  # a test holds no other one: a function of its own with such a name, or an annotation
-        while open_groups and at >= open_groups[-1][0]:
-            open_groups.pop()
         modifiers = set(re.findall(r"\.\w+", call.group(2)))
         group = call.group(1) in ("describe", "suite") or ".describe" in modifiers
         modifiers.discard(".describe")
+        if modifiers & HOOKS:
+            continue
         if not modifiers <= PLAIN | TABLES:
-            continue  # `test.step`, `test.use`, `test.beforeEach` and the like
+            bracket = call.end()
+            chained = bracket in ends and source[skip_space(source, ends[bracket]) :].startswith("(")
+            if chained or (bracket in ends and like_a_test(source, bracket, ends)):
+                raise SourceError(f"line {line(source, at)}: a test in a form not followed")
+            continue  # a value of its own with such a name
         bracket = title_bracket(source, call, bool(modifiers & TABLES), ends)
-        if bracket is None:
+        if at < test_end:
+            # a test holds no other one: this is a function of its own with such a name, or an annotation; a real test
+            # stands here only when brackets in a text of JSX made the one before it too long
+            given = arguments(source, bracket, ends)
+            reasoned = modifiers & ANNOTATIONS and len(given) > 1 and source[given[1]] in "'\"`"
+            if modifiers & TABLES or (len(given) > 1 and not reasoned):
+                raise SourceError(f"line {line(source, at)}: a test inside of a test")
             continue
+        while open_groups and at >= open_groups[-1][0]:
+            open_groups.pop()
         name = title(source, bracket)
-        if name.computed and modifiers & ANNOTATIONS:
-            continue
+        if name.computed and not group and modifiers & (ANNOTATIONS | {".only"}):
+            given = arguments(source, bracket, ends)
+            reasoned = len(given) < 2 or source[given[1]] in "'\"`"
+            if call.group(1) == "test" and ".only" not in modifiers and reasoned:
+                continue  # `test.skip(phone, 'why')` of Playwright
+            raise SourceError(f"line {line(source, at)}: a skipped or single test with a computed title")
         if group:
             open_groups.append((ends[bracket], name))
         else:

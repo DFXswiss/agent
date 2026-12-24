@@ -9,6 +9,7 @@ A `<report>` is what a runner wrote about its tests; the format is read from the
 - Vitest: `--reporter=junit --outputFile.junit=<file>`
 - Playwright: `--reporter=json` with `PLAYWRIGHT_JSON_OUTPUT_FILE=<file>`
 - Go: `go test -json ./... > <file>`
+- GitHub Actions: the jobs of a run, `gh api repos/<owner>/<name>/actions/runs/<id>/jobs` with every page in one `jobs`
 
 A `<list>` names tests that need not have run: `pytest --collect-only -q`, `vitest list --json=<file>`,
 `playwright test --list --reporter=json` or `go test -json -list . ./...`, each written to a file. It adds an empty row
@@ -17,11 +18,13 @@ the lists of all suites. A given file of this script's own format is merged row 
 
 A row is a test function of pytest without its parameters, a named test of Vitest and of Playwright (its projects are
 its cases) or a test function of Go. It holds the start of the last run in UTC, the seconds of all cases together, the
-cores of the machine (`--cores`) and the result: `fail` when a case failed, `pass` when every case that ran passed,
-nothing when none ran. A test with cases gets its values only when the given reports hold every case the list names, so
-such a report needs its list; of a case in several reports the last run counts. `vitest list` reads the source, so it
-names the cases of `it.each` by their template (`reads %s`): a name of a report that only a template of the same file
-fits is a case of that row. No value is guessed.
+cores of the machine (`--cores`) and the result: `fail` when a case failed, `pass` when every case ran and passed,
+nothing when a case was skipped or cut off. A test with cases gets its values only when the given reports hold every
+case the list names, so such a report needs its list; of a case in several reports the last run counts. `vitest list`
+reads the source, so it names the cases of `it.each` by their template (`reads %s`): a name of a report that only a
+template of the same file fits is a case of that row. No value is guessed. Of the jobs of a run only those get a row,
+`job::<suite>/<job>`, that the definition of the heavy suites names; GitHub names the job of a called workflow
+`<caller> / <job>`, and the calling job has the name of the suite it calls.
 
 `tests/platform/heavy-suites.json` says which rows are light and which heavy suite the others belong to. A test it puts
 in neither is refused, so no row stays outside of the heavy results check (`scripts/heavy_results_check.py`), whose
@@ -50,6 +53,7 @@ HEADER = ("test", "last_run", "duration_seconds", "cpu_cores", "result")
 PYTEST_ROOTS = ("", "tests/platform/")
 """Where the paths of a pytest report start: the repository (legacy suite) or the rootdir of the platform suite."""
 GO_TEST = re.compile(r"(?:Test|Fuzz|Example)\w*")
+JOBS = re.compile(r'\{\s*("total_count"\s*:\s*\d+\s*,\s*)?"jobs"\s*:')
 PLACEHOLDER = re.compile(r"%[a-zA-Z#$]|\$\{[^}]*\}|\$[A-Za-z_][\w.]*")
 """What stands for a value in the title of a Vitest test: of `it.each`, or of a template literal in the source."""
 
@@ -211,6 +215,27 @@ def go(lines: Iterable[str], cores: str, root: Path) -> Cases:
     return cases
 
 
+def workflow_jobs(report: Mapping[str, Any], cores: str) -> Cases:
+    """A cancelled or skipped job has no result, also one that a job before it held back."""
+    required = heavy_tests.load(ROOT).job_rows()
+    found: list[tuple[str, str, Run]] = []
+    for job in report["jobs"]:
+        *callers, name = job["name"].split(" / ")
+        row = f"{heavy_tests.JOB}{callers[-1] if callers else job['workflow_name']}/{name}"
+        if row not in required:
+            continue
+        if not job["started_at"] or not job["completed_at"]:
+            found.append((row, "", NEVER))
+            continue
+        start, end = (datetime.fromisoformat(job[key]) for key in ("started_at", "completed_at"))
+        result = {"success": "pass", "failure": "fail", "timed_out": "fail"}.get(job["conclusion"], "")
+        seconds = max(0.0, (end - start).total_seconds())  # a skipped job has times as well, in any order
+        found.append((row, "", ran(job["started_at"], seconds, cores, result)))
+    if not found:
+        raise ReportError("no job of the heavy suites among the jobs of the run")
+    return numbered(found)
+
+
 def table(text: str) -> Rows:
     rows = csv.reader(io.StringIO(text))
     if tuple(next(rows, ())) != HEADER:
@@ -224,6 +249,8 @@ def read(text: str, cores: str = "", root: Path = ROOT) -> Cases:
         return junit(text, cores, root)
     if text.lstrip().startswith("["):
         return vitest_list(json.loads(text), root)
+    if JOBS.match(text):
+        return workflow_jobs(json.loads(text), cores)
     if text.startswith("{"):
         first = text.splitlines()[0]
         if '"Action"' in first:
@@ -291,7 +318,7 @@ def rows_of(reports: Sequence[Cases]) -> Rows:
 def folded(runs: Sequence[Run]) -> Run:
     last = max(runs)
     results = {run.result for run in runs}
-    result = "fail" if "fail" in results else "pass" if "pass" in results else ""
+    result = "fail" if "fail" in results else "pass" if results == {"pass"} else ""
     return Run(last.last_run, f"{sum(float(run.seconds) for run in runs):.3f}", last.cores, result)
 
 

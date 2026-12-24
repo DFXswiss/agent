@@ -6,8 +6,10 @@ It reads `docs/platform/test-results.csv`, the definition `tests/platform/heavy-
 (`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. No workflow requires it yet.
 
 It passes only when every heavy test of the source has a row with the result `pass` and a last run younger than
-`max_age_hours`, and when no row is left over. Anything it cannot tell for certain does not pass (`REASONS`). A test the
-definition lists under `skipped` with a reason needs no result, but a failure of it counts, and every report names it.
+`max_age_hours`, and when no row is left over. Anything it cannot tell for certain does not pass (`REASONS`). A job the
+definition names under `jobs` (a build, a lint, a coverage gate) counts like a test. A test the definition lists under
+`skipped` with a reason passes only without a result, because one that ran is no skip any more, and every report names
+it.
 
 The verdict has to hold when the change is merged, not only now: a run that gets too old within `margin_minutes` from
 now is too old already, and `valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever
@@ -18,8 +20,9 @@ writes the verdict for programs. `--list` writes the tests of the source in the 
 
     python3 scripts/last_test_results.py --prune <list>
 
-drops the rows without a test and adds the missing ones. Exit code: 0 passed, 1 not passed, 2 not judged, because the
-definition or the result file cannot be read.
+drops the rows without a test and adds the missing ones. While a test file is not readable, `--list` writes nothing,
+since the rows of its tests would be dropped. Exit code: 0 passed, 1 not passed, 2 not judged, because the definition,
+the result file or a test file cannot be opened or has another form, or the list was not written.
 """
 
 from __future__ import annotations
@@ -57,7 +60,8 @@ REASONS = {
     "unreadable": ("unreadable", f"the time or the result of the row has another form: {RUN}"),
     "no_test": ("rows without a test", PRUNE),
     "unclaimed": ("in no suite", "name its path in `tests/platform/heavy-suites.json`"),
-    "source": ("files not readable", "write the titles of the file so that `scripts/heavy_tests.py` reads them"),
+    "source": ("files not readable", "write the tests of the file in a form `scripts/heavy_tests.py` follows"),
+    "skip_ran": ("listed skips with a pass", "remove the entry from `tests/platform/heavy-suites.json`: the test runs"),
     "no_skip": ("listed skips without a test", "remove the entry from `tests/platform/heavy-suites.json`"),
     "empty_suite": ("suites without a test", "correct its paths in `tests/platform/heavy-suites.json`"),
 }
@@ -83,7 +87,7 @@ class Verdict(NamedTuple):
     problems: dict[str, list[str]]
     """The tests, rows, files or suites of each reason of `REASONS` that holds, sorted."""
     heavy: dict[str, int]
-    """The number of judged heavy tests of each suite, so without the listed skips."""
+    """The number of judged heavy tests and jobs of each suite, so without the listed skips."""
     to_run: list[str]
     """The suites whose tests need a run, in the order of the definition."""
     valid_until: datetime | None
@@ -109,6 +113,13 @@ def reason_of(run: Any, now: datetime, max_age: timedelta, margin: timedelta) ->
     if run.result == "":
         return "no_result"
     return "too_old" if last + max_age <= now + margin else None
+
+
+def reason_of_skip(run: Any) -> str | None:
+    """Why the row of a listed skip does not pass: it has a result."""
+    if run.result == "":
+        return None
+    return {"fail": "failed", "pass": "skip_ran"}.get(run.result, "unreadable")
 
 
 def time_of(text: str) -> datetime | None:
@@ -144,6 +155,7 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
     """The verdict over the rows of the result file, at the time `now`."""
     problems: dict[str, set[str]] = {reason: set() for reason in REASONS}
     counts = {suite.name: 0 for suite in definition.suites}
+    tested: set[str] = set()
     to_run: set[str] = set()
     last_runs: list[datetime] = []
     max_age, margin = timedelta(hours=definition.max_age_hours), timedelta(minutes=definition.margin_minutes)
@@ -154,14 +166,20 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
             problems["unclaimed"].add(name)
         elif suite != heavy.LIGHT:
             listed = name in definition.skipped
-            counts[suite] += not listed
+            if listed:
+                for row in own:
+                    if reason := reason_of_skip(rows[row]):
+                        problems[reason].add(row)
+                continue
+            counts[suite] += 1
+            if not name.startswith(heavy.JOB):
+                tested.add(suite)
             for row in own or [name]:
                 reason = reason_of(rows[row], now, max_age, margin) if own else "no_row"
-                if reason and (not listed or reason == "failed"):
+                if reason:
                     problems[reason].add(row)
                     to_run.add(suite)
-                last = time_of(rows[row].last_run) if not listed and not reason else None
-                if last:
+                elif last := time_of(rows[row].last_run):
                     last_runs.append(last)
     for row in left:
         if definition.suite_of(row) is None:
@@ -170,7 +188,7 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
             problems["no_test"].add(row)
     problems["source"].update(inventory.unreadable)
     problems["no_skip"].update(definition.skipped.keys() - owned.keys())
-    problems["empty_suite"].update(name for name, count in counts.items() if not count)
+    problems["empty_suite"].update(counts.keys() - tested)
     found = {reason: sorted(names) for reason, names in problems.items() if names}
     return Verdict(
         now=now,
@@ -282,17 +300,21 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
         rows = results.table(text)
         if results.text_of(rows) != text:
             raise results.ReportError("not as `scripts/last_test_results.py` writes it (a row twice or out of order)")
+        inventory = heavy.tests_of(root, definition)
     except (OSError, ValueError, TypeError, csv.Error) as error:
         line = f"Not judged: {error}".replace("\n", " ")[:MESSAGE]
         print(line)
         if args.json:
             write(args.json, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})
         return 2
-    inventory = heavy.tests_of(root, definition)
     verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))
     print(message(verdict), summary(verdict, definition, inventory), sep="\n\n", end="")
     if args.json:
         write(args.json, document(verdict))
+    if args.list and inventory.unreadable:
+        args.list.unlink(missing_ok=True)  # one of an earlier run would drop rows as well
+        print(f"{args.list} not written: {len(inventory.unreadable)} files not readable", file=sys.stderr)
+        return 2
     if args.list:
         args.list.write_text(results.text_of(current(rows, definition, inventory)), encoding="utf-8")
     return 0 if verdict.passed else 1
