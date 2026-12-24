@@ -277,8 +277,12 @@ def light_of(built: dict[str, Any] | None, repo: str, switches: Switches | None)
     does not tell, they are named too (amendment of 2026-12-23: the first head of a new pull request is mostly decided
     before auto-merge built its facts, and its first `review_1` job, the head's only one naming them, named none in the
     evidence run of #2149); the hub's check H4c admits the dispatch only for a task in the mode and an own branch of
-    the repository itself, so a fork's branch is refused there, whatever this says."""
-    if switches is None or not switches.enabled(COORDINATOR_LIGHT_ON_PUSH):
+    the repository itself, so a fork's branch is refused there, whatever this says.
+
+    None while the switch `records_decide` is on as well: the hub then starts the light checks once on the clean
+    Review 1 record (`prflow.dispatch`), so a job that also named them would start them a second time on the same head,
+    whose concurrency group cancels the hub's run and leaves its status `error` (evidence of #2602 and #2725)."""
+    if switches is None or not switches.enabled(COORDINATOR_LIGHT_ON_PUSH) or switches.enabled(RECORDS_DECIDE):
         return ()
     if built is not None and built.get("fork") is True:
         return ()

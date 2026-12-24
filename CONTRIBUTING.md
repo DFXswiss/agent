@@ -311,6 +311,7 @@ The review does not change files.
   The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect, like those of every other task ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
   The start on push that ADR-1478 built for that mode is no exception to this rule any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
   While that switch is off, and for a task without the mode always, the platform refuses a session's dispatch of a light check (`light_not_coordinated`).
+  While the records decide, the hub starts the light checks once on the clean Review 1 record, and a session starts none itself: no coordinator job names them, and the platform refuses a session's dispatch of a light workflow that already has a queued, running or passed run on the head.
   GitHub lists no check run of a dispatched run in a pull request's checks, so every dispatched light check and every heavy suite except `platform-hub-volume` posts a commit status `... (workflow_dispatch)` on its head, `pending` first and its result last ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
   The gate posts that `pending` of a light check right before its dispatch, and `error` when GitHub refuses the dispatch.
   It posts neither for a head whose copy of the workflow posts no such status itself (a branch from before ADR-2111), which it dispatches without a status.
@@ -645,7 +646,10 @@ On a feature PR it runs them only when the branch itself changes, since its merg
 That is `web/`, `e2e/platform/`, `contracts/`, `src/agent_platform/guide.md`, `docs/platform/calm-pages-work-packages.md`, `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile`, `platform-pr-check.yml` or an `.editorconfig` above `web/` or `e2e/platform`.
 Otherwise the part says so in one line and runs only the Python checks of `e2e/platform`; a comparison that fails runs everything.
 Only light checks run automatically ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), so that the 10 minutes of the default CI budget suffice.
-So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event, and `check` skips both web steps on a push and sets up no Node there; its push run keeps the JSON, Markdown and platform consistency checks.
+So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event.
+In `platform-pr-check` the part `web checks and release build` still starts on a push, and its step `need` answers `needed=no` there, as on a dispatch on `staging`.
+So every later step of that part, from the checkout and the setup of Python and Node to the web and release build checks and the time of the part, is skipped by its condition, and the part ends green within seconds.
+The push run keeps the JSON, Markdown and platform consistency checks of the part `platform tests`.
 They also run in `platform-web`: its job `web` runs ESLint, Prettier and tsc of `web/`, its job `vitest` every Vitest file including the web consistency and UI tests, and its job `e2e static` the static checks of `e2e/platform`.
 Each of the three jobs has a row in the result file, which the release into `main` needs fresh ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 The check of the launcher (`make launcher-check`: format, vet, its Go tests and its darwin build) runs in no automatic job since the amendment on runners of their own to ADR-1998: not on a feature PR, not on merge groups, not on a push.
@@ -743,14 +747,15 @@ Required checks remain required even when run manually.
 The budget is held by the measured running time of the jobs ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment on runners of their own).
 The sums of the longest measured running times per event, with their runs in `tests/platform/test_ci_budget.py`:
 
-- Feature PR after Review 1 — 579 s: 13 for the dispatch, 252 for `platform tests` with the step `scripts/due_tests.py check`, 202 for `web checks and release build` (an estimate until a run measures it), 6 for `check` and 106 for `static`.
+- Feature PR after Review 1 — 600 s: 13 for the dispatch, 273 for `platform tests` with the step `scripts/due_tests.py check`, 194 for `web checks and release build`, 9 for `check` and 111 for `static`.
 - Push to `develop` — 432 s: 265 for `platform tests` with the step `scripts/due_tests.py check`, 15 for `web checks and release build` (an estimate until a push run measures it), 4 for `check`, 109 for `static`, 10 for opening release PRs and 29 for checking the release source.
 - Push to `staging` — 449 s: the same as `develop` with 250 for `platform tests`, measured before staging held that step, and 32 for judging the release PR into `main`.
 - Push to `main` — 279 s: 151 for `platform tests`, measured before main held that step, 15 for `web checks and release build`, 4 for `check` and 109 for `static`.
 
-The estimate of `web checks and release build` on a pull request is the longest measured `web checks` job (169 s) and `release build` job (153 s) on runners of their own, less the launcher check (88 s, its smaller measurement) and the setup of the second runner (32 s); `tests/platform/test_ci_budget.py` names the run of each figure.
+The runs of `web checks and release build` on a pull request replaced its estimate of 202 s with their longest time, 194 s; `tests/platform/test_ci_budget.py` names the run of each figure.
+The sum of a pull request update reaches the 600 s of the budget and leaves no room: the next longer measurement crosses it, and its work then moves to the manual suites.
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above 600 s and checks that it names exactly the automatic jobs the workflow files run for each event.
-The job `check` of `platform-pr-check` sums the running time of the jobs of its run and warns above the run's share of the budget, 420 s for a dispatch and 360 s for a push.
+The job `check` of `platform-pr-check` sums the running time of the jobs of its run and warns above the run's share of the budget, 360 s for a dispatch and 360 s for a push.
 
 - `platform-pr-check` runs its parts as jobs on runners of their own: `platform tests` (the JSON and Markdown checks and the platform consistency tests, on every event) and `web checks and release build` (the web and E2E static checks and the web consistency and UI tests, then the release build checks, on one runner with one setup and one `npm ci`).
   Each part sets itself up, so the parts cost more runner time than one job and less wall time.

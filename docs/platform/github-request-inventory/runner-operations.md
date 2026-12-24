@@ -294,6 +294,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-137 | src/agent_runner/install/build.py | fetch_input | web | `GET` of a pinned input's address, for some inputs a release download on `github.com` | Build of the device package | Once per input and digest; kept in the build cache. | no lane, no budget, unauthenticated | A pinned build input, checked against its SHA-256. | None; pinned by digest. |
 | R-138 | src/agent_runner/install/hosttools.py | _install | web | `GET` of a pinned tool's address, a release download on `github.com` for one tool | Host tool installation on a device | Once per tool and digest; none while the tool is installed. | no lane, no budget, unauthenticated | A pinned program archive, checked against its SHA-256. | None; pinned by digest. |
 | R-139 | src/agent_runner/vaultuse/web.py | send | web | One HTTPS request to the address the vault item names, possibly a GitHub host | Operation `web.request` of a session | Once per operation; never cached. | no lane, no budget of the platform | The answer handed to the session, note 17. | The session's own business. |
+| R-140 | src/agent_runner/github/dispatch.py | _started | REST | `GET /repos/{r}/actions/workflows/{w}/runs?head_sha={head sha}&per_page=100` | Pre-check of `github.workflow_dispatch` of a light check (`$defs/light`) | Once. | write, `github.workflow_dispatch`, core | A queued, running or passed run of the workflow on the head (one start per head). | Now; a run changes its state. |
 
 Removed by #2106 (2026-12-22): R-115 and R-117 are gone with `checks_rule.py`, and R-116 `automerge.trusted_config` has no caller in `src` any more; its removal is a follow-up.
 
@@ -804,6 +805,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-137 | `c-content` | Content: a pinned build input. | The download once per input and digest. | - |
 | R-138 | `c-content` | Content: a pinned program archive. | The download once per tool and digest. | - |
 | R-139 | `c-content` | A session's own request with a released credential: outside the plan. | The request of the session. | - |
+| R-140 | `a (conditional)` | `workflow_run`. | Stays until the comparison of S4 shows a re-run sends new events (V4). | S9 |
 
 ### Notes on the verdicts
 
@@ -840,7 +842,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 - R-127: the file's text is read, but only the fact whether it declares the trigger is used, so `c-key` and the parsed fact is kept.
 - R-026, R-030, R-110: `a (conditional)` on V1, because their check runs are created by other Apps and an App hook may not get them.
 - R-109: `a (conditional)` on F9, because the `status` payload carries a `sender` and no `creator`, and agent CI's gate counts statuses by their creator.
-- R-118, R-120: `a (conditional)` on V4, because they must see the newest run and attempt after a re-run.
+- R-118, R-120, R-140: `a (conditional)` on V4, because they must see the newest run and attempt after a re-run.
 - R-121: `a (conditional)` on V4 and V5, because the jobs and steps come only from `workflow_job`, of which no delivery has been received yet.
 - R-079, R-081, R-119: `a + c-direct`, because GitHub sends no `push` when more than three tags are pushed at once, so a tag without a held delivery keeps its direct read.
 - R-089: one row for every tip read of `push.head`; it is `a` for `github.push` and the settle reads and `c-direct` for the read that guards the forced move of `github.rebase` (note N4).
@@ -872,7 +874,7 @@ A row that ends gets no new work in any package; its verdict and package above s
 | Verdict | Rows |
 |---|---|
 | `a` | 31 |
-| `a (conditional)` | 6 |
+| `a (conditional)` | 7 |
 | `a (conditional) + c-event` | 1 |
 | `a + b` | 0 |
 | `a + c-direct` | 7 |
@@ -886,7 +888,7 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `c-token` | 17 |
 | `write` | 24 |
 | `none` | 3 |
-| all | 139 |
+| all | 140 |
 
 ### Rows by kind for the saving
 
@@ -894,7 +896,7 @@ Every row is in exactly one group.
 
 - (i) identity, tokens and repository access (unchanged), 25 rows: R-001 to R-012, R-017 to R-018, R-022 to R-025, R-042, R-131 to R-136.
 - (ii) fact reads of reading operations, 19 rows: R-026 to R-027, R-029 to R-032, R-068 to R-070, R-074, R-079, R-081, R-093, R-106 to R-107, R-118 to R-121.
-- (iii) fact reads inside writing operations, 52 rows: R-014, R-033, R-035 to R-041, R-043 to R-050, R-054 to R-062, R-072, R-075, R-077 to R-078, R-083, R-089 to R-090, R-092, R-094, R-096, R-099 to R-102, R-108 to R-114, R-123, R-125 to R-128.
+- (iii) fact reads inside writing operations, 53 rows: R-014, R-033, R-035 to R-041, R-043 to R-050, R-054 to R-062, R-072, R-075, R-077 to R-078, R-083, R-089 to R-090, R-092, R-094, R-096, R-099 to R-102, R-108 to R-114, R-123, R-125 to R-128, R-140.
 - (iv) content reads, 12 rows: R-028, R-080, R-082, R-084 to R-085, R-095, R-103 to R-104, R-122, R-137 to R-139.
 - (v) writes, 24 rows: R-019, R-021, R-034, R-051 to R-053, R-063 to R-067, R-071, R-073, R-076, R-086 to R-088, R-091, R-097 to R-098, R-105, R-124, R-129 to R-130.
 - (vi) reads that stay direct (`c-direct`), 4 rows: R-013, R-015 to R-016, R-020.
@@ -910,7 +912,7 @@ Rows by package:
 
 - S5, 5 rows: R-003 to R-006, R-025.
 - S6, 23 rows: R-035 to R-036, R-038, R-044 to R-047, R-049, R-056, R-060, R-078, R-092 to R-094, R-096, R-101, R-108, R-111 to R-114, R-127 to R-128.
-- S9, 48 rows: R-008, R-010 to R-011, R-014, R-026 to R-027, R-029, R-033, R-037, R-039 to R-041, R-043, R-048, R-050, R-054 to R-055, R-057 to R-059, R-061 to R-062, R-068 to R-070, R-072, R-074 to R-075, R-077, R-079, R-081, R-083, R-089 to R-090, R-099 to R-100, R-102, R-106 to R-107, R-109 to R-110, R-118 to R-121, R-123, R-125 to R-126.
+- S9, 49 rows: R-008, R-010 to R-011, R-014, R-026 to R-027, R-029, R-033, R-037, R-039 to R-041, R-043, R-048, R-050, R-054 to R-055, R-057 to R-059, R-061 to R-062, R-068 to R-070, R-072, R-074 to R-075, R-077, R-079, R-081, R-083, R-089 to R-090, R-099 to R-100, R-102, R-106 to R-107, R-109 to R-110, R-118 to R-121, R-123, R-125 to R-126, R-140.
 - S10, 2 rows: R-030 to R-031.
 - S11, 1 row: R-032.
 - no package, 60 rows: R-001 to R-002, R-007, R-009, R-012 to R-013, R-015 to R-024, R-028, R-034, R-042, R-051 to R-053, R-063 to R-067, R-071, R-073, R-076, R-080, R-082, R-084 to R-088, R-091, R-095, R-097 to R-098, R-103 to R-105, R-115 to R-117, R-122, R-124, R-129 to R-139.
@@ -950,7 +952,7 @@ The reads the hub keeps by key or by event are the hub's, once per key or event 
 - `github.merge`: only the kept blobs of the migration check remain (R-104) once V1 and F9 hold; R-106 to R-114, R-030, R-031, R-035, R-038 and R-039 end, and R-108 becomes the hub's kept read.
 - `github.get_job_logs`: 1 log per failed job remains (R-122); R-118 to R-121 end once V4 holds and `workflow_job` deliveries arrive.
 - `github.rerun`: 1 write remains (R-124); R-118 and R-123 end.
-- `github.workflow_dispatch`: 1 write remains (R-129), and R-130 for a run of another head; R-125 to R-128 and R-118 end.
+- `github.workflow_dispatch`: 1 write remains (R-129), and R-130 for a run of another head; R-125 to R-128, R-140 and R-118 end.
 - `github.list_identities`: unchanged; `GET /user` once per record version (R-001, R-131).
 - `github.request_connection`: unchanged; 1 `GET /user` (R-009).
 - `github.connect`: unchanged (R-132 to R-135).

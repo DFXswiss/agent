@@ -43,7 +43,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   are ``403 Resource not accessible by integration`` (the App of ADR-015 requests no "SSH signing keys" account
   permission), fine-grained tokens ``403 Resource not accessible by personal access token`` (the double models no
   account permissions of fine-grained tokens).
-- GitHub Actions (ADR-552): ``GET …/actions/runs`` (newest first, ``head_sha`` filter), ``GET …/actions/runs/{id}``,
+- GitHub Actions (ADR-552): ``GET …/actions/runs`` and ``GET …/actions/workflows/{workflow}/runs`` (newest first,
+  ``head_sha`` filter; the second only the runs of that workflow file), ``GET …/actions/runs/{id}``,
   ``GET …/actions/runs/{id}/jobs`` and ``GET …/actions/jobs/{id}/logs``, which answers ``302`` to the plain text log
   under the double's own origin (``GET /actions-logs/{owner}/{repo}/{job_id}?token=``, a one-time token like the
   codeload route; a request there with ``Authorization`` is a failure) or ``410`` for a log GitHub no longer has; ``POST
@@ -347,6 +348,7 @@ ROUTES = (
     Route("POST", "/repos/{owner}/{repo}/check-runs", "api", "create_check_run"),
     Route("POST", "/repos/{owner}/{repo}/statuses/{sha}", "api", "create_status"),
     Route("GET", "/repos/{owner}/{repo}/actions/runs", "api", "list_runs"),
+    Route("GET", "/repos/{owner}/{repo}/actions/workflows/{workflow}/runs", "api", "list_workflow_runs"),
     Route("GET", "/repos/{owner}/{repo}/actions/runs/{run_id}", "api", "get_run"),
     Route("GET", "/repos/{owner}/{repo}/actions/runs/{run_id}/jobs", "api", "list_jobs"),
     Route("POST", "/repos/{owner}/{repo}/actions/runs/{run_id}/rerun", "api", "rerun_run"),
@@ -391,7 +393,7 @@ WRITE_PERMISSIONS = {
     "dispatch_workflow": "actions",
     "cancel_run": "actions",
 }
-ACTIONS_READS = frozenset({"list_runs", "get_run", "list_jobs", "job_logs"})
+ACTIONS_READS = frozenset({"list_runs", "list_workflow_runs", "get_run", "list_jobs", "job_logs"})
 """The reads of GitHub Actions (ADR-552): an App token needs the installation permission ``actions`` (read or write)."""
 GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 """Conclusions of a job that `…/rerun-failed-jobs` leaves as they are."""
@@ -2572,6 +2574,23 @@ class _Handler(DoubleHandler):
         """``GET …/actions/runs``: newest first, filtered by ``head_sha``."""
         repo, sha = call.the_repo, call.query.get("head_sha")
         found = [item for item in repo.workflow_runs if sha is None or item.head_sha == sha]
+        found.sort(key=lambda item: (item.created, item.id), reverse=True)
+        page, headers = self._paginate(call, found)
+        runs = [render.workflow_run(self.double.urls, repo, item) for item in page]
+        return 200, {"total_count": len(found), "workflow_runs": runs}, headers
+
+    def _r_list_workflow_runs(self, call: Call) -> Result:
+        """``GET …/actions/workflows/{workflow}/runs``: the runs of one workflow file, newest first, filtered by
+        ``head_sha``. A run counts for the file its ``path`` names, or by its name, as the dispatch route names its
+        runs; a file no run names is an empty list (GitHub answers ``404`` only for a workflow it does not know)."""
+        repo, sha, workflow = call.the_repo, call.query.get("head_sha"), call.params["workflow"]
+        wanted = f".github/workflows/{workflow}"
+        found = [
+            item
+            for item in repo.workflow_runs
+            if (item.path == wanted or (item.path is None and item.name in (workflow, workflow.rsplit(".", 1)[0])))
+            and (sha is None or item.head_sha == sha)
+        ]
         found.sort(key=lambda item: (item.created, item.id), reverse=True)
         page, headers = self._paginate(call, found)
         runs = [render.workflow_run(self.double.urls, repo, item) for item in page]

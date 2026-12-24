@@ -11,6 +11,8 @@ not give).
   without a pull request, a branch without one, another task's pull request, a closed one are refused with the
   sentence; a missing branch, a workflow file that is missing, a directory, too big to send or without the trigger, one
   the branch changed or added (also through a stacked pull request) are refused by the facts of GitHub;
+- one start per head of a light check: a queued, running or passed run of the workflow on the head refuses the
+  dispatch in the pre-check, a failed, cancelled or timed-out run or none lets it start, and a failed read holds it;
 - the executor carries out only the hub's decision: an answer that names no tag of the registration, or a hub that
   takes no facts, fails `upstream_error` with `decision_missing` and nothing is read or started;
 - the dispatch with GitHub's run details, without them (`run_id` null with a note) and GitHub's refusals; the tip and
@@ -763,10 +765,100 @@ def test_a_light_check_is_named_to_the_hub_which_decides(
         params = {**OWN, "inputs": {"update": "light-coordinated"}}
         ok(await r.run(sid, "github.workflow_dispatch", params), "github.workflow_dispatch")
         assert repo.workflow_runs[-1].event == "workflow_dispatch"
+        # one start per head: the queued run of this head refuses a second light start in the pre-check (a fact of
+        # GitHub, before the hub decides)
+        first = repo.workflow_runs[-1]
+        again = await r.run(sid, "github.workflow_dispatch", {**OWN, "inputs": {"update": "light-again"}})
+        url = f"https://github.example/octo-org/hello/actions/runs/{first.id}"
+        assert (refused(again), message(again)) == (
+            "rights_denied",
+            dispatch.ALREADY_STARTED.format(workflow=VISUAL, url=url),
+        )
+        assert (r.ok.hub.requests[-1]["local_check"], repo.workflow_runs[-1]) == ("rejected", first)
+        # the run was cancelled: a retry starts
+        first.status, first.conclusion = "completed", "cancelled"
+        retry = {**OWN, "inputs": {"update": "light-retry"}}
+        ok(await r.run(sid, "github.workflow_dispatch", retry), "github.workflow_dispatch")
+        assert repo.workflow_runs[-1] is not first
         ok(await r.run(sid, "github.workflow_dispatch", OWN), "github.workflow_dispatch")
         assert dispatch_facts.LIGHT not in r.ok.hub.requests[-1][dispatch_facts.DATA]
 
     run10(store_dsn, github, tmp_path, body)
+
+
+def started_with(status: int, answer: Any) -> tuple[Any, list[dict[str, str]]]:
+    """`_started` for `VISUAL` on `CHECKED` against GitHub's answer `answer` with `status` to the runs of the workflow;
+    the found address or the error it raised, and the queries it sent."""
+    queries: list[dict[str, str]] = []
+
+    def handle(http: httpx.Request) -> httpx.Response:
+        assert http.url.path == f"/repos/octo-org/hello/actions/workflows/{VISUAL}/runs"
+        queries.append(dict(http.url.params))
+        return httpx.Response(status, json=answer)
+
+    async def main() -> Any:
+        async with client(handle) as github:
+            return await dispatch._started(github, REPO, VISUAL, CHECKED)
+
+    try:
+        return asyncio.run(main()), queries
+    except (CheckFailed, GitHubError) as error:
+        return error, queries
+
+
+def run_of(number: int, status: str, conclusion: str | None = None) -> dict[str, Any]:
+    """A run of `VISUAL` on `CHECKED` as GitHub lists it."""
+    url = f"https://github.example/octo-org/hello/actions/runs/{number}"
+    return {"id": number, "head_sha": CHECKED, "status": status, "conclusion": conclusion, "html_url": url}
+
+
+@pytest.mark.parametrize(
+    ("status", "conclusion"),
+    [
+        ("queued", None),
+        ("waiting", None),
+        ("requested", None),
+        ("pending", None),
+        ("in_progress", None),
+        ("completed", "success"),
+    ],
+)
+def test_a_queued_running_or_passed_run_holds_a_second_light_start(status: str, conclusion: str | None) -> None:
+    """One light start per head (evidence of #2602 and #2725: the hub's start and a session's start 23 to 31 seconds
+    later, whose concurrency group cancelled the first run and left its status `error`): a run of the workflow on the
+    head that has not ended or passed is named, also behind a failed one."""
+    runs = [run_of(9, "completed", "failure"), run_of(8, status, conclusion)]
+    found, queries = started_with(200, {"total_count": 2, "workflow_runs": runs})
+    assert found == "https://github.example/octo-org/hello/actions/runs/8"
+    assert queries == [{"head_sha": CHECKED, "per_page": str(dispatch.MAX_RUNS)}]
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        [],
+        [run_of(9, "completed", "failure")],
+        [run_of(9, "completed", "cancelled")],
+        [run_of(9, "completed", "timed_out"), run_of(8, "completed", "cancelled")],
+    ],
+)
+def test_a_failed_cancelled_or_timed_out_run_or_none_lets_a_retry_start(runs: list[dict[str, Any]]) -> None:
+    found, _queries = started_with(200, {"total_count": len(runs), "workflow_runs": runs})
+    assert found is None
+    # a workflow GitHub does not know has no run, as the CI controller reads it
+    assert started_with(404, {"message": "Not Found"})[0] is None
+
+
+def test_a_failed_read_of_the_runs_holds_the_start() -> None:
+    """Fail closed: a read that failed, or an answer out of form, is no "no run"; an access refusal keeps its next
+    step."""
+    for status, answer in ((500, {}), (200, {"workflow_runs": "x"}), (200, []), (200, {"workflow_runs": ["x"]})):
+        error, _queries = started_with(status, answer)
+        assert isinstance(error, GitHubError), (status, answer)
+    error, _queries = started_with(200, {"workflow_runs": [{**run_of(8, "queued"), "html_url": "http://x"}]})
+    assert isinstance(error, GitHubError)
+    error, _queries = started_with(403, {"message": "Resource not accessible by personal access token"})
+    assert isinstance(error, CheckFailed | GitHubError)
 
 
 def test_the_registration_names_light_only_for_a_light_check() -> None:

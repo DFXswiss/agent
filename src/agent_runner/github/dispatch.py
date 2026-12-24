@@ -49,6 +49,16 @@ the task (rule E-76, ADR-820):
 4. a pair of the contract's light checks (`contract.light`, `$defs/light`, ADR-1478) is named as the fact `light`:
    the **hub** admits it only for a task in the working mode `coordinator` while its switch is on (check H4c), and
    this device refuses nothing by it.
+5. one start per head of a light check (`_started`): for a pair of `contract.light` GitHub's runs of that workflow on
+   the head (`GET /actions/workflows/{workflow}/runs?head_sha=<head_sha>`, as the CI controller's `gate_started` and
+   `light_started` read them) are read, and a run that is queued, waiting, requested, pending, in progress or completed
+   with the conclusion `success` refuses the dispatch (`rights_denied`, `ALREADY_STARTED`, naming the run). A failed,
+   cancelled or timed-out run does not hold a retry. A light check started twice on a head lets the workflow's
+   concurrency group cancel the first run, whose commit status then stays `error` (evidence of #2602 and #2725: the
+   hub's start through the App and a session's start with a person's account 23 to 31 seconds later). This is a fact of
+   GitHub like the trigger (step 2), not a decision about the task. A missing workflow (`404`) has no run, as the
+   controller reads it; every other failure of the read fails the pre-check (fail closed), an access refusal with its
+   next step.
 
 Every branch name this module sends to GitHub is the full ref (`refs/heads/<name>`, `HEADS`): GitHub resolves a bare
 name as git does, a tag of the same name first.
@@ -148,6 +158,13 @@ NO_RUN_ID = (
     "GitHub started the workflow but named no run; find it with github.get_checks on head_sha or on the workflow's"
     " page."
 )
+ALREADY_STARTED = (
+    "The light check {workflow} already has a queued, running or passed run on this head ({url}): a light check starts"
+    " once per head, and while the review records decide the hub starts it on the clean Review 1 record; only a"
+    " failed, cancelled or timed-out run may be started again."
+)
+MAX_RUNS = 100
+"""The most runs of one workflow on one head one read lists (`per_page`, GitHub's largest page; `_started`)."""
 
 
 def declares(text: str) -> bool:
@@ -241,14 +258,46 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         if not declares(_text(found)):
             raise CheckFailed("rights_denied", message=NO_TRIGGER)
         compared = await _own_change(github, repo, default, sha, workflow)
+        light = contract.light(params)
+        started = await _started(github, repo, workflow, sha) if light else None
+    if started is not None:
+        raise CheckFailed("rights_denied", message=ALREADY_STARTED.format(workflow=workflow, url=started))
     data: dict[str, Any] = {
         "head_sha": sha,
         dispatch_facts.DATA: numbers,
         dispatch_facts.WORKFLOW: compared,
     }
-    if contract.light(params):
-        data[dispatch_facts.LIGHT] = True  # a fact for the hub's check H4c (ADR-1478); nothing is refused here
+    if light:
+        data[dispatch_facts.LIGHT] = True  # a fact for the hub's check H4c (ADR-1478); the mode is the hub's decision
     return PrecheckResult(dedupe={"head_sha": sha}, data={**data, dispatch_facts.BASE: default})
+
+
+async def _started(github: GitHubClient, repo: str, workflow: str, sha: str) -> str | None:
+    """The web address of a run of `workflow` on the commit `sha` that holds a second start (module docstring, step
+    5): not completed, or completed with the conclusion `success`; None when every run there failed, was cancelled or
+    timed out, or there is none. A state GitHub may add later counts as not completed, so it holds as well (fail
+    closed). One page of at most `MAX_RUNS` runs, newest first; a missing workflow (`404`) has none, as the CI
+    controller reads it (`gate_started`, `light_started`); an access refusal keeps its next step, any other failure is
+    passed on."""
+    query: dict[str, str | int] = {"head_sha": sha, "per_page": MAX_RUNS}
+    try:
+        answer = await github.request("GET", f"/repos/{repo}/actions/workflows/{workflow}/runs", params=query)
+    except GitHubError as error:
+        if error.kind == "not_found":
+            return None
+        refused = reach.refusal(github, repo, error)
+        if refused is not None:
+            raise refused from None
+        raise
+    runs = ops.obj(answer.data).get("workflow_runs")
+    if not isinstance(runs, list):
+        raise ops.invalid()
+    for item in runs:
+        run = ops.obj(item)
+        if run.get("status") == "completed" and run.get("conclusion") != "success":
+            continue  # failed, cancelled, timed out: a retry may start
+        return ops.text(run.get("html_url"), ops.URL_RE)
+    return None
 
 
 async def _own_change(github: GitHubClient, repo: str, default: str, sha: str, workflow: str) -> str:
