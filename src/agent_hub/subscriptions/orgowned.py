@@ -41,7 +41,7 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices, orgkas, records
-from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.subscriptions import verdict
@@ -586,16 +586,26 @@ def put_item(
     # opens it and seals it again, so the moved record holds the newest tokens and no copy of the login stays behind
     if expected_version != stored.version:
         raise HubError("version_conflict", detail={"expected": stored.version})
-    header = records.verify_record(
+    found = records.verified_record(
         record, owner=target, kind=kind, author=author, epoch=cred_epoch(connection, str(target))
     )
+    header = found.header
     if header["id"] != str(record_id) or header["version"] != expected_version + 1:
         raise HubError("request_invalid", detail={"pointers": ["/record/header"]})
-    content = (canonical(dict(header)).decode("ascii"), b64u_decode(record["ct"]), b64u_decode(record["sig"]))
     connection.execute(
         "UPDATE hub.credential SET owner_id = %s, owner_kind = %s, version = %s, epoch = %s, header_text = %s,"
         " ct = %s, sig = %s, updated_at = %s WHERE id = %s",
-        (target, target_kind, header["version"], header["epoch"], *content, now, record_id),
+        (
+            target,
+            target_kind,
+            header["version"],
+            header["epoch"],
+            found.header_text,
+            found.ct,
+            found.sig,
+            now,
+            record_id,
+        ),
     )
     _move_mirrors(connection, record_id, target)
     _mark_done(connection, transfer_id, record_id, now)
@@ -685,7 +695,7 @@ _RESEAL = (
     " AS u(id, version, header_text, ct, sig) WHERE c.id = u.id"
 )
 """Every record of a rotation sealed again under the new epoch (`rotate_org`): one statement over the primary key for
-all of them, not one statement per record (ADR-1191; M73 measures it with the 201 records of an organization)."""
+all of them, not one statement per record (ADR-1191; M73 measures it with every record of an organization)."""
 
 
 def rotate_org(
@@ -768,20 +778,13 @@ def _rotate_org(
         kind = header.get("kind") if isinstance(header, dict) else None
         if not isinstance(kind, str) or kind not in records.KINDS:
             raise HubError("header_invalid")
-        checked = records.verify_record(record, owner=org, kind=kind, author=author, epoch=epoch)
+        found = records.verified_record(record, owner=org, kind=kind, author=author, epoch=epoch)
+        checked = found.header
         previous = stored.pop(cast(str, checked["id"]), None)
         if previous is None or previous[0] != kind or checked["version"] != previous[1] + 1:
             raise HubError("version_conflict")
         kinds.add(kind)
-        updates.append(
-            (
-                UUID(cast(str, checked["id"])),
-                checked["version"],
-                canonical(checked).decode("ascii"),
-                b64u_decode(record["ct"]),
-                b64u_decode(record["sig"]),
-            )
-        )
+        updates.append((UUID(cast(str, checked["id"])), checked["version"], found.header_text, found.ct, found.sig))
     if stored:
         raise HubError("version_conflict")
     connection.execute(

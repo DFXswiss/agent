@@ -1,6 +1,6 @@
 """U-HUB-models (ADR-1191, pull request #1942): the signature checks of the subscription records leave the request path
 of the access decision without ever being skipped - every write of a subscription record has the check of the bytes
-it stores made in a worker (`verdict.prepare`, from `records.verify_record`), the job `subscriptions.warm_signatures`
+it stores made in a worker (`verdict.prepare`, from `records.verified_record`), the job `subscriptions.warm_signatures`
 makes the check of every stored record at the hub's start and every hour (`verdict.warm`), and a verdict that meets
 bytes not checked yet checks them itself."""
 
@@ -16,6 +16,7 @@ import pytest
 
 from agent_hub.credentials import records
 from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto import signed
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
@@ -46,21 +47,22 @@ def _settle() -> None:
 @pytest.fixture
 def checks(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
     """The signatures every real check verifies: `verdict.verify_stored` as the verdict calls it
-    on the stored bytes, and `verify_credential` as a write checks the record it receives."""
+    on the stored bytes, and `signed.verify` as a write checks the record it receives."""
     made: list[bytes] = []
     stored = verdict.verify_stored
-    received = credential_format.verify_credential
+    received = signed.verify
 
     def counted(header: Any, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
         made.append(sig)
         return stored(header, ct, sig, key)
 
-    def counted_received(record: Any, key: bytes) -> dict[str, object]:
-        made.append(b64u_decode(record["sig"]))
-        return received(record, key)
+    def counted_received(fmt: signed.Format, record: Any, key: bytes) -> tuple[dict[str, object], bytes]:
+        if fmt is credential_format.FORMAT:
+            made.append(b64u_decode(record["sig"]))
+        return received(fmt, record, key)
 
     monkeypatch.setattr(verdict, "verify_stored", counted)
-    monkeypatch.setattr(credential_format, "verify_credential", counted_received)
+    monkeypatch.setattr(signed, "verify", counted_received)
     return made
 
 

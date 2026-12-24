@@ -354,38 +354,163 @@ def test_without_the_second_program_its_records_are_unknown_and_can_be_removed(d
     assert _held(studio) == []
 
 
-def test_the_bound_counts_the_subscriptions_of_both_programs(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`MAX_SUBSCRIPTIONS` over the first program's records and the further ones of the second (3 here): beyond it no
-    client, login or transfer adds one of either program; the primary record of the second program is not counted."""
+def _full(answer: Any, program: str) -> None:
+    """The refusal of one more further subscription, which names the program whose limit is reached."""
+    expected = {"error": "size_exceeded", "detail": {"reason": f"{program}_program_full"}}
+    assert (answer.status_code, answer.json()) == (400, expected), answer.text
+
+
+def _small(monkeypatch: pytest.MonkeyPatch, most: int = 3) -> None:
     for name in ("agent_hub.credentials.records", "agent_hub.requests.store"):
-        monkeypatch.setattr(f"{name}.MAX_SUBSCRIPTIONS", 3)
-    monkeypatch.setattr("agent_hub.subscriptions.orgowned.MAX_ITEMS", 3)
+        monkeypatch.setattr(f"{name}.MAX_SUBSCRIPTIONS", most)
+    monkeypatch.setattr("agent_hub.subscriptions.orgowned.MAX_ITEMS", most)
+
+
+def _first(studio: Studio) -> Any:
+    """The answer to an admin's new subscription of the first program for the organization."""
+    admin = studio.scene.admin
+    record = first_program._org_record(studio, str(uuid7()), 1, admin)
+    return first_program._put(admin, record, 0, org=studio.org)
+
+
+def _second(studio: Studio) -> Any:
+    """The answer to an admin's new further subscription of the second program."""
+    admin = studio.scene.admin
+    return _put(admin, _sealed(studio, admin, str(uuid7())), 0, org_id=studio.org)
+
+
+def _fill(studio: Studio, kind: str, count: int) -> None:
+    """`count` further records of the kind, written past the hub (placeholder bytes)."""
+    now = studio.hub.clock()
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        for _ in range(count):
+            connection.execute(
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
+                (uuid7(), studio.org, kind, b"x" * 28, b"s" * 64, now, now),
+            )
+
+
+def _counts(studio: Studio) -> tuple[int, int]:
+    """What the organization holds against the limit of the first and of the second program."""
+    with studio.hub.pool.connection() as connection:
+        first = records.held_subscriptions(connection, UUID(studio.org), first_program.KIND)
+        return first, records.held_subscriptions(connection, UUID(studio.org), KIND)
+
+
+@pytest.mark.parametrize("full", ["first", "second"])
+def test_each_program_has_200_further_subscriptions_of_its_own(desk: Any, full: str) -> None:
+    """The owner decision of 2026-12-24 (ADR-1882): 200 further subscriptions of one program leave the other's 200
+    untouched - its first one is stored -, and the 201st of the same program is refused with that program's reason. The
+    primary record of the second program is not counted."""
+    assert records.MAX_SUBSCRIPTIONS == 200
+    studio = _studio(desk)
+    _primary(studio)
+    adds = {"first": _first, "second": _second}
+    kinds = {"first": first_program.KIND, "second": KIND}
+    other = "second" if full == "first" else "first"
+    _fill(studio, kinds[full], 199)
+    assert adds[full](studio).status_code == 200  # the 200th
+    _full(adds[full](studio), full)
+    assert adds[other](studio).status_code == 200
+    assert _counts(studio) == ((200, 1) if full == "first" else (1, 200))
+    _fill(studio, kinds[other], 199)
+    assert _counts(studio) == (200, 200)
+    _full(adds[other](studio), other)
+    _full(adds[full](studio), full)
+
+
+def test_a_full_second_program_refuses_every_way_to_a_new_one(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The limit of the second program (3 here) for an admin's client, a login request and a login asked before it was
+    reached; a stored one is still written, and a place that came free is used again."""
+    _small(monkeypatch)
     studio = _studio(desk)
     admin = studio.scene.admin
     primary = _primary(studio)
-    first_program._created(studio)
-    _created(studio)
+    for _ in range(2):
+        _created(studio)
     open_login = str(uuid7())
     request_id = _login(studio, open_login)
     _created(studio)
-    with studio.hub.pool.connection() as connection:
-        assert records.held_subscriptions(connection, UUID(studio.org)) == 3
-    _refused(_put(admin, _sealed(studio, admin, str(uuid7())), 0, org_id=studio.org), 400, "size_exceeded")
-    first = first_program._org_record(studio, str(uuid7()), 1, admin)
-    _refused(first_program._put(admin, first, 0, org=studio.org), 400, "size_exceeded")
-    _refused(_ask(studio, admin, str(uuid7()))[1], 400, "size_exceeded")
+    assert _counts(studio) == (0, 3)
+    _full(_second(studio), "second")
+    _full(_ask(studio, admin, str(uuid7()))[1], "second")
     late = _write(studio, _sealed(studio, studio.scene.device, open_login), 0, request_id=request_id)
-    _refused(late, 400, "size_exceeded")
-    own = str(uuid7())
-    mine = studio.desk.record(admin, first_program.KIND, record_id=own, body=first_program._body())
-    assert _put(admin, mine, 0).status_code == 200
-    job = {"id": str(uuid7()), "direction": "to_org", "filter": "domain=example.com", "subscriptions": [own]}
-    _refused(admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=job), 400, "size_exceeded")
-    # a stored one is still written, and a place that came free is used again
+    _full(late, "second")
     assert _put(admin, _sealed(studio, admin, primary, 2), 1).status_code == 200
     further = [record_id for record_id, is_primary, _version in _held(studio) if not is_primary]
     assert admin.browser.delete(f"/v1/subscriptions/{further[0]}").status_code == 200
     assert _created(studio)
+
+
+def test_a_full_first_program_leaves_the_logins_of_the_second_alone(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The limit of the first program (3 here) refuses its own next one and no login of a new subscription of the
+    second program."""
+    _small(monkeypatch)
+    studio = _studio(desk)
+    for _ in range(3):
+        first_program._created(studio)
+    _full(_first(studio), "first")
+    slot = str(uuid7())
+    request_id = _login(studio, slot)
+    stored = _write(studio, _sealed(studio, studio.scene.device, slot), 0, request_id=request_id)
+    assert (stored.status_code, stored.json()) == (200, {"version": 1}), stored.text
+    assert _counts(studio) == (3, 1)
+
+
+def _mine(studio: Studio) -> str:
+    """A further subscription of the first program the admin owns."""
+    admin, record_id = studio.scene.admin, str(uuid7())
+    record = studio.desk.record(admin, first_program.KIND, record_id=record_id, body=first_program._body())
+    assert _put(admin, record, 0).status_code == 200
+    return record_id
+
+
+def _start(studio: Studio, record_id: str) -> tuple[str, Any]:
+    job = str(uuid7())
+    body = {"id": job, "direction": "to_org", "filter": "domain=example.com", "subscriptions": [record_id]}
+    url = f"/v1/orgs/{studio.org}/subscription-transfers"
+    return job, studio.scene.admin.browser.post(url, json=body)
+
+
+def _moved(studio: Studio, job: str, record_id: str) -> Any:
+    admin = studio.scene.admin
+    record = first_program._org_record(studio, record_id, 2, admin)
+    url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
+    return admin.browser.put(url, json={"record": record, "expected_version": 1})
+
+
+def test_a_transfer_counts_the_program_it_moves_alone(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A transfer to the organization moves subscriptions of the first program: a full second program refuses neither
+    its start nor its item; the organization's own ones of the first program and the pending items towards it are the
+    bound, for the start and for the item. A pending item of the second program takes no place of the first one's."""
+    _small(monkeypatch)
+    studio = _studio(desk)
+    admin = studio.scene.admin
+    for _ in range(3):
+        _created(studio)
+    mine = [_mine(studio) for _ in range(3)]
+    job, started = _start(studio, mine[0])
+    assert started.status_code == 200, started.text
+    # an item the store marks for the second program, which no route makes (`orgowned.movable`)
+    studio.execute(
+        "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+        " updated_at, further, further_kind) VALUES (%s, %s, %s, %s, 'pending', now(), true, %s)",
+        job, str(uuid7()), admin.id, studio.org, KIND,
+    )  # fmt: skip
+    first_program._created(studio)
+    second_job, started = _start(studio, mine[1])  # one held, one pending, one more: the third place
+    assert started.status_code == 200, started.text
+    _full(_start(studio, mine[2])[1], "first")
+    assert _moved(studio, job, mine[0]).status_code == 200
+    first_program._created(studio)  # a client takes the place the pending item waits for
+    assert _counts(studio) == (3, 3)
+    _full(_moved(studio, second_job, mine[1]), "first")
+    # the second program's limit is its own as well while the first one's is full
+    further = [record_id for record_id, _primary_mark, _version in _held(studio)]
+    assert admin.browser.delete(f"/v1/subscriptions/{further[0]}").status_code == 200
+    assert _created(studio)
+    _full(_second(studio), "second")
 
 
 # --- the list ------------------------------------------------------------------------------------------------------

@@ -90,6 +90,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices
 from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto import signed
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import ERROR_STATUSES, HubError
@@ -277,31 +278,44 @@ def device_key(connection: Connection, device_id: UUID) -> bytes:
     return bytes(cast(tuple[bytes], row)[0])
 
 
-def verify_record(record: object, *, owner: UUID, kind: str, author: Author, epoch: int | None) -> dict[str, object]:
-    """Steps 1 and 2 of the module docstring plus the epoch (`epoch_stale`); returns the checked header."""
+@dataclass(frozen=True)
+class Verified:
+    """A record that passed `verified_record`: its checked header and the parts the hub stores - the canonical header,
+    the raw ciphertext and the raw signature -, each made once, so a write of many records in one request
+    (`agent_hub.subscriptions.orgowned.rotate_org`, ADR-1191) decodes nothing twice."""
+
+    header: dict[str, object]
+    header_text: str
+    ct: bytes
+    sig: bytes
+
+
+def verified_record(record: object, *, owner: UUID, kind: str, author: Author, epoch: int | None) -> Verified:
+    """Steps 1 and 2 of the module docstring plus the epoch (`epoch_stale`), and the parts to store."""
     if isinstance(record, Mapping) and isinstance(record.get("ct"), str) and len(record["ct"]) > MAX_CT_CHARS:
         raise HubError("size_exceeded")
     try:
-        header = credential_format.verify_credential(record, author.sig_public)
+        header, ct = signed.verify(credential_format.FORMAT, record, author.sig_public)
     except CryptoError as error:
         raise _crypto_refusal(error) from None
     if header["owner"] != str(owner) or header["kind"] != kind or header["author"] != str(author.id):
         raise HubError("header_invalid")
     if header["epoch"] != epoch:
         raise HubError("epoch_stale")
+    sig = b64u_decode(cast(Mapping[str, Any], record)["sig"])  # the verified record is a mapping
+    found = Verified(header=header, header_text=canonical(header).decode("ascii"), ct=ct, sig=sig)
     from agent_hub.subscriptions import verdict  # noqa: PLC0415 - verdict imports this module
 
     if kind in verdict.KINDS:
-        # the bytes every writer of a subscription record stores (the verified record is a mapping), checked now
-        # outside the request for the verdicts that read them later (`verdict.prepare`, ADR-1191)
-        checked = cast(Mapping[str, Any], record)
-        verdict.prepare(
-            canonical(dict(header)).decode("ascii"),
-            b64u_decode(checked["ct"]),
-            b64u_decode(checked["sig"]),
-            author.sig_public,
-        )
-    return header
+        # the bytes every writer of a subscription record stores, checked now outside the request for the verdicts that
+        # read them later (`verdict.prepare`, ADR-1191)
+        verdict.prepare(found.header_text, found.ct, found.sig, author.sig_public)
+    return found
+
+
+def verify_record(record: object, *, owner: UUID, kind: str, author: Author, epoch: int | None) -> dict[str, object]:
+    """The checked header of `verified_record`."""
+    return verified_record(record, owner=owner, kind=kind, author=author, epoch=epoch).header
 
 
 def lock_owner(connection: Connection, owner: UUID, owner_kind: str = USER) -> None:
