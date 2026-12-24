@@ -39,6 +39,8 @@ from tests.platform.hub.release.support import (
     scene_release,
 )
 
+pytestmark = pytest.mark.usefixtures("two_keys")
+
 CALLS, WARM = 100, 10
 REQUESTS, FACTS = 20_000, 5_000
 VOLUME = f"""

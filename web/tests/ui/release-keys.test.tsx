@@ -1,5 +1,5 @@
-// The first use of the one-step production release in jsdom against the simulated hub (`ui/release`): the two key
-// steps from zero, the reasons a step did not add a key (a cancelled gesture, an authenticator that holds the other key,
+// The first use of the one-step production release in jsdom against the simulated hub (`ui/release`): the one
+// key step of a release and the two of a deploy request from zero, the reasons a step did not add a key (a cancelled gesture, an authenticator that holds the other key,
 // a refusal of the hub), a list that does not load and its retry, the operator's details, and the card that shows only
 // with a live release grant of DFXswiss/agent into `main` while the hub serves merge requests.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -43,11 +43,29 @@ function inApp(made: Awaited<ReturnType<typeof signedIn>>, children: ReactNode) 
 
 const keys = () => screen.getByTestId('release.keys');
 
-describe('the two key steps', () => {
+describe('the key steps', () => {
+  it('asks for one key where one is enough, and says when it is registered', async () => {
+    const made = await signedIn();
+    const counts: number[] = [];
+    inApp(made, <ApprovalKeys needed={1} onCount={(count) => counts.push(count)} />);
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
+    expect(screen.getByTestId('release.keys.step')).toHaveTextContent('Create your approval key.');
+    expect(screen.getByTestId('release.keys.step')).not.toHaveTextContent('of 2');
+    fireEvent.click(screen.getByTestId('release.keys.create'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
+    expect(screen.getByTestId('release.keys.ready')).toHaveTextContent(
+      'Your approval key is registered. It approves a release once an operator has allowlisted it',
+    );
+    expect(screen.queryByTestId('release.keys.notice')).toBeNull();
+    expect(screen.queryByTestId('release.keys.create')).toBeNull();
+    expect(counts).toEqual([0, 1]);
+    expect(made.hub.users.get(made.userId)!.approvalKeys).toHaveLength(1);
+  });
+
   it('creates the first and the second key; the operator details hold their fingerprints', async () => {
     const made = await signedIn();
     const counts: number[] = [];
-    inApp(made, <ApprovalKeys onCount={(count) => counts.push(count)} />);
+    inApp(made, <ApprovalKeys needed={2} onCount={(count) => counts.push(count)} />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'first'));
     expect(screen.queryByTestId('release.keys.details')).toBeNull();
     expect(screen.getByTestId('release.keys.step')).toHaveTextContent('Step 1 of 2');
@@ -86,7 +104,7 @@ describe('the two key steps', () => {
   it('says why a step added no key, and reads the keys again after a failed read', async () => {
     const made = await signedIn();
     made.hub.override.set(LIST, new HubFailure(503, 'unavailable'));
-    inApp(made, <ApprovalKeys />);
+    inApp(made, <ApprovalKeys needed={2} />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-status', 'failed'));
     expect(screen.getByTestId('release.keys.failed')).toHaveTextContent('Service unavailable');
     made.hub.override.delete(LIST);
@@ -119,12 +137,12 @@ describe('the two key steps', () => {
     let answer: ((value: unknown) => void) | null = null;
     let fail: ((reason: unknown) => void) | null = null;
     made.hub.override.set(LIST, () => new Promise((resolve) => (answer = resolve)));
-    const view = inApp(made, <ApprovalKeys />);
+    const view = inApp(made, <ApprovalKeys needed={2} />);
     await waitFor(() => expect(answer).not.toBeNull());
     view.unmount();
     await act(async () => answer!({ rp_id: 'hub.example', approval_passkeys: [] }));
     made.hub.override.set(LIST, () => new Promise((_resolve, reject) => (fail = reject)));
-    const again = inApp(made, <ApprovalKeys />);
+    const again = inApp(made, <ApprovalKeys needed={2} />);
     await waitFor(() => expect(fail).not.toBeNull());
     again.unmount();
     await act(async () => fail!(new HubFailure(503, 'unavailable')));
@@ -176,14 +194,14 @@ describe('the card of the release flow', () => {
     expect(screen.queryByTestId('release.card')).toBeNull();
   });
 
-  it('shows the entry with a live release grant and opens the key steps in a dialog', async () => {
+  it('shows the entry with a live release grant and opens the key step in a dialog', async () => {
     const made = await signedIn();
     serve(made, [grant(made.userId)]);
     on(made);
     inApp(made, <ReleaseCard wg={WG} />);
     expect(await screen.findByTestId('release.card')).toHaveTextContent('Production release');
     fireEvent.click(screen.getByTestId('release.keys.open'));
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'first'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
     fireEvent.click(screen.getByTestId('release.keys.close'));
     expect(screen.queryByTestId('release.keys.dialog')).toBeNull();
   });

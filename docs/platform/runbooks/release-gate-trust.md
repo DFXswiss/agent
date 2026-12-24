@@ -29,8 +29,8 @@ This runbook names the files and how an operator sets and changes them; it chang
 
 - A line of `allowed_signers` counts when its key type is `sk-ecdsa-sha2-nistp256@openssh.com`, its application is the platform's RP ID and its options name `namespaces` containing `dfx-deploy-prd`.
 - A `cert-authority` line, another key type or a line without that namespace never counts; principals are ignored.
-- A release counts with two distinct counting keys, for exactly the configured target whose stored device key equals `device_sig.pub`.
-- The hub checks this when each approval arrives and again right before the merge executor's write.
+- A release counts with one counting key, for exactly the configured target whose stored device key equals `device_sig.pub`.
+- The hub checks this when the approval arrives and again right before the merge executor's write.
 
 ## Fail-closed
 

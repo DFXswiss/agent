@@ -1,8 +1,7 @@
 // The one release action on the release pull request's page in jsdom (ADR-1821 on ADR-849's mailbox,
 // `ui/release/ReleaseSection.tsx`) against the simulated routes: shown only for an open `staging` -> `main` pull request
-// of DFXswiss/agent to a person with a live release grant while the hub serves merge requests; the key steps inline with
-// fewer than two registered keys; the device's proposal with every line; 0/2, 1/2, 2/2 with one gesture per approval and
-// the merge order after the second; every reason no approval is offered or stored, in words.
+// of DFXswiss/agent to a person with a live release grant while the hub serves merge requests; the key step inline without
+// a registered key; the device's proposal with every line; one gesture, and the approval is the merge order; every reason no approval is offered or stored, in words.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -122,7 +121,7 @@ const answer = (
 });
 
 describe('the release action', () => {
-  it('shows the signed request and gives two approvals, the second is the merge order', async () => {
+  it('shows the signed request; one approval is the merge order', async () => {
     const made = await setup();
     await made.propose();
     const requestId = await requestIdOf(releaseText());
@@ -133,7 +132,6 @@ describe('the release action', () => {
     made.hub.approve = (body) => {
       given.push(body.credential_id as string);
       const fingerprints = given.map((id) => ({ fingerprint: printOf.get(id)!, person_id: made.t.me.id }));
-      if (given.length === 1) return answer(requestId, fingerprints);
       return answer(requestId, fingerprints, 'ordered', {
         id: '0193002d-0000-7000-8000-0000000000c1',
         repo: 'dfxswiss/agent',
@@ -158,7 +156,9 @@ describe('the release action', () => {
     };
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
-    expect(screen.getByTestId('release.approve.warning')).toHaveTextContent('two distinct approval keys');
+    expect(screen.getByTestId('release.approve.warning')).toHaveTextContent(
+      'your approval merges this pull request into main',
+    );
     expect(screen.getAllByTestId('release.approve.line')).toHaveLength(13);
     expect(screen.getByTestId('release.approve.text')).toHaveAttribute('data-request', requestId);
     expect(screen.getByTestId('release.approve.text')).toHaveTextContent('2'.repeat(40));
@@ -166,28 +166,25 @@ describe('the release action', () => {
       'href',
       `https://github.com/DFXswiss/agent/compare/${'1'.repeat(40)}...${'2'.repeat(40)}`,
     );
-    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('0/2 approvals');
-    fireEvent.click(screen.getByTestId('release.approve.give'));
-    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
-    expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('Your approval is stored.');
-    expect(screen.getByTestId('release.approve.give')).toHaveTextContent('Approve with your other approval key');
+    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('Not approved yet');
     fireEvent.click(screen.getByTestId('release.approve.give'));
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1');
+    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('Approved');
+    expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('Your approval is stored.');
     expect(screen.getByTestId('release.approve.state')).toHaveTextContent('the hub merges this pull request now');
     expect(screen.getByTestId('release.approve.merge')).toHaveTextContent("Merge: Waiting in the hub's queue");
     expect(screen.queryByTestId('release.approve.give')).toBeNull();
-    expect(screen.getAllByTestId('release.approve.approval')).toHaveLength(2);
-    // one key per approval, each once; both signatures went to the device's mailbox
-    expect(given).toEqual(made.keys.map((key) => key.id));
-    expect(made.hub.signatures).toHaveLength(2);
+    expect(screen.getAllByTestId('release.approve.approval')).toHaveLength(1);
+    // one gesture of one key; its signature went to the device's mailbox
+    expect(given).toEqual([made.keys[0]!.id]);
+    expect(made.auth.state.gestures).toBe(1);
+    expect(made.hub.signatures).toHaveLength(1);
     expect(made.auth.state.lastGet!.userVerification).toBe('required');
     // read again: the hub's state with a merge request still to come
     made.hub.approvals[0] = answer(
       requestId,
-      [
-        { fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id },
-        { fingerprint: `SHA256:${'B'.repeat(43)}`, person_id: made.t.me.id },
-      ],
+      [{ fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id }],
       'ordered',
     );
     fireEvent.click(screen.getByTestId('release.approve.reload'));
@@ -196,7 +193,7 @@ describe('the release action', () => {
     );
   });
 
-  it('shows a request the hub voided in the background with its reason, and the next proposal at 0/2', async () => {
+  it('shows a request the hub voided in the background with its reason, and the next proposal without an approval', async () => {
     const made = await setup();
     await made.propose();
     const requestId = await requestIdOf(releaseText());
@@ -208,7 +205,7 @@ describe('the release action', () => {
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void'));
     expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
-    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('0/2 approvals');
+    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('Not approved yet');
     expect(screen.getAllByTestId('release.approve.approval')).toHaveLength(1);
     expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'stale_head');
     expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('Staging has a new head');
@@ -222,7 +219,7 @@ describe('the release action', () => {
       expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'not_open'),
     );
     expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('no longer open');
-    // the device proposes anew: a new request, offered at 0/2; the void one stays void
+    // the device proposes anew: a new request, offered without an approval; the void one stays void
     const next = releaseText(2274, { nonce: 'a'.repeat(32) });
     const nextId = await requestIdOf(next);
     await made.propose(next);
@@ -314,7 +311,7 @@ describe('the release action', () => {
     );
     expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void');
     expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
-    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('0/2 approvals');
+    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('Not approved yet');
     expect(screen.getAllByTestId('release.approve.approval')).toHaveLength(1);
     expect(screen.queryByTestId('release.approve.withheld')).toBeNull();
     expect(screen.queryByTestId('release.approve.give')).toBeNull();
@@ -334,7 +331,7 @@ describe('the release action', () => {
     expect(screen.queryByTestId('release.approve.reason')).toBeNull();
   });
 
-  it('says a void request, an open one counted twice, and approvals of other people', async () => {
+  it('says a void request, an open one with its approval, and approvals that no longer count', async () => {
     const made = await setup();
     await made.propose();
     const requestId = await requestIdOf(releaseText());
@@ -352,33 +349,48 @@ describe('the release action', () => {
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '2'));
     expect(screen.queryByTestId('release.approve.give')).toBeNull();
-    cleanup();
-    made.hub.approvals[0] = answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: other }]);
-    inApp(made.t, made.auth.credentials, null);
-    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
-    expect(screen.getByTestId('release.approve.give')).toHaveTextContent('Approve with your approval key');
-    expect(screen.queryByTestId('release.approve.reason')).toBeNull();
-    // a key withdrawn from the allowlist after it approved: the hub keeps the request open at 1/2 and names why
+    // another person's approval that stopped counting: the hub keeps the request open, names why, and one is needed
     const withdrawn = (reason: string) => ({
-      ...answer(requestId, [
-        { fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: other },
-        { fingerprint: `SHA256:${'D'.repeat(43)}`, person_id: other },
-      ]),
-      count: 1,
+      ...answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: other }]),
+      count: 0,
       reason,
     });
     for (const [reason, words] of [
       ['key_not_allowlisted', 'does not allowlist it'],
-      ['release_unapproved', 'no longer holds two valid approvals'],
+      ['release_unapproved', 'no longer holds a valid approval of an allowlisted key'],
       ['brand_new', 'reason brand_new'],
     ]) {
       cleanup();
       made.hub.approvals[0] = withdrawn(reason!);
       inApp(made.t, made.auth.credentials, null);
       await waitFor(() => expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', reason));
-      expect(screen.getByTestId('release.approve.count')).toHaveTextContent('1/2 approvals');
+      expect(screen.getByTestId('release.approve.count')).toHaveTextContent('Not approved yet');
+      expect(screen.getByTestId('release.approve.give')).toHaveTextContent('Approve with your approval key');
       expect(screen.getByTestId('release.approve.reason')).toHaveTextContent(words!);
     }
+  });
+
+  it('offers the next registered key after one the target does not allowlist, and the first again after both', async () => {
+    const made = await setup();
+    await made.propose();
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    made.hub.approve = () => {
+      throw new HubError('forbidden', 403, { reason: 'key_not_allowlisted' });
+    };
+    const give = () => screen.getByTestId('release.approve.give');
+    for (const [offered, next] of [
+      [0, 1],
+      [1, 0],
+      [0, 1],
+    ] as const) {
+      expect(give()).toHaveAttribute('data-credential', made.keys[offered]!.id);
+      fireEvent.click(give());
+      await waitFor(() => expect(give()).toHaveAttribute('data-credential', made.keys[next]!.id));
+      expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-reason', 'key_not_allowlisted');
+      await waitFor(() => expect(give()).toBeEnabled());
+    }
+    expect(made.auth.state.gestures).toBe(3);
   });
 
   it('says every refusal of an approval in words', async () => {
@@ -421,7 +433,7 @@ describe('a lost reply', () => {
     await made.propose();
     const requestId = await requestIdOf(releaseText());
     const first = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
-    made.hub.approve = () => answer(requestId, [{ fingerprint: first, person_id: made.t.me.id }]);
+    made.hub.approve = () => answer(requestId, [{ fingerprint: first, person_id: made.t.me.id }], 'ordered');
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
     return { ...made, requestId, first };
@@ -458,7 +470,7 @@ describe('a lost reply', () => {
       made.hub.approvals.splice(
         0,
         Infinity,
-        answer(made.requestId, [{ fingerprint: made.first, person_id: made.t.me.id }]),
+        answer(made.requestId, [{ fingerprint: made.first, person_id: made.t.me.id }], 'ordered'),
       );
       void body;
       throw new HubError('unavailable', 504);
@@ -596,23 +608,18 @@ describe('a lost reply', () => {
   });
 });
 
-describe('an open request with both approvals but no order', () => {
+describe('an open request with its approval but no order', () => {
   it('claims no merge, invites no further signature and says a fresh proposal is needed', async () => {
     const made = await setup();
     await made.propose();
     const requestId = await requestIdOf(releaseText());
-    // a withdrawn key allowlisted again: the hub counts both stored approvals, but it orders only with a new approval
-    made.hub.approvals.push(
-      answer(requestId, [
-        { fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id },
-        { fingerprint: `SHA256:${'D'.repeat(43)}`, person_id: made.t.me.id },
-      ]),
-    );
+    // a withdrawn key allowlisted again: the hub counts the stored approval, but it orders only with a new approval
+    made.hub.approvals.push(answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id }]));
     inApp(made.t, made.auth.credentials, null);
-    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '2'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
     expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'open');
     expect(screen.getByTestId('release.approve.state')).toHaveTextContent(
-      'Both approvals are given, but this request was not ordered. The device must propose the release again.',
+      'The approval is given, but this request was not ordered. The device must propose the release again.',
     );
     expect(screen.getByTestId('release.approve.flow')).not.toHaveTextContent('merges this pull request');
     expect(screen.queryByTestId('release.approve.merge')).toBeNull();
@@ -647,24 +654,24 @@ describe('a reason of the hub that is no refusal', () => {
 });
 
 describe('what the action offers instead', () => {
-  it('shows the key steps inline with fewer than two keys, then the request', async () => {
-    const made = await setup({ keys: 2 });
+  it('shows the key step inline without a key, then the request', async () => {
+    const made = await setup({ keys: 1 });
     await made.propose();
-    // the action's own read finds one key, the key steps' read finds both (a second key was just registered)
+    // the action's own read finds no key, the key step's read finds one (it was just registered)
     let reads = 0;
     made.t.client.on('GET /v1/me/approval-passkeys', () => {
       reads += 1;
-      return made.keyList(reads === 1 ? made.keys.slice(0, 1) : made.keys);
+      return made.keyList(reads === 1 ? [] : made.keys);
     });
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
     expect(reads).toBeGreaterThanOrEqual(3);
   });
 
-  it('keeps the key steps while fewer than two keys are registered', async () => {
-    const made = await setup({ keys: 1 });
+  it('keeps the key step while no key is registered', async () => {
+    const made = await setup({ keys: 0 });
     inApp(made.t, made.auth.credentials, null);
-    await waitFor(() => expect(screen.getByTestId('release.keys')).toHaveAttribute('data-step', 'second'));
+    await waitFor(() => expect(screen.getByTestId('release.keys')).toHaveAttribute('data-step', 'only'));
     expect(flow()).toHaveAttribute('data-view', 'keys');
     expect(screen.queryByTestId('release.approve.reload')).toBeNull();
   });

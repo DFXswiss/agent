@@ -1,7 +1,9 @@
-// The first use of the one-step production release: the person's two approval keys, set up in two simple steps where
-// the release is approved (ADR-849 section 5). It is no key administration: no removal, no renaming, no list to manage.
+// The first use of a production approval: the person's approval keys, set up in simple steps where they approve
+// (ADR-849 section 5). `needed` is how many the page asks for: one on the release (ADR-1821 section 2), two on a deploy
+// request of ADR-849. It is no key administration: no removal, no renaming, no list to manage.
 //
-// - Step 1 and step 2: one button each, "Create first approval key" and "Create second approval key". Each asks first
+// - One key needed: one step, "Create approval key". Two needed: step 1 and step 2 with one button each, "Create first
+//   approval key" and "Create second approval key". Each asks first
 //   for a confirmation with one of the person's sign-in passkeys (a session alone adds no key), then for the new key's
 //   own gesture with personal user verification. A smaller second button offers a security key or another device for
 //   people who want that; nothing requires it. The same person and the same device may hold both keys, as long as they
@@ -22,7 +24,6 @@ import {
   loadApprovalKeys,
   releaseKeyCount,
   MAX_KEYS,
-  REQUIRED_KEYS,
 } from '../../core/release/approvalKeys';
 import { Disclosure } from '../calm/Disclosure';
 import { OverviewList } from '../calm/Overview';
@@ -96,8 +97,15 @@ function OperatorDetails({ keys }: { readonly keys: readonly ApprovalKey[] }) {
   );
 }
 
-/** `onCount` gets the count of distinct keys after every read (for the release action that waits for 2). */
-export function ApprovalKeys({ onCount }: { readonly onCount?: (count: number) => void } = {}) {
+/** `needed`: the distinct keys the page asks for. `onCount` gets the count of distinct keys after every read (for the
+ *  action that waits for them). */
+export function ApprovalKeys({
+  needed,
+  onCount,
+}: {
+  readonly needed: 1 | 2;
+  readonly onCount?: (count: number) => void;
+}) {
   const { app, credentials, origin } = useAppEnv();
   const { t, error } = useI18n();
   const profile = useStore((state) => state.me.profile, app.store);
@@ -116,14 +124,14 @@ export function ApprovalKeys({ onCount }: { readonly onCount?: (count: number) =
       (found) => {
         if (!live) return;
         setLoad({ kind: 'ready', keys: found.keys });
-        onCount?.(releaseKeyCount(found.keys));
+        onCount?.(releaseKeyCount(found.keys, needed));
       },
       (caught: unknown) => live && setLoad({ kind: 'failed', code: errorCode(caught) }),
     );
     return () => {
       live = false;
     };
-  }, [request, attempt, onCount]);
+  }, [request, attempt, needed, onCount]);
   const read = () => {
     setLoad({ kind: 'loading' });
     setAttempt((value) => value + 1);
@@ -135,8 +143,8 @@ export function ApprovalKeys({ onCount }: { readonly onCount?: (count: number) =
     try {
       const signIn = passkeysOf(profile).map((row) => row.credentialId);
       await enrollApprovalKey(request, credentials, new URL(origin).hostname, place, signIn);
-      // after the second key the page's own line says that both are registered: no notice says it twice
-      setNotice(count === 0 ? t('release.keys.first.done') : null);
+      // after the last key the page's own line says that it is registered: no notice says it twice
+      setNotice(count + 1 < needed ? t('release.keys.first.done') : null);
     } catch (caught) {
       if (caught instanceof CeremonyCancelled) setNotice(t('release.keys.cancelled'));
       // only here: the authenticator refused because it already holds the person's other approval key
@@ -147,8 +155,8 @@ export function ApprovalKeys({ onCount }: { readonly onCount?: (count: number) =
     setBusy(false);
   };
 
-  const count = load.kind === 'ready' ? releaseKeyCount(load.keys) : null;
-  const step = count === null || count >= REQUIRED_KEYS ? null : count === 0 ? 'first' : 'second';
+  const count = load.kind === 'ready' ? releaseKeyCount(load.keys, needed) : null;
+  const step = count === null || count >= needed ? null : needed === 1 ? 'only' : count === 0 ? 'first' : 'second';
   return (
     <div
       className="flex min-w-0 flex-col gap-3"
@@ -197,7 +205,7 @@ export function ApprovalKeys({ onCount }: { readonly onCount?: (count: number) =
       )}
       {load.kind === 'ready' && step === null && (
         <p className="text-sm text-gray-700" data-testid="release.keys.ready">
-          {t('release.keys.ready')}
+          {t(needed === 1 ? 'release.keys.ready.one' : 'release.keys.ready')}
         </p>
       )}
       {notice !== null && (

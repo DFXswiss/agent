@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor
 from agent_hub.release import gate
@@ -24,6 +26,8 @@ from tests.platform.hub.release.support import (
     release_text,
     scene_release,
 )
+
+pytestmark = pytest.mark.usefixtures("two_keys")
 
 
 def _state(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
