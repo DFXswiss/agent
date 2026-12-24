@@ -672,6 +672,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "hub_leads_pulls": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
     }
   }
 }

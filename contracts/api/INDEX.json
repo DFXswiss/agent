@@ -9568,6 +9568,106 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/sprints/{sprint}/reports/burndown",
+      "name": "org-sprint-burndown",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "sprint": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-sprint-burndown.request.json",
+      "response": "api/org-sprint-burndown.response.json",
+      "read_resource": "org.sprint.burndown",
+      "streaming": false,
+      "owner": "WM-12"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/sprints/{sprint}/reports/burnup",
+      "name": "org-sprint-burnup",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "sprint": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-sprint-burnup.request.json",
+      "response": "api/org-sprint-burnup.response.json",
+      "read_resource": "org.sprint.burnup",
+      "streaming": false,
+      "owner": "WM-12"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/reports/velocity",
+      "name": "org-board-velocity",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-board-velocity.request.json",
+      "response": "api/org-board-velocity.response.json",
+      "read_resource": "org.board.velocity",
+      "streaming": false,
+      "owner": "WM-12"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/reports/cumulative-flow",
+      "name": "org-topic-cumulative-flow",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-cumulative-flow.request.json",
+      "response": "api/org-topic-cumulative-flow.response.json",
+      "read_resource": "org.topic.cumulative_flow",
+      "streaming": false,
+      "owner": "WM-12"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/reports/created-resolved",
+      "name": "org-topic-created-resolved",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-created-resolved.request.json",
+      "response": "api/org-topic-created-resolved.response.json",
+      "read_resource": "org.topic.created_resolved",
+      "streaming": false,
+      "owner": "WM-12"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/rule-catalog",
       "name": "org-rule-catalog",
       "section": "4.6",

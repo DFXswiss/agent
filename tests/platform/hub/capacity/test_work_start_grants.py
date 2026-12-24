@@ -23,7 +23,7 @@ from agent_hub.capacity import disk, starts
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH
+from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import GIB, ROOMY, _settled, m6, sized, ticket
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World, new_id
@@ -146,7 +146,7 @@ def test_a_device_without_its_measured_disk_holds_one_grant_at_a_time(scene: Mov
     assert not starts.several(Capacity.of(ROOMY))
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
-    assert client.post(PATH, json=sized(second, 2, 1)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(second, 2, 1)).json()) == ("waiting", "busy")
     assert ticket(scene, second)[0][:2] == (None, "busy")
 
 
@@ -178,7 +178,8 @@ def test_a_further_grant_counts_the_ram_of_an_image_build_placed_beside_it(
     assert reserved.image_memory_mib == (BUILD_MIB if counting else 0)
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}  # the first: its runner decides
-    assert client.post(PATH, json=sized(second, 2, 1)).json() == {"state": answer}
+    expected = (answer, "busy" if answer == "waiting" else None)  # RAM beside the open grant (ML-15) names `busy`
+    assert waits(client.post(PATH, json=sized(second, 2, 1)).json()) == expected
     if answer == "waiting":
         assert ticket(scene, second)[0][:2] == (None, "busy")
     assert len(_open_grants(scene)) == (2 if answer == "grant" else 1)

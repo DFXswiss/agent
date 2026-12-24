@@ -1,0 +1,101 @@
+"""Why a work start waits, as the hub names it to its caller (ML-16 of docs/platform/runner-host-inventory.md,
+contracts/changes/ML-16-WORK-START-HELD-BACK.md).
+
+A judgement of `agent_hub.capacity.starts` that gives a work or CI start no grant on its caller's device records its
+reason on the ticket (`hub.work_start.reason`, `starts.REASONS`). Until ML-16 the answer said only `waiting`: the device
+logged `held_back=none` from its own queue and the session read "Waiting for central VM assignment", while the ticket
+waited for the disk. The answer `waiting` of a judgement now carries the added field `held_back`: the hub's reason,
+the figures of disk, memory and cores the hub holds of the caller's device for this start, which of them fall short,
+and one sentence for the session. The device passes it on and judges nothing (rule E-76): it writes the reason as
+`held_back` into its log line and shows the sentence to the session.
+
+Nothing here reads the database (ADR-1191: the work start stays within its statements): the capacity is the one the
+judgement read (`room.device`), and the disk reservations are the ones the judgement read already (`disk.Reads`, read
+once per device and call).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_hub.capacity import disk
+from agent_hub.scheduler.core import Capacity
+
+MESSAGE_MAX = 400
+"""The longest sentence of `held_back` (as `message` of the answer `impossible`)."""
+
+TEXTS = {
+    "turn": "an older start of this device goes first",
+    "busy": "the work VM starts granted on this device hold it or the memory this one needs",
+    "disk": "the disk of this device does not hold the VM now",
+    "refused": "this device refused the hub's grant for lack of room",
+    "moving": "its task moves to a device with room",
+    "ineligible": "no device of the workgroup may take it now",
+}
+"""What each reason of `starts.REASONS` (and `moving`) means for the session; an unknown reason is named as it is."""
+
+DISK, MEMORY, CORES = "disk", "memory", "cores"
+RESOURCES = (DISK, MEMORY, CORES)
+"""The figures of `held_back`, in the order the sentence names them."""
+
+
+def disk_free_mib(capacity: Capacity, reserved: disk.Reserved) -> int | None:
+    """The disk a new work VM may still be promised on the device, as `disk.judge` weighs it: the binding room of its
+    measured volumes less what the hub granted there since (`reserved`) plus what a start takes back by itself
+    (`RECLAIM`), or the room an older runner reports (`ROOM`, plus `RECLAIM`); None while it reports neither or
+    incomplete figures (`disk.incomplete`). Never below 0."""
+    figures = capacity.optional
+    room = disk.binding_room_mib(
+        figures, work=True, reserved_container_mib=reserved.container_mib, reserved_work_mib=reserved.work_mib
+    )
+    if room is None:
+        if any(key in figures for key in disk.MEASURED) or disk.ROOM not in figures:
+            return None
+        room = figures[disk.ROOM]
+    return max(room + figures.get(disk.RECLAIM, 0), 0)
+
+
+def _gib(mib: int | None) -> str:
+    return "not reported" if mib is None else f"{mib / 1024:.1f} GiB"
+
+
+def held_back(
+    reason: str,
+    capacity: Capacity,
+    *,
+    cpus: int,
+    memory_mib: int,
+    disk_mib: int,
+    reserved: disk.Reserved = disk.NONE,
+) -> dict[str, Any]:
+    """The field `held_back` of a `waiting` answer (module docstring) for a start of `cpus` cores whose class gives it
+    `memory_mib` of RAM and `disk_mib` of disk, on a caller with `capacity` and the disk `reserved` there since its
+    measurement. `short` names the resources whose figure is below the need: the disk also whenever the hub's reason
+    is `disk` (incomplete figures wait for the disk as well, `disk.judge_measured`)."""
+    disk_need = disk.clone_mib(capacity, disk_mib)
+    disk_free = disk_free_mib(capacity, reserved)
+    memory_free = capacity.host_free_mib if "memory_free_mib" in capacity.optional else None
+    cores = capacity.optional.get("cpus")
+    short = [
+        name
+        for name, below in (
+            (DISK, reason == "disk" or (disk_free is not None and disk_free < disk_need)),
+            (MEMORY, memory_free is not None and memory_free < memory_mib),
+            (CORES, cores is not None and cores < cpus),
+        )
+        if below
+    ]
+    why = TEXTS.get(reason, f"the reason {reason}")
+    message = (
+        f"Waiting for central VM assignment: {why}. This device has {_gib(disk_free)} of disk free for"
+        f" {_gib(disk_need)} needed, {_gib(memory_free)} of memory free for {_gib(memory_mib)} needed,"
+        f" and {'an unreported number of' if cores is None else cores} cores for {cpus} asked."
+    )
+    return {
+        "reason": reason,
+        "short": short,
+        DISK: {"need_mib": disk_need, "free_mib": disk_free},
+        MEMORY: {"need_mib": memory_mib, "free_mib": memory_free},
+        CORES: {"need": cpus, "device": cores},
+        "message": message[:MESSAGE_MAX],
+    }

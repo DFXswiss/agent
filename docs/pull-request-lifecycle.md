@@ -210,6 +210,7 @@ Do not instruct merging through red statuses.
 
 Stay draft until Ready for review is earned for the current head.
 Checks and the local CI report stay bound to that exact clean signed final head.
+Leaving draft for a merge into `develop` of `DFXswiss/agent` before Review 2 follows the [amendment of 2026-12-24 of ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) instead of the Review 2 condition of this section.
 The review follows item 4:
 
 1. Full applicable tests for that head (repository rules and, when adopted, the complete A38 policy run and local verification), started only after the defect-free Review 1 comment of that head (the first-run comment of item 4; [Full suite after Review 1](a38.md#full-suite-after-review-1)).
