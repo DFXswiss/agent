@@ -38338,6 +38338,7 @@ web/e2e/devices/usage.spec.ts > on a phone > the strip wraps without horizontal 
 "web/e2e/devices/usage.spec.ts > shows tokens, cost with its basis and the context share live and after a reload @R-6.1",,,,
 web/e2e/devices/waiting.spec.ts > a task that needs GitHub asks for the connection in its chat and goes on with a stored token,,,,
 web/e2e/devices/whiteboard-task.spec.ts > the task board and its history @R-12.1 @R-12.3 @R-12.7,,,,
+web/e2e/environment-run.spec.ts > a run keeps its pace over the API requests,,,,
 web/e2e/environment-run.spec.ts > every shared spec passes in the run mode with the versioned list of requests,,,,
 "web/e2e/environment-run.spec.ts > the request guard stops everything else before it leaves, logs it and fails the test",,,,
 web/e2e/errors.spec.ts > a browser without passkeys or Ed25519 gets the unsupported page with what is missing,,,,

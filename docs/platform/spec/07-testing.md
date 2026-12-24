@@ -911,6 +911,10 @@ Every other spec runs in `ci` only.
   Another host, a write, an unlisted path, a WebSocket, an event stream or a connection of the test code is blocked, logged and fails the test.
   The browser runs behind a local proxy that refuses everything, so a request that bypasses the guard, for example of a worker, ends there and fails the test too.
   WebRTC and WebTransport, which such a proxy does not carry, are switched off in every page; a page that opens one fails the test.
+- **Its pace**: a run sends at most 20 API requests (`/v1/`) in any 60 s, below the hub's limit of 30 a minute for an anonymous source; in `ci` it has no pace.
+  It waits before a test only, until there is room for the API requests the test may send: 3, or the number its `topic(...)` names; one more is blocked and fails the test.
+  The wait is in `waited_ms` of the `test` record, not in its `duration_ms`, not in a request's times and not in the timeout of the test.
+  Each further 20 requests take a minute, so all shared specs together send at most 45.
 - **The log**: JSON lines on stdout with the types `run`, `test`, `step`, `request`, `console` and `error`.
   Each request has its waiting time (`wait_ms`); values that may be secret are removed.
   The log is all a run keeps: no trace, no screenshot, no page of a failed test and nothing a test prints.

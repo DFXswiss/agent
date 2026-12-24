@@ -24,6 +24,7 @@ interface Configuration {
   readonly specs: readonly string[];
   readonly allowed?: readonly AllowedRequest[];
   readonly timeoutMs?: number;
+  readonly pace?: { readonly requests: number; readonly windowMs: number };
 }
 
 interface Outcome {
@@ -103,6 +104,9 @@ test('every shared spec passes in the run mode with the versioned list of reques
       order: expect.any(Number),
     });
   const requests = of(log, 'request');
+  // on a running system each further 20 of them take a minute, and livecheck-run stops a run after 200 s
+  const api = requests.filter((line) => new URL(String(line.url)).pathname.startsWith('/v1/'));
+  expect(api.length, 'API requests of a run').toBeLessThanOrEqual(45);
   expect(new Set(requests.map((line) => new URL(String(line.url)).origin))).toEqual(new Set([baseURL]));
   // every answered request has the waiting time the guard measured
   for (const line of requests.filter((entry) => entry.outcome === 'finished'))
@@ -116,6 +120,39 @@ test('every shared spec passes in the run mode with the versioned list of reques
       ),
   );
   expect(unused).toEqual([]);
+});
+
+test('a run keeps its pace over the API requests', async ({ browserName: _browserName }) => {
+  const received: number[] = [];
+  const server = createServer((request, response) => {
+    if (request.url === '/v1/health') received.push(Date.now());
+    response.end('{"version":"1","commit":"abc"}');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { log, kept } = await runOn({
+      origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      specs: ['environment-checks/pace.check.ts'],
+      allowed: ['/v1/health', '/build-manifest.json'].map((path) => ({ method: 'GET', path, why: 'a check' })),
+      pace: { requests: 4, windowMs: 6_000 },
+    });
+    const tests = of(log, 'test');
+    expect(tests.map((line) => line.result)).toEqual(['passed', 'failed', 'passed']);
+    expect(String(tests[1]!.error)).toContain('more than the 3 API requests the topic of the test names');
+    // the reporter's one, then three tests with 3, 3 and 1; the times of arrival differ a little from those of sending
+    expect(received).toHaveLength(8);
+    received.slice(4).forEach((time, index) => expect(time - received[index]!).toBeGreaterThan(5_900));
+    // the wait is longer than the timeout of the tests and stands in no measured time
+    expect(tests[1]!.waited_ms).toBeGreaterThan(4_000);
+    for (const line of tests) {
+      expect(line.duration_ms).toBeGreaterThan(0);
+      expect(line.duration_ms).toBeLessThan(4_000);
+    }
+    for (const line of of(log, 'request')) expect(line.total_ms ?? 0).toBeLessThan(2_000);
+    expect(kept).toEqual([]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test('the request guard stops everything else before it leaves, logs it and fails the test', async ({
