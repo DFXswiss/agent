@@ -31,13 +31,13 @@ from uuid import UUID
 import pytest
 
 from agent_hub.http import limits
-from agent_hub.tasks import query
+from agent_hub.tasks import kept, query
 from agent_hub.tasks.query import Reader
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks import query_cost_scene as large
-from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.tasks.support import Desk, settle_counts
 
 BUDGET = 5.0
 """Seconds one request of the worst trees may take: seven times the slowest measured (0.7 s), so a slower machine
@@ -47,6 +47,14 @@ ORDER = [{"field": "priority", "dir": "desc"}, {"field": "closed", "dir": "asc"}
 SEEDED = ("hub.task", "hub.task_attention", "hub.task_link")
 """The tables `query_cost_scene.seed` fills, quieted before the first timed request (`tests/platform/hub/quiet.py`,
 CONTRIBUTING)."""
+COUNTED = (
+    "hub.task_count_key",
+    "hub.task_count",
+    "hub.task_count_closed",
+    "hub.task_count_by",
+    "hub.task_count_by_closed",
+)
+"""The tables the job `tasks.counts` fills when it counts the seeded workgroup (`settle_counts`), quieted as well."""
 
 pytestmark = pytest.mark.timing
 
@@ -154,8 +162,15 @@ def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
     """Every worst tree of the module docstring through the routes; the five slowest and the sum are recorded with
     the test (`record_property`) and printed."""
     desk, scene = seeded
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     writer = desk.scene.writer
+    # The counters without a query read the counts the hub keeps (ADR-108 section 1b, inventory V67). Until the job
+    # `tasks.counts` has counted the workgroup they answer no figure over more than `kept.PRESENT_MAX` tasks, so the
+    # job counts it first, as after a deploy; every tree with a query below reads its tasks as before.
+    plain = writer.browser.get(f"/v1/orgs/{desk.org}/tasks/counts")
+    assert scene.tasks + 1 > kept.PRESENT_MAX
+    assert (plain.status_code, plain.json()) == (200, {"counting": {"reason": "building"}}), plain.text
+    settle_counts(desk)
+    quiet(migrated_db, *SEEDED, *COUNTED)  # the seed's and the job's checkpoints and autovacuum before the first call
     taken: list[tuple[float, str]] = []
 
     def asked(name: str, tree: dict[str, Any] | None, *, listed: bool = False, **params: str) -> Any:

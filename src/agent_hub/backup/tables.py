@@ -504,8 +504,13 @@ RULES: tuple[TableRule, ...] = (
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
-    # the binding of a login request to its record (migration 20261224005232_request_binding), with its request
-    TableRule("request_binding", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
+    # the binding of a login request to its record (migration 20261224005232_request_binding), with its request;
+    # append-only: the writer may select and insert, never update or delete
+    TableRule(
+        "request_binding",
+        "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))",
+        append_only=True,
+    ),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     # the orders of the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03, migration
@@ -893,6 +898,16 @@ EXCLUDED: Mapping[str, str] = {
     "task_count_job": (
         "the one row of the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept),"
         " which the job enters at its first pass: a restored hub's job starts it again"
+    ),
+    "task_count_by": (
+        "the kept counts per workgroup, dimension (person, topic, owner, pair, responsible person), value and key,"
+        " derived from hub.task and hub.task_attention (ADR-108 section 1b part 2, migration"
+        " 20261223162335_task_counts_by): the job tasks.counts counts a restored hub's workgroups again"
+    ),
+    "task_count_by_closed": (
+        "the kept counts of the closed tasks per dimension, value and quarter hour, derived from hub.task and"
+        " hub.task_attention (ADR-108 section 1b part 2, migration 20261223162335_task_counts_by): the job"
+        " tasks.counts counts them again"
     ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"

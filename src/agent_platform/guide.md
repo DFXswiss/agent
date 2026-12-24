@@ -918,7 +918,10 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 #   missing) or fields_locked: true (labels then [])
 # plan: what went to the hub (hub: IDs, codes, numbers and days, never a name or the text) and whether a part was evaluated
 #   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
-#   those scanned (source scan, with scanned, locked and complete - never a figure of the hub); locked counts the
+#   those scanned (source scan, with scanned, locked and complete - never a figure of the hub); while the hub counts
+#   the tasks again, count is {"source": "hub", "counting": {"reason": "building"|"marked"}} without a total (an
+#   empty or order-only query): the tasks are listed as read, say that they are being counted, never give a figure,
+#   and ask again shortly; locked counts the
 #   scanned rows passed over because a field the query reads is locked for you: each may belong to the result
 # query_invalid: problem names what is wrong (with position or field); not_evaluable: the query mixes, under OR or
 #   NOT, a sealed field with a predicate only the hub can evaluate - join the two with AND
@@ -3023,6 +3026,7 @@ contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page an
 `counts` is null while no single request
 can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
 as the web client's counters wait then.
+`counts` is `{"counting": {"reason": "building" | "marked"}}` while the hub counts those tasks again (contracts/changes/KEPT-COUNTS.md): say that they are being counted, never give a figure for them.
 
 Answer or approve only what your user decided; never decide a business decision for them.
 What follows plainly from

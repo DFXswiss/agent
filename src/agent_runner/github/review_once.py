@@ -352,22 +352,27 @@ async def checked(request: PrecheckRequest) -> PrecheckResult:
     """The pre-check of `github.comment` (module docstring): the comment gate, then the facts of the review comments
     into the pre-check data; the registration carries them to the hub, which decides on a repetition. The only refusal
     here is the guard's own: a review block the guard does not read is refused locally with `params_invalid` and the
-    guard's reason (`unreadable`), as the executor's guard check would refuse it; nothing else is refused."""
+    guard's reason (`unreadable`), as the executor's guard check would refuse it, before the comment gate; nothing else
+    is refused."""
     # the registration imports this module for its facts; the pre-check's modules import the operations' modules
     from agent_runner.github import identity, ops, text_gate  # noqa: PLC0415
     from agent_runner.operations import extensions  # noqa: PLC0415
 
-    result = await text_gate.checked(request)
     params = request.params
     body = str(params.get("body", ""))
     flagged = params.get("a38_review") is True
-    if text_rules.kind(body, a38_review=flagged) != text_rules.REVIEW:
+    review = text_rules.kind(body, a38_review=flagged) == text_rules.REVIEW
+    reason = unreadable(body) if review else None
+    if reason is not None:
+        # the guard would not count it: a local rejection with the guard's reason, never `review_duplicate` - before the
+        # comment gate, whose name rule would otherwise refuse the record's model names first: a block that does not
+        # parse lets no verified model through (`a38_models.pass_lanes`), so broken JSON read as a vendor-name refusal
+        # (test (a) of 2026-12-23, gap 4)
+        raise extensions.CheckFailed("params_invalid", pointers=["/params/body"], message=f"{REFUSED}{reason}.")
+    result = await text_gate.checked(request)
+    if not review:
         facts = NOT_A_REVIEW
     else:
-        reason = unreadable(body)
-        if reason is not None:
-            # the guard would not count it: a local rejection with the guard's reason, never `review_duplicate`
-            raise extensions.CheckFailed("params_invalid", pointers=["/params/body"], message=f"{REFUSED}{reason}.")
         try:
             async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
                 facts = await read_facts(
