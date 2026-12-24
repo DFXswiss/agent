@@ -796,9 +796,7 @@ def test_a_refresh_that_raised_in_a_begin_keeps_no_slot(rig: Rig, monkeypatch: p
     asyncio.run(body())
 
 
-def test_a_refresh_that_raised_after_one_that_returned_keeps_no_slot(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_refresh_that_raised_after_one_that_returned_keeps_no_slot(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #2462 at 5f98960: an earlier pull's refresh returned (`asked` is set), a later pull's refresh raises
     in a scope's begin; a slot met after it in that pull is not kept with the state of the earlier refresh (`asked` is
     cleared when a refresh starts), and the next pull asks again."""
