@@ -428,6 +428,18 @@ async def task_commits(conn: AsyncConnection[Any], task_id: str) -> set[str]:
     return {sha for sha in found if sha is not None}
 
 
+async def commit_result(conn: AsyncConnection[Any], task_id: str, sha: str) -> dict[str, Any] | None:
+    """The result of the task's succeeded `github.commit` that created `sha` **on this device**, the newest first; the
+    one of another device is `results.commit_result`."""
+    cur = await conn.execute(
+        "SELECT result FROM runner.operation WHERE task_id = %s AND type = 'github.commit' AND state = 'succeeded'"
+        " AND result->>'commit_sha' = %s ORDER BY id DESC LIMIT 1",
+        (task_id, sha),
+    )
+    row = await cur.fetchone()
+    return None if row is None else dict(row[0])
+
+
 async def lock_session(conn: AsyncConnection[Any], session_id: str) -> None:
     """Serialise the holds of one session until the end of the transaction (flood limits, KOR-25)."""
     await conn.execute("SELECT pg_advisory_xact_lock(hashtext('runner.operation.hold'), hashtext(%s))", (session_id,))

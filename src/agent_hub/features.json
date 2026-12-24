@@ -641,6 +641,14 @@
         "local": true
       }
     },
+    "hub_self_merge": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "pr_outcomes_book": {
       "environments": {
         "dev": false,
@@ -668,6 +676,14 @@
     "org_program_subscriptions": {
       "environments": {
         "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "hub_leads_pulls": {
+      "environments": {
+        "dev": false,
         "stg": false,
         "prd": false,
         "local": true

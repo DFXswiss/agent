@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["scope_id", "uuid"],
+    ["wg_id", "uuid"]
+  ],
+  "primary_key": ["scope_id", "wg_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the projections of the audit rows the five reports read, kept by the job reports.project, and their cursor",
+      "(ADR-906 section 7, migration 20261219174310_reports)"
+    ],
+    "primary_key": [
+      "the series of the reports per scope, workgroup and quarter hour (ADR-906 section 7, 20261219174310_reports)"
+    ],
+    "writer": [
+      "the six projection tables the cursor reads from the audit are deleted by agent-hub reports-reset alone and take",
+      "the full grant (ADR-906 section 7, migration 20261219174310_reports)"
+    ]
+  }
+}

@@ -814,6 +814,19 @@ agent-platform sprint archive --org <org_id> --sprint <sprint_id>      # a plann
 agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>
 # refused with hub_refused/conflict reason sprint_active: the board has an active sprint; complete it first
 # board archive / board save --mode kanban refused with reason sprint_tasks: archive some planned sprints first
+agent-platform report burndown --org <org_id> --sprint <sprint_id>    # per day what is left, and the ideal line
+agent-platform report burnup --org <org_id> --sprint <sprint_id>      # per day the scope and what is done
+agent-platform report velocity --org <org_id> --board <board_id>      # the closed sprints: committed and completed
+agent-platform report flow --org <org_id> --topic <topic_id> --from 2026-11-01 --to 2026-11-30   # tasks per status
+agent-platform report created --org <org_id> --topic <topic_id>       # created against resolved, the last 30 days
+# the tool joins the hub's pages (at most 20): a topic's figures and running sums cover every day read, as one page would
+# a report of more pages answers "complete": false with "continue": the command that reads on from the first day missing
+# each page is its own request and snapshot: a change the hub projects between two pages shows from the later page on,
+# within the lag every page names ("projected_at", "current"); the joined answer names those of the last page
+# "rebuilding": true: the hub's projection is being built (first start, or after agent-hub reports-reset) - no figures,
+#   "complete": false and "continue" the same command to run again later; no figures of earlier pages are joined to it
+# "rebuilding": true that lasts: an operator's agent-hub reports-reset may have stopped half way;
+#   the job then projects nothing and only logs a warning each pass until the operator runs agent-hub reports-reset again
 ```
 
 A sprint holds a bounded number of tasks, so every act on a sprint answers quickly; a refusal names the bound
@@ -1316,6 +1329,8 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 ```
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
+While the hub has the switch `hub_self_merge` on, it merges every finished pull request into `develop` by itself and at once, and takes a finished draft nobody works on out of draft first: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
+The commands below then serve what the hub does not merge by itself, and show what it does.
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.

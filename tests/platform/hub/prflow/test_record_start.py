@@ -20,6 +20,7 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import dispatch, jobs, start, store
 from agent_hub.records.store import Finding
@@ -495,3 +496,60 @@ def test_off_a_record_s_head_is_planned_as_before(
     context = SimpleNamespace(pool=hub_pool, clock=lambda: now, config=SimpleNamespace(features=off))
     jobs.sweep(context)
     assert _dispatches(owner) == before
+
+
+@pytest.mark.parametrize("repo", [AGENT, WALLET])
+def test_a_run_its_time_limit_ended_is_started_exactly_once_more(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    repo: str,
+) -> None:
+    """The start on kept facts and the second start after a time limit (`plan.TIME_LIMIT`, switch `hub_leads_pulls`)
+    together: the second start waits while the facts are out of date instead of being spent as stale, goes out once with
+    the next fresh facts, and no later pass starts the head again, on fresh facts or on kept ones."""
+    on = features.Switches(
+        "local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION, features.HUB_LEADS_PULLS})
+    )
+    monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, repo)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), on, now=now)
+    dispatcher = Dispatching(listed=LISTED)
+
+    def sent() -> list[tuple[str, Any]]:
+        return [(write.kind, write.detail.get("reason")) for write in dispatcher.writes]
+
+    def red(state: str) -> None:
+        _facts(owner, scene, state, checks="failure", red_checks=True, light_missing=False)
+        owner.execute(
+            "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s",
+            (json.dumps({"check_details": {"not_started": [], "helpers": [], "time_limit": [41]}}), scene.repo),
+        )
+
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60)
+    assert sent() == [("ci_dispatch", None)]
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'unit', 'completed', 'cancelled', 41, now())",
+        (uuid7(), scene.org, scene.repo, HEAD),
+    )
+    red("current")
+    at = now + timedelta(seconds=120)
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=on)))
+    for state in ("aged", "changed", "throttled", "moved"):
+        red(state)  # the second start is planned, and the facts went out of date before it was sent
+        _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=240)
+        assert sent() == [("ci_dispatch", None)], state
+    owner.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reader_reset_at = NULL WHERE id = %s",
+        (scene.repo,),
+    )
+    red("current")
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=270, last=1500)
+    for state in ("aged", "moved"):
+        red(state)
+        _passes(hub_pool, now, monkeypatch, dispatcher, first=1530, last=2400)
+    assert sent() == [("ci_dispatch", None), ("ci_recover", "time_limit")]

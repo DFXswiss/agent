@@ -483,6 +483,10 @@
           "type": "boolean",
           "description": "ML-06, first part (contracts/changes/ML-06.md, ADR-2020 D-2020-7 and D-2020-9): the guest of a work VM speaks to the hub itself - the routes POST and GET /v1/device/guest-links, POST /v1/device/guest-links/end, POST /v1/guest/enroll and POST /v1/guest/health; a device takes a link the hub reads live as the VM's answer instead of asking the VM itself; off, the routes do not exist and every device asks its work VMs itself as before; absent from a hub older than the feature, which a client reads as off"
         },
+        "hub_self_merge": {
+          "type": "boolean",
+          "description": "docs/pull-request-lifecycle.md, \"The hub merges by itself\" (KONZEPT E-60, supplement of 2026-12-24): the hub merges every finished pull request into an allowed base by itself - no class of ADR-1276 is needed, and a finished draft no session works on is taken out of draft first; off, the hub decides as before; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "pr_outcomes_book": {
           "type": "boolean",
           "description": "ADR-1316 P8, second slice: the comparison's pass books the hub's own outcome of each covered link of an open task whose kind differs, and the device's report of a link the hub booked is counted per day as agreeing or differing instead of written while the link stays covered, and taken again once it left coverage, except over a merge the hub booked; off, every device report books as before; absent from a hub older than the feature, which a client reads as off"
@@ -494,6 +498,10 @@
         "central_images": {
           "type": "boolean",
           "description": "ML-05 of docs/platform/runner-host-inventory.md (ADR-2020 D-2020-8, contracts/changes/ML-05.md): the images of the VMs are built once by the hub's order in a build VM on an eligible runner device, kept by a central executor and fetched by every device by their address and SHA-256 (GET /v1/device/images, POST /v1/device/image-builds/{id}/report, POST /v1/platform/image-builds, GET /v1/platform/images); off, none of these routes exists and every device builds its images as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "hub_leads_pulls": {
+          "type": "boolean",
+          "description": "ADR-1417 addendum of 2026-12-24 (contracts/changes/ADR-1417.md): the hub leads every open pull request of a task in the core repositories - it switches the working mode coordinator on for the responsible task (way hub), asks for the quick checks before Review 1, orders conflicts at once and names a reason for every wait; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "org_kas": {
           "type": "boolean",

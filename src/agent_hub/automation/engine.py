@@ -225,18 +225,21 @@ def _fields_events(
     connection: Connection, row: Mapping[str, Any], detail: Mapping[str, Any], base: Mapping[str, Any]
 ) -> list[Event]:
     """The events of a `task.fields` row: a field changed per named field, a status change, and the children done
-    of the parent of a task it completed."""
+    of the parent of a task it completed. A `status_id` the row names with `STATUS_KEPT` is the own status a move to
+    another topic kept, unchanged (WM-12, ADR-906 section 7): no status changed, so it gives neither a status change
+    nor a field changed of `status_id`; the move's other fields are events as always."""
     if "cause" in detail:
         # a move under the container rule or a sub-task that followed its parent: the hub's consequence of a change of
         # configuration or of the parent, which tells no watcher either (ADR-906 section 9)
         return []
     own = f"seq:{row['seq']}"
+    kept = detail.get(fields.STATUS_KEPT) is True
     found = [
         Event(trigger=catalog.FIELD_CHANGED, key=own, field=name, **base)
         for name in catalog.trigger_fields()
-        if name in detail
+        if name in detail and not (kept and name == fields.STATUS_ID)
     ]
-    if "status" in detail or "status_id" in detail:
+    if "status" in detail or ("status_id" in detail and not kept):
         found.append(Event(trigger=catalog.STATUS_CHANGED, key=own, **base))
     if detail.get("status") == fields.COMPLETED and "parent_id" not in detail:
         # a request that completes the task and gives it another parent is a move (cases (b) and (c) of the state
