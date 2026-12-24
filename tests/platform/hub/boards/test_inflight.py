@@ -271,8 +271,8 @@ def test_random_moves_beside_creates_in_flight_follow_the_model(desk: Desk, seed
             else:
                 task, anchor = chooser.sample(seen, 2)
                 after = chooser.random() < 0.5
-                one_move = partial(move, desk, task, after=anchor) if after else partial(move, desk, task, before=anchor)
-                _ok(_moved(desk, model, held, one_move))
+                single = partial(move, desk, task, after=anchor) if after else partial(move, desk, task, before=anchor)
+                _ok(_moved(desk, model, held, single))
                 model.moved([task], anchor, after=after)
             assert [task for task in _ordered(desk) if task in model.visible] == model.order()
         for one, stack in held:
