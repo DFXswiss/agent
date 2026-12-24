@@ -742,6 +742,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.images",
+      "group": "read"
+    },
+    {
       "action": "read.device.central_secrets",
       "group": "read"
     },
@@ -1167,6 +1171,10 @@
     },
     {
       "action": "read.device.guest_links",
+      "group": "read"
+    },
+    {
+      "action": "read.device.images",
       "group": "read"
     },
     {
@@ -2347,6 +2355,10 @@
     },
     {
       "action": "rule.archive",
+      "group": "settings"
+    },
+    {
+      "action": "rule.switch",
       "group": "settings"
     },
     {

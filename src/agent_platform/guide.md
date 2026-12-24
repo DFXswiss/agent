@@ -755,6 +755,7 @@ agent-platform type save --org <org_id> --level standard --icon feature --name F
 agent-platform type archive --org <org_id> --type <type_id>           # stays on the tasks that hold it
 agent-platform type unarchive --org <org_id> --type <type_id>
 agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,-task   # admins; - hides one; own types by name
+agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug --expected-version 3   # the version you read; a newer one: version_conflict
 agent-platform topic key --org <org_id> --topic <topic_id> --set SEC  # admins; the old prefix keeps resolving
 agent-platform topic keys-start --org <org_id> --topic <topic_id>     # admins, once; --adopt <field> [--apply]
 agent-platform task hierarchy --task SEC-12 --type subtask --parent SEC-3   # --parent none, --color purple (an epic)
@@ -815,6 +816,12 @@ the whole organization, run by the hub with the rights of the admin who saved th
 Admins save and archive rules; every member reads them and their runs.
 A rule offers an agent but starts none: the person it offers it to answers the offer and starts the agent with a prompt.
 Names and descriptions of rules are encrypted here.
+A save replaces the version it names (`--expected-version`, the one `automation show` answered; without it the version
+read right before the save): a rule saved since is refused with hub_refused/version_conflict and nothing is written;
+read it again.
+`topic types --offer` takes `--expected-version` the same way.
+`automation switch --state on|off` changes the switch alone and checks no person the rule names again, so a rule that
+names a person who left the organization is switched like any other; the rule keeps the admin who saved it last.
 
 ```sh
 agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
@@ -822,7 +829,9 @@ agent-platform automation save --org <org_id> --template <template> --name "Done
 agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
 agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules; figures: on, off, archived, live (not archived; null from an older hub); full_reason: live or stored
 agent-platform automation show --org <org_id> --rule <rule_id>
+agent-platform automation save --org <org_id> --rule <rule_id> --expected-version 2 --trigger task_created --action '{"kind":"offer"}'   # the version show answered
 agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks; total: the hub's count (10001: more than 10000; null from an older hub)
+agent-platform automation switch --org <org_id> --rule <rule_id> --state off   # the switch alone; also a rule naming a person who left
 agent-platform automation archive --org <org_id> --rule <rule_id>
 agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
 agent-platform task offers --task SEC-12                      # the offers to start an agent on a task
@@ -1204,6 +1213,7 @@ Sessions run lint, formatting and tests of public and private repositories as te
 fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
 (ADR-552).
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
+While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
 The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a head) runs only after Review 1 of that head without a merge blocker; the platform holds it until then, and before it a session runs only targeted tests of the changed files (ADR-655).
 In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
 The one exception are the CI checks of the release

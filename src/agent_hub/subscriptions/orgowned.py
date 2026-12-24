@@ -230,7 +230,9 @@ _PENDING_FURTHER = (
 `subscription_transfer_item_further_pending` (the migration `20261223172212_subscription_transfer_item_further`), no
 join: an item is marked `further` when it is inserted, and a deleted record ends its pending items (the trigger
 `credential_ends_transfer_items`), so every row read counts, and a start keeps their number within `MAX_ITEMS`. A
-pending item of a record of `PROGRAM_KINDS` is no further subscription and is not read."""
+pending item of a primary record of `PROGRAM_KINDS` is no further subscription and is not read; the store would mark one
+of an organization's further record of the kind (`20261224093007_org_program_subscriptions`), which no job moves
+(`movable`)."""
 
 
 def _lock_owners(connection: Connection, user: UUID, org: UUID) -> None:

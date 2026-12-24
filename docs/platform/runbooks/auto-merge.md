@@ -287,7 +287,10 @@ every pull request a person set `off`.
     coordinator role is registered for the organization (`prflow.live.WRITER`, `OrgWriters.writer_of`, ADR-1759
     section 7; the merge executor's `merge` token never writes Ready, ADR-1939 section 2)
   - Remedy: a person marks the draft ready (or pushes a new head); for the writer an operator registers the
-    organization's coordinator-role writer, after which the hub writes the Ready of a head still a draft by itself
+    organization's coordinator-role writer, after which the hub writes the Ready of a head still a draft by itself;
+    while the switch `pull_records_outside_hub` is on, the hub's start registers a Ready-only writer for the
+    organization of its installation itself (`prflow.ready_writer`, docs/platform/pull-request-records.md, "The hub
+    acts outside the core repositories")
 - Audited, not told: `not_ready` with `ready_writer_unavailable` for a watching runner below version 7 or of an unknown
   version
   - Meaning: such a runner's own Ready rule would judge Review 2 with the base's `review2_model`, so the hub gives it no

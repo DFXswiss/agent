@@ -57,7 +57,7 @@ from agent_hub.errors import HubError
 from agent_hub.github_budgets import breakdown, capacity, store, view
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.models.dfx import platform_device
+from agent_hub.models.dfx import PLATFORM
 from agent_hub.platform.fleet import require_admin
 
 router = HubRouter()
@@ -215,9 +215,11 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
     apps = [(found.slug, tuple(found.events)) for found in body.apps]
     owners = [(found.owner, found.open) for found in body.owners]
 
+    # only platform devices report: the kind read with the key, no further statement (`keys.resolve_device`)
+    if principal.attributes.get("kind") != PLATFORM:
+        raise HubError("forbidden")
+
     def work(connection: Any) -> dict[str, Any]:
-        if not platform_device(connection, device):
-            raise HubError("forbidden")
         store.record(connection, device, items, now)
         store.record_apps(connection, device, apps, now)
         store.record_owners(connection, device, owners, now)

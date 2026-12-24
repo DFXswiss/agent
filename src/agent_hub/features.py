@@ -258,6 +258,11 @@ device state names `run_vm_lifetime` (the bound of 5400 s and its windows),
 and the runner ends the setup and the job of a `test.run` or a CI
 check by then on the host's clock, bounds the collection of its output and deletes its VM at once. Off, the device state
 names it null and the runner works as before. No route is behind it."""
+TEST_RUN_FILES = "test_run_files"
+"""A `test.run` hands over named result files and takes those of earlier runs of its task (ADR-2488,
+`agent_hub.sessions.run_files`): the device state names `test_run_files` (the limits and the time they are kept) and
+the runner takes the files out of the run's VM before it deletes it. Off, the device state names it null and a run
+that names files is refused. No route is behind it."""
 WARM_VM_POOL = "warm_vm_pool"
 """The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
 addendum) and its warm work VMs (`decisions.pool.workvm`) ready before any demand, as before; off, the device state
@@ -533,6 +538,16 @@ against that row (`agent_hub.operations.review_records`), without a comparison w
 the overview (`hub.core_repo.coordinated` false) keeps its review comments (`not_core`). Off, a pull request outside the
 core repositories behaves exactly as before: its review stays a comment, the device names nothing more and the routes
 answer `404` for it."""
+PULL_RECORDS_OUTSIDE_HUB = "pull_records_outside_hub"
+"""The hub acts itself for the pull requests outside the core repositories (docs/platform/pull-request-records.md, "The
+hub acts outside the core repositories"; `agent_hub.records.outside_read`, `agent_hub.records.outside_write`). It acts
+only while `pull_records` and `pull_records_all_repositories` are on as well. On, the reader `pulls.read` reads the open
+rows of `hub.pull_record_pull` in the repositories the hub's existing installation reaches, check H3e decides a Ready of
+such a pull request from that read and its review records instead of `not_coordinated`, the job
+`records.outside_write` marks an accepted one ready, and the hub's start registers the Ready-only writer of the
+installation's organization (`agent_hub.prflow.ready_writer`, not while `hub_pr_live` is on), which also lets the hub
+write Ready in the core repositories. Off, all of that is exactly as before: nothing reads GitHub for such a pull
+request, H3e answers `not_coordinated` and no writer is registered."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -571,6 +586,21 @@ allowed base needs no class of ADR-1276 any more - the class stays recorded info
 draft no session works on out of draft by itself. Every other condition holds as before, and nothing here merges into
 `staging` or `main`. It acts only where the hub hands merges to its executor (`agent_hub.merging.policy.hands_over`).
 Off, every decision is as before. No route is behind it."""
+CENTRAL_IMAGES = "central_images"
+"""The images of the VMs are built once by the hub's order and fetched by their digest (ADR-2020 D-2020-8, package ML-05
+of docs/platform/runner-host-inventory.md, contracts/changes/ML-05.md, `agent_hub.images`): an operator orders the
+build of an image of a commit (`POST /v1/platform/image-builds`), the job `images.loop` places its build VM on an
+eligible runner device and names the central executor that keeps the image, the device and the executor read their
+part (`GET /v1/device/images`) and report it (`POST /v1/device/image-builds/{id}/report`), and a stored image becomes
+the current one of its kind, fetched by its address and SHA-256; the job retires all but the two newest of a kind and
+queues the launcher's delete of a retired image a device still holds, and the scheduler's occupancy counts every live
+build on its device (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`). Off, none of the four routes exists, the job reads
+and writes nothing and the occupancy runs no statement of it; every device builds its images as before, and the rows
+stay stored. Switched on again, the job's loss check reaches every live build in turn and ends or places again what
+went stale. All twelve request paths that count the occupancy have their own timing scenes with it off and on, which
+`tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes run
+only in the heavy suite platform-runner, which the owner decided is not started, so they have not run and their values
+are not measured."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -611,6 +641,7 @@ FEATURES = (
     MERGE_CRITERIA_HUB,
     STEP_CONFIRMATION,
     RUN_VM_LIFETIME,
+    TEST_RUN_FILES,
     WARM_VM_POOL,
     ORG_SUBSCRIPTIONS,
     FLEET_DEVICE_HARDWARE,
@@ -645,6 +676,7 @@ FEATURES = (
     PULL_RECORDS_RELEASE,
     PULL_RECORDS_VISUAL_REVIEW,
     PULL_RECORDS_ALL_REPOSITORIES,
+    PULL_RECORDS_OUTSIDE_HUB,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
     CI_START_ACTION,
@@ -652,6 +684,7 @@ FEATURES = (
     GUEST_HUB_LINK,
     HUB_SELF_MERGE,
     PR_OUTCOMES_BOOK,
+    CENTRAL_IMAGES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

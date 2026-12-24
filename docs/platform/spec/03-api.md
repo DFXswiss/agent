@@ -2430,11 +2430,15 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
   - Body / response: `{}` → `{type}`: an archived type stays on its tasks and is offered no more; restoring needs room among the live types
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/types`
   - Right: org:member
-  - Body / response: → `{topic: {topic_id, listed, types:[{issue_type, type_id|null, hidden}], offered, hidden}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries (the query's LIMIT).
+  - Body / response: → `{topic: {topic_id, listed, types:[{issue_type, type_id|null, hidden}], offered, hidden, version}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries (the query's LIMIT).
+    `version` is the version of the list (`hub.topic_type_list`, counted once per transaction that changed it; 0: no list), which a write names as `expected_version`.
     A route of its own beside `GET …/topics/{topic}/work`: the list is read and written whole by admins and grows to 105 entries, while `topic_work` is the small summary of a topic that `GET …/topics/work` pages through
 - Endpoint: `PUT /v1/orgs/{org}/topics/{topic}/types`
   - Right: org:admin
-  - Body / response: `{types:[{issue_type, type_id?, hidden?}]}` → the same: the full list, each built-in code or own type once (`400` at `/types/<i>`), a stored entry never left out and at least one not hidden (`400` at `/types`), a new own type only a live one (`400` at `/types/<i>/type_id`)
+  - Body / response: `{types:[{issue_type, type_id?, hidden?}], expected_version?}` → the same: the full list, each built-in code or own type once (`400` at `/types/<i>`), a stored entry never left out and at least one not hidden (`400` at `/types`), a new own type only a live one (`400` at `/types/<i>/type_id`).
+    `expected_version` (0 to 2147483647), as the workflows and boards take theirs: the version of the list the caller read, 0 for none yet; another stored version is `409 version_conflict` with `detail.expected`, the stored one, and nothing is written - read under the organization's configuration lock and the list's row locks.
+    A list at the highest version (2147483647) is changed no more: a write that would change it, with or without `expected_version`, is `409 conflict` `version_exhausted`, nothing audited or written; the stored list again still answers.
+    Absent, the list is written without this check (a client of before the version; the agent tool sends it, the web page adopts it in its own follow-up); the same list again changes nothing and keeps the version
 - Endpoint: `POST /v1/orgs/{org}/topics/{topic}/keys/start`
   - Right: org:admin
   - Body / response: `{items?:[{task_id, number}]}` (at most 2000) → `{keys: {topic_id, started_by, started_at, adopted}}`: starts the topic's keys once (`409 conflict`, `detail.reason` `started`, for a second start);
@@ -2998,13 +3002,23 @@ The contracts are `contracts/changes/WM-14.md`.
   - Body / response: → `{rule}`: `automation_rule {rule_id, org_id, topic_id, trigger, condition, actions, state, version, saved_by, saved_at, created_by, created_at, archived_by, archived_at}`
 - Endpoint: `PUT /v1/orgs/{org}/rules/{rule}`
   - Right: org:admin (write)
-  - Body / response: `{topic_id, trigger, condition, actions, enabled}` → `{rule}`: created under a client-chosen UUIDv7 or replaced whole; the caller becomes `saved_by`, whose rights the rule acts with, and `version` counts the saves.
+  - Body / response: `{topic_id, trigger, condition, actions, enabled, expected_version?}` → `{rule}`: created under a client-chosen UUIDv7 or replaced whole; the caller becomes `saved_by`, whose rights the rule acts with, and `version` counts the saves.
+    `expected_version` (0 to 1000000, the highest version a rule holds), as the workflows and boards take theirs: the version the caller read, 0 for a new rule; another stored version is `409 version_conflict` with `detail.expected`, the stored one (0: no rule of that ID), and nothing is written - checked under the rule's row lock and the organization's configuration lock, before the state.
+    It is also checked before the topic and the people the save names, so a caller whose copy is stale learns that first.
+    Absent, the rule is saved without this check (a client of before the version; the agent tool sends it, the web pages adopt it in their own follow-ups).
     The catalog of ADR-906 §8 decides what a rule takes (`400 request_invalid` with the pointer of the place otherwise): no function of a reader and nothing that names a task in the condition.
     The topic is one of the organization and every person the rule names an active member (`400`); a status is judged at run time.
-    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`, with the limit and usage of the bound the list names as `full_reason`: the stored bound when both are reached); an archived rule is `409 conflict` `state`; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
+    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`, with the limit and usage of the bound the list names as `full_reason`: the stored bound when both are reached); an archived rule is `409 conflict` `state`.
+    A save that would change a rule at version 1000000 is `409 conflict` `version_exhausted`, nothing audited or written; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
 - Endpoint: `POST /v1/orgs/{org}/rules/{rule}/archive`
   - Right: org:admin (write)
   - Body / response: `{}` → `{rule}`: the rule runs no more; a repetition changes nothing
+- Endpoint: `POST /v1/orgs/{org}/rules/{rule}/switch`
+  - Right: org:admin (write)
+  - Body / response: `{enabled, expected_version}` → `{rule}`: the rule's switch alone, under the version the caller read (required, 1 to 1000000); another stored version is `409 version_conflict` with `detail.expected`, an archived rule `409 conflict` `state`, an unknown one `404`, and nothing is written; the switch as it stands changes nothing and keeps the version.
+    A change of a rule at version 1000000 is `409 conflict` `version_exhausted`, nothing audited or written.
+    A change counts `version`, starts the rule on later events only (as a save) and keeps `saved_by`, whose rights the rule acts with; audit row `rule.switch` `{state, version}`.
+    Nothing else of the rule is checked again, its people neither, so a rule naming a person who is no longer a member is switched off and on; switched on, it runs as the job runs it: a notice to that person reaches nobody, an assignment to that person is refused at its action (the run `skipped`), a condition whose actor is that person matches no later change
 - Endpoint: `GET /v1/orgs/{org}/rules/{rule}/runs`
   - Right: org:member
   - Body / response: `?workgroup=&before=&limit=` → `{runs:[automation_run], next_before, total}`: the runs of the rule on the tasks of one workgroup of the organization the caller reads as a member (`workgroup` required; another one `404` like an unknown one), newest first.
@@ -3726,6 +3740,7 @@ row a reader does not see.
     The hub reads them in one statement for the whole device, and only while the device has a session (`agent_hub.placement.density`).
     The runner takes the VMs of `order` first, passes the `withheld` ones over and keeps its room check for every VM - no limit, no refusal, no VM started for the count alone (ADR-1872, 05-runner.md §3.3.3).
     It also names `test_rule`, the test programs whose `workvm_exec` the runner refuses so that they run in a test VM of `test.run` (null while the switch `tests_in_run_vm` is off; ADR-1594, 13-work-vm.md §12.1a).
+    It also names `test_run_files`, the limits and the time of the result files a `test.run` hands over (null while the switch `test_run_files` is off, absent from an older hub: the runner then refuses a run that names files; ADR-2488, 13-work-vm.md §12.2c).
     It also names `question_rule` `{reasons}`, the closed list of what only a person can do (`sign_in`, `missing_access`, `reserved_approval`, `order_conflict`): the runner refuses a `human.question`, `human.approval` or `person.request` of a main session whose `reason` the list does not name
     (`question_needs_reason`, §9) and hands the rule with the start of a main session to a guest of the change `WORK-THROUGH`, which refuses `AskUserQuestion` instead of passing it on; null while the switch `work_through` is off, and absent from an older hub, which an older runner reads past (ADR-2194, `contracts/changes/QUESTION-RULE.md`).
     It also names `warm_pool`, whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs - before any demand: the switch `warm_vm_pool`; false, and absent from an older hub, means VMs only on demand (ADR-1824, 05-runner.md §3.2, 13-work-vm.md §7).
@@ -4305,6 +4320,18 @@ judges only the newest of each device, the one with the highest `seq`.
 - Method and path: `POST /v1/platform/build-rules` **(step P4)**
   - Auth, right: root
   - Answer: body `{item}` (04-crypto.md §4.15i) → `{id, version, result, reason?}`: `stored`, `kept`, `stale`, `conflict` or `refused` with its reason (below); a bad signature `400 params_invalid`; audit `build_rule.put` `{result, version}` when it was stored
+- Method and path: `POST /v1/platform/image-builds` **(ML-05)**
+  - Auth, right: root; only while the feature `central_images` is on
+  - Answer: body `{kind, source_commit, task_id, cpus?, timeout_seconds?, max_bytes?}` → `{result, build}`: `ordered` (every waiting build of the same kind is superseded) or `exists` (the build of this kind and commit that lives or was published; nothing changes) (ADR-2020 D-2020-8, `contracts/changes/ML-05.md`).
+    An unknown task is `404 not_found`, cores outside the catalogue or a time or size limit outside its range `400 request_invalid`.
+    An order without `cpus` gets 1 core, the hub's one default of a VM that names no size (`agent_hub.vm_size.DEFAULT_CPUS`, rule E-78).
+    While another order of the kind runs at the same moment the order is `409 conflict`: the orders of a kind are serialized without a wait, and the operator orders again.
+    While a report or a pass of the job holds a waiting build of the kind, the order is `503 unavailable` with `Retry-After: 1`: it takes the waiting builds it supersedes without a wait and refuses whole, changing nothing.
+    The optional fields are left out or integers; a null is `400 request_invalid`.
+    Each order gets its place in the orders of its kind under that lock (`ordinal`), by which the images of the kind rank.
+- Method and path: `GET /v1/platform/images` **(ML-05)**
+  - Auth, right: root; only while `central_images` is on
+  - Answer: `{builds, images}`: the 50 newest builds and images, newest first, each image with its state `current`, `previous` or `retired` from one read (read resource `platform.images`)
 - Method and path: `GET /v1/device/central-secrets`
   - Auth, right: device:session
   - Answer: `{secrets}`: the items of the newest versions sealed to the asking device, only for a valid central executor that announced `central.secrets` (read resource `device.central_secrets`)
@@ -4924,7 +4951,7 @@ A refused client waits the
 - Frame: `task`
   - Data: task row after a change
 - Frame: `session`
-  - Data: session row + newest transition; after a `usage` item also the session's counter (`usage`) and the task's new `task_usage` (§4.6), computed once per item, so no client reads the totals again; the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's)
+  - Data: session row + newest transition; after a push with `usage` items also the session's counter (`usage`) and the task's new `task_usage` (§4.6), one frame per session and push after its commit, so no client reads the totals again; the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's)
 - Frame: `operation`
   - Data: operation row after a change
 - Frame: `log`
@@ -5456,6 +5483,36 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A link that ended - its VM deleted, superseded by a newer link of the VM that signed in, or older than 7 days (`store.LINK_AGE_MAX`) - is `401 key_revoked` and its report refreshes nothing; a `sent_at` of the contract's form that is no date (February 31) is `400 request_invalid`.
     The report writes under the VM's link lock, which the VM's sign-ins and its end hold as well and which is never waited for: while another request holds it, the report is `429 rate_limited` with `Retry-After: 1`, and a link that ended after the report first read it is `401 key_revoked`, never `nonce_replayed`.
     The report replaces the one before in `hub.guest_link` (no audit row of its own: the generic `request.write`); no content of the VM is sent or stored.
+- Endpoint: `GET /v1/device/images` **(ML-05)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `central_images` is on, else no route (`404`)
+  - Request → Response: no query → `{images, builds, stores}` ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8, `contracts/changes/ML-05.md`).
+    `images` are the current and previous image of each kind with their `address` and SHA-256 and, of the 16 newest retired ones, those the device may delete (none a queued start, a start ended since its launcher report or a live build on it still needs), without address, all from one read.
+    `builds` are the live builds placed on the calling device (at most 8), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images).
+    A build that has not started is among them only while the device announces `vm.image_build` and its runner meets the minimum runner version; otherwise the job places it anew, while a started build stays named and runs on.
+    `stores` are the builds whose image the calling central executor keeps (at most 8, each with its attempt), only while that executor serves images.
+    The placement gives no device and no executor more than 8 live builds, so both lists name every assignment the device may carry out; a build whose task is gone is in neither (the job or its next report ends it `failed` with `no_task`, and nothing of it is published).
+    A device fetches an image from its `address` with a request it signs and checks the SHA-256 before it uses it; no image passes through the hub (read resource `device.images`).
+    An image has an `address` only while its executor serves images (a valid central certificate, online, `central.images` announced, a usable channel reported, by the four conditions of `agent_hub.images.store.usable_channel` listed in `contracts/changes/ML-05.md`), else null.
+    The images of a kind rank by the order of their builds, not by when they were published, and a kind has at most two images that are not retired.
+    The route serves today's runner during the transition; the launcher of ADR-2020 does not read it.
+  - The launcher (ADR-2020 section 3 point 1): a start order of `GET /v1/device/launcher/orders` names its image by `sha256`, `size_bytes` and `address` (`contracts/launcher/objects.json` `$defs/start_image`; the launcher reads `params.image.address`).
+    The hub takes the image from its image registry when it queues the start (`agent_hub.images.store.start_image`, used by the order producer of ML-09), and the order's signature covers it; the images of a launcher's report (`$defs/image`) name no address.
+    No start order is queued while the image has no address, and no route `/v1/device/launcher/images/{sha256}` exists: the hub never serves the bytes of an image.
+    The launcher fetches the image from the address with a request signed with its device key and checks the SHA-256 and the size before use; the central executor that accepts such signed ranged requests is part 2 of ML-05.
+- Endpoint: `POST /v1/device/image-builds/{id}/report` **(ML-05)**
+  - Right: device, `device`: the build's device (`started`, `built`, `failed`) or its executor (`stored`, `refused`), else `404 not_found`; only while `central_images` is on
+  - Request → Response: body of one closed variant per event, `{event, placements}` with `{sha256, size_bytes}` for `built` and `stored` and `{reason}` for `failed` and `refused` (a field of another event, a missing field or a null is `400 request_invalid`) → `{state}`.
+    A report that does not fit the build's state, names another attempt than the build's `placements` or comes from an executor that no longer serves images changes nothing and answers the state.
+    A device's `failed` with `refused` sends a build that is still `placed` (its VM not started) back to wait without that device, and on its fourth placement ends it `failed` with `refused`; after `started` or `built` every `failed` of the device, `refused` too, ends the build `failed` with its reason.
+    Every device that refused the build stays out of its placements for the hub's refusal hold of the central builds (`AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the build loop), each counted from its own refusal, which no later try or placement moves; another eligible device takes the build at once, and a refusing one again once its hold ended (ADR-1774 §1.4).
+    A `built` report larger than the build's `max_bytes` ends it `failed` with `oversized`; the executor's `refused` ends a `built` build `failed` with its reason, its `stored` of another image `failed` with `image_mismatch`, and its `stored` of exactly the reported image publishes it (`hub.vm_image`).
+    A `built` report takes the device's launcher queue lock without a wait and looks for a queued delete of the image's digest: while the lock is held or such a delete is queued, it is answered `503 unavailable` with `Retry-After` and changes nothing, and the device sends the same attempt's report again.
+    The build's row is claimed only for its device or executor and never waited for: any other device is answered `404`, and while another transaction holds the row the report is answered `503 unavailable` with `Retry-After`.
+    A publication takes the kind's lock without a wait: while another transaction holds it, `stored` is answered `503 unavailable` with `Retry-After` and changes nothing, and the executor sends it again.
+    It takes the lock of its SHA-256 the same way, so two builds of different kinds with the same digest never both publish: the second is answered `503` while the first holds it, and ends `failed` after.
+    Whether the executor serves images comes from the record the job verified last (`hub.vm_image_executor`, at most 90 seconds old); the report verifies no certificate and no platform log itself.
+    A stored image whose SHA-256 another build published already ends the build `failed` with `duplicate_image`; the image stays the earlier build's.
+    No audit row of its own (the generic `request.write`); the build's history keeps every change of its state.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: body `{budgets:[{identity, resource, limit, remaining, reset, seen, counted, held, longest, sessions}], apps?:[{slug, events}], owners?:[{owner, open}]}` (at most 64 budgets, 20 Apps, 100 owners;
@@ -5758,6 +5815,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Under the lock of the log query's admission the hub answers `granted: false` while a log query of the task answered or is open (the session stays on the permitted access), else it records the claim (`session.outside_claimed_at`, `outside_claim_position`) and `granted: true`;
     the admission then counts the session as outside until the hub applies a transition of it that changes its state, other than `resuming`, that the device wrote after the claim (a resync report of the current state closes nothing) (an outbox item above `position`).
     A claim the hub does not answer is tried again by the start or resume (a start up to 4 times, a resume up to 10), never answered by a start outside.
+    The hub takes the global audit lock while the claim holds no row and then the session row without waiting: while another writer holds that row (a transition of the session) the claim answers `503 unavailable` with `Retry-After: 1` at once and changes nothing (ADR-1191, `agent_hub.loki.claims`, "Locks").
     A session that is not the device's, unknown or ended is `404 not_found`
 - Endpoint: `POST /v1/device/host/request` **(ADR-904 stage S4a, §4 and decisions 5 and 13)**
   - Right: device:session
@@ -6991,6 +7049,11 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
     `replayed`); an accepted one records the hub's Ready intent, which the hub's writer carries out
     (`agent_hub.prflow.ready`), and the device writes nothing - the result still shows the draft;
+    behind the switch `pull_records_outside_hub` a pull request outside the core repositories with a row of
+    `hub.pull_record_pull` is decided from that row, its review records and the hub's own read instead of
+    `not_coordinated` (`agent_hub.records.outside_ready`, reasons also `guard_sets_ready`, `merge_blockers`,
+    `checks_not_green`, `conflict`, `mergeability_unknown`), and an accepted one marks the row, which the job
+    `records.outside_write` carries out;
     a registration without `ready_target` is refused `params_invalid` from a runner that announced `ready.hub`, and `runner_outdated` from any other runner below version 7 or of an unknown version (H3e, ADR-1932 amendment of 2026-12-22 point 3); towards a hub below `limits.api` 9 a runner of WP-29b refuses `false` on a draft with `ready_rule=hub_outdated` before any write;
     the registration of an older runner of version 7 or later passes as before and keeps its own Ready rule on the device: there `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
     (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model while in effect, ADR-1932 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), whoever asks and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905);

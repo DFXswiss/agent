@@ -63,12 +63,24 @@ var (
 	maxImageBytes = int64(1) << 40
 )
 
-// Image is an image by its digest and size. A start order's image has exactly these fields (imageKeys, `$defs/image`
-// of this revision's contract): one with any other field, also the address #2231 (ML-05 part 2) adds to the contract
-// and the launcher together, is refused `schema`.
+// The address of a start order's image (`$defs/start_image` of contracts/launcher/objects.json, ML-05): the keys of an
+// image that names one, its characters and its length in bytes (the contract's pattern bounds the characters after
+// `https://` to 1 to 2,040, which RE2 cannot repeat, so the length is checked on its own; every character is one byte).
+var (
+	addressKeys    = []string{"sha256", "size_bytes", "address"}
+	addressPattern = regexp.MustCompile(`^https://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+$`)
+	maxAddress     = 2048
+)
+
+// Image is an image by its digest and size. A start order's image has exactly these fields (imageKeys), or these and
+// the address to fetch it from (addressKeys); one with any other field is refused `schema`.
 type Image struct {
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size_bytes"`
+	// Address is the https address the launcher fetches the image from when it does not hold it (the hub signs it into
+	// the order, D-2020-8); "" when the order names none, and then an image the launcher does not hold fails
+	// `image_fetch`.
+	Address string `json:"address,omitempty"`
 }
 
 // Start are the parameters of a start.
@@ -257,10 +269,17 @@ func parseStart(order *Order, params map[string]any) bool {
 		return false
 	}
 	image, ok := params["image"].(map[string]any)
-	if !ok || !exactKeys(image, imageKeys) {
+	if !ok || !(exactKeys(image, imageKeys) || exactKeys(image, addressKeys)) {
 		return false
 	}
 	start := &Start{Network: "platform"}
+	if _, named := image["address"]; named {
+		address, okAddress := text(image, "address", addressPattern)
+		if !okAddress || len(address) > maxAddress {
+			return false
+		}
+		start.Image.Address = address
+	}
 	var okVM, okSHA, okSize, okCPUs, okMemory, okDisk, okBoot, okReserve bool
 	var cpus, memory, disk, reserve int64
 	var bootText string

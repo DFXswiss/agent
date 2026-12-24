@@ -439,6 +439,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the images of the VMs (ADR-2020 D-2020-8, ML-05, 20261223114500_vm_images): hub-wide like the central builds;
+        # the tables are the only record of a build and an image (no audit row of their own, audit/generic_routes.py),
+        # so every change of a build's state and placement and an image's retirement is kept; the hub deletes no row
+        "vm_image_build": (
+            Kept(
+                HUB,
+                ("id",),
+                watched=("state", "reason", "device_id", "executor_id", "sha256"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
+        "vm_image": (Kept(HUB, ("sha256",), watched=("retired_at",), events="UPDATE", changed=True),),
         # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
         # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row; the claim's
         # time a refusal or cancel after it clears and the placement's time and VM size a placement anew overwrites
@@ -782,8 +795,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         # the pull requests outside the core repositories (docs/platform/pull-request-records.md, last step,
         # 20261223213000_pull_record_pull): overwritten by the next registration and by a stored review record, never
-        # deleted; a change of `updated_at` alone keeps nothing
-        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at",)),),
+        # deleted; a change of `updated_at` alone keeps nothing, nor one of the time of the hub's own read
+        # (`read_at`, 20261224101011_pull_record_pull_hub)
+        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at", "read_at")),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
@@ -993,6 +1007,13 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the kept counts of the closed tasks per dimension, value and quarter hour, written only by the job "
             "tasks.counts (20261223162335_task_counts_by)",
         ),
+        "vm_image_executor": (
+            "3c",
+            "the central executors the job images.loop last verified as keepers of VM images, with the time of that"
+            " verification, replaced by each pass, which deletes the rows of the executors it no longer verifies;"
+            " derived from hub.central_certificate, the verified platform log and hub.device, which keep every change"
+            " (ML-05, 20261223114500_vm_images)",
+        ),
         "session_open_count": (
             "3c",
             "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"
@@ -1151,6 +1172,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_stream": ("cursor", "a device's outbox position"),
         "task_counter": ("cursor", "the next task number of an org"),
         "topic_key_counter": ("cursor", "the next key number of a topic and the start of its keys (ADR-906 section 2)"),
+        "topic_type_list": ("cursor", "the version of a topic's list of types, counted up (ADR-906 section 2)"),
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
         "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),

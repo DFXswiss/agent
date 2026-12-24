@@ -3265,6 +3265,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.guest_links": {"properties": {}, "required": []},
     "read.device.launcher_orders": {"properties": {}, "required": []},
+    "read.device.images": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
     "read.device.mailboxes": {"properties": {}, "required": []},
     "read.device.model_credential": {"properties": {}, "required": []},
@@ -3410,6 +3411,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
     "read.platform.build_rules": {"properties": {}, "required": []},
+    "read.platform.images": {"properties": {}, "required": []},
     "read.platform.central": {"properties": {}, "required": []},
     "read.platform.central_secrets": {"properties": {}, "required": []},
     "read.platform.enrollments": {"properties": {}, "required": []},
@@ -3778,6 +3780,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "created": [{"type": "boolean"}],
         },
         "required": ["topic_id", "trigger", "trigger_field", "state", "actions", "version", "created"],
+    },
+    "rule.switch": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["enabled", "disabled"]}],
+            "version": [{"type": "integer", "minimum": 2, "maximum": 1000000}],
+        },
+        "required": ["state", "version"],
     },
     "run_stream.close": {
         "properties": {

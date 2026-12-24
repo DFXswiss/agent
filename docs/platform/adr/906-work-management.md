@@ -470,6 +470,12 @@ the contract changes `contracts/changes/WM-03.md`).
   An own type's level is set once.
   A topic's offer is
   `hub.topic_type`, a full list written whole; a type is hidden, never removed.
+  Its version (`hub.topic_type_list`, counted by a trigger once per transaction that changed the list) is named by a
+  write that read it (`expected_version`), and another stored one is `409 version_conflict` (hub follow-up of WM-03).
+  The version is kept per organization and topic (key `org_id`, `topic_id`), as a ref is unique only within its
+  organization: a write in one organization never counts or compares another organization's version of the same ref.
+  The version ends at 2147483647 (the table's check): a write that would change a list there is `409 conflict`
+  `version_exhausted`, nothing audited or written, and the trigger keeps a write of the previous hub code at it.
   A type a task does not hold yet must be
   offered by its topic; a type it holds stays.
   A list whose every offered entry is an own type archived since offers
@@ -888,6 +894,38 @@ the contract changes `contracts/changes/WM-05.md`).
 - **Not built here, with the package that owns it:** the board page and the label of the situation board (WM-20), the
   configuration page with the quick filters (WM-19), the card and drag and drop (WM-06), sprints, the backlog, the unit
   a board counts in and the refusal to archive a board with an active sprint (WM-07).
+
+**Built by WM-20: the status board of a topic and its sub-pages** (the specification is 06-web.md §12.1h).
+
+- *What it is.*
+  The view `board` of a topic, `/o/:org/topics/:topic/board` (`web/src/ui/screens/board/topic-views.ts`, the extension point of section 10, "Built by WM-18"), the first view after the summary, with the full list of one column `/o/:org/topics/:topic/board/columns/:column` and the list of the lanes `/o/:org/topics/:topic/board/lanes`.
+  The client reads WM-05's routes `GET /v1/orgs/{org}/topics/{topic}/boards`, `GET …/boards/{board}/view`, `GET …/columns/{column}/cards` and `GET …/lanes`, the sealed `board.profile` of the organization (`GET /v1/scopes/{org}/events`) and WM-02's moves of a task (`GET /v1/tasks/{task}/transitions`).
+  For a lane of an epic whose row the store does not hold it reads the epic (`GET /v1/tasks/{task}`), for a quick filter that names a task by its key the query module resolves the key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`), and it writes with `PUT /v1/tasks/{task}/fields` and `POST /v1/tasks/rank`.
+  It never reads one board alone (`GET /v1/orgs/{org}/boards/{board}`): the boards of the topic carry it.
+  It adds no hub route, table, migration, event kind, audit action, notification kind or command (agent-parity.md, rows `boards` and `task-rank`).
+  The third mode of the task overview is named "Situation board" while the feature is on, so that "Board" names one thing; its mode and its code in saved views stay `board`.
+- *Settled here because the design left it open.*
+  1. A drop on a column writes the column's first status, in the column's order, that one of the task's moves leads to, else the column's first status, which the hub judges and refuses in its own words; the client judges no transition.
+     The card's place is before the column's first card, in the same request (`rank` of the fields route, one request as this section asks).
+     A move within a column is the rank alone, with the arrows "Move up" and "Move down" before or after the neighbour (`POST /v1/tasks/rank`).
+  2. The WIP mark shows the column's limit and, when the hub marks it, "Over its limit of {n}"; the hub's `wip_count` is never shown, because it counts tasks a reader may not read (invariant 7).
+  3. The quick filters switched on are one query, each in parentheses and joined by `AND`, through the query module of WM-11; only its hub part goes to the hub, and a filter with a part only the browser could evaluate, an order or a problem is not applied, because the board's figures are the hub's: the page says so and reads the board without it.
+     The filters switched on are kept in `?qf=`, so a filtered board is a link; such a link reads nothing until the board's profile with its filters is read, and a list whose query changes starts again from its first page.
+  4. A board with a swimlane shows the heads of its columns and its first ten lanes, each closed until asked for (C6) and then read with `lane=`; `?lane=` shows one lane as the board, and "Show all {n} lanes" leads to their list.
+  5. On a phone one column at a time with the column switch; from `md` the columns side by side, as wide as each other, never scrolled sideways (C12).
+  6. After a move every part of the board shown (the board and each open lane) is read again; only the newest read of a part writes its answer.
+     Each open lane has its own drag and drop, so two moves in two lanes may run side by side: each write's answer reads every part again and a part takes only its newest read, so the figures shown at the end are those of a read made after the last answer.
+  7. The name of an epic's lane is the epic's key and title from the store; where the store does not hold its row, the epic is read once per sign-in and epic, shared with the epic badge of a card (`ui/work/useEpic.ts`), and a failed read is not repeated: the lane then says "An epic you cannot open" and nothing of it (invariant 2).
+     The hub's lanes name an epic only by its ID; an epic's row in the lanes' answer would spare these reads and is the hub's to add (WM-05).
+  8. "Move down" of the last card shown in a column with more cards stays off and says why: the hub places a card only before or after a task the request names, and the board knows only the cards it shows.
+  9. A quick filter that is on and not applied stays pressed, since it is the choice of the address and a press switches it off; it is drawn with a dashed line and described by the notice, which the board and both of its lists show.
+  10. On a phone, which shows one column, the column switch follows a moved card to the column it waits in and stays there, and after a refusal shows its old column, so the card, its pending mark or its refusal is in sight and its handle keeps the focus.
+  11. A card holds its handle, its link, the arrows and "Move to …" (its face three dots, its name the shared menu's) in one line where the column is wide enough, else the controls stand below the link: ten cards of a column keep the page within the height of a calm page on the desktop (C2, 1,385 px at 1470 × 923).
+- *Not built here, with the package that owns it:* the configuration page of a board with its quick filters (WM-19), so the board links no configuration yet; the sprint's name, its choice and its health on a Scrum board (WM-21).
+- *100 ms (ADR-1191), reported and not hidden:* the view is the violation `V21` at 500,000 tasks of a topic (a median of 221.7 ms; within the limit at 100,000), the cards and the lanes are `V32` (not measured in CI), and the fields route of a drop is `V39`.
+  The read of an epic of a lane is `V60` (at most once per sign-in and epic, for the lanes shown), and the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=board.profile`) is not measured: the route is open in the inventory (section 5), and its measurement `M-PR2241` holds only the reads of `rule.profile`.
+  The reads of a topic's boards, of a task's moves and of a task by its key, and the rank route `POST /v1/tasks/rank` are not measured; this package raises no limit and records no violation.
+- *Design acceptance.* [design-acceptance/WM-20](../design-acceptance/WM-20/README.md).
 
 ### 4. Sprints, the backlog and story points
 
@@ -2204,6 +2242,16 @@ What it settled beyond the decision above:
   The three rules the order names are the templates of `GET /v1/orgs/{org}/rule-catalog`.
 - **Who** (D-906-2 and D-906-7 by their recommendations): an admin of the organization saves and archives a rule
   (`PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`) and becomes its `saved_by`; every member reads the rules.
+  A save names the rule's `version` it read (`expected_version`, 0 for a new rule, as the workflows and boards do), and
+  another stored version is `409 version_conflict` with the stored one and writes nothing, checked before the topic and
+  the people the save names, so a stale copy is told first; a save without it is taken
+  as before, for the clients of before the version (amendment of the hub follow-up of WM-14a, `contracts/changes/work-put-versions.md`).
+  `POST /v1/orgs/{org}/rules/{rule}/switch` switches a rule alone under its version (required there): it keeps the
+  saver and checks no person of the rule again, so a rule naming a person who left can be switched off; switched on,
+  such a rule runs as the job runs it (a notice to that person reaches nobody, an assignment to that person skips the
+  run, a condition whose actor is that person matches nothing).
+  A rule's version ends at 1000000 (the table's check): a save or switch that would change a rule there is
+  `409 conflict` `version_exhausted`, nothing audited or written.
   At every run the hub asks the saver's rights as they are then: an admin of the organization, read access to the
   task's workgroup as a member (else `no_access`, the condition not judged), write access for an action (an archived
   workgroup is read only).
@@ -3286,6 +3334,9 @@ of work management").
      wait until the page's read after the write answered.
      A write that lands between that read and the page's write is still lost; only a version on the hub route
      `PUT /v1/orgs/{org}/topics/{topic}/types` closes that window, a hub follow-up outside this package.
+     That follow-up gave the route the list's `version` and `expected_version` (`hub.topic_type_list`, migration
+     `20261223132236_topic_type_list_version`; `contracts/changes/work-put-versions.md`); the window stays open for
+     this page until it sends the version it read, in a web follow-up.
   4. **The prefix as the agent tool writes it**: typed in any case and stored in capitals, the old prefix kept as the
      newest former one (at most ten), refused in words when another topic holds or held it, and a key this browser
      cannot open is refused instead of replaced (`locked`).
@@ -4126,6 +4177,36 @@ reused element of the web client a file of the package imports it and uses it be
 
 - Changed: the statement of the runs of a rule, now `rule_runs_sql` (`src/agent_hub/automation/store.py:358`), used by `rule_runs`, ordered by the columns of the index `automation_run_rule`
   - For: the runs of a workgroup whose runs are older than most read as one range of the index (V-PR2285); the route, its answer and its pages are unchanged
+
+**Reused and added by WM-20** (pull request #2541; places as on its branch).
+
+- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `DROP_OVER`, `MoveMenu`, `PendingMark`, `Refusal` and `Announcer` (`web/src/ui/work/DragDrop.tsx:146`, `:419`, `:404`, `:410`, `:600`, `:738`, `:781`, `:733`) with `isPending` (`web/src/core/work/dnd.ts:81`)
+  - For: a card moved to another column or in its column by pointer, touch, keyboard or its menu, the pending mark, the refusal in words and the announcement; no second behaviour
+- Reused: the one write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:298`) and the rank of a task `rankTask` (`web/src/core/work/children.ts:93`)
+  - For: a drop on a column (status and rank in one request) and a move in its column (`POST /v1/tasks/rank`)
+- Changed: `WorkFields` (`web/src/core/tasks/tickets.ts:185`) gains the write-only `rank`
+  - For: the place of a dropped card sent with its status, so the hub decides both at once
+- Reused: the shared parts `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `TicketParts` (`web/src/ui/work/TicketParts.tsx:38`), `taskWords` and `selectTaskLabel` (`web/src/core/work/label.ts:32`, `:13`), `selectRowsOf` (`web/src/core/work/children.ts:78`),
+  `useOrgView`, `useDirectory`, `useTitle` and `useTitles` (`web/src/ui/screens/tasks/hooks.ts:28`, `:36`, `:44`, `:127`), `personName` (`web/src/ui/names/names.tsx:16`), `useWorkNames` (`web/src/ui/work/hooks.ts:44`), `isCategory` and `isUrgencyCode` (`web/src/core/work/codes.ts:64`, `:69`)
+  - For: a card and a row of the full lists (key, title, ticket parts, person), the writer's right, the names of a status and of a lane
+- Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`) and its words of a problem `useProblemText` (`web/src/ui/screens/tasks/QueryBar.tsx:52`)
+  - For: the quick filters switched on resolved and split as the query field does it, only the hub part sent, a filter that cannot be applied said in the query field's words
+- Changed: the epic of a task read once per sign-in, moved out of `EpicBadge` (`web/src/ui/work/EpicBadge.tsx:20`) into the added `useEpic` with `EpicRead` (`web/src/ui/work/useEpic.ts:28`, `:15`), which `EpicBadge` now uses unchanged in what it shows
+  - For: the name of an epic lane and the epic of a card read in one place, from the store first, once per sign-in and epic, a failed read never repeated
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:209`), `ToggleGroup` (`web/src/ui/responsive/ToggleGroup.tsx:24`), `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:24`)
+  - For: the board, its failed reads, the column switch on a phone and the two full lists
+- Reused: the extension point of a topic's views `topicViews` and `TopicView` (`web/src/ui/work/topicViews.tsx:51`, `:22`) with `useTopicView` (`web/src/ui/screens/topics/context.ts:19`), `WORK_ROUTE` and `workManagementOn` (`web/src/core/work/features.ts:56`, `:33`),
+  `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `sendErrorCode` (`web/src/core/tasks/send.ts:91`), `formatDuration` (`web/src/core/work/worklogs.ts:378`)
+  - For: the view `board` in the topic's navigation, the sub-pages behind the switch, the pages as lazy chunks, a failure by its code, the remaining time of a board
+- Changed: `ViewSwitch` (`web/src/ui/screens/tasks/OverviewScreen.tsx:1040`) names the overview's third mode "Situation board" while the switch is on (`mode.situation`, `web/src/core/i18n/lazy/ticketing.en.json:195`, `web/src/core/i18n/lazy/ticketing.de.json:195`); its mode and code stay `board`
+- Added: the board's reads and writes `boardOf`, `boardsOf`, `boardViewOf`, `cardsOf`, `lanesOf`, `boardsPath`, `viewPath`, `cardsPath`, `lanesPath`, `loadBoards`, `loadBoardView`, `loadColumnCards`, `loadLanes` (`web/src/core/work/board.ts:99`, `:127`, `:208`, `:248`, `:262`, `:298`, `:300`, `:303`, `:306`, `:325`, `:332`, `:356`, `:376`)
+- Added: the sealed names and quick filters `BOARD_KIND`, `parseBoardProfile`, `selectBoardProfiles`, `readBoardProfiles`, `columnName`, `shownFilters`, `quickFilterText`, and a drop's fields `rankTarget`, `isRankTarget`, `rankOf`, `dropFields`, `dropOnColumn` (`web/src/core/work/board.ts:37`, `:409`, `:447`, `:456`, `:461`, `:471`, `:478`, `:488`, `:489`, `:490`, `:501`, `:513`)
+- Added: the board `BoardScreen`, `useBoardRead`, `QuickFilters`, `Lanes`, `LaneSection`, `ColumnGrid` and `Card` (`web/src/ui/screens/board/BoardScreen.tsx:142`, `:101`, `:324`, `:446`, `:517`, `:590`, `:816`),
+  the face of a card's "Move to …" `MOVE_FACE` (`:800`), its full lists `BoardColumnScreen` and `BoardLanesScreen` (`web/src/ui/screens/board/BoardColumnScreen.tsx:94`, `web/src/ui/screens/board/BoardLanesScreen.tsx:65`)
+- Added: the parts of the three pages `useTopicBoards`, `chosenBoard`, `useBoardProfile`, `useBoardName`, `useColumnName`, `LaneName`, `laneCount`, `useQuickFilters`, `noticed`, `FilterNotice`, `filterQuery`, `boardSearch` (`web/src/ui/screens/board/parts.tsx:47`, `:71`, `:80`, `:105`, `:121`, `:129`, `:171`, `:189`, `:227`, `:231`, `:256`, `:262`)
+- Added: the discovery files `routes` and `topicViews` (`web/src/ui/screens/board/routes.tsx:15`, `web/src/ui/screens/board/topic-views.ts:7`), the lazy text area `board` (`web/src/core/i18n/lazy/board.ts`, `web/src/core/i18n/lazy/board.en.json:2`, `web/src/core/i18n/lazy/board.de.json:2`) and `view.board` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:4`)
+- Added: the list IDs `topic.board.cards`, `topic.board.lanes` (`web/src/core/lists/ids.ts:61`, `:62`)
+- Added: the data of the tests `seedBoard` (`web/e2e/helpers/work.ts:254`) and the spec `web/e2e/board.spec.ts`
 
 ## 14. Open decisions of the owner
 

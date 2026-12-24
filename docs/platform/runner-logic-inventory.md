@@ -6733,6 +6733,11 @@ covers that.
   - `MARGIN` (transport): how long the source waits beyond the call's own timeout for its close before it counts the stream as broken
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
+- Module: `src/agent_runner/workvm/resultfiles.py`
+  - Items: none - applies the hub's limits and keep time of the result files of test runs (`test_run_files` of the device state, ADR-2488); a value it cannot read refuses the run visibly (`decision_missing test_run_files`)
+  - `COLLECT_SECONDS` (transport): how long the VM may take to hand the files over, as the workspace mirror's transfer; a lifetime of the hub cuts it
+  - `ENTRY_BYTES`, `LIST_BYTES`, `PATH_MAX` (format): what a file and the names of a run may take in the tar and in `run.json`, so an untrusted VM or device never decides what the daemon holds
+  - `LISTED`, `LISTED_BYTES` (format): how many names a result lists; its counts are complete
 - Module: `src/agent_runner/workvm/service.py`
   - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - Module: `src/agent_runner/workvm/session_request.py`
