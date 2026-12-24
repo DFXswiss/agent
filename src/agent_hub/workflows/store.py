@@ -398,6 +398,27 @@ def final_status(connection: Connection, org: UUID, topic: UUID | None, status: 
     return None if wanted is None else UUID(wanted)
 
 
+def final_statuses(
+    connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID]
+) -> dict[UUID, UUID | None]:
+    """`final_status` of each of `statuses` for `topic` of `org`, in one statement: the same answer per status."""
+    if not statuses:
+        return {}
+    found = connection.execute(
+        "SELECT s.id, s.workflow_id, s.archived_at, s.move_to, w.workflow_id, w.mapping FROM hub.workflow_status s"
+        " LEFT JOIN hub.topic_workflow w ON w.org_id = %s AND w.topic_id = %s WHERE s.id = ANY(%s::uuid[])",
+        (org, topic, sorted(set(statuses))),
+    ).fetchall()
+    answer: dict[UUID, UUID | None] = dict.fromkeys(statuses)
+    for status, workflow, archived_at, move_to, used, mapping in found:
+        if workflow == used:
+            answer[status] = status if archived_at is None else cast(UUID | None, move_to)
+        else:
+            wanted = (mapping or {}).get(str(status))
+            answer[status] = None if wanted is None else UUID(wanted)
+    return answer
+
+
 def put_workflow(
     connection: Connection,
     user: UUID,
@@ -905,28 +926,45 @@ def put_topic_workflow(
         if source not in old or target not in new or new[target][0] != old[source]:
             raise _invalid("/mapping")
         targets[source] = None if new[target][1] else target
-    # Every status a task of the topic holds, read under the topic's row and the rows of both workflows (one probe of
-    # the index `task_topic_status` per status, `topic_moves.held`): a live status of the old workflow, a status of the
-    # topic's move, and a status no move names yet (module docstring of `agent_hub.workflows.moves`, "Statuses no move
-    # names"), which the job's round would record later - so that one gets its successor here as well.
-    holding = topic_moves.held(connection, org, topic)
+    # The statuses the topic's tasks hold that this change gives a successor, read under the topic's row and the rows
+    # of both workflows: the live statuses of the old workflow a task holds, one probe each (`topic_moves.held_of`),
+    # and the statuses of the topic's move while it runs or failed - an archived status of the old workflow and a
+    # status of an earlier one. No skip scan over the topic's tasks: it steps over the dead entries a move leaves in
+    # the index, which a request cannot bound (inventory V-PR2190-b). A status no move names - a write of the previous
+    # hub code during the rollout - is the reconciliation's (module docstring of `agent_hub.workflows.moves`, "Statuses
+    # no move names"); the stored mapping below keeps its successor.
+    waiting = topic_moves.waiting(connection, org, topic)
+    back: list[UUID] = []
     if workflow is not None:
         statuses_of_new = {row[0] for row in _statuses(connection, workflow)}
-        if set(holding) & statuses_of_new:
+        back = sorted(set(waiting) & statuses_of_new)
+        if topic_moves.held_of(connection, org, topic, back):
             # the topic goes back to a workflow some of its tasks still wait to leave: under it their status would
             # read as their own again, where a move in one go had taken them away; refused until the job moved them
             raise HubError("conflict", detail={"reason": "moving"})
         # the statuses of the workflow are live for the topic again: they leave its move, with a cursor on one of them
-        back = sorted(set(topic_moves.waiting(connection, org, topic)) & statuses_of_new)
         topic_moves.forget_live(connection, org, back, topics=[topic])
-    # The stored mapping is the request's, carried forward for every status a task of the topic holds: where a move
-    # in one go had taken the task before this change (its final status under the old configuration) is what the
-    # request maps - so a task that still waits for an earlier change of the topic or for an archive of the old
-    # workflow ends where it had ended if every move had been made at once (`final_status`).
+    live_old = [status for status, _category, _default, archived in old_rows if archived is None]
+    holding = sorted({*topic_moves.held_of(connection, org, topic, live_old), *(set(waiting) - set(back))})
+    # The stored mapping is the request's, carried forward: where a move in one go had taken a task before this change
+    # (its final status under the old configuration) is what the request maps - so a task that still waits for an
+    # earlier change of the topic or for an archive of the old workflow ends where it had ended if every move had been
+    # made at once (`final_status`). Besides the statuses the tasks hold, the archived statuses of the old workflow and
+    # the statuses the old mapping names keep their successor where they have one: a task of the previous code's that
+    # holds one, which no move names yet, ends there once the reconciliation recorded its move.
+    stored = connection.execute(
+        "SELECT mapping FROM hub.topic_workflow WHERE org_id = %s AND topic_id = %s", (org, topic)
+    ).fetchone()
+    named = {UUID(source) for source in ((stored[0] if stored else None) or {})}
+    archived_old = {status for status, _category, _default, archived in old_rows if archived is not None}
+    moved_by = {*targets, *holding}
+    finals = final_statuses(connection, org, topic, sorted(moved_by | named | archived_old))
     stored_map: dict[UUID, UUID | None] = {}
-    for status in sorted({*targets, *holding}):
-        before_move = final_status(connection, org, topic, status)
-        stored_map[status] = None if before_move is None else targets.get(before_move)
+    for status in sorted(finals):
+        before_move = finals[status]
+        target = None if before_move is None else targets.get(before_move)
+        if status in moved_by or target is not None:
+            stored_map[status] = target
     try:
         connection.execute(
             "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, mapping, updated_by, updated_at)"

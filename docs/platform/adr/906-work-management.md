@@ -325,11 +325,16 @@ the contract changes `contracts/changes/WM-02.md`).
      transaction, one running move per topic concerned (`hub.topic_move`, migration `20261223205700_topic_move`): the
      statuses whose tasks of the topic are still to move.
      An archive records it for every topic that uses the workflow and has a task in a status it archives; a change of a
-     topic's workflow for every status its tasks hold (`moves.held`: the distinct statuses of the topic's tasks of the
-     organization, one probe of the index `task_topic_status` by organization, topic and status per status, migration
-     `20261223205701_task_topic_status`, built concurrently) - the live statuses of the old workflow, those of the topic's move, and a status no move names
-     yet (point 2), which so gets its successor in the change's mapping; a change back to a workflow one of these
-     statuses belongs to is refused `409 moving`.
+     topic's workflow for every live status of its old workflow its tasks hold and every status of the topic's move
+     (`moves.held_of`: one probe of the index `task_topic_status` by organization, topic and status per status,
+     migration `20261223205701_task_topic_status`, built concurrently), never a skip scan over the topic's tasks, which
+     steps over the dead entries a move leaves and which a request cannot bound; a change back to a workflow a status of
+     the topic's move belongs to is refused `409 moving` while a task of the topic still holds it.
+     The stored mapping also keeps the successor of every status the old mapping names and every archived status of the
+     old workflow: a status no move names yet (point 2) so ends where a move in one go had taken it once the
+     reconciliation recorded its move. Going back to the workflow such an unnamed status belongs to is taken, and its
+     tasks keep the status, live again: the limit of the rollout, as for every write of the previous code the
+     reconciliation has not looked at.
      Taking an archive back probes only the topics whose move names the status.
      The index entries of the tasks a move took away stay until the table is vacuumed; the job's read ahead of each step
      reads those of the tasks the step before moved (`moves.warm`, from the move's `swept` to its cursor), so the index

@@ -1,14 +1,16 @@
 """U-HUB-workflows (ADR-906 section 12, invariant 6; inventory V-PR2190-b): the reconciliation of the job
-`workflows.moves` (`moves.reconcile`) and the probe of a change of a topic's workflow (`moves.held`).
+`workflows.moves` (`moves.reconcile`) and what a change of a topic's workflow keeps for it (`store.put_topic_workflow`).
 
 A task may hold a status that is no live status of its topic's workflow and that no move names: a write of the previous
 hub code during a rolling deploy, which knows no `hub.topic_move` (an archive, another workflow for a topic), or a task
 written under the previous trigger that committed after the migration recorded the moves. The database records no move
 for such a write. The job finds it instead: it goes round every topic, a bounded number per pass, each in a transaction
 of its own, and records the move of every such status (its cursor in `hub.topic_move_scan`; it never ends, it starts
-again). A change of the topic's workflow probes the statuses the topic's tasks hold before it computes its mapping, so
-such a status gets its successor in the new mapping, and going back to a workflow such a status belongs to is refused
-like going back to one a move names.
+again). A change of the topic's workflow does not look for such a status - it probes only the live statuses of its old
+workflow and those of the topic's move (`moves.held_of`) -, but it carries the successor of every status the old mapping
+names and of every archived status of the old workflow into the new mapping, so the status ends there once the
+reconciliation recorded its move. Going back to a workflow such a status belongs to is taken (the limit of the rollout,
+ADR-906 section 12, point 2).
 
 The previous code's writes are written here as it writes them: the same rows, no `hub.topic_move` (`_old_code`);
 `_unrecorded` writes such a row in a transaction of its own as well, for a status no move names whoever wrote it."""
@@ -234,13 +236,15 @@ def test_a_place_the_pass_could_not_keep_is_looked_at_again_and_records_nothing_
     assert [row[0] for row in _moves(desk)] == [ordered[1]]
 
 
-# ----------------------------------------------------------------------------------------------- the change's probe
+# ------------------------------------------------------------------------------------------ what a change keeps
 
 
 def test_a_change_before_the_reconciliation_keeps_the_successor_of_a_status_no_move_names(desk: Desk) -> None:
     """The topic's tasks hold A1, which no move names, after the topic was given B with `{A1: B2}`; before the job
-    comes to the topic, an admin gives it C with `{B2: C2}`. The change probes the statuses the tasks hold, so its
-    mapping carries A1 to C2 - not to the default status of the category, which A1 alone in C would read as."""
+    comes to the topic, an admin gives it C with `{B2: C2}`. The change records no move of A1 - it reads no status
+    beyond the live ones of B and those of the topic's move -, but its mapping carries the old mapping's A1 to C2,
+    not to the default status of the category, which A1 alone in C would read as; the reconciliation records the
+    move."""
     old, (a1, _a2) = _flow(desk)
     new, (_b1, b2) = _flow(desk)
     third, (_c1, c2) = _flow(desk)
@@ -253,14 +257,17 @@ def test_a_change_before_the_reconciliation_keeps_the_successor_of_a_status_no_m
     assert answer.status_code == 200, answer.text
     (mapping,) = desk.rows("SELECT mapping FROM hub.topic_workflow WHERE topic_id = %s", subject)[0]
     assert mapping[a1] == c2
-    assert _moves(desk) == [(subject, "running", [a1])]
+    assert _moves(desk) == []
     _settle(desk)
+    assert _moves(desk) == [(subject, "done", [])]
     assert _held(desk, tasks) == [c2, c2]
 
 
-def test_going_back_to_a_workflow_whose_status_no_move_names_is_held_is_refused(desk: Desk) -> None:
-    """The topic's tasks still hold A1 of its earlier workflow A, unnamed: giving the topic A back is refused as when a
-    move names A1 (`409 moving`), until the job moved them."""
+def test_going_back_to_a_workflow_whose_status_no_move_names_is_held_is_taken(desk: Desk) -> None:
+    """The topic's tasks still hold A1 of its earlier workflow A, unnamed: giving the topic A back is taken - the change
+    does not look for a status no move names - and the tasks keep A1, which is live again, so the reconciliation finds
+    nothing to move (the limit of the rollout, ADR-906 section 12, point 2). Once a round recorded the move, going back
+    is refused while a task waits, as for every move."""
     old, (a1, _a2) = _flow(desk)
     new, (b1, _b2) = _flow(desk)
     subject = topic(desk)
@@ -268,11 +275,10 @@ def test_going_back_to_a_workflow_whose_status_no_move_names_is_held_is_refused(
     tasks = _tasks(desk, subject, a1, 1)
     _old_workflow(desk, subject, new.id, {a1: b1}, write=_unrecorded)
     back = assign(desk, subject, old.id)
-    assert back.status_code == 409, back.text
-    assert back.json()["detail"]["reason"] == "moving"
+    assert back.status_code == 200, back.text
     _settle(desk)
-    assert _held(desk, tasks) == [b1]
-    assert assign(desk, subject, old.id).status_code == 200
+    assert _held(desk, tasks) == [a1]
+    assert _moves(desk) == []
 
 
 def test_the_read_tells_whether_a_round_has_looked_at_the_topic_since_its_move(desk: Desk) -> None:

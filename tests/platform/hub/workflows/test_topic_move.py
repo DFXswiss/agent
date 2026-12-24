@@ -220,7 +220,7 @@ def test_a_step_goes_on_above_its_cursor_and_forgets_it_with_its_status(
 def test_a_probe_starts_above_the_cursor_and_a_status_live_again_forgets_it(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Going back to the old workflow is refused while a task of its status waits (the change's probe, `moves.held`),
+    """Going back to the old workflow is refused while a task of its status waits (the change's probe, `moves.held_of`),
     and taken once none does - and then the status is live for the topic again, so its cursor is forgotten and no later
     step skips a task given that status."""
     monkeypatch.setattr(moves, "BATCH", 2)

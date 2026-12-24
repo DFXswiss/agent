@@ -68,9 +68,12 @@ and that no move names: a change of the previous hub code during a rolling deplo
 a task it wrote that committed after the migration recorded the moves. The job finds them: it goes round every topic of
 every organization for good, `SCAN_TOPICS` per pass, each in a transaction of its own, and records the move of every
 such status as a change does (`RECONCILE_SQL`); its place is kept in `hub.topic_move_scan`, so a restart or a failed
-pass loses no topic. A change of a topic's workflow does not wait for it: it probes the statuses the topic's tasks hold
-(`held`), so such a status gets its successor in the change's mapping, and a change back to the workflow such a status
-belongs to is refused as for a status a move names.
+pass loses no topic. A change of a topic's workflow does not wait for it and does not look for it: it probes only the
+live statuses of its old workflow and the statuses of the topic's move (`held_of`), never a skip scan over the topic's
+tasks, whose dead index entries a request cannot bound. It carries the successor of every status the old mapping names
+and of every archived status of the old workflow into its stored mapping, so such a status ends where a move in one go
+had taken it once this job recorded its move. Going back to the workflow such a status belongs to is taken: the tasks
+keep that status, which is live again - the limit of the rollout (ADR-906 section 12, point 2).
 
 **Two changes.** A change while the topic's move runs is taken: it adds its statuses to the move (one row per topic, a
 new `generation`), and the job moves every task to its final status by the configuration as it is at each step, which is
@@ -262,9 +265,27 @@ HELD_SQL = _HELD.format(topic="%(topic)s", org="%(org)s") + " ORDER BY s.id"
 
 
 def held(connection: Connection, org: UUID, topic: UUID) -> list[UUID]:
-    """Every status of `org` a task of `topic` holds (`_HELD`), live or not, named by a move or not: what a change of
-    the topic's workflow carries forward (`store.put_topic_workflow`)."""
+    """Every status of `org` a task of `topic` holds (`_HELD`), live or not, named by a move or not: what the
+    reconciliation records (`reconcile`). A change of the topic's workflow does not read it: its skip scan steps over
+    the dead entries a move leaves, which a request cannot bound (`held_of`)."""
     found = connection.execute(HELD_SQL, {"topic": topic, "org": org}).fetchall()
+    return [row[0] for row in found]
+
+
+def held_of(connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID]) -> list[UUID]:
+    """Those of `statuses` a task of `topic` of `org` holds: one probe of the index `task_topic_status` per status,
+    each naming the organization, the topic and the status, so it reads only that status's entries of the topic - never
+    those of a status the topic's tasks left, which the moves leave dead until vacuum (inventory V-PR2190-b). What a
+    change of the topic's workflow asks of the live statuses of its old workflow and of the statuses of a move it would
+    go back to (`store.put_topic_workflow`). The probe is a lateral subquery with a limit, which the planner cannot
+    turn into a join over the topic's whole range of the index."""
+    if not statuses:
+        return []
+    found = connection.execute(
+        "SELECT u.s FROM unnest(%(statuses)s::uuid[]) u(s) CROSS JOIN LATERAL (SELECT 1 FROM hub.task t"
+        " WHERE t.org_id = %(org)s AND t.topic_id = %(topic)s AND t.status_id = u.s LIMIT 1) found ORDER BY u.s",
+        {"statuses": sorted(set(statuses)), "org": org, "topic": topic},
+    ).fetchall()
     return [row[0] for row in found]
 
 
