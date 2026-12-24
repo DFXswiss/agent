@@ -775,6 +775,47 @@ def test_own_commits_ask_the_hub_only_for_a_commit_this_device_does_not_know(
     run(rig, body)
 
 
+def test_the_result_of_a_commit_comes_from_this_device_or_from_the_attested_one(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`results.commit_result` (#2596): this device's row without a hub read, else the signed result of the device that
+    made the commit; None for a rebase's commit, a commit no event names, and a hub that answers nothing."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        local = await kit_.request(sid, "github.commit", {})
+        merge = {**commit_result("a" * 40), "merge_parent": "b" * 40}
+        remote = remote_result(kit_, 1, succeeded(merge))
+        rebase = remote_result(kit_, 2, succeeded(rebase_result("c" * 40, 2)))
+        await pull(env)
+        asked: list[tuple[str, tuple[str, ...]]] = []
+        ops = [(remote, "github.commit"), (rebase, "github.rebase")]
+        answer = [records.Attested(op, op_type, await event_of(env, op)) for op, op_type in ops]
+
+        async def hub(_context: Any, task_id: str, types: Any) -> list[records.Attested]:
+            asked.append((task_id, tuple(types)))
+            return answer
+
+        monkeypatch.setattr(device_api, "succeeded_operations", hub)
+        own = {**commit_result("f" * 40), "fork": "u/r"}
+        async with env.pool.connection() as conn:
+            await records.update(conn, local, state="succeeded", result=own)
+
+        async def found(sha: str) -> dict[str, Any] | None:
+            return await results.commit_result(None, env.pool, TASK, sha, wg_id=WG, storage_key=env.sync.storage_key)
+
+        assert (await found("f" * 40), asked) == (own, [])  # known here: no hub read
+        assert await found("a" * 40) == merge
+        assert asked == [(TASK, ("github.commit",))]
+        assert await found("c" * 40) is None
+        assert await found("d" * 40) is None
+        answer.clear()
+        assert await found("a" * 40) is None
+
+    run(rig, body)
+
+
 def pull_result(number: int, url: str | None = None, **extra: Any) -> dict[str, Any]:
     """A `github.create_pull_request` result of the contract's shape (`result_github_create_pull_request`)."""
     return {

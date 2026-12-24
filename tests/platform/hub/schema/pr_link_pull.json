@@ -1,0 +1,103 @@
+{
+  "columns": [
+    [
+      "wg_id",
+      "uuid"
+    ],
+    [
+      "epoch",
+      "integer"
+    ],
+    [
+      "tag",
+      "text"
+    ],
+    [
+      "org_id",
+      "uuid"
+    ],
+    [
+      "repo",
+      "text"
+    ],
+    [
+      "number",
+      "integer"
+    ],
+    [
+      "source",
+      "text"
+    ],
+    [
+      "named_by",
+      "uuid"
+    ],
+    [
+      "named_at",
+      "timestamp with time zone"
+    ],
+    [
+      "state",
+      "text"
+    ],
+    [
+      "github_at",
+      "timestamp with time zone"
+    ],
+    [
+      "read_at",
+      "timestamp with time zone"
+    ],
+    [
+      "read_error",
+      "text"
+    ],
+    [
+      "tried_at",
+      "timestamp with time zone"
+    ],
+    [
+      "read_reset_at",
+      "timestamp with time zone"
+    ],
+    [
+      "claim_id",
+      "uuid"
+    ]
+  ],
+  "primary_key": [
+    "wg_id",
+    "epoch",
+    "tag"
+  ],
+  "indexes": [
+    "(repo, number)"
+  ],
+  "plaintext_allowed": [
+    "repo"
+  ],
+  "writer": [
+    "SELECT",
+    "INSERT",
+    "UPDATE"
+  ],
+  "notes": {
+    "columns": [
+      "ADR-1316 D-2, migration 20261222193000_pr_link_pull: the pull request of a tag in the clear and the hub's own",
+      "read of its state"
+    ],
+    "primary_key": [
+      "ADR-1316 D-2"
+    ],
+    "indexes": [
+      "ADR-1316 D-2, migration 20261222193000_pr_link_pull"
+    ],
+    "plaintext_allowed": [
+      "the pull request of a linked tag in the clear (ADR-1316 D-2, migration 20261222193000_pr_link_pull): `owner/name`",
+      "in lower case (a CHECK of the form) - a name, never a file or a text of the repository"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, ADR-1316 D-2, migration 20261222193000_pr_link_pull)"
+    ]
+  }
+}

@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import hashlib
 import os
 import subprocess
@@ -268,7 +269,7 @@ def _boundary(ctx: Any, machine: Machine, slots: Sequence[firewall.Slot], proble
         status = firewall.check(run if _root(ctx) else firewall.sudo_run(run), slots, BANDWIDTH_MBIT)
         watcher = firewall.state_problem(machine.watcher_state())
         if watcher is not None:
-            status = firewall.Status((watcher, *status.problems), status.egress, status.table_missing)
+            status = dataclasses.replace(status, problems=(watcher, *status.problems))
     ctx.out.fact(
         "workvm.firewall",
         {"ok": not status.problems, "internet": status.internet, "egress": status.egress or "-"},
@@ -277,6 +278,14 @@ def _boundary(ctx: Any, machine: Machine, slots: Sequence[firewall.Slot], proble
         ctx.out.fact("workvm.firewall.problem", {"code": code})
     if status.table_missing:
         ctx.out.fact("workvm.firewall.table_missing", {"entries": ",".join(status.table_missing)})
+    if status.anchor_missing or status.anchor_additional:
+        ctx.out.fact(
+            "workvm.firewall.anchor_mismatch",
+            {
+                "missing": ",".join(status.anchor_missing) or "-",
+                "additional": ",".join(status.anchor_additional) or "-",
+            },
+        )
     return EXIT_FAILURE if status.problems else EXIT_OK
 
 
