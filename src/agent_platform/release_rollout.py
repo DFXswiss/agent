@@ -76,6 +76,14 @@ def _time(value: object) -> datetime | None:
         return None
 
 
+def _is_span(started: object, ended: object, state: str) -> bool:
+    """Whether the times are real, in order, and an end stands where `state` asks for one."""
+    start, end = _time(started), _time(ended)
+    if start is None or (end is None and ended is not None) or (end is not None and end < start):
+        return False
+    return end is None if state == "running" else end is not None or state not in ("done", "failed")
+
+
 def _step(value: dict[str, Any]) -> dict[str, Any] | None:
     """The record of exactly version 1 without its version and request, or None."""
     if set(value) != KEYS or value["v"] != 1 or isinstance(value["v"], bool):
@@ -86,14 +94,10 @@ def _step(value: dict[str, Any]) -> dict[str, Any] | None:
     if not _is_device(value["device"]) or not _is_cause(value["cause"], state):
         return None
     # the end is written once it is known, and a reopen without a device says that none was paused
-    if step == "done" and state in ("running", "skipped"):
+    early = step == "done" and state in ("running", "skipped")
+    if early or (step == "reopen" and value["device"] is None and state != "skipped"):
         return None
-    if step == "reopen" and value["device"] is None and state != "skipped":
-        return None
-    start, end = _time(value["started"]), _time(ended)
-    if start is None or (end is None and ended is not None) or (end is not None and end < start):
-        return None
-    if (state == "running" and end is not None) or (state in ("done", "failed") and end is None):
+    if not _is_span(value["started"], ended, state):
         return None
     return {name: value[name] for name in ("n", "step", "device", "state", "started", "ended", "cause")}
 
@@ -154,9 +158,8 @@ def flow_of(rows: list[dict[str, Any]], lost: int) -> str:
         return "unclear"
     if end is not None:
         return "ended_faulty" if faulty else "finished"
-    if faulty:
-        return "running_faulty"
-    return "running" if any(step["state"] == "running" for step in steps) else "between"
+    runs = "running" if any(step["state"] == "running" for step in steps) else "between"
+    return "running_faulty" if faulty else runs
 
 
 def _open_status(entry: object, target: str, reader: X25519PrivateKey) -> tuple[str, str]:
