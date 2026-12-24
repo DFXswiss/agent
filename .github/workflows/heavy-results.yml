@@ -320,22 +320,7 @@ jobs:
           # the pull request has no session: the tested commit stands in the place of its prefix (CONTRIBUTING.md)
           title="${COMMIT:0:8} - Heavy test results of develop (run $GITHUB_RUN_ID)"
           # plain characters alone, at most 140, in a code span: no markup, no link and no mention
-          # In the shell and through no pipe: `head -n 1` ends at the first line, and a `head -c` before it that still
-          # writes, or only looks for the end of the file with `splice`, then dies of SIGPIPE (exit code 141).
-          verdict=$(
-            LC_ALL=C # one character is one byte
-            allowed='A-Za-z0-9 .,:;()/_+-' line="" left=1000
-            exec < entered/verdict.txt || exit
-            # `read` drops a NUL and does not count it, so each part ends at one; at the end of the file it returns 1
-            while [ "$left" -gt 0 ]; do
-              IFS= read -r -d '' -n "$left" part || left=0
-              line+=$part
-              left=$((left - ${#part} - 1))
-            done
-            line=${line%%$'\n'*}
-            line=${line//[^$allowed]/}
-            printf '%s' "${line:0:140}"
-          )
+          verdict=$(head -c 1000 entered/verdict.txt | head -n 1 | LC_ALL=C tr -cd 'A-Za-z0-9 .,:;()/_+-' | cut -c -140)
           # through the API, so GitHub signs the commit
           gh api "repos/$GH_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$COMMIT" > /dev/null
           # From here on this run has a branch of its own: when it ends without its pull request, the branch goes.
