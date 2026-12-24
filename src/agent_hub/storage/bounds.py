@@ -512,6 +512,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
+        "release_todos_due": (
+            "latest",
+            "one per core repository: the newest request of the count of its release pull requests (task_todos,"
+            " 20261224090000_release_todos_due)",
+        ),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",

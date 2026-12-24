@@ -61,6 +61,7 @@ from agent_hub.glance.github import AppSource, GraphQL
 from agent_hub.pulls import core_repos
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.reader import app_of as reader_app_of
+from agent_hub.records import contained
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 
@@ -237,11 +238,19 @@ def stored(connection: Connection, repo_id: UUID, number: int) -> dict[str, dict
 
 
 def write(
-    connection: Connection, pull: Due, merge_sha: str | None, outcomes: Iterable[stages.Outcome], now: datetime
+    connection: Connection,
+    pull: Due,
+    merge_sha: str | None,
+    outcomes: Iterable[stages.Outcome],
+    now: datetime,
+    *,
+    count_contained: bool = False,
 ) -> bool:
-    """Write the outcomes as the stage rows of the pull request; True when a stage changed (module docstring)."""
+    """Write the outcomes as the stage rows of the pull request; True when a stage changed (module docstring). With
+    `count_contained` (switch `task_todos` on), a stage row that is new or whose state changed queues the count of the
+    repository's release pull requests as the last statement (`agent_hub.records.contained.queue_repo`)."""
     before = stored(connection, pull.repo_id, pull.number)
-    changed = False
+    changed = staged = False
     for outcome in outcomes:
         values = {
             "state": outcome.state,
@@ -269,15 +278,18 @@ def write(
                     now,
                 ),
             )
-            changed = True
+            changed = staged = True
             continue
         moved = any(old[name] != value for name, value in values.items())
         changed = changed or moved
+        staged = staged or old["state"] != outcome.state
         names = [*(MATERIAL if moved else ()), "branch_sha", "checked_at"]
         params = [*(values.values() if moved else ()), outcome.branch_sha, now, old["id"]]
         connection.execute(
             f"UPDATE hub.core_pull_stage SET {', '.join(f'{name} = %s' for name in names)} WHERE id = %s", params
         )
+    if count_contained and staged:
+        contained.queue_repo(connection, pull.repo_id, now)
     return changed
 
 
@@ -351,6 +363,7 @@ def announce(connection: Connection, effects: Effects, pulls: Iterable[tuple[UUI
 async def _check(app: App, context: Any, pull: Due, now: datetime) -> bool:
     """Check one pull request (module docstring, point 2); True when a stage changed. Raises `GitHubAppError` with
     a holding code (the pass ends)."""
+    counted = contained.on(context.config.features)
     with transaction(context.pool) as connection:
         before = stored(connection, pull.repo_id, pull.number)
         found = releases(connection, pull.repo_id)
@@ -378,9 +391,9 @@ async def _check(app: App, context: Any, pull: Due, now: datetime) -> bool:
                 return False
             reason = REASONS.get(error.code, "compare_failed")
             failed = [stages.Outcome(b, "unknown", reason=reason) for b in stages.later_branches(pull.flow, pull.base)]
-            return write(connection, pull, None, failed, now)
+            return write(connection, pull, None, failed, now, count_contained=counted)
     with transaction(context.pool) as connection:
-        return write(connection, pull, merge_sha, outcomes, now)
+        return write(connection, pull, merge_sha, outcomes, now, count_contained=counted)
 
 
 def _spare(app: App, now: datetime) -> bool:
