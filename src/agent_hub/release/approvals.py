@@ -42,11 +42,11 @@ A request whose facts moved (`not_open`, `stale_*`) or that expired becomes `voi
 hub observes it (`stale.sweep`, the job `release.facts`), and here, as defence in depth, in its own commit before
 the refusal; it keeps its approvals (E-66) and never counts again; the next proposal is a new text with a new nonce.
 A stored approval counts only while its key is still allowlisted and its approval passkey still active (`_counts`, at
-every count); the approval that makes `gate.REQUIRED` distinct counting fingerprints creates, in the same transaction, the one merge
-request of ADR-1660 for exactly the text's pull request, base `main` and head (`merging.requests`, origin `release`,
-the approving person and grant, linked as `merge_request_id`), and the request is `ordered`; with fewer it stays
-`open` and another allowlisted key may approve. Every write is one `pr.release_approval` audit
-row with no text, signature or key.
+every count); the approval that makes `gate.REQUIRED` distinct counting fingerprints creates, in the same
+transaction, the one merge request of ADR-1660 for exactly the text's pull request, base `main` and head
+(`merging.requests`, origin `release`, the approving person and grant, linked as `merge_request_id`), and the request
+is `ordered`; with fewer it stays `open` and another allowlisted key may approve. Every write is one
+`pr.release_approval` audit row with no text, signature or key.
 
 `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): the newest `SHOWN` requests of that pull request
 in the workgroup, newest first. Every route reads the hub's own tables only (ADR-1191).

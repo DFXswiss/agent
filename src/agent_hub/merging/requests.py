@@ -339,8 +339,8 @@ def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
 
 
 lock_pull = _lock
-"""The same lock for the release approvals of ADR-1821 (`agent_hub.release.approvals`), whose completing approval inserts
-the merge request of the pull request."""
+"""The same lock for the release approvals of ADR-1821 (`agent_hub.release.approvals`), whose completing approval
+inserts the merge request of the pull request."""
 
 
 def insert_release(
