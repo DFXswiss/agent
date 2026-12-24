@@ -1,6 +1,6 @@
-"""The last result of every test, one row per test, in `docs/platform/test-results.csv`.
+"""The last result of every test, one row per test function, in `docs/platform/test-results.csv`.
 
-    python3 scripts/last_test_results.py --cores <n> <report>...
+    python3 scripts/last_test_results.py --cores <n> <list> <report>...
     python3 scripts/last_test_results.py --prune <list>...
 
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
@@ -9,16 +9,19 @@ A `<report>` is what a runner wrote about its tests; the format is read from the
 - Vitest: `--reporter=junit --outputFile.junit=<file>`
 - Playwright: `--reporter=json` with `PLAYWRIGHT_JSON_OUTPUT_FILE=<file>`
 - Go: `go test -json ./... > <file>`
-- a file of this script's own format
 
 A `<list>` names tests that need not have run: `pytest --collect-only -q`, `vitest list --json=<file>`,
 `playwright test --list --reporter=json` or `go test -json -list . ./...`, each written to a file. It adds an empty row
 for a test the file does not hold yet. `--prune` also drops every row that no given file names, so it is for a call with
-the lists of all suites.
+the lists of all suites. A given file of this script's own format is merged row by row, the newer run first.
 
-A row holds the test's full name, the start of its last run in UTC, its seconds, the cores of the machine (`--cores`)
-and `pass` or `fail`. The newer run replaces the row. A test that skipped itself has no result, and one that never ran
-has nothing but its name: no value is guessed.
+A row is a test function of pytest without its parameters, a named test of Vitest and of Playwright (its projects are
+its cases) or a test function of Go. It holds the start of the last run in UTC, the seconds of all cases together, the
+cores of the machine (`--cores`) and the result: `fail` when a case failed, `pass` when every case that ran passed,
+nothing when none ran. A test with cases gets its values only when the given reports hold every case the list names, so
+such a report needs its list; of a case in several reports the last run counts. `vitest list` reads the source, so it
+names the cases of `it.each` by their template (`reads %s`): a name of a report that only a template of the same file
+fits is a case of that row. No value is guessed.
 """
 
 from __future__ import annotations
@@ -41,6 +44,8 @@ HEADER = ("test", "last_run", "duration_seconds", "cpu_cores", "result")
 PYTEST_ROOTS = ("", "tests/platform/")
 """Where the paths of a pytest report start: the repository (legacy suite) or the rootdir of the platform suite."""
 GO_TEST = re.compile(r"(?:Test|Fuzz|Example)\w*")
+PLACEHOLDER = re.compile(r"%[a-zA-Z#$]|\$\{[^}]*\}|\$[A-Za-z_][\w.]*")
+"""What stands for a value in the title of a Vitest test: of `it.each`, or of a template literal in the source."""
 
 
 class Run(NamedTuple):
@@ -52,7 +57,10 @@ class Run(NamedTuple):
     result: str = ""
 
 
-Results = dict[str, Run]
+NEVER = Run()
+Rows = dict[str, Run]
+Cases = dict[tuple[str, str], Run]
+"""The run of every case: `(row, case)`, the case empty for a test without cases."""
 
 
 class ReportError(ValueError):
@@ -73,16 +81,16 @@ def ran(start: str, seconds: float, cores: str, result: str) -> Run:
     return Run(utc(start), f"{seconds:.3f}", cores, result)
 
 
-def numbered(found: Iterable[tuple[str, Run]]) -> Results:
-    """Vitest and Playwright allow two tests of one name in a file: the second is `<name> #2`, in the file's order."""
-    results: Results = {}
-    for name, run in found:
-        unique, count = name, 1
-        while unique in results:
+def numbered(found: Iterable[tuple[str, str, Run]]) -> Cases:
+    """Vitest and Playwright allow two tests of one name in a file: they are cases of one row, in the file's order."""
+    cases: Cases = {}
+    for row, case, run in found:
+        unique, count = case, 1
+        while (row, unique) in cases:
             count += 1
-            unique = f"{name} #{count}"
-        results[unique] = run
-    return results
+            unique = f"{case}#{count}"
+        cases[row, unique] = run
+    return cases
 
 
 def pytest_file(path: str, root: Path) -> str:
@@ -93,22 +101,28 @@ def pytest_file(path: str, root: Path) -> str:
     raise ReportError(f"{path}: no such test file in the repository")
 
 
-def pytest_name(classname: str, name: str, root: Path) -> str:
-    """The node ID of a JUnit test case of pytest, whose `classname` is the dotted path of the file and its classes."""
+def pytest_case(file: str, name: str) -> tuple[str, str]:
+    """`<class>::<function>[<parameters>]` in `file` as row and case."""
+    function, bracket, parameters = name.partition("[")
+    return f"{file}::{function}", bracket + parameters
+
+
+def pytest_junit(classname: str, name: str, root: Path) -> tuple[str, str]:
+    """Row and case of a JUnit test case of pytest, whose `classname` is the dotted path of the file and its classes."""
     parts = classname.split(".")
     for count in range(len(parts), 0, -1):
         try:
             file = pytest_file("/".join(parts[:count]) + ".py", root)
         except ReportError:
             continue
-        return "::".join([file, *parts[count:], name])
+        return pytest_case(file, "::".join([*parts[count:], name]))
     raise ReportError(f"{classname}: no such test file in the repository")
 
 
-def junit(text: str, cores: str, root: Path) -> Results:
+def junit(text: str, cores: str, root: Path) -> Cases:
     """pytest and Vitest: a Vitest test case has its file below `web/` as `classname`."""
-    from_pytest: Results = {}
-    from_vitest: list[tuple[str, Run]] = []
+    from_pytest: Cases = {}
+    from_vitest: list[tuple[str, str, Run]] = []
     for suite in ET.fromstring(text).iter("testsuite"):
         for case in suite.findall("testcase"):
             bad = case.find("failure") is not None or case.find("error") is not None
@@ -116,31 +130,31 @@ def junit(text: str, cores: str, root: Path) -> Results:
             run = ran(suite.get("timestamp", ""), float(case.get("time", "0")), cores, result)
             classname, name = case.get("classname", ""), case.get("name", "")
             if (root / "web" / classname).is_file():
-                from_vitest.append((f"web/{classname} > {name}", run))
+                from_vitest.append((f"web/{classname} > {name}", "", run))
             elif classname:
-                test = pytest_name(classname, name, root)
+                key = pytest_junit(classname, name, root)
                 # a failed test with an error in its teardown has two test cases
-                if test not in from_pytest or result == "fail":
-                    from_pytest[test] = run
+                if key not in from_pytest or result == "fail":
+                    from_pytest[key] = run
             else:
                 raise ReportError(f"{name}: not collected, so the report names no test")
     return from_pytest | numbered(from_vitest)
 
 
-def playwright(report: Mapping[str, Any], cores: str) -> Results:
-    def walk(suite: Mapping[str, Any], titles: tuple[str, ...]) -> Iterator[tuple[str, Run]]:
+def playwright(report: Mapping[str, Any], cores: str) -> Cases:
+    def walk(suite: Mapping[str, Any], titles: tuple[str, ...]) -> Iterator[tuple[str, str, Run]]:
         for spec in suite.get("specs", ()):
+            row = " > ".join((f"web/e2e/{spec['file']}", *titles, spec["title"]))
             for test in spec["tests"]:
-                name = " > ".join((f"web/e2e/{spec['file']} [{test['projectName']}]", *titles, spec["title"]))
                 attempts = test.get("results") or ()
                 if not attempts:
-                    yield name, Run()
+                    yield row, test["projectName"], NEVER
                     continue
                 last = attempts[-1]
                 result = {"expected": "pass", "unexpected": "fail", "flaky": "fail"}.get(test["status"], "")
                 if last["status"] == "interrupted":
                     result = ""
-                yield name, ran(last["startTime"], last["duration"] / 1000, cores, result)
+                yield row, test["projectName"], ran(last["startTime"], last["duration"] / 1000, cores, result)
         for child in suite.get("suites", ()):
             yield from walk(child, (*titles, child["title"]))
 
@@ -148,14 +162,17 @@ def playwright(report: Mapping[str, Any], cores: str) -> Results:
     return numbered(entry for file in report["suites"] for entry in walk(file, ()))
 
 
-def vitest_list(tests: Sequence[Mapping[str, Any]], root: Path) -> Results:
+def vitest_list(tests: Sequence[Mapping[str, Any]], root: Path) -> Cases:
+    """The titles come as the source spells them, with the backslashes of its strings."""
     web = root / "web"
-    return numbered((f"web/{Path(test['file']).relative_to(web).as_posix()} > {test['name']}", Run()) for test in tests)
+    names = ((Path(test["file"]).relative_to(web).as_posix(), test["name"]) for test in tests)
+    return numbered((f"web/{file} > " + re.sub(r"\\(.)", r"\1", name), "", NEVER) for file, name in names)
 
 
-def go(lines: Iterable[str], cores: str, root: Path) -> Results:
+def go(lines: Iterable[str], cores: str, root: Path) -> Cases:
+    """The test functions: the seconds and the result of one hold those of its subtests."""
     module = (root / "launcher" / "go.mod").read_text(encoding="utf-8").split(maxsplit=2)[1]
-    results: Results = {}
+    cases: Cases = {}
     started: dict[str, str] = {}
     for line in lines:
         event = json.loads(line)
@@ -164,27 +181,26 @@ def go(lines: Iterable[str], cores: str, root: Path) -> Results:
         if test is None:
             listed = event.get("Output", "").strip()
             if action == "output" and GO_TEST.fullmatch(listed):
-                results.setdefault(f"{package}::{listed}", Run())
+                cases.setdefault((f"{package}::{listed}", ""), NEVER)
+        elif "/" in test:
+            continue
         elif action == "run":
             started[f"{package}::{test}"] = event["Time"]
         elif action in ("pass", "fail", "skip"):
             name = f"{package}::{test}"
-            result = "" if action == "skip" else action
-            results[name] = ran(started[name], event["Elapsed"], cores, result)
-    return results
+            cases[name, ""] = ran(started[name], event["Elapsed"], cores, "" if action == "skip" else action)
+    return cases
 
 
-def table(text: str) -> Results:
+def table(text: str) -> Rows:
     rows = csv.reader(io.StringIO(text))
     if tuple(next(rows, ())) != HEADER:
         raise ReportError(f"the first line is not {','.join(HEADER)}")
     return {name: Run(*values) for name, *values in rows}
 
 
-def read(text: str, cores: str = "", root: Path = ROOT) -> Results:
-    """The tests of one report or list; the content tells the format."""
-    if text.startswith(",".join(HEADER)):
-        return table(text)
+def read(text: str, cores: str = "", root: Path = ROOT) -> Cases:
+    """The cases of one report or list; the content tells the format."""
     if text.lstrip().startswith("<"):
         return junit(text, cores, root)
     if text.lstrip().startswith("["):
@@ -194,42 +210,89 @@ def read(text: str, cores: str = "", root: Path = ROOT) -> Results:
         if '"Action"' in first:
             return go(text.splitlines(), cores, root)
         return playwright(json.loads(text), cores)
-    results: Results = {}
+    cases: Cases = {}
     for line in text.splitlines():
         file, colons, rest = line.partition("::")
         # the message of a file that failed to collect names it within a sentence
         if colons and file.endswith(".py") and " " not in file:
-            results[f"{pytest_file(file, root)}::{rest}"] = Run()
-    if not results:
+            cases[pytest_case(pytest_file(file, root), rest)] = NEVER
+    if not cases:
         raise ReportError("no report or list of tests this script knows")
-    return results
+    return cases
 
 
-def merged(results: Results, reports: Iterable[Results], prune: bool = False) -> Results:
-    """`results` with every report: a run replaces an older one. `prune` drops the tests no report names; a subtest of
-    Go (`TestA/case`), which no list shows, stays with its test."""
-    found = dict(results)
-    named: set[str] = set()
+def template_of(name: str, templates: Mapping[str, Sequence[str]]) -> str | None:
+    """The template of the same file that `name` was made from, the one with the most text of its own if several fit."""
+    fitting = []
+    for template in templates.get(name.partition(" > ")[0], ()):
+        texts = PLACEHOLDER.split(template)
+        if re.fullmatch(".*".join(map(re.escape, texts)), name, re.DOTALL):
+            fitting.append((len("".join(texts)), template))
+    return max(fitting)[1] if fitting else None
+
+
+def placed(reports: Sequence[Cases], listed: set[str]) -> Iterator[tuple[str, str, Run]]:
+    """Every case of the reports, the cases of a Vitest template in the row of the template instead of its entry."""
+    templates: dict[str, list[str]] = {}
+    for row in sorted(listed):
+        if row.startswith("web/") and PLACEHOLDER.search(row):
+            templates.setdefault(row.partition(" > ")[0], []).append(row)
+    filled: set[str] = set()
+    empty: list[tuple[str, str, Run]] = []
     for report in reports:
-        named |= report.keys()
-        for name, run in report.items():
-            if name not in found or run.last_run >= (found[name].last_run or "0"):
-                found[name] = run
-    if prune:
-        found = {name: run for name, run in found.items() if name in named or _go_parent(name) in named}
-    return found
+        for (row, case), run in report.items():
+            template = None if row in listed else template_of(row, templates)
+            if template:
+                filled.add(template)
+                yield template, f"{row}{case}", run
+            elif run == NEVER:
+                empty.append((row, case, run))
+            else:
+                yield row, case, run
+    yield from (entry for entry in empty if entry[0] not in filled)
 
 
-def _go_parent(name: str) -> str:
-    package, colons, test = name.partition("::")
-    return f"{package}{colons}{test.split('/', 1)[0]}" if package.startswith("launcher") else name
+def rows_of(reports: Sequence[Cases]) -> Rows:
+    """The row of every test the reports and lists name, empty unless every case ran (module docstring)."""
+    tests: dict[str, dict[str, Run]] = {}
+    listed = {row for report in reports for (row, _), run in report.items() if run == NEVER}
+    for row, case, run in placed(reports, listed):
+        cases = tests.setdefault(row, {})
+        if case not in cases or run.last_run >= cases[case].last_run:
+            cases[case] = run
+    rows: Rows = {}
+    for row, cases in tests.items():
+        # Vitest runs a file as a whole, so its report holds every test of one name (`#2`)
+        if row not in listed and any(case and not case.startswith("#") for case in cases):
+            raise ReportError(f"{row}: has cases, so the report needs the list that names all of them")
+        rows[row] = NEVER if NEVER in cases.values() else folded(list(cases.values()))
+    return rows
 
 
-def text_of(results: Results) -> str:
+def folded(runs: Sequence[Run]) -> Run:
+    last = max(runs)
+    results = {run.result for run in runs}
+    result = "fail" if "fail" in results else "pass" if "pass" in results else ""
+    return Run(last.last_run, f"{sum(float(run.seconds) for run in runs):.3f}", last.cores, result)
+
+
+def merged(old: Rows, found: Iterable[Rows], prune: bool = False) -> Rows:
+    """`old` with every row of `found`: a run replaces an older one. `prune` drops the tests `found` does not name."""
+    rows = dict(old)
+    named: set[str] = set()
+    for update in found:
+        named |= update.keys()
+        for name, run in update.items():
+            if name not in rows or (run != NEVER and run.last_run >= rows[name].last_run):
+                rows[name] = run
+    return {name: run for name, run in rows.items() if name in named or not prune}
+
+
+def text_of(rows: Rows) -> str:
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(HEADER)
-    writer.writerows((name, *results[name]) for name in sorted(results))
+    writer.writerows((name, *rows[name]) for name in sorted(rows))
     return out.getvalue()
 
 
@@ -238,17 +301,26 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
     parser.add_argument("--cores", default="", help="the CPU cores of the machine the reports come from")
     parser.add_argument("--prune", action="store_true", help="drop the tests that no given file names")
     parser.add_argument("--file", type=Path, default=RESULTS, help="the file to update")
-    parser.add_argument("reports", nargs="+", type=Path)
+    parser.add_argument("reports", nargs="+", type=Path, help="reports, lists and files of this script's format")
     args = parser.parse_args(argv)
-    reports = []
-    for path in args.reports:
-        try:
-            reports.append(read(path.read_text(encoding="utf-8"), args.cores, root))
-        except ReportError as error:
-            print(f"{path}: {error}", file=sys.stderr)
-            return 1
+    cases: list[Cases] = []
+    tables: list[Rows] = []
+    where = ""
+    try:
+        for path in args.reports:
+            where = f"{path}: "
+            text = path.read_text(encoding="utf-8")
+            if text.startswith(",".join(HEADER)):
+                tables.append(table(text))
+            else:
+                cases.append(read(text, args.cores, root))
+        where = ""
+        found = [*tables, rows_of(cases)]
+    except ReportError as error:
+        print(f"{where}{error}", file=sys.stderr)
+        return 1
     old = table(args.file.read_text(encoding="utf-8")) if args.file.exists() else {}
-    args.file.write_text(text_of(merged(old, reports, args.prune)), encoding="utf-8")
+    args.file.write_text(text_of(merged(old, found, args.prune)), encoding="utf-8")
     return 0
 
 
