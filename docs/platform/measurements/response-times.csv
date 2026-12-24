@@ -84,6 +84,7 @@ GET /o/{org}/t/{task},0,0
 GET /o/{org}/t/{task}/children,0,0
 GET /o/{org}/t/{task}/pulls,0,0
 GET /o/{org}/t/{task}/rule-runs,0,0
+GET /o/{org}/t/{task}/todos,0,0
 GET /o/{org}/t/{task}/watchers,0,0
 GET /o/{org}/t/{task}/worklogs,0,0
 GET /o/{org}/tasks,0,0
@@ -125,6 +126,7 @@ GET /settings/connections/vault,0,0
 GET /settings/preferences,0,0
 GET /subscriptions,0,0
 GET /subscriptions/access,0,0
+GET /subscriptions/access/kas,0,0
 GET /subscriptions/all,0,0
 GET /subscriptions/limits/{subscription},0,0
 GET /subscriptions/manage,0,0
