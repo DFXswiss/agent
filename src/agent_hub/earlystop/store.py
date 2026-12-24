@@ -93,8 +93,9 @@ MAX_CONTINUATIONS = MAX_WAKES
 """Continuations per instruction of a person (step 4): the bound of the supervision's wakes under one input of a
 person, the same job - prompts of the platform that continue a task without a person in between."""
 SCAN_WINDOW = moved.SCAN_WINDOW
-"""How far back a pass reads undecided cases, the moved-target check's window of the same job: every case is decided by
-the first pass that sees it."""
+"""How far back a pass reads undecided cases, the moved-target check's window of the same job: a case is decided by the
+first pass that sees it, unless another decision of its session holds the session's lock (`SESSION_LOCK`); then a later
+pass inside the window decides it."""
 OPEN_STATES = moved.TEST_OPEN
 """The states of an operation that has not ended (step 3), the moved-target check's states of the same question."""
 OPEN_WINDOW = moved.TEST_WINDOW
