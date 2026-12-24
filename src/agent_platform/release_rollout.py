@@ -224,7 +224,8 @@ def _newest_status(
 
 def release_rollout(account: Account, wg: str, pull: int) -> dict[str, Any]:
     """`release rollout` (module docstring): `request_id` null while the hub ordered no release of the pull request,
-    `reported` null while the device signed no status."""
+    `reported` null while the device signed no status; `device` says how many entries of its mailbox were read and
+    when the newest of them arrived, as `release request` does (null while no mailbox was read)."""
     org = _org_of(account, wg)
     query = urlencode({"repo": deploy.RELEASE_REPOSITORY, "number": str(pull)}, quote_via=quote)
     answer = account.call("GET", f"/v1/workgroups/{segment(wg)}/release-approvals?{query}")
@@ -234,7 +235,7 @@ def release_rollout(account: Account, wg: str, pull: int) -> dict[str, Any]:
     # the hub answers the newest request first
     ordered = next((item for item in map(deploy._approval, requests) if item["state"] == "ordered"), None)
     shown: dict[str, Any] = {"target": None, "request_id": None, "reported": None, "flow": "unreported"}
-    shown.update(steps=[], lost=0, cut=False)
+    shown.update(steps=[], lost=0, cut=False, device=None)
     if ordered is None:
         return shown
     shown["request_id"] = ordered["request_id"]
@@ -243,8 +244,8 @@ def release_rollout(account: Account, wg: str, pull: int) -> dict[str, Any]:
     )
     if target is None or target.reader is None:
         return shown
-    entries, cut, _received = deploy._entries(account, str(target.shown["id"]))
-    shown.update(target=target.shown["id"], cut=cut)
+    entries, cut, received = deploy._entries(account, str(target.shown["id"]))
+    shown.update(target=target.shown["id"], cut=cut, device={"entries": len(entries), "last_received": received})
     status = _newest_status(target, target.reader, entries)
     if status is not None:
         shown["reported"] = status[0]

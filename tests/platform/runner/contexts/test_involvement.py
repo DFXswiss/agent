@@ -472,6 +472,34 @@ def test_a_reused_branch_keeps_the_newest_pull_request_but_outside_while_the_hub
     run(rig, body)
 
 
+def test_a_repository_the_installation_reaches_names_its_head_while_the_hub_asks(rig: Rig) -> None:
+    """ADR-1316 D-2 with the switch `pull_records_all_repositories`: a repository of the hub's list that the
+    installation only reaches (`reached`) is outside the core repositories - its push names the head and the pull
+    request of its own time, as any other outside; its other roles, and every role with the switch off, name it without
+    a head as before; a listed core repository stays without a head."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_org, ck.store.core_repos, ck.store.reached = ORG, ["owner/core", REPO.lower()], [REPO.lower()]
+        sha = "e" * 40
+        opened = await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH}, {"number": 631})
+        pushed = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": sha}, {"sha": sha})
+        assert await involvement.round(ck.contexts) == 2
+        assert ck.store.involved[opened]["pull"] == {"repo": REPO, "number": 631}
+        assert ck.store.involved[pushed]["pull"] == {"repo": REPO, "number": 631}
+        ck.store.all_repositories = True
+        again = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": sha}, {"sha": sha})
+        commented = await op(ck, "github.comment", pull(body="x"))
+        await op(ck, "github.create_pull_request", {"repo": "Owner/Core", "head": "c"}, {"number": 9})
+        core = await op(ck, "github.push", {"repo": "Owner/Core", "branch": "c", "commit_sha": sha}, {"sha": sha})
+        assert await involvement.round(ck.contexts) == 4
+        assert ck.store.involved[again]["pull"] == {"repo": REPO, "number": 631, "head_sha": sha}
+        assert ck.store.involved[commented]["pull"] == {"repo": REPO, "number": 544}
+        assert ck.store.involved[core]["pull"] == {"repo": "Owner/Core", "number": 9}
+
+    run(rig, body)
+
+
 CREATE = "github.create_pull_request"
 
 

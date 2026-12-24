@@ -3843,6 +3843,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Ändert [E-62](#e-62) für diesen einen Zweck: Der Hub hält einen eigenen, nur lesenden Zugang zu GitHub (den Schlüssel einer GitHub App, wie das Leselogin des Log-Speichers nach [ADR-775](adr/775-production-logs-through-the-hub.md)) und sieht die Pull Requests der Core-Repositories im Klartext; kein Runner-Gerät liest oder hält dafür etwas.
   Ändert [E-67](#e-67) für die Core-Repositories: Der Hub speichert den Zustand ihrer Pull Requests, obwohl GitHub ihn hält; Texte (Beschreibung, Kommentare, Diffs, Logs) bleiben nur bei GitHub.
   Ändert die Option A vom 2026-12-09 ([ADR-798](adr/798-github-limit-never-holds-up-work.md) A1.3a) und 04-crypto.md §7 für die Core-Repositories; für jedes andere Repository bleibt alles versiegelt ([E-01](#e-01): die jüngere ausdrückliche Aussage gilt).
+  Geändert durch Entscheid D-2 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (entschieden 2026-12-15, gebaut 2026-12-22): Für einen benannten verknüpften Pull Request jedes Repositorys, das die Installation des Hubs erreicht, hält der Hub Repository, Nummer und Zustand im Klartext (`hub.pr_link_pull`).
+  Dazu hält er die Namen der Repositorys, die die Installation erreicht (`hub.installation_reach`, keine Daten eines Pull Requests); Tag und versiegelter Inhalt der Verknüpfung bleiben versiegelt.
   Ändert [A25](#a-25) („die Hub-Anwendung bleibt blind …, bis der Auftraggeber anders entscheidet“) und [§5 Punkt 2](#k-5-b2) für die Core-Repositories (Vermerk dort), ebenso KM-36 in `key-model.md` (der Schlüssel der GitHub App ist eine Ausnahme neben den Datenbank-Zugangsdaten und dem Leselogin des Log-Speichers) und die Zeile von [E-78](#e-78) dort.
   Löst den Leseweg über den zentralen Ausführungsdienst von [ADR-1035](adr/1035-central-repository-overview.md) ab, der nie lief, weil es in keiner Umgebung ein zentrales Zertifikat gibt.
 - **Umsetzung:** offen – [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (Entwurf und Aufteilung in Pull Requests).
@@ -4499,6 +4501,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
   Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.
   Ein Head ohne jeden Check gilt nie als grün: Ready verweigert dann `no_checks`, der Hub setzt weder Ready noch merged er, und eine Person setzt Ready und merged wie bisher (#2549).
+  Den Merge baut #2558 hinter demselben Schalter und nur mit `merge_executor`: der eine Merge-Executor merged solche Pull Requests nach der Regel und den Bedingungen der Kern-Repositories (`assess.assess`, mit `Conditions.self_merge` von #2550), nie in eine Release-Basis.
   Dieser Eintrag trägt keine Kennung `E-NN` (Entscheid des Auftraggebers vom 2026-12-23, [Teil D](#teil-d--pflege) Punkt 1).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet

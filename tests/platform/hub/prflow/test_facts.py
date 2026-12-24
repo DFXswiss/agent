@@ -16,7 +16,7 @@ from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import readying
-from agent_hub.prflow import facts, jobs, live, plan, store
+from agent_hub.prflow import facts, jobs, live, plan, start, store
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import handoff
 from tests.platform.hub.automerge.test_conditions import NOW, PASSING
@@ -507,14 +507,14 @@ def test_with_records_the_passes_plan_the_light_checks_again_by_themselves(owner
     (`ask`, `ci_lost`), then nothing more for the head and its cycle. A head reviewed only by a comment gets none."""
     comment_only, record_only = _record_only(owner)
     _facts_set(owner, [comment_only.repo_id, record_only.repo_id], {"checks": "pending", "light_missing": True})
-    planned, start = _planner(owner, (comment_only, record_only))
+    planned, begin = _planner(owner, (comment_only, record_only))
     wait = plan.CI_WAIT_SECONDS
     # the starts are marked and `live` (`plan.hub_starts`), and `prflow.dispatch` claims each when it runs it
     assert planned(record_only, 0, records=True) == [("ci_dispatch", None, "live", "true")]
-    _claim_all(owner, record_only, start)
+    _claim_all(owner, record_only, begin)
     assert planned(record_only, wait - 1, records=True) == []  # the start is waited for
     assert planned(record_only, wait, records=True) == [("ci_recover", None, "live", "true")]
-    _claim_all(owner, record_only, start + timedelta(seconds=wait))
+    _claim_all(owner, record_only, begin + timedelta(seconds=wait))
     assert planned(record_only, 2 * wait, records=True) == [("ask", "ci_lost", "shadow", None)]
     assert planned(record_only, 3 * wait, records=True) == []  # bounded: once per head and cycle
     assert planned(comment_only, 0, records=True) == []
@@ -524,13 +524,16 @@ def test_a_start_the_hub_never_ran_is_recovered_and_asked_about_after_the_live_w
     owner: psycopg.Connection[Any],
 ) -> None:
     """Limit 3 of the order of #2441: a marked start `prflow.dispatch` holds (no provider, another organization, the
-    scope unknown) is never claimed; once `store.LIVE_WINDOW` ends it counts as carried out at its record, so the
+    scope unknown) is never claimed; two minutes after it was planned the missing start is an error (`ask`,
+    `light_not_started`, `start.overdue`). Once `store.LIVE_WINDOW` ends it counts as carried out at its record, so the
     planner recovers it once and then asks a person (`ask`, `ci_lost`): held within bounds, never silent."""
     _comment_only, record_only = _record_only(owner)
     _facts_set(owner, [record_only.repo_id], {"checks": "pending", "light_missing": True})
     planned, _start = _planner(owner, (record_only,))
     window = int(store.LIVE_WINDOW.total_seconds())
     assert planned(record_only, 0, records=True) == [("ci_dispatch", None, "live", "true")]
+    assert planned(record_only, start.START_SECONDS - 1, records=True) == []
+    assert planned(record_only, start.START_SECONDS, records=True) == [("ask", start.NOT_STARTED, "shadow", None)]
     assert planned(record_only, window - 1, records=True) == []  # held: the job may still run it
     assert planned(record_only, window + 1, records=True) == [("ci_recover", None, "live", "true")]
     assert planned(record_only, 2 * window + 2, records=True) == [("ask", "ci_lost", "shadow", None)]
@@ -559,10 +562,10 @@ def _planner(owner: psycopg.Connection[Any], pulls: tuple[store.Pull, ...]) -> t
     `records_decide` as given (`jobs.sweep`: the assessor with the review columns and `records`), which answers the
     starts, recoveries and questions it recorded then, as (kind, reason, mode, mark); and the start."""
     known = {pull.full_name.lower(): Chain.of(["develop", "main"]) for pull in pulls}
-    start = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+    begin = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
 
     def planned(pull: store.Pull, waited: int, *, records: bool) -> list[tuple[str, str | None, str, str | None]]:
-        now = start + timedelta(seconds=waited)
+        now = begin + timedelta(seconds=waited)
         assessor = facts.FactsAssessor(records=True)
         jobs.decide(owner, pull.repo_id, 7, now=now, known=known, budget=10, assessor=assessor, records=records)
         rows = owner.execute(
@@ -572,7 +575,7 @@ def _planner(owner: psycopg.Connection[Any], pulls: tuple[store.Pull, ...]) -> t
         )
         return [(str(row[0]), row[1], str(row[2]), row[3]) for row in rows]
 
-    return planned, start
+    return planned, begin
 
 
 def _claim_all(owner: psycopg.Connection[Any], pull: store.Pull, at: Any) -> None:

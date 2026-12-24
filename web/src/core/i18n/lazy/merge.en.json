@@ -296,6 +296,7 @@
   "origin.merge_order": "started by the hub (merge order)",
   "origin.coordinator": "started by the hub (coordinator)",
   "origin.release": "ordered by the release approval",
+  "origin.records_outside": "started by the hub (outside the core repositories)",
   "progress.live": "Updated live while the merge waits or runs.",
   "history": "Decision history",
   "history.col.state": "State",
