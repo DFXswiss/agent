@@ -232,7 +232,7 @@ POST /v1/device/minted-handovers/confirm,0,0
 GET /v1/device/model-credentials/{owner}/{kind},0,0
 PUT /v1/device/model-credentials/{owner}/{kind},0,0
 GET /v1/device/moved-target-rule,0,0
-GET /v1/device/notices,192.1,2026-12-24T08:58:08.175Z
+GET /v1/device/notices,9.8,2026-12-24T17:58:24.679Z
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z
 POST /v1/device/operations,768.1,2026-12-24T08:58:08.345Z
 POST /v1/device/orchestrator-pairings,0,0
