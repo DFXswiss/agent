@@ -16,9 +16,10 @@
 --   the row named). The worker and the job mark a row done only when every task was continued or refused by the rules
 --   and `writes` is still the one they read, so a write during their pass keeps it open. Never deleted (KONZEPT E-66);
 --   no grant holds DELETE. A pass continues at most `model_retry.RETRY_BATCH` tasks: `after_at` and `after_id` are the
---   `(state_at, id)` of the last task the pass of this row handled (the start, `-infinity` and the zero UUID, until
---   then), so the next pass - the worker's next entry for the owner, or the job - reads the tasks after it, also when
---   the rules refused every task before it; the cursor only moves forward. `raised_ids` are the tasks whose attempt
+--   `(state_at, id)` of the last task the pass of this row handled (the start, 1970-01-01 UTC and the zero UUID, older
+--   than every task, until then: a finite time, which the driver, the backup export and its restore carry like every
+--   other time, as the cursor of `20261223162335_task_counts_by` does), so the next pass - the worker's
+--   next entry for the owner, or the job - reads the tasks after it, also when the rules refused every task before it; the cursor only moves forward. `raised_ids` are the tasks whose attempt
 --   raised in a pass of this row (at most `model_retry.RAISED_MAX` before the walk stops), kept open for a retry of
 --   only those tasks, never a new walk: when the walk ended or the list is full, `due_at` is the time before which no
 --   pass takes the row (a back-off of `model_retry.RETRY_BACKOFF`, doubled with every retry), `failures` the retries of
@@ -34,7 +35,7 @@ CREATE TABLE hub.model_retry_due (
   written_at  timestamptz NOT NULL,
   done_at     timestamptz,
   writes      bigint      NOT NULL DEFAULT 0 CHECK (writes >= 0),
-  after_at    timestamptz NOT NULL DEFAULT '-infinity',
+  after_at    timestamptz NOT NULL DEFAULT '1970-01-01 00:00:00+00',
   after_id    uuid        NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
   raised_ids  uuid[]      NOT NULL DEFAULT '{}',
   failures    integer     NOT NULL DEFAULT 0 CHECK (failures >= 0),
