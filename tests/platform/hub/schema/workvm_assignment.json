@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["vm_id", "text"],
+    ["session_id", "uuid"],
+    ["device_id", "uuid"],
+    ["ts", "timestamp with time zone"],
+    ["role", "text"],
+    ["image", "text"],
+    ["executing", "boolean"],
+    ["check_id", "text"],
+    ["check_name", "text"],
+    ["head_sha", "text"]
+  ],
+  "primary_key": ["vm_id", "session_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "what each work VM carries now as its runner reports it (FLEET-ASSIGNMENT, migration 20261221090000_workvm_assignment)"
+    ],
+    "primary_key": [
+      "FLEET-ASSIGNMENT, migration 20261221090000_workvm_assignment"
+    ],
+    "writer": [
+      "replaced only by a newer sample, never deleted (E-66, FLEET-ASSIGNMENT)"
+    ]
+  }
+}

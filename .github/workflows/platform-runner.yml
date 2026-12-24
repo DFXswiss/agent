@@ -1,6 +1,6 @@
 # Platform test suite (docs/platform/spec/07-testing.md section 8; ADR-552: the required checks of this public
 # repository run on GitHub-hosted runners, and a session runs its own tests in a test VM of `test.run`, #2265).
-# The tests of tests/platform run in shards on ubuntu, each with four xdist
+# The tests of tests/platform run in shards on ubuntu, each with two xdist
 # workers, except the tests marked `timing`, which run one at a time in the job `timing`, and the tests of
 # tests/platform/tool/realhub, which run in the job `realhub` with two workers per part; the Linux-only guest tests run
 # in the reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
@@ -21,6 +21,12 @@ on:
   workflow_dispatch:
   # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
   workflow_call:
+    inputs:
+      commit:
+        description: The commit to test (heavy-results.yml); empty - the commit the run stands on
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -58,7 +64,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: pending
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -86,6 +92,7 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -103,7 +110,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -138,6 +145,13 @@ jobs:
     # SHARD_SECONDS, which `plan` computes from the table on every run (scripts/affected_tests.py whole_suite_shards, at
     # most MAX_SHARDS): on 9 December runners differed 1.6 times in speed, and on 14 December a pinned count of
     # twenty-eight shards no longer held the suite, and all of them ran out.
+    # Two xdist workers per shard (scripts/affected_tests.py SHARD_WORKERS), as in the job `realhub`: with four beside
+    # the PostgreSQL service on the four CPUs, the release suites of staging 43e2a805 (run 51277376431) measured
+    # `COMMIT` and the pool's reset at 100 to 600 ms against the 100 ms statement budget, at a load of up to 6.1. A shard
+    # holds half the worker-seconds instead (SHARD_SECONDS 180, 90 per worker as before), so it takes no longer, and
+    # `plan` computes about twice the shards (127 instead of 64 at develop 4ef743ad). The budget stays as it is.
+    # A test file above SHARD_SECONDS runs in pieces of its tests in several shards (PYTEST_SHARD_SPLIT below): alone
+    # in a shard of two workers it would give each worker more than 90 worker-seconds (five files of 201 to 302).
     # The image is pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
     # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages.
     needs: [plan]
@@ -149,6 +163,8 @@ jobs:
     timeout-minutes: 9
     strategy:
       fail-fast: false
+      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
+      max-parallel: 5
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shard_list) }}
     services:
@@ -187,12 +203,16 @@ jobs:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
       PYTEST_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
       PYTEST_SHARD_REPORT: shard-times.json
+      # SHARD_SECONDS of scripts/affected_tests.py: a test file above it is dealt out in pieces of its tests
+      # (scripts/pytest_shard.py deal), as `plan` counted them, so no shard holds more than 90 per worker
+      PYTEST_SHARD_SPLIT: "180"
       TARGETS: ${{ needs.plan.outputs.targets }}
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           # test_legacy_untouched compares with origin/develop.
           fetch-depth: 0
           persist-credentials: false
@@ -251,12 +271,12 @@ jobs:
             awk -v dir="$dir" -v s="$seconds" 'BEGIN { printf "%s: 200 synchronous 8 kB writes in %.3f s, %.2f ms each\n", dir, s, s * 5 }'
           done
       # the tests marked `timing` run in the job `timing`, never next to the other workers of a shard; the tests of
-      # tests/platform/tool/realhub run in the job `realhub` (REALHUB), never in a shard
+      # tests/platform/tool/realhub run in the job `realhub` (REALHUB), never in a shard; two workers (SHARD_WORKERS)
       - run: >-
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
-          --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 4
+          --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 2
           --ignore=tests/platform/tool/realhub
-          -m "not linux and not live and not timing" $TARGETS
+          -m "not linux and not live and not timing" --junitxml=results.xml $TARGETS
       # observability only: how full the test database's tmpfs is after the tests, also after failed ones; when the
       # container no longer runs (a full tmpfs makes PostgreSQL PANIC and stop), its state and the end of its log
       - name: The test database's tmpfs
@@ -276,6 +296,13 @@ jobs:
           if [ -f shard-times.json ]; then
             { echo '```json'; cat shard-times.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-runner-${{ matrix.shard }}
+          path: results.xml
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-runner-${{ matrix.shard }}
@@ -289,7 +316,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -339,6 +366,8 @@ jobs:
     timeout-minutes: 9
     strategy:
       fail-fast: false
+      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
+      max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.realhub_parts) }}
     services:
@@ -372,6 +401,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -425,7 +455,7 @@ jobs:
         run: >-
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 2
-          -m "not linux and not live and not timing" $REALHUB_TARGETS
+          -m "not linux and not live and not timing" --junitxml=results.xml $REALHUB_TARGETS
       # observability only, as in the shards: how full the test database's tmpfs is after the tests, also after failed
       # ones; when the container no longer runs (a full tmpfs makes PostgreSQL PANIC and stop), its state and the end of
       # its log
@@ -446,6 +476,13 @@ jobs:
           if [ -f shard-times.json ]; then
             { echo '```json'; cat shard-times.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-runner-realhub-${{ matrix.part }}
+          path: results.xml
+          if-no-files-found: warn
       # named like a shard's, so `combine` takes it with the shards' coverage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -460,7 +497,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -494,7 +531,7 @@ jobs:
     # 4-CPU machine measured 120 to 710 ms, and a seed of a volume test ran past its 180 s. Here they run one at a time
     # (`-n 0`), on a runner of their own, in the parts `plan` computes (`timing_parts`, scripts/affected_tests.py
     # timing_parts): only the test files that hold a test marked `timing`, dealt out by their measured seconds in
-    # tests/platform/timing_seconds.json within TIMING_SECONDS (180 s; the count of parts follows from the table on every run, 21 parts of 165 to 174 s at
+    # the table directory tests/platform/timing_seconds/ within TIMING_SECONDS (180 s; the count of parts follows from the table on every run, 21 parts of 165 to 174 s at
     # develop f25cb661), so a part
     # collects only its own files and stays below 6 minutes with its setup, 3 short of its limit of 9 (unchanged). Every
     # file with a test marked `timing` runs in exactly one part. In run 49664884862 three fixed parts dealt by the shard table each collected a third of the suite
@@ -512,6 +549,8 @@ jobs:
     timeout-minutes: 9
     strategy:
       fail-fast: false
+      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
+      max-parallel: 3
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.timing_parts) }}
     services:
@@ -556,6 +595,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -611,7 +651,7 @@ jobs:
           set +e
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini \
             --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 0 --durations=0 \
-            -m "timing and not linux and not live" $TIMING_TARGETS
+            -m "timing and not linux and not live" --junitxml=results.xml $TIMING_TARGETS
           code=$?
           if [ "$code" -eq 5 ]; then exit 0; fi
           exit "$code"
@@ -631,13 +671,20 @@ jobs:
             docker logs --tail 50 "$id" 2>&1
             exit 1
           }
-      # the measured seconds per test file, also of a part that ran out of time: tests/platform/timing_seconds.json
+      # the measured seconds per test file, also of a part that ran out of time: the table directory tests/platform/timing_seconds/
       - name: Seconds per test file
         if: always()
         run: |
           if [ -f shard-times.json ]; then
             { echo '```json'; cat shard-times.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-timing-${{ matrix.part }}
+          path: results.xml
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-timing-${{ matrix.part }}
@@ -651,7 +698,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -687,6 +734,8 @@ jobs:
       contents: read
       statuses: write
     uses: ./.github/workflows/platform-guest-linux.yml
+    with:
+      commit: ${{ inputs.commit }}
 
   combine:
     # The required result of a manual run: every shard, the timing tests and the guest tests with the whole gate. It runs
@@ -715,6 +764,7 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -749,7 +799,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: ${{ job.status }}
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -794,7 +844,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in

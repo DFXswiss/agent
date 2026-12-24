@@ -19,12 +19,21 @@ on:
         required: false
         default: develop
         type: string
+  # heavy-results.yml, which a person starts
+  workflow_call:
+    inputs:
+      commit:
+        description: The commit to test (heavy-results.yml); empty - the commit the run stands on
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # the name is written out: in a called run `github.workflow` is the caller's name
+  group: platform-hub-volume-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -41,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.commit || inputs.ref }}
           persist-credentials: false
       # Throwaway test server; the password is a constant of this container only. In the host network, listening on
       # 127.0.0.1:55432 only, as in platform-web-e2e.yml: a service container's published port is served by Docker's
@@ -96,7 +105,16 @@ jobs:
       # run that is the newest commit of the branch the run was dispatched from, not the checked-out `ref`, so the step
       # sets it to the commit it checked out.
       - name: The volume tests
+        env:
+          PYTEST_ADDOPTS: --junitxml=results.xml
         run: GITHUB_SHA="$(git rev-parse HEAD)" make platform-volume
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-hub-volume
+          path: results.xml
+          if-no-files-found: warn
       # observability only: how full the test database's WAL tmpfs and its data directory on disk are after the tests,
       # also after failed ones; when the container no longer runs (a full tmpfs makes PostgreSQL PANIC and stop), its
       # state and the end of its log

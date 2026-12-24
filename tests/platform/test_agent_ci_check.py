@@ -176,7 +176,9 @@ def test_the_path_filters_are_those_of_the_workflows() -> None:
     assert all("paths" not in (spec or {}) for spec in workflow("platform-static.yml")[True].values())
     # platform-web.yml runs only by hand since ADR-889, or called by the release suites on staging (ADR-1065 section 9);
     # the check `web` keeps the paths it had on pull requests
-    assert workflow("platform-web.yml")[True] == {"workflow_dispatch": None, "workflow_call": None}
+    on = workflow("platform-web.yml")[True]
+    assert set(on) == {"workflow_dispatch", "workflow_call"}
+    assert on["workflow_dispatch"] is None
     assert ci.WEB_PATHS == (
         "web/**",
         "contracts/**",

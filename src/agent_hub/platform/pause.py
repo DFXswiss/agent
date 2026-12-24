@@ -10,6 +10,10 @@ and not revoked, `agent_hub.platform.fleet.is_admin` with `OPERATOR_ROLES`); `in
   keeps its time, operator and reason; nothing is written (`changed: false`).
 - `{paused: false}` opens it again: the three columns are cleared and the audit row `device.resume {since}` is written
   (`since`: when it was closed). A device that is open: nothing is written (`changed: false`).
+- A device a release request closed (`placement_paused_release`, `agent_hub.release.rollout`, ADR-075 addendum 12) is
+  closed for no person yet: `{paused: true, reason}` takes it over (the time stays, the operator and reason replace
+  the request, audited `device.pause`, `changed: true`), so the end of that rollout does not open it; `{paused: false}`
+  opens it like any other.
 
 The answer is `{device_id, changed, pause}` (`pause` as in the platform overview, `fleet.pause_json`). The device row is
 locked while it changes, so two operators at the same time get one change and one `changed: false`.
@@ -54,20 +58,21 @@ def set_pause(
         # a reason belongs to a close and only to a close
         raise HubError("request_invalid", detail={"pointers": ["/reason"]})
     row = connection.execute(
-        "SELECT placement_paused_at, placement_paused_by, placement_pause_reason FROM hub.device"
-        " WHERE id = %s AND state <> 'removed' FOR UPDATE",
+        "SELECT placement_paused_at, placement_paused_by, placement_pause_reason, placement_paused_release"
+        " FROM hub.device WHERE id = %s AND state <> 'removed' FOR UPDATE",
         (device,),
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    since = row[0]
-    if (since is not None) == paused:
+    since, release = row[0], row[3]
+    if (since is not None) == paused and not (paused and release is not None):
         unchanged()  # an idempotent repeat writes no audit row (ADR-063 section 1)
         return {"device_id": str(device), "changed": False, "pause": pause_json(*row)}
-    stored = (now, user, reason) if paused else (None, None, None)
+    # a person who closes a device a release closed takes it over: closed since then, now by this person
+    stored = (since or now, user, reason) if paused else (None, None, None)
     connection.execute(
-        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s, placement_pause_reason = %s"
-        " WHERE id = %s",
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s, placement_pause_reason = %s,"
+        " placement_paused_release = NULL WHERE id = %s",
         (*stored, device),
     )
     append_audit(

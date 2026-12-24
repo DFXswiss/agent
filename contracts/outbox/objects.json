@@ -1118,6 +1118,10 @@
         "vm_queue": {
           "$ref": "#/$defs/vm_queue",
           "description": "entity_kind device only (the hub refuses it on any other sample): the device's VM start queue at the time of the sample (VM-QUEUE, 08-monitoring.md section 4.2); absent from a runner before VM-QUEUE"
+        },
+        "assignment": {
+          "$ref": "#/$defs/vm_assignment",
+          "description": "FLEET-ASSIGNMENT, entity_kind workvm only (the hub refuses it on any other sample, and a check on a VM whose role is not ci), optional: what the work VM is assigned to now; named only while the device state carries report_vm_assignment, so an older hub never gets it"
         }
       },
       "required": [
@@ -6027,6 +6031,61 @@
       "required": [
         "url",
         "at"
+      ],
+      "additionalProperties": false
+    },
+    "vm_assignment_check": {
+      "type": "object",
+      "description": "FLEET-ASSIGNMENT: the check a CI VM carries now - the runner's opaque check ID, the name of the check in .agent/ci.json and the head commit when the CI controller named it; never a repository, number, command or output",
+      "properties": {
+        "check_id": {
+          "type": "string",
+          "pattern": "^ck-[0-9a-f]{12}$"
+        },
+        "check": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+        },
+        "sha": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        }
+      },
+      "required": [
+        "check_id",
+        "check"
+      ],
+      "additionalProperties": false
+    },
+    "vm_assignment": {
+      "type": "object",
+      "description": "FLEET-ASSIGNMENT: what a work VM is assigned to now - role: the scope the runner's own code set (task, session, run: the test VM of one test.run, ci: the VM of one CI check, browser, login), never a caller's word; image: its work image; executing: a job runs in it now; ci: the check of a CI VM only",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "task",
+            "session",
+            "run",
+            "ci",
+            "browser",
+            "login"
+          ]
+        },
+        "executing": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]{0,99}$"
+        },
+        "ci": {
+          "$ref": "#/$defs/vm_assignment_check"
+        }
+      },
+      "required": [
+        "role",
+        "executing"
       ],
       "additionalProperties": false
     }
