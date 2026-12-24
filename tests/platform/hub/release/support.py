@@ -6,9 +6,10 @@ reader keeps it, its background facts, and the route."""
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 import struct
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -20,12 +21,15 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agent_core.signing import b64url_encode
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import ed25519_public_raw
 from agent_hub.deploy import sshsig
 from agent_hub.errors import HubError
+from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.release import text, trust
 from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.mergepolicy import corpus
 from tests.platform.hub.merging.support import repo_id
 
 NUMBER = 1830
@@ -321,10 +325,86 @@ def facts(
     )
 
 
+def pull_facts(checkpoints: Checkpoints, *, head: str = HEAD, gate: str | None = "success", **changes: Any) -> None:
+    """The facts of the merge assessment the hub's reader keeps of the release pull request, green unless `changes`
+    (`conditions.Facts`) or `gate` (the commit status `release gate`) say otherwise."""
+    repo = corpus.REPOS[0]
+    found = replace(corpus.release_facts(repo), **changes)
+    data = {key: value for key, value in asdict(found).items() if key not in _UNSTORED}
+    data["head_at"] = format_time(found.head_at)
+    data["merge_methods"] = list(found.merge_methods or ())
+    data[KEY] = {"config": config_subset(repo.config()), "release_gate": gate}
+    now = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, %s, %s, %s, 'main', %s::jsonb, true, %s, GREATEST(%s, now() + interval '1 day'))"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts,"
+        " built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
+        repo_id(checkpoints),
+        NUMBER,
+        checkpoints.outbox.desk.org,
+        head,
+        json.dumps(data),
+        now,
+        now,
+    )
+
+
+_UNSTORED = ("head_key", "facts_key", "head_sha", "named_checks")
+RED = ("platform / unit", "release gate")
+"""The checks `red_checks` leaves red, as the page and an exception name them."""
+
+
+def check(checkpoints: Checkpoints, name: str, conclusion: str | None, **row: Any) -> None:
+    """One check run of the release head as the reader keeps it (`workflow` `platform`, completed), or another kind."""
+    values = {"kind": "check_run", "workflow": "platform", "status": "completed", "head": HEAD, "id": 7, **row}
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()) ON CONFLICT (repo_id, head_sha, kind,"
+        " workflow, name) DO UPDATE SET status = EXCLUDED.status, conclusion = EXCLUDED.conclusion",
+        uuid7(),
+        checkpoints.outbox.desk.org,
+        repo_id(checkpoints),
+        values["head"],
+        values["kind"],
+        values["workflow"],
+        name,
+        values["status"],
+        conclusion,
+        values["id"],
+    )
+
+
+def red_checks(checkpoints: Checkpoints) -> None:
+    """One failed check of the head, one that passed, and the commit status that sums them up, with their facts."""
+    check(checkpoints, "unit", "failure")
+    check(checkpoints, "lint", "success", id=8)
+    check(checkpoints, "release gate", "failure", kind="status", workflow="", status="failure")
+    pull_facts(checkpoints, gate="failure", checks="failure", red_checks=True)
+
+
+def overview_row(checkpoints: Checkpoints, *, head: str = HEAD, base: str = BASE) -> None:
+    """What the job `release.overview` kept of the release pull request for exactly `head` and `base`."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, pulls, pulls_total, migrations,"
+        " switches, read_at) VALUES (%s, %s, %s, %s, ARRAY[1829, 1828], 2,"
+        ' \'{"hub": ["20261224093006_release_page"], "runner": []}\', ARRAY[\'merge_requests\'], %s)'
+        " ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_sha = EXCLUDED.base_sha",
+        desk.org,
+        NUMBER,
+        head,
+        base,
+        checkpoints.outbox.hub.clock(),
+    )
+
+
 def scene_release(checkpoints: Checkpoints) -> None:
-    """The open release pull request with current facts."""
+    """The open release pull request with current facts, green checks and its overview read."""
     release_pull(checkpoints)
     facts(checkpoints)
+    pull_facts(checkpoints)
+    overview_row(checkpoints)
 
 
 def approve(
@@ -339,6 +419,7 @@ def approve(
     signature: str | None = None,
     wg: Any = None,
     deliver: bool = True,
+    exception: list[str] | None = None,
 ) -> tuple[int, Any]:
     """`POST .../release-approvals` by `actor` (an actor of the scene or an agent client): the device proposes
     `release` first unless `seq` and `proposal_sig` are given, and the key's sealed signature entry goes into the
@@ -356,6 +437,8 @@ def approve(
         "credential_id": authenticator.credential_id,
         "signature": signature or authenticator.approve(release),
     }
+    if exception is not None:
+        body["exception"] = exception
     client = getattr(actor, "browser", actor)
     return error(client.post(path(checkpoints, wg), json=body))
 

@@ -398,6 +398,9 @@ BOUNDS: dict[str, str] = {
     # ADR-1821: the newest `release.approvals.SHOWN` (20) release requests of one pull request, each with at most two
     # approvals (`key_used` beyond one per key) and its one merge request
     "/v1/workgroups/{wg}/release-approvals": "capped:20",
+    # ADR-1821 section 12: the kept facts of one pull request, at most `release.overview.SHOWN_PULLS` (200) of its pull
+    # requests and `SHOWN_CHECKS` (300) of its checks
+    "/v1/workgroups/{wg}/release-overview": "capped:300",
     "/v1/orgs/{org}/merge-freeze": ONE,
     # ADR-1892: an organization holds at most `records.MAX_SUBSCRIPTIONS` (200) records, its own and its pending
     # items (`orgowned.start_transfer`); the newest `orgowned.MAX_JOBS` (20) transfer jobs without items; one job with

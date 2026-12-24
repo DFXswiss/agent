@@ -247,6 +247,8 @@ export interface ApproveInput {
   readonly key: ApprovalKey;
   readonly rpId: string;
   readonly origin: string;
+  /** The red checks the person excepted, exactly as the hub names them (`overview.ts`, ADR-1821 section 12). */
+  readonly exception?: readonly string[];
 }
 
 /** The request options of the approval gesture: exactly the shown text's signed-data blob, exactly one key, personal
@@ -275,6 +277,7 @@ export interface Signed {
   readonly signature: string;
   readonly entry: Entry;
   readonly stored: number | null;
+  readonly exception?: readonly string[];
 }
 
 /** The person's gesture over exactly the shown text with exactly `input.key`, wrapped and sealed (module comment).
@@ -294,7 +297,8 @@ export async function sign(context: Context, credentials: Credentials, input: Ap
     },
   );
   const entry = await signatureEntry(proposal.target, requestId, key.fingerprint, signature, context.now());
-  return { wg: input.wg, proposal, key, signature, entry, stored: null };
+  const { exception } = input;
+  return { wg: input.wg, proposal, key, signature, entry, stored: null, ...(exception !== undefined && { exception }) };
 }
 
 /** A send of a kept approval that did not finish: `signed` holds what the hub took so far (the entry's `seq`), and
@@ -323,7 +327,7 @@ export async function send(context: Context, signed: Signed): Promise<ApprovalRe
   let current = signed;
   try {
     if (current.stored === null) current = { ...current, stored: await postSignature(context, current.entry) };
-    const { proposal, key, signature } = current;
+    const { proposal, key, signature, exception } = current;
     const answer = await context.client.request('POST', approvalsPath(current.wg), {
       body: {
         target: proposal.target.id,
@@ -332,6 +336,7 @@ export async function send(context: Context, signed: Signed): Promise<ApprovalRe
         proposal_sig: proposal.sig,
         credential_id: key.credentialId,
         signature,
+        ...(exception !== undefined && { exception }),
       },
     });
     const request = approvalOf(isPlainObject(answer) && 'request' in answer ? answer.request : answer);

@@ -15,6 +15,9 @@ Text = Annotated[str, StringConstraints(min_length=1, max_length=1024)]
 Armored = Annotated[str, StringConstraints(min_length=1, max_length=16384)]
 """An armored SSHSIG (`deploy.sshsig.MAX_SIGNATURE_BYTES`)."""
 
+CheckName = Annotated[str, StringConstraints(min_length=1, max_length=2100)]
+"""The name of a check as `release.exception.label` makes it."""
+
 
 class ApprovalBody(BaseModel):
     """Body of `POST /v1/workgroups/{wg}/release-approvals`."""
@@ -26,3 +29,5 @@ class ApprovalBody(BaseModel):
     proposal_sig: Armored
     credential_id: Credential
     signature: Armored
+    exception: list[CheckName] | None = Field(default=None, min_length=1, max_length=50)
+    """The red checks of the head the person excepts, exactly as the overview names them (ADR-1821 section 12)."""

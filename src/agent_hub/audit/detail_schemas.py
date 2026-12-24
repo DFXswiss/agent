@@ -3211,6 +3211,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["event", "pull", "state", "reason", "count"],
     },
+    "pr.release_exception": {
+        "properties": {
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "count": [{"type": "integer", "minimum": 1, "maximum": 50}],
+            "checks": [{"type": "string", "minLength": 4, "maxLength": 256}],
+            "part": [{"type": "integer", "minimum": 1, "maximum": 50}],
+            "parts": [{"type": "integer", "minimum": 1, "maximum": 50}],
+        },
+        "required": ["pull", "head", "count", "checks", "part", "parts"],
+    },
     "pr.same": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -3689,6 +3700,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.pr_link": {"properties": {}, "required": []},
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.release_approvals": {"properties": {}, "required": []},
+    "read.workgroup.release_overview": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
     "relay_grant.put": {

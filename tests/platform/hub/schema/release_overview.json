@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["number", "integer"],
+    ["head_sha", "text"],
+    ["base_sha", "text"],
+    ["pulls", "integer[]"],
+    ["pulls_total", "integer"],
+    ["migrations", "jsonb"],
+    ["switches", "text[]"],
+    ["read_at", "timestamp with time zone"],
+    ["read_error", "text"],
+    ["error_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "number"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "what one release pull request of an organization brings (ADR-1821, migration 20261224093006_release_page)"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261224093006_release_page)"
+    ]
+  }
+}

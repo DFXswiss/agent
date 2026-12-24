@@ -2502,6 +2502,7 @@ agent-platform passkey add                                       # opens the set
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
+agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its checks and the one reason that locks it
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read

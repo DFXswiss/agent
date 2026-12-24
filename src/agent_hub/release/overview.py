@@ -1,0 +1,413 @@
+"""What the page of the release pull request shows before the one release click, and why the click is locked (ADR-1821
+section 12).
+
+- **Read in the background** (`collect`, the job `release.overview`): for every open release pull request with fresh
+  facts (`hub.release_fact`), once per pair of its head and the head of `main`, with the hub's reader App
+  (`pulls.reader.app_of`) under its rate guard and its installation's scope: the merged pull requests of the commits
+  `main` does not have (GitHub's comparison, `PAGES` pages at most), the file names of the two migration series
+  (`SERIES`) and the feature switches (`FEATURES`) at both commits. Only numbers and names are kept
+  (`hub.release_overview`), never a file's text (E-67); a failed read keeps its code and is asked again after `RETRY`.
+- **Answered** (`view`, `GET /v1/workgroups/{wg}/release-overview?repo=&number=`): the kept read only when it is of
+  exactly the current head and the current head of `main`, else nulls - facts of another head are never shown as
+  current -, with the titles the hub keeps of the pull requests (`hub.core_pull.title`, E-83), the checks of the head
+  as they are now and `lock`, the one reason why the release takes no approval. The hub's own tables only (ADR-1191).
+- **Refused** (`admit`): `POST .../release-approvals` asks the same reasons in the same order before it verifies the
+  passkey's signature, so nothing the page locks passes the hub.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any, Protocol, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub import github_access
+from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
+from agent_hub.features import MERGE_REQUESTS
+from agent_hub.merging import freeze
+from agent_hub.merging.github_writer import SHA
+from agent_hub.orgs import rights
+from agent_hub.pulls.derive import RELEASE_HEADS
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer
+from agent_hub.pulls.reader import app_of as reader_app_of
+from agent_hub.release import exception, facts
+from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release
+
+Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.release")
+SERIES: Mapping[str, str] = {
+    "hub": "src/agent_hub/db/migrations",
+    "runner": "src/agent_runner/store/migrations",
+}
+"""The migration series and their directories as `.agent/migrations.json` declares them (compared by a test)."""
+FEATURES = "src/agent_hub/features.json"
+PAGES = 40
+"""At most this many pages of 100 commits of one comparison; more is the failure `too_many_commits`."""
+KEPT_PULLS = 1000
+SHOWN_PULLS = 200
+SHOWN_CHECKS = 300
+RETRY = timedelta(seconds=60)
+LOCK_KEY = 1821_0001
+_DUE = (
+    "SELECT f.org_id, f.number, f.head_sha, f.main_sha FROM hub.release_fact f"
+    " LEFT JOIN hub.release_overview o ON o.org_id = f.org_id AND o.number = f.number"
+    " WHERE f.org_id = %(org)s AND f.number = %(number)s AND f.head_sha IS NOT NULL AND f.main_sha IS NOT NULL"
+    " AND f.read_at >= %(fresh)s AND (o.head_sha IS DISTINCT FROM f.head_sha OR o.base_sha IS DISTINCT FROM f.main_sha)"
+    " AND (o.error_at IS NULL OR o.error_at <= %(retry)s)"
+)
+_KEEP = (
+    "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, pulls, pulls_total, migrations, switches,"
+    " read_at) VALUES (%(org)s, %(number)s, %(head)s, %(base)s, %(pulls)s, %(total)s, %(migrations)s::jsonb,"
+    " %(switches)s, %(now)s) ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha,"
+    " base_sha = EXCLUDED.base_sha, pulls = EXCLUDED.pulls, pulls_total = EXCLUDED.pulls_total,"
+    " migrations = EXCLUDED.migrations, switches = EXCLUDED.switches, read_at = EXCLUDED.read_at, read_error = NULL,"
+    " error_at = NULL"
+)
+_FAILED = (
+    "INSERT INTO hub.release_overview (org_id, number, read_error, error_at) VALUES (%(org)s, %(number)s, %(code)s,"
+    " %(now)s) ON CONFLICT (org_id, number) DO UPDATE SET read_error = EXCLUDED.read_error,"
+    " error_at = EXCLUDED.error_at"
+)
+STATE = (
+    "SELECT r.id, p.state, p.base, p.head, p.head_sha, f.head_sha, f.main_sha, f.merge_sha, f.read_at, o.head_sha,"
+    " o.base_sha, o.pulls[1:%(shown)s], o.pulls_total, o.migrations, o.switches, o.read_at"
+    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " LEFT JOIN hub.release_fact f ON f.org_id = r.org_id AND f.number = p.number"
+    " LEFT JOIN hub.release_overview o ON o.org_id = r.org_id AND o.number = p.number"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""The reader's row, the kept facts and the kept overview of one pull request, each by its key."""
+TITLES = "SELECT number, title FROM hub.core_pull WHERE repo_id = %s AND number = ANY(%s)"
+
+
+# --- the answer and the lock ---
+
+
+def _state(connection: Connection, org: UUID, number: int) -> tuple[Any, ...] | None:
+    found = connection.execute(STATE, {"org": org, "repo": REPO, "number": number, "shown": SHOWN_PULLS}).fetchone()
+    return None if found is None else tuple(found)
+
+
+def _current(row: tuple[Any, ...]) -> bool:
+    """The kept overview is of exactly the current head and the current head of `main`."""
+    return row[9] is not None and (row[9], row[10]) == (row[4], row[6])
+
+
+def _held(connection: Connection, org: UUID, row: tuple[Any, ...] | None, now: datetime) -> str | None:
+    """The first reason before the checks why the release takes no approval, None when nothing holds it."""
+    if row is None or (row[1], row[2], row[3]) != ("open", BRANCH, HEAD_BRANCH):
+        return "not_open"
+    if freeze.frozen(connection, org):
+        return "frozen"
+    if row[8] is None or row[8] < now - facts.MAX_AGE or row[5] != row[4]:
+        return "facts_missing"
+    if row[7] is None:  # GitHub computes no merge of staging into main: a conflict, or not computed yet
+        return "not_mergeable"
+    return None if _current(row) else "overview_missing"
+
+
+def admit(
+    connection: Connection, org: UUID, release: Release, named: tuple[str, ...] | None, now: datetime
+) -> tuple[str, ...]:
+    """The checks the approval of `release` excepts, none without an exception; `409 conflict` with the page's own
+    reason otherwise (module docstring)."""
+    reason = _held(connection, org, _state(connection, org, release.pull), now)
+    if reason is not None:
+        raise HubError("conflict", detail={"reason": reason})
+    return exception.admit(exception.read(connection, org, release.pull, now), release.head, named)
+
+
+def view(connection: Connection, user: UUID, wg: UUID, *, repo: str, number: int, now: datetime) -> dict[str, Any]:
+    """`GET /v1/workgroups/{wg}/release-overview?repo=&number=` (`wg:read`, module docstring)."""
+    rights.require(connection, user, rights.WG_READ, wg_id=wg)
+    if repo.lower() != REPO:
+        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
+    org = cast(UUID, rights.wg_org(connection, wg))
+    row = _state(connection, org, number)
+    if row is None or (row[2], row[3]) != (BRANCH, HEAD_BRANCH):
+        raise HubError("not_found")
+    found = exception.read(connection, org, number, now)
+    lock = _held(connection, org, row, now) or exception.refusal(found)
+    current = _current(row)
+    titles: dict[int, str] = {}
+    if current and row[11]:
+        titles = {int(n): str(title) for n, title in connection.execute(TITLES, (row[0], list(row[11]))).fetchall()}
+    checks = () if found is None else found.checks
+    return {
+        "pull": number,
+        "head": row[4],
+        "base": row[6],
+        "read_at": format_time(row[15]) if current else None,
+        "pulls": [{"number": int(n), "title": titles.get(int(n))} for n in row[11]] if current else None,
+        "pulls_total": int(row[12]) if current else None,
+        "migrations": [{"series": name, "names": list(row[13].get(name, []))} for name in SERIES] if current else None,
+        "switches": list(row[14]) if current else None,
+        "checks": [{"name": c.name, "state": c.state, "run": c.run} for c in checks[:SHOWN_CHECKS]],
+        "checks_state": exception.UNREAD if found is None else found.state,
+        "red": [] if found is None else list(found.red),
+        "lock": lock,
+    }
+
+
+# --- the background read ---
+
+
+class Guard(Protocol):
+    def state(self, now: float) -> str: ...
+
+
+class App(Protocol):
+    """What the job needs of the App client (`agent_hub.pulls.github_app.GitHubApp`)."""
+
+    @property
+    def guard(self) -> Guard: ...
+
+    async def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> GraphQLAnswer: ...
+
+
+@dataclass(frozen=True)
+class Brought:
+    """What a release brings (`read_one`)."""
+
+    pulls: tuple[int, ...]
+    migrations: dict[str, list[str]]
+    switches: tuple[str, ...]
+
+
+class Unread(Exception):
+    """A read that gave no overview: its `code`, never a body."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def commits_query(head: str) -> str:
+    """The query of one page of the commits `main` does not have, each with its pull requests."""
+    if not SHA.fullmatch(head):
+        raise ValueError("a commit out of form")
+    return (
+        "query($owner: String!, $name: String!, $after: String) { rateLimit { remaining resetAt }"
+        " repository(owner: $owner, name: $name) {"
+        f' ref(qualifiedName: "refs/heads/{BRANCH}") {{ target {{ oid }} compare(headRef: "{head}") {{'
+        " commits(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes {"
+        " associatedPullRequests(first: 5) { nodes { number state headRefName baseRepository { nameWithOwner } } }"
+        " } } } } } }"
+    )
+
+
+def files_query(head: str, base: str) -> str:
+    """The query of the names of the migrations and of the feature switches at both commits."""
+    if not SHA.fullmatch(head) or not SHA.fullmatch(base):
+        raise ValueError("a commit out of form")
+    parts = []
+    for side, sha in (("head", head), ("base", base)):
+        blob = "{ ... on Blob { text isTruncated } }"
+        parts.append(f'{side}_switches: object(expression: "{sha}:{FEATURES}") {blob}')
+        parts += [
+            f'{side}_{name}: object(expression: "{sha}:{path}") {{ ... on Tree {{ entries {{ name }} }} }}'
+            for name, path in SERIES.items()
+        ]
+    return (
+        "query($owner: String!, $name: String!) { rateLimit { remaining resetAt }"
+        f" repository(owner: $owner, name: $name) {{ {' '.join(parts)} }} }}"
+    )
+
+
+def _node(value: Any, *names: str) -> Any:
+    for name in names:
+        value = value.get(name) if isinstance(value, dict) else None
+    return value
+
+
+def pulls_of(nodes: Any) -> set[int]:
+    """The merged pull requests of this repository the commits of one page belong to; a release pull request itself
+    (`staging`, or `develop` into `staging`) is no change of its own."""
+    if not isinstance(nodes, list):
+        raise Unread("invalid_answer")
+    found: set[int] = set()
+    for commit in nodes:
+        for pull in _node(commit, "associatedPullRequests", "nodes") or []:
+            own = str(_node(pull, "baseRepository", "nameWithOwner")).lower() == REPO
+            if own and _node(pull, "state") == "MERGED" and _node(pull, "headRefName") not in RELEASE_HEADS:
+                number = _node(pull, "number")
+                if type(number) is int and number > 0:
+                    found.add(number)
+    return found
+
+
+def switches_of(blob: Any) -> frozenset[str]:
+    """The switches that are on in production in one version of `FEATURES`; none for a commit without the file."""
+    if blob is None:
+        return frozenset()
+    text = _node(blob, "text")
+    if not isinstance(text, str) or _node(blob, "isTruncated") is not False:
+        raise Unread("invalid_answer")
+    try:
+        listed = _node(json.loads(text), "features")
+    except ValueError:
+        raise Unread("invalid_answer") from None
+    if not isinstance(listed, dict):
+        raise Unread("invalid_answer")
+    return frozenset(str(name) for name, item in listed.items() if _node(item, "environments", "prd") is True)
+
+
+def names_of(tree: Any) -> frozenset[str]:
+    """The migrations of one directory, their file names without `.sql`; none for a commit without it."""
+    if tree is None:
+        return frozenset()
+    entries = _node(tree, "entries")
+    if not isinstance(entries, list):
+        raise Unread("invalid_answer")
+    names = [_node(entry, "name") for entry in entries]
+    return frozenset(name.removesuffix(".sql") for name in names if isinstance(name, str) and name.endswith(".sql"))
+
+
+async def _asked(app: App, query: str, **variables: Any) -> dict[str, Any]:
+    owner, name = REPO.split("/", 1)
+    answer = await app.graphql(query, {"owner": owner, "name": name, **variables})
+    repository = answer.data.get("repository")
+    if answer.issues or not isinstance(repository, dict):
+        raise Unread("graphql_error")
+    return repository
+
+
+async def read_one(app: App, head: str, base: str) -> Brought:
+    """What `head` brings to `main` at exactly `base` (module docstring); `moved` when `main` is elsewhere."""
+    numbers: set[int] = set()
+    after: str | None = None
+    for _page in range(PAGES):
+        ref = _node(await _asked(app, commits_query(head), after=after), "ref")
+        if _node(ref, "target", "oid") != base:
+            raise Unread("moved")
+        commits = _node(ref, "compare", "commits")
+        numbers |= pulls_of(_node(commits, "nodes"))
+        if _node(commits, "pageInfo", "hasNextPage") is not True:
+            break
+        after = _node(commits, "pageInfo", "endCursor")
+    else:
+        raise Unread("too_many_commits")
+    files = await _asked(app, files_query(head, base))
+    if files.get("head_switches") is None or any(files.get(f"head_{name}") is None for name in SERIES):
+        raise Unread("invalid_answer")
+    return Brought(
+        tuple(sorted(numbers, reverse=True)),
+        {name: sorted(names_of(files[f"head_{name}"]) - names_of(files.get(f"base_{name}"))) for name in SERIES},
+        tuple(sorted(switches_of(files["head_switches"]) - switches_of(files.get("base_switches")))),
+    )
+
+
+def due(connection: Connection, org: UUID, number: int, now: datetime) -> tuple[str, str] | None:
+    """The pair of head and base of a release pull request to read now, None when the kept overview is of it, its
+    facts are not fresh or its last read failed less than `RETRY` ago."""
+    params = {"org": org, "number": number, "fresh": now - facts.MAX_AGE, "retry": now - RETRY}
+    row = connection.execute(_DUE, params).fetchone()
+    return None if row is None else (str(row[2]), str(row[3]))
+
+
+def keep(connection: Connection, pull: tuple[UUID, int], pair: tuple[str, str], found: Brought, now: datetime) -> None:
+    """Keep what `pull` (organization, number) brings with exactly `pair` (head, head of `main`)."""
+    connection.execute(
+        _KEEP,
+        {
+            "org": pull[0],
+            "number": pull[1],
+            "head": pair[0],
+            "base": pair[1],
+            "pulls": list(found.pulls[:KEPT_PULLS]),
+            "total": len(found.pulls),
+            "migrations": json.dumps(found.migrations),
+            "switches": list(found.switches),
+            "now": now,
+        },
+    )
+
+
+@dataclass
+class _Process:
+    """The App client, its scope and the event loop of this hub process (as `glance.check` keeps its own)."""
+
+    app: GitHubApp | None = None
+    scope: github_access.Scope | None = None
+    made: bool = False
+    loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
+
+
+PROCESS = _Process()
+
+
+def app_of(context: Any) -> GitHubApp | None:
+    """The reader App client of this process; asked again while the one App's key has not arrived."""
+    if not PROCESS.made or (PROCESS.app is None and getattr(context.config, "dfx_app", None) is not None):
+        PROCESS.app = reader_app_of(context.config)
+        PROCESS.scope = github_access.scope_of(context)
+        PROCESS.made = True
+    return PROCESS.app
+
+
+def run_pass(
+    pool: Any,
+    clock: Callable[[], datetime],
+    app: App,
+    pulls: Sequence[tuple[UUID, int]],
+    run: Callable[[Any], Brought],
+) -> int:
+    """Read and keep the overview of every due pull request of `pulls` (module docstring); the number read. The guard
+    is asked before each, and a refusal of GitHub's rate limit ends the pass."""
+    read = 0
+    for org, number in pulls:
+        with transaction(pool) as connection:
+            pair = due(connection, org, number, clock())
+        if pair is None:
+            continue
+        if app.guard.state(clock().timestamp()) != "ok":
+            LOG.info("release.overview yields: the GitHub App's budget is below its slow mark")
+            break
+        try:
+            found = run(read_one(app, *pair))
+        except (Unread, GitHubAppError) as error:
+            with transaction(pool) as connection:
+                connection.execute(_FAILED, {"org": org, "number": number, "code": error.code, "now": clock()})
+            LOG.warning("release.overview read failed number=%d code=%s", number, error.code)
+            continue
+        with transaction(pool) as connection:
+            keep(connection, (org, number), pair, found, clock())
+        read += 1
+    return read
+
+
+def collect(context: Any) -> int:
+    """The job `release.overview`: one pass in one hub process at a time, nothing while the feature is off or without
+    an App client."""
+    if not context.config.features.enabled(MERGE_REQUESTS):
+        return 0
+    app = app_of(context)
+    if app is None:
+        return 0
+    scope = PROCESS.scope
+    with context.pool.connection() as connection:
+        locked = connection.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()
+        if locked is None or not locked[0]:
+            return 0
+        try:
+            pulls = [] if scope is None else facts.open_pulls(connection, [scope.org_id])
+            if scope is None or not pulls:
+                return 0
+            scope.refresh_installed()
+            scope.refresh(connection)
+            permitted = [(org, number) for org, number in pulls if scope.permits(org, REPO)]
+            read = run_pass(context.pool, context.clock, app, permitted, PROCESS.loop.run_until_complete)
+        finally:
+            connection.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+    if read:
+        LOG.info("release.overview read=%d", read)
+    return read

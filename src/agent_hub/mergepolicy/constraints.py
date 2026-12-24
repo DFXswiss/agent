@@ -458,6 +458,18 @@ class KeptCriteria:
         return _facts_refusal(facts, request, bool(row[3]), int(row[4]), self.now())
 
 
+def hold_but_checks(connection: Connection, request: Pinned, now: datetime) -> str | None:
+    """`KeptCriteria` without its checks: None when every other kept constraint of the workgroup holds for exactly the
+    pinned head, else the reason. Only for the logged exception of a release (ADR-1821 section 12,
+    `agent_hub.release.exception.excepted`), which judges the checks itself."""
+    row = connection.execute(KEPT, (request.id,)).fetchone()
+    refused = _kept_refusal(row)
+    if refused is not None or row is None or int(row[4]) == 0:
+        return refused
+    facts = connection.execute(FACTS, (request.id,)).fetchone()
+    return _facts_refusal(facts, request, False, int(row[4]), now)
+
+
 def _kept_refusal(row: Sequence[Any] | None) -> str | None:
     """The refusal of a request on its workgroup's kept constraints alone (`KEPT`, module docstring), before any fact
     of the head: none kept, stale or disputed, a protected base, passed verdicts or separate duties."""

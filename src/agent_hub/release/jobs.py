@@ -6,6 +6,8 @@
   since its creation, whose pull request closed or that expired becomes `void`). While the feature `merge_requests` is
   off, or without a provider, it reads nothing and every release approval is refused (`facts_missing`, or the routes
   are gone); the sweep runs anyway, so the reader's recorded changes void a request also then.
+- `release.overview` every `INTERVAL_SECONDS`, a little after `release.facts`, reads what a release brings once per
+  pair of its head and the head of `main` (`overview.collect`, section 12).
 - `release.trust` every `TRUST_SECONDS`, first at once, reads the trusted configuration of the hub's host
   (`HubConfig.release_trust_dir`, `trust.reload`) into memory; the only reader of those files. A failed read leaves no
   trust in memory (fail-closed) and is logged with its code only.
@@ -19,7 +21,7 @@ from typing import Any
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.jobs import Job
 from agent_hub.merging.jobs import tokens_of
-from agent_hub.release import facts, stale, trust
+from agent_hub.release import facts, overview, stale, trust
 
 LOG = logging.getLogger("agent_hub.release")
 INTERVAL_SECONDS = 30.0
@@ -61,5 +63,6 @@ def reload_trust(context: Any) -> int:
 
 JOBS = (
     Job("release.facts", INTERVAL_SECONDS, collect, initial_delay_seconds=DELAY_SECONDS),
+    Job("release.overview", INTERVAL_SECONDS, overview.collect, initial_delay_seconds=DELAY_SECONDS + 5.0),
     Job("release.trust", TRUST_SECONDS, reload_trust, initial_delay_seconds=0.0),
 )

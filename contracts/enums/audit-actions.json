@@ -1458,6 +1458,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.release_exception",
+      "group": "pr"
+    },
+    {
       "action": "pr.auto_fix_setting",
       "group": "pr"
     },
@@ -1487,6 +1491,10 @@
     },
     {
       "action": "read.workgroup.release_approvals",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.release_overview",
       "group": "read"
     },
     {

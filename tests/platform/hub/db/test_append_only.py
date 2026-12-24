@@ -133,6 +133,17 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
         row["record_id"] = record["id"]
     if table == "release_approval":
         row["release_id"] = _release_request(connection)
+    if table == "release_exception":
+        approval = _row("release_approval")
+        approval["release_id"] = row["release_id"] = _release_request(connection)
+        connection.execute(
+            sql.SQL("INSERT INTO hub.release_approval ({}) VALUES ({})").format(
+                sql.SQL(", ").join(sql.Identifier(column) for column in approval),
+                sql.SQL(", ").join(sql.Placeholder() for _ in approval),
+            ),
+            list(approval.values()),
+        )
+        row["approval_id"] = approval["id"]
     if table == "core_pull_open_person":
         snapshot = _row("core_pull_open_snapshot")
         connection.execute(

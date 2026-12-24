@@ -17,7 +17,8 @@
   switches has its one statement (`row_statement`); with both off it is exactly the one from before both.
 - The request passes only when the assessment names the pinned head and its verdict is `merge`, or `person` for a
   request of a person (`origin` `api`: the person's own order through the Agent, under a grant that covers the base,
-  which the executor checks again). A request of the hub's automatic paths passes only with `merge`; a merge order
+  which the executor checks again; or, in the stage `release_main` alone, `origin` `release`: the release a person
+  approved with a passkey, ADR-1821). A request of the hub's automatic paths passes only with `merge`; a merge order
   (`origin` `merge_order`) lifts the class as ADR-1433 says. The method is the one the facts allow
   (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
 - The stored decision (ADR-2363): while the switches `records_decide` and `e93_agent_db_authority` are both on, the
@@ -78,6 +79,11 @@ ENGINE = "2"
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"
+RELEASE = "release"
+"""The origin of the one request an approved release orders (ADR-1821, `agent_hub.release.text.ORIGIN`): a person's own
+order as well, proven by the stored passkey approvals the executor verifies again before the write; it passes a
+`person` verdict in the stage `release_main` alone."""
+RELEASE_STAGE = "release_main"
 CRITERIA = "merge_criteria"
 """The reason of a request whose workgroup's merge constraints do not hold or are not kept on the hub, and of every
 request while the owner's switch `merge_criteria_hub` is off (`HubAssessor.assess`)."""
@@ -180,7 +186,8 @@ def passes(found: contract.Assessment, request: Pinned, origin: str) -> bool:
     """Whether the request may be written on the assessment (module docstring)."""
     if found.head_sha != request.head_sha:
         return False
-    return found.verdict == "merge" or (found.verdict == "person" and origin == PERSON)
+    person = origin == PERSON or (origin == RELEASE and found.stage == RELEASE_STAGE)
+    return found.verdict == "merge" or (found.verdict == "person" and person)
 
 
 def _blockers(row: tuple[Any, ...]) -> int | None:
@@ -241,11 +248,14 @@ def admitted(decision: Decision, origin: str) -> bool:
     """Whether the stored decision's verdict lets a request of `origin` pass (module docstring): `merge` always;
     `person` for a person's own request, and for a merge order only in the feature stage - there the order lifts the
     class, which is the only difference its origin makes to the assessment (`assess.assess`), and in every other stage
-    the verdict of an order is `person` and does not pass, as before."""
+    the verdict of an order is `person` and does not pass, as before; and for an approved release (`RELEASE`) only in
+    the stage of a release into `main`."""
     if decision.verdict == "merge":
         return True
     if decision.verdict != "person":
         return False
+    if origin == RELEASE:
+        return decision.stage == RELEASE_STAGE
     return origin == PERSON or (origin == ORDER and decision.stage == "feature")
 
 

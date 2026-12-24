@@ -722,6 +722,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # time alone keeps nothing (`release_approval` is append-only)
         "release_request": (Kept(WG, ("id",)),),
         "release_fact": (Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at")),),
+        # what a release pull request brings (20261224093006_release_page): overwritten by the job `release.overview`,
+        # whose times alone keep nothing (`release_exception` is append-only)
+        "release_overview": (Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at")),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),

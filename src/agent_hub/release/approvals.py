@@ -17,7 +17,9 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
    (`proposal_unknown`) whose `meta.request` is the text's SHA-256 and whose `meta.not_after` is the text's, and
    `proposal_sig` is the device's Ed25519 SSHSIG over the text in the namespace `dfx-deploy-proposal`
    (`proposal_mismatch`) - read through `targets`;
-5. the text has not expired (`expired`) and the organization's merges are not frozen (`frozen`);
+5. the text has not expired (`expired`) and the organization's merges are not frozen (`frozen`); after step 6, nothing
+   the release page locks holds the head (`overview.admit`, section 12): the overview read, no conflict, the checks
+   green - or red with the exception of exactly the red ones (`exception.admit`), stored with the approval;
 6. the hub's own facts of the pull request (`facts.check`): open from `staging` into `main` (`not_open`), the text's
    head (`stale_head`), facts read within `facts.MAX_AGE` (`facts_missing`), `main` at the text's base (`stale_base`),
    GitHub's merge with exactly the text's parents and tree (`stale_tree`); and for a stored request what the reader
@@ -71,7 +73,7 @@ from agent_hub.deploy import sshsig
 from agent_hub.errors import HubError
 from agent_hub.merging import freeze, grants, requests
 from agent_hub.orgs import rights
-from agent_hub.release import facts, gate, targets
+from agent_hub.release import exception, facts, gate, overview, targets
 from agent_hub.release.text import BRANCH, REPO, Release, parse
 
 Connection = psycopg.Connection[Any]
@@ -115,6 +117,8 @@ class Approval:
     proposal_sig: str
     credential_id: str
     signature: str
+    exception: tuple[str, ...] | None = None
+    """The red checks the person excepts (`exception.admit`); None without an exception."""
 
 
 def _audit(connection: Connection, row: tuple[Any, ...], event: str, *, user: UUID, now: datetime, count: int) -> None:
@@ -415,6 +419,7 @@ def approve(
         return None, HubError("conflict", detail={"reason": moved})
     if freeze.frozen(connection, org):
         raise HubError("conflict", detail={"reason": "frozen"})
+    excepted = overview.admit(connection, org, release, body.exception, now)
     point = _point(connection, user, body.credential_id)
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
@@ -422,11 +427,13 @@ def approve(
     given = _given(connection, row, body, release, fingerprint, user=user)
     if row is None:
         row = _insert_request(connection, org=org, wg=wg, body=body, release=release, user=user, now=now)
+    exception.same(connection, row[0], len(given), excepted)
+    approval = UUID(uuid7(int(now.timestamp() * 1000)))
     connection.execute(
         "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
         " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
-            UUID(uuid7(int(now.timestamp() * 1000))),
+            approval,
             row[0],
             org,
             wg,
@@ -436,6 +443,18 @@ def approve(
             body.signature,
             now,
         ),
+    )
+    exception.store(
+        connection,
+        approval=approval,
+        release=row[0],
+        org=org,
+        wg=wg,
+        person=user,
+        number=release.pull,
+        head=release.head,
+        names=excepted,
+        now=now,
     )
     counting = {item[1] for item in given if _counts(item[1], item[5])} | {fingerprint}
     count = len(counting)

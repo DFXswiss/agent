@@ -74,6 +74,7 @@ from agent_hub.merging import freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, Writer, Written
 from agent_hub.orgs import rights
+from agent_hub.release import exception as release_exception
 from agent_hub.release import gate as release_gate
 from agent_hub.release import text as release_text
 
@@ -674,6 +675,15 @@ def _unread(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> 
     return "lost" if done is None else READ_FAILED
 
 
+def _with_exception(pool: Pool, clock: Callable[[], datetime], request: Pinned, assessment: Assessment) -> Assessment:
+    """The assessment, passing for a release whose person excepted exactly the red checks of its head (ADR-1821 section
+    12, `release.exception.excepted`); every other one unchanged, without a statement for any other base."""
+    if assessment.passes or not release_text.governs(request.repo, request.base):
+        return assessment
+    with pool.connection() as connection:
+        return release_exception.excepted(connection, request, assessment, clock())
+
+
 def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, writer: Writer) -> str:
     """Carry out one claimed request (or look at one in the merge queue, `_look`); the state it ends in, or why it
     waits or was left."""
@@ -687,7 +697,7 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
     stopped = _cleared(pool, clock, row, assessor, None)
     if stopped is not None:
         return stopped
-    assessment = assessor.assess(request)
+    assessment = _with_exception(pool, clock, request, assessor.assess(request))
     stopped = _cleared(pool, clock, row, assessor, assessment)
     if stopped is not None:
         return stopped

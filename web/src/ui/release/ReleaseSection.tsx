@@ -16,7 +16,8 @@
 //   exactly the shown text; the signature goes to the device's mailbox and to the hub, which verifies it again. The
 //   second valid approval with a distinct key is the merge order: the card then says that the hub merges now, with the
 //   merge request's state. There is no second round for a request, the page never signs by itself, and a sign-in is
-//   never an approval. A key is "registered", never "ready", since nobody here confirms that it is allowlisted; and the
+//   never an approval. Before the click the section shows what the release brings, and a locked button names the one
+//   reason that holds it (`ReleaseOverview.tsx`, `core/release/overview.ts`, ADR-1821 section 12). A key is "registered", never "ready", since nobody here confirms that it is allowlisted; and the
 //   page never says that two devices or two people are needed - two distinct keys are.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
@@ -41,6 +42,7 @@ import {
   UNDELIVERED,
   unusedKeys,
 } from '../../core/release/releaseApproval';
+import { CHECKS_RED, covers, type Exception, lockOf } from '../../core/release/overview';
 import { HubError } from '../../core/net/signedFetch';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import type { DeepLinkHit } from '../../core/pulls/deeplink';
@@ -58,6 +60,7 @@ import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members
 import { useAppEnv } from '../shell/context';
 import { ApprovalKeys } from './ApprovalKeys';
 import { useReleaseGrant } from './ReleaseCard';
+import { LockedApproval, type OverviewState, RedChecks, ReleaseOverview, useReleaseOverview } from './ReleaseOverview';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
 
@@ -90,9 +93,36 @@ const REASONS = [
   // a reason of the hub's answer, not a refusal: a stored approval whose key was retired no longer counts
   'key_retired',
 ];
+/** The reasons with a sentence of their own under `release.lock.*`: what locks the approval before the click, and the
+ *  hub's refusals with the same reasons (ADR-1821 section 12). */
+const LOCKS = [
+  'overview_unread',
+  'overview_missing',
+  'checks_unread',
+  'checks_running',
+  'checks_missing',
+  'checks_unclear',
+  CHECKS_RED,
+  'exception_mismatch',
+  'draft',
+  'not_mergeable',
+  'changes_requested',
+  'migrations',
+  'release_blocked',
+];
+/** Those whose refusal says that a signed approval is kept, which a lock before the click has not: other words. */
+const LOCK_FIRST = ['facts_missing', 'frozen'];
 /** The hub's refusals that clear up by themselves (its trust readable again, its facts read, merges unfrozen, the
  *  entry in the mailbox): the signed approval is kept and sent again with the same bytes, never signed anew. */
-const PASSING: readonly string[] = ['trust_unavailable', 'facts_missing', 'frozen', UNDELIVERED];
+const PASSING: readonly string[] = [
+  'trust_unavailable',
+  'facts_missing',
+  'frozen',
+  'overview_missing',
+  'checks_unread',
+  'checks_running',
+  UNDELIVERED,
+];
 
 /** The release action once per workgroup that links the pull request (module comment). */
 export function ReleaseSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
@@ -206,6 +236,9 @@ type Notice =
   | { readonly kind: 'done' | 'cancelled' | 'unclear' }
   | { readonly kind: 'error'; readonly code: string; readonly reason: string | null };
 
+/** The views that say in words what is missing before anything can be approved. */
+const LOCKED_VIEWS: readonly string[] = ['keys', 'no_target', 'none', 'refused'];
+
 function Flow({
   org,
   wg,
@@ -224,10 +257,14 @@ function Flow({
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const state = useReleaseOverview(wg, number);
+  const { reload } = state;
+  const [exception, setException] = useState<Exception | null>(null);
   const reread = useCallback(() => {
     setView({ kind: 'loading' });
     setAttempt((value) => value + 1);
-  }, []);
+    reload();
+  }, [reload]);
   useEffect(() => {
     let live = true;
     const read = async (): Promise<View> => {
@@ -305,6 +342,9 @@ function Flow({
   };
 
   const give = async (ready: Extract<View, { kind: 'ready' }>, key: ApprovalKey) => {
+    // exactly the red checks the person ticked, none while nothing but a green head is approved
+    const { overview } = state;
+    const excepted = overview !== null && covers(exception, overview) ? overview.red : null;
     setBusy(true);
     setNotice(null);
     try {
@@ -314,6 +354,7 @@ function Flow({
         key,
         rpId: ready.rpId,
         origin,
+        ...(excepted !== null && { exception: excepted }),
       });
       await deliver(ready, signed);
     } catch (caught) {
@@ -333,6 +374,7 @@ function Flow({
 
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="release.approve.flow" data-view={view.kind}>
+      <ReleaseOverview state={state} />
       {view.kind === 'loading' && (
         <p role="status" className="m-0 text-sm text-gray-600" data-testid="release.approve.loading">
           {t('release.approve.loading')}
@@ -372,12 +414,16 @@ function Flow({
           org={org}
           open={open}
           view={view}
+          state={state}
+          exception={exception}
+          onExcept={setException}
           busy={busy}
           kept={kept !== null && kept.proposal.request.requestId === view.proposal.request.requestId ? kept : null}
           onApprove={(key) => void give(view, key)}
           onResend={(signed) => void resend(view, signed)}
         />
       )}
+      {LOCKED_VIEWS.includes(view.kind) && <LockedApproval code={view.kind} />}
       {notice !== null && <NoticeLine notice={notice} />}
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
         <button type="button" className={BUTTON} onClick={reread} disabled={busy} data-testid="release.approve.reload">
@@ -393,6 +439,7 @@ function Flow({
 function ReasonWords({ code }: { readonly code: string }) {
   const { t } = useI18n();
   if (REASONS.includes(code)) return <>{t(`release.approve.reason.${code}`)}</>;
+  if (LOCKS.includes(code)) return <>{t(`release.lock.${code}`)}</>;
   const key = reasonKey(code);
   return <>{key === 'merge.reason.other' ? t('release.approve.reason.other', { code }) : t(key)}</>;
 }
@@ -416,7 +463,9 @@ function NoticeLine({ notice }: { readonly notice: Notice }) {
     reason !== null
       ? REASONS.includes(reason)
         ? t(`release.approve.reason.${reason}`)
-        : t('release.approve.reason.other', { code: reason })
+        : LOCKS.includes(reason)
+          ? t(`release.lock.${reason}`)
+          : t('release.approve.reason.other', { code: reason })
       : error(code).title;
   return (
     <div
@@ -473,6 +522,9 @@ function Ready({
   org,
   open,
   view,
+  state: read,
+  exception,
+  onExcept,
   busy,
   kept,
   onApprove,
@@ -481,6 +533,10 @@ function Ready({
   readonly org: string;
   readonly open: boolean;
   readonly view: Extract<View, { kind: 'ready' }>;
+  /** What the hub holds of the release (`ReleaseOverview.tsx`). */
+  readonly state: OverviewState;
+  readonly exception: Exception | null;
+  readonly onExcept: (exception: Exception | null) => void;
   readonly busy: boolean;
   readonly kept: Signed | null;
   readonly onApprove: (key: ApprovalKey) => void;
@@ -494,13 +550,17 @@ function Ready({
   const state = approval?.state ?? 'open';
   const count = approval?.count ?? 0;
   const reason = approval?.reason ?? null;
-  // what the page sees itself while the hub still says open - a closed pull request, a request past its not-after -
-  // withholds the approval with its reason; it never relabels the hub's state or count
-  const withheld = state !== 'open' ? null : !open ? 'not_open' : proposal.expired ? 'expired' : null;
+  // the one reason that locks an open request (`lockOf`): what the page sees itself - a closed pull request, a request
+  // past its not-after, another head -, then the hub's own; it never relabels the hub's state or count
+  const { overview } = read;
+  const { head, base } = request;
+  const lock = state !== 'open' ? null : lockOf({ open, expired: proposal.expired, head, base, overview, exception });
   // open with two counting approvals but no merge order (a withdrawn key allowlisted again): the hub orders only with a
   // new approval, so nothing more is asked of anyone here - only a fresh proposal of the device can be released
   const stalled = state === 'open' && count >= REQUIRED_KEYS;
-  const offered = state === 'open' && withheld === null && !stalled;
+  const wanted = state === 'open' && !stalled;
+  const offered = wanted && lock === null;
+  const red = wanted && open && !proposal.expired && overview?.lock === CHECKS_RED && overview.head === head;
   const unused = unusedKeys(keys, approval);
   const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
   const merge = approval?.mergeRequest ?? null;
@@ -550,9 +610,9 @@ function Ready({
             <ReasonWords code={reason} />
           </p>
         )}
-        {withheld !== null && (
-          <p className="m-0 text-sm text-amber-900" data-testid="release.approve.withheld" data-reason={withheld}>
-            <ReasonWords code={withheld} />
+        {lock !== null && (
+          <p className="m-0 text-sm text-amber-900" data-testid="release.approve.withheld" data-reason={lock}>
+            {LOCK_FIRST.includes(lock) ? t(`release.lock.${lock}`) : <ReasonWords code={lock} />}
           </p>
         )}
         {state === 'ordered' && (
@@ -574,6 +634,8 @@ function Ready({
           />
         )}
       </div>
+      {red && <RedChecks overview={overview} ticked={covers(exception, overview)} disabled={busy} onTick={onExcept} />}
+      {wanted && lock !== null && <LockedApproval code={lock} />}
       {kept !== null && offered && (
         // the kept approval: sent again with the same bytes, no new gesture
         <button

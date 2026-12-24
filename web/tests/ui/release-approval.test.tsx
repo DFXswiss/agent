@@ -16,7 +16,7 @@ import { setConfig } from '../../src/core/store/slices/config';
 import { I18nProvider } from '../../src/ui/i18n';
 import { ReleaseSections } from '../../src/ui/release/ReleaseSection';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { TargetsHub } from '../core/deploy/targets-hub';
+import { releaseOverview, TargetsHub } from '../core/deploy/targets-hub';
 import { approvalAuthenticator, device, NOW, proposal, releaseText, requestIdOf } from '../core/deploy/world';
 import { T0 } from '../core/log/world';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -805,5 +805,147 @@ describe('where the action shows', () => {
     await waitFor(() => expect(fail).not.toBeNull());
     again.unmount();
     await act(async () => fail!(new HubError('unavailable', 503)));
+  });
+});
+
+describe('what the release brings and what locks the click', () => {
+  const RED = ['platform / unit', 'release gate'];
+  const failing = {
+    checks: [
+      { name: RED[0], state: 'failed', run: 12 },
+      { name: RED[1], state: 'failed', run: null },
+      { name: 'platform / lint', state: 'passed', run: 13 },
+    ],
+    checks_state: 'red',
+    red: RED,
+    lock: 'checks_red',
+  };
+
+  async function shown(change: Record<string, unknown> = {}) {
+    const made = await setup();
+    await made.propose();
+    made.hub.overview = () => releaseOverview(change);
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    await screen.findByTestId('release.overview');
+    return made;
+  }
+
+  it('shows the pull requests, the commit, the checks, the migrations and the switches', async () => {
+    const pulls = Array.from({ length: 12 }, (_item, index) => ({ number: 100 + index, title: `Change ${index}` }));
+    await shown({ pulls, pulls_total: 300 });
+    expect(screen.getByTestId('release.overview.commit')).toHaveAttribute(
+      'href',
+      `https://github.com/DFXswiss/agent/commit/${'2'.repeat(40)}`,
+    );
+    expect(screen.getAllByTestId('release.overview.pull')).toHaveLength(10);
+    expect(screen.getByTestId('release.overview.pulls')).toHaveAttribute('data-count', '300');
+    expect(screen.getByTestId('release.overview.pulls.cut')).toHaveTextContent('first 12');
+    fireEvent.click(screen.getByTestId('release.overview.pulls.more.toggle'));
+    expect(screen.getAllByTestId('release.overview.pull')).toHaveLength(12);
+    expect(screen.getByTestId('release.overview.migration')).toHaveTextContent('hub20261219080000_release');
+    expect(screen.getByTestId('release.overview.switches')).toHaveTextContent('merge_requests');
+    expect(screen.queryByTestId('release.overview.check')).toBeNull();
+    fireEvent.click(screen.getByTestId('release.overview.passed.all.toggle'));
+    expect(screen.getByRole('link', { name: 'platform / unit' })).toHaveAttribute(
+      'href',
+      'https://github.com/DFXswiss/agent/runs/11',
+    );
+    expect(screen.queryByTestId('release.locked')).toBeNull();
+    expect(screen.getByTestId('release.approve.give')).toBeEnabled();
+  });
+
+  it('offers no click while the hub names a reason, and says it in one sentence', async () => {
+    const none = { read_at: null, pulls: null, pulls_total: null, migrations: null, switches: null };
+    const reasons: [Record<string, unknown>, string, string][] = [
+      [{ ...none, lock: 'overview_missing' }, 'overview_missing', 'still reading what exactly this commit brings'],
+      [{ lock: 'checks_running' }, 'checks_running', 'still running'],
+      [{ lock: 'checks_missing' }, 'checks_missing', 'has not run'],
+      [{ lock: 'checks_unclear' }, 'checks_unclear', 'no exception is possible'],
+      [{ lock: 'not_mergeable' }, 'not_mergeable', 'conflict'],
+      [{ lock: 'frozen' }, 'frozen', 'Merges are frozen in this organization.'],
+      [{ lock: 'facts_missing' }, 'facts_missing', 'has not read'],
+      [{ lock: 'release_blocked' }, 'release_blocked', 'no exception lifts it'],
+      [{ head: '9'.repeat(40) }, 'stale_head', 'new head'],
+      [{ base: '9'.repeat(40) }, 'stale_base', 'new commit'],
+    ];
+    for (const [change, code, words] of reasons) {
+      await shown(change);
+      expect(screen.getByTestId('release.locked')).toBeDisabled();
+      expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', code);
+      expect(screen.getByTestId('release.approve.withheld')).toHaveTextContent(words);
+      expect(screen.getByTestId('release.approve.withheld')).not.toHaveTextContent('Your approval is kept');
+      expect(screen.queryByTestId('release.approve.give')).toBeNull();
+      expect(screen.queryByTestId('release.exception')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('locks the click while the overview cannot be read and opens it with the next read', async () => {
+    const made = await setup();
+    await made.propose();
+    made.hub.overview = () => {
+      throw new HubError('unavailable', 503);
+    };
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    await waitFor(() => expect(screen.getByTestId('release.overview.unread')).toHaveAttribute('data-failed', 'true'));
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'overview_unread');
+    made.hub.overview = () => releaseOverview();
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.give')).toBeEnabled());
+  });
+
+  it('releases in spite of red checks only with the tick, and sends exactly the named checks', async () => {
+    const made = await shown(failing);
+    const requestId = await requestIdOf(releaseText());
+    const bodies: Record<string, unknown>[] = [];
+    const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      return answer(requestId, [{ fingerprint: print, person_id: made.t.me.id }]);
+    };
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    expect(screen.getByTestId('release.approve.withheld')).toHaveTextContent('tick the box');
+    for (const name of RED) expect(screen.getByTestId('release.exception')).toHaveTextContent(name);
+    expect(screen.getByTestId('release.exception')).not.toHaveTextContent('platform / lint');
+    const tick = screen.getByTestId('release.exception.tick');
+    fireEvent.click(tick);
+    expect(screen.getByTestId('release.approve.give')).toBeEnabled();
+    fireEvent.click(tick);
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red');
+    fireEvent.click(tick);
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
+    expect(bodies.map((body) => body.exception)).toEqual([RED]);
+  });
+
+  it('takes the tick away with a further red check', async () => {
+    const made = await shown(failing);
+    fireEvent.click(screen.getByTestId('release.exception.tick'));
+    made.hub.overview = () => releaseOverview({ ...failing, red: [...RED, 'x'] });
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(screen.getByTestId('release.exception.names')).toHaveTextContent('x'));
+    expect(screen.getByTestId('release.exception.tick')).not.toBeChecked();
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red');
+  });
+
+  it('sends no exception for a green head, and says the refusal of one that no longer fits', async () => {
+    const made = await shown();
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      throw new HubError('conflict', 409, { reason: 'exception_mismatch' });
+    };
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('red checks changed'));
+    expect('exception' in bodies[0]!).toBe(false);
+  });
+
+  it('shows a locked button where nothing can be approved yet', async () => {
+    const made = await setup();
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'none'));
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'none');
   });
 });

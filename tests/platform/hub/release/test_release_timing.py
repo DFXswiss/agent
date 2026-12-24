@@ -21,20 +21,27 @@ import psycopg
 import pytest
 
 from agent_hub.http import limits
+from agent_hub.mergepolicy import engine
 from agent_hub.merging import requests
-from agent_hub.release import gate, stale, text
+from agent_hub.merging.executor import pinned
+from agent_hub.merging.policy import Assessment
+from agent_hub.release import exception, gate, overview, stale, text
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.merging.support import grant, repo_id
+from tests.platform.hub.merging.test_merge_constraints import keep
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.release.support import (
+    HEAD,
     NUMBER,
+    check,
     configure_mailbox,
     enroll,
     fingerprint_of,
     path,
+    pull_facts,
     release_text,
     scene_release,
 )
@@ -178,6 +185,107 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
                 assert len(stale.sweep_once(connection, hub.clock())) == 1
                 sweeps.append(time.perf_counter() - started)
     measured["background void"] = sweeps
+    for name, durations in measured.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    over = {name: [round(v * 1000, 1) for v in found if v >= BOUND_SECONDS] for name, found in measured.items()}
+    assert not any(over.values()), {name: found for name, found in over.items() if found}
+
+
+PAGE_VOLUME = f"""
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
+SELECT {V7}, %(org)s, %(repo)s, encode(sha256(convert_to((n / 100)::text, 'UTF8')), 'hex')::char(40), 'check_run',
+  'ci', 'job ' || n %% 100, 'completed', 'success', n, %(now)s FROM generate_series(1, %(checks)s) n;
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
+SELECT {V7}, %(org)s, %(repo)s, %(head)s, 'check_run', 'platform', 'job ' || n, 'completed',
+  CASE WHEN n <= 50 THEN 'failure' ELSE 'success' END, n, %(now)s FROM generate_series(1, 300) n;
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
+  updated_at, class, counted, merge_ready, release, read_at, written_by)
+SELECT {V7}, %(org)s, %(repo)s, 10000 + n, 'A change', 'a', false, 'merged', 'develop', 'b' || n, repeat('e', 40),
+  %(now)s, %(now)s, 'feature', true, false, false, true, %(now)s, 'reconcile' FROM generate_series(1, 5000) n;
+UPDATE hub.release_overview SET pulls = (SELECT array_agg(10000 + n) FROM generate_series(1, 1000) n),
+  pulls_total = 1000, switches = (SELECT array_agg('switch_' || n) FROM generate_series(1, 80) n),
+  migrations = jsonb_build_object('hub', (SELECT jsonb_agg('20261224093006_name_' || n) FROM generate_series(1, 100) n),
+  'runner', '[]'::jsonb) WHERE number = %(number)s;
+ANALYZE hub.core_check, hub.core_pull, hub.release_overview
+"""
+
+
+@pytest.mark.timing
+def test_the_overview_and_an_exception_stay_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1821 section 12: the page's read with 200 titles, 300 checks of the head (50 red), 100 migrations and 80
+    switches, the approval that excepts the 50 red checks (request and exception reset outside the timer), and the
+    executor's look at the exception, among 100,000 checks of other heads and 5,000 pull requests."""
+    for kind in limits.PER_MINUTE:
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    hub, writer = checkpoints.outbox.hub, checkpoints.scene.writer
+    scene_release(checkpoints)
+    assert grant(checkpoints, writer.id, base="main", release=True)[0] == 200
+    keep(checkpoints, merge_criteria={"checks_green": True})
+    _mailbox, device = configure_mailbox(checkpoints)
+    known = {"org": checkpoints.outbox.desk.org, "repo": repo_id(checkpoints), "number": NUMBER, "head": HEAD}
+    for statement in PAGE_VOLUME.split(";"):
+        if statement.strip():
+            owner.execute(statement, {**known, "now": hub.clock(), "checks": CHANGES})
+    quiet(migrated_db, "hub.core_check", "hub.core_pull", "hub.release_overview")
+    check(checkpoints, "job 1", "failure", id=1)
+    pull_facts(checkpoints, gate="failure", checks="failure", red_checks=True)
+    red = sorted(f"platform / job {n}" for n in range(1, 51))
+    release = release_text(hub.clock())
+    seq, signed = device.propose(release)
+    keys = [enroll(checkpoints, writer.id) for _ in range(2)]
+    signatures = [key.approve(release) for key in keys]
+    for key in keys:
+        device.deliver(release, fingerprint_of(key), writer.id)
+
+    def body(index: int) -> dict[str, Any]:
+        return {
+            "target": str(device.target),
+            "seq": seq,
+            "text": release,
+            "proposal_sig": signed,
+            "credential_id": keys[index].credential_id,
+            "signature": signatures[index],
+            "exception": red,
+        }
+
+    def reset() -> None:
+        """No approval and no exception of the request (outside the timer, the owner's connection)."""
+        for table in ("release_exception", "release_approval"):
+            owner.execute(f"ALTER TABLE hub.{table} DISABLE TRIGGER {table}_no_change")
+            owner.execute(f"DELETE FROM hub.{table}")
+            owner.execute(f"ALTER TABLE hub.{table} ENABLE ALWAYS TRIGGER {table}_no_change")
+
+    timer = Timer(hub.app.middleware_stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    browser = writer.browser
+    asked = {"repo": "DFXswiss/agent", "number": NUMBER}
+    page = path(checkpoints).replace("release-approvals", "release-overview")
+    answer = ok(browser.get(page, params=asked))
+    assert (len(answer["pulls"]), len(answer["checks"]), answer["red"], answer["lock"]) == (
+        overview.SHOWN_PULLS,
+        300,
+        red,
+        "checks_red",
+    )
+    measured = {
+        "GET release-overview": _measure(timer, lambda: ok(browser.get(page, params=asked))),
+        "POST release-approvals (exception of 50)": _measure(
+            timer, lambda: ok(browser.post(path(checkpoints), json=body(0), extensions=NOT_CONTRACT)), reset
+        ),
+    }
+    if not owner.execute("SELECT 1 FROM hub.merge_request WHERE origin = 'release'").fetchone():
+        ok(browser.post(path(checkpoints), json=body(1), extensions=NOT_CONTRACT))
+    [row] = owner.execute(f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE origin = 'release'").fetchall()
+    refused = Assessment(False, "", engine.VERSION, None, ("checks",), blockers=("checks", "release_gate"))
+    looks = []
+    with hub.pool.connection() as connection:
+        for _ in range(CALLS):
+            started = time.perf_counter()
+            assert exception.excepted(connection, pinned(row), refused, hub.clock()).passes
+            looks.append(time.perf_counter() - started)
+    measured["executor exception"] = looks
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {name: [round(v * 1000, 1) for v in found if v >= BOUND_SECONDS] for name, found in measured.items()}

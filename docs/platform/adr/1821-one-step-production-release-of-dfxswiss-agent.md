@@ -160,6 +160,28 @@ A target a workgroup member created through the Agent API never authorizes itsel
 - The device keeps its own independent verification at deployment (section 8); the hub's check only keeps it from merging what the device would refuse.
 - The operators' steps are in the runbook of the release gate that pull request #1830 adds.
 
+### 12. The overview before the click, its lock and an exception for red checks
+
+- The release pull request's page shows before the click, for exactly its current head and the head of `main`:
+  - the pull requests the release contains, by number and title, and the commit;
+  - the checks of the head by name with their state and a link to GitHub's page of the run;
+  - the migrations `main` does not have yet, by series, and the feature switches whose production value goes on.
+- The job `release.overview` reads the pull requests, migrations and switches from GitHub once per such pair and keeps numbers and names only (`hub.release_overview`), never a file's text; titles are those the hub keeps of its pull requests.
+- `GET /v1/workgroups/{wg}/release-overview` answers from the hub's own tables with the head the facts belong to and the time they were read; facts of another head or base are never answered.
+- One function of the hub decides whether the release takes an approval and names exactly one reason (`agent_hub.release.overview`); the page shows it in one sentence and locks the button.
+- `POST .../release-approvals` asks the same function before it verifies the signature, so the page is never the only guard.
+- What the page alone knows comes on top of it there: no approval key, no target, no proposal, an expired or another commit's proposal.
+- The checks are judged as the merge executor judges them: the hub's merge assessment of the kept facts of exactly this head (ADR-1688).
+- An exception for red checks: when nothing but red checks holds the release, the person may release anyway.
+  - They tick one box that names every check that did not pass, and the approval carries exactly that list.
+  - The hub accepts it only with the verified approval of section 4 in the same transaction, and only when the list equals the checks it holds as not passed for exactly this head; every approval of one release must name the same list.
+  - It keeps the exception append-only (`hub.release_exception`) and writes the audit row `pr.release_exception`: who, when, the head and the names of the checks.
+  - The executor lets the checks pass only for a merge request of origin `release` into `main` of DFXswiss/agent, only for exactly that head and only while every check that is red then is one of the named ones.
+  - A further red check, a running or missing check, a new head and every other blocker refuse the merge as without an exception.
+  - No other rule is ever excepted and no rule of GitHub is bypassed: section 7 holds, and the ruleset of `main` requires no named status check.
+- The passkey signs the release text alone, not the list: the list is bound to the approval by the hub's transaction and its audit row, and the receiving device does not see it.
+- The merge policy accepts an ordered release as the person's act its two approvals are: a request of origin `release` passes the rule that only a person merges into `main`, in the stage of releases and nowhere else.
+
 ## Settled points
 
 - **D-1 (implementation choice):** every existing GitHub approval and ruleset stays in live operation (section 7).
@@ -172,6 +194,7 @@ A target a workgroup member created through the Agent API never authorizes itsel
 - A person who holds a release grant releases production of DFXswiss/agent with two confirmations on a release pull request whose GitHub review exists.
 - A release grant alone, a single approval, an expired, stale or replayed approval, and any automatic path never merge `main`.
 - A merge that does not produce exactly the approved parents and tree never deploys.
+- A person can release with red checks, but only named ones and never unnoticed: the names stay in the audit log.
 - The target keeps its own trust: its allowlist, its own fetch of `main` and its own verification decide.
 
 ## Alternatives considered
