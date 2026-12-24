@@ -6,14 +6,17 @@
 //
 // The section reads at every visit of the page, apart from the page's own read (`useConfigPage` with the kind of the
 // boards' sealed profile and `readTopicBoards`), so a failure of it is said in the section and the rest of the page
-// stays. Every write is the hub's row first, then the sealed profile (`core/work/boards.ts`), and is followed by a read of
-// the section. A change sends the version the section read; a board that changed meanwhile is refused by the hub
-// (`version_conflict`): the dialog says so, saves nothing and reads the board again on request.
+// stays. A new board is named first and then stored, so its row is never there without its name; every other write is
+// the hub's row first, then the sealed profile (`core/work/boards.ts`); each is followed by a read of the section. A
+// change sends the version the section read; a board that changed or was archived meanwhile is refused by the hub
+// (`version_conflict`, `conflict` `archived`): the dialog says so, saves nothing and reads the board again on request.
 //
 // Not offered here, and said where it matters: the archive and restore of a board and the change of a Scrum board to
 // Kanban (hub-call inventory `V31`, `V40`), which stay with the agent tool (`agent-platform boards`).
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { uuid7 } from '../../../core/encoding/ids';
+import { HubError } from '../../../core/net/signedFetch';
+import { isRecord } from '../../../core/registry';
 import { checkedName } from '../../../core/work/config';
 import { isCategory } from '../../../core/work/codes';
 import {
@@ -65,6 +68,16 @@ import '../../../core/i18n/lazy/topicconfig';
 
 /** The hub refuses a change of a board that changed since the section read it. */
 const CONFLICT = 'version_conflict';
+/** The hub refuses a change of a board archived since the section read it (`409 conflict`, `archived`). */
+const ARCHIVED = 'board_archived';
+
+/** The code of a failed save: a board archived meanwhile by its own code, else as WM-19a's pages say it. */
+function saveCode(error: unknown): string {
+  if (error instanceof HubError && error.code === 'conflict' && isRecord(error.detail)) {
+    if (error.detail.reason === 'archived') return ARCHIVED;
+  }
+  return writeCode(error);
+}
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
@@ -273,10 +286,12 @@ function Failure({
 }) {
   const { t } = useI18n();
   const reason = useReason();
-  if (code === CONFLICT) {
+  if (code === CONFLICT || code === ARCHIVED) {
     return (
       <div className="flex min-w-0 flex-col gap-2" role="alert" data-testid={testId} data-code={code}>
-        <p className="text-sm text-theme-danger-text">{t('topicconfig.boards.conflict')}</p>
+        <p className="text-sm text-theme-danger-text">
+          {t(code === CONFLICT ? 'topicconfig.boards.conflict' : 'topicconfig.boards.archived-meanwhile')}
+        </p>
         <button
           type="button"
           className={`${DIALOG_BUTTON} self-start`}
@@ -355,10 +370,11 @@ function SettingsDialog({
   const [mode, setMode] = useState(board?.mode ?? 'kanban');
   const [swimlane, setSwimlane] = useState(board?.swimlane ?? 'none');
   const [unit, setUnit] = useState(board?.estimateUnit ?? 'tasks');
-  // a new board takes its ID once, so a repeated save after a lost answer is the same board; once its row is stored,
-  // a repeated save writes only its name
+  // a new board takes its ID once, so a repeated save after a lost answer is the same board; each step that succeeded
+  // in this dialog is not sent again by a repeat (`done`): the hub's row would be refused at the version read before,
+  // and the name would be sealed twice
   const [id] = useState(() => board?.id ?? uuid7());
-  const [stored, setStored] = useState(board !== null);
+  const done = useRef({ name: '', row: false, sent: false });
   const [problem, setProblem] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -374,28 +390,44 @@ function SettingsDialog({
     setBusy(true);
     setFailure(null);
     const settings: BoardSettings = { mode, swimlane, unit };
+    const before = held.kind === 'set' ? held.profile.name : null;
+    const writeName = async () => {
+      if (typed === null || typed === before || typed === done.current.name || held.kind === 'locked') return;
+      await writeBoardProfile(app.tasks, org, id, (newest) => ({
+        name: typed,
+        columns: newest?.columns ?? new Map(),
+        quickFilters: newest?.quickFilters ?? [],
+      }));
+      done.current.name = typed;
+    };
     try {
-      if (!stored) {
-        await putBoard(app.tasks, org, id, newBoardBody(topic, settings, keys));
-        setStored(true);
-      } else if (
-        board !== null &&
-        (board.mode !== mode || board.swimlane !== swimlane || board.estimateUnit !== unit)
-      ) {
-        await putBoard(app.tasks, org, id, settingsBody(board, settings));
-      }
-      const before = held.kind === 'set' ? held.profile.name : null;
-      if (typed !== null && typed !== before && held.kind !== 'locked') {
-        await writeBoardProfile(app.tasks, org, id, (newest) => ({
-          name: typed,
-          columns: newest?.columns ?? new Map(),
-          quickFilters: newest?.quickFilters ?? [],
-        }));
+      if (board === null) {
+        // the name first: the hub's row of a new board is never there without its sealed name (06-web.md §12.1f)
+        await writeName();
+        if (!done.current.row) {
+          const repeat = done.current.sent;
+          try {
+            await putBoard(app.tasks, org, id, newBoardBody(topic, settings, keys));
+          } catch (error) {
+            done.current.sent = true;
+            // a repeat after a lost answer: the hub holds this dialog's board under its own ID already (version 0 no
+            // longer fits it; no other writer knows the ID)
+            if (!(repeat && writeCode(error) === CONFLICT)) throw error;
+          }
+          done.current.row = true;
+        }
+      } else {
+        const changed = board.mode !== mode || board.swimlane !== swimlane || board.estimateUnit !== unit;
+        if (changed && !done.current.row) {
+          await putBoard(app.tasks, org, id, settingsBody(board, settings));
+          done.current.row = true;
+        }
+        await writeName();
       }
       const label = typed ?? before ?? t('topicconfig.boards.unnamed');
       onSaved('done', t(board === null ? 'topicconfig.boards.added' : 'topicconfig.boards.saved', { name: label }));
     } catch (error) {
-      setFailure(writeCode(error));
+      setFailure(saveCode(error));
       setBusy(false);
     }
   };
@@ -564,7 +596,7 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
     try {
       await putBoard(app.tasks, org, board.id, built.body);
     } catch (error) {
-      setFailure(writeCode(error));
+      setFailure(saveCode(error));
       setBusy(false);
       return;
     }
@@ -791,7 +823,7 @@ function FiltersDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
       }));
       onSaved('done', t('topicconfig.boards.filters-saved'));
     } catch (error) {
-      setFailure(writeCode(error));
+      setFailure(saveCode(error));
       setBusy(false);
     }
   };

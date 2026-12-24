@@ -94,6 +94,7 @@
   "boards.saving": "Das Board wird gespeichert.",
   "boards.failed-save": "Das Board konnte nicht gespeichert werden: {reason}",
   "boards.conflict": "Dieses Board wurde inzwischen geändert, daher wurde nichts gespeichert. Lade neu, um es so zu sehen, wie es jetzt ist.",
+  "boards.archived-meanwhile": "Dieses Board wurde inzwischen archiviert, daher wurde nichts gespeichert. Lade neu, um die Boards so zu sehen, wie sie jetzt sind.",
   "boards.added": "Das Board {name} ist hinzugefügt.",
   "boards.saved": "Das Board {name} ist gespeichert.",
   "boards.columns-saved": "Die Spalten sind gespeichert.",
