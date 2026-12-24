@@ -97,6 +97,15 @@ def intents(ops: Ops) -> list[tuple[Any, ...]]:
     return found
 
 
+def writers(ops: Ops) -> list[tuple[Any, ...]]:
+    """The writers the audit rows of accepted Ready registrations keep (`ready_writer`, `register.REPLAY_AUDIT`)."""
+    found: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT detail->>'ready_writer' FROM hub.audit WHERE action = 'operation.accepted' AND detail->>'type' = %s",
+        TYPE,
+    )
+    return found
+
+
 def event(kind: str, account: int, *, actor_type: str | None = "User") -> dict[str, Any]:
     login = "agent-account" if account == OWN else "a-person"
     return {"event": kind, "actor_type": actor_type, "actor_id": account, "login": login, "at": "2026-12-24T09:00:00Z"}
@@ -108,7 +117,8 @@ def test_a_ready_the_records_allow_is_written_by_the_sessions_device(ops: Ops) -
     answer = ops.register(request).json()
     assert answer == {"state": "accepted", "ready_target": {"accepted": True, "writer": "device", "head_sha": HEAD}}
     assert intents(ops) == []  # the hub's own writer writes nothing outside the list
-    # a repetition answers the device again, and records nothing either
+    # the decision's audit row keeps the writer; a repetition answers it from there and records nothing either
+    assert writers(ops) == [("device",)]
     assert ops.register(request).json() == {**answer, "replayed": True}
     assert intents(ops) == []
 

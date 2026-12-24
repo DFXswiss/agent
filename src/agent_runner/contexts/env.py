@@ -65,6 +65,10 @@ class ContextEnv:
     `object` of a checkpoint of that session named them (`checkpoint.Checkpointer.upload`). Per session, so every
     session's first checkpoint over the limit still reaches the hub and its audit row (ADR-072 section 6). In memory
     only: after a restart of the daemon the next checkpoint over the limit learns it again."""
+    core_answer: tuple[tuple[str | None, frozenset[str], bool], bool] | None = None
+    """The hub's last answer of `GET /v1/device/core-repos` (`involvement.core_repos`: its `Core` and whether it names
+    `ready_outside`), so the pre-check of a Ready outside the core repositories asks the hub no second time
+    (`involvement.ready_outside`). In memory only: after a restart of the daemon the next read learns it again."""
     _blobs: Blobs | None = None
 
     @property

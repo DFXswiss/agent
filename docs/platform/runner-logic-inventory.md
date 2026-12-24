@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 89 | 205 |
 | total | 424 | 69 | 107 | 600 |
 
-600 items in 982 modules; 481 modules decide nothing (their line in the module table names why).
+600 items in 983 modules; 482 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -100,7 +100,8 @@ The new item is WV-51 (low, stays, #1776); the ten new module lines are `src/age
 They were counted again on 2026-12-23 by #2265, which removed GA-10 and WV-38 with the refusal of test runs for public repositories: 599 items, 974 module lines, of which 474 name no item.
 On 2026-12-24 #2347 (pull request records) added eight module lines: the two legacy modules the runner now calls (`a38_visual`, `local_ci_gate`) and six modules of `src/agent_runner/operations/` (`local_ci_record`, `notice_record`, `release_record`, `record_fields`, `record_kinds`, `review_record`), of which seven name no item.
 It adds no item: while the hub's local CI records decide, `local_ci_gate` writes them as the report comments their runs would have posted, and the guard's own selection and report gate (EB-01) judge them.
-On 2026-12-24 #2415 added the module line of `src/agent_runner/github/ready_outside.py` (it reads the facts of a Ready outside the core repositories for the hub and decides nothing): one more module line that names no item.
+On 2026-12-24 #2415 added the module line of `src/agent_runner/github/ready_outside.py` (it reads the facts of a Ready outside the core repositories for the hub and decides nothing): 600 items, 983 module lines, of which 482 name no item.
+It adds no item: the other runner modules it changes (`pull_update`, `ready_shapes`, `ready_target`, `text_gate`, `pipeline`, `register`, `contexts/involvement` and `contexts/env`) carry out the hub's answer or keep its answer of `GET /v1/device/core-repos` in memory, without a rule of their own, and their lines stay.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.

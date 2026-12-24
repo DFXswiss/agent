@@ -8,7 +8,8 @@ Volume: the one of `test_outside_timing` - `PULLS` rows of `hub.pull_record_pull
 
 Measured, `ROUNDS` times each, after a push of the round's head and its clean Review 1 and Review 2 records (not
 measured): the Ready the records allow (`POST /v1/device/operations`, accepted for the device), its repetition (the
-replay, `readying.replayed_device`) and a Ready of an earlier head (refused `stale_head`). Every request and every
+replay, which answers the writer from the decision's audit row, `register.REPLAY_AUDIT`) and a Ready of an earlier head
+(refused `stale_head`). Every request and every
 statement of the route must hold the bound, no percentile (ADR-1191 section 2); the decision reads the row and its two
 review records in one statement (`outside_ready.READY`), which the test finds among the route's statements. The test
 prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing."""

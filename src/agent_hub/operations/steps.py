@@ -91,6 +91,7 @@ def audit_step(
     task_todo: str | None = None,
     task_todo_refused: bool | None = None,
     review_ended: bool = False,
+    ready_writer: str | None = None,
 ) -> None:
     """The audit row `operation.<state>` (module docstring); for a registration that names a record `record` is the
     record's field and what its check (H3f, H3g or H3h) decided (`agent_hub.operations.review_records.outcome`), kept
@@ -98,7 +99,8 @@ def audit_step(
     registration's clear field (`agent_hub.records.operations.fingerprint`), and `task_todo_refused`, whether the work
     of that registration was refused (`agent_hub.records.operations.refused`), each only where it is given;
     `review_ended`, check H3b ended a review comment (`agent_hub.operations.reviews.ended`), in the detail only when
-    true."""
+    true; `ready_writer`, the writer of a Ready check H3e accepted for the session's device outside the core
+    repositories (`agent_hub.operations.readying.kept_writer`), only where it is given."""
     append_audit(
         connection,
         AuditRow(
@@ -124,6 +126,7 @@ def audit_step(
                 **({} if task_todo is None else {"task_todo": task_todo}),
                 **({} if task_todo_refused is None else {"task_todo_refused": task_todo_refused}),
                 **({"review_ended": True} if review_ended else {}),
+                **({} if ready_writer is None else {"ready_writer": ready_writer}),
             },
             on_behalf_of=on_behalf_of,
         ),

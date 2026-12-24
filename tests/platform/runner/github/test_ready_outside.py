@@ -8,25 +8,30 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
 
-from agent_runner.github import automerge, merge, pull_update, ready_outside, ready_shapes, ready_target
+from agent_runner.contexts import env as contexts_env
+from agent_runner.contexts import involvement
+from agent_runner.github import automerge, merge, pull_update, ready_outside, ready_shapes, ready_target, text_gate
 from agent_runner.github.client import GitHubError, ReadyRefused
+from agent_runner.operations import pipeline, register
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sync.http import HubTransportError
 
 from ..credentials.kit import Env
 from .conftest import REPO, GitHub
 from .test_app_pipeline import mock_client
-from .test_executors import execute, fails, with_env
+from .test_executors import execute, fails, precheck_request, with_env
 from .test_ready_rule import drafted, push, repo
 
 UPDATE = "github.update_pull_request"
 READY = {"repo": REPO, "number": 1, "draft": False}
 HEAD = "a" * 40
+CLEAN: dict[str, Any] = {"open": True, "checks": "success", "mergeable": True, "draft_events": [], "auto_ready": False}
+"""The facts of a pull request outside the core repositories that may leave draft, as the pre-check names them."""
 
 
 def device(head: str) -> dict[str, Any]:
@@ -65,6 +70,56 @@ def test_the_hubs_answer_names_the_device_as_writer() -> None:
         with pytest.raises(OperationFailed) as failed:
             ready_target.carried_out(forged)
         assert str(failed.value.message).startswith("ready_rule=hub_outdated: ")
+
+
+def test_the_pipeline_keeps_the_head_the_device_writes() -> None:
+    """`register.parse_decision` reads the writer `device` and its head (`ready_device`), and `pipeline._answered` keeps
+    both for the executor; the plain acceptance keeps True and names no head."""
+    update = cast(Any, SimpleNamespace(type=UPDATE))
+    answer = {"accepted": True, "writer": "device", "head_sha": HEAD}
+    decided = register.parse_decision({"state": "accepted", ready_target.DATA: answer})
+    assert (decided.ready_target, decided.ready_device) == (True, HEAD)
+    assert pipeline._answered(update, decided) == device(HEAD)
+    plain = register.parse_decision({"state": "accepted", ready_target.DATA: {"accepted": True}})
+    assert (plain.ready_target, plain.ready_device) == (True, None)
+    assert pipeline._answered(update, plain) == {ready_target.DATA: True}
+
+
+def test_the_registration_names_the_facts_beside_the_target() -> None:
+    """`ready_target.registration`: the facts the pre-check read outside the core repositories go to the hub as they
+    are (`outside`); a target without them names none."""
+    found = {"wanted": True, "repo": REPO, "number": 1, "head_sha": HEAD}
+    plain = ready_target.registration(found, workgroup_key=bytes(range(32)), epoch=3)
+    named = ready_target.registration({**found, ready_target.OUTSIDE: CLEAN}, workgroup_key=bytes(range(32)), epoch=3)
+    assert plain is not None
+    assert ready_target.OUTSIDE not in plain
+    assert named == {**plain, ready_target.OUTSIDE: CLEAN}
+
+
+def test_the_pre_check_names_the_facts_beside_the_target(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`text_gate.ready_checked`: the facts `ready_outside.facts` reads go beside the target of a draft (`outside`);
+    for a pull request that is no draft nothing is read and the target is `wanted` false."""
+    head = drafted(github)
+    asked: list[str] = []
+
+    async def facts(context: object, client: object, name: str, pull: object) -> dict[str, Any]:
+        asked.append(name)
+        return CLEAN
+
+    monkeypatch.setattr(ready_outside, "facts", facts)
+
+    async def body(env: Env) -> None:
+        found = await text_gate.ready_checked(precheck_request(env, UPDATE, READY))
+        assert found[ready_target.DATA][ready_target.OUTSIDE] == CLEAN
+        assert found[ready_target.DATA]["head_sha"] == head
+        repo(github).pulls[1].draft = False
+        other = await text_gate.ready_checked(precheck_request(env, UPDATE, READY))
+        assert other == {ready_target.DATA: {"wanted": False}}
+
+    with_env(store_dsn, github, body)
+    assert len(asked) == 1
 
 
 @pytest.mark.parametrize("reason", ["guard_sets_ready", "merge_blockers", "checks_not_green", "conflict"])
@@ -161,14 +216,18 @@ def test_the_executor_writes_nothing_on_another_head(store_dsn: str, github: Git
     with_env(store_dsn, github, body)
 
 
-def test_a_ready_written_on_another_head_goes_back_to_draft() -> None:
+@pytest.mark.parametrize("revert_refused", [False, True])
+def test_a_ready_written_on_another_head_goes_back_to_draft(revert_refused: bool) -> None:
     """GitHub's answer to the Ready names another head (a push between the read and the write): the pull request is put
-    back to draft at once and the update is `rights_denied` with `ready_rule=stale_head`."""
+    back to draft at once and the update is `rights_denied` with `ready_rule=stale_head`; when GitHub refuses the way
+    back, the log line `ready_revert_failed` and the refusal's sentence (`REVERT_FAILED`) name it."""
     sent: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
         query = json.loads(request.content)["query"]
         sent.append(query)
+        if query == pull_update.TO_DRAFT and revert_refused:
+            return httpx.Response(200, json={"errors": [{"type": "FORBIDDEN", "message": "no"}]})
         field = "markPullRequestReadyForReview" if query == pull_update.TO_READY else "convertPullRequestToDraft"
         return httpx.Response(200, json={"data": {field: {"pullRequest": {"isDraft": False, "headRefOid": "b" * 40}}}})
 
@@ -184,46 +243,91 @@ def test_a_ready_written_on_another_head_goes_back_to_draft() -> None:
             with pytest.raises(OperationFailed) as failed:
                 await pull_update.write_ready(ctx, client, {"node_id": "PR_1"}, HEAD)  # type: ignore[arg-type]
             assert str(failed.value.message).startswith("ready_rule=stale_head: ")
+            assert str(failed.value.message).endswith(pull_update.REVERT_FAILED) is revert_refused
 
     asyncio.run(main())
     assert sent == [pull_update.TO_READY, pull_update.TO_DRAFT]
+    assert any(line.startswith("runner.github ready_revert_failed ") for line in log) is revert_refused
 
 
 # --- the facts the device reads at GitHub -----------------------------------------------------------------------------
 
 
 class Hub:
-    """A hub client that answers `GET /v1/device/core-repos` with `answer` (or raises it)."""
+    """A hub client that answers `GET /v1/device/core-repos` with `answer` (or raises it) and counts its reads."""
 
     def __init__(self, answer: object) -> None:
         self.answer = answer
+        self.reads = 0
 
-    async def request(self, method: str, target: str) -> object:
-        assert (method, target) == ("GET", ready_outside.CORE_TARGET)
+    async def request(self, method: str, target: str, body: object | None = None) -> object:
+        assert (method, target, body) == ("GET", involvement.CORE_TARGET, None)
+        self.reads += 1
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
 
 
 @pytest.mark.parametrize(
-    ("answer", "wanted"),
+    ("answer", "wanted", "reads"),
     [
-        ({"organization": "o", "repositories": ["o/core"], "ready_outside": True}, True),
-        ({"organization": "o", "repositories": ["O/Other"], "ready_outside": True}, False),
-        ({"organization": "o", "repositories": ["o/core"]}, False),
-        ({"organization": "o", "repositories": "o/core", "ready_outside": True}, False),
-        (HubTransportError("down"), False),
+        ({"org_id": "o", "repositories": ["o/core"], "ready_outside": True}, True, 1),
+        ({"org_id": "o", "repositories": ["O/Other"], "ready_outside": True}, False, 1),
+        ({"org_id": "o", "repositories": ["o/core"], "all_repositories": True}, False, 1),
+        (HubTransportError("hub_unreachable"), False, 2),
     ],
 )
 def test_the_facts_are_read_only_when_the_hub_wants_them(
-    monkeypatch: pytest.MonkeyPatch, answer: object, wanted: bool
+    monkeypatch: pytest.MonkeyPatch, answer: object, wanted: bool, reads: int
 ) -> None:
-    """`outside`: only when the hub names `ready_outside: true` and does not list the repository; without a hub or its
-    answer the device names no facts."""
-    monkeypatch.setattr(ready_outside, "runtime", lambda context: SimpleNamespace(client=Hub(answer)))
+    """`outside`: only when the device's one reader of the hub's core repositories (`involvement.ready_outside`) names
+    `ready_outside: true` and does not list the repository; its kept answer serves the next pre-check without a read of
+    the hub; without the daemon's context environment or the hub's answer the device names no facts."""
+    hub = Hub(answer)
+    env = SimpleNamespace(hub=hub, core_answer=None, line=lambda text: None)
+    monkeypatch.setattr(contexts_env, "existing", lambda context: env)
     assert asyncio.run(ready_outside.outside(None, "o/other")) is wanted
-    monkeypatch.setattr(ready_outside, "runtime", lambda context: None)
+    assert asyncio.run(ready_outside.outside(None, "o/other")) is wanted
+    assert hub.reads == reads
+    monkeypatch.setattr(contexts_env, "existing", lambda context: None)
     assert asyncio.run(ready_outside.outside(None, "o/other")) is False
+
+
+@pytest.mark.parametrize("wanted", [True, False])
+def test_the_facts_name_every_fact_only_when_the_hub_wants_them(monkeypatch: pytest.MonkeyPatch, wanted: bool) -> None:
+    """`facts`: each fact from its reader and GitHub's answer of the pull request (`mergeable` null while not
+    computed); None, with nothing read at GitHub, where the hub wants none."""
+    read: list[str] = []
+
+    async def outside(context: object, repo: str) -> bool:
+        return wanted
+
+    async def checks(client: object, repo: str, head: str) -> str:
+        read.append(head)
+        return "success"
+
+    async def draft_events(client: object, repo: str, number: int) -> list[dict[str, Any]]:
+        read.append(str(number))
+        return []
+
+    async def auto_ready(client: object, repo: str, pull: object) -> bool:
+        read.append("config")
+        return False
+
+    for name, double in (
+        ("outside", outside),
+        ("checks", checks),
+        ("draft_events", draft_events),
+        ("auto_ready", auto_ready),
+    ):
+        monkeypatch.setattr(ready_outside, name, double)
+    pull = {"number": 7, "state": "open", "mergeable": None, "head": {"sha": HEAD}}
+    found = asyncio.run(ready_outside.facts(None, None, "o/other", pull))  # type: ignore[arg-type]
+    if not wanted:
+        assert (found, read) == (None, [])
+        return
+    assert found == {"open": True, "checks": "success", "mergeable": None, "draft_events": [], "auto_ready": False}
+    assert read == [HEAD, "7", "config"]
 
 
 @pytest.mark.parametrize(

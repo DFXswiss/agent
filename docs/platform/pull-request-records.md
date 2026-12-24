@@ -793,9 +793,10 @@ It acts only while `pull_records_all_repositories` is on, for a pull request of 
   Then no person's draft hold, read from the device's draft events by the hub's own rule (`draft_hold`; the draft events of the account the operation acts as hold nothing), and a Review 1 record and a Review 2 record at that head without a merge blocker (`review1_missing`, `review2_defects`, `review2_missing`).
   Last the merge conditions of the head that Ready waits for: no open merge blocker of the row (`merge_blockers`), checks that passed (`checks_not_green`) and no conflict (`conflict`, `mergeability_unknown`).
   The Review 2 model is no condition there: the hub decides that model from a guard configuration it reads, and it reads none outside the list.
-- Accepted, the hub records nothing and answers `ready_target: {accepted: true, writer: "device", head_sha}`.
+- Accepted, the hub records no intent and answers `ready_target: {accepted: true, writer: "device", head_sha}`.
+  The decision's audit row keeps that writer (`ready_writer`), so a repetition answers the same without reading the decision anew.
   The device then writes GraphQL `markPullRequestReadyForReview` only while its own read of the pull request names exactly that head, and only under the one sealed permit of `ready_shapes.device_ready`; every other path of the runner still refuses a Ready.
-  When GitHub's answer names another head, a push came between the read and the write: the device puts the pull request back to draft at once and the update fails with `ready_rule=stale_head`.
+  When GitHub's answer names another head, a push came between the read and the write: the device puts the pull request back to draft at once and the update fails with `ready_rule=stale_head`, and when GitHub refuses that way back the refusal says so.
 - Every statement of the decision is indexed and of one pull request (ADR-1191): `outside.LISTED` on `core_repo_listed_name`, and `outside_ready.READY` on `pull_record_pull_key` with two probes of `pull_record_outside_review`.
 - Merging stays as it is.
 

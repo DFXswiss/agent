@@ -48,14 +48,15 @@ order; ADR-1191: indexed statements of one pull request, no GitHub call in the r
 - the hub cannot write for the organization now (`writes_for`: the organization has no available writer of the
   coordinator role, `prflow.live.WRITER`, ADR-1759 section 7): `hub_writer_unavailable`.
 
-Outside the core repositories (docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside the
-core repositories"): while the switch `pull_records_all_repositories` is on, a pull request of a repository the
+Outside the core repositories (docs/platform/pull-request-records.md, "Ready from the records outside the core
+repositories"): while the switch `pull_records_all_repositories` is on, a pull request of a repository the
 organization does not list at all whose row the hub keeps (`hub.pull_record_pull`) is decided from that row, its
 review records and the facts the device read at GitHub (`ready_target.outside`, `agent_hub.records.outside_ready`),
 instead of `not_coordinated`; its reasons are those of that module. An accepted one records no intent: the hub answers
 the device to write the Ready at exactly the row's head (`ready_target: {accepted: true, writer: "device", head_sha}`,
-`device_field`), because the hub's own writer never writes outside the list. With the switch off, for a listed
-repository and for a pull request without a row, the answer stays `not_coordinated` as before.
+`device_field`), because the hub's own writer never writes outside the list. The decision's audit row keeps that
+writer (`kept_writer`), so a repetition answers it again without a statement of its own. With the switch off, for a
+listed repository and for a pull request without a row, the answer stays `not_coordinated` as before.
 
 A refusal is `rejected` with `CODE` (`rights_denied`, a code every runner knows) and answers its reason
 (`ready_target: {refused}`), so the session reads `ready_rule=<reason>`. An accepted one records one `ready` intent of
@@ -720,15 +721,11 @@ def device_field(decision: Decision | None) -> dict[str, Any]:
     return {FIELD: {"accepted": True, "writer": DEVICE, "head_sha": decision.head_sha}}
 
 
-def replayed_device(connection: Connection, facts: ReadyFacts | None, *, org: UUID, switches: Any) -> bool:
-    """A repeated registration whose Ready was accepted for the session's device (`device_field`): it named the facts
-    of a pull request outside the core repositories, and the hub still keeps its row there (`outside_ready.kept`), so
-    the repetition answers the device again; the device writes only at the head it names."""
-    if facts is None or not facts.wanted or facts.outside is None or facts.repo is None or facts.number is None:
-        return False
-    if connection.execute(COORDINATED, (org, facts.repo)).fetchone() is not None:
-        return False
-    return outside_ready.kept(connection, org, facts.repo, facts.number, switches) is not None
+def kept_writer(decision: Decision | None, *, accepted: bool) -> str | None:
+    """The writer the audit row of an `accepted` registration keeps (`ready_writer`): `DEVICE` for a Ready the
+    session's device writes (`device_field`), None for every other decision; a repetition answers it again from that
+    row (`answer`), with no statement of its own (ADR-1191)."""
+    return DEVICE if accepted and device_field(decision) else None
 
 
 def _same(pull: pull_store.Pull, org: UUID, repo: str, number: int) -> bool:
@@ -932,8 +929,8 @@ def failed(
 
 def answer(operation_type: str, facts: ReadyFacts | None, *, device: bool = False) -> dict[str, Any]:
     """The field of an accepted answer of a registration that wanted Ready (`{"ready_target": {"accepted": true}}`),
-    empty otherwise; with `device` (a repetition of a Ready the session's device writes, `replayed_device`) the
-    writer and the head as `device_field` names them."""
+    empty otherwise; with `device` (a repetition of a Ready the session's device writes, whose audit row keeps that
+    writer, `kept_writer`) the writer and the head as `device_field` names them."""
     if operation_type != TYPE or facts is None or not facts.wanted:
         return {}
     if device and facts.head_sha is not None:

@@ -27,8 +27,8 @@ out of draft (`ready_shapes`) except the one Ready the hub accepted for this dev
   answer (a hub older than `HUB_API`, which decided nothing) `rights_denied` with `ready_rule=hub_outdated`, and
   nothing is written either. The device never falls back on a rule of its own.
 
-Outside the core repositories (docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside the
-core repositories"): the hub keeps no reader there and no writer of the organization's App, so the pre-check names the
+Outside the core repositories (docs/platform/pull-request-records.md, "Ready from the records outside the core
+repositories"): the hub keeps no reader there and no writer of the organization's App, so the pre-check names the
 facts it read at GitHub beside the target (`OUTSIDE`, `github.ready_outside`), and an accepted answer names the
 session's device as the writer and the head the hub decided for (`{accepted: true, writer: "device", head_sha}`,
 `parse_device`). Only then `carried_out` returns that head, and `pull_update.ready` writes the Ready itself, under the

@@ -6454,7 +6454,8 @@ These are the facts it read at GitHub in its pre-check.
 For a repository the session's organization does not list at all, the hub decides from its row of `hub.pull_record_pull` and these facts instead of `not_coordinated` (`agent_hub.records.outside_ready.READY`: the row by `pull_record_pull_key`, its Review 1 and Review 2 records of the row's head by `pull_record_outside_review`).
 It asks, in this order: the row names the session's task (else `not_own`), the guard configuration does not set `lifecycle.auto_ready` (else `guard_sets_ready`), the facts read (else `facts_unavailable`), and the pull request is open at the row's head.
 Then no person's draft hold, a Review 1 and a Review 2 record of the head without a merge blocker, no open merge blocker of the row (`merge_blockers`), green checks (`checks_not_green`) and no conflict (`conflict`, `mergeability_unknown`).
-Accepted, it records nothing and answers `ready_target:{accepted:true,writer:"device",head_sha}`: the session's device writes the Ready at exactly that head.
+Accepted, it records no intent and answers `ready_target:{accepted:true,writer:"device",head_sha}`: the session's device writes the Ready at exactly that head.
+The decision's audit row keeps that writer (`ready_writer`), so a repetition answers it again from the audit row it reads anyway.
 Without a row, with the switch off or for a listed repository the answer stays `not_coordinated`.
 H3f, the review record of a `review.verdict` (docs/platform/pull-request-records.md, "How a review is recorded";
 `agent_hub.operations.review_records`; only while the switch `pull_records` is on, else the field is ignored and the

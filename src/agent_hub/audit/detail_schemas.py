@@ -1960,6 +1960,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "release_record": [{"type": "string", "enum": ["accepted", "alone", "not_core", "not_kept"]}],
             "task_todo": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
             "task_todo_refused": [{"type": "boolean"}],
+            "ready_writer": [{"type": "string", "enum": ["device"]}],
             "local_ci_record": [
                 {
                     "type": "string",

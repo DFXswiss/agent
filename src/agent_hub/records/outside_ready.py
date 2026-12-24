@@ -1,5 +1,5 @@
 """Ready of a pull request outside the core repositories, decided by the hub from its records (docs/platform/
-pull-request-records.md, "Light checks, Ready and the prompts outside the core repositories"; check H3e of
+pull-request-records.md, "Ready from the records outside the core repositories"; check H3e of
 `agent_hub.operations.readying`), behind the switch `pull_records_all_repositories` (`outside.on`).
 
 The hub keeps no reader of such a repository: its row of `hub.pull_record_pull` (`agent_hub.records.outside`) names the

@@ -115,6 +115,13 @@
     "task_todo_refused": {
       "type": "boolean",
       "description": "task.todo_list, task.todo_add and task.todo_done (PR-2322): whether the work this operation did in its registration was refused (its answer todo names an error), so a repetition answers what this operation did, not what another one did; written with task_todo, missing for every other type and on rows written before"
+    },
+    "ready_writer": {
+      "type": "string",
+      "enum": [
+        "device"
+      ],
+      "description": "github.update_pull_request accepted by check H3e for a pull request outside the core repositories while pull_records_all_repositories is on (contracts/changes/PULL-RECORDS-OUTSIDE-READY.md): the session's device writes the Ready, so a repetition of the registration answers writer device again without reading the decision anew; missing for every other registration"
     }
   },
   "required": [

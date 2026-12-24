@@ -36,7 +36,7 @@ rights profile, approving is no operation at all.
    `ready_rule=stale_head` before any write), and after the other writes `write_ready` sends GraphQL
    `markPullRequestReadyForReview` (`TO_READY`) under the one permit `ready_shapes.device_ready`; an answer with
    another head is put back to draft at once (`TO_DRAFT`) and the update is `rights_denied` with
-   `ready_rule=stale_head`.
+   `ready_rule=stale_head`; when GitHub refuses that way back it is logged and the refusal names it (`REVERT_FAILED`).
 5. `{number, url, title, state, draft, labels}` after the change from the writes' own answers, `GET
    /repos/{r}/pulls/{n}` again only where an answer does not name its part (below; a title beyond 1024 characters is
    cut, labels outside the contract are left out; the result has no `truncated`).
@@ -91,6 +91,11 @@ TO_READY = (
 )
 """The Ready the hub accepted for this device outside the core repositories (`write_ready`), sent only inside
 `ready_shapes.device_ready`."""
+REVERT_FAILED = (
+    "Putting it back to draft failed at GitHub, so it may be out of draft at a head no review named: set it to draft"
+    " again with github.update_pull_request and draft true."
+)
+"""The sentence added to `ready_rule=stale_head` when the way back to draft failed (`_back_to_draft`)."""
 
 
 def result_of(pull: dict[str, Any]) -> dict[str, Any]:
@@ -305,7 +310,7 @@ async def write_ready(
     `markPullRequestReadyForReview` of the node id under the one permit of `ready_shapes.device_ready`, and GitHub's
     answer. When the answer names another head than the accepted one (a push between step 1 and the write), the
     pull request goes back to draft at once (`TO_DRAFT`, ADR-1298: no unreviewed head leaves draft) and the update is
-    `rights_denied` with `ready_rule=stale_head`."""
+    `rights_denied` with `ready_rule=stale_head` (`_back_to_draft`, which names a failed way back as well)."""
     node = ops.text(current.get("node_id"), NODE_ID_RE)
     with ready_shapes.device_ready(ready_shapes.device_permit(getattr(ctx.operation, "checked", None), node)):
         answer = await client.graphql(TO_READY, {"id": node})
@@ -313,11 +318,27 @@ async def write_ready(
     pull = found.get("pullRequest") if isinstance(found, dict) else None
     written = pull.get("headRefOid") if isinstance(pull, dict) else None
     if not isinstance(written, str) or written.lower() != head:
-        await client.graphql(TO_DRAFT, {"id": node})
+        reverted = await _back_to_draft(ctx, client, node)
         ops.ready_refused(ctx, "stale_head")
-        raise OperationFailed("rights_denied", message=ready_target.message("stale_head"))
+        message = ready_target.message("stale_head")
+        raise OperationFailed("rights_denied", message=message if reverted else f"{message} {REVERT_FAILED}")
     ctx.context.log.write(f"runner.github ready operation_id={ctx.operation.id} pr={ctx.params.get('number')}\n")
     return answer
+
+
+async def _back_to_draft(ctx: OperationContext, client: GitHubClient, node: str) -> bool:
+    """`TO_DRAFT` after a Ready GitHub wrote at another head (`write_ready`): True once the pull request is a draft
+    again; False when GitHub refused the way back, with the log line `runner.github ready_revert_failed` and its kind,
+    so the update fails closed with `REVERT_FAILED` instead of leaving an unreviewed head out of draft unsaid."""
+    try:
+        await client.graphql(TO_DRAFT, {"id": node})
+    except GitHubError as error:
+        ctx.context.log.write(
+            f"runner.github ready_revert_failed operation_id={ctx.operation.id} pr={ctx.params.get('number')}"
+            f" kind={error.kind}\n"
+        )
+        return False
+    return True
 
 
 async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, number: int, pull: dict[str, Any]) -> None:

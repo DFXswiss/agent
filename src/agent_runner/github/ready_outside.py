@@ -1,5 +1,5 @@
 """The facts of a Ready outside the core repositories that the device reads at GitHub for the hub (docs/platform/
-pull-request-records.md, "Light checks, Ready and the prompts outside the core repositories"; hub side
+pull-request-records.md, "Ready from the records outside the core repositories"; hub side
 `agent_hub.records.outside_ready`).
 
 The hub keeps no reader of a repository outside the organization's core list, so for a `github.update_pull_request`
@@ -10,8 +10,9 @@ facts, and answers this device to write the Ready itself at exactly that head (`
 
 `facts(request, client, pull)` names them only while the hub's answer of `GET /v1/device/core-repos` names
 `ready_outside: true` (its switch `pull_records_all_repositories`; a hub without this change would refuse the field)
-and does not list the repository; otherwise None, and the target is the one of a core repository as before. Each fact
-reuses a reader the device already has:
+and does not list the repository, as the device's one reader of that answer gives it (`contexts.involvement`, with the
+answer the daemon kept); otherwise None, and the target is the one of a core repository as before. Each fact reuses a
+reader the device already has:
 
 - `open`, `mergeable`: GitHub's answer of the pull request the pre-check read already (`mergeable` null while GitHub has
   not computed it);
@@ -36,11 +37,7 @@ from typing import Any
 
 from agent_runner.github import automerge, merge, ops
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.sync.runtime import runtime
 
-CORE_TARGET = "/v1/device/core-repos"
-"""The hub's core organization and repositories (`contexts.involvement.CORE_TARGET`)."""
 EVENTS_MAX = 30
 """The most draft events the device names (`agent_hub.records.outside_ready.EVENTS_MAX`); more are named null."""
 TIMELINE_PAGES_MAX = 10
@@ -53,18 +50,15 @@ ACTOR_TYPE_RE = re.compile(r"^[A-Za-z]{1,32}$")
 
 async def outside(context: Any, repo: str) -> bool:
     """Whether the hub wants the facts of `repo` (module docstring): its answer of `GET /v1/device/core-repos` names
-    `ready_outside: true` and does not list the repository; False without the hub's answer."""
-    sync = runtime(context)
-    if sync is None:
-        return False
-    try:
-        answer = await sync.client.request("GET", CORE_TARGET)
-    except (HubTransportError, HubRefusal):
-        return False
-    listed = answer.get("repositories") if isinstance(answer, Mapping) else None
-    if not isinstance(listed, list) or answer.get("ready_outside") is not True:
-        return False
-    return repo.lower() not in {str(name).lower() for name in listed}
+    `ready_outside: true` and does not list the repository, read by the device's one reader of that answer
+    (`involvement.ready_outside`, which reuses the answer the daemon kept); False without the hub's answer or without
+    the context environment the daemon's task `contexts` built (`contexts.env.existing`), which the pre-check never
+    builds itself."""
+    from agent_runner.contexts import env as contexts_env  # noqa: PLC0415 - the context area imports the sessions
+    from agent_runner.contexts import involvement  # noqa: PLC0415
+
+    found = contexts_env.existing(context)
+    return found is not None and await involvement.ready_outside(found, repo)
 
 
 async def facts(context: Any, client: GitHubClient, repo: str, pull: Mapping[str, Any]) -> dict[str, Any] | None:

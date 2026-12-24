@@ -312,15 +312,17 @@ IDENTITY_FREE = frozenset({"github.request_connection", "github.list_identities"
 """The `github.*` types that act with no identity (no backstop for them, H2a)."""
 REPLAY_AUDIT = (
     "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused',"
-    " detail->>'local_ci_record', detail->>'notice_record', detail->>'release_record', detail->>'review_ended'"
+    " detail->>'local_ci_record', detail->>'notice_record', detail->>'release_record', detail->>'review_ended',"
+    " detail->>'ready_writer'"
     " FROM hub.audit WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
     " ORDER BY (- seq) DESC LIMIT 1"
 )
 """The first audit row of an operation, which keeps the `local_check` of its registration, the record it decided under
 the record's field (`review_record`, then from the fifth column on every other field of `review_records.ANSWERS` in its
 order; a row keeps at most one of them), of a to-do operation the digest of its clear field and whether its work was
-refused (`_replay`, #2328), and in its last column whether check H3b ended its review comment (`review_ended`,
-contracts/changes/PULL-RECORDS-REVIEW-ENDED.md).
+refused (`_replay`, #2328), in its eighth column whether check H3b ended its review comment (`review_ended`,
+contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), and in its last the writer of a Ready check H3e accepted for the
+session's device (`ready_writer`, contracts/changes/PULL-RECORDS-OUTSIDE-READY.md).
 
 The organization, the operation and `seq > 0` (true of every row) are the key and the predicate of the index
 `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`, migration `20261218203702_audit_target_action`), and
@@ -776,15 +778,8 @@ def _replay(
     )
     body.update(dispatch.refused_field(refused))
     if decision[0] == "accepted":
-        body.update(
-            readying.answer(
-                request.type,
-                request.ready_target,
-                device=readying.replayed_device(
-                    connection, request.ready_target, org=session.org_id, switches=switches
-                ),
-            )
-        )
+        # H3e: a Ready the session's device writes answers its writer again from the decision's audit row
+        body.update(readying.answer(request.type, request.ready_target, device=audited[-1] == readying.DEVICE))
         # PR-2279: the page address as the facts give it now
         body.update(
             pullpage.answer(
@@ -1911,6 +1906,7 @@ def _audit_decision(
     now: datetime,
     record: tuple[str, str | None] = (review_records.FIELD, None),
     review_ended: bool = False,
+    ready_writer: str | None = None,
     switches: Switches = OFF,
 ) -> tuple[UUID | None, dict[str, Any] | None]:
     """`register`, under the audit lock and the task's row, in this order: the person the audit names and a child is
@@ -1918,8 +1914,10 @@ def _audit_decision(
     (`_todo_work`), before its audit row, which keeps whether it was refused; the audit row `operation.<state>` of the
     decision `decided` (state, error code, duplicate), with the digest of an accepted to-do registration's clear field,
     which a repetition must carry unchanged, what the check of the registration's record decided (`record`: its field
-    and `review_records.outcome`, H3f, H3g or H3h) and whether check H3b ended a review comment (`review_ended`,
-    `reviews.ended`), so a repetition answers the same. The person and the to-do work's answer (None without one)."""
+    and `review_records.outcome`, H3f, H3g or H3h), whether check H3b ended a review comment (`review_ended`,
+    `reviews.ended`) and the writer of a Ready H3e accepted for the session's device (`ready_writer`,
+    `readying.kept_writer`), so a repetition answers the same. The person and the to-do work's answer (None without
+    one)."""
     state, error_code, duplicate_of = decided
     ref = OperationRef(
         id=UUID(request.operation_id),
@@ -1952,6 +1950,7 @@ def _audit_decision(
         task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
         task_todo_refused=todo_ops.refused(worked),
         review_ended=review_ended,
+        ready_writer=ready_writer,
     )
     return person, worked
 
@@ -2088,6 +2087,7 @@ def register(
         now=now,
         record=record_outcome,
         review_ended=ended,
+        ready_writer=readying.kept_writer(readied, accepted=state == "accepted"),
         switches=switches,
     )
     outcome = Outcome({})

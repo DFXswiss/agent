@@ -84,14 +84,15 @@ def test_the_replay_audit_lookup_reads_its_index_within_the_bound_in_its_generic
         with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
             connection.execute(f"SET plan_cache_mode = {mode}")
             cases: tuple[tuple[str, str, list[tuple[Any, ...]]], ...] = (
-                ("operation", operation, [("rejected", None, None, None, None, None, None, None)]),
+                ("operation", operation, [("rejected", None, None, None, None, None, None, None, None)]),
                 ("missing", missing, []),
             )
             for name, target, expected in cases:
                 took, rows = _timed(connection, register.REPLAY_AUDIT, (org, target, task))
                 assert rows == expected, (name, rows)
-                # the lookup before #2328 names no `local_ci_record`, `notice_record` or `release_record`: its first
-                # four columns and its last, `review_ended`, are the first four and the eighth of the new one
+                # the lookup before #2328 names no `local_ci_record`, `notice_record`, `release_record` or
+                # `ready_writer`: its first four columns and its last, `review_ended`, are the first four and the eighth
+                # of the new one
                 before = [(*row[:4], row[7]) for row in expected]
                 assert connection.execute(BEFORE, (task, target)).fetchall() == before, name
                 over += [(mode, name, round(value, 1)) for value in took if value >= BOUND_MS]

@@ -162,7 +162,8 @@ NOTED = frozenset({"created", "adopted", "pushed", "rebased"})
 async def core_repos(env: ContextEnv) -> Core | str:
     """The core organization and repositories the hub names (`GET /v1/device/core-repos`, ADR-1137 section 6; module
     docstring); without the hub's answer - a transport failure or any refusal, also an older hub's `404` - the failure
-    (logged once), and the round sends nothing."""
+    (logged once), and the round sends nothing. The answer is kept in memory with its `ready_outside`
+    (`ContextEnv.core_answer`) for the pre-check of a Ready outside the core repositories (`ready_outside`)."""
     try:
         answer = await env.hub.request("GET", CORE_TARGET)
     except HubTransportError as failed:
@@ -170,13 +171,28 @@ async def core_repos(env: ContextEnv) -> Core | str:
     except HubRefusal as refused:
         why = f"code={refused.code}"
     else:
-        return (
+        core = (
             cast(str | None, answer["org_id"]),
             frozenset(cast(list[str], answer["repositories"])),
             answer.get("all_repositories") is True,
         )
+        env.core_answer = (core, answer.get("ready_outside") is True)
+        return core
     env.line(f"pr_involvement_core_repos_retry {why}")
     return why
+
+
+async def ready_outside(env: ContextEnv, repo: str) -> bool:
+    """Whether the hub takes the facts of a Ready of `repo` outside the core repositories
+    (contracts/changes/PULL-RECORDS-OUTSIDE-READY.md): the hub's answer of `core_repos` names `ready_outside: true` and
+    does not list `repo` (compared in lower case). The answer this daemon kept last is used (`ContextEnv.core_answer`);
+    only without one it is read once now. False without the hub's answer."""
+    if env.core_answer is None:
+        await core_repos(env)
+    if env.core_answer is None:
+        return False
+    (_org, listed, _every), wanted = env.core_answer
+    return wanted and repo.lower() not in {name.lower() for name in listed}
 
 
 async def head_of(env: ContextEnv, touch: Touch, repo: str) -> str | None:
