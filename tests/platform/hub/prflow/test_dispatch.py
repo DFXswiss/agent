@@ -108,9 +108,8 @@ def _write(kind: str = "ci_dispatch", repo: str = REPO, org: UUID | None = ORG) 
 
 def _dispatcher(provider: Provider | None, coordination: Coordinating | None = None) -> Dispatcher:
     light = {REPO: ("pr-check.yml", "static.yml"), APP: ("pr.yml",), AGENT: ("platform-pr-check.yml",)}
-    return Dispatcher(
-        coordination or Coordinating(), lambda: provider, {name.lower(): files for name, files in light.items()}
-    )
+    source: Any = lambda: provider  # noqa: E731 - the fake stands for the shared provider (`shared.current`)
+    return Dispatcher(coordination or Coordinating(), source, {name.lower(): files for name, files in light.items()})
 
 
 def _path(repo: str, name: str) -> str:
