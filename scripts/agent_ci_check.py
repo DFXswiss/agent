@@ -7,8 +7,8 @@ files from GitHub's archive (no `.git`), with the head it checks as `AGENT_CI_RE
 `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` (`agent_runner.ci.area.head_env`). The VM holds no credential, and this
 script needs none: the repository is public. It runs each suite with the steps, options and gates of its GitHub
 workflow, on the merge of the head into its base, as GitHub tests a pull request. The heavy GitHub workflows
-(`test.yml`, `platform-runner.yml`, `platform-web.yml`) run only by hand there (ADR-863, ADR-889; also on the newest
-staging head, where a person starts them through the release suites, ADR-1065 section 11); this script keeps the
+(`test.yml`, `platform-runner.yml`, `platform-web.yml`) run only on a person's order there (ADR-863, ADR-889,
+ADR-2559); this script keeps the
 pull request selection they had: `platform` runs what `scripts/ci_plan.py` selects for the change. Which check
 starts when is the kind in `.agent/ci.json` (ADR-889): `static` is light, `platform`, `legacy` and `web` are heavy
 and start only on a person's manual command.
