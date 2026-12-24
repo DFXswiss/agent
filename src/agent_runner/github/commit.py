@@ -117,10 +117,9 @@ signature is sent as `signature`; a key that is gone or not valid then is `ident
 why (`binary`, `large`, `fallback`; never a path or content). The listing of the new commit's tree is kept as GitHub's
 answer of its recursive listing, built from the parent's kept listing (`own_listing`, ADR-2032): a commit on it reads
 no tree at GitHub, and without a whole kept listing it reads GitHub as before. The commit's tree is recorded for
-checkpoints (`gittree.record_commit`; from the parent's listing at GitHub when the runner has no tree of the parent, else unknown,
-`_record`). The scratch directory is removed when the operation ends, kept
-after a retryable failure for the next attempt; the snapshot never leaves the device except as these blobs and inline
-texts.
+checkpoints (`gittree.record_commit`; from the parent's listing at GitHub when the runner has no tree of the parent,
+else unknown, `_record`). The scratch directory is removed when the operation ends, kept after a retryable failure for
+the next attempt; the snapshot never leaves the device except as these blobs and inline texts.
 """
 
 from __future__ import annotations
@@ -448,8 +447,8 @@ def own_listing(
     its parent with the commit's `entries` applied (`sizes`: the bytes of each uploaded blob by SHA), so the next commit
     on it reads no tree at GitHub (`_parent_files`, `_keep_listing`). `names` maps the parent commit and the parent
     tree to the new commit and the new tree, as GitHub's answer names one of them. None - the next commit reads GitHub
-    as today - when `parent` is no whole listing in that form, the entries make another tree than `tree_sha`, a new entry's
-    size is not known, or the listing would pass GitHub's bounds (`LISTING_ENTRIES`, `LISTING_BYTES`)."""
+    as today - when `parent` is no whole listing in that form, the entries make another tree than `tree_sha`, a new
+    entry's size is not known, or the listing would pass GitHub's bounds (`LISTING_ENTRIES`, `LISTING_BYTES`)."""
     listing = parent if isinstance(parent, dict) else {}
     items, top, named = listing.get("tree"), listing.get("url"), listing.get("sha")
     if listing.get("truncated") is not False or not isinstance(items, list) or not isinstance(top, str):
