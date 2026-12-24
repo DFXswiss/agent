@@ -17,9 +17,9 @@ within a part of the job `timing`. The fixtures are those of `tests/platform/hub
 
 The decisions of the model access each write leaves for after its answer (`agent_hub.models.pending`: every live
 session of the owner, 23 in these estates) run on the real notification worker, as in production (`real_decisions`),
-not inline in the request as the test hub's default runs them: inline they were measured as part of each call (about
-650 of its 986 statements and most of its 130 to 220 ms). Both workers are drained before each call, outside the
-measure (as `tests/platform/hub/scheduler/test_after_answer_timing.py` does); every statement they run stays held to
+not inline in the request as the test hub's default runs them: inline they were measured as part of each call (on
+develop e125d7f about 535 of the 905 statements of an owner's upload, among them 44 task locks, and most of its 112 to
+259 ms). Both workers are drained before each call, outside the measure (as `tests/platform/hub/scheduler/test_after_answer_timing.py` does); every statement they run stays held to
 100 ms by the statement guard (`tests/platform/hub/statement_budget.py`)."""
 
 from __future__ import annotations

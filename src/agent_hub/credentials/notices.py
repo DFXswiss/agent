@@ -44,8 +44,9 @@ NOTE = (
     " ON CONFLICT (device_id, owner_id, kind) DO UPDATE SET changed_at = EXCLUDED.changed_at"
 )
 """Every notice of one change in one statement: one row per noticed device and changed kind, written in the order of
-the devices, then of the kinds, as one statement per row wrote them before (ADR-1191 section 4: a write noticed for an
-owner with 300 holders ran 300 statements, 25 ms of the request)."""
+the devices, then of the kinds, as one statement per row wrote them before (ADR-1191 section 4: in the login scenes of
+`tests/platform/hub/credentials/occupancy_logins.py` a write noticed about 300 holders of the owner's key with one
+statement each, about 24 ms of the request)."""
 
 
 def note_change(
