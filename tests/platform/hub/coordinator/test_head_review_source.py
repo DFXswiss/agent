@@ -1,0 +1,189 @@
+"""U-HUB-review-source (docs/platform/pull-request-records.md, "With the record deciding"): only the review rows of the
+source the switch `records_decide` counts decide for the current head - the review records while it is on, the review
+comments while it is off (`agent_hub.pulls.review_source`) - in every reader of `hub.core_review` and of the review
+columns of `hub.core_pull` that decides: the coordinator's facts and its carry-over (`coordinator.store._REVIEWS`,
+`carry.OWN`), the guard's Review 2 (`openpulls.store._REVIEW2`), the start of heavy checks (`cistart.store.PULL`), the
+reader's heal of the columns (`pulls.store.stored_pulls`, `reader._differs`), the merge's words of the columns
+(`automerge.review_columns.COLUMNS`) and the mirror's comparison (`ghmirror.compare.REVIEWS`).
+
+The two directions end to end: a pull request open at the activation with two clean review comments at its current
+head reads as not reviewed everywhere and gets its review job; one with two clean review records after the way back
+the same. The supervision's reads are cased in `tests/platform/hub/supervision/test_supervision.py`, the guard's
+decision in `tests/platform/hub/openpulls/test_review2_rerun.py`, the start route in
+`tests/platform/hub/cistart/test_routes.py`.
+
+Red on the old state: the coordinator counted the comments of the head while the records decided and closed the head
+without its review jobs, the start of heavy checks read the columns alone, and the reader kept the columns of the
+other source until the head moved."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID
+
+import pytest
+
+from agent_hub import features
+from agent_hub.automerge import review_columns
+from agent_hub.cistart import store as cistart
+from agent_hub.coordinator import carry, machine, store
+from agent_hub.ghmirror import compare
+from agent_hub.openpulls import store as openpulls
+from agent_hub.pulls import reader, review_source
+from agent_hub.pulls import store as pulls_store
+from tests.platform.hub.coordinator.test_coordinator import (
+    HEAD,
+    NUMBER,
+    REPO,
+    _now,
+    _on,
+    _pull,
+    _review,
+    _session,
+    _state,
+    _sweep,
+    comments_decide,
+)
+from tests.platform.hub.operations.support import Ops
+
+__all__ = ["comments_decide"]  # the fixture of the hub whose comments decide
+
+REVIEWED = {
+    f"review{run}_{name}": value
+    for run in (1, 2)
+    for name, value in (("result", "no_defect"), ("head_sha", HEAD), ("on_head", True), ("count", 1))
+}
+"""The review columns of a head with both runs clean, as the reader wrote them from the source it counted then."""
+FIRST = UUID(int=0)
+
+
+def test_the_condition_on_the_source_is_written_once() -> None:
+    """`row` names the counted source by its column, `held` a run of the columns on a counted row of exactly the head
+    and its result, and `stale` a run with a result at the head that no counted row holds."""
+    assert (review_source.row(True), review_source.row(False)) == ("v.record_id IS NOT NULL", "v.record_id IS NULL")
+    assert review_source.row(True, "w") == "w.record_id IS NOT NULL"
+    for records in (False, True):
+        held = review_source.held(2, records)
+        assert "p.review2_head_sha = p.head_sha" in held
+        assert "v.result = p.review2_result" in held
+        assert review_source.row(records) in held
+        stale = review_source.stale(records)
+        assert review_source.held(1, records) in stale
+        assert held in stale
+
+
+def _head(ops: Ops, *, records: bool) -> tuple[str, str, str]:
+    """A task in the mode whose pull request has both runs clean at its head, of review records (`records`) or of
+    review comments, with the columns the reader wrote from them: task, session and repository."""
+    task, session = _on(ops)
+    repo = _pull(ops, task, **REVIEWED)
+    for run in (1, 2):
+        given: dict[str, Any] = {"comment": None, "record": (task, session)} if records else {"comment": 700 + run}
+        _review(ops, repo, run, "no_defect", at=_now(ops), **given)
+    return task, session, repo
+
+
+def _switches(ops: Ops, records: bool) -> features.Switches:
+    """The test hub's switches with `records_decide` as `records`."""
+    every = ops.hub.app.state.hub.config.features
+    others = every.on - {features.RECORDS_DECIDE}
+    return features.Switches(every.environment, others | {features.RECORDS_DECIDE} if records else others)
+
+
+def _no_model(_base: str) -> str | None:
+    """The policy names no Review 2 model for the base here (`reader._differs`' `model_of`)."""
+    return None
+
+
+def _reads(ops: Ops, task: str, repo: str, records: bool) -> dict[str, Any]:
+    """What each reader makes of the head while `records_decide` is `records`."""
+    now: datetime = _now(ops)
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), _switches(ops, records), now)
+        assert found is not None
+        facts = found[0]
+        own = {int(row[0]) for row in connection.execute(carry.OWN[records], (repo, NUMBER, HEAD)).fetchall()}
+        review2 = connection.execute(openpulls._REVIEW2[records], (repo, NUMBER, HEAD)).fetchone()
+        org, wg = UUID(str(ops.desk.org)), UUID(str(ops.desk.wg))
+        started = cistart.pull(connection, org=org, wg=wg, repo=REPO, number=NUMBER, records=records)
+        assert started is not None
+        stored = pulls_store.stored_pulls(connection, cast(Any, SimpleNamespace(id=UUID(repo))), records=records)
+        stale = stored[NUMBER].stale_source
+        # a stale row is read again before anything of the list is compared (the list is not needed for it)
+        differs = (
+            reader._differs(stored[NUMBER], cast(Any, None), None, (), _no_model, records=records) if stale else None
+        )
+        columns = connection.execute(
+            f"SELECT {review_columns.COLUMNS} FROM hub.core_pull p WHERE p.repo_id = %s", [repo]
+        )
+        words = review_columns.words(cast(tuple[Any, ...], columns.fetchone()))
+    return {
+        "facts": (facts.review1 is not None, facts.review2 is not None),
+        "own": own,
+        "review2": review2 is not None,
+        "held": started.review1_held,
+        "stale": stale,
+        "differs": differs,
+        "words": words,
+    }
+
+
+NOT_REVIEWED = {"facts": (False, False), "own": set(), "review2": False, "held": False, "stale": True, "differs": True}
+REVIEWED_READS = {"facts": (True, True), "own": {1, 2}, "review2": True, "held": True, "stale": False, "differs": None}
+
+
+def _first_job(ops: Ops, task: str, session: str) -> machine.State:
+    """The hub's sweep after the session's turn ended: the state with its job."""
+    now = _now(ops)
+    _session(ops, session, "working")
+    assert _sweep(ops, now) == 0
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1  # a job: the head is not reviewed
+    return _state(ops, task)
+
+
+def test_a_pull_request_open_at_the_activation_with_clean_review_comments_reads_as_not_reviewed(ops: Ops) -> None:
+    """The activation: two clean review comments at the current head and the columns the reader counted from them. With
+    `records_decide` on every reader that decides reads the head as not reviewed - the coordinator's facts, its own
+    runs, the guard's Review 2, the start of heavy checks, the merge's words - the reader reads the pull request again
+    to write its columns from the records, and the hub's flow gives the review job of Review 1 asking for the record,
+    with no closing and no Ready; the same rows read as reviewed with the switch off (before the activation)."""
+    task, session, repo = _head(ops, records=False)
+    on = _reads(ops, task, repo, records=True)
+    assert {key: on[key] for key in NOT_REVIEWED} == NOT_REVIEWED
+    assert on["words"] == ("missing", "missing")  # the merge counts no run without a record of the head
+    off = _reads(ops, task, repo, records=False)
+    assert {key: off[key] for key in REVIEWED_READS} == REVIEWED_READS
+    state = _first_job(ops, task, session)
+    order = cast(machine.Order, state.order)
+    assert (state.step, order.kind, order.head, order.records) == ("review_1", "review_1", HEAD, True)
+
+
+@pytest.mark.usefixtures("comments_decide")
+def test_a_pull_request_with_clean_review_records_after_the_way_back_reads_as_not_reviewed(ops: Ops) -> None:
+    """The way back: two clean review records at the current head and the columns the records wrote. With
+    `records_decide` off the records' rows count for nothing - every reader reads the head as not reviewed and the
+    reader reads it again - and the hub's flow gives the review job of Review 1 asking for the comment; the same rows
+    read as reviewed with the switch on, and the merge's words count both runs then."""
+    task, session, repo = _head(ops, records=True)
+    off = _reads(ops, task, repo, records=False)
+    assert {key: off[key] for key in NOT_REVIEWED} == NOT_REVIEWED
+    on = _reads(ops, task, repo, records=True)
+    assert {key: on[key] for key in REVIEWED_READS} == REVIEWED_READS
+    assert on["words"] == ("clean", "clean")
+    state = _first_job(ops, task, session)
+    order = cast(machine.Order, state.order)
+    assert (state.step, order.kind, order.head, order.records) == ("review_1", "review_1", HEAD, False)
+
+
+def test_the_mirror_compares_the_comment_rows_alone(ops: Ops) -> None:
+    """`ghmirror.compare.REVIEWS` pages the review rows of comments only: a row of a review record has no comment the
+    mirror could hold, so it is no difference (`not_projected`)."""
+    _task, _session_id, repo = _head(ops, records=True)
+    _review(ops, repo, 1, "no_defect", comment=801, at=_now(ops))
+    rows = ops.desk.rows("SELECT id::text, comment_id FROM hub.core_review WHERE repo_id = %s", repo)
+    with ops.hub.pool.connection() as connection:
+        paged = {str(row[0]) for row in connection.execute(compare.REVIEWS, (FIRST, 10_000)).fetchall()}
+    assert sorted((row[0] in paged, row[1] or 0) for row in rows) == [(False, 0), (False, 0), (True, 801)]
