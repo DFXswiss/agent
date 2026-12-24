@@ -522,9 +522,14 @@ class Budget:
         other window that shows more used. A word not kept leaves `seen` with the kept word (its time)."""
         kept = self.reset
         other = kept is not None and reset is not None and reset != kept and kept > now
-        if other and self.limit is not None and self.remaining is not None and kept is not None:
-            if not _more_used((limit, remaining, reset), (self.limit, self.remaining, kept)):
-                return
+        if (
+            other
+            and self.limit is not None
+            and self.remaining is not None
+            and kept is not None
+            and not _more_used((limit, remaining, reset), (self.limit, self.remaining, kept))
+        ):
+            return
         self.limit, self.remaining, self.reset, self.seen = limit, remaining, reset, now
 
     def drained_calls(self) -> tuple[dict[tuple[str, str, str], int], dict[str, int]]:

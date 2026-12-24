@@ -348,7 +348,9 @@ def test_the_daemon_s_word_counts_in_its_window_while_the_device_s_row_holds_its
 
 def reported(budget: quota.Budget) -> view.Word:
     """The word the daemon's next report names for device `a` (`agent_runner.github.budgets.collect`)."""
-    assert budget.remaining is not None and budget.reset is not None and budget.seen is not None
+    assert budget.remaining is not None
+    assert budget.reset is not None
+    assert budget.seen is not None
     return word("a", budget.remaining, budget.reset, budget.seen)
 
 
