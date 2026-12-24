@@ -388,7 +388,7 @@ While it is off, the rules above hold as written.
 It lifts nothing for a release pull request, a pull request from a fork or one that changes a protected path of ADR-695 §4.
 A request with `github.merge` or `agent-platform pr merge` stays possible and changes nothing for a pull request the hub merges anyway.
 
-What the release pull request into `main` needs before its merge (its heavy suites or, in this repository, fresh results of the heavy tests, a release review and
+What the release pull request into `main` needs before its merge (fresh results of the heavy tests, a release review and
 the Cloudflare security review) is the [A38 test and review protocol](a38.md#test-and-review-protocol)
 ([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md), [ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 
