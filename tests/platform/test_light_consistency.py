@@ -69,6 +69,7 @@ LISTED = {
         "tests/platform/hub/pulls/test_coordinated_reads.py",
         "tests/platform/hub/pulls/test_core_repos_doc.py",
         "tests/platform/hub/records/test_record_paths.py",
+        "tests/platform/hub/records/test_record_readers.py",
         "tests/platform/hub/telemetry/test_views.py",
         "tests/platform/images/test_files.py",
         "tests/platform/images/test_harness_rules.py",

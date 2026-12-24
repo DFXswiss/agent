@@ -16,6 +16,8 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+import pytest
+
 from agent_cli import a38, a38_guard, local_ci, local_ci_gate
 from agent_hub.operations import local_ci_records
 from agent_hub.records import device_local_ci, store
@@ -40,10 +42,10 @@ COLUMNS = ("base", "ran_at", "runner_version", "private", "omitted", "jobs", "ou
 """The parameters of the record's columns in the order the device's read selects them (`device_local_ci._RECORDS`)."""
 
 
-def body(*, lint_command: str = "ruff check .") -> str:
+def body(*, lint_command: str = "ruff check .", lint_duration: float = 4.0, lint_timeout: float = 60.0) -> str:
     """The text of the author's local CI report of the head as `agent a38 run` writes it, with the policy's jobs."""
     runs = (
-        local_ci.LocalCiRun("lint", "Lint", lint_command, "pass", 0, 4.0, 60.0),
+        local_ci.LocalCiRun("lint", "Lint", lint_command, "pass", 0, lint_duration, lint_timeout),
         local_ci.LocalCiRun("unit", "Unit", "pytest", "pass", 0, 90.0, 600.0),
     )
     report = local_ci.LocalCiReport(
@@ -84,13 +86,14 @@ def through_the_hub(text: str) -> dict[str, Any]:
     return {"records": True, "head_sha": HEAD, "pull": {"number": 7, "head_sha": HEAD}, "local_ci": [run]}
 
 
-def judged(answer: dict[str, Any]) -> tuple[str, list[str]]:
+def judged(answer: dict[str, Any], policy: dict[str, Any] | None = None) -> tuple[str, list[str]]:
     """The body of the report comment the guard judges for `answer` and the reasons of its report gate."""
+    policy = POLICY if policy is None else policy
     found = a38_local_ci._parsed(answer, HEAD, 7)
     assert found is not None
-    (comment,) = local_ci_gate.as_comments(found, POLICY, pull=(REPO, HEAD, AUTHOR), changed_paths=PATHS)
+    (comment,) = local_ci_gate.as_comments(found, policy, pull=(REPO, HEAD, AUTHOR), changed_paths=PATHS)
     text = str(comment["body"])
-    verdict = a38.verify_report(text, POLICY, repo=REPO, head=HEAD, private=False)
+    verdict = a38.verify_report(text, policy, repo=REPO, head=HEAD, private=False)
     if not verdict["ok"]:
         return text, list(verdict["reasons"])
     report = local_ci.parse_comment(text)
@@ -134,3 +137,33 @@ def test_a_run_of_another_job_definition_is_refused_by_the_guard() -> None:
     guard refuses the job as it refuses such a report comment."""
     _text, reasons = judged(through_the_hub(body(lint_command="ruff check src")))
     assert reasons == ["lint: name does not match policy", "lint: command does not match policy"]
+
+
+EXCEEDS = ["lint: duration_s exceeds policy timeout"]
+
+
+@pytest.mark.parametrize(
+    ("duration", "limit", "stored", "expected"),
+    [
+        (60.00055, 60.0006, 60000, []),
+        (60.00065, 60.0006, 60001, EXCEEDS),
+        (60.0006, 60.0006, 60000, []),
+        (60.0, 60.0, 60000, []),
+        (61.0, 60.0, 61000, EXCEEDS),
+    ],
+)
+def test_the_record_judges_the_duration_against_the_limit_as_the_report_does(
+    duration: float, limit: float, stored: int, expected: list[str]
+) -> None:
+    """The runner rounds the duration in the direction of the run's own comparison with its limit
+    (`local_ci_record.duration_ms`), so the report built from the record has the reasons of the report itself, also
+    for a fraction of a millisecond on either side of a fractional limit."""
+    policy = {**POLICY, "jobs": [{**POLICY["jobs"][0], "timeout_s": limit}, POLICY["jobs"][1]]}
+    text = body(lint_duration=duration, lint_timeout=limit)
+    alone = a38.verify_report(text, policy, repo=REPO, head=HEAD, private=False)
+    assert alone["reasons"] == expected
+    answer = through_the_hub(text)
+    assert answer["local_ci"][0]["jobs"][0]["duration_ms"] == stored
+    _text, reasons = judged(answer, policy)
+    assert reasons == expected
+    assert runner_ci.duration_ms(duration, limit) == stored

@@ -15,8 +15,11 @@ job's definition the run executed (`job_digest`: the runner that registered the 
 machine block, which names the job's ID, name, command and time limit as the trusted policy of the run gave them). The
 report written here names the trusted policy's name and command of a job exactly when the record's digest is the digest
 of that policy job, and `MISMATCH` as name and command otherwise, so `a38.verify_report` refuses that job ("name does
-not match policy", "command does not match policy") as it refuses a report whose run executed another definition; the
-time limit is always the record's own, which `a38.verify_report` compares with the policy as well. The run's time is the
+not match policy", "command does not match policy") as it refuses a report whose run executed another definition. The
+time limit is the policy's exact one when the digests are equal and the record's milliseconds are that limit rounded
+(`millis`), else the record's own, which `a38.verify_report` then refuses; the duration is the exact decimal of the
+record's milliseconds (`seconds`), which the runner rounded in the direction of the run's own comparison with its limit
+(`agent_runner.operations.local_ci_record.duration_ms`). The run's time is the
 record's `ran_at`, the comment's time as well; its author the pull request's author, whose place the session takes whose
 task has a link of the pull request (`agent_hub.operations.local_ci_records`). The changed paths the report names are
 the guard's own inventory of the pull request, since a record keeps only the reason of an omission. A read that failed
@@ -31,6 +34,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
 
 from . import a38
@@ -93,6 +97,17 @@ def job_digest(ident: str, name: str, command: str, timeout_s: float) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def millis(seconds: float) -> int:
+    """A time limit in whole milliseconds, rounded half to even on the exact decimal of the value's text, so no float
+    product tips it; the runner keeps it in the record and the reader checks the record against the policy with it."""
+    return int((Decimal(str(seconds)) * 1000).to_integral_value(rounding=ROUND_HALF_EVEN))
+
+
+def seconds(value_ms: int) -> float:
+    """Whole milliseconds of a record as seconds: the nearest float to their exact decimal."""
+    return float(Decimal(value_ms) / 1000)
+
+
 def _trusted(job: Mapping[str, Any]) -> tuple[str, str, float, str] | None:
     """The name, command, time limit in seconds and digest of one job of the trusted policy; None for a job without
     them."""
@@ -112,15 +127,15 @@ def _run(job: Job, trusted: Mapping[str, tuple[str, str, float, str]]) -> dict[s
     found = trusted.get(job.id)
     matched = found is not None and found[3] == job.digest
     name, command = (found[0], found[1]) if found is not None and matched else (MISMATCH, MISMATCH)
-    exact = found is not None and matched and round(found[2] * 1000) == job.timeout_ms
+    exact = found is not None and matched and millis(found[2]) == job.timeout_ms
     return a38._run_entry(
         ident=job.id,
         name=name,
         command=command,
         result=job.result,
         exit_code=job.exit_code,
-        duration_s=job.duration_ms / 1000,
-        timeout_s=found[2] if found is not None and exact else job.timeout_ms / 1000,
+        duration_s=seconds(job.duration_ms),
+        timeout_s=found[2] if found is not None and exact else seconds(job.timeout_ms),
     )
 
 

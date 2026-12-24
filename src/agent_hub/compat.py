@@ -126,6 +126,15 @@ FACTS: dict[str, Fact] = {
     "handover": Fact(OPTIONAL, "ADR-538"),
     "boot_key": Fact(OPTIONAL, "ADR-538"),
     "boot_sig": Fact(OPTIONAL, "ADR-538"),
+    # pull-request-records.md: the clear facts of a record; without them the hub stores no record of the operation and
+    # the comment, update or verdict is carried out as before (an older runner is held back by its version while a
+    # kind's record decides, `agent_hub.device.runner_version`, the raise files of its pull requests)
+    "review_record": Fact(OPTIONAL, "pull-request-records"),
+    "local_ci_record": Fact(OPTIONAL, "pull-request-records"),
+    "notice_record": Fact(OPTIONAL, "pull-request-records"),
+    "release_record": Fact(OPTIONAL, "pull-request-records"),
+    "visual_record": Fact(OPTIONAL, "pull-request-records"),
+    "visual_comment": Fact(OPTIONAL, "pull-request-records"),
 }
 """The register of the module docstring, by field name; `error_code` names the runner's own refusal and comes exactly
 with `local_check: "rejected"` (the contract's `oneOf`). The `types` equal the modules' own (`labels.LABEL_TYPES`,

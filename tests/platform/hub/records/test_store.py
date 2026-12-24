@@ -2,7 +2,8 @@
 storage of `agent_hub.records.store` on the migrated schema - the closed lists equal the checks, every check and limit
 (the 51st finding, the 201st open to-do, a merge blocker without its harm, a second review record of the same run and
 head), the to-do transitions with the counts of the task and the pull request, every read by key or one index range
-(the plans, ADR-1191), and that nothing outside the storage names the new tables while the switches are off."""
+(the plans, ADR-1191); that nothing outside the storage names the new tables while the switches are off is checked by
+`tests/platform/hub/records/test_record_readers.py`."""
 
 from __future__ import annotations
 
@@ -13,14 +14,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any, get_args
 from uuid import UUID
 
 import psycopg
 import pytest
 
-import agent_hub
 from agent_hub.errors import HubError
 from agent_hub.records import lists, store
 from agent_hub.records.store import Finding, NewRecord, Visual
@@ -1060,47 +1059,6 @@ def test_every_statement_reads_by_key_or_one_index_range(
         if query in expected:
             assert expected[query] in plan, plan
     assert "pull_record_review" in dict(explaining.plans)[store.PULL_COUNTS]
-
-
-# ------------------------------------------------------------------------------------------- the switches off
-
-
-def test_nothing_but_the_storage_names_the_new_tables() -> None:
-    """With the switches off nothing reads or writes the records: no module of the hub but the storage and the parts
-    of the switch `task_todos` names the new tables or columns, so every existing path behaves as before. The parts of
-    `task_todos` name `open_todos` as a field of their answers (`records/operations.py`, `records/routes.py`,
-    `records/todos.py`) and the booking reads the kept count only while the switch is on (`tasks/completion.py`,
-    `bind`; `tests/platform/hub/operations/test_task_todos.py`); the routes, operations and jobs of the other switches
-    come with their parts, each behind its switch. The merge assessment of the executor and the stored decision read
-    `core_pull.open_blockers` and ask it only while the switch `finding_classes` is on (ADR-2294,
-    `tests/platform/hub/mergepolicy/test_engine.py`, `tests/platform/hub/evaluation/test_decide.py`). The count of
-    the open to-dos a release contains is kept by `records/contained.py`, only while `task_todos` is on
-    (`tests/platform/hub/records/test_contained.py`). The hub's closing and notice records (`records/hub_records.py`)
-    write only while `pull_records` and the switch of their kind are on
-    (`tests/platform/hub/records/test_hub_records.py`)."""
-    root = Path(agent_hub.__file__).parent
-    names = re.compile(
-        r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
-        r"|\b(open_todos|open_blockers|todos_left|contained_open_todos)\b"
-    )
-    found = sorted(
-        str(path.relative_to(root))
-        for path in root.rglob("*.py")
-        if names.search(path.read_text(encoding="utf-8")) and path.parent.name != "migrations"
-    )
-    assert found == [
-        "evaluation/decide.py",
-        "mergepolicy/assess.py",
-        "mergepolicy/engine.py",
-        "records/contained.py",
-        "records/hub_records.py",
-        "records/operations.py",
-        "records/outside.py",
-        "records/routes.py",
-        "records/store.py",
-        "records/todos.py",
-        "tasks/completion.py",
-    ]
 
 
 def test_a_review_row_comes_from_a_comment_or_a_record(writer: psycopg.Connection[Any], scene: Scene) -> None:
