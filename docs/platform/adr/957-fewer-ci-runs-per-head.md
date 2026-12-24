@@ -297,6 +297,6 @@ The groups, their keys and what a push or a close cancels are unchanged.
 - The push of #2526 at 1bc6fda0 listed exactly the one skipped row above as the head's only check run.
 - No push of #2526 met a running light check before the merge, by the owner's decision; the first real case after the merge proved the cancelling on #2481.
   The push of 19730dea1 started the canceller run 51585717987, which listed the one skipped row above as its head's only check run.
-  Both dispatched runs of the older head a80f9723b, platform-static 51585450999 and platform-pr-check 51585447430, ended `cancelled` at about 12:32 UTC on 2026-12-24, and their commit statuses turned to `error`.
+  Both dispatched runs of the older head a80f9723b, platform-static 51585450999 and platform-pr-check 51585447430, ended `cancelled`, and their commit statuses turned to `error`.
   The workflow files of that older head came from before #2526, so its statuses read the fixed word `cancelled`; the new texts show only on a head that contains #2526.
 - Still open: that a light run the hub dispatches right after a push is not cancelled by the chain of that same push.
