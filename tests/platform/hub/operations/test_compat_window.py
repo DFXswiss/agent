@@ -105,7 +105,7 @@ CARRIER = {
     "boot_key": "github.commit",
     "boot_sig": "github.commit",
     # pull-request-records.md: without the clear facts of a record the hub stores none and decides as before
-    "review_record": "github.comment",
+    "review_record": "review.verdict",
     "local_ci_record": "github.comment",
     "notice_record": "github.update_pull_request",
     "release_record": "github.comment",

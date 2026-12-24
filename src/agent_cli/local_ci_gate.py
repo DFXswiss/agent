@@ -19,7 +19,10 @@ not match policy", "command does not match policy") as it refuses a report whose
 time limit is the policy's exact one when the digests are equal and the record's milliseconds are that limit rounded
 (`millis`), else the record's own, which `a38.verify_report` then refuses; the duration is the exact decimal of the
 record's milliseconds (`seconds`), which the runner rounded in the direction of the run's own comparison with its limit
-(`agent_runner.operations.local_ci_record.duration_ms`). The run's time is the
+(`agent_runner.operations.local_ci_record.duration_ms`). So the order to Review 1 is judged at the record's
+resolution of whole milliseconds: it still refuses only a run that surely started before the review and never one that
+started after it, and a run whose latest possible start lies less than one millisecond before the review is not
+refused (`duration_ms`). The run's time is the
 record's `ran_at`, the comment's time as well; its author the pull request's author, whose place the session takes whose
 task has a link of the pull request (`agent_hub.operations.local_ci_records`). The changed paths the report names are
 the guard's own inventory of the pull request, since a record keeps only the reason of an omission. A read that failed

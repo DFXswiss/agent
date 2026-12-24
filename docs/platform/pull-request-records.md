@@ -226,9 +226,13 @@ How it decides the details the order left open:
   The guard judges these comments with its own selection of the newest qualifying report (`a38_guard.select_gate_report`) and its own report gate (`a38.verify_report`, the report's facts, the independent confirmation of an omission), so no second selection exists.
   A record names no job name and no command.
   The written report names the trusted policy's name and command of a job only where the record's digest equals the digest of that policy job.
-  Otherwise it names a name and command the report gate refuses (`name does not match policy`, `command does not match policy`), as it refuses a report whose run executed another definition; the time limit is always the record's own.
+  Otherwise it names a name and command the report gate refuses (`name does not match policy`, `command does not match policy`), as it refuses a report whose run executed another definition.
+  The time limit is the policy's exact one where the digest matches and the record's milliseconds are that limit rounded, otherwise the record's own.
   A record stored by a session whose task has a link of the pull request takes the place of the author's report.
   The order to Review 1 is the one of a report: the latest possible start of the run, its time plus one second minus its longest job, must not lie before the Review 1 of the head.
+  A local CI record keeps durations in whole milliseconds, rounded down for a run within its limit and up for one beyond it, and the order to Review 1 is judged at that resolution.
+  The rule stays true: it refuses only a run that surely started before the review, and a run that started after it is never refused, because a duration rounded down only moves the latest possible start later, by less than one millisecond.
+  The one consequence is that a run whose latest possible start lies less than one millisecond before the review is not refused; that is the record's resolution, since a finer unit would only move the same boundary and a stricter one would refuse a valid run.
   While the review records decide as well, that Review 1 is the clean, counting Review 1 record of exactly this head, its time the `review1.at` of the hub's answer of `GET /v1/device/core-reviews` (`agent_runner.github.review_records.Reviews.review1_at`).
   Without such a record no report counts then (`a38_guard.REVIEW1_UNRECORDED`, fail closed); while the comments decide the reviews, it is the first defect-free Review 1 comment of the head as before.
   A read that fails after the hub said that the records decide for the repository counts no record (fail closed); a device that was never told so leaves the comments deciding, so a hub out of reach changes nothing while the switch is off.

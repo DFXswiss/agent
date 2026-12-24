@@ -102,12 +102,14 @@ def duration_ms(duration_s: float, timeout_s: float) -> int | None:
     rounding, and the rebuilt seconds are the exact decimal of the milliseconds as well; rounding to the nearest float
     keeps the order of exact decimals.
 
-    The order to Review 1 (`agent_cli.a38_guard.report_review_order_reason`) takes the latest possible start of the
-    run as `recorded_at` plus one second minus the longest duration. Rounded down, a duration is shorter by less than
-    a millisecond, so that start (and with it the start of the record's report, its successor) moves later by less than
-    a millisecond; the rule already allows the whole second of `recorded_at`, which the report truncates to the second,
-    and claims no precision below it, so less than a millisecond stays within that margin of one second. Rounded up, the
-    start moves earlier, which never admits a run the report alone would refuse."""
+    A local CI record keeps durations in whole milliseconds, and the order to Review 1
+    (`agent_cli.a38_guard.report_review_order_reason`, the latest possible start `recorded_at` plus one second minus
+    the longest duration) is judged at that resolution. The rule stays true: it refuses only a run that surely started
+    before the review, and a run that started after it is never refused, because a duration rounded down only moves the
+    latest possible start later, by less than one millisecond. The one consequence: a run whose latest possible start
+    lies less than one millisecond before the review is not refused; that is the record's resolution. A finer unit
+    would only move the same boundary, and a stricter one would refuse a valid run. Rounded up, the start moves
+    earlier, which never admits a run the report alone would refuse."""
     exact, limit = Decimal(str(duration_s)), Decimal(str(timeout_s))
     if not exact.is_finite() or not limit.is_finite():
         return None

@@ -167,3 +167,19 @@ def test_the_record_judges_the_duration_against_the_limit_as_the_report_does(
     _text, reasons = judged(answer, policy)
     assert reasons == expected
     assert runner_ci.duration_ms(duration, limit) == stored
+
+
+def test_the_order_to_review_1_is_judged_at_the_resolution_of_whole_milliseconds() -> None:
+    """A record keeps durations in whole milliseconds and the order to Review 1 is judged at that resolution
+    (`local_ci_record.duration_ms`): a run whose latest possible start lies less than one millisecond before the review
+    is not refused from the record, though its report alone is; a run one full millisecond earlier is refused."""
+    policy = {**POLICY, "jobs": [{**POLICY["jobs"][0], "timeout_s": 600}, POLICY["jobs"][1]]}
+    review = "2026-12-01T19:58:31.000Z"
+    alone = body(lint_duration=90.00055, lint_timeout=600.0)
+    assert a38_guard.report_review_order_reason(alone, review) == a38_guard.REVIEW1_LATER
+    within, reasons = judged(through_the_hub(alone), policy)
+    assert reasons == []
+    assert a38_guard.report_review_order_reason(within, review) is None
+    earlier, reasons = judged(through_the_hub(body(lint_duration=90.00155, lint_timeout=600.0)), policy)
+    assert reasons == []
+    assert a38_guard.report_review_order_reason(earlier, review) == a38_guard.REVIEW1_LATER

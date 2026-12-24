@@ -127,8 +127,9 @@ FACTS: dict[str, Fact] = {
     "boot_key": Fact(OPTIONAL, "ADR-538"),
     "boot_sig": Fact(OPTIONAL, "ADR-538"),
     # pull-request-records.md: the clear facts of a record; without them the hub stores no record of the operation and
-    # the comment, update or verdict is carried out as before (an older runner is held back by its version while a
-    # kind's record decides, `agent_hub.device.runner_version`, the raise files of its pull requests)
+    # the comment, update or verdict is carried out as before; the switch of a kind is turned on only once the runners
+    # of the release that names it run (the raise files of its pull requests count the runner version and raise no
+    # `MINIMUM`, `agent_hub.device.runner_version`)
     "review_record": Fact(OPTIONAL, "pull-request-records"),
     "local_ci_record": Fact(OPTIONAL, "pull-request-records"),
     "notice_record": Fact(OPTIONAL, "pull-request-records"),
