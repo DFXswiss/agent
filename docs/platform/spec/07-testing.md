@@ -932,7 +932,7 @@ Every other spec runs in `ci` only.
 - Command: `make platform-test-affected [SINCE=<rev>]` (agent)
   - Where: any work device
   - Content: the tests the change since `SINCE` (default `HEAD^1`, the branch before a merge commit) touches, plus the top-level tests (`scripts/affected_tests.py`), and `make platform-web-check` (`npm run build:check`: the release checks of the web build with the first-load budget) when `web/` differs from `SINCE` or from where the branch left `WEB_BASE` (default `origin/develop`;
-    a revision git cannot resolve runs it as well); the merge lane runs it after a merge of the base into a branch and `make platform-ci` once, before the merge into the base (HOT-43)
+    a revision git cannot resolve runs it as well); which of them run, and how, says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) (HOT-43)
 - Command: `make platform-ci-linux` (agent)
   - Where: runner device
   - Content: Linux-only guest tests inside the `guest-ci` VM, coverage copied back and combined; the web build of the runner device (macOS) compared with the one of the VM below another directory: equal build hash or red (06-web.md §10.3, HOT-18)
@@ -1108,7 +1108,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     `linux-root`: ubuntu-24.04, root via sudo, the tests with that marker outside of `tests/platform/guest_linux` (the terminal over a real sshd and tmux, the installation block for a new user), with PostgreSQL and without coverage
 - Workflow: `heavy-results.yml`
   - Trigger: manual only, by a person
-  - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` and opens the pull request with that file (CONTRIBUTING, "Heavy test suites"); at most 12 hosted jobs at once
+  - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` without a write right; `open` runs no code of that commit, checks the file and opens the pull request with it (CONTRIBUTING, "Heavy test suites"); at most 12 hosted jobs at once
 - Workflow: `platform-heavy-results-check.yml` (`heavy results check`)
   - Trigger: manual only, by a person on `develop`, before the merge of the release pull request `develop` -> `staging` ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)); on any other branch it fails
   - Jobs: `check` (3 minutes) reads `docs/platform/test-results.csv` and the source of the tests at the head of that release pull request with `scripts/heavy_results_check.py --commit`, starts no test,

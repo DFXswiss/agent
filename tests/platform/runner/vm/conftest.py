@@ -28,7 +28,9 @@ from agent_runner.store.migrate import migrate
 from agent_runner.vm import golden
 
 FIXTURES = Path(__file__).parent / "fixtures"
-CLAUDE = "2.1.330"
+VERSIONS = Path(__file__).resolve().parents[4] / "images" / "versions.json"
+CLAUDE: str = json.loads(VERSIONS.read_text(encoding="utf-8"))["claude_code"]
+"""The pin of this checkout: the faked guest reports the version the golden build installs, so a moved pin moves it."""
 CODEX = "0.166.0"
 CODEX_ARCHIVE_SHA = "94eb707605ec2646b2e05b7edf7c4e7b3ccf02b16237c34ae9beb8cfb7f810a9"
 CODEX_BINARY_SHA = "bb2291bd1d9e619aeb142ef02b55cad62af41ae13b08fdd54b113e0cba19a6f1"

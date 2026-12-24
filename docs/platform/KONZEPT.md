@@ -2149,6 +2149,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
   denselben Head veröffentlicht ist und keine Mängel meldet.
   Vorher laufen nur gezielte Tests der geänderten Dateien.
+  Geändert am 2026-12-24: Was ein Pull Request testet und misst, steht nur in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
   Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1.
   Review 2 darf parallel zur
   Testsuite oder danach laufen.
