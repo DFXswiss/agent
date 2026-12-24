@@ -606,7 +606,7 @@ describe('the card "My tasks" of the start page', () => {
       .queryAllByRole('alert')
       .filter((node) => node.dataset.testid !== 'tasks.error')
       .map((node) => `${node.dataset.testid}: ${node.textContent}`);
-  it('shows in "Waiting for you" and "My tasks" no figure and no failure while the hub counts, then its figures', async () => {
+  it('says in "Waiting for you" and "My tasks" that the tasks are being counted, no figure, then its figures', async () => {
     const t = await world();
     let counting = true;
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) =>
@@ -619,9 +619,18 @@ describe('the card "My tasks" of the start page', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    // the pending state as built: the head without a number, the way to the tasks, no failure anywhere on the page
+    // the head without a number says that the tasks are being counted (the one note of the counters, `CountingNote`),
+    // the way to the tasks stays, no failure anywhere on the page
     expect(within(waiting).queryByTestId('home.card.waiting.count')).toBeNull();
     expect(within(mine).queryByTestId('home.card.mine.count')).toBeNull();
+    for (const [card, name] of [
+      [waiting, 'waiting'],
+      [mine, 'mine'],
+    ] as const) {
+      const note = within(card).getByTestId(`home.card.${name}.counting`);
+      expect(note).toHaveAttribute('role', 'status');
+      expect(note).toHaveTextContent(/^The tasks are being counted\. The figures appear shortly\.$/);
+    }
     expect(within(waiting).getByTestId('home.card.waiting.all')).toBeInTheDocument();
     expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
     expect(otherAlerts()).toEqual([]);
@@ -631,11 +640,13 @@ describe('the card "My tasks" of the start page', () => {
       timeout: 8_000,
     });
     expect(within(mine).getByTestId('home.card.mine.count')).toHaveTextContent(/^5$/);
+    expect(screen.queryByTestId('home.card.waiting.counting')).toBeNull();
+    expect(screen.queryByTestId('home.card.mine.counting')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(before);
     expect(otherAlerts()).toEqual([]);
   }, 15_000);
 
-  it('shows on the tiles of the organization card a dash and no failure while the hub counts, then its figures', async () => {
+  it('shows dashes on the tiles of the organization card and says the tasks are being counted, then its figures', async () => {
     const t = await world();
     let counting = true;
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () =>
@@ -647,13 +658,17 @@ describe('the card "My tasks" of the start page', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    // the pending state as built: every tile a dash without a number, the tiles still switches, no failure
+    // every tile a dash without a number, the tiles still switches, and the card says that the tasks are being
+    // counted (the one note of the counters, `CountingNote`); no failure
     const tiles = within(card).getAllByTestId(/^home\.org-card\.tile\.[a-z]+$/);
     expect(tiles).toHaveLength(5);
     for (const tile of tiles) {
       expect(tile).toHaveAttribute('data-count', '');
       expect(tile).toHaveTextContent(/–$/);
     }
+    const note = within(card).getByTestId('home.org-card.counting');
+    expect(note).toHaveAttribute('role', 'status');
+    expect(note).toHaveTextContent(/^The tasks are being counted\. The figures appear shortly\.$/);
     expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
     expect(otherAlerts()).toEqual([]);
     const before = t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length;
@@ -669,6 +684,7 @@ describe('the card "My tasks" of the start page', () => {
         (name) => within(card).getByTestId(`home.org-card.tile.${name}`).dataset.count,
       ),
     ).toEqual(['1', '1', '1', '0']);
+    expect(within(card).queryByTestId('home.org-card.counting')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(before);
     expect(otherAlerts()).toEqual([]);
   }, 15_000);

@@ -32,7 +32,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import kept_previous as previous
 from tests.platform.hub.tasks import query_cost_scene as large
-from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.tasks.support import Desk, settle_counts
 
 TASKS = large.LINKS + 1
 """The fewest tasks of the seeded scene: its hub task links to the next `LINKS` tasks."""
@@ -209,16 +209,8 @@ def _present(desk: Desk, monkeypatch: pytest.MonkeyPatch, query: str, route: str
 
 
 def _settle(desk: Desk, passes: int = 200) -> None:
-    """Run the job until every workgroup is ready and nothing is marked since its watermark."""
-    context = _context(desk)
-    for _ in range(passes):
-        kept.run(context)
-        with context.pool.connection() as connection:
-            state = kept.status(connection, [UUID(desk.wg)])
-            building = connection.execute("SELECT count(*) FROM hub.task_count_wg WHERE state <> 'ready'").fetchone()
-        if state["job"]["marked"] == 0 and building == (0,):
-            return
-    raise AssertionError("the job did not settle")
+    """Run the job until every workgroup is ready and nothing is marked since its watermark (`settle_counts`)."""
+    settle_counts(desk, passes)
 
 
 def _exact(desk: Desk) -> None:
@@ -1290,6 +1282,99 @@ def test_a_drift_is_found_logged_and_counted_again(
     _exact(scene)
     _same(scene, monkeypatch, used, kept_used=True)
     assert kept.check(context) is None  # checked within the interval: nothing is due
+
+
+def _checked(desk: Desk) -> int | None:
+    """`check_one` of the workgroup in one `REPEATABLE READ` snapshot, as the drift check runs it."""
+    with transaction(_context(desk).pool) as connection:
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        return kept.check_one(connection, UUID(desk.wg))
+
+
+def test_the_drift_check_reads_every_page_and_batch_of_a_large_workgroup(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The drift check reads the counts per dimension in pages of `CHECK_PAGE` rows (`_kept_by`) and counts the tasks
+    in batches of `BUILD_BATCH` (`full_counts`): with both a few rows, every page and batch after the first is read, the
+    exact counts compare equal, and a count written by hand is found as many keys as with one page and one batch."""
+    _settle(scene)
+    tasks = scene.rows("SELECT count(*) FROM hub.task WHERE wg_id = %s", scene.wg)[0][0]
+    rows = scene.rows("SELECT count(*) FROM hub.task_count_by WHERE wg_id = %s", scene.wg)[0][0]
+    with monkeypatch.context() as patched:
+        patched.setattr(kept, "CHECK_PAGE", 7)
+        patched.setattr(kept, "BUILD_BATCH", 11)
+        # several pages and batches, the last one short
+        assert rows > 3 * 7
+        assert tasks > 3 * 11
+        assert _checked(scene) == 0
+    scene.execute("UPDATE hub.task_count_by SET tasks = tasks + 2 WHERE wg_id = %s AND dim = 'topic'", scene.wg)
+    scene.execute("UPDATE hub.task_count_by_closed SET tasks = tasks + 1 WHERE wg_id = %s AND dim = 'owner'", scene.wg)
+    whole = _checked(scene)
+    assert whole is not None
+    assert whole > 0
+    with monkeypatch.context() as patched:
+        patched.setattr(kept, "CHECK_PAGE", 7)
+        patched.setattr(kept, "BUILD_BATCH", 11)
+        assert _checked(scene) == whole
+
+
+def test_the_drift_check_compares_no_workgroup_it_cannot_read_exactly(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`check_one` answers None for a workgroup that is not `ready`, and for one with more marked tasks than a read
+    corrects (`READ_PENDING_MAX`): the check then writes nothing - no `checked_at`, no drift, no new generation - and
+    compares it on a later pass, once the job folded the marks."""
+    assert _checked(scene) is None  # building: the job has not counted it yet
+    _settle(scene)
+    scene.execute("UPDATE hub.task_count_wg SET checked_at = NULL WHERE wg_id = %s", scene.wg)
+    monkeypatch.setattr(kept, "READ_PENDING_MAX", 5)
+    scene.execute("UPDATE hub.task SET urgency = 'urgent' WHERE wg_id = %s AND number %% 9 = 1", scene.wg)
+    context = _context(scene)
+    assert kept.check(context) is None
+    state = "SELECT state, generation, checked_at, drifts FROM hub.task_count_wg WHERE wg_id = %s"
+    assert scene.rows(state, scene.wg) == [("ready", 1, None, 0)]
+    _settle(scene)  # the job folds the marks; its passes compare the workgroup
+    (ready, generation, checked_at, drifts) = scene.rows(state, scene.wg)[0]
+    assert (ready, generation, drifts) == ("ready", 1, 0)
+    assert checked_at is not None
+
+
+def test_a_negative_count_restarts_the_counts_only_under_the_job_s_lock(scene: Desk) -> None:
+    """`_negative` starts the counts again only when it holds the job's lock: while another hub process holds it (its
+    own pass), it restarts nothing, and that pass's own failure starts them again."""
+    _settle(scene)
+    context = _context(scene)
+    generation = "SELECT generation, state FROM hub.task_count_wg WHERE wg_id = %s"
+    with context.pool.connection() as holder, holder.transaction():
+        assert holder.execute(kept.JOB_LOCK_SQL).fetchone() == (True,)
+        with transaction(context.pool) as connection:
+            kept._negative(connection, context.clock())
+    assert scene.rows(generation, scene.wg) == [(1, "ready")]
+    with transaction(context.pool) as connection:
+        kept._negative(connection, context.clock())
+    assert scene.rows(generation, scene.wg) == [(2, "building")]
+
+
+def test_a_day_off_a_quarter_hour_reads_every_task_and_no_workgroup_counts_no_person(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kept closed tasks start on a quarter hour of UTC: for a day that starts elsewhere `counted_rows` answers None
+    and the counters read every task, with the same figures as the present read. And `people=1` over no workgroup - a
+    caller who leaves out every organization - names no person, from the kept counts."""
+    _settle(scene)
+    today = kept.SLOT_ORIGIN + timedelta(days=9000, minutes=10)
+    wgs = [UUID(scene.wg)]
+    with _context(scene).pool.connection() as connection:
+        assert kept.counted_rows(connection, wgs, state=None, today=today) is None
+        found = read.count_tasks(connection, wgs, state=None, ticket=read.TicketFilter(), today=today)
+        with monkeypatch.context() as patched:
+            patched.setattr(kept, "counted_rows", lambda *_args, **_options: None)
+            assert found == read.count_tasks(connection, wgs, state=None, ticket=read.TicketFilter(), today=today)
+        assert found["total"] == TASKS + 1
+        assert kept.counted_people(connection, [], state=None, ticket=read.TicketFilter()) == []
+    response = scene.scene.reader.browser.get("/v1/me/tasks/counts", params={"people": "1", "exclude_org": [scene.org]})
+    assert response.status_code == 200, response.text
+    assert (response.json()["total"], response.json()["people"]["items"]) == (0, [])
 
 
 def test_more_marked_tasks_than_the_bound_take_the_present_read(

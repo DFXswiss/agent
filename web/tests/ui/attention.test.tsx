@@ -2046,8 +2046,10 @@ describe('badge and notifications', () => {
     }
   });
 
-  it('shows no figure while the hub counts the tasks, never an earlier one, and the new one when it has it', async () => {
-    // KEPT-COUNTS: `counting` is neither a failure nor a count of zero; the earlier figure is no longer current
+  it('shows a quiet mark while the hub counts the tasks, never an earlier figure, and the new one when it has it', async () => {
+    // KEPT-COUNTS: `counting` is neither a failure nor a count of zero, which shows no badge; the earlier figure is no
+    // longer current. The badge holds no sentence: a grey dash, the dash of every figure not known yet (the tiles, the
+    // counters), never red, with the counters' note as its phrase for screen readers and as its title
     const t = await taskWorld();
     let answer: unknown = waitingCounts(3);
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => answer);
@@ -2057,7 +2059,12 @@ describe('badge and notifications', () => {
       await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '3'));
       answer = { counting: { reason: 'marked' } };
       act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
-      await waitFor(() => expect(screen.queryByTestId('shell.badge.attention')).toBeNull());
+      const mark = await screen.findByTestId('shell.badge.attention.counting');
+      expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
+      const note = 'The tasks are being counted. The figures appear shortly.';
+      expect(mark).toHaveAttribute('title', note);
+      expect(mark).toHaveTextContent(new RegExp(`^–${note.replace(/\./g, '\\.')}$`));
+      expect(mark).not.toHaveClass('bg-red-700');
       // asked again after `COUNTING_RETRY_MS`, not after the badge's own retry of a failure
       const before = t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length;
       answer = waitingCounts(4);
@@ -2065,6 +2072,7 @@ describe('badge and notifications', () => {
         await vi.advanceTimersByTimeAsync(COUNTING_RETRY_MS);
       });
       await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '4'));
+      expect(screen.queryByTestId('shell.badge.attention.counting')).toBeNull();
       expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(before);
     } finally {
       vi.useRealTimers();
