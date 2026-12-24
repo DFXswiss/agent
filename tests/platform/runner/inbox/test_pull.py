@@ -14,6 +14,7 @@ from agent_runner.inbox.dispatch import Consumer, VerifiedEvent
 from agent_runner.inbox.pull import PERIOD_S, Inbox, inbox_for, parse_page
 from agent_runner.reconcile import hints as reconcile_hints
 from agent_runner.reconcile import wire
+from agent_runner.reconcile import wraps as reconcile_wraps
 from agent_runner.reconcile.engine import Engine
 from agent_runner.reconcile.reconcile import STEPS
 
@@ -714,17 +715,17 @@ def test_a_hint_during_the_refresh_keeps_the_slot_open(rig: Rig, monkeypatch: py
         world, _spec = held_world()
         async with rig.env(world) as env:
             inbox = await ready(env, Recorder())
-            original = pull.wraps.sync_wraps
+            original = reconcile_wraps.sync_wraps
 
             async def hinted(run: Any, **kwargs: Any) -> int:
                 stored = await original(run, **kwargs)
                 await wraps_hint(env)
                 return stored
 
-            monkeypatch.setattr(pull.wraps, "sync_wraps", hinted)
+            monkeypatch.setattr(reconcile_wraps, "sync_wraps", hinted)
             before = asked(env)
             await inbox.pull_all()
-            monkeypatch.setattr(pull.wraps, "sync_wraps", original)
+            monkeypatch.setattr(reconcile_wraps, "sync_wraps", original)
             await inbox.pull_all()
             assert asked(env) - before == 2
             await inbox.pull_all()
