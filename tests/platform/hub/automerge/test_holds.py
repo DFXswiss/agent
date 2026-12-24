@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import holds, hubdecide, selfmerge, store
+from agent_hub.automerge import holds, hubdecide, hubfacts, selfmerge, store
 from agent_hub.merging import policy
 from agent_hub.operations import readying
 from agent_hub.prflow import facts as prflow_facts
@@ -265,7 +265,8 @@ def test_a_persons_merge_order_lifts_no_hold_and_the_card_names_it(checkpoints: 
 @pytest.mark.parametrize("hold", [holds.WAITS_FOR, holds.EARLIER_OPEN])
 def test_the_assessment_of_a_ready_names_the_hold(checkpoints: Checkpoints, hold: str) -> None:
     """Check H3e and the hub's own Ready read the same facts (`prflow.facts.FactsAssessor`)."""
-    switched(checkpoints, facts(draft=True))
+    no_draft_hold = {hubfacts.READY_HOLD: {"state": "none", "holder": None, "else": "none"}}
+    switched(checkpoints, facts(draft=True, **no_draft_hold))
     set_hold(checkpoints, hold)
     assert assessed(checkpoints).waits == hold
     assert not assessed(checkpoints).ready_allowed
