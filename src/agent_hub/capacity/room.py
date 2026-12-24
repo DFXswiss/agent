@@ -259,14 +259,17 @@ NEED_BOOKED = (
     " SELECT s.task_id, s.release_need_mib AS need FROM hub.session s WHERE s.task_id = ANY(%(tasks)s::uuid[])"
     " AND s.release_requested_at IS NOT NULL AND s.release_closed_at IS NULL"
     " UNION ALL SELECT n.task_id, p.release_need_mib FROM hub.session n JOIN hub.session p ON p.id = n.moved_from"
-    " AND p.task_id = n.task_id WHERE n.task_id = ANY(%(tasks)s::uuid[]) AND n.moved_from IS NOT NULL"
+    " AND p.task_id = n.task_id WHERE n.task_id = ANY(%(tasks)s::uuid[])"
     " AND n.vm_id IS NULL AND n.state NOT IN ('stopped', 'failed')) b GROUP BY b.task_id"
 )
 """The needs the moves of the tasks booked (`need_many`), the same as `need_mib` reads (a session of the task with an
 open mark, or the released session of a next session without a VM that has not ended), but read from the rows that
 book: the open marks through the partial index `session_release_open_task` (hub migration
 `20261224093001_session_release_open_task`, only open marks), the next sessions through `session_task_live` (above)
-and their released sessions by primary key - never every session a task ever had."""
+and their released sessions by primary key - never every session a task ever had. A next session without
+`moved_from` drops out at the join `p.id = n.moved_from` (a comparison with NULL is never true), so the statement
+names no condition `n.moved_from IS NOT NULL`: that condition would offer the partial index `session_moved_from`, which
+holds every moved session of every task, as a path to read the next sessions."""
 NEED_QUEUES = "SELECT DISTINCT q.device_id FROM hub.device_vm_queue q WHERE q.entries @> ANY(%s::jsonb[])"
 """The devices whose VM start queue holds a start of one of the tasks (`need_many`, one array `[{"task_id": <task>}]`
 per task, `contained`): the same rows as `need_mib`'s read of `jsonb_array_elements` finds (an entry whose `task_id` is
