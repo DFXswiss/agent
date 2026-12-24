@@ -1546,7 +1546,8 @@ else `hub_refused` `task_todos_off` and nothing is sent).
 An open to-do keeps its task from being finished: `task.complete` is refused and the hub does not book the task while
 one is open.
 A session lists, adds and marks done its own task's to-dos with the operations `task.todo_list`, `task.todo_add` and
-`task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do.
+`task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do or opens
+a done or dropped one again.
 `done` takes only a pull request of the task at the head the hub knows (else `hub_refused` with `reason` `pull` or
 `head`); the list is for members of the task's organization.
 
@@ -1555,6 +1556,7 @@ agent-platform todo list --task <task_id>                  # by position with st
 agent-platform todo add --task <task_id> --text "<what is left>"   # the text is sealed as task.todo
 agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<n> --head <sha>
 agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
+agent-platform todo reopen --task <task_id> --todo <todo_id>   # only a person; a done or dropped to-do is open again
 agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
 agent-platform task create --wg <wg_id> --text - --todo "<first step>" --todo "<second step>"  < prompt.txt   # the task's first to-dos
 agent-platform task capture --wg <wg_id> --title "…" --todo "<first step>"   # the same for a captured task

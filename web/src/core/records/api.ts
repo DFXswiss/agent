@@ -33,6 +33,7 @@
 //   the event route (`POST /v1/events`); then `POST /v1/tasks/{task}/todos {todo_id}` with that ID.
 // - `finishTodo`: `POST …/todos/{todo}/done {repo, number, head_sha}` - done by that pull request at that head.
 // - `dropTodo`: `POST …/todos/{todo}/drop {}` - a person only.
+// - `reopenTodo`: `POST …/todos/{todo}/reopen {}` - a done or dropped to-do open again, a person only.
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
 import type { PullRef } from '../pulls/address';
@@ -356,6 +357,12 @@ export async function finishTodo(
 /** Drops an open to-do (a person only, module comment). */
 export async function dropTodo(context: Pick<Client, 'client'>, task: string, todo: string): Promise<Written> {
   const answer = await context.client.request('POST', `${todosPath(task)}/${enc(todo)}/drop`, { body: {} });
+  return written(answer, task, todo);
+}
+
+/** Opens a done or dropped to-do again (a person only, module comment). */
+export async function reopenTodo(context: Pick<Client, 'client'>, task: string, todo: string): Promise<Written> {
+  const answer = await context.client.request('POST', `${todosPath(task)}/${enc(todo)}/reopen`, { body: {} });
   return written(answer, task, todo);
 }
 

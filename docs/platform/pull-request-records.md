@@ -473,6 +473,7 @@ A checklist item ([milestones](adr/1049-milestones.md)) belongs to a milestone, 
 - Origins: `order` (written when the task was ordered or planned), `review` (a finding of the class `task_todo`), `person`, `session`.
 - States: `open`, `done`, `dropped`.
   `done` names the pull request and head that did it; `dropped` is given only by a person and names that person.
+  A done or dropped to-do is open again when a review finds it not done, or when a person reopens it; it then names no pull request and no person who dropped it, and its audit row names the person who reopened it.
   A row is never deleted.
 - The task row keeps the count of open to-dos, changed in the same transaction as the to-do, so no read counts.
 - A task without a pull request has the same list: the list belongs to the task, not to the pull request.
@@ -510,7 +511,10 @@ The details this concept left open, decided in its sense when the list was built
 - The to-dos a pull request left are listed in the agent tool without their texts, since they belong to tasks of several workgroups; the list of a task opens them.
 - A to-do is done only by a pull request of its own task at the head the hub knows: the row of `hub.core_pull` names the task as its responsible task (kept from `hub.core_pull_task`), and the head is that row's `head_sha`.
   Another pull request is not found (`pull`); another head is refused (`head`: a conflict for a person, `params_invalid` for a session), also a newer head the hub has not read yet, until it has read the push.
-- A person's add, done and drop take the global audit lock before the task's row, the order of every writer of `hub.task` ([data model](spec/02-data-model.md), `hub.core_pull`).
+- A person's add, done, drop and reopen take the global audit lock before the task's row, the order of every writer of `hub.task` ([data model](spec/02-data-model.md), `hub.core_pull`).
+- A person reopens a done or dropped to-do (#2411) beside done and drop, with the same rights: `POST /v1/tasks/{task}/todos/{todo}/reopen`, the action "Reopen" of a done or dropped row in the web, and `agent-platform todo reopen`.
+  It takes the audit lock, then the task's row with its count within 200 open to-dos, then the to-do, and writes one audit row `task.todo_reopen` naming the person.
+  An open to-do is a conflict (`todo_state`); a session has no operation for it, because only a person undoes what was done or dropped.
 - A repetition reads the list only while the switch is on, refuses a clear field its type cannot have (`params_invalid`, `/task_todo`), and carries the first registration's field unchanged.
   Its digest is kept in the detail of the operation's audit row `operation.accepted` (`task_todo`), the place where the hub already keeps what a repetition is checked against, so no table is added; another field is `id_conflict`.
   The work runs before that audit row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
@@ -632,6 +636,7 @@ Clear columns only; every text is a sealed event.
 | `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | the repository's organization by key, then one index range |
 | `GET /v1/orgs/{org}/records/{record}/findings` | the record and its findings, at most 50 | one row by key, its repository and organization by key, then one index range |
 | `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | the task's organization by key, then one index range |
+| `POST /v1/tasks/{task}/todos/{todo}/reopen` | a done or dropped to-do open again, and the task's count | the task, its count and the to-do, each by key |
 
 - The indexes of these ranges do not name the organization, so each read first compares the organization of the row that owns the range, read by key, and reads no range of another organization: that read answers nothing after one row by key.
 - The stored decision is the row of `hub.core_pull_decision` with its blockers (`blockers`), written by the job `evaluation.decide` behind the switch `e93_agent_db_authority`.

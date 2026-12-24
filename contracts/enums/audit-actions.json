@@ -2418,6 +2418,10 @@
       "group": "task"
     },
     {
+      "action": "task.todo_reopen",
+      "group": "task"
+    },
+    {
       "action": "read.task.todos",
       "group": "read"
     },

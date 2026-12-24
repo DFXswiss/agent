@@ -14,6 +14,7 @@ import {
   readPull,
   readRecords,
   readTaskTodos,
+  reopenTodo,
   todoErrorReason,
 } from '../../../src/core/records/api';
 import { blockersFirst, type Finding, HEAD_RECORDS, isTodo, leftBy, PAGE } from '../../../src/core/records/model';
@@ -33,6 +34,8 @@ import todoDrop from './contract/todo-drop.json';
 import todoDropRequest from './contract/todo-drop-request.json';
 import todoPost from './contract/todo-post.json';
 import todoPostRequest from './contract/todo-post-request.json';
+import todoReopen from './contract/todo-reopen.json';
+import todoReopenRequest from './contract/todo-reopen-request.json';
 import todosBasic from './contract/todos-basic.json';
 import todosEmpty from './contract/todos-empty.json';
 import todosReviewRuns from './contract/todos-review-runs.json';
@@ -1021,6 +1024,36 @@ describe('the to-dos of a task', () => {
     expect(t.client.calls[0]!.body).toEqual(todoDoneRequest);
     expect(await dropTodo(t.context, task, id)).toMatchObject({ openTodos: 0, todo: { state: 'dropped' } });
     expect(t.client.calls[1]!.body).toEqual(todoDropRequest);
+  });
+
+  it('takes the answer of the contract fixture of reopen (#2411)', async () => {
+    const t = await taskWorld();
+    const task = todoReopen.todo.task_id;
+    const id = todoReopen.todo.id;
+    t.client.on(`POST /v1/tasks/${task}/todos/${id}/reopen`, () => todoReopen);
+    expect(await reopenTodo(t.context, task, id)).toMatchObject({
+      openTodos: 1,
+      todo: { state: 'open', done: null, dropped_by: null },
+    });
+    expect(t.client.of(`POST /v1/tasks/${task}/todos/${id}/reopen`)).toHaveLength(1);
+    expect(t.client.calls[0]!.body).toEqual(todoReopenRequest);
+  });
+
+  it('reopens a done or dropped to-do and refuses an answer of another to-do', async () => {
+    const t = await taskWorld();
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`, () => writtenAnswer(todoRow(TODO1, 1), 1));
+    const reopened = await reopenTodo(t.context, TASK, TODO1);
+    expect(reopened.todo.state).toBe('open');
+    expect(reopened.openTodos).toBe(1);
+    expect(t.client.calls[0]!.body).toEqual({});
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`, () => writtenAnswer(todoRow(TODO2, 1), 1));
+    expect(await rejects(reopenTodo(t.context, TASK, TODO1))).toBe('unavailable');
+    // the hub's refusal of a to-do that is open already keeps its reason
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`, () => {
+      throw new HubError('conflict', 409, { reason: 'todo_state' });
+    });
+    const refused = await reopenTodo(t.context, TASK, TODO1).catch((error: unknown) => error);
+    expect(todoErrorReason(refused)).toBe('todo_state');
   });
 
   it('marks done with a pull request and head, and drops, without naming the organization', async () => {

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-todo-reopen.response.json",
+  "title": "POST /v1/tasks/{task}/todos/{todo}/reopen response",
+  "type": "object",
+  "properties": {
+    "todo": {
+      "$ref": "../ops/objects.json#/$defs/task_todo"
+    },
+    "open_todos": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 200
+    }
+  },
+  "required": [
+    "todo",
+    "open_todos"
+  ],
+  "additionalProperties": false,
+  "description": "The to-do open again and the task's count of open to-dos."
+}
