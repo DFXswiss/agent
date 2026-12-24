@@ -285,7 +285,8 @@ Each of the six jobs of `ci-cancel.yml` called `ci-cancel-nothing.yml`, and GitH
 
 ### Decision
 
-`ci-cancel.yml` keeps its triggers and starts one chain: its one job `cancel older runs` calls `ci-cancel-test.yml`, and each link `ci-cancel-<target>.yml` holds the concurrency group of its target with the same key and `cancel-in-progress: true` and calls the next link, in the order test, platform-runner, platform-web, platform-web-e2e, platform-static, platform-pr-check, then `ci-cancel-nothing.yml`.
+`ci-cancel.yml` keeps its triggers and starts one chain: its one job `cancel older runs` calls `ci-cancel-test.yml`.
+Each link `ci-cancel-<target>.yml` holds the concurrency group of its target with the same key and `cancel-in-progress: true` and calls the next link, in the order test, platform-runner, platform-web, platform-web-e2e, platform-static, platform-pr-check, then `ci-cancel-nothing.yml`.
 A job that calls a workflow lists no check of its own, so a head shows one skipped row: `cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / platform-pr-check / nothing to run`.
 GitHub nests at most ten workflows; the chain uses eight.
 The heavy suites come first: a light run the hub dispatches in the seconds the chain runs cancels the link that holds its group and the links after it, and its own group cancels the older light run.
