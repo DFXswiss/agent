@@ -462,6 +462,8 @@ itself are byte-identical to the tip of develop, where the gate's pull requests 
 does not succeed runs them (fail closed).
 A dispatch on develop, staging or main always runs them: on develop the comparison would compare the tip with itself
 (the ref is compared with case, as in the job's first step, so a branch `Develop` is compared like any feature branch).
+Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md), its amendment "a manual run of `check` on `staging` runs what its push run runs": a dispatch on exactly `refs/heads/staging` runs what the push run of staging runs, the platform consistency tests alone, with no web part, no release build part and no launcher part.
+A dispatch on develop or main still always runs them.
 Every push run of develop, staging and main runs them, because two pull requests that each fit the budget can exceed it
 together.
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).

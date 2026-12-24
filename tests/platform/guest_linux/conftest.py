@@ -12,13 +12,12 @@ socket services and systemd manager environment.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import platform
 import re
 import shutil
-import socket
 import subprocess
-import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +27,7 @@ import pytest
 import agent_guest
 from agent_guest.sandbox import unit
 from agent_guest.sandbox.selftest import ThrowawaySessions
+from tests.platform.guest_linux.listener import LISTENER
 
 SRC = Path(agent_guest.__file__).resolve().parents[1]
 # Never /opt/claude or /opt/agent-guest: a guest-ci VM cloned from a golden image has the real files there.
@@ -260,32 +260,12 @@ def guest_dirs() -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def platform_listener() -> Iterator[None]:
-    """A TCP listener on 127.0.0.1:7700 standing in for agent-guest-api (left alone when one runs already)."""
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        server.bind(("127.0.0.1", unit.PLATFORM_PORT))
-    except OSError:
-        server.close()
-        yield
-        return
-    server.listen(16)
-    stop = threading.Event()
-
-    def serve() -> None:
-        while not stop.is_set():
-            try:
-                conn, _ = server.accept()
-            except OSError:
-                return
-            conn.close()
-
-    thread = threading.Thread(target=serve, daemon=True)
-    thread.start()
+    """A TCP listener on 127.0.0.1:7700 standing in for agent-guest-api (left alone when one runs already). Stopped
+    after the last test, also when a test started it again."""
+    with contextlib.suppress(OSError):
+        LISTENER.start()
     yield
-    stop.set()
-    server.close()
-    thread.join(timeout=5)
+    LISTENER.stop()
 
 
 @pytest.fixture(scope="session", autouse=True)

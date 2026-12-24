@@ -38735,9 +38735,15 @@ web/tests/build/lazy-sri.test.ts > dynamic imports > pass when every import() go
 web/tests/build/lazy-sri.test.ts > the import scanner > reads chained calls and skips parentheses inside strings,2026-12-24T10:07:33Z,0.000,1,pass
 "web/tests/build/lazy-sri.test.ts > the plugin and the asset list > lists scripts and stylesheets only, sorted",2026-12-24T10:07:33Z,0.000,1,pass
 web/tests/build/lazy-sri.test.ts > the plugin and the asset list > loads the in-repo helper in place of the bundler helper,2026-12-24T10:07:33Z,0.001,1,pass
+web/tests/build/live-check.test.ts > the client of the request guard > measures an answer and names the browser when the request does not,,,,
+web/tests/build/live-check.test.ts > the client of the request guard > says what went wrong,,,,
+web/tests/build/live-check.test.ts > the client of the request guard > takes a request no route saw as aborted only when it is on the list,,,,
 web/tests/build/live-check.test.ts > the lint rules of a shared spec > refuse what goes around the request guard,,,,
 "web/tests/build/live-check.test.ts > the log > has every key in every request line, and null for a time nobody measured",,,,
 web/tests/build/live-check.test.ts > the log > holds no secret,,,,
+"web/tests/build/live-check.test.ts > the log > looks for a mail address in a long word once, not from each of its letters",,,,
+"web/tests/build/live-check.test.ts > the reporter > fails a run without its versions, with a test without a log and with one that never ended",,,,
+"web/tests/build/live-check.test.ts > the reporter > removes the files of a failed test, and only those of the run",,,,
 web/tests/build/live-check.test.ts > the run > ends with exit code 3 and says so while nothing is switched on,,,,
 web/tests/build/live-check.test.ts > the run > has no default environment and never mixes a test-only configuration with a real one,,,,
 "web/tests/build/live-check.test.ts > the topics > count area, group and test from 1",,,,

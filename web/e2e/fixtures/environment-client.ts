@@ -6,11 +6,11 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import zlib from 'node:zlib';
+import { devices } from '@playwright/test';
 import { refusal, type Answer, type EnvironmentRun } from './test-environments.ts';
 
-const TIMEOUT_MS = 30_000;
-/** How long the end of a test waits for its open requests: longer than one request may take. */
-export const SETTLE_LIMIT_MS = TIMEOUT_MS + 5_000;
+/** What a request names that the browser did not send itself: the run's own browser (playwright.environments.config.ts). */
+export const USER_AGENT = devices['Desktop Chrome'].userAgent;
 
 export class Refused extends Error {}
 export class TimedOut extends Error {}
@@ -53,6 +53,7 @@ export function passOn(
   const headers = Object.fromEntries(
     Object.entries(given).filter(([name]) => !name.startsWith(':') && !HOP_HEADERS.includes(name.toLowerCase())),
   );
+  headers['user-agent'] ??= USER_AGENT;
   headers['accept-encoding'] = Object.keys(DECODERS).join(', ');
   return new Promise((resolve, reject) => {
     const start = Date.now();
@@ -94,7 +95,11 @@ export function passOn(
     passing = true;
     let outgoing: http.ClientRequest;
     try {
-      outgoing = (secure ? https : http).request(url, { method, headers, agent: false, timeout: TIMEOUT_MS }, receive);
+      outgoing = (secure ? https : http).request(
+        url,
+        { method, headers, agent: false, timeout: run.timeoutMs },
+        receive,
+      );
     } finally {
       passing = false;
     }
@@ -102,7 +107,7 @@ export function passOn(
       socket.once(secure ? 'secureConnect' : 'connect', () => (connected = performance.now())),
     );
     outgoing.on('finish', () => (sent = performance.now()));
-    outgoing.on('timeout', () => outgoing.destroy(new TimedOut(`no answer within ${TIMEOUT_MS} ms`)));
+    outgoing.on('timeout', () => outgoing.destroy(new TimedOut(`no answer within ${run.timeoutMs} ms`)));
     outgoing.on('error', reject);
     outgoing.end();
   });

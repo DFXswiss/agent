@@ -283,7 +283,8 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
     a review comment; a timeline that did not read, or kept facts that do not name it yet, `facts_unavailable`), a
     Review 2 model the
     hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1 and a clean
-    Review 2 of the head -, never a merge condition."""
+    Review 2 of the head -, never a merge condition. Where Review 2 follows the merge (`Assessment.review2_after`),
+    Review 1 is enough."""
     hold = draft_hold.hold_for(assessment.ready_hold, own)
     if hold == "held":
         return "draft_hold"
@@ -293,6 +294,8 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
         return "review_unreadable"  # the approval policy did not load: no Review 2 model decided (develop's code)
     if assessment.review1 != "clean":
         return "review1_missing"
+    if assessment.review2_after:
+        return None
     if assessment.review2 == "defects":
         return "review2_defects"
     if assessment.review2 != "clean":

@@ -1,0 +1,6 @@
+{
+  "summary": "The guest also takes the hub's switch hub_self_merge in harness.rule_switches and renders the rules file with its blocks.",
+  "parts": [
+    "contracts/guest/sessions-create.request.json"
+  ]
+}

@@ -11,6 +11,8 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
+from psycopg.types.json import Jsonb
+
 from agent_hub.scheduler import diskroom
 from agent_hub.scheduler.core import DISK_SIZE
 from agent_hub.stream import presence
@@ -118,13 +120,21 @@ def test_every_measured_heartbeat_stores_the_free_figure_and_the_lists_serve_it(
 
 
 def test_an_older_measurement_never_moves_the_device_s_figure_back(scene: Scene, hub: HubHarness) -> None:
-    """The copy on the device is the newest row: a measurement stored for an earlier time is in the history only."""
+    """The copy on the device is the newest row: a measurement stored for an earlier time is in the history only.
+    Each measurement's figures are the device's stored capacity before its load is recorded, as `presence.heartbeat`
+    writes them: beside another capacity the disk has no share while the hub counts the image builds
+    (`diskroom.Reserved.measured`, switch `central_images`)."""
     device = uuid.UUID(scene.device.id)
     now = hub.clock()
+    older = now - timedelta(seconds=INTERVAL_S)
     with hub.pool.connection() as connection, connection.transaction():
-        assert presence.record_load(connection, device, now, 10, 10, figures=figures(50 * GIB, 0, now))
-        older = now - timedelta(seconds=INTERVAL_S)
-        assert presence.record_load(connection, device, older, 99, 99, figures=figures(200 * GIB, 0, older))
+        for at, use, free in ((now, 10, 50 * GIB), (older, 99, 200 * GIB)):
+            found = figures(free, 0, at)
+            connection.execute(
+                "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s",
+                (Jsonb({**CAPACITY, **found}), at, device),
+            )
+            assert presence.record_load(connection, device, at, use, use, figures=found)
     assert on_device(hub, str(device)) == (219, "disk", now)
     assert [row[1:3] for row in history(hub, str(device))] == [(10, "cpu"), (219, "disk")]
 

@@ -7,7 +7,8 @@
 //   a write, an unlisted path, a WebSocket, an event stream (a GET that is not on the list), and a connection the test
 //   code opens itself.
 // - The browser has a proxy that refuses everything: what does not pass the guard's route (a shared worker, a WebSocket
-//   of a worker) ends there. The test code starts no browser of its own.
+//   of a worker) ends there. WebRTC, which no such proxy carries, is switched off in every page and may send no UDP. The
+//   test code starts no browser of its own.
 // - Every context starts empty, without a stored session and with service workers blocked.
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -23,14 +24,14 @@ import {
   type Route,
 } from '@playwright/test';
 import { listenForCspViolations, type CspViolation } from './csp-listener.ts';
-import { closeNetwork, passOn, Refused, SETTLE_LIMIT_MS, TimedOut } from './environment-client.ts';
+import { closeNetwork, passOn, Refused, TimedOut } from './environment-client.ts';
 import {
   ENVIRONMENT_LOG,
   redactText,
   redactUrl,
-  refusal,
   requestRecord,
   resolveEnvironmentRun,
+  unroutedFields,
   type Answer,
   type LogRecord,
   type RequestFields,
@@ -39,6 +40,8 @@ import {
 if (process.env.E2E_ENVIRONMENT_CONFIG !== '1')
   throw new Error('E2E_RUN_ENVIRONMENT is set: start the run with playwright.environments.config.ts');
 const run = resolveEnvironmentRun(process.env);
+/** How long the end of a test waits for its open requests: longer than one request may take. */
+const SETTLE_LIMIT_MS = run.timeoutMs + 5_000;
 
 /** What the test code or the browser sent past the guard and was refused, until a test's log takes it. */
 const refusedConnections: RequestFields[] = [];
@@ -189,7 +192,19 @@ function lock(target: object, names: readonly string[]): void {
     });
 }
 const ROUTING = ['route', 'unroute', 'unrouteAll', 'routeFromHAR', 'routeWebSocket'];
+/** Without it the browser sends the UDP packets of WebRTC past every proxy. */
+const PROXIED_WEBRTC_ONLY = '--force-webrtc-ip-handling-policy=disable_non_proxied_udp';
 const STARTS = ['launch', 'launchPersistentContext', 'launchServer', 'connect', 'connectOverCDP'];
+
+/** Reports and refuses the connections of a page that no route sees and no proxy carries. */
+const REPORT_BINDING = '__agentRequestGuard';
+const switchOff = `for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport'])
+  if (name in window) window[name] = class {
+    constructor() {
+      window['${REPORT_BINDING}'](name);
+      throw new DOMException('blocked by the request guard', 'NotAllowedError');
+    }
+  };`;
 
 /** The requests of each guarded context that have not passed the guard's route. */
 const guarded = new Map<BrowserContext, Set<Request>>();
@@ -208,6 +223,10 @@ async function guardContext(context: BrowserContext, log: TestLog): Promise<void
     log.add({ source: 'browser', method: 'GET', url: socket.url(), outcome: 'blocked', reason: 'a WebSocket' });
     void socket.close({ code: 1008, reason: 'blocked by the request guard' });
   });
+  await context.exposeBinding(REPORT_BINDING, (_source, name: string) =>
+    log.add({ source: 'browser', method: null, url: null, outcome: 'blocked', reason: `a ${name}` }),
+  );
+  await context.addInitScript({ content: switchOff });
   guardRequest(context.request, log); // also the `request` of its pages
   const watch = (page: Page) => {
     lock(page, ROUTING);
@@ -251,9 +270,10 @@ interface Fixtures {
 }
 
 export const test = base.extend<Fixtures, { refusedAfterTests: void }>({
-  // a connection refused after the last test (a final `afterAll`) has no test to fail: it fails the worker's end
+  // a connection refused after the last test (a final `afterAll`) has no test to fail: it fails the worker's end. It takes
+  // the browser, so that `guardBrowser` and the locks are there before the first test, whatever that test uses
   refusedAfterTests: [
-    async ({ browserName: _browserName }, use) => {
+    async ({ browser: _browser }, use) => {
       await use();
       if (refusedConnections.length > 0)
         throw new Error(`after the last test: ${refusedConnections.map(violationText).join(', ')}`);
@@ -261,7 +281,10 @@ export const test = base.extend<Fixtures, { refusedAfterTests: void }>({
     { scope: 'worker', auto: true },
   ],
   launchOptions: [
-    async ({ launchOptions }, use) => withRefusingProxy((server) => use({ ...launchOptions, proxy: { server } })),
+    async ({ launchOptions }, use) =>
+      withRefusingProxy((server) =>
+        use({ ...launchOptions, args: [...(launchOptions.args ?? []), PROXIED_WEBRTC_ONLY], proxy: { server } }),
+      ),
     { scope: 'worker' },
   ],
   browser: [
@@ -279,13 +302,7 @@ export const test = base.extend<Fixtures, { refusedAfterTests: void }>({
       await log.settle();
       current = undefined;
       for (const unrouted of guarded.values())
-        for (const request of unrouted) {
-          const sent = { source: 'browser', method: request.method(), url: request.url() } as const;
-          // a page closed while it loads; had the request left the browser, the proxy would have refused it
-          if (refusal(run, sent.method, sent.url) === null)
-            log.add({ ...sent, outcome: 'aborted', reason: 'the page closed before the guard sent it' });
-          else log.add({ ...sent, outcome: 'unchecked', reason: "the browser sent it without the guard's route" });
-        }
+        for (const request of unrouted) log.add(unroutedFields(run, request.method(), request.url()));
       guarded.clear();
       log.takeRefusedConnections();
       const { records, violations } = log;
