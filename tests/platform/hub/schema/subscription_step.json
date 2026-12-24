@@ -16,16 +16,16 @@
   "notes": {
     "columns": [
       "the figure of a record's newest sample of an owner before the end of each step of the course",
-      "(20261224090005_subscription_step)"
+      "(20261224091001_subscription_step)"
     ],
     "primary_key": [
-      "migration 20261224090005_subscription_step"
+      "migration 20261224091001_subscription_step"
     ],
     "indexes": [
-      "the one index, the primary key covering the payload (20261224090005_subscription_step)"
+      "the one index, the primary key covering the payload (20261224091001_subscription_step)"
     ],
     "writer": [
-      "derived, written by the sample-insert transaction, the expired steps deleted (20261224090005_subscription_step)"
+      "derived, written by the sample-insert transaction, the expired steps deleted (20261224091001_subscription_step)"
     ]
   }
 }

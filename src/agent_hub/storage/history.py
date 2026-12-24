@@ -1009,12 +1009,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the figure of a record's newest sample of an owner at the end of each step, replaced only by a sample that"
             " is not older and deleted once its length no longer keeps it; the samples are in subscription_sample and"
-            " row_history (subscriptions.steps, 20261224090005_subscription_step)",
+            " row_history (subscriptions.steps, 20261224091001_subscription_step)",
         ),
         "operator_step": (
             "3c",
             "the same per device and token file; the samples are in operator_sample and row_history"
-            " (subscriptions.steps, 20261224090005_subscription_step)",
+            " (subscriptions.steps, 20261224091001_subscription_step)",
         ),
         "runner_usage_entity": (
             "3c",

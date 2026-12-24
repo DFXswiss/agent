@@ -1,4 +1,4 @@
-"""The steps of the course of "net free" (migration 20261224090005_subscription_step; slice 1 of 3: written here, read
+"""The steps of the course of "net free" (migration 20261224091001_subscription_step; slice 1 of 3: written here, read
 by no one yet).
 
 The course of `GET /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3c) shows per

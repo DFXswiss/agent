@@ -1,4 +1,4 @@
-"""U-HUB-subscriptions (steps of the course, migration 20261224090005_subscription_step): every sample the hub keeps
+"""U-HUB-subscriptions (steps of the course, migration 20261224091001_subscription_step): every sample the hub keeps
 writes, in the transaction that keeps it, the figure of its subscription at the end of every step of 300, 1800, 7200
 and 21600 s it is the newest sample before (`agent_hub.subscriptions.steps`): per record and owner
 (`hub.subscription_step`), per device and token file (`hub.operator_step`). A row is the one function "the newest

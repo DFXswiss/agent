@@ -216,12 +216,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "one row per record, owner, step length (300, 1800, 7200, 21600 s) and step; each length keeps its range"
             " and two lead steps (290, 338, 362, 362 steps), the older ones go with the record's next sample and the"
-            " sweep subscriptions.prune_steps (20261224090005_subscription_step)",
+            " sweep subscriptions.prune_steps (20261224091001_subscription_step)",
         ),
         "operator_step": (
             "retention",
             "one row per device, token file, step length and step, kept as subscription_step"
-            " (20261224090005_subscription_step)",
+            " (20261224091001_subscription_step)",
         ),
         "ceremony": (
             "retention",

@@ -43,7 +43,7 @@ USER_ROWS = (
     "DELETE FROM hub.subscription_account WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_need WHERE owner_id = %(user)s",
     # the steps of the user's samples (the user's own records lose theirs with the record): found through the
-    # samples' owner index, as the steps' only index leads with the record (20261224090005_subscription_step)
+    # samples' owner index, as the steps' only index leads with the record (20261224091001_subscription_step)
     "DELETE FROM hub.subscription_step WHERE owner_id = %(user)s AND credential_id IN"
     " (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.owner_id = %(user)s)",
     "DELETE FROM hub.subscription_sample WHERE owner_id = %(user)s",
