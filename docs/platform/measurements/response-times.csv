@@ -236,7 +236,7 @@ GET /v1/device/notices,192.1,2026-12-24T08:58:08.175Z
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z
 POST /v1/device/operations,768.1,2026-12-24T08:58:08.345Z
 POST /v1/device/orchestrator-pairings,0,0
-POST /v1/device/outbox,58.7,2026-12-24T19:09:08.800Z
+POST /v1/device/outbox,102.5,2026-12-24T19:55:04.519Z
 GET /v1/device/personal-rules/{owner},0,0
 POST /v1/device/platform-join,0,0
 GET /v1/device/platform-key,7.2,2026-12-24T08:58:07.067Z
