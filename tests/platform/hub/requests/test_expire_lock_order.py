@@ -17,6 +17,7 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+import pytest
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.credentials import records
@@ -188,13 +189,84 @@ def _send(desk: Desk, follows: str = "") -> str:
     return str(envelope["header"]["id"])
 
 
+def _revoke(desk: Desk, revoked: bool = True) -> None:
+    """End (or, with `revoked` False, restore) the member's access to the device's workgroup: the device is no longer
+    (again) eligible for the member's `CK`."""
+    if revoked:
+        change = "UPDATE hub.wg_access SET revoked_seq = 1 WHERE user_id = %s AND revoked_seq IS NULL"
+    else:
+        change = "UPDATE hub.wg_access SET revoked_seq = NULL WHERE user_id = %s AND revoked_seq = 1"
+    Studio(desk).execute(change, desk.scene.writer.id)
+
+
 def _chain_without_device(desk: Desk) -> tuple[str, str]:
     """A root and its active follow-up whose device is no longer eligible for their user (`serves` false)."""
     root = _send(desk)
     follow_up = _send(desk, root)
-    revoke = "UPDATE hub.wg_access SET revoked_seq = 1 WHERE user_id = %s AND revoked_seq IS NULL"
-    Studio(desk).execute(revoke, desk.scene.writer.id)
+    _revoke(desk)
     return root, follow_up
+
+
+def _failed(desk: Desk) -> list[tuple[str, str, str]]:
+    """The `device_request.failed` rows: actor, request and error code."""
+    return [(row[0], row[4], row[5]["error_code"]) for row in desk.audit("device_request.failed")]
+
+
+@pytest.mark.parametrize("moment", ["before_the_root", "after_the_root"])
+def test_an_interrupted_pass_never_splits_a_chain(desk: Desk, moment: str) -> None:
+    """Review 2 of #2419: the job decided a root and its follow-up ineligible and stopped - before failing anything, or
+    right after the root's failure -, and the device is eligible again before the next pass. The root's failure took
+    its follow-up along in the same transaction, so the chain is either failed whole or still active whole; the next
+    pass changes nothing."""
+    studio = Studio(desk)
+    root, follow_up = _chain_without_device(desk)
+    hub = desk.hub.app.state.hub
+    assert jobs._ineligible(hub) == [UUID(root), UUID(follow_up)]
+    if moment == "after_the_root":
+        with transaction(studio.hub.pool) as connection:
+            assert requests_store.fail_request(connection, UUID(root), studio.hub.clock()) == 2
+    _revoke(desk, revoked=False)
+    assert jobs.expire(hub) == 0
+    expected = "failed" if moment == "after_the_root" else "pending"
+    assert (desk.state(root), desk.state(follow_up)) == (expected, expected)
+    reason = "device_not_assigned"
+    assert _failed(desk) == ([("hub", root, reason), ("hub", follow_up, reason)] if expected == "failed" else [])
+
+
+def test_a_roots_failure_locks_its_whole_chain_before_its_first_audit_row(desk: Desk) -> None:
+    """Another transaction holds the follow-up; the root's failure locks the root, waits on the follow-up's row of
+    `hub.device_request` and holds no audit lock meanwhile, so the holder appends an audit row and commits - a deadlock,
+    had the failure audited the root before locking its follow-up - and both fail together."""
+    studio = Studio(desk)
+    root, follow_up = _chain_without_device(desk)
+
+    def fail() -> int:
+        with transaction(studio.hub.pool) as connection:
+            return requests_store.fail_request(connection, UUID(root), studio.hub.clock())
+
+    waited, ended = _raced(
+        studio,
+        lambda connection: connection.execute(
+            "SELECT 1 FROM hub.device_request WHERE id = %s FOR UPDATE", (follow_up,)
+        ),
+        lambda connection: append_audit(connection, _audit_row(studio)),
+        fail,
+    )
+    assert waited[1] == {"hub.device_request"}
+    assert ended == [2]
+    assert (desk.state(root), desk.state(follow_up)) == ("failed", "failed")
+
+
+def test_fail_ineligible_fails_in_the_callers_transaction(desk: Desk) -> None:
+    """`fail_ineligible` takes the job's steps in the caller's transaction: an active request whose device no longer
+    serves it is failed there (`device_not_assigned`, the hub as actor), and the count is returned."""
+    request_id = _send(desk)
+    _revoke(desk)
+    hub = desk.hub.app.state.hub
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert requests_store.fail_ineligible(connection, desk.hub.clock(), hub.config.platform_root_key) == 1
+    assert desk.state(request_id) == "failed"
+    assert _failed(desk) == [("hub", request_id, "device_not_assigned")]
 
 
 def test_the_job_fails_a_root_and_its_follow_up_whose_device_is_no_longer_eligible(desk: Desk) -> None:
@@ -202,8 +274,7 @@ def test_the_job_fails_a_root_and_its_follow_up_whose_device_is_no_longer_eligib
     root, follow_up = _chain_without_device(desk)
     assert jobs.expire(desk.hub.app.state.hub) == 2
     assert (desk.state(root), desk.state(follow_up)) == ("failed", "failed")
-    failed = [(row[0], row[4], row[5]["error_code"]) for row in desk.audit("device_request.failed")]
-    assert failed == [("hub", root, "device_not_assigned"), ("hub", follow_up, "device_not_assigned")]
+    assert _failed(desk) == [("hub", root, "device_not_assigned"), ("hub", follow_up, "device_not_assigned")]
     assert desk.audit("device_request.expired") == []
 
 

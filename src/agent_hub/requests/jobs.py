@@ -9,8 +9,9 @@ Each step runs in a short transaction of its own, so the job never holds a lock 
 `serves` may read an organization's row `FOR SHARE` (`agent_hub.wraps.rules._Logs.of`), which a credential write of
 the organization holds `FOR UPDATE` before its audit row, and which an append of the platform log locks after its
 audit row (`agent_hub.platform.log.append`) -; each due chain is then closed in its own transaction (its rows, then
-the audit lock), and each decided request is failed in its own (its root and row, then the audit lock). The decisions
-are read before the expiry and the failures written after it, so a request that expires in this pass stays `expired`.
+the audit lock), and each decided request is failed in its own (`fail_request`: a root with its active follow-ups at
+once, a follow-up alone; every row locked, root first, before the audit lock). The decisions are read before the expiry
+and the failures written after it, so a request that expires in this pass stays `expired`.
 """
 
 from __future__ import annotations
