@@ -349,11 +349,13 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
     starts handed to it (`unstarted_mib`: the children placed there); a test run placed there books its RAM through its
     ticket's grant, which names the device until the device accepts the run and holds its VM (ADR-1776,
     `runplace.ACCEPTED`), and no CI check is handed (ADR-631 addendum);
-    `without` leaves one task's move out (the task that is being placed). Its statements are those of develop for its
-    callers (the work-start moves, the capacity move, the balance, ADR-1191); `booked_many` gives the same sum for
-    several devices at once (`tests/platform/hub/capacity/test_run_placement.py` keeps both equal), and the placed run
-    and the child placement read that one (`agent_hub.operations.placement.with_room` adds the sum to its child's
-    size)."""
+    `without` leaves one task's move out (the task that is being placed). Its one caller is the job of the balance
+    (`agent_hub.capacity.balance`), which weighs its targets one at a time; `booked_many` gives the same sum for
+    several devices at once (`tests/platform/hub/capacity/test_run_placement.py` keeps both equal) in a fixed number of
+    statements, and every request path reads that one: the placed run, the child placement
+    (`agent_hub.operations.placement.with_room` adds the sum to its child's size), a work start beside an open grant
+    (`agent_hub.capacity.starts._beside`), the targets of a work start's move and its record of room elsewhere
+    (`starts._weigh`) and the pick of a move's target (`pick`)."""
     tasks = connection.execute(
         "SELECT s.task_id FROM hub.session s WHERE s.release_target = %s AND s.release_requested_at IS NOT NULL"
         " AND s.release_closed_at IS NULL UNION ALL SELECT s.task_id FROM hub.session s WHERE s.device_id = %s"
@@ -518,9 +520,10 @@ def pick(connection: Connection, chosen: Plan, now: datetime, *, prefer: str | N
     current = with_image_memory(connection, [replace(item, occupancy=units[item.device_id]) for item in chosen.judged])
     ranked = eligible(current, now)
     ranked.sort(key=lambda pair: pair[0].device_id != prefer)
+    # the bookings of every ranked candidate in one batch (ADR-1191: a fixed number of statements, where one read per
+    # candidate read each moving task's need on its own); the first with room wins, as before
+    booked = booked_many(connection, [item.device_id for item, _fit in ranked], now, without=chosen.task_id)
     for item, _fit in ranked:
-        placement = targets[item.device_id]
-        booked = booked_mib(connection, placement.device_id, now, without=chosen.task_id)
-        if has_room(item, chosen.need_mib, booked):
-            return placement
+        if has_room(item, chosen.need_mib, booked[str(item.device_id)]):
+            return targets[item.device_id]
     return None

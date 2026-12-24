@@ -10,7 +10,7 @@ Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-
 Amended on 2026-12-23 by the owner's decision on the fallback (section "Amendment of 2026-12-23: Review 2 falls back to the base's model"): it replaces decision 1 as far as it forbids the base's model once the preferred one is decided, and decision 9.
 Amended a second time on 2026-12-23 by the owner's decision on a missing model (section "Amendment of 2026-12-23: a task that cannot start the preferred model"): for a pull request whose task cannot start the preferred model at all, the hub's one decision is the base's model before any reviewer is asked for.
 Amended on 2026-12-23 on production logs (section "Amendment of 2026-12-23: production logs are no reason"): with [ADR-775](775-production-logs-through-the-hub.md) section 3 as amended that day, a task that has read production logs gets the reviewer of the second program like any task; the fallback reason `logs_read` is no longer decided.
-Amended on 2026-12-24 by the owner's order on several subscriptions of the second program (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): an organization may hold several of them, treated like its first-program subscriptions; so far the store admits them and the hub chooses among them.
+Amended on 2026-12-24 by the owner's order on several subscriptions of the second program (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): an organization may hold several of them, treated like its first-program subscriptions; so far the store admits them, the hub chooses among them and its routes manage them by ID.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -153,7 +153,8 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    - a record the reviewer's session cannot open when it starts (the organization's without a relay that serves it) is the access decision's to judge: a reviewer that gets no access before it works fails (`model_quota_exhausted`), and the parent's next request falls back with `start_failed`;
    - `start_failed`: a reviewer of the program for the task failed before it worked, within the hub's existing window of sessions that failed before they worked (`agent_hub.scheduler.health.START_WINDOW_SECONDS`, 30 minutes, reused);
    - `no_device`: no device takes the reviewer now (`agent_hub.operations.placement.device_for` finds none that announces the program's runtime and `capacity.move` with room), decided before the registration's checks judge the request;
-   - `no_device` as well for the next attempt of a reviewer a device refused for lack of capacity, when no device of the program takes that attempt at its creation, also one held by the limit of refusals in a row (`agent_hub.sessions.child_retry.start`): the attempt is an ordinary child of the task on the base's model instead of one that waits for a device of the program.
+   - `no_device` as well for the next attempt of a reviewer a device refused for lack of capacity, when no device of the program takes that attempt at its creation, also one held by the limit of refusals in a row (`agent_hub.sessions.child_retry.start`): the attempt is an ordinary child of the task on the base's model instead of one that waits for a device of the program;
+   - since the amendment of 2026-12-24 below that attempt falls back with `quota` or `credential` when its access is not usable any more at that moment.
 3. **The hub decides, the device carries it out** ([ADR-820](820-a-device-decides-nothing.md)).
    On a fallback the registration starts the reviewer on the base's `review2_model` under the task's own pin, as an ordinary child of the task (`agent_hub.operations.register`, `_review_fallback` and `_child_placement`); its answer names that model (`child_model`), which the parent's runner starts the child with.
    The answer's model wins over the request's `model_id` at the start, at a resume, when a stalled start is set up again and when the child's gateway takes a new order; a child placed on another device takes the required model its entry lists ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 5, amendment of 2026-12-23).
@@ -451,7 +452,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 2. It writes no stored record: the organization's existing record keeps its ID, its bytes, its version and its primary mark, so it needs no new login, and the orders of running sessions, which name its ID, stay valid.
 3. The trigger function `subscription_transfer_item_further` marks a transfer item of a further record of either program, so the bound of a start counts both; an item of a primary record stays unmarked.
    Its `EXISTS` probe stays one probe of the primary key of `hub.credential` per inserted item, with a filter that names one more kind.
-4. No route, no command and no page creates a further record.
+4. The migration creates no further record.
    The previous hub code runs on this schema unchanged: every reader that chooses a record reads the primary one only.
    The readers that take every record of an owner (`orgowned.rotate_org`, the addresses, `verdict._WARM`) choose none.
 
@@ -464,7 +465,11 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    That holds for the reviewer's request, the live read of a task that cannot start the preferred model and the model picker, so what the hub names before a reviewer is asked for is what the request then decides.
    A list of the organization's subscriptions shows every record the database holds, and one no device opens as not usable (point 5).
    On every other device the decision judges the primary record alone by the functions it used before, so an organization with one record gets exactly the orders it got.
-   Only one read is added there: the session's facts read whether the device announced the feature (one more column of `access.SESSION`); the devices of an organization are asked only once it holds a further record or, for a reviewer, when it is an admin's private organization.
+   A session's decision adds only one read there: the session's facts read whether the device announced the feature (one more column of `access.SESSION`).
+   The devices of an organization are asked only once it holds a further record.
+   In an admin's private organization the reviewer and the model picker (`choice._further_record`) ask them as well.
+   A reviewer's request always reads whether the organization holds a further record (`shared.org_further`).
+   The next attempt of a refused reviewer repeats the reads of its request, also for an organization with one record: the records, their limits and readings, and in an admin's private organization those of the organizations it is served for.
 2. **The choice** (`access.org_program_steps`, `_ranked_steps`).
    A lone primary record is judged as before (`_record_step`).
    An organization that holds a further record has each of them judged by its own limits, its own newest reading and its own need of a login; the marks under the organization's family key count for the primary one alone.
@@ -478,7 +483,11 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 4. **The fallback of Review 2** (`review_child._access`, `review2_fallback.judged`).
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
    When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); without one the reason is `no_device`.
-   The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment and goes by the same rule, at its creation and while it waits (`child_retry.needed`).
+   The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment by the same rule (`child_retry.usable`), for an organization with one record too.
+   When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no device that opens it takes the attempt, with `no_device`.
+   So a used-up primary record beside a free further one that no device of the organization opens gives `quota`, as at the request.
+   When every subscription is used up and the owner holds an API key of the family, the attempt runs on that key.
+   An attempt whose model no base prefers any more has no model to fall back to; it keeps its combination, and the sweep asks only which feature it needs (`child_retry.needed`).
 5. **The views.**
    "My subscriptions", its summary and its usage list every record of the organization for its members.
    A further record no device opens is shown with its reading and as not usable without a release, as a refused subscription is (`quotas.unopened`), and it counts as not usable in every figure.
@@ -560,6 +569,28 @@ These points bind the changes that build the rest; "Not built" below names what 
 8. **One account, one record.**
    The hub cannot see that two records are logins of one account, which share one quota; the admin's client, which opens them, refuses such a login or move with its reason.
 
+### Built: the records are managed by ID
+
+1. **The rights and the forms.**
+   The routes by ID (`GET`, `PUT` and `DELETE /v1/subscriptions/{id}` and its `/limits`) serve every record of the organization, the primary one included, for every active admin, by the code of the first program (`orgowned.manageable`).
+   A rename, a note and a logout are writes of the next version; the logged-out form is a body without a token and with `relogin` `logged_out`.
+   This closes the gap that the organization's record had no route to log it out or to remove it.
+2. **The switch.**
+   `org_program_subscriptions` is on in `dev` and `local` and off in `stg` and `prd`.
+   It is asked only where a further record is created: the browser's `PUT`, the device's `PUT` and a `program.login` for a new record.
+   A stored record is read, written and removed whatever it says, and a removal is possible even while `multi_agent` is off.
+3. **The list.**
+   `program_records` of `GET /v1/orgs/{org}/subscriptions` names every record with its reading, state and need, the primary one first; an older client reads `kind` and `record` as before.
+4. **The login.**
+   A `program.login` may name its subscription (`subscription_id`, and `slot` in plaintext); without one it is the primary record's.
+   Logins of different records run side by side.
+   The hub binds the request to the record, so it creates that record once and never again after its removal.
+   It stores such a login only for a device that announced `model.program_records`: an older runner would write it into the primary record.
+5. **The devices.**
+   A holder of the organization's key lists the records with `kind`, reads each by its ID, and renews a further one by the rules of the first program (`renewal.may_renew`); the primary one keeps its own route and rule (`renewal.measures_owner`).
+6. **The bound.**
+   `MAX_SUBSCRIPTIONS` counts the first program's records and the further ones of the second together (`records.held_subscriptions`), for a client, a login and a transfer.
+
 ### Decisions of the orchestrator
 
 The session that runs this task took these decisions under the owner's order; they are no owner decisions.
@@ -597,10 +628,9 @@ The session that runs this task took these decisions under the owner's order; th
 
 ### Not built
 
-- The routes by record ID - add, rename, note, log out, remove -, the list of several and the switch (points 1 and 7).
-- The hub's announcement of `subscriptions.api` 9, which starts the runner's list, renewal and report by record ID, and with it the runner's announcement of `model.program_records`; both come after the routes by record ID.
+- The hub's announcement of `subscriptions.api` 9, which starts the runner's list, renewal and report by record ID, and with it the runner's announcement of `model.program_records`; until a runner announces it, no login of a named subscription starts.
 - The hub's judgement of an organization's only record by its reported need of a login (the decision "An only record that needs a login" above).
-- The transfer to and from a further record, and a rotation of the organization's key with several.
+- The transfer to and from a further record.
 - The commands of the agent tool and the rows of the web, with the check of point 8.
 - The reading of the quota per record and the precedence of the first program.
 

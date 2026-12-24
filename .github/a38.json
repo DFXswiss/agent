@@ -188,7 +188,12 @@
     {
       "workflow": ".github/workflows/heavy-results.yml",
       "job": "enter",
-      "reason": "Enters the reports of the heavy suites in docs/platform/test-results.csv and opens the pull request with that file; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
+      "reason": "Enters the reports of the heavy suites in docs/platform/test-results.csv, without a write right, and hands that file to the job open; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "open",
+      "reason": "Checks the result file the job enter hands over and opens the pull request with it, without any code of the tested commit; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
     },
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
