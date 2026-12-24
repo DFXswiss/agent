@@ -283,7 +283,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step_fill": (
             "latest",
-            "one row: how far the one-time backfill of the step tables reached (20261224091003_subscription_step_fill)",
+            "one row: how far the one-time backfill of the step tables reached (20261224093005_subscription_step_fill)",
         ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),

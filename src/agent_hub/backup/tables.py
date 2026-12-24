@@ -841,7 +841,7 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "subscription_step_fill": (
         "the hub-wide cursor of the one-time backfill of the step tables (migration"
-        " 20261224091003_subscription_step_fill): no org's data; the job's first pass writes its row (no row: the"
+        " 20261224093005_subscription_step_fill): no org's data; the job's first pass writes its row (no row: the"
         " backfill has not started), so a restore starts without one and the hub fills again, which writes the step"
         " rows the restore holds already"
     ),

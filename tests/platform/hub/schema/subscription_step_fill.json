@@ -14,7 +14,7 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
-      "the cursor of the one-time backfill of the step tables (migration 20261224091003_subscription_step_fill)"
+      "the cursor of the one-time backfill of the step tables (migration 20261224093005_subscription_step_fill)"
     ]
   }
 }
