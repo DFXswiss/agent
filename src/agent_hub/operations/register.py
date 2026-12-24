@@ -87,9 +87,12 @@ registration runs in one transaction:
      switch `pull_records` is on: a `review.verdict` whose registration names `review_record` is `rejected` with
      `params_invalid` and its reason (`review_record: {refused}`) when the facts break the closed lists and limits, the
      head is not the one the hub keeps, the session's task has no link of the pull request, or a review record of the
-     same run exists for the head; for a repository that is no listed, coordinated core repository of the organization
-     (`not_core`) or a pull request the hub keeps no row of (`not_kept`) the verdict is accepted as without the field
-     and answers that reason, storing nothing; an accepted one with a record stores it and its findings (step 5) and
+     same run exists for the head, and while `finding_classes` is on when a finding names a to-do to open again that is
+     no done to-do of the responsible task (`finding`) or the to-dos would pass the task's limit (`open_todos_limit`);
+     for a repository that is no listed, coordinated core repository of the organization (`not_core`) or a pull request
+     the hub keeps no row of (`not_kept`) the verdict is accepted as without the field and answers that reason, storing
+     nothing; an accepted one with a record stores it, its findings and, while `finding_classes` is on, the to-dos they
+     open in the list of the task responsible for the pull request (step 5, `agent_hub.records.review.store_review`) and
      answers `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`),
      which a repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
      with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`;

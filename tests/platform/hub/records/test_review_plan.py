@@ -1,0 +1,298 @@
+"""The to-dos of a review record's findings, decided without a database (`agent_hub.records.review`, check H3f of
+`agent_hub.operations.review_records`, ADR-2294 point 6).
+
+The light check `platform-pr-check` runs no PostgreSQL, so the decisions that need none are pure functions of the
+given facts and are tested here with a double of the connection that answers each statement from a table and keeps
+their order: which findings open or reopen what (`given`, `opens`, `todo_task_of`), the refusals of H3f that the storage
+would otherwise raise after the decision (`todo_refusal`), the record and its findings in both states of the switch
+`finding_classes` (`RecordFacts.new_record`), the statements of the decision and their lock order (the responsible
+task's row before the pull request's row) and what `record` hands to `store_review`. The file is listed in
+`tests/platform/light-consistency.json`; the paths through PostgreSQL are `tests/platform/hub/records/test_review.py`
+and `tests/platform/hub/operations/test_review_records.py`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, cast
+from uuid import UUID
+
+import pytest
+
+from agent_hub import features
+from agent_hub.features import Switches
+from agent_hub.operations import review_records
+from agent_hub.records import lists, review, store
+from agent_hub.records.store import Finding
+from agent_hub.sessions.effects import Effects
+
+NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+ORG = UUID("0193002d-0000-7000-8000-000000000001")
+WG = UUID("0193002d-0000-7000-8000-000000000002")
+REPO = UUID("0193002d-0000-7000-8000-000000000003")
+TASK = UUID("0193002d-0000-7000-8000-000000000004")
+SESSION = UUID("0193002d-0000-7000-8000-000000000005")
+RESPONSIBLE = UUID("0193002d-0000-7000-8000-000000000006")
+DONE_TODO = UUID("0193002d-0000-7000-8000-000000000007")
+OTHER_TODO = UUID("0193002d-0000-7000-8000-000000000008")
+HEAD = "a" * 40
+ON = Switches("dev", frozenset({features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES}))
+OFF = Switches("dev", frozenset({features.PULL_RECORDS, features.TASK_TODOS}))
+
+
+@dataclass
+class Rows:
+    row: Any
+
+    def fetchone(self) -> Any:
+        return self.row
+
+
+@dataclass
+class Connection:
+    """A double of a connection: each statement answers the row of `answers` (None when absent), and `sent` keeps the
+    statements in their order."""
+
+    answers: Mapping[str, Any] = field(default_factory=dict)
+    sent: list[str] = field(default_factory=list)
+
+    def execute(self, statement: str, params: Any = None) -> Rows:
+        self.sent.append(statement)
+        return Rows(self.answers.get(statement))
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        yield
+
+
+def facts(*findings: dict[str, Any], run: int = 1) -> review_records.RecordFacts:
+    return review_records.RecordFacts.model_validate(
+        {
+            "repo": "invented-org/invented-core",
+            "number": 7,
+            "head_sha": HEAD,
+            "run": run,
+            "passes": 2,
+            "models": ["model-a", "model-b"],
+            "findings": list(findings),
+        }
+    )
+
+
+TODO = {"class": "task_todo"}
+REOPEN = {"class": "task_todo", "reopens": str(DONE_TODO)}
+BLOCKER = {"class": "merge_blocker", "harm": "regression"}
+HINT = {"class": "hint"}
+
+
+# ------------------------------------------------------------------------------------------- the pure decisions
+
+
+def test_the_findings_keep_their_reopens_only_while_the_switch_is_on() -> None:
+    given = (Finding("task_todo", None, DONE_TODO), Finding("hint"))
+    assert review.given(given, on=True) == given
+    assert review.given(given, on=False) == (Finding("task_todo"), Finding("hint"))
+    record = facts(REOPEN, HINT)
+    new_on = record.new_record(org=ORG, wg=WG, repo=REPO, session=SESSION, task=TASK, at=NOW, todos=True)
+    new_off = record.new_record(org=ORG, wg=WG, repo=REPO, session=SESSION, task=TASK, at=NOW, todos=False)
+    assert new_on.findings == given
+    assert new_off.findings == (Finding("task_todo"), Finding("hint"))
+    # the check of the facts runs once on the findings as given, in both states
+    assert review_records._facts_refused(record, new_off) is None
+
+
+def test_only_a_task_todo_opens_anything() -> None:
+    assert review.opens([Finding("task_todo")])
+    assert not review.opens([Finding("merge_blocker", "data"), Finding("hint")])
+    assert not review.opens([])
+    assert review.reopened([Finding("task_todo", None, DONE_TODO), Finding("task_todo")]) == [DONE_TODO]
+
+
+@pytest.mark.parametrize(
+    ("findings", "found", "reason"),
+    [
+        # a pull request without a responsible task: the finding stays in the record and opens nothing
+        ([Finding("task_todo")], review.NO_TASK, None),
+        # ... and a to-do to open again has no task to hold it
+        ([Finding("task_todo", None, DONE_TODO)], review.NO_TASK, "finding"),
+        # a done to-do of the responsible task opens again
+        ([Finding("task_todo", None, DONE_TODO)], review.TodoFacts(RESPONSIBLE, 3, 1), None),
+        # one of another task, a missing one or one not done counts no done to-do of the responsible task
+        ([Finding("task_todo", None, DONE_TODO)], review.TodoFacts(RESPONSIBLE, 3, 0), "finding"),
+        (
+            [Finding("task_todo", None, DONE_TODO), Finding("task_todo", None, OTHER_TODO)],
+            review.TodoFacts(RESPONSIBLE, 3, 1),
+            "finding",
+        ),
+        # the limit of open to-dos, a to-do opened again counting as one more open
+        ([Finding("task_todo")], review.TodoFacts(RESPONSIBLE, lists.MAX_OPEN_TODOS - 1), None),
+        ([Finding("task_todo")] * 2, review.TodoFacts(RESPONSIBLE, lists.MAX_OPEN_TODOS - 1), "open_todos_limit"),
+        (
+            [Finding("task_todo", None, DONE_TODO)],
+            review.TodoFacts(RESPONSIBLE, lists.MAX_OPEN_TODOS, 1),
+            "open_todos_limit",
+        ),
+        # a full list holds no record that opens nothing
+        ([Finding("hint")], review.TodoFacts(RESPONSIBLE, lists.MAX_OPEN_TODOS), None),
+    ],
+)
+def test_the_refusals_are_those_the_storage_would_raise(
+    findings: list[Finding], found: review.TodoFacts, reason: str | None
+) -> None:
+    assert review.todo_refusal(findings, found) == reason
+
+
+def test_the_task_of_the_todos() -> None:
+    held = review.TodoFacts(RESPONSIBLE, 0)
+    assert review.todo_task_of([Finding("task_todo")], held) == RESPONSIBLE
+    assert review.todo_task_of([Finding("hint")], held) is None
+    assert review.todo_task_of([Finding("task_todo")], review.NO_TASK) is None
+
+
+def test_the_switch_states() -> None:
+    assert review.classes(ON)
+    assert not review.classes(OFF)
+
+
+# ------------------------------------------------------------------------------- the statements of the decision
+
+
+def test_the_facts_read_nothing_when_no_finding_opens_a_todo() -> None:
+    connection = Connection()
+    found = review.todo_facts(connection, [Finding("hint")], org=ORG, repo=REPO, number=7)
+    assert (found, connection.sent) == (review.NO_TASK, [])
+
+
+def test_the_facts_hold_the_responsible_task_and_count_the_done_todos() -> None:
+    connection = Connection({review.RESPONSIBLE_HELD: (RESPONSIBLE, 5), review.DONE: (1,)})
+    findings = [Finding("task_todo", None, DONE_TODO)]
+    found = review.todo_facts(connection, findings, org=ORG, repo=REPO, number=7)
+    assert found == review.TodoFacts(RESPONSIBLE, 5, 1)
+    assert connection.sent == [review.RESPONSIBLE_HELD, review.DONE]
+    plain = Connection({review.RESPONSIBLE_HELD: (RESPONSIBLE, 5)})
+    assert review.todo_facts(plain, [Finding("task_todo")], org=ORG, repo=REPO, number=7) == review.TodoFacts(
+        RESPONSIBLE, 5
+    )
+    assert plain.sent == [review.RESPONSIBLE_HELD]
+    alone = Connection()
+    assert review.todo_facts(alone, findings, org=ORG, repo=REPO, number=7) == review.NO_TASK
+    assert alone.sent == [review.RESPONSIBLE_HELD]
+    assert "FOR NO KEY UPDATE OF t" in review.RESPONSIBLE_HELD
+
+
+def decide(connection: Connection, record: review_records.RecordFacts, *, todos: bool) -> review_records.Decision:
+    return review_records._decide(
+        cast(Any, connection), record, repo=REPO, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW, todos=todos
+    )
+
+
+def test_the_decision_holds_the_task_before_the_pull_request_and_names_the_task() -> None:
+    connection = Connection(
+        {review.RESPONSIBLE_HELD: (RESPONSIBLE, 0), review.DONE: (1,), review_records.PULL_HELD: (HEAD, True)}
+    )
+    decided = decide(connection, facts(REOPEN, TODO, BLOCKER), todos=True)
+    assert decided.reason is None
+    assert decided.todo_task == RESPONSIBLE
+    assert decided.record is not None
+    assert decided.record.findings[0] == Finding("task_todo", None, DONE_TODO)
+    assert connection.sent == [review.RESPONSIBLE_HELD, review.DONE, review_records.PULL_HELD, store.REVIEW_RECORDED]
+
+
+@pytest.mark.parametrize(
+    ("answers", "reason"),
+    [
+        ({review_records.PULL_HELD: (HEAD, True)}, "finding"),  # no responsible task
+        (
+            {review.RESPONSIBLE_HELD: (RESPONSIBLE, 0), review.DONE: (0,), review_records.PULL_HELD: (HEAD, True)},
+            "finding",
+        ),
+        (
+            {
+                review.RESPONSIBLE_HELD: (RESPONSIBLE, lists.MAX_OPEN_TODOS),
+                review.DONE: (1,),
+                review_records.PULL_HELD: (HEAD, True),
+            },
+            "open_todos_limit",
+        ),
+        # the reasons of the pull request come first
+        ({review.RESPONSIBLE_HELD: (RESPONSIBLE, 0), review.DONE: (0,)}, "not_kept"),
+        (
+            {review.RESPONSIBLE_HELD: (RESPONSIBLE, 0), review.DONE: (0,), review_records.PULL_HELD: ("b" * 40, True)},
+            "stale_head",
+        ),
+    ],
+)
+def test_the_decision_refuses_what_the_storage_would_refuse(answers: dict[str, Any], reason: str) -> None:
+    decided = decide(Connection(answers), facts(REOPEN), todos=True)
+    assert (decided.reason, decided.record) == (reason, None)
+
+
+def test_with_the_switch_off_the_decision_reads_nothing_for_the_todos() -> None:
+    connection = Connection({review_records.PULL_HELD: (HEAD, True)})
+    decided = decide(connection, facts(REOPEN, TODO), todos=False)
+    assert decided.reason is None
+    assert decided.todo_task is None
+    assert decided.record is not None
+    assert decided.record.findings == (Finding("task_todo"), Finding("task_todo"))
+    assert connection.sent == [review_records.PULL_HELD, store.REVIEW_RECORDED]
+
+
+def test_a_pull_request_without_a_responsible_task_keeps_its_todo_findings() -> None:
+    decided = decide(Connection({review_records.PULL_HELD: (HEAD, True)}), facts(TODO, HINT), todos=True)
+    assert (decided.reason, decided.todo_task) == (None, None)
+    assert decided.record is not None
+    assert decided.record.findings == (Finding("task_todo"), Finding("hint"))
+
+
+# ----------------------------------------------------------------------------------- what the record hands over
+
+
+def test_the_record_stores_a_review_record_through_store_review(monkeypatch: pytest.MonkeyPatch) -> None:
+    handed: list[tuple[Any, ...]] = []
+    new = facts(TODO).new_record(org=ORG, wg=WG, repo=REPO, session=SESSION, task=TASK, at=NOW, todos=True)
+    stored = store.Stored(
+        store.Record(
+            id=SESSION,
+            org=ORG,
+            wg=WG,
+            repo=REPO,
+            number=7,
+            kind="review",
+            head=HEAD,
+            session=SESSION,
+            task=TASK,
+            at=NOW,
+            run=1,
+            passes=2,
+            models=("model-a",),
+            counts={"merge_blocker": 0, "task_todo": 1, "hint": 0},
+        ),
+        [],
+    )
+
+    def store_review(connection: Any, record: store.NewRecord, *, switches: Switches, todo_task: Any) -> store.Stored:
+        handed.append((record, switches, todo_task))
+        return stored
+
+    monkeypatch.setattr(review, "store_review", store_review)
+    monkeypatch.setattr(store, "decide_review", lambda *args, **kwargs: store.Decided(False))
+    decision = review_records.Decision(record=new, todo_task=RESPONSIBLE)
+    review_records.record(cast(Any, Connection()), decision, switches=ON, now=NOW, effects=Effects())
+    assert handed == [(new, ON, RESPONSIBLE)]
+
+
+def test_store_review_gives_no_task_with_the_switch_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    given: list[Any] = []
+    monkeypatch.setattr(store, "insert_record", lambda connection, new, *, todo_task=None: given.append(todo_task))
+    new = facts(TODO).new_record(org=ORG, wg=WG, repo=REPO, session=SESSION, task=TASK, at=NOW)
+    connection = Connection({review.RESPONSIBLE: (RESPONSIBLE,)})
+    review.store_review(connection, new, switches=OFF, todo_task=RESPONSIBLE)
+    review.store_review(connection, new, switches=ON, todo_task=None)
+    review.store_review(connection, new, switches=ON, todo_task=RESPONSIBLE)
+    assert connection.sent == []  # the decided task is never read again
+    review.store_review(connection, new, switches=ON)
+    assert connection.sent == [review.RESPONSIBLE]
+    assert given == [None, None, RESPONSIBLE, RESPONSIBLE]
