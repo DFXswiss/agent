@@ -2,10 +2,10 @@
 browser creates a topic's ref, and a member of another organization may write a `topic.profile` with the same ref in
 their own organization; what the hub holds about the topic of one organization - its workflow, the statuses its tasks
 may take, the types it offers, its keys and its boards - is neither read nor changed through the other's topic, and
-the hub refuses neither organization the ref (that would tell one organization that another uses it) - with the one
-exception of the first stage: a ref keeps one row of `hub.topic_workflow` until the later stage, so a change of the
-workflow of a topic whose ref another organization's row holds is `409 conflict` `in_use` (ADR-906 section 1, "A
-topic's identity"). A board's figures count the tasks of its own organization's topic only."""
+the hub refuses neither organization the ref (that would tell one organization that another uses it): each
+organization's topic has its own row of `hub.topic_workflow`, keyed by `(org_id, topic_id)`, and a change of its
+workflow is answered as for a ref no other organization uses. A board's figures count the tasks of its own
+organization's topic only."""
 
 from __future__ import annotations
 
@@ -52,16 +52,22 @@ def test_the_workflow_of_a_topic_is_neither_read_nor_changed_through_another_org
     # the other organization reads its own topic: no workflow of its own yet
     assert _work(other, subject)["workflow_id"] is None
     theirs = Flow(other).saved()
-    # the first stage keeps one row of `hub.topic_workflow` per ref: theirs is refused and changes nothing
-    assert refusal(assign(other, subject, theirs.id)) == (409, "conflict", {"reason": "in_use"})
+    # their topic is their own: its change is answered as for a ref no other organization uses, never `409 in_use`,
+    # which would tell them that another organization's topic holds the ref (invariant 2)
+    answer = assign(other, subject, theirs.id)
+    assert answer.status_code == 200, answer.text
+    assert "in_use" not in answer.text
     assert _work(desk, subject)["workflow_id"] == ours.id
-    assert _work(other, subject)["workflow_id"] is None
-    rows = desk.rows("SELECT org_id::text, workflow_id::text FROM hub.topic_workflow WHERE topic_id = %s", subject)
-    assert rows == [(desk.org, ours.id)]
+    assert _work(other, subject)["workflow_id"] == theirs.id
+    rows = desk.rows(
+        "SELECT org_id::text, workflow_id::text FROM hub.topic_workflow WHERE topic_id = %s ORDER BY org_id", subject
+    )
+    assert rows == sorted([(desk.org, ours.id), (other.org, theirs.id)])
     listed = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/work").json()
     assert listed == {"topics": [{"topic_id": subject, "workflow_id": ours.id}], "total": 1}
     assert ours.read()["topics"] == 1
-    # the built-in default workflow, which their topic uses, is no change and no refusal
+    assert theirs.read()["topics"] == 1
+    # their topic goes back to the built-in default workflow; ours keeps its own
     assert assign(other, subject, None).status_code == 200
     assert _work(desk, subject)["workflow_id"] == ours.id
     assert _work(other, subject)["workflow_id"] is None
