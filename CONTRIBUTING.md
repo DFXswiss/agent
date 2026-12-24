@@ -933,6 +933,8 @@ Details go in `<details>`.
 
 The language of the title, the details and every other text of a pull request follows the one language rule of this file ("Public repository" at the top); the `DE:` block above is one of its named exceptions.
 
+The pull request of `heavy-results.yml` has no session and carries the first eight characters of the tested commit in the place of the session id; every other rule of this section holds for it.
+
 Exempt: the release pull requests of the release automation (`develop` -> `staging` and `staging` -> `main`, from this repository's own branch, opened by the release bot).
 
 Commit messages: a short English sentence ending with a period.
