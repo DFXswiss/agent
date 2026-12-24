@@ -850,32 +850,15 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 
 ### Rows that end with the records
 
-Amended on 2026-12-24 (#2403): the rows below end with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md), section "What ends when the comments end"; while it is off they work as today.
-A row that ends gets no new work in any package (ADR-2032 section 9, amendment of 2026-12-24): no mirror, comparison, cache or batching; its verdict and package above stay as the record of what held.
+Amended on 2026-12-24 (#2403): with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md) on, the rows below end; a row ends only where the code on develop proves it or that concept names its replacement, and every other row stays.
+A row that ends gets no new work in any package; its verdict and package above stay as the record of what held.
 
-- R-040, R-041: end with the records; the duplicate rule of a review comment, replaced by the uniqueness of the record (`review_once`).
-- R-042 to R-047: end with the records; the guard's check of a review or report comment before `github.comment` posts it, with the posting account it reads first (`a38.check`, `a38_report.check`), both reached only for a review or report body that no record replaced (`comments.comment`).
-- R-048: ends with the records; the review and report comments of a head, for the report gate and the review facts of a merged pull request.
-- R-049: ends with the records; the job set a local CI report comment is verified against, replaced by the record `local_ci`.
-- R-050 to R-052: end with the records; the label `ci` set right before a Review 1 comment and taken back after a failed comment, replaced by nothing.
-- R-055, R-056: end with the records; the defect-free Review 1 comment and its poster's permission before the label `ci`, replaced by the Review 1 record.
-- R-061: ends with the records; the review comments of a merged pull request, replaced by the review records read from the hub (`review_rule.facts`, which takes the hub's records before any comment read).
-
-Rows that stay open until both callers that start the CI gate are shut down:
-
-- R-058: open; the default branch for the start of the CI gate the hub orders (B-028 of [runner-background.md](runner-background.md)), read by its only caller `automerge.dispatch`, which the hub keeps ordering for a head with a clean Review 1 and no light checks (`dispatch_wanted`).
-- R-067: open; the start of `ci-after-review-1.yml` by `pull_update.start_gate` when an update adds the label `ci` to an open draft; the update sends it whether or not the workflow exists and logs a missing one as `absent`.
-- Dropping the CI gate workflow does not end them, since GitHub still gets the read and the start; they end only once the activation of the records shuts down both callers, the hub's order and the start after the label `ci`.
-
-Rows where only a part ends, so they carry no note:
-
-- R-053: the write of `github.comment` stays for every comment that is no record; only the post of a review or report comment ends.
-
-Rows that touch comments and carry no note:
-
-- R-029, R-070: nothing of them ends; they keep giving a session every comment.
-- R-054: nothing of it ends; the labels and the head stay for the rule of the label `ci`, also its refusal on an issue, and only the comment read of R-055 behind it ends.
-- R-059, R-060: nothing of them ends; the repository and its override of the approval policy decide whether the base asks A38 reviews (`review_rule.requirement`), read before the records are chosen, so they serve a rule file, not a review comment.
+- R-040, R-041: end; replaced by the uniqueness of the record (`review_once`).
+- R-042 to R-049: end; the reads of review and report comments and of their checks, replaced by the records of `review.verdict` and `local_ci`.
+- R-050 to R-052: end; the label `ci` around a Review 1 comment, replaced by nothing.
+- R-055, R-056: end; replaced by the Review 1 record (`label_ci`).
+- R-061: ends; `review_rule.facts` takes the hub's records first.
+- R-053: ends in part; only the post of a review or report comment ends.
 
 ### Counts
 

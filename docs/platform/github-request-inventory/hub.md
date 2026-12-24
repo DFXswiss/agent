@@ -616,35 +616,12 @@ Notes to the verdicts:
 
 ### Rows that end with the records
 
-Amended on 2026-12-24 (#2403): the rows below end with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md), section "What ends when the comments end"; while it is off they work as today.
-A row that ends gets no new work in any package (ADR-2032 section 9, amendment of 2026-12-24): no mirror, comparison, cache or batching; its verdict and package above stay as the record of what held.
+Amended on 2026-12-24 (#2403): with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md) on, the rows below end; a row ends only where the code on develop proves it or that concept names its replacement, and every other row stays.
+A row that ends gets no new work in any package; its verdict and package above stay as the record of what held.
 
-- H-32: ends with the records; auto-merge reads the comments for the counted Review 1 and Review 2 and the confirmed class (`automerge/rules/guard.py`).
-- H-33: ends with the records; the files feed only the Markdown-only and carry rules of the review comments; the read of H-16 stays.
-- H-35: ends with the records; the committer time tells whether a review comment is newer than its head.
-- H-36, H-37: end with the records; `REVIEW.md` at the base decides only how the review comments count.
-- H-40: ends with the records; the permission of the poster of a visual review comment, which the record `visual_review` replaces, since the carry by records reads no poster (`automerge/rules/visual_copy.py`, `cover_recorded`).
-- H-59: ends with the records; the text of the older Review 2 comment of a carry, replaced by the review record of the older head.
-
-Rows where only a part ends, so they carry no note:
-
-- H-11: the comment bodies stay for what people write; only the review rows the reader parses from new comments end, because the record writes them.
-- H-38: the two comparisons per declared head of a review comment (`guard_reviews.py`, `covering_review_heads`) end; the two comparisons per reviewed head of the visual baseline carry by records (`guard_reviews.py`, `visual_carried`) stay, because the carry proves ancestry at both ends.
-
-Rows that stay, although they serve a carry of reviews:
-
-- H-39, H-41, H-42: the visual baseline carry by records reads the head's commit, the trees of the baseline directory at both ends and every changed PNG blob (`visual_copy.py`, `_begin` and `_evidence`); the record replaces only the approving comment and its poster's permission, not the evidence that the changed files qualify for the carry.
-
-Rows that stay and name the kept read of a row that ends:
-
-- H-48: it stays in full; the kept read of H-35 that its table row names is not built, since H-35 ends.
-  S6 keeps the committer time of the head from H-48's own read instead, once per commit: `hubfacts.head_time` reads the head's commit only when the repository activity names the push that set the branch to the head, and `head_at` is the newer of that push time and the committer time.
-
-Rows that touch reviews and carry no note:
-
-- H-34: nothing of it ends; the timeline stays for a person's draft hold, whose release then follows the time of the Review 1 record instead of a review comment.
-- H-49 to H-51: nothing of them ends; the feature files of a declared class stay, and only the confirmation line, read with H-32, ends.
-- H-57, H-58, H-60: nothing of them ends; the carry and the scope of a later Review 1 keep their tree and comparison reads, and name the earlier reviews by record instead of by comment ID.
+- H-32: ends; replaced by the review records of the head and the class each confirms.
+- H-40: ends; the carry by records reads no poster (`visual_copy.cover_recorded`).
+- H-59: ends; replaced by the review record of the older head (`carry.review2_counts`).
 
 ### Counts
 

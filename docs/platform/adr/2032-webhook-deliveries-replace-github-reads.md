@@ -255,48 +255,36 @@ Amended on 2026-12-23 (#2187): S1c asks GitHub to redeliver the missing deliveri
 S1c lists and redelivers no organization webhook, since that needs the exception from E-62 and KM-36 that is not granted.
 So the plan's bound of 90 seconds from the listing to the stored redelivery holds for the first 4 of a pass, and a larger burst takes longer ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 
-Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](../pull-request-records.md).
-Each is planned and written for the state with the switch `records_decide` on; while it is off, everything works as today.
-What ends with the comments is no longer optimized: no package adds a mirror, a comparison, a cache or batching for reading or writing A38 review comments, local CI reports, visual reviews, closing comments and notices.
-Among those places are `review_once`, `label_ci`, `review_rule`, `approval_gate`, `a38_report`, the first review of the CI controller, the review facts of the obligations (`POST /v1/device/pr-outcomes`, the concept's step "The record decides") and `gh_a38_review`.
-Other pull requests (#2345, #2347) convert those places as the concept says; no package changes their files.
-In every package from S7 to S12 the review facts come only from the records and the review columns of the hub, never from a mirrored comment.
-These stay GitHub facts: the comments people write by hand, review threads, ordinary GitHub reviews, the release evidence and the owner's Review 2 waiver.
-Every read that serves the head, the base, a rule file, the visual baseline carry or anything else that is not a review comment stays as well, also where it sits beside a read of review comments.
-The rows of the plan whose requests end with the records carry the note "ends with the records" in the plan's parts ([hub.md](../github-request-inventory/hub.md), [runner-operations.md](../github-request-inventory/runner-operations.md) and [runner-background.md](../github-request-inventory/runner-background.md), each in its section "Rows that end with the records").
-No package has a comparison phase (section 3.7, amendment of 2026-12-24).
-The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are.
-The batched read of the merge state (#2385) replaces S6a.
-S3b-2 (#2258) is finished as it is and not extended: ordinary reviews and review threads stay facts of GitHub.
+Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](../pull-request-records.md) and are planned for the switch `records_decide` on; while it is off, everything works as today.
+No package adds a mirror, a comparison, a cache or batching for A38 review comments, local CI reports, visual reviews, closing comments or notices; other pull requests (#2345, #2347) convert those places, and no package changes their files.
+In S7 to S12 the review facts come only from the records and the review columns of the hub; comments people write by hand, review threads, ordinary GitHub reviews, the release evidence and the owner's Review 2 waiver stay GitHub facts.
+A row ends with the records only where the code on develop proves it or the concept names its replacement; such rows stand in the section "Rows that end with the records" of [hub.md](../github-request-inventory/hub.md), [runner-operations.md](../github-request-inventory/runner-operations.md) and [runner-background.md](../github-request-inventory/runner-background.md), and every other row stays.
+No package has a comparison phase (section 3.7); the comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are, and S3b-2 (#2258) is finished as it is and not extended.
 
-Amended on 2026-12-24 (#2403), the order of the packages: the order of the plan's section 8 ("Order and dependencies") is replaced by the order below.
+Amended on 2026-12-24 (#2403), the order of the packages: the order of the plan's section 8 ("Order and dependencies") is replaced by the order below, which follows the counts measured there.
+A package is built only where it relieves `core`, the quota resource that runs out; one that saves only `graphql` requests is not built for now.
+Each figure is derived from the measured counts as the most `core` requests an hour it removes; the plan's section 8 gives the arithmetic.
 
-The plan's section 8 names the code of each step.
+The review facts of merged pull requests (B-035, R-061) end with the records, about 390, in no package of this plan.
 
-0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub`; no new change, only the review facts of the obligations end with the records (B-035 and R-061).
-   The obligation's read of the merged head and base (B-033) and of the rule that applies to the base (B-034, R-059 and R-060) stay, because it reads them before it chooses between the comments and the records.
-1. The first read of `github.update_pull_request` is already answered from the hub's facts through the existing switch `hub_pull_facts`, for the first attempt of an update that sets no draft state and writes its labels, if any, as one replacement; no new change.
-   It needs first the correction of the hub's hand-off after a push to a base branch, which marks the rows of the pull requests on that base as read without reading them, so the facts it serves are not proven fresh until then.
-2. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
-3. The installation scope from deliveries (#2251), after S5b.
-4. The session reads from the mirror, S9b to S9e, on the routes of #2255.
+1. The conflict watch reads the title and text the hub asks for from the round's query (#2442): `core`, at most about 498, an upper bound until the split by caller is measured.
+2. The outcome rounds' state from the hub (switch `rounds_from_hub`): `core`, about 144; the code caps it at 240 per device.
+3. S9b to S9e, for the ref read of `github.commit`: `core`, about 129.
+4. The first read of `github.update_pull_request` from the hub's facts (switch `hub_pull_facts`): `core`, at most about 128, after the hand-off correction of #2427.
+5. S11, the remaining device rounds: `core` and `graphql`, about 260 after steps 1 and 2; it needs the whole mirror.
+6. The installation scope from deliveries (#2251), after S5b: 0 on the installation's `core`, because its rows count against the App's own bucket.
 
-A round of the conflict watch woken by an event that reads only the repositories the events named (switch `keeper_event_scope`) is not built: a link the hub's reader covers is read nowhere already, so a round reads at GitHub only links no delivery covers.
-Which of those a round reads would be a choice of the device, which the hub cannot prescribe while the uncovered links stay sealed to it.
+Not built:
 
-`github.update_pull_request` without the first read R-062 of an update that names neither `draft` nor `labels` is not built: it saves at most one request per executed update.
-How many updates name neither `draft` nor `labels` cannot be counted, because the meter books the pre-check's read, the first read and the read after the writes under the same labels, so the gain is not shown.
+- The batched read of the merge state (#2385, closed without merge): it saves only `graphql` requests, and the full read H-11 it replaced makes only GraphQL requests.
+- S7 for now: the pull reader and its reconciliation read only with GraphQL.
+- A round of the conflict watch that reads only the repositories its events named (`keeper_event_scope`): a covered link is read nowhere already, and which uncovered links a round reads the hub cannot prescribe while they stay sealed to it.
+- `github.update_pull_request` without its first read R-062: it saves at most one request per update, and the meter cannot show how many.
+- `github.push` without the comparison R-090 and `github.commit` without the parent's tree listing R-085: neither saves a request, and the comparison is one per push and also gives the verification of every pushed commit.
 
-`github.push` without the comparison R-090 is not built: the comparison's answer also gives the verification of each pushed commit, and without it one read of the commit replaces it, so no request is saved; the answer of the commit's creation does not keep its verification.
-`github.commit` without the parent's tree listing R-085 is not built: the listing gives the mode and type of every entry, the entries that are no regular files, the parent's tree and whether GitHub cut the listing, while the runner's own record holds only path and blob per session, so it cannot serve the listing exactly.
-`github.commit`, `github.push` and `github.merge_base` keep their reads, because they prepare a write.
+Proposals, not built: the hub's answer names the merged head, the base and the rule decision of a merged pull request (B-033, B-034, which stay with the records), at most about 170; after the session's own push the pushed tip is the next commit's parent, at most about 129, the reads of step 3, which changes behaviour.
 
-Of S7, only the part that would read A38 review comments from the mirror is dropped; the pull reader that stops reading after a delivery stays as planned.
-The review-fact parts of S10 and S11 are dropped, because their rows end with the records; in S10 these are the moves of B-060 to B-065 and B-067 to B-070, in S11 that of B-035; B-033 stays in S11.
-B-028 stays in S11 and is open, as are B-029, R-058 and R-067: dropping the CI gate workflow does not end them, because the hub's order to start the gate (`agent_hub/automerge/store.py`, `dispatch_wanted`) and the start after the label `ci` (`pull_update.start_gate`) still send the read and the start.
-They end only on the condition that the activation of the records shuts down both callers; this decision builds nothing for it.
-S12 has no row of the plan's parts: its read routes keep taking the review rows and review columns the records write, and no route takes a review from a mirrored comment.
-A package that is only a comparison is not built.
+Of S10 the moves of B-060 to B-065 and B-067 to B-070 are dropped, and B-056 and B-057 stay in S10; of S11 the move of B-035 is dropped; S12 has no row of the plan's parts.
 
 ## 10. Open decisions of the owner
 

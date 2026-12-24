@@ -650,14 +650,11 @@ The steps only the owner can take at GitHub, each with its check:
 Each package is one pull request; the order keeps production working after each, and each can be released and rolled back alone.
 A new capability stands behind the feature switch named with it (`src/agent_hub/features.json`); a fix of a defect stands behind none.
 "Compared" means section 3.7 of the ADR: the old read still goes out, its answer is compared with the mirror's, and the differences are counted by cause.
-Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](pull-request-records.md) and are planned for the state with the switch `records_decide` on; while it is off, everything works as today.
-No package has a comparison phase or a comparison week: a package replaces a read directly behind its own switch, or it is deferred (ADR section 3.7, amendment of 2026-12-24).
-The lines "Compared" of the packages below, every removal "after its comparison" and every "after seven clean days" bind no package any more.
-What ends with the comments is no longer optimized: no package adds a mirror, a comparison, a cache or batching for reading or writing A38 review comments, local CI reports, visual reviews, closing comments and notices (ADR section 9, amendment of 2026-12-24).
-In S7 to S12 the review facts come only from the records and the review columns of the hub, never from a mirrored comment; hand-written comments, review threads, ordinary GitHub reviews, the release evidence and the owner's Review 2 waiver stay GitHub facts.
-Every read that serves the head, the base, a rule file, the visual baseline carry or anything else that is not a review comment stays as well, also where it sits beside a read of review comments.
-A row of the parts whose request ends with the records carries the note "ends with the records" in the part's section "Rows that end with the records", and no package plans work for it.
-The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; the batched read of the merge state (#2385) replaces S6a; S3b-2 (#2258) is finished as it is and not extended.
+Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](pull-request-records.md) and are planned for the switch `records_decide` on; while it is off, everything works as today.
+No package has a comparison phase: a package replaces a read directly behind its own switch, or it is deferred, and the lines "Compared" and every "after seven clean days" below bind no package (ADR section 3.7).
+No package adds a mirror, a comparison, a cache or batching for A38 review comments, local CI reports, visual reviews, closing comments or notices; in S7 to S12 the review facts come only from the records.
+A row of the parts ends only where the code on develop proves it or the concept names its replacement; such rows stand in the part's section "Rows that end with the records", and every other row stays.
+The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3b-2 (#2258) is finished as it is and not extended.
 
 ### S0: measure the baseline per call site
 
@@ -945,38 +942,30 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; th
 - The largest savings (the background rounds in S11, the CI poll in S10) come last, because they need every part of the mirror; the order does not take the largest saving first.
 - Every package from S1 on has a switch of its own, so each is rolled back alone by one line; a package that only adds a table is rolled back by its switch too, and its table stays (E-66).
 - S0 is a measurement without a switch and is rolled back by a revert.
-- Amended on 2026-12-24 (#2403): the order above is replaced by the order below (ADR section 9, amendment of 2026-12-24).
+- Amended on 2026-12-24 (#2403): the order above is replaced by the order below, which follows the measured counts (ADR section 9).
+  Measured on 2026-12-24 from 00:00 to 04:00 UTC, the counted requests of the organization's installation: `core` 17 847, `graphql` 3 626.
+  `core` by consumer: outcomes 3 290, `github.commit` 2 560, `keeper` 2 454, `comment` 1 431, `get_pull_request` 1 381, `push` 1 041, `update_pull_request` 1 025, `get_checks` 910, `get_issue` 795, `bundle` 738, `merge_base` 678, `checkout` 601, `get_job_logs` 499.
+  `keeper` by endpoint: `GET pulls/*` 1 902, `pulls/*/files` 286, `*/*` 119, `git/ref/heads/*` 91.
+  outcomes by endpoint: `GET pulls/*` 1 114, `*/*/*` 706, `compare/*` 487, `issues/*/comments` 269, `pulls/*/files` 259, `commits/*` 147, `repos/{r}` 142, `*/*` 130.
+  `github.commit` by endpoint: `POST commits` 531, `blobs` 517, `trees` 489, `GET trees/*` 465, `ref/heads/*` 290, `ref/heads/*/*` 226; `github.push`: `GET compare/*` 517, `PATCH refs` 517.
+  Each figure below is derived from these counts as the most `core` requests an hour a step removes; a step that relieves only `graphql` is not built for now, because the bottleneck is `core`.
+  Ending with the records, in no package of this plan: the review facts of merged pull requests (B-035, R-061), about 390, (487 + 269 + 259 + 147 + 130 + 269) / 4, one pull request read per merged pull taken from its 269 comment reads.
 
-  0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub` (`src/agent_runner/contexts/outcomes.py:228` to `:236`).
-     This step needs no new change; only the review facts of the obligations end with the records, B-035 and R-061 (`src/agent_runner/github/review_rule.py:415` to `:417`).
-     The read of the merged head and base B-033 (`src/agent_runner/contexts/obligations.py:176`) and of the rule that applies to the base B-034, R-059 and R-060 (`src/agent_runner/github/review_rule.py:397`) stay.
-     The obligation reads them before it chooses between the comments and the records ([runner-background.md](github-request-inventory/runner-background.md), [runner-operations.md](github-request-inventory/runner-operations.md)).
-  1. The first read of `github.update_pull_request` is already answered from the hub's facts through the existing switch `hub_pull_facts`, for the first attempt of an update that sets no draft state and writes its labels, if any, as one replacement (`src/agent_runner/github/pull_update.py:106`, `:142` to `:148`; `src/agent_runner/github/hubpull.py:31`).
-     This step needs no new change in itself.
-     It needs first the correction of the hub's hand-off after a push to a base branch, which marks the rows of the pull requests on that base as read without reading them, so the facts it serves are not proven fresh until then; that correction is a pull request of its own.
-  2. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
-  3. The installation scope from deliveries (#2251), after S5b.
-  4. The session reads from the mirror, S9b to S9e, on the routes of #2255.
+  1. The conflict watch reads the title and text the hub asks for from the round's query (#2442), `core`: at most about 498, (1 902 + 91) / 4, an upper bound until the split by caller is measured.
+  2. The outcome rounds' state from the hub (switch `rounds_from_hub`, B-032), `core`: about 144, (1 114 - 2 x 269) / 4; the code caps it at 240 per device.
+  3. S9b to S9e on the routes of #2255, for the ref read of `github.commit` (R-083), `core`: about 129, (290 + 226) / 4.
+  4. The first read of `github.update_pull_request` from the hub's facts (switch `hub_pull_facts`), `core`: at most about 128, 1 025 / 2 / 4; it needs the hand-off correction of #2427 first.
+  5. S11, the remaining device rounds, `core` and `graphql`: about 260 after steps 1 and 2, (2 454 - 1 902 - 91 + 576) / 4; it needs the whole mirror.
+  6. The installation scope from deliveries (#2251), after S5b: 0 on the installation's `core`, because its rows count against the App's own bucket.
 
-  - A round of the conflict watch woken by an event that reads only the repositories the events named (switch `keeper_event_scope`) is not built: a link the hub's reader covers is read nowhere already, so a round reads at GitHub only links no delivery covers (`src/agent_runner/github/watch.py:1457` to `:1462`).
-    Which of those a round reads would be a choice of the device, which the hub cannot prescribe while the uncovered links stay sealed to it.
-  - `github.update_pull_request` without the first read R-062 of an update that names neither `draft` nor `labels` is not built (`src/agent_runner/github/pull_update.py:104` to `:125`, `:239` to `:247`): it saves at most one request per executed update.
-    How many updates name neither `draft` nor `labels` cannot be counted, because the meter books the pre-check's read, the first read and the read after the writes under the same labels, so the gain is not shown.
-    The labels are the type the pre-check and the executor set alike (`src/agent_runner/operations/pipeline.py:686`, `:1299`) and the endpoint without the number (`src/agent_runner/github/quota.py:262` to `:268`).
-  - `github.push` without the comparison R-090 is not built: the comparison's answer also gives the verification of each pushed commit (`src/agent_runner/github/push.py:134` to `:169`).
-    Without it one read of the commit replaces it (`src/agent_runner/github/push.py:245` to `:260`), so no request is saved; the answer of the commit's creation does not keep its verification (`src/agent_runner/github/commit.py:922` to `:924`).
-  - `github.commit` without the parent's tree listing R-085 is not built: the listing gives the mode and type of every entry, the entries that are no regular files, the parent's tree and whether GitHub cut the listing (`src/agent_runner/github/commit.py:238` to `:306`, `:363` to `:371`).
-    The runner's own record holds only path and blob per session (`src/agent_runner/contexts/gittree.py:68` to `:69`, `:84` to `:95`, `:130` to `:145`), so it cannot serve the listing exactly.
-  - `github.commit`, `github.push` and `github.merge_base` keep their reads, because they prepare a write.
-  - Of S7, only the part that would read A38 review comments from the mirror is dropped; the pull reader that stops reading after a delivery stays as planned.
-  - The review-fact parts of S10 and S11 are dropped, because their rows end with the records; in S10 these are the moves of B-060 to B-065 and B-067 to B-070, in S11 that of B-035, while B-033 stays in S11 ([runner-background.md](github-request-inventory/runner-background.md), "Rows per package").
-  - B-028 stays in S11 and is open, as are B-029, R-058 and R-067: dropping the CI gate workflow does not end them, because the hub still orders the start of the gate (`src/agent_hub/automerge/store.py:897` to `:901`, read and start at `src/agent_runner/github/automerge.py:593` to `:601`, R-058 at `:371`).
-    The label update starts it as well (`src/agent_runner/github/pull_update.py:245` to `:246`, `start_gate` at `:269` to `:290`); they end only on the condition that the activation of the records shuts down both callers, which no package of this plan builds.
-  - S12 has no row of the parts: its read routes keep taking the review rows and review columns the records write, and no route takes a review from a mirrored comment.
-  - A package that is only a comparison is not built.
-  - The concept adds one `PATCH` of the link line per created pull request (`src/agent_runner/github/pulls.py:523` to `:539`) and none on an update of the text (`src/agent_runner/github/pull_update.py:112` to `:115`).
-  - The concept adds one dispatch per light workflow and head (`src/agent_hub/prflow/plan.py:279`).
-  - The comment requests of one pull request from its creation to its merge are about 65 today and about 5 with `records_decide` on, an estimate counted from the code paths, not a measurement.
+  - Not built: the batched read of the merge state (#2385, closed without merge), because it saves only `graphql` requests and the full read H-11 it replaced makes only GraphQL requests.
+  - Not built for now: S7, because the pull reader and its reconciliation (H-10, H-11) read only with GraphQL.
+  - Not built, each with its reason in ADR section 9: the event-scoped watch rounds, `github.update_pull_request` without R-062, `github.push` without R-090 and `github.commit` without R-085.
+  - Not avoidable: the comparison R-090 of `github.push`, one per push (517 for 517), which also gives the verification of every pushed commit.
+  - Proposal, not built: the hub's answer names the merged head, the base and the rule decision of a merged pull request of a core repository, at most about 170, (269 + 142 + 269) / 4, the reads of B-033 and B-034, which stay with the records.
+  - Proposal, not built: after the session's own push the pushed tip is the next commit's parent instead of R-083, at most about 129, since min(531, 517) bounds the 516 reads; these are the reads of step 3, and it changes behaviour.
+  - Of S10 the moves of B-060 to B-065 and B-067 to B-070 are dropped and B-056 and B-057 stay; of S11 the move of B-035 is dropped; S12 has no row of the parts.
+  - The concept adds one `PATCH` of the link line per created pull request and one dispatch per light workflow and head.
 
 What the packages add before anything is removed:
 
