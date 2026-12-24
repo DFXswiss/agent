@@ -20,7 +20,7 @@ that may only read it (`fork.route`, HOT-33).
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -67,8 +67,13 @@ async def repository(github: GitHubClient, repo: str, *, write: bool = False) ->
     return found
 
 
-async def writable(github: GitHubClient, repo: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+async def writable(
+    github: GitHubClient, repo: str, *, first: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The repository answer and where a write goes: None for the repository itself, else the fork's data
-    (`fork.route`, HOT-33)."""
+    (`fork.route`, HOT-33). `first` judges the repository answer before the way through a fork is looked for: a write
+    that belongs in the repository itself needs no fork, so a missing one never refuses it."""
     found = await repository(github, repo)
+    if first is not None:
+        await first(found)
     return found, await fork.route(github, repo, found)
