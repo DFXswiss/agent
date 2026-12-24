@@ -1073,8 +1073,8 @@ TESTING_SENTENCES = (
     "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
     "repository into `develop`, whatever it changes (ADR-1921;",
     "then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches",
-    "`check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges "
-    "(ADR-1921).",
+    "`check` of `platform-pr-check` and `static` of `platform-static`; the release gate judges every job of the runs "
+    "of both light workflows (ADR-1921).",
     "The gate dispatches both for every ordinary pull request, and a release pull request takes both from the push "
     "run of its head on every commit.",
     "A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the "
@@ -1085,10 +1085,11 @@ TESTING_SENTENCES = (
     "approval gate's `agent/approval` judges A38.",
     "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
     "`platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it "
-    "from the push run of its head on every commit), and `platform-pr-check`, at most three parts of a few minutes on "
-    "runners of their own and the required job `check` after them, which also runs the fast consistency tests of "
-    "`tests/platform/light-consistency.json` and, when the change touches what "
-    "the release build reads, the release build checks of the web client (`make platform-web-check`).",
+    "from the push run of its head on every commit), and `platform-pr-check`, three parts on runners of their own and "
+    "the required job `check` after them, which runs no test and is green only when every part is green.",
+    "Its part `platform tests` runs the fast consistency tests of `tests/platform/light-consistency.json`, and its "
+    "part `release build`, when the change touches what the release build reads, the release build checks of the web "
+    "client (`make platform-web-check`).",
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
 TESTING_WRONG = (

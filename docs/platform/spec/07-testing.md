@@ -1009,7 +1009,7 @@ Until the gate has posted `agent/approval` on this repository's pull
 requests into `develop` (not yet on 2026-12-12), nothing judges A38 there: the person who merges checks the review
 comments valid for the head and its light checks by hand (ADR-871, phase-3 addendum).
 Auto-merge (ADR-695) and every merge of the platform require the workflows and checks that `lifecycle` of
-`.github/pr-guard.json` names, `check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges (ADR-1921).
+`.github/pr-guard.json` names, `check` of `platform-pr-check` and `static` of `platform-static`; the release gate judges every job of the runs of both light workflows (ADR-1921).
 A required workflow or job without a run for the head is missing, and a skipped, cancelled or running one does not pass.
 The gate dispatches both for every ordinary pull request, and a release pull request takes both from the push run of its head on every commit.
 A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and
@@ -1023,7 +1023,8 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it from the push run of its head on every commit), and
-`platform-pr-check`, at most three parts of a few minutes on runners of their own and the required job `check` after them, which also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
+`platform-pr-check`, three parts on runners of their own and the required job `check` after them, which runs no test and is green only when every part is green.
+Its part `platform tests` runs the fast consistency tests of `tests/platform/light-consistency.json`, and its part `release build`, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
 For a feature PR that changes what they read, `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`); for any other it runs only the Python checks of the E2E harness ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
 A release branch push runs only light checks ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)): `platform-static` runs the Python lint and types alone, `platform-pr-check` the JSON, Markdown and platform consistency checks; the web release build checks run there only on a dispatch and in the merge queue.
 The release head gets those commands in the jobs `web`, `vitest` and `e2e static` of `platform-web.yml`, which the release suites call on `staging` and the release gate requires before `main`.

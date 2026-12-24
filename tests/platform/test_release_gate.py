@@ -60,7 +60,7 @@ SUITE_CONTEXTS = {workflow: f"{CONTEXT} / {name}" for workflow, name in HEAVY.it
 ALL_CONTEXTS = {CONTEXT, *SUITE_CONTEXTS.values(), *RECORD_CONTEXTS.values()}
 JOBS = {
     "platform-static.yml": ["static"],
-    "platform-pr-check.yml": ["check"],
+    "platform-pr-check.yml": ["platform tests", "web checks", "release build", "check"],
     "test.yml": ["pytest 1/4", "pytest 2/4", "pytest 3/4", "pytest 4/4", "timing", "pytest"],
     "platform-runner.yml": ["plan", "platform tests 1/39", "guest-linux / guest-linux", "combine"],
     "platform-web.yml": ["web", "vitest", "e2e static"],
@@ -1238,6 +1238,47 @@ def test_a_light_check_counts_for_the_overall_status_without_a_status_of_its_own
     assert run.rows()[LIGHT[workflow]]["state"] == "pending"
     runs[workflow] = [run_of(5000, "failure", "push")]
     run = run_release_gate(tmp_path / "failed", runs=runs, jobs=jobs)
+    assert run.final() == "failure"
+
+
+@pytest.mark.parametrize("workflow", sorted(LIGHT))
+def test_the_jobs_of_a_light_run_are_the_jobs_of_its_workflow(workflow: str) -> None:
+    """`JOBS` of a light workflow holds every job of the workflow by the name the jobs API gives it (`name`, else the
+    key): the gate judges every one of them, so the model must not leave a part out."""
+    jobs = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
+    assert sorted(JOBS[workflow]) == sorted(str(job.get("name", key)) for key, job in jobs.items())
+
+
+PARTS = ("platform tests", "web checks", "release build")
+"""The parts of platform-pr-check, which run before its job `check`."""
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_a_staging_run_of_the_light_check_whose_parts_decided_they_are_not_needed_passes(
+    tmp_path: Path, event: str
+) -> None:
+    """A push run on staging (or a dispatch on staging) of platform-pr-check: `web checks` and `release build` decide in
+    their second step that the run does not need their work and end `success`, so all four jobs are `success` and the
+    gate passes the light item and the head."""
+    runs, jobs = green_runs()
+    run_id = runs["platform-pr-check.yml"][0]["id"]
+    runs["platform-pr-check.yml"] = [{**run_of(run_id, "success", event), "head_branch": "staging"}]
+    jobs[str(run_id)] = [{"name": job, "conclusion": "success"} for job in JOBS["platform-pr-check.yml"]]
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
+    assert run.rows()[LIGHT["platform-pr-check.yml"]]["state"] == "success"
+    assert run.final() == "success"
+
+
+@pytest.mark.parametrize("conclusion", ["skipped", "failure", "cancelled"])
+@pytest.mark.parametrize("part", PARTS)
+def test_a_light_run_with_a_part_skipped_or_failed_fails_the_gate(tmp_path: Path, part: str, conclusion: str) -> None:
+    """A part that stands skipped (a job condition that leaves it out of a staging run) or failed fails the light item
+    and the head, even when the run itself and its job `check` concluded `success`: the gate judges every job."""
+    runs, jobs = green_runs()
+    run_jobs = jobs[str(runs["platform-pr-check.yml"][0]["id"])]
+    next(job for job in run_jobs if job["name"] == part)["conclusion"] = conclusion
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
+    assert run.rows()[LIGHT["platform-pr-check.yml"]]["state"] == "failure"
     assert run.final() == "failure"
 
 
