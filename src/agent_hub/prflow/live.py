@@ -259,6 +259,11 @@ _NOT_WAITING = 403
 """GitHub's answer to the approval of a run that no longer waits (also of one that may not be approved): the run is
 read again to tell them apart (`GitHubWriter._released`)."""
 _PER_PAGE = 100
+PLATFORM_CI = "platform_ci"
+"""The refusal of a start or re-run of GitHub workflows of a repository whose light checks the platform runs itself
+(`light.PLATFORM`): the CI controller starts them on the Review 1 record, and no runner takes its GitHub jobs."""
+PLATFORM_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun"})
+"""The writes that start a workflow again (`GitHubWriter.write`); a cancellation or approval starts none."""
 
 
 _LIFECYCLE = frozenset({"reopened", "base_ref_changed", "base_ref_force_pushed"})
@@ -368,6 +373,9 @@ class GitHubWriter:
         # The planner no longer emits these intents for a manual retry. Refuse older queued writes too.
         if write.kind in {"ci_rerun", "ci_recover"} and light.manual_retry(write.repo):
             raise WriteRefused("manual_retry")
+        # nor for a repository whose light checks the platform runs itself: no GitHub workflow of it is started
+        if write.kind in PLATFORM_KINDS and light.platform_runs(write.repo):
+            raise WriteRefused(PLATFORM_CI)
         handler = handlers.get(write.kind)
         if handler is None:
             raise WriteRefused("unknown_kind")

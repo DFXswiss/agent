@@ -3,6 +3,7 @@ repository, the hub's copy of `$defs/light` of `contracts/workflow-dispatch.json
 `github.workflow_dispatch` names as light checks; a test keeps both equal). The hub sees the core repositories' pull
 requests in the clear (ADR-1137), so the coordinator's job names the repository, the branch and these workflows.
 
+`platform_runs(repo)`: whether the platform runs the light checks of a repository itself (`PLATFORM`), no workflow.
 `workflows_of(repo)`: the light workflows of a repository (its name in any case), none for another one.
 `takes_base(repo, workflow)`: whether a light workflow also takes the input `base`, as its repository's gate passes it.
 """
@@ -28,6 +29,21 @@ the change touches); every light workflow takes `pr` and `head`."""
 def manual_retry(repo: str) -> bool:
     """The automatic jobs of this repository already allocate its whole per-update budget (ADR-1467)."""
     return repo.lower() == "dfxswiss/agent"
+
+
+PLATFORM: frozenset[str] = frozenset({"dfxswiss/backend"})
+"""The repositories whose light checks the platform runs itself (lower case): the light checks of `.agent/ci.json` on
+the base (for DFXswiss/backend `agent/format`, `agent/checks` and their aggregate `agent/ci`), which the CI controller
+holds until the clean Review 1 record of the head and then starts (`agent_runner.ci.controller`, `_review1` answers
+`BY_RECORD`). No runner takes the GitHub Actions jobs of DFXswiss/backend any more, so the light workflows its trusted
+`.github/pr-guard.json` names would only queue: the hub dispatches, recovers and re-runs no GitHub workflow of such a
+repository (`agent_hub.prflow.plan`, `agent_hub.prflow.dispatch`). DFXswiss/agent's `.agent/ci.json` names a light
+check as well, but its light workflows run on GitHub's runners, so it is not listed."""
+
+
+def platform_runs(repo: str) -> bool:
+    """Whether the platform runs the light checks of `repo` itself (`PLATFORM`), its name in any case."""
+    return repo.lower() in PLATFORM
 
 
 def workflows_of(repo: str) -> tuple[str, ...]:

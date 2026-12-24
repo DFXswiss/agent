@@ -57,6 +57,10 @@ them:
   (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `pending`, not `failed`.
   Review 2 waits for green light checks, as today. An unreadable light state asks a person (`ask`,
   `light_unreadable`).
+- None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
+  platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own checks of
+  `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, and a red check of
+  the platform is fixed (`fix_checks`), never re-run on GitHub.
 - `ready`: a draft whose assessment allows Ready (ADR-1298) and holds nothing.
 - `merge_request`: a Ready pull request whose assessment allows the merge, handed to the single merge executor, which
   revalidates everything at execution. A release step goes there too, flagged `needs_person`: only a person's approval
@@ -387,8 +391,8 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
     if assessment.light == "failed":
         _red(view, assessment, done, now, want)
         return
-    if assessment.light != "missing":
-        return
+    if assessment.light != "missing" or light.platform_runs(view.repo):
+        return  # the platform's own light checks start on the record (`light.PLATFORM`): no workflow to dispatch
     # while the records decide, a key and a mark of their own (module docstring); off, exactly the intents before
     attempt = f"{cycle_attempt(view)}{RECORDS if done.records else ''}"
     marked = {RECORDS: "true"} if done.records else {}
@@ -403,8 +407,8 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
 
 def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
     """A red light check: re-run once, then fix only once the re-run is red again or had its time (ADR-1467 §2)."""
-    if light.manual_retry(view.repo):
-        want("fix_checks")
+    if light.manual_retry(view.repo) or light.platform_runs(view.repo):
+        want("fix_checks")  # a check of the platform is no GitHub run to re-run (`light.PLATFORM`)
         return
     rerun = intent_key(view.repo, view.number, view.head_sha, "ci_rerun")
     if rerun not in done.keys:
