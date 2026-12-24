@@ -502,7 +502,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/ATTENTION-STATE.md: the task's attention record (null while the hub has none); only in the rows of GET /v1/workgroups/{wg}/tasks"
+          "description": "contracts/changes/ATTENTION-STATE.md: the task's attention record (null while the hub has none); optional on the task row: a route whose answer carries it says so in its own response schema (GET /v1/workgroups/{wg}/tasks, GET /v1/orgs/{org}/boards/{board}/view, GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards, GET /v1/orgs/{org}/boards/{board}/backlog, GET /v1/orgs/{org}/boards/{board}/backlog/tasks, GET /v1/orgs/{org}/topics/{topic}/timeline, GET /v1/orgs/{org}/session-starts)"
         },
         "pr_links": {
           "type": "integer",
@@ -2698,11 +2698,17 @@
         "task.due",
         "sprint.state",
         "task.agent_offer",
-        "automation.notice"
+        "automation.notice",
+        "deploy.attention"
       ]
     },
     "notification_ref": {
       "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^deploy:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{64}$",
+          "description": "deploy.attention (ADR-849 section 7): deploy:<target>:<request ID>, an open deploy request that waits for the recipient's approval"
+        },
         {
           "$ref": "../common.json#/$defs/uuid"
         },
@@ -2790,6 +2796,24 @@
     "notification_detail": {
       "description": "the hub's split of ref per kind (03-api.md section 4.9, agent_hub.notifications.view); null for a ref of another form",
       "anyOf": [
+        {
+          "type": "object",
+          "description": "deploy.attention (ADR-849 section 7): the target and the request ID of an open deploy request",
+          "properties": {
+            "target": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "request": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "target",
+            "request"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "description": "task.idle, task.failed, rotation.required: no reference",
@@ -3410,7 +3434,8 @@
             "workgroup_settings",
             "org_skills",
             "messages",
-            "milestone"
+            "milestone",
+            "deploy"
           ]
         },
         "org": {
@@ -3440,6 +3465,15 @@
         "with": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "messages (ADR-1050 C5): the other person of the conversation"
+        },
+        "deploy_target": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "kind deploy (ADR-849 section 7): the target of the approval page /deploy/<deploy_target>/<request>"
+        },
+        "request": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "kind deploy (ADR-849 section 7): the request ID of the approval page"
         }
       },
       "required": [
@@ -6559,10 +6593,26 @@
     },
     "start_task": {
       "type": "object",
-      "description": "one task of the start tree (ADR-715): its row, the caller's pin (null without one) and its creator (null when the hub knows none)",
+      "description": "one task of the start tree (ADR-715): its row with its attention record (`task.attention`, null without a record), the caller's pin (null without one), its creator (null when the hub knows none) and its group on the page (`group`, from the record's `work_state`: merge and waiting `waiting`, working `running`, noagent `noagent`, done `finished`; null without a record or state); `attention` and `group` are absent from an older hub",
       "properties": {
         "task": {
           "$ref": "#/$defs/task_row"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "waiting",
+                "running",
+                "noagent",
+                "finished"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "pinned_at": {
           "anyOf": [
@@ -6589,6 +6639,67 @@
         "task",
         "pinned_at",
         "creator"
+      ],
+      "additionalProperties": false
+    },
+    "start_count": {
+      "type": "object",
+      "description": "the figures of one creator's card in the start tree (ADR-715 addendum of 2026-12-23), counted by the hub over the listed tasks: `tasks` the distinct tasks of the creator (never main sessions), `groups` its tasks per group (null while a task of the creator has no group); the creator as in `start_task`, its card's key is its session where named, else its kind and ID, else unknown",
+      "properties": {
+        "creator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/start_creator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tasks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "groups": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "waiting": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "running": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "noagent": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "finished": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "waiting",
+                "running",
+                "noagent",
+                "finished"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "creator",
+        "tasks",
+        "groups"
       ],
       "additionalProperties": false
     },
@@ -7000,7 +7111,7 @@
       }
     },
     "pr_untold": {
-      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, the hub's reader that does not keep the repository of the link's covered pull request current with its cause as read, a named pull request of a covered repository that the hub's records do not tie to the watching task (untied, read by no device), no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
+      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, the hub's reader that does not keep the repository of the link's covered pull request current with its cause as read, a named pull request of a covered repository that the hub's records do not tie to the watching task (untied, read by no device), no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task - except a closed task's link whose named pull request the hub's own read could not read (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): reason reader with the cause as read, since the last report that read the link or its creation",
       "anyOf": [
         {
           "type": "object",
@@ -7048,7 +7159,7 @@
             },
             "read": {
               "$ref": "#/$defs/auto_merge_read_detail",
-              "description": "ADR-1316 P3 and section 4: only with the reason reader - why the hub's reader does not keep the repository of the link's covered pull request current (its App missing or refused, its guard's hold, or its newest failed read with GitHub's code, status, message and the points remaining), source hub"
+              "description": "ADR-1316 P3 and section 4: only with the reason reader - why the hub's reader does not keep the repository of the link's covered pull request current (its App missing or refused, its guard's hold, or its newest failed read with GitHub's code, status, message and the points remaining), source hub; for a closed task's link (ADR-1316 D-2) the hub's own read of its named pull request: the App client's code as the reader records it (invalid_answer also for an answer of another form), not_installed, not_configured without an App, failed before GitHub named the installation's repositories once, or rate_limited (also a hold of the budget, with reset_at), at the time of that read"
             }
           },
           "required": [
@@ -11708,7 +11819,8 @@
             "auto_merge",
             "merge_order",
             "coordinator",
-            "release"
+            "release",
+            "records_outside"
           ]
         },
         "grant_id": {

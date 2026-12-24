@@ -1,12 +1,12 @@
 """U-RUN-github (ADR-2032, the hub's switch `pr_outcomes_book`): what the conflict watch keeps of a link whose outcome
 the hub covers (`agent_runner.github.watch`, step 12: `_hub_pull`, `_keep_covered`, `covered_outcome`, `covered_pull`,
-`keep_covered_of`), the wait of the outcome round's first pass for the watch's first assignment
+`keep_covered_of`, `uncovered`), the wait of the outcome round's first pass for the watch's first assignment
 (`agent_runner.contexts.outcomes.after_first_assignment`), and the review facts of a covered merge
 (`agent_runner.contexts.obligations.read` with the head and base the hub named).
 
-Red on the old state: the watch kept no coverage, so the outcome round read a close, an outdated row and every link that
-left the assignment at GitHub, read the merged pull request again for its review facts, and read it once more for every
-repeated `read_reviews`.
+Red on the old state: the watch kept no coverage, so the outcome round read a close, an outdated row and every merge
+that left the assignment at GitHub, read the merged pull request again for its review facts, and read it once more for
+every repeated `read_reviews`.
 """
 
 from __future__ import annotations
@@ -97,27 +97,57 @@ def test_the_hubs_coverage_is_parsed_only_where_the_hub_names_it() -> None:
     assert parsed("merged", covered=True, covered_ended_at="soon").covered_ended_at is None
 
 
-def test_a_covered_link_is_kept_past_its_assignment_and_ends_with_the_switch() -> None:
-    kept = watch.memory(SimpleNamespace())
+def test_a_covered_link_ends_once_a_current_assignment_no_longer_covers_it() -> None:
+    """Red on the old state: a covered open link that left the assignment kept its entry, so the outcome round read it
+    nowhere while the hub's watch no longer asked any device for it."""
+    context = SimpleNamespace()
+    kept = watch.memory(context)
     assert not kept.assigned.is_set()
     watch._keep_covered(kept, [link(parsed())])
     assert (kept.covered, kept.assigned.is_set()) == ({}, True)  # nothing covered: the first assignment is signalled
-    watch._keep_covered(kept, [link(parsed(covered=True, covered_ended_at=None, served_until=UNTIL_TEXT))])
+    assert kept.uncovered == {}  # a link never covered ends no coverage
+    clean = link(parsed(covered=True, covered_ended_at=None, served_until=UNTIL_TEXT))
+    watch._keep_covered(kept, [clean])
     assert kept.covered == {KEY: covered("clean")}
-    watch._keep_covered(kept, [])  # the link left the assignment: kept
-    assert kept.covered == {KEY: covered("clean")}
+    # the link left the assignment: the hub books its end without this watch's report, so the round reads it again
+    watch._keep_covered(kept, [])
+    assert (kept.covered, watch.uncovered(context, KEY)) == ({}, watch.UNASSIGNED)
+    assert watch.uncovered(context, KEY) is None  # told once
+    watch._keep_covered(kept, [clean])
+    watch._keep_covered(kept, [link(parsed(covered=True, served_until=UNTIL_TEXT), OTHER)])  # another link instead
+    assert (list(kept.covered), kept.uncovered) == ([OTHER], {KEY: watch.UNASSIGNED})
+    watch._keep_covered(kept, [clean])  # covered again: why it ended no longer holds
+    assert (list(kept.covered), kept.uncovered) == ([KEY], {OTHER: watch.UNASSIGNED})
+    kept.uncovered.clear()
     # still assigned, no state of the hub's reader: the hub books nothing for it and takes the device's report again,
     # so the round reads it as before
     watch._keep_covered(kept, [link(None)])
-    assert kept.covered == {}
+    assert (kept.covered, kept.uncovered) == ({}, {KEY: watch.UNSERVED})
     watch._keep_covered(kept, [link(parsed("closed", covered=True, covered_ended_at=ENDED_TEXT))])
     watch._keep_covered(kept, [link(None)])  # a close is no merge: read as before too
     assert kept.covered == {}
     watch._keep_covered(kept, [link(parsed("merged", covered=True, covered_ended_at=ENDED_TEXT))])
+    kept.uncovered.clear()
     watch._keep_covered(kept, [link(None)])  # a merge stays: it is final
-    assert kept.covered == {KEY: covered("merged", ENDED, None)}
+    watch._keep_covered(kept, [])  # also when it leaves the assignment
+    assert (kept.covered, kept.uncovered) == ({KEY: covered("merged", ENDED, None)}, {})
     watch._keep_covered(kept, [link(parsed("merged"))])  # named without `covered`: the switch is off
-    assert kept.covered == {}
+    assert (kept.covered, kept.uncovered) == ({}, {KEY: watch.UNCOVERED})
+    watch._keep_covered(kept, [link(parsed("merged"))])  # nothing covered: nothing ends again
+    assert kept.uncovered == {KEY: watch.UNCOVERED}
+
+
+def test_a_hub_that_cannot_be_asked_ends_no_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
+    context = SimpleNamespace()
+    kept = watch.memory(context)
+    kept.covered[KEY] = covered("clean")
+
+    async def unasked(deliverer: Any) -> None:
+        return None
+
+    monkeypatch.setattr(watch, "assignment", unasked)
+    assert asyncio.run(watch.run_once(SimpleNamespace(env=SimpleNamespace(context=context)))) == 0
+    assert (kept.covered, kept.uncovered, kept.assigned.is_set()) == ({KEY: covered("clean")}, {}, False)
 
 
 @pytest.mark.parametrize(
@@ -148,9 +178,10 @@ def test_the_outcome_round_takes_only_what_the_hub_names(
 def test_only_a_covered_merge_names_its_head_and_base_and_the_round_drops_what_it_no_longer_works_on() -> None:
     context = SimpleNamespace()
     watch.memory(context).covered.update({KEY: covered("merged", ENDED), OTHER: covered("clean")})
+    watch.memory(context).uncovered.update({KEY: watch.UNSERVED, OTHER: watch.UNASSIGNED})
     assert (watch.covered_pull(context, KEY), watch.covered_pull(context, OTHER)) == ((HEAD, "main"), None)
     watch.keep_covered_of(context, {KEY})
-    assert list(watch.memory(context).covered) == [KEY]
+    assert (list(watch.memory(context).covered), list(watch.memory(context).uncovered)) == ([KEY], [KEY])
 
 
 def test_the_first_round_waits_for_the_first_assignment_at_most_one_round() -> None:

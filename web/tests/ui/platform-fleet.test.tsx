@@ -259,6 +259,14 @@ describe('platform overview: the landing page', () => {
     expect(hint).toHaveClass('col-span-2', 'md:col-span-1');
     expect(tile('low')).toHaveTextContent(/^Devices with low capacity1$/);
     expect(within(tile('low')).getByText('1')).toHaveAttribute('data-tone', 'warn');
+    // from `lg` every tile in one row, one column per tile the hub sends (#2269); below it they wrap
+    const row = tile('devices').parentElement!;
+    expect(row.parentElement).toBe(screen.getByTestId('platform-fleet.tiles'));
+    expect(row).toHaveClass('grid', 'lg:grid-flow-col', 'lg:grid-cols-none', 'lg:auto-cols-fr');
+    // the filters stand inside the card of the devices they filter, no card of their own (#2269)
+    expect(screen.getByTestId('platform-fleet.filters').closest('section')).toBe(
+      screen.getByTestId('platform-fleet.devices.section'),
+    );
     // the figures of the hub (and the listed devices it flags as low on capacity); no tile of a paused count apart
     // from the online one and no figure "VMs that need attention"
     expect(
@@ -722,6 +730,16 @@ describe('platform overview: one device', () => {
     expect(
       groups.map((node) => within(node).getByTestId('platform-fleet.group.vms').getAttribute('data-open')),
     ).toEqual(['true', 'false', 'false', 'false', 'false', 'false', 'true']);
+    // from `lg` the groups stand two by two, and an opened one (its disclosure `data-open` true) takes the whole width
+    // of its row (#2269); jsdom applies no `:has`, so the classes and the attribute they read are checked
+    const grid = screen.getByTestId('platform-fleet.groups');
+    expect(grid).toHaveClass('grid', 'lg:grid-cols-2');
+    expect(grid).not.toHaveClass('grid-cols-2');
+    for (const node of groups) {
+      expect(node.parentElement).toBe(grid);
+      expect(node).toHaveClass('lg:has-[[data-open=true]]:col-span-2');
+      expect(node).not.toHaveClass('col-span-2');
+    }
     expect(screen.getAllByTestId('platform-fleet.vm')).toHaveLength(3);
     const vm = within(group('agent')).getAllByTestId('platform-fleet.vm')[0]!;
     // a VM is named by what it is; its state is a word, never the code; its ID is behind the copy control
@@ -874,10 +892,18 @@ describe('platform overview: one device', () => {
       },
       images: ['work-2026.12.20'],
       assignment_cap: { cpus_max: 1, roles: ['browser', 'session', 'task'] },
-      // the hub names the pull request of one check for the reader's own organization; the other it keeps none for
+      // the hub names the pull request of one check for the reader's own organization; the other it keeps none for;
+      // the third belongs to a VM of another session that drew the same ID as the starting one: never shown on it
       ci_pulls: [
-        { vm_id: 'wvm-c1000001', sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 },
-        { vm_id: 'wvm-c1000004', sha: 'd'.repeat(40), repo: null, number: null },
+        { vm_id: 'wvm-c1000001', session_id: OWNER, sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 },
+        { vm_id: 'wvm-c1000004', session_id: OWNER, sha: 'd'.repeat(40), repo: null, number: null },
+        {
+          vm_id: 'wvm-c1000004',
+          session_id: '01930099-0000-7000-8000-000000000099',
+          sha: 'e'.repeat(40),
+          repo: 'dfxswiss/other',
+          number: 7,
+        },
       ],
       work_state: {
         queued: 4,

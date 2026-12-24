@@ -51,6 +51,13 @@ minute. It decides nothing and exempts nothing; it shows whether a slow statemen
 were saturated (the shards run two workers beside the PostgreSQL service on one runner), so its cause is told apart by
 evidence.
 
+**Process.** The line also names how long the garbage collector of this process stopped it while the statement was being
+timed (`gc=<ms>/<collections>`, `COLLECTIONS`), and when the statement ended (`ended=`, UTC), which finds its line in
+the server's log. The budget is measured in the hub's process: a collection holds every thread of it, so a statement the
+server answered at once is slow there by the length of the collection. For an `executemany` it adds that word
+(`batched`): the hub times the whole batch, while the server's log names each row's statement alone. This decides
+nothing and exempts nothing either.
+
 Only a test of the timing machinery itself makes a statement slow on purpose (`pg_sleep` on the server) to prove that
 the line is written. It takes exactly the records it caused with `SlowStatements.take`, which fails when they are
 missing; every other record still fails the test. Only the files of `TAKERS` may take a record: the fixture
@@ -62,6 +69,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import functools
+import gc
 import json
 import logging
 import os
@@ -70,10 +78,12 @@ import sys
 import threading
 import time
 import warnings
+from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -123,15 +133,19 @@ def _real(filename: str) -> str:
 class Origin:
     """Where a slow statement was run (module docstring, "Origin"): the innermost frame of the hub's own code outside
     its plumbing (`hub`, None when there is none) and the innermost frames of the tests (`tests`); with `machine` also
-    the pressure of the machine when its record was made (`pressure`, module docstring, "Machine")."""
+    the pressure of the machine when its record was made (`pressure`, module docstring, "Machine"), and with `process`
+    the collector's share of it and its end (`collected`, module docstring, "Process")."""
 
     hub: str | None
     tests: tuple[str, ...]
     machine: str | None = None
+    process: str | None = None
 
     def text(self) -> str:
         where = f"hub {self.hub or 'none'}; test {' < '.join(self.tests) or 'none'}"
-        return f"[{where}; machine {self.machine}]" if self.machine else f"[{where}]"
+        for name, found in (("machine", self.machine), ("process", self.process)):
+            where += f"; {name} {found}" if found else ""
+        return f"[{where}]"
 
 
 PRESSURE = Path("/proc/pressure")
@@ -166,6 +180,47 @@ def pressure(root: Path = PRESSURE) -> str:
     )
 
 
+COLLECTIONS: deque[tuple[float, float]] = deque(maxlen=256)
+"""The start and end (`time.perf_counter`) of the last garbage collections of this process that took
+`COLLECTION_SECONDS` or longer (`collecting`)."""
+COLLECTION_SECONDS = 0.001
+_COLLECTING: list[float] = []
+"""The start of the collection that runs now."""
+
+
+def collecting(phase: str, info: dict[str, int]) -> None:
+    """The callback of the garbage collector (`gc.callbacks`, `install`): no lock and next to no work, because it runs
+    in whatever thread allocates, also in the middle of a statement. Collections never nest."""
+    now = time.perf_counter()
+    if phase == "start":
+        _COLLECTING[:] = [now]
+    elif _COLLECTING:
+        begun = _COLLECTING.pop()
+        if now - begun >= COLLECTION_SECONDS:
+            COLLECTIONS.append((begun, now))
+
+
+def collected(record: logging.LogRecord, now: float) -> str:
+    """How long collections stopped the process during the statement of `record`, which ended at `now`
+    (`time.perf_counter`), their number, and the time of its end (module docstring, "Process")."""
+    ended = datetime.fromtimestamp(record.created, UTC).strftime("%H:%M:%S.%f")[:-3]
+    args = record.args
+    if not isinstance(args, tuple) or len(args) < 2 or not isinstance(args[1], float):
+        return f"gc=n/a ended={ended}"
+    begun = now - args[1] / 1000
+    held = [min(end, now) - max(start, begun) for start, end in list(COLLECTIONS) if end > begun and start < now]
+    return f"gc={sum(held) * 1000:.1f}ms/{len(held)} ended={ended}"
+
+
+def batched(frame: FrameType | None) -> bool:
+    """The statement whose record is made below `frame` is an `executemany` of the hub's cursor: that method called
+    `statement_done`."""
+    while frame is not None and frame.f_code is not timing.statement_done.__code__:
+        frame = frame.f_back
+    caller = None if frame is None else frame.f_back
+    return caller is not None and caller.f_code is timing.TimedCursor.executemany.__code__
+
+
 def _where(frame: FrameType, path: str, root: str) -> str:
     return f"{os.path.relpath(path, root)}:{frame.f_lineno} in {frame.f_code.co_name}"
 
@@ -190,7 +245,9 @@ def stamp(record: logging.LogRecord) -> None:
     """Give a record that `statement_done` wrote its `Origin`, read in the thread that writes it; once."""
     if hasattr(record, ORIGIN) or record.funcName != "statement_done" or _real(record.pathname) != _TIMING:
         return
-    setattr(record, ORIGIN, replace(origin(sys._getframe(1)), machine=pressure()))
+    process = collected(record, time.perf_counter())  # first: the clock runs on
+    process += " executemany" if batched(sys._getframe(1)) else ""
+    setattr(record, ORIGIN, replace(origin(sys._getframe(1)), machine=pressure(), process=process))
 
 
 def describe(record: logging.LogRecord) -> str:
@@ -467,11 +524,14 @@ _AT_EXIT: list[bool] = []
 
 def install() -> None:
     """Make `ROUTER` a filter of the timing logger for the rest of the run, with `_always_warns` (`pytest_configure` of
-    `tests/platform/conftest.py`, before any test file is collected), and register the last check at the
+    `tests/platform/conftest.py`, before any test file is collected), time the garbage collections (`collecting`), and
+    register the last check at the
     process's exit (`at_exit`)."""
     if ROUTER not in timing.LOG.filters:
         timing.LOG.addFilter(ROUTER)
     timing.LOG.isEnabledFor = _always_warns  # type: ignore[method-assign]
+    if collecting not in gc.callbacks:
+        gc.callbacks.append(collecting)
     if not _AT_EXIT:
         _AT_EXIT.append(True)
         _BASELINE.update(threading.enumerate())

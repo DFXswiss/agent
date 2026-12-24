@@ -12,7 +12,9 @@ hub's Ready of the core repositories:
    outcome. A Ready older than `store.LIVE_WINDOW` is `expired`; one of a repository the organization lists now, or one
    the installation no longer reaches (`outside_ready.reached`, the process's scope from memory), is `stale`, and so
    is one whose fresh read names the pull request out of draft already (#2549: someone else marked it ready, so the
-   hub's Ready has nothing left to do and never waits for it). While the organization's writer is not available
+   hub's Ready has nothing left to do and never waits for it). While the process's scope is not built or does not know
+   the installation's repositories yet (`github_access.Scope.known`, right after a start of the hub) it waits instead
+   of deciding on an empty scope. While the organization's writer is not available
    (`live.WRITER`, registered by the hub's start, `prflow.ready_writer`) it waits. The hub's newest read and the records
    are asked again (`outside_ready.reason`, for the account the session acted as): a read that is not fresh or does
    not read waits for the reader's next one, any other refusal is `stale`. Then it is claimed (`claimed`) with the node
@@ -22,18 +24,24 @@ hub's Ready of the core repositories:
    another head than the decided one, a push came between the read and the write, and the writer puts the pull request
    back to draft at once (`draft_hold`, ADR-1298: no unreviewed head leaves draft) - `reverted`, or
    `refused:revert_<code>` and `revert_failed` when that way back fails. An answer without the head is `UNCONFIRMED`
-   (#2549): the write may have marked a newer head ready, so the next read is compared once (step 4).
-3. A second transaction records the outcome: `done`, `reverted`, `unconfirmed`, `refused:<code>` or `failed`.
+   (#2549): the write may have marked a newer head ready, so the next read is compared once (step 4). So is an error
+   the writer does not name, which may come after the write (Review 1 of #2549, as `prflow.ready` compensates an
+   unclear outcome).
+3. A second transaction records the outcome: `done`, `reverted`, `unconfirmed` or `refused:<code>`.
 4. The comparison, as `prflow.ready` compares an answer without its head with the reader's head: the first read that
    started after the outcome `UNCONFIRMED` turns it into `COMPARE` (`outside_read.WRITE`). A pass takes at most `LIMIT`
    such rows (`COMPARED`, partial index `pull_record_pull_compare`), holds each as in step 1 and decides it from that
    read (`_compared`): the decided head out of draft is `done`, a draft is `unwritten`; a newer head out of draft that
    the hub's own App took out of draft last (`ready_hold.ready.by` `hub`) is put back to draft as in step 2
    (`reverting`, then `reverted`, `refused:revert_<code>` or `revert_failed`), and one a person or another app took out
-   of draft is `stale` - the hub never undoes someone else's Ready. While the writer is not available it waits.
+   of draft is `stale` - the hub never undoes someone else's Ready. While the writer is not available, or the scope is
+   not built (step 1), it waits.
 
-A claimed row is never run again, whether or not its outcome was recorded; a session that asks again gets a new mark.
-Statements: `PENDING`, `COMPARED`, `outside_ready.HELD`, `outside.LISTED` and `OUTCOME` (the row by its primary key).
+A claimed row is never run again. A claim whose outcome a stopped hub never recorded is settled by a later pass after
+`STUCK` (`SETTLE`): `claimed` becomes `UNCONFIRMED` and is compared with the next read (step 4), `REVERTING` becomes
+`revert_failed`. A session's new Ready never replaces a Ready the writer has not settled (`outside_ready.IN_FLIGHT`).
+Statements: `SETTLE`, `PENDING`, `COMPARED`, `outside_ready.HELD`, `outside.LISTED` and `OUTCOME` (the row by its
+primary key).
 """
 
 from __future__ import annotations
@@ -41,7 +49,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, LiteralString
 
 from agent_hub import github_access
@@ -72,25 +80,57 @@ OUTCOME: LiteralString = (
     "UPDATE hub.pull_record_pull SET ready_outcome = %s, updated_at = %s WHERE id = %s AND ready_operation = %s"
 )
 """The outcome of exactly the Ready the pass read, on the row by its primary key."""
+STUCK = timedelta(minutes=15)
+"""How long a Ready may stay `claimed` or `REVERTING` after the row's last change before a pass settles it (`SETTLE`):
+far beyond the writer's calls, each bounded by `pulls.github_app.TIMEOUT_SECONDS`, so only a claim a stopped hub left
+behind is that old (Review 2 of #2549)."""
+UNSETTLED = "unsettled"
+"""The count of the claims a pass settled (`SETTLE`)."""
+SETTLE: LiteralString = (
+    "UPDATE hub.pull_record_pull SET ready_outcome = CASE ready_outcome WHEN 'claimed' THEN 'unconfirmed'"
+    " ELSE 'revert_failed' END, updated_at = %(now)s WHERE id IN (SELECT id FROM hub.pull_record_pull"
+    " WHERE ready_outcome IN ('claimed', 'reverting') AND updated_at < %(before)s ORDER BY updated_at, id"
+    " LIMIT %(limit)s FOR NO KEY UPDATE SKIP LOCKED) RETURNING id"
+)
+"""At most `LIMIT` Readies a stopped hub left `claimed` or `REVERTING` for longer than `STUCK` (one range of
+`pull_record_pull_ready_claimed`): a claimed one may have been written, so it is `UNCONFIRMED` and compared with the
+next read (step 4), as `prflow.ready` closes a stuck claim with the unclear compensation; a way back to draft that did
+not end is `revert_failed`. So no such row stays busy for the reader for ever."""
 
 
-def _ours(connection: Any, row: outside_ready.Kept) -> bool:
+def _ours(connection: Any, row: outside_ready.Kept) -> bool | None:
     """The row is still one the hub acts for: its installation reaches it (`outside_ready.reached`, from memory) and the
-    organization does not list it (`outside.LISTED`)."""
-    if not outside_ready.reached(github_access.process_scope(), row.org_id, row.repo):
+    organization does not list it (`outside.LISTED`). None while the process's scope is not built or GitHub has not
+    named the installation's repositories yet (`Scope.known`, right after a start of the hub): nothing is decided on an
+    empty scope (Review 1 of #2549)."""
+    scope = github_access.process_scope()
+    if scope is None or not scope.known:
+        return None
+    if not outside_ready.reached(scope, row.org_id, row.repo):
         return False
     return outside.listed(connection, row.org_id, row.repo) is None
+
+
+def _scoped(connection: Any, row: outside_ready.Kept, now: datetime) -> str | None:
+    """`DEFERRED` while the scope is not built, `STALE` for a row the hub no longer acts for or one out of draft
+    already (step 1); None when the Ready still applies."""
+    ours = _ours(connection, row)
+    if ours is None:
+        return DEFERRED  # the scope is not built yet: wait for it
+    if not ours:
+        return STALE  # out of the installation's reach, or listed since: the core repositories' path decides it
+    facts = outside_ready.fresh(row, now)
+    # out of draft already (#2549): nothing left to do, and nothing to wait for
+    return STALE if facts is not None and facts.get("draft") is False else None
 
 
 def _decided(connection: Any, row: outside_ready.Kept, now: datetime, writer: live.OrgWriters) -> str:
     """Step 1 of the module docstring for a held row: `EXPIRED`, `STALE`, `DEFERRED` or `CLAIMED`."""
     if row.ready_at is None or row.ready_at <= now - store.LIVE_WINDOW:
         return EXPIRED
-    if not _ours(connection, row):
-        return STALE  # out of the installation's reach, or listed since: the core repositories' path decides it
-    facts = outside_ready.fresh(row, now)
-    if facts is not None and facts.get("draft") is False:
-        return STALE  # out of draft already (#2549): nothing left to do, and nothing to wait for
+    scoped = _scoped(connection, row, now)
+    if scoped is not None:
+        return scoped
     if writer.writer_of(row.org_id) is None:
         return DEFERRED
     head, task = str(row.ready_head), row.task_id
@@ -139,9 +179,9 @@ def _carried_out(write: live.Write, writer: live.OrgWriters) -> str:
         head = writer.write(write)
     except live.WriteRefused as refused:
         return f"refused:{refused.code}"
-    except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
+    except Exception:  # an error the writer did not name may come after the write: compared with the next read
         LOG.exception("records.outside_write repo=%s number=%d failed", write.repo, write.number)
-        return "failed"
+        return UNCONFIRMED  # as `prflow.ready` compensates an unclear outcome (`_reverted` with `unsure`), step 4
     if not isinstance(head, str):
         return UNCONFIRMED  # GitHub named no head: the next read is compared once (step 4)
     if head != write.head_sha:
@@ -193,7 +233,10 @@ def _compare_claim(
     row = outside_ready.kept_of(found)
     if row.ready_outcome != COMPARE or row.ready_operation != pending[1]:
         return None, None
-    outcome, head = _compared(row) if _ours(connection, row) else (STALE, None)
+    ours = _ours(connection, row)
+    if ours is None:
+        return DEFERRED, None  # the scope is not built yet: a needed way back to draft is never dropped for it
+    outcome, head = _compared(row) if ours else (STALE, None)
     if outcome == REVERTING and writer.writer_of(row.org_id) is None:
         return DEFERRED, None
     connection.execute(OUTCOME, (outcome, now, row.id, row.ready_operation))
@@ -219,12 +262,14 @@ def _compare_one(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters
 
 
 def run_pass(pool: Any, now: datetime, writer: live.OrgWriters) -> dict[str, int]:
-    """One pass (module docstring): the waiting Readies (`PENDING`), then the comparisons (`COMPARED`); the count of
-    each outcome."""
+    """One pass (module docstring): the stuck claims (`SETTLE`), the waiting Readies (`PENDING`), then the comparisons
+    (`COMPARED`); the count of each outcome."""
+    with transaction(pool) as connection:
+        settled = connection.execute(SETTLE, {"now": now, "before": now - STUCK, "limit": LIMIT}).fetchall()
     with transaction(pool) as connection:
         rows = connection.execute(PENDING, (LIMIT,)).fetchall()
         compared = connection.execute(COMPARED, (LIMIT,)).fetchall()
-    counted: dict[str, int] = {}
+    counted: dict[str, int] = {UNSETTLED: len(settled)} if settled else {}
     for pending in rows:
         name = _one(pool, pending, now, writer)
         counted[name] = counted.get(name, 0) + 1

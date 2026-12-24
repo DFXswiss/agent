@@ -8,7 +8,7 @@ import itertools
 
 import pytest
 
-from agent_runner.ci.aggregate import CONTEXT, DESCRIPTION_MAX, HELD, SUPERSEDED, aggregate, shorten
+from agent_runner.ci.aggregate import CONTEXT, DESCRIPTION_MAX, HELD, HELD_RECORD, SUPERSEDED, aggregate, shorten
 
 STATES = ("queued", "running", "passed", "failed", "timed_out", "cancelled", "error", "lost")
 """Every state of a check (`controller.Run.state`) and one the aggregate does not know (`lost`)."""
@@ -89,3 +89,11 @@ def test_the_names() -> None:
     assert CONTEXT == "agent/ci"
     assert SUPERSEDED == "superseded by a newer head"
     assert HELD == "waiting for the defect-free Review 1 comment of this head"
+    assert HELD_RECORD == "waiting for a clean Review 1 record of this head"
+
+
+def test_a_held_head_names_the_record_where_the_records_decide() -> None:
+    queued = [("format", "queued"), ("test", "queued")]
+    assert aggregate(queued, held=True, records=True) == ("pending", HELD_RECORD)
+    assert aggregate(queued, held=True, records=False) == ("pending", HELD)
+    assert aggregate(queued, held=False, records=True) == ("pending", "0 of 2 running, 2 queued")

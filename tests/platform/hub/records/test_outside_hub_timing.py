@@ -10,10 +10,16 @@ a Ready that waits for the writer and as many with one that waits for its compar
 two review records each; the measured pull request with a clean Review 1 and Review 2 record of its head.
 
 Measured, `ROUNDS` times each: a session's Ready of the measured pull request (`POST /v1/device/operations`, check H3e
-outside the core list: `outside.LISTED`, `outside_ready.READY` and `outside_ready.MARK`, accepted), and the statements
-of the jobs - the reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside_write.PENDING`,
-`outside_write.COMPARED`, `outside_ready.HELD` and `outside_write.OUTCOME`. Every request and every statement must hold
-the bound, no percentile
+outside the core list: `outside.LISTED`, `outside_ready.READY` and `outside_ready.MARK`, accepted), the same Ready
+refused on pending checks (`outside_ready.DUE_NOW`, the review findings of #2549), and the statements of the jobs - the
+reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside_write.PENDING`,
+`outside_write.COMPARED`, `outside_ready.HELD`, `outside_write.OUTCOME` and `outside_write.SETTLE` (of the claims every
+`PENDING_EVERY`-th row's 40th and 45th left), and `outside_light.SETTLE`;
+and the statements of the hub's merge
+(#2558, every `MERGE_EVERY`-th open row ready for it, half of them with a build): the reader pass's
+`outside_merge.BUILD_DUE` and `outside_merge.KEEP`, the job's `outside_merge.CANDIDATES`, `outside_merge.HELD`,
+`outside_merge.ROW`, `outside_merge.HOLD` and `outside_merge.ASKED`, and the executor's `requests.OUTSIDE_PULL`. Every
+request and every statement must hold the bound, no percentile
 (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: CI runs it without
 coverage tracing."""
 
@@ -30,10 +36,12 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
+from agent_hub.automerge import hubfacts
 from agent_hub.http import timing
+from agent_hub.merging import requests
 from agent_hub.operations import limits
 from agent_hub.prflow import live
-from agent_hub.records import outside, outside_light, outside_read, outside_ready, outside_write
+from agent_hub.records import outside, outside_light, outside_merge, outside_read, outside_ready, outside_write
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.conftest import (
     checkpoints,
@@ -79,10 +87,10 @@ SELECT {V7}, %(org)s, %(wg)s, 'example-org/repo-' || (n %% 50), n, lpad(to_hex(n
   CASE WHEN n %% {OUT_EVERY} = 0 THEN NULL ELSE %(facts)s END,
   %(now)s - CASE WHEN n %% {DUE_EVERY} = 0 THEN interval '10 minutes' ELSE interval '10 seconds' END,
   %(now)s + CASE WHEN n %% {DUE_EVERY} = 0 THEN interval '-1 minute' ELSE interval '20 minutes' END,
-  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN lpad(to_hex(n), 40, '0') END,
-  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN gen_random_uuid() END,
-  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN %(now)s - make_interval(secs => n %% 600) END,
-  CASE WHEN n %% {PENDING_EVERY} = 25 THEN 'compare' END
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25, 40, 45) THEN lpad(to_hex(n), 40, '0') END,
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25, 40, 45) THEN gen_random_uuid() END,
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25, 40, 45) THEN %(now)s - make_interval(secs => n %% 600) END,
+  CASE WHEN n %% {PENDING_EVERY} = 25 THEN 'compare' WHEN n %% {PENDING_EVERY} IN (40, 45) THEN 'claimed' END
 FROM generate_series(1, %(pulls)s) n;
 INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run, passes,
   models, blockers, todos, hints)
@@ -98,6 +106,11 @@ LIGHT_SEED = (
     f" AND number %% {PENDING_EVERY} = 1"
 )
 """Some of the other pull requests with a start of their light checks that waits."""
+LIGHT_CLAIMED = (
+    "UPDATE hub.pull_record_pull SET light_head = head_sha, light_outcome = 'claimed',"
+    f" light_at = %(now)s - interval '1 day' WHERE org_id = %(org)s AND number %% {PENDING_EVERY} IN (2, 3)"
+)
+"""Twice as many with a start a stopped hub left claimed (`outside_light.SETTLE`), enough for every round's 20."""
 SEEDED = ("hub.pull_record_pull", "hub.pull_record")
 OPERATIONS = "POST /v1/device/operations"
 __all__ = [
@@ -175,7 +188,25 @@ def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_100_ms
         assert answer.json() == {"state": "accepted", "ready_target": {"accepted": True}}
         took.setdefault("ready", []).append(ms)
         _jobs(ops, took)
-    _report(figures, took)
+    _refused(ops, owner, session, took)
+    _report(figures, took, (outside.LISTED, outside_ready.READY, outside_ready.MARK, outside_ready.DUE_NOW))
+
+
+def _refused(ops: Ops, owner: psycopg.Connection[Any], session: str, took: dict[str, list[float]]) -> None:
+    """`ROUNDS` Readies of the measured pull request whose fresh read names pending checks: refused
+    `checks_not_green`, each making the row due for the reader's next pass (`outside_ready.DUE_NOW`)."""
+    pending, later = Jsonb({**FACTS, "checks": "pending"}), ops.hub.clock() + timedelta(minutes=20)
+    owner.execute(
+        "UPDATE hub.pull_record_pull SET facts = %s, read_at = %s, read_due_at = %s WHERE repo = %s",
+        (pending, ops.hub.clock(), later, REPO),
+    )
+    refused = {"state": "rejected", "error_code": "rights_denied", "ready_target": {"refused": "checks_not_green"}}
+    for _round in range(ROUNDS):
+        ops.hub.clock.advance(1)
+        request = ops.request(session, "github.update_pull_request", ready_target=_target())
+        answer, ms = _timed(partial(ops.register, request))
+        assert answer.json() == refused
+        took.setdefault("refused", []).append(ms)
 
 
 def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
@@ -205,6 +236,10 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         took.setdefault("outcome", []).append(ms)
         _cursor, ms = _timed(partial(outside.listed, connection, ops.desk.org, REPO))
         took.setdefault("listed", []).append(ms)
+        stuck = {"now": now, "before": now - outside_write.STUCK, "limit": outside_write.LIMIT}
+        settled, ms = _timed(partial(connection.execute, outside_write.SETTLE, stuck))
+        assert len(settled.fetchall()) == outside_write.LIMIT
+        took.setdefault("settle", []).append(ms)
 
 
 @pytest.mark.timing
@@ -220,6 +255,7 @@ def test_the_start_of_the_light_checks_outside_the_core_repositories_stays_below
     for statement in SEED.split(";"):
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
     owner.execute(LIGHT_SEED, {"org": ops.desk.org, "now": now})
+    owner.execute(LIGHT_CLAIMED, {"org": ops.desk.org, "now": now})
     owner.execute("ANALYZE " + ", ".join(SEEDED))
     quiet(migrated_db, *SEEDED)
     figures = timing.Timings()
@@ -252,6 +288,82 @@ def _light_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         took.setdefault("light held", []).append(ms)
         _cursor, ms = _timed(partial(connection.execute, outside_light.OUTCOME, ("done", now, row[0], row[8])))
         took.setdefault("light outcome", []).append(ms)
+        stuck = {"now": now, "before": now - outside_write.STUCK, "limit": outside_light.LIMIT}
+        settled, ms = _timed(partial(connection.execute, outside_light.SETTLE, stuck))
+        assert len(settled.fetchall()) == outside_light.LIMIT
+        took.setdefault("light settle", []).append(ms)
+
+
+MERGE_EVERY = 11
+MERGE_SEED = (
+    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', false, 'head_sha', head_sha),"
+    " merge_head = CASE WHEN number %% 2 = 0 THEN head_sha END,"
+    " merge_base = CASE WHEN number %% 2 = 0 THEN 'develop' END,"
+    " merge_facts = CASE WHEN number %% 2 = 0 THEN '{}'::jsonb END,"
+    " merge_built_at = CASE WHEN number %% 2 = 0 THEN %(now)s - make_interval(secs => number %% 300) END"
+    f" WHERE org_id = %(org)s AND state = 'open' AND number %% {MERGE_EVERY} = 0"
+)
+"""Some of the open pull requests ready for the hub's merge (`outside_merge.BUILD_DUE`, a row never built first), half
+of them with a build of their head that was not asked yet (`outside_merge.CANDIDATES`), the other half never built."""
+
+
+@pytest.mark.timing
+def test_the_hubs_merge_outside_the_core_repositories_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    task, _session = ops.session()
+    now = ops.hub.clock()
+    params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
+    for statement in SEED.split(";"):
+        owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
+    owner.execute(MERGE_SEED, {"org": ops.desk.org, "now": now - timedelta(minutes=1)})
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    quiet(migrated_db, *SEEDED)
+    took: dict[str, list[float]] = {}
+    for _round in range(ROUNDS):
+        ops.hub.clock.advance(1)
+        _merge_jobs(ops, took)
+    for case, found in took.items():
+        print(f"{case}: {len(found)} calls, slowest {max(found):.1f} ms, median {sorted(found)[len(found) // 2]:.1f}")
+    slowest = max(max(found) for found in took.values())
+    assert slowest <= BOUND_MS, f"a statement took {slowest:.1f} ms ({took})"
+
+
+def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
+    """The statements of the reader pass's build and of the job `records.outside_merge`, as they send them, and the ask
+    of the merge executor (`requests.enqueue_automatic` with `requests.OUTSIDE_PULL`)."""
+    now = ops.hub.clock()
+    stale = now - timedelta(seconds=hubfacts.MAX_AGE_S)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        due = {"org": ops.desk.org, "stale": stale, "limit": outside_merge.PER_PASS}
+        found, ms = _timed(partial(connection.execute, outside_merge.BUILD_DUE, due))
+        rows = found.fetchall()
+        assert len(rows) == outside_merge.PER_PASS
+        took.setdefault("build due", []).append(ms)
+        kept = outside_merge.keep_params(rows[0], None, "moved", now)
+        _cursor, ms = _timed(partial(connection.execute, outside_merge.KEEP, kept))
+        took.setdefault("keep", []).append(ms)
+        fresh = {"fresh": stale, "limit": outside_merge.LIMIT}
+        found, ms = _timed(partial(connection.execute, outside_merge.CANDIDATES, fresh))
+        candidates = found.fetchall()
+        assert len(candidates) == outside_merge.LIMIT
+        took.setdefault("candidates", []).append(ms)
+        found, ms = _timed(partial(connection.execute, outside_merge.HELD, (candidates[0][0],)))
+        row = found.fetchone()
+        assert row is not None
+        took.setdefault("merge held", []).append(ms)
+        found, ms = _timed(partial(connection.execute, outside_merge.ROW, (row[1], row[3], row[4])))
+        assert found.fetchone() is not None
+        took.setdefault("row", []).append(ms)
+        pulled = {"org": row[1], "wg": row[2], "repo": row[3], "number": row[4]}
+        found, ms = _timed(partial(connection.execute, requests.OUTSIDE_PULL, pulled))
+        assert found.fetchone() is not None
+        took.setdefault("outside pull", []).append(ms)
+        head = {"id": row[0], "head": row[5], "failure": "held:review2"}
+        _cursor, ms = _timed(partial(connection.execute, outside_merge.HOLD, head))
+        took.setdefault("hold", []).append(ms)
+        _cursor, ms = _timed(partial(connection.execute, outside_merge.ASKED, head))
+        took.setdefault("asked", []).append(ms)
 
 
 def _report(

@@ -15,10 +15,26 @@
 #
 # A manual run is no pull request event, so `plan` (scripts/ci_plan.py over scripts/affected_tests.py) selects
 # everything: the shards the whole suite needs, the Linux guest tests and the whole coverage gate.
+#
+# The input `storage_comparison` turns a manual run into a measurement: the test files it names run twice on the same
+# commit, once with the test database on the runner's disk `/mnt` as always and once in memory (the runner's tmpfs
+# `/dev/shm`), and nothing else runs. Of a file with a test marked `timing` only the tests with that mark run, in the job
+# `timing`; its other tests run in no part. Every other file runs in the job `realhub`, whose command and two workers are
+# those of a shard. An input of blanks alone fails in `plan`. Every limit holds in both. Such a run is no result
+# of the suite: `combine` fails in it, because the shards did not run, it posts no commit status, and the release gate
+# does not count it. Its red check runs stay on the commit it ran on, so that commit is never a pull request's head.
 name: platform-runner
+# a storage comparison has a title of its own, by which the release gate passes it over (platform-release-gate.yml)
+run-name: ${{ inputs.storage_comparison && 'platform-runner storage comparison' || 'platform-runner' }}
 
 on:
   workflow_dispatch:
+    inputs:
+      storage_comparison:
+        description: Test files to run once with the database on disk and once in memory (empty - the whole suite)
+        required: false
+        default: ""
+        type: string
   # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
   workflow_call:
     inputs:
@@ -59,7 +75,7 @@ jobs:
     steps:
       # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
       - name: Report the dispatched run as a commit status
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -102,10 +118,11 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          STORAGE_COMPARISON: ${{ inputs.storage_comparison }}
         run: python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -149,12 +166,15 @@ jobs:
     # the PostgreSQL service on the four CPUs, the release suites of staging 43e2a805 (run 51277376431) measured
     # `COMMIT` and the pool's reset at 100 to 600 ms against the 100 ms statement budget, at a load of up to 6.1. A shard
     # holds half the worker-seconds instead (SHARD_SECONDS 180, 90 per worker as before), so it takes no longer, and
-    # `plan` computes about twice the shards (127 instead of 64 at develop 4ef743ad). The budget stays as it is.
+    # `plan` computes about twice the shards of four workers (133 instead of 67 at develop 5d985088, a figure that grows
+    # with the suite). The budget stays as it is.
     # A test file above SHARD_SECONDS runs in pieces of its tests in several shards (PYTEST_SHARD_SPLIT below): alone
     # in a shard of two workers it would give each worker more than 90 worker-seconds (five files of 201 to 302).
     # The image is pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
     # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages.
     needs: [plan]
+    # no shard only in a storage comparison
+    if: ${{ needs.plan.outputs.shards != '0' }}
     name: platform tests ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
     runs-on: ubuntu-24.04
     permissions:
@@ -288,7 +308,7 @@ jobs:
           if-no-files-found: error
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -355,9 +375,10 @@ jobs:
           POSTGRES_PASSWORD: postgres
         ports:
           - 127.0.0.1:55432:5432
-        # as the shards (#1643): the data directory, with the WAL in it, on the runner's local resource disk `/mnt`
+        # as the shards (#1643): the data directory, with the WAL in it, on the runner's local resource disk `/mnt`;
+        # only the parts of a storage comparison name a `pgdata` of their own (scripts/ci_plan.py COMPARED)
         volumes:
-          - /mnt/pgdata:/var/lib/postgresql/data
+          - ${{ matrix.pgdata || '/mnt/pgdata' }}:/var/lib/postgresql/data
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -428,6 +449,16 @@ jobs:
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 2
           -m "not linux and not live and not timing" --junitxml=results.xml $REALHUB_TARGETS
+      # observability of a storage comparison only: the file system that held the data, and beside every `hub.statement`
+      # line of the tests the server's own time for the same statement (scripts/slow_statements.py)
+      - name: The storage and the server's time of the hub's slow statements
+        if: ${{ always() && matrix.pgdata }}
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES" df -hT /var/lib/postgresql/data || true
+          docker logs "$POSTGRES" > postgres.log 2>&1
+          python scripts/slow_statements.py results.xml postgres.log
       # the measured seconds per test file, also of a part that ran out of time, on the public run page
       - name: Seconds per test file
         if: always()
@@ -451,7 +482,7 @@ jobs:
           if-no-files-found: error
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -527,8 +558,9 @@ jobs:
         # images/ubuntu/scripts/build/configure-environment.sh); a VM without one leaves `/mnt` on the OS disk, as
         # before. Every durability setting stays as it is (fsync, synchronous_commit, full_page_writes, wal_level): the
         # step "The disks of the test database" prints which disk holds the data and the sync latency of both.
+        # Only the parts of a storage comparison name a `pgdata` of their own (scripts/ci_plan.py COMPARED).
         volumes:
-          - /mnt/pgdata:/var/lib/postgresql/data
+          - ${{ matrix.pgdata || '/mnt/pgdata' }}:/var/lib/postgresql/data
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -604,6 +636,16 @@ jobs:
           code=$?
           if [ "$code" -eq 5 ]; then exit 0; fi
           exit "$code"
+      # observability of a storage comparison only: the file system that held the data, and beside every `hub.statement`
+      # line of the tests the server's own time for the same statement (scripts/slow_statements.py)
+      - name: The storage and the server's time of the hub's slow statements
+        if: ${{ always() && matrix.pgdata }}
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES" df -hT /var/lib/postgresql/data || true
+          docker logs "$POSTGRES" > postgres.log 2>&1
+          python scripts/slow_statements.py results.xml postgres.log
       # whether the runner swapped during the tests (its swap file shares `/mnt` with the service's data directory):
       # the counters against those of the step "The disks of the test database"
       - name: Swap during the tests
@@ -633,7 +675,7 @@ jobs:
           if-no-files-found: warn
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -734,7 +776,7 @@ jobs:
           coverage report --rcfile=.coveragerc-platform ${COVER:+--include="$COVER"}
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -779,7 +821,7 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Report the cancelled run as a commit status
-        if: (needs.combine.result == 'skipped' || needs.combine.result == 'cancelled') && github.event_name == 'workflow_dispatch'
+        if: (needs.combine.result == 'skipped' || needs.combine.result == 'cancelled') && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)

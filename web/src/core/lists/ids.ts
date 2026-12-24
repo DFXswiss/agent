@@ -17,6 +17,8 @@ export const LIST_IDS = [
   'attention.list',
   // the full list of the people with open main agents, the view "By person" of the start page (ADR-796 C4)
   'home.people',
+  // every open deploy request that waits for the user, below Home (ADR-849 section 7)
+  'home.deploys',
   'members',
   'members.invites',
   'devices',
@@ -70,6 +72,8 @@ export const LIST_IDS = [
   // tasks of one workgroup (work management, WM-15a; ADR-796 C4)
   'work.rules',
   'work.rule-runs',
+  // every run of the rules on one task, 200 a page from the hub (work management, WM-15b; ADR-796 C4)
+  'task.rule-runs',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',

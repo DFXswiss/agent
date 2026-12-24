@@ -1,6 +1,7 @@
 """U-HUB-starts (reads and pins): `GET /v1/orgs/{org}/session-starts` - the whole start tree of an organization in one
-request (three levels below a main session), the creator of each task (a person, an agent, an orchestrator session
-only where the caller reads it), the window of the tasks (open, closed within a day, pinned), their order (pinned
+request (three levels below a main session), each task's attention record as a task list delivers it, its group and
+the figures per creator, the creator of each task (a person, an agent, an orchestrator session only where the caller
+reads it), the window of the tasks (open, closed within a day, pinned), their order (pinned
 first, then the newest activity), the limits and the view of one task - and the caller's pin, `PUT` / `DELETE
 /v1/tasks/{task}/pin`, stored centrally with its audit rows. The rights: a workgroup the caller cannot read never shows
 up, neither as a task nor as a session nor in a count (03-api.md section 4.6, ADR-715). Every answer is checked
@@ -8,11 +9,13 @@ against its contract by the test client."""
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+from agent_hub.attention.derive import WORK_STATES
 from agent_hub.attention.read import DONE_WINDOW
 from agent_hub.crypto.encoding import format_time
 from agent_hub.sessions import starts as read
@@ -112,6 +115,115 @@ def test_a_workgroup_the_caller_cannot_read_never_shows_up(situation: Situation)
     # a stranger of the org and an unknown org alike
     assert starts(scene.stranger, situation.desk.org).status_code == 404
     assert starts(reader, new_id()).status_code == 404
+
+
+def test_every_task_carries_its_attention_record_as_in_a_task_list(situation: Situation) -> None:
+    """The record of each listed task comes in the same read, in the form of the rows of a task list (the same
+    serializer), null without a record; a task of a workgroup the caller cannot read is not listed, so neither is its
+    record (03-api.md section 4.6, ADR-715 addendum of 2026-12-23)."""
+    scene = situation.scene
+    reader, writer = scene.reader, scene.writer
+    working, _main = situation.working()
+    situation.hub.clock.advance(1)
+    bare = task(situation)  # a task without a record
+    session(situation, bare)
+    hidden = hidden_workgroup(situation)
+    secret = task(situation, wg=hidden)
+    session(situation, secret, wg=hidden)
+    situation.insert_record(secret, hidden, writer.id, ("working", "working"), situation.hub.clock())
+    body = tree(situation, reader)
+    records = {row["task"]["task_id"]: row["task"]["attention"] for row in body["tasks"]}
+    assert set(records) == {working, bare}
+    assert records[bare] is None
+    assert records[working] is not None
+    assert records[working]["task_id"] == working
+    assert records[working]["work_state"] == "working"
+    # exactly what the task list of the workgroup delivers for the same task
+    listed = reader.browser.get(f"/v1/workgroups/{situation.desk.wg}/tasks")
+    assert listed.status_code == 200, listed.text
+    in_list = {row["task_id"]: row["attention"] for row in listed.json()["tasks"]}
+    assert records[working] == in_list[working]
+    # the task of the hidden workgroup is listed with its record only for a caller who reads that workgroup
+    assert secret not in json.dumps(body)
+    full = {row["task"]["task_id"]: row["task"]["attention"] for row in tree(situation, writer)["tasks"]}
+    assert full[secret]["task_id"] == secret
+    assert full[secret]["work_state"] == "working"
+    # the view of one task carries its record as well
+    assert tree(situation, reader, task=working)["tasks"][0]["task"]["attention"] == records[working]
+
+
+def test_the_hub_counts_each_creators_tasks_and_groups(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Per creator the distinct listed tasks - one task with two main sessions (a continuation) counts once - and its
+    tasks per group, from the records' `work_state`; `groups` null while a task of the creator has no record; a task of
+    a workgroup the caller cannot read counts for nobody; a cut read counts nothing (ADR-715 addendum of 2026-12-23)."""
+    scene = situation.scene
+    reader, writer = scene.reader, scene.writer
+    now = situation.hub.clock()
+    # the reader's tasks: one running task with two main sessions, one finished, one with a result (No agent)
+    running = task(situation, at=now - timedelta(minutes=3))
+    session(situation, running, at=now - timedelta(minutes=3))
+    session(situation, running, at=now - timedelta(minutes=2))  # a second main session of the same task
+    finished = task(situation, at=now - timedelta(minutes=2))
+    session(situation, finished)
+    result = task(situation, at=now - timedelta(minutes=1))
+    session(situation, result)
+    for created in (running, finished, result):
+        meta(situation, created, reader.id)
+    wg = situation.desk.wg
+    situation.insert_record(running, wg, writer.id, ("working", "working"), now)
+    situation.insert_record(finished, wg, writer.id, ("done", "closed"), now)
+    situation.insert_record(result, wg, writer.id, ("done", "idle"), now)
+    # the writer's task without a record, and one in a workgroup the reader cannot read
+    bare = task(situation, at=now - timedelta(minutes=4))
+    session(situation, bare)
+    meta(situation, bare, writer.id)
+    hidden = hidden_workgroup(situation)
+    secret = task(situation, wg=hidden)
+    session(situation, secret, wg=hidden)
+    meta(situation, secret, reader.id, scope=hidden)
+    situation.insert_record(secret, hidden, writer.id, ("working", "working"), now)
+    body = tree(situation, reader)
+    groups = {row["task"]["task_id"]: row["group"] for row in body["tasks"]}
+    assert groups == {running: "running", finished: "finished", result: "noagent", bare: None}
+    # the sessions stay as they are: both main sessions of the running task are in the tree
+    assert [row["task_id"] for row in body["sessions"]].count(running) == 2
+    assert body["creators"] == [
+        {
+            "creator": {"kind": "user", "id": reader.id, "session": None},
+            "tasks": 3,
+            "groups": {"waiting": 0, "running": 1, "noagent": 1, "finished": 1},
+        },
+        {"creator": {"kind": "user", "id": writer.id, "session": None}, "tasks": 1, "groups": None},
+    ]
+    # the writer reads the hidden workgroup: the secret task counts for the reader as its creator there
+    counted = {item["creator"]["id"]: item for item in tree(situation, writer)["creators"]}
+    assert counted[reader.id]["tasks"] == 4
+    assert counted[reader.id]["groups"]["running"] == 2
+    # a cut read counts nothing, by tasks and by sessions alike
+    monkeypatch.setattr(read, "TASKS_MAX", 2)
+    assert tree(situation, reader)["creators"] is None
+    monkeypatch.setattr(read, "TASKS_MAX", 200)
+    monkeypatch.setattr(read, "SESSIONS_MAX", 2)
+    assert tree(situation, reader)["creators"] is None
+
+
+def test_every_task_state_has_its_group() -> None:
+    assert set(read.GROUP_OF_STATE) == set(WORK_STATES)
+    # the exact group of every state: a state in the wrong group fails here
+    assert read.GROUP_OF_STATE == {
+        "merge": "waiting",
+        "waiting": "waiting",
+        "working": "running",
+        "noagent": "noagent",
+        "done": "finished",
+    }
+    assert read.GROUPS == ("waiting", "running", "noagent", "finished")
+    for state, group in read.GROUP_OF_STATE.items():
+        assert read.group_of({"work_state": state}) == group
+    assert read.group_of(None) is None
+    assert read.group_of({"work_state": None}) is None
+    assert read.group_of({"work_state": "later"}) is None
+    assert read.creator_key(None) == "unknown"
 
 
 def test_the_creator_is_the_first_author_of_a_task_meta(situation: Situation) -> None:
@@ -283,6 +395,58 @@ def test_the_totals_name_every_model_most_used_first(situation: Situation) -> No
         "sessions": 6,
         "models": [{"model": OPUS, "count": 3}, {"model": FABLE, "count": 2}, {"model": None, "count": 1}],
     }
+
+
+class _Counted:
+    """A connection that counts its statements (`execute`) and hands everything else on."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+        self.statements = 0
+
+    def execute(self, *args: Any, **kwargs: Any) -> Any:
+        self.statements += 1
+        return self.connection.execute(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.connection, name)
+
+
+def test_the_totals_are_the_same_uncut_and_cut_and_an_uncut_read_asks_once_less(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Uncut, the hub counts the head's figures from the sessions it took; cut, the database counts them over every
+    session of the listed tasks: the same figures in the same order, a session without a model included, and the uncut
+    read runs one statement less (no time is measured)."""
+    now = situation.hub.clock()
+    created = task(situation, at=now)
+    main = session(situation, created, model=FABLE, at=now - timedelta(minutes=9))
+    for minutes, model in ((8, OPUS), (7, None), (6, FABLE), (5, OPUS), (4, OPUS)):
+        session(situation, created, parent=main, model=model, at=now - timedelta(minutes=minutes))
+    original = read.starts
+    statements: list[int] = []
+
+    def counted(connection: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        wrapped = _Counted(connection)
+        body = original(cast(Any, wrapped), *args, **kwargs)
+        statements.append(wrapped.statements)
+        return body
+
+    monkeypatch.setattr(read, "starts", counted)
+    monkeypatch.setattr(read, "SESSIONS_MAX", 6)  # every session taken: uncut
+    uncut = tree(situation, situation.scene.reader)
+    monkeypatch.setattr(read, "SESSIONS_MAX", 5)  # one left out: cut
+    cut = tree(situation, situation.scene.reader)
+    assert (uncut["sessions_cut"], cut["sessions_cut"]) == (False, True)
+    expected = {
+        "sessions": 6,
+        "models": [{"model": OPUS, "count": 3}, {"model": FABLE, "count": 2}, {"model": None, "count": 1}],
+    }
+    assert uncut["totals"] == expected
+    assert cut["totals"] == expected
+    # the sessions in the same order (the IDs as text sort like the UUIDs), the cut one left out
+    assert _ids(cut, "sessions") == _ids(uncut, "sessions")[:5]
+    assert statements[1] - statements[0] == 1
 
 
 def _audit(situation: Situation, created: str) -> list[tuple[str, str]]:

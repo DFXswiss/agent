@@ -23,8 +23,15 @@ READER = {
         " of the setting (ADR-1516 sections 3 and 5)"
     ),
     "pulls/history.py": "the snapshots of those counts and their persons, the same repositories (ADR-1516 section 8)",
+    "pulls/linked.py": "the end of a linked pull request (ADR-1316 D-2): every listed repository, also an overview-only"
+    " one, is left to the reader's state, and only a repository without any listed row is read by the job itself",
+    "pulls/held.py": "the one rule of which named pull request the reader holds current (ADR-1316 D-2), shared by"
+    " `pulls/linked.py`, which leaves those to the reader, and the open list of `contexts/watch.py`: every listed"
+    " repository, also an overview-only one, as `pulls/linked.py` takes it",
     "github_access.py": "the organization's list half of the installation's scope: every repository the reader reads"
     " (ADR-1778); coordination keeps its own `coordinated` condition (`coordinator.carry.TASK_PULL`)",
+    "records/outside.py": "the review records outside the core list: every listed repository, also an overview-only"
+    " one, is never outside it, so a listing by any organization of the device keeps the comments (`_UNLISTED`)",
 }
 """The modules that take every listed repository on purpose, with their reason."""
 

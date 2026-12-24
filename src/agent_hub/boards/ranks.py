@@ -52,6 +52,13 @@ the next - more than 1600 distinct tasks moved into the same place on each side 
 `detail.reason` `rank`, and nothing is moved - a bound the hub accepts (ADR-906 section 3), which can tell of unseen
 tasks packed there; a deadlock with a write that holds a neighbour's row and waits for a row
 this move holds is answered the same way.
+
+**Lock order.** A move takes its rows like every writer of a task (`agent_hub.sessions.taskstate`, module docstring):
+the global audit lock first (`taskstate.WAIT_AUDIT_LOCK`), then the rows of the moved tasks and of a spread's
+neighbours `FOR UPDATE` in the order of their IDs - without waiting (`taskstate.KEY_ROWS`): under the audit lock the
+only holder of such a row is an insert that names the task, whose `FOR KEY SHARE` waits for the audit lock next, so a
+wait there would be a deadlock. The move is then `409 conflict` with `detail.reason` `rank` (`concurrent`), nothing is
+moved, and the client sends it again.
 """
 
 from __future__ import annotations
@@ -67,14 +74,14 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention.read import READABLE, readable_workgroups
-from agent_hub.audit.chain import AuditRow, append_audit, append_audits
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.boards import rank
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit_row
+from agent_hub.sessions.taskstate import KEY_ROWS, Actor, TaskRow, audit_row
 
 Connection = psycopg.Connection[Any]
 RANK_LOCK = 906005
@@ -125,11 +132,11 @@ def conflict() -> HubError:
 
 @contextmanager
 def concurrent() -> Iterator[None]:
-    """A deadlock or a serialization failure of a move (module docstring) is `409 conflict`, `rank`; the transaction
-    is rolled back and the request may be sent again."""
+    """A deadlock, a serialization failure or a row of a move another transaction holds (`taskstate.KEY_ROWS`, module
+    docstring) is `409 conflict`, `rank`; the transaction is rolled back and the request may be sent again."""
     try:
         yield
-    except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
+    except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure, psycopg.errors.LockNotAvailable):
         raise conflict() from None
     except psycopg.errors.UniqueViolation as error:
         # a rank a writer from outside the hub's moves stored meanwhile (an explicit rank of a statement)
@@ -360,16 +367,18 @@ def _shifted(run: Sequence[tuple[UUID, str]], bound: str, step: int) -> list[tup
 
 def lock_neighbours(connection: Connection, plan_: Plan) -> None:
     """The rows of the neighbours a spread shifts, `FOR UPDATE` in the order of their IDs (their `rank` is a key, so
-    their update takes that lock anyway), taken when the spread is planned: before the request takes the audit lock.
-    The fields route writes the neighbours only after its own row (`agent_hub.boards.task_fields.after_update`), when a
-    drop that also changes the status or the assignee holds the audit lock already (`close_task`, the attention
-    refresh): locked only then, a neighbour's row would be waited for under the audit lock - while an insert that names
-    the neighbour holds it `FOR KEY SHARE` and waits for the audit lock (`agent_hub.sessions.taskstate.KEY_LOCK`)."""
+    their update takes that lock anyway), taken when the spread is planned, after the audit lock and without waiting
+    (module docstring, "Lock order"; `psycopg.errors.LockNotAvailable`, which `concurrent` answers). The fields route
+    writes the neighbours only after its own row (`agent_hub.boards.task_fields.after_update`); waited for there, under
+    the audit lock, a neighbour's row would wait for an insert that names the neighbour, holds it `FOR KEY SHARE` and
+    waits for the audit lock (`agent_hub.sessions.taskstate.KEY_LOCK`)."""
     if plan_.neighbours:
-        connection.execute(
-            "SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE",
-            (sorted(task for task, _old, _new in plan_.neighbours),),
-        )
+        with concurrent():
+            connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+            connection.execute(
+                f"SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_ROWS}",
+                (sorted(task for task, _old, _new in plan_.neighbours),),
+            )
 
 
 def store_neighbours(connection: Connection, plan_: Plan) -> int:
@@ -383,7 +392,8 @@ def store_neighbours(connection: Connection, plan_: Plan) -> int:
         return 0
     ids = sorted(task for task, _old, _new in plan_.neighbours)
     with concurrent():
-        connection.execute("SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (ids,))
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        connection.execute(f"SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_ROWS}", (ids,))
         connection.execute(
             "UPDATE hub.task t SET rank = n.rank FROM unnest(%s::uuid[], %s::text[]) AS n(id, rank) WHERE t.id = n.id",
             ([task for task, _old, _new in plan_.neighbours], [new for _task, _old, new in plan_.neighbours]),
@@ -520,13 +530,16 @@ def move_many(
     if place is None:
         raise HubError("not_found")
     found, anchor_wg = place
-    # the rows locked with their ranks as the organization's lock of its ranks leaves them (one read, not two)
-    locked = {
-        row[0]: (TaskRow(*row[:-1]), str(row[-1]))
-        for row in connection.execute(
-            f"SELECT {_ROW}, rank FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (list(tasks),)
-        ).fetchall()
-    }
+    # the rows locked with their ranks as the organization's lock of its ranks leaves them (one read, not two), after
+    # the audit lock and without waiting (module docstring, "Lock order")
+    with concurrent():
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        locked = {
+            row[0]: (TaskRow(*row[:-1]), str(row[-1]))
+            for row in connection.execute(
+                f"SELECT {_ROW}, rank FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_ROWS}", (list(tasks),)
+            ).fetchall()
+        }
     by_id = {task_id: task for task_id, (task, _rank) in locked.items()}
     current = [locked[task_id][1] for task_id in tasks]
     low, high = gap(connection, org, found, anchor.after, tasks, readable=readable)
