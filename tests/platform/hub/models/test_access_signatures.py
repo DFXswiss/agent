@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import secrets
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -20,7 +21,7 @@ from agent_hub.crypto import signed
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
-from agent_hub.crypto.keys import Identity
+from agent_hub.crypto.keys import Identity, ed25519_verify
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import jobs, verdict
@@ -42,7 +43,7 @@ def checks(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
     on the stored bytes, and `records.ed25519_verify` as a write checks the record it receives."""
     made: list[bytes] = []
     stored = verdict.verify_stored
-    received = records.ed25519_verify
+    received = ed25519_verify
 
     def counted(header: Any, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
         made.append(sig)
@@ -247,8 +248,8 @@ def test_the_check_of_a_write_answers_as_the_reference_check() -> None:
     }
     key = signer.sig_public()
     for name, (record, code) in cases.items():
-        expected = _answer(lambda r=record: signed.verify(credential_format.FORMAT, r, key))
-        found = _answer(lambda r=record: records._checked(r, key))
+        expected = _answer(partial(signed.verify, credential_format.FORMAT, record, key))
+        found = _answer(partial(records._checked, record, key))
         if isinstance(found, records.Verified):
             assert (found.header, found.ct) == expected, name
             assert (found.header_text, found.sig) == (canonical(header).decode("ascii"), b64u_decode(good["sig"])), name
