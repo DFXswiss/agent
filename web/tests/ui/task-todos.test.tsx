@@ -163,6 +163,20 @@ describe('the list', () => {
     expect(within(row).queryByTestId('todos.finding.pull')).toBeNull();
   });
 
+  it("names a review's to-do without record, position or pull request by its class, no run or link", async () => {
+    // the hub's constraint task_todo_item_review keeps these together; the web reads such a row without inventing them
+    const t = await taskWorld();
+    const bare = reviewTodo(TODO1, 1, { finding_position: null, pull: null, record_id: null });
+    t.client.on(TODOS, () => ({ ...todosAnswer([bare], 1), review_runs: { [R1]: 2 } }));
+    feature(t, true);
+    show(t);
+    const finding = await screen.findByTestId('todos.finding');
+    expect(finding).toHaveTextContent('Review finding · Task to-do');
+    expect(finding).toHaveAttribute('data-run', '');
+    expect(within(finding).queryByTestId('todos.finding.pull')).toBeNull();
+    expect(within(screen.getByTestId('todos.row')).queryByTestId('todos.origin.name')).toBeNull();
+  });
+
   it('shows the count of open to-dos the hub keeps, not a count of the loaded rows', async () => {
     const t = await taskWorld();
     serve(t, [todoRow(TODO1, 1)], 120);
