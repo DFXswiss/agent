@@ -12,6 +12,7 @@ const GlancePullsScreen = lazyScreen(() => import('./glance/GlancePullsScreen'),
 const ChildrenScreen = lazyScreen(() => import('./work/ChildrenScreen'), 'ChildrenScreen');
 const WatchersScreen = lazyScreen(() => import('./work/WatchersScreen'), 'WatchersScreen');
 const WorkLogsScreen = lazyScreen(() => import('./work/WorkLogsScreen'), 'WorkLogsScreen');
+const RuleRunsScreen = lazyScreen(() => import('./work/RuleRunsScreen'), 'RuleRunsScreen');
 const TodosScreen = lazyScreen(() => import('./todos/TodosScreen'), 'TodosScreen');
 
 export const routes: RouteObject[] = [
@@ -21,5 +22,7 @@ export const routes: RouteObject[] = [
   // the full lists of the watchers and of the work logs of a task (WM-17, calm pages C4), routes of the feature
   { path: '/o/:org/t/:task/watchers', element: <WatchersScreen />, handle: WORK_ROUTE },
   { path: '/o/:org/t/:task/worklogs', element: <WorkLogsScreen />, handle: WORK_ROUTE },
+  // the full list of the runs of the rules on a task (WM-15b, calm pages C4), a route of the feature
+  { path: '/o/:org/t/:task/rule-runs', element: <RuleRunsScreen />, handle: WORK_ROUTE },
   { path: '/o/:org/t/:task/todos', element: <TodosScreen />, handle: TODOS_ROUTE },
 ];
