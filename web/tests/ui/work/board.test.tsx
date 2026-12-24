@@ -410,6 +410,48 @@ describe('moving a card', () => {
     expect(shown()).toEqual([DOING]);
   });
 
+  it('on a phone lets the person choose another column while a refusal stands, and shows the refusal of a card the board no longer shows', async () => {
+    const w = await boardWorld();
+    w.t.client.on(`PUT /v1/tasks/${A}/fields`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    await opened(w);
+    const shown = () =>
+      screen
+        .getAllByTestId('board.column')
+        .filter((item) => !item.classList.contains('hidden'))
+        .map((item) => item.dataset.column);
+    const press = (key: string) => fireEvent.keyDown(within(card(A)).getByTestId('board.card.handle'), { key });
+    within(card(A)).getByTestId('board.card.handle').focus();
+    press(' ');
+    press('ArrowRight');
+    press('Enter');
+    await screen.findByTestId('board.card.refused');
+    expect(shown()).toEqual([TODO]);
+    // the refusal shows the card's old column once; the switch is the person's again
+    fireEvent.click(screen.getByTestId(`board.columns.choice.${DONE}`));
+    expect(shown()).toEqual([DONE]);
+    expect(screen.getByTestId(`board.columns.choice.${DONE}`)).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(card(A)).getByTestId('board.card.refused.dismiss'));
+    await waitFor(() => expect(screen.queryByTestId('board.card.refused')).toBeNull());
+    // someone else moved the card away meanwhile: the read after the refusal no longer shows it
+    w.columns[0]!.ids = [B];
+    within(card(A)).getByTestId('board.card.handle').focus();
+    press(' ');
+    press('ArrowRight');
+    press('Enter');
+    // the refusal stands above the columns with its "Dismiss", and the switch is the person's
+    await waitFor(() => expect(cards(TODO)).toEqual([B]));
+    const refused = await screen.findByTestId('board.columns.refused');
+    expect(screen.queryByTestId('board.card.refused')).toBeNull();
+    expect(refused).toHaveTextContent(/may not/);
+    fireEvent.click(screen.getByTestId(`board.columns.choice.${DONE}`));
+    expect(shown()).toEqual([DONE]);
+    fireEvent.click(within(refused).getByTestId('board.columns.refused.dismiss'));
+    await waitFor(() => expect(screen.queryByTestId('board.columns.refused')).toBeNull());
+    expect(shown()).toEqual([DONE]);
+  });
+
   it('offers no handle, arrows or menu to a reader who may not write the workgroup of the task', async () => {
     const w = await boardWorld();
     putTasks(w.t.store, [{ ...w.rows[A], wg_id: '0190f000-0000-7000-8000-0000000000f9' } as TaskRow]);
