@@ -44,7 +44,9 @@ _CLAIM = "SELECT pg_try_advisory_xact_lock(hashtextextended('launcher_report:' |
 stored; the form of `agent_hub.launcher.orders._LOCK`, in a key space of its own."""
 _DEVICE = "SELECT 1 FROM hub.device WHERE id = %s FOR KEY SHARE NOWAIT"
 """The claim of the device row after `_CLAIM` and before the upsert (module docstring): the lock the foreign key check
-of a first insert takes, here without waiting, so `LockNotAvailable` while a writer holds the row `FOR UPDATE`."""
+of a first insert takes, here without waiting, so `LockNotAvailable` while a writer holds the row `FOR UPDATE`. The
+route answers `403 forbidden` before (`routes._work`, a device that is no platform device), so no row is only the
+defensive case of a call without that check: `store` refuses it `forbidden`, never with a foreign key error."""
 _UPSERT = (
     "INSERT INTO hub.launcher_report AS r (device_id, received_at, measured_at, version, uptime_s, instances, images,"
     " capacity, health, running, evidence, evidence_at) VALUES (%(device)s, %(now)s, %(measured)s, %(version)s,"
@@ -73,7 +75,7 @@ def store(connection: Connection, device: UUID, body: ReportRequest, *, now: dat
         # which the foreign key check of a first insert would wait for: nothing is stored, the launcher reports again
         raise busy() from None
     if held is None:
-        raise HubError("forbidden")  # no device row: the route's answer for a device that is no platform device
+        raise HubError("forbidden")  # no device row: defensive, the route refused such a device before (`_DEVICE`)
     dumped = body.model_dump(mode="json")
     evidence = dumped["evidence"]
     connection.execute(

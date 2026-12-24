@@ -37,6 +37,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, prepare, verify_chain
 from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
 from agent_hub.launcher import jobs, orders, reports
 from agent_hub.launcher.models import ReportRequest, ResultRequest
 from tests.platform.hub.conftest import HubHarness, switched_off
@@ -651,6 +652,18 @@ def test_a_first_report_never_waits_for_a_writer_of_the_device_row(bench: Bench)
         assert _sent(worker, lambda: bench.other_client.post(REPORT, json=report())).json() == {"open_orders": 0}
     assert bench.client.post(REPORT, json=later).json() == {"open_orders": 0}
     assert bench.rows(STORED_REPORT, bench.device.id) == [(3615, True)]
+
+
+def test_a_report_of_a_device_without_its_row_is_refused_forbidden(bench: Bench) -> None:
+    """Review 1 pass 37 at 24b9dd0f: the route refuses a device that is no platform device before (`routes._work`);
+    called without that check for a device that has no row, `reports.store` refuses it `forbidden`, never with a foreign
+    key error, and stores nothing."""
+    unknown = uuid.UUID(uuid7())
+    body = ReportRequest.model_validate(report())
+    with bench.hub.pool.connection() as connection, connection.transaction(), pytest.raises(HubError) as refused:
+        reports.store(connection, unknown, body, now=bench.hub.clock())
+    assert refused.value.code == "forbidden"
+    assert bench.rows(STORED_REPORT, unknown) == []
 
 
 def test_a_result_never_answers_queued(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
