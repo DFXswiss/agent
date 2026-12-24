@@ -4434,7 +4434,7 @@ covers that.
   - Verdict: stays
   - Kind: fallback, choose
   - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`
-    For the model rule also: `src/agent_runner/subagents/guest_features.py` `holds_change` (801-809); `src/agent_runner/sessions/start.py` `known_model` (196-221), `model_body` (224-252).
+    For the model rule also: `src/agent_runner/subagents/guest_features.py` `KNOWN_CHANGES` (802), `holds_change` (809-818); `src/agent_runner/sessions/start.py` `known_model` (195-220), `model_body` (223-251).
   - Decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working, the former limits of the hosted orchestrator's start for a guest without `ORCHESTRATOR-LIFETIME`).
     By the hub's rule `decisions.model_guest_changes` (decisions/CLI-355.md decision 9, amendment of 2026-12-23) it also decides a visible failure for a required or bound model the program of the VM's golden does not know - a role model is bound with the session's first order - or a start without `--model` for such a model that is an unbound preference.
     That failure never counts against a restored checkpoint (`sessions.failure.model_step`).
@@ -5647,6 +5647,8 @@ covers that.
   - Items: RG-02
 - Module: `src/agent_runner/github/review_once.py`
   - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
+- Module: `src/agent_runner/github/review_records.py`
+  - Items: none - reads the hub's review facts of a head (pull request records, switch `records_decide`, `agent_hub.pulls.device_reviews`), which decide whether the records or the comments count; a read that fails counts no review, so the place that asked holds
 - Module: `src/agent_runner/github/review_rule.py`
   - Items: RG-02
 - Module: `src/agent_runner/github/revoke.py`

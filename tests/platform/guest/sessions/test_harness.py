@@ -53,6 +53,83 @@ def test_missing_empty_or_garbled_rules_are_refused(tmp_path: Path, content: byt
         harness.load_rules(str(path))
 
 
+SWITCHED_RULES = "\n".join(
+    [
+        "# Rules",
+        "<!-- switch: !records_decide -->",
+        "Post the comment.",
+        "<!-- switch end -->",
+        "<!-- switch: records_decide -->",
+        "Give the record.",
+        "<!-- switch end -->",
+        "<!-- switch: pull_records !records_decide -->",
+        "Give the record beside the comment.",
+        "<!-- switch end -->",
+        "No programs.",
+        "",
+    ]
+)
+"""Rules with blocks of the switches of the review records (`harness.switched`)."""
+
+
+@pytest.mark.parametrize(
+    ("on", "expected"),
+    [
+        (frozenset(), "# Rules\nPost the comment.\nNo programs.\n"),
+        (
+            frozenset({"pull_records"}),
+            "# Rules\nPost the comment.\nGive the record beside the comment.\nNo programs.\n",
+        ),
+        (frozenset({"records_decide"}), "# Rules\nGive the record.\nNo programs.\n"),
+        (frozenset({"pull_records", "records_decide"}), "# Rules\nGive the record.\nNo programs.\n"),
+        (frozenset({"task_todos"}), "# Rules\nPost the comment.\nNo programs.\n"),
+    ],
+)
+def test_the_rules_hold_the_blocks_of_the_switches_that_are_on(on: frozenset[str], expected: str) -> None:
+    """A block holds while every switch it names is on and every `!name` is off; the marker lines never reach the
+    session, and a text without blocks comes back unchanged."""
+    assert harness.switched(SWITCHED_RULES, on) == expected
+    assert harness.switched(RULES.text, on) == RULES.text
+
+
+def test_render_takes_the_rules_as_the_switches_state_them() -> None:
+    rules = harness.Rules(text=SWITCHED_RULES, version="0" * 64)
+    off = harness.render(rules, facts(), CONTEXT)
+    assert off.startswith("# Rules\nPost the comment.\nNo programs.\n\n# Context of this session\n")
+    on = harness.render(rules, facts(), CONTEXT, switches=frozenset({"records_decide"}))
+    assert on.startswith("# Rules\nGive the record.\nNo programs.\n\n# Context of this session\n")
+    assert "<!-- switch" not in on + off
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<!-- switch: records_decide -->\nA\n",  # not closed
+        "A\n<!-- switch end -->\n",  # not opened
+        "<!-- switch: records_decide -->\n<!-- switch: task_todos -->\nA\n<!-- switch end -->\n",  # nested
+        "<!-- switch: work_through -->\nA\n<!-- switch end -->\n",  # no switch of the records
+        "<!-- switch: task_todos !task_todos -->\nA\n<!-- switch end -->\n",  # one switch twice
+    ],
+)
+def test_malformed_blocks_make_no_rules(tmp_path: Path, text: str) -> None:
+    """A rules file whose blocks do not read is refused when it is loaded (`sandbox_failed` of the session start)."""
+    with pytest.raises(harness.HarnessError):
+        harness.switched(text)
+    path = tmp_path / "RULES.md"
+    path.write_text("# Rules\n" + text, encoding="utf-8")
+    with pytest.raises(harness.HarnessError):
+        harness.load_rules(str(path))
+
+
+def test_the_rules_of_the_image_load_with_their_blocks(repo_root: Path) -> None:
+    """The version of the rules is the SHA-256 of the file, whichever switches are on."""
+    path = repo_root / "images" / "harness" / "RULES.md"
+    rules = harness.load_rules(str(path))
+    assert rules.version == hashlib.sha256(path.read_bytes()).hexdigest()
+    for name in sorted(harness.RULE_SWITCHES):
+        assert harness.switched(rules.text, frozenset({name})) != harness.switched(rules.text), name
+
+
 def test_render_has_rules_then_the_fixed_context_structure() -> None:
     text = harness.render(RULES, facts(), "\n" + CONTEXT + "\n\n")
     assert text.startswith(RULES.text.rstrip("\n") + "\n\n# Context of this session\n\n" + CONTEXT + "\n\n## Session\n")

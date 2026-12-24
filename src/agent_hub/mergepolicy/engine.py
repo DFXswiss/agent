@@ -9,8 +9,9 @@
   the pull request as the hub's reader keeps it (`hub.core_pull`, `hub.core_repo`) and the kept facts of its head
   (`hub.core_pull_facts`) with the inputs of `agent_hub.mergepolicy.inputs`; it takes the facts only while they are
   fresh (`agent_hub.automerge.hubfacts.fresh`) and assesses exactly the pinned head (`assess.assess`). While the
-  switch `finding_classes` is on, the same statement also reads the pull request's `open_blockers`, a condition of the
-  assessment (ADR-2294). While the switch `records_decide` is on, Review 1 and Review 2 come from the pull request's
+  switch `finding_classes` is on, the same statement also counts the merge blockers of the review records at the head
+  it reads (`HEAD_BLOCKERS`), a condition of the assessment (ADR-2294); no record of that head is an unknown count,
+  which holds the merge. While the switch `records_decide` is on, Review 1 and Review 2 come from the pull request's
   review columns, which only review records set then (`agent_hub.automerge.review_columns`); the request's pull
   request is always one of a listed coordinated repository (`_ROW`), the switch's scope. Each state of the two
   switches has its one statement (`row_statement`); with both off it is exactly the one from before both.
@@ -19,6 +20,16 @@
   which the executor checks again). A request of the hub's automatic paths passes only with `merge`; a merge order
   (`origin` `merge_order`) lifts the class as ADR-1433 says. The method is the one the facts allow
   (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
+- The stored decision (ADR-2363): while the switches `records_decide` and `e93_agent_db_authority` are both on, the
+  assessor keeps its read by the request's key (the origin and the pull request's key) and the check of the workgroup's
+  kept constraints, and then takes the verdict from the stored decision of the pull request, decided and stored in the
+  same transaction (`agent_hub.evaluation.decide.decided`, which carries the freeze as well) instead of assessing on
+  its own (`HubAssessor._decided`, `judged`). It passes when the decision names the pinned head and its verdict is
+  `merge`, or `person` for a person's request, or `person` in the feature stage for a merge order (`admitted`): the
+  decision is taken without an origin, and an order changes only the authorization of the feature stage. Grant, scope,
+  pin, origin and the workgroup's kept constraints stay checks of the request. A decision that a computation of newer
+  inputs superseded is never passed on: it waits as `facts_pending`; a frozen organization answers `frozen`, which the
+  executor requeues (`held`). Off, the assessor is as before.
 - `install`: the hub's start puts the assessor in place (`agent_hub.app`) when it runs its jobs and the switch
   `merge_executor` is on; the writer stays as it is - the executor's job sets the writer on the shared provider
   (`agent_hub.merging.jobs.wire`, the one App of DFX Agent as the owner decided it on 2026-12-19, ADR-1660 section 7).
@@ -38,19 +49,29 @@ import hashlib
 import json
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import policy as approval
-from agent_hub.features import FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE
+from agent_hub.features import (
+    E93_AGENT_DB_AUTHORITY,
+    FINDING_CLASSES,
+    MERGE_CRITERIA_HUB,
+    MERGE_EXECUTOR,
+    RECORDS_DECIDE,
+    Switches,
+)
 from agent_hub.mergepolicy import contract
 from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
-from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
+from agent_hub.merging.policy import FACTS_PENDING, FROZEN, Assessment, Pinned
+
+if TYPE_CHECKING:
+    from agent_hub.evaluation.decide import Decision
 
 ENGINE = "2"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means."""
@@ -108,13 +129,23 @@ while the switches `records_decide` and `finding_classes` are off, exactly the o
 _ROW_RECORDED = _COLUMNS + ", " + review_columns.COLUMNS + _FROM
 """`_ROW` with the review columns of the pull request as its last columns (`review_columns.COLUMNS`), read only while
 the switch `records_decide` is on and `finding_classes` off."""
-_ROW_BLOCKERS = _COLUMNS + ", p.open_blockers" + _FROM
-"""`_ROW` with the pull request's `open_blockers` as its last column (`OPEN_BLOCKERS`), read only while the switch
-`finding_classes` is on and `records_decide` off (ADR-2294)."""
-_ROW_RECORDED_BLOCKERS = _COLUMNS + ", p.open_blockers, " + review_columns.COLUMNS + _FROM
-"""`_ROW` with `open_blockers` and then the review columns, read only while both switches are on."""
+HEAD_BLOCKERS = (
+    "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
+    " AND b.head_sha = p.head_sha AND b.kind = 'review')"
+)
+"""The merge blockers of the review records of runs 1 and 2 at exactly the head the same statement reads
+(`p.head_sha`), counted in that statement (ADR-2294 point 5 as amended by #2383): at most two rows of the unique
+partial index `pull_record_review` (`repo_id, number, head_sha, run` where `kind = 'review'`), one range by its first
+three columns. NULL while no review record of that head exists: the count is unknown, and unknown never counts as met
+(`assess._with_blockers`). It never reads the kept column `hub.core_pull.open_blockers`, which keeps the count of the
+newest record's head and is not reset when the head moves."""
+_ROW_BLOCKERS = _COLUMNS + ", " + HEAD_BLOCKERS + _FROM
+"""`_ROW` with the merge blockers of the head (`HEAD_BLOCKERS`) as its last column (`OPEN_BLOCKERS`), read only while
+the switch `finding_classes` is on and `records_decide` off (ADR-2294)."""
+_ROW_RECORDED_BLOCKERS = _COLUMNS + ", " + HEAD_BLOCKERS + ", " + review_columns.COLUMNS + _FROM
+"""`_ROW` with the merge blockers of the head and then the review columns, read only while both switches are on."""
 OPEN_BLOCKERS = 16
-"""The index of `p.open_blockers` in the statements of the switch `finding_classes`."""
+"""The index of the merge blockers of the head (`HEAD_BLOCKERS`) in the statements of the switch `finding_classes`."""
 REVIEWS = 16
 """The index of the first review column while `finding_classes` is off; one further on while it is on (`reviews_at`)."""
 
@@ -153,7 +184,8 @@ def passes(found: contract.Assessment, request: Pinned, origin: str) -> bool:
 
 
 def _blockers(row: tuple[Any, ...]) -> int | None:
-    """The pull request's `open_blockers` (`OPEN_BLOCKERS`); None when the row does not carry it."""
+    """The merge blockers of the head (`OPEN_BLOCKERS`, `HEAD_BLOCKERS`); None when the row does not carry them or no
+    review record of the head exists (NULL), which the assessment reads as unknown."""
     found = row[OPEN_BLOCKERS] if len(row) > OPEN_BLOCKERS else None
     return found if isinstance(found, int) and not isinstance(found, bool) else None
 
@@ -162,7 +194,7 @@ def inputs_of(
     row: tuple[Any, ...], request: Pinned, now: datetime, *, classes: bool = False, records: bool = False
 ) -> tuple[Inputs, str]:
     """The assessment's inputs of the read row and the request's origin; `classes` is the switch `finding_classes`
-    (ADR-2294), which adds the open merge blockers of the pull request (`_blockers`) as a condition; with `records`
+    (ADR-2294), which adds the open merge blockers of the head (`_blockers`) as a condition; with `records`
     (the switch `records_decide`) Review 1 and Review 2 come from the review columns of the row's last
     `review_columns.COUNT` columns (from `reviews_at` on), not from the comments the kept facts were built from
     (`review_columns.reviews_of`). The row is that of `row_statement` for the same switches."""
@@ -202,6 +234,51 @@ def inputs_of(
     )
 
 
+def admitted(decision: Decision, origin: str) -> bool:
+    """Whether the stored decision's verdict lets a request of `origin` pass (module docstring): `merge` always;
+    `person` for a person's own request, and for a merge order only in the feature stage - there the order lifts the
+    class, which is the only difference its origin makes to the assessment (`assess.assess`), and in every other stage
+    the verdict of an order is `person` and does not pass, as before."""
+    if decision.verdict == "merge":
+        return True
+    if decision.verdict != "person":
+        return False
+    return origin == PERSON or (origin == ORDER and decision.stage == "feature")
+
+
+def held(decision: Decision, refused: str | None) -> str | None:
+    """Why the executor waits instead of judging the decision, None when it judges it: a frozen organization (`FROZEN`
+    first) waits in the queue (`policy.FROZEN`, the executor's requeue), first of all, since a requeue is always safe,
+    also for a decision that was not stored; a decision whose write stored nothing (`Decision.stored` false) is stale
+    and waits like a head without fresh facts (`FACTS_PENDING`); a head not judged for want of fresh facts waits
+    (`FACTS_PENDING`) as before, also where the workgroup's kept criteria found none to judge."""
+    if decision.blockers[:1] == (FROZEN,):
+        return FROZEN
+    if not decision.stored or (decision.unread() and refused in (None, UNREAD)):
+        return FACTS_PENDING
+    return None
+
+
+def judged(decision: Decision | None, request: Pinned, origin: str, refused: str | None) -> Assessment:
+    """The executor's answer on the stored decision of the request's pull request (`HubAssessor` with `decided`), with
+    the same reasons as its own assessment: None (the pull request is not open) is `pull_unknown`; a stale decision, a
+    freeze and a head without fresh facts wait (`held`); a refusal of the workgroup's kept constraints comes first;
+    the request passes only on exactly its head with an admitted verdict (`admitted`), with the decision's method;
+    every other case is refused with the first blocker and keeps every blocker. Unknown is never met."""
+    if decision is None:
+        return Assessment(False, "", VERSION, None, ("pull_unknown",))
+    waits = held(decision, refused)
+    if waits is not None:
+        return Assessment(False, "", VERSION, None, (waits,))
+    if refused is not None:
+        return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *decision.blockers))
+    if decision.assessed_sha == request.head_sha and admitted(decision, origin):
+        return Assessment(True, request.head_sha, VERSION, decision.method, ())
+    reason = decision.blockers[0] if decision.blockers else decision.verdict
+    head = decision.assessed_sha if decision.assessed_sha is not None else ""
+    return Assessment(False, head, VERSION, None, (reason,), blockers=decision.blockers or (reason,))
+
+
 class HubAssessor:
     """The merge assessment as the executor's `Assessor` (module docstring)."""
 
@@ -214,7 +291,11 @@ class HubAssessor:
         criteria: Criteria = no_kept_criteria,
         classes: bool = False,
         records: bool = False,
+        decided: bool = False,
+        switches: Switches | None = None,
     ) -> None:
+        if decided and switches is None:
+            raise ValueError("the stored decision is read with the hub's switches")
         self.pool = pool
         self.clock = clock
         self.criteria_on_hub = criteria_on_hub
@@ -223,6 +304,11 @@ class HubAssessor:
         """The switch `finding_classes` (ADR-2294): on, an open merge blocker of the pull request holds the merge."""
         self.records = records
         """The switch `records_decide`: Review 1 and Review 2 from the review columns (`inputs_of`)."""
+        self.decided = decided
+        """The switches `records_decide` and `e93_agent_db_authority` (ADR-2363): on, the request passes on the stored
+        decision of its pull request (`agent_hub.evaluation.decide.decided`), not on an assessment of its own."""
+        self.switches = switches
+        """The hub's switches the stored decision is taken with (`decided`)."""
 
     def version(self, connection: Any, repo: str, base: str) -> str | None:
         return VERSION
@@ -232,6 +318,10 @@ class HubAssessor:
             # ADR-1316 D-7: until the owner switched `merge_criteria_hub` on, no request of any stage passes
             # (ADR-1660 section 5)
             return Assessment(False, "", VERSION, None, (CRITERIA,))
+        return self._decided(request) if self.decided else self._assessed(request)
+
+    def _assessed(self, request: Pinned) -> Assessment:
+        """`assess` on the assessment of the request's own read, as before the stored decision (`decided` off)."""
         with self.pool.connection() as connection:
             statement = row_statement(classes=self.classes, records=self.records)
             row = connection.execute(statement, (request.id,)).fetchone()
@@ -255,6 +345,25 @@ class HubAssessor:
         reason = found.first_failing or found.verdict
         return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))
 
+    def _decided(self, request: Pinned) -> Assessment:
+        """`assess` on the stored decision (`decided`, ADR-2363): the same read by the request's key names its origin
+        and its pull request, the workgroup's kept constraints are checked as before, and the decision of the pull
+        request is taken and stored in the same transaction (`agent_hub.evaluation.decide.decided`); `judged` answers
+        on it."""
+        from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports this module
+
+        switches = self.switches
+        if switches is None:  # `__init__` refuses `decided` without them
+            raise ValueError("the stored decision is read with the hub's switches")
+        with self.pool.connection() as connection, connection.transaction():
+            statement = row_statement(classes=self.classes, records=self.records)
+            row = connection.execute(statement, (request.id,)).fetchone()
+            if row is None:
+                return Assessment(False, "", VERSION, None, ("pull_unknown",))
+            refused = self.criteria(connection, request)
+            decision = decide.decided(connection, cast(UUID, row[14]), int(row[15]), self.clock(), switches)
+        return judged(decision, request, str(row[0]), refused)
+
 
 def install(context: Any) -> bool:
     """Put the assessor in place for the hub's merge executor (module docstring); whether it did."""
@@ -271,6 +380,8 @@ def install(context: Any) -> bool:
         criteria=criteria,
         classes=features.enabled(FINDING_CLASSES),
         records=features.enabled(RECORDS_DECIDE),
+        decided=features.enabled(RECORDS_DECIDE) and features.enabled(E93_AGENT_DB_AUTHORITY),
+        switches=features,
     )
     policy.configure(assessor=assessor, writer_=policy.writer())
     return True

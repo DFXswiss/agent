@@ -30,6 +30,7 @@ import pytest
 
 from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation import decide
 from agent_hub.http import limits
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import executor
@@ -290,13 +291,23 @@ INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, c
 SELECT {V7}, %(org)s, r.id, CASE WHEN n <= 60 THEN repeat('b', 40) ELSE md5(n::text) || repeat('0', 8) END,
   'check_run', 'check-' || n, 'completed', 'success', n, %(now)s
   FROM hub.core_repo r, generate_series(1, 20000) n WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
+INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes,
+  models, blockers, todos, hints)
+SELECT {V7}, %(org)s, %(wg)s, p.repo_id, p.number, 'review',
+  CASE WHEN h.old THEN md5(p.number::text) || repeat('0', 8) ELSE p.head_sha END, {V7}, {V7}, %(now)s, k, 1,
+  ARRAY['model-x'], CASE WHEN h.old THEN 3 ELSE 0 END, 0, 0
+  FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id, generate_series(1, 2) k,
+  (VALUES (false), (true)) h (old)
+  WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
 ANALYZE hub.merge_request;
 ANALYZE hub.core_pull_facts;
-ANALYZE hub.core_check
+ANALYZE hub.core_check;
+ANALYZE hub.pull_record
 """
 """The job's own volume on top of `VOLUME`: 500 requests waiting in 50 merge queues of `dfxswiss/wallet-api`, the
-request the assessor's read is measured on, the hub's facts of the 1,000 pull requests of `dfxswiss/agent` and 20,000
-check runs (60 of the measured head)."""
+request the assessor's read is measured on, the hub's facts of the 1,000 pull requests of `dfxswiss/agent`, 20,000
+check runs (60 of the measured head) and the review records of runs 1 and 2 of each of those pull requests at its head
+and at an older head, which the statements of the switch `finding_classes` count at the head (#2383)."""
 MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
 RUNNING_REQUEST = "01a28f29-0000-7000-8000-0000000005ab"
 """A running request (its claim ID is its own ID): the executor's refusal with every blocker is measured on it
@@ -306,6 +317,40 @@ BLOCKERS = ["draft", "review1", "review2", "checks", "not_mergeable", "changes_r
             "draft_hold", "base_not_allowed", "release_base", "closed"]  # fmt: skip
 """The most blockers a request keeps (`requests.BLOCKERS_MAX`)."""
 JOB_CALLS = 50
+
+
+def _decided_reads(pool: Any, owner: psycopg.Connection[Any], org: UUID, admin: Any) -> dict[str, list[float]]:
+    """ADR-2363: while the switches `records_decide` and `e93_agent_db_authority` are on, the assessor takes the stored
+    decision of the measured request's pull request (`decide.decided`): the decision's read by the pull request's key,
+    which joins the organization's freeze and its revision by its key, measured frozen and thawed, `JOB_CALLS` calls
+    each; the read without a freeze row and the write by the key, `decide._WRITE_GUARDED`, are measured in
+    `test_decide_timing.py` of the evaluation."""
+    with pool.connection() as connection:
+        found = connection.execute(merge_engine._ROW, (MEASURED_REQUEST,)).fetchone()
+    assert found is not None
+    key = (found[14], found[15])
+    reads = (("_ROW_RECORDED", decide._ROW_RECORDED), ("_ROW_RECORDED_BLOCKERS", decide._ROW_RECORDED_BLOCKERS))
+    measured: dict[str, list[float]] = {}
+    for frozen in (True, False):
+        owner.execute(
+            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, now())"
+            " ON CONFLICT (org_id) DO UPDATE SET frozen = EXCLUDED.frozen",
+            (org, frozen, admin),
+        )
+        for name, statement in reads:
+            durations: list[float] = []
+            with pool.connection() as connection:
+                pulled = connection.execute(statement, key).fetchone()
+                assert pulled is not None
+                assert pulled[-3] is frozen  # the freeze, then its revision and the repository's revision (#2383)
+                for _ in range(JOB_CALLS):
+                    started = time.perf_counter()
+                    connection.execute(statement, key).fetchone()
+                    durations.append(time.perf_counter() - started)
+            label = f"evaluation.decide.{name} (decided, frozen {frozen})"
+            measured[label] = durations
+            print("ms max/p99/median", label, [round(value, 1) for value in figures(durations)])
+    return measured
 
 
 @pytest.mark.timing
@@ -319,7 +364,8 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     statements, the freeze and the live
     requests on the report's pull requests, both once per report and organization (`Link.handed` is read with
     the link's state, the repository and base of the link's pull request with its kept facts, no statement of their
-    own), each of `JOB_CALLS` calls below 100 ms on the volume of `VOLUME` and `JOB_VOLUME`."""
+    own), each of `JOB_CALLS` calls below 100 ms on the volume of `VOLUME` and `JOB_VOLUME`; and the assessor's read of
+    the stored decision with the freeze (`_decided_reads`, ADR-2363)."""
     prepare(checkpoints, owner, monkeypatch)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     values = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id, "now": hub.clock()}
@@ -402,6 +448,7 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
                     durations.append(time.perf_counter() - started)
             measured[name] = durations
             print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    measured.update(_decided_reads(hub.pool, owner, org, scene_.admin.id))
     with hub.pool.connection() as connection:  # the measured read found the request it is measured on
         assert connection.execute(merge_engine._ROW, (MEASURED_REQUEST,)).fetchone() is not None
     over = {

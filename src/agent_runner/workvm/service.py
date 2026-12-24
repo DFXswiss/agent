@@ -52,6 +52,7 @@ from typing import Any
 from agent_runner import admission, bulkio, spawner, vm_size
 from agent_runner.billing import state as billing_state
 from agent_runner.errors import RunnerError
+from agent_runner.github import review_records
 from agent_runner.metrics.device import lima_home
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.events import session_event
@@ -1314,6 +1315,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         volume_away_at=volume_check.last_away,
         alert=Alarm(context),
         image_tag=image.own_tag(config.workvm_template or default_template()),
+        review_facts=functools.partial(review_records.read, context),
         slow_start=SlowStartAlarm(context),
         moves=moves_of(context),
         device_name=DeviceName(context),

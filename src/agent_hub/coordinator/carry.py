@@ -84,7 +84,8 @@ _CANDIDATES = (
 comment ID only - a row with a review record as its source (`hub.core_review.record_id`, written with the pull
 request's author while `records_decide` is on) names no comment, and a candidate is a comment."""
 OWN = "SELECT DISTINCT run FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
-"""The review runs that have a comment of the head itself."""
+"""The review runs that have a review of the head itself: a comment, or while `records_decide` is on a row with a
+review record as its source; either way nothing is carried onto a head that has its own review of that run."""
 TASK_PULL = (
     "SELECT tm.task_id, tm.driver_state, x.full_name, x.repo_id, x.number, x.head_sha, x.base, x.author,"
     " t.org_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id JOIN LATERAL (SELECT r.full_name, p.repo_id,"

@@ -39,7 +39,8 @@
   `guest_features.RESOURCES` gets no `resources`.
 - **full suite before Review 1** (ADR-655, `full_suite`): a `workvm_exec` of `agent a38 run` or `agent a38 job` is the
   tool error `params_invalid` with `full_suite.HELD` (or `NO_HEAD`) before any VM is used or started, while no
-  defect-free Review 1 comment of the head the task fetched with `github.bundle` was posted through the platform.
+  defect-free Review 1 comment of the head the task fetched with `github.bundle` was posted through the platform; while
+  the review records decide, while the hub counts no defect-free Review 1 record of that head (`Deps.review_facts`).
 - **tests in a test VM** (ADR-1594, `test_rule`): a `workvm_exec` of a command the hub's rule names a test
   (`test_rule` of the device state, `Deps.test_rule`) is the tool error `params_invalid` with `test_rule.MESSAGE`
   before any VM is used or started, so the development VM is neither started nor enlarged for it: the test runs in a
@@ -757,6 +758,9 @@ class Deps:
     as `guest_link`."""
     image_tag: str | None = None
     """The source tag of the runner's own `images/` tree (`image.own_tag`, HOT-60); None: the image is not compared."""
+    review_facts: full_suite.ReviewFacts | None = None
+    """The hub's review facts of a head for the hold of a full suite (`review_records.read` with the runner's context,
+    pull request records); None (a standalone harness without a hub): the comments decide."""
     slow_start: Callable[[str, int, str], Awaitable[None]] = field(default_factory=lambda: _no_slow_start)
     """Raises the alarm of a request that waited longer than `SLOW_QUEUE_SECONDS` (work VM ID or `none`, seconds,
     what held it back)."""
@@ -4825,7 +4829,7 @@ class WorkVms:
         if not full_suite.is_full_suite(command):
             return
         async with self.deps.db.connection() as conn:
-            held = await full_suite.refusal(conn, session.task_id, command, cwd)
+            held = await full_suite.refusal(conn, session.task_id, command, cwd, reviews=self.deps.review_facts)
         if held is not None:
             self.deps.log(f"runner.workvm full_suite_held session_id={session.id} tool=workvm_exec")
             raise CallFailed("params_invalid", held)
