@@ -33,21 +33,26 @@ Pool = ConnectionPool[psycopg.Connection[Any]]
 SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
     "github_delivery_relay": [("(1,0,)",)],
     "gh_position": [
-        ("(compare_pull,0,,,,f,,,,,,t,0)",),
-        ("(compare_review,0,,,,f,,,,,,t,0)",),
-        ("(projector,0,,,,f,,,,,,t,0)",),
+        ('(compare_pull,0,,,,f,,,,,,t,0,0,"")',),
+        ('(compare_review,0,,,,f,,,,,,t,0,0,"")',),
+        ('(projector,0,,,,f,,,,,,t,0,0,"")',),
     ],
 }
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
 at their start (ADR-2032), with S4's columns `checks_since` and `checks_through` NULL, `checks_cleared` true and
-`checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`)."""
+`checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`), and S3b's clearing cursor
+`cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
 the numbers of open sessions per workgroup and VM, counted from the restored sessions as delta rows (migration
 `20261222182519_session_active_order`), so the restored hub holds the source's numbers (`open_numbers`: the totals and
 the deltas summed, as the overview reads them; how they are split between the two tables depends on the folds)."""
+REFILLED_EXCLUDED = ("subscription_address_head",)
+"""The tables no export carries that the insert trigger of a restored table fills again from its restored rows: the
+current address per subscription record and organization, kept from the restored history `subscription_address`
+(migration `20261224090137_subscription_address_head`), so the restored hub holds the source's rows."""
 OPEN_NUMBERS = (
     "SELECT wg_id::text, vm_id, sum(sessions)::integer FROM (SELECT wg_id, vm_id, sessions FROM hub.session_open_count"
     " UNION ALL SELECT wg_id, vm_id, sessions FROM hub.session_open_delta) x GROUP BY 1, 2 HAVING sum(sessions) <> 0"
@@ -63,11 +68,14 @@ def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
 
 def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: str) -> None:
     """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
-    the estate has open sessions, one of them on a VM), else the seeded rows."""
+    the estate has open sessions, one of them on a VM), the source's rows for a refilled table (non-empty: the estate
+    has a stored subscription address), else the seeded rows."""
     if table in RECOUNTED_EXCLUDED:
         expected = open_numbers(source)
         assert any(row[1] != "" for row in expected), table
         assert open_numbers(target) == expected, table
+    elif table in REFILLED_EXCLUDED:
+        assert table_rows(target, table) == table_rows(source, table) != [], table
     else:
         assert table_rows(target, table) == SEEDED_EXCLUDED_ROWS.get(table, []), table
 
