@@ -666,7 +666,7 @@ def test_packfile_names_an_executable_file(
     assert members[1] == ("shot.png", mode)
 
 
-# -- the result files of a test run (ADR-2488) -----------------------------------------------------------------------------
+# -- the result files of a test run (ADR-2488) -------------------------------------------------------------------------
 
 
 def collect(job: Any, paths: object, files: int = 100, size: int = 10_000) -> tuple[dict[str, Any], list[str]]:

@@ -177,7 +177,7 @@ def test_a_result_that_is_no_object_is_refused() -> None:
 
 
 def test_the_result_files_of_an_order_and_their_transfer() -> None:
-    """ADR-2488: `files` is optional in an order and checked when it is there; so is the transfer's key and descriptor."""
+    """ADR-2488: `files` is optional in an order and checked when it is there; so are the transfer's keys."""
     target = X25519PrivateKey.generate()
     asked = {"paths": ["out"], "max_files": 5, "max_bytes": 100}
     raw = target.public_key().public_bytes_raw()

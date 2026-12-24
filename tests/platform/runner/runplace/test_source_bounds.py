@@ -468,7 +468,7 @@ def test_a_wait_without_an_attempt_counts_from_the_end_of_the_last_attempt(tmp_p
     assert (ended["state"], ended["reason"]) == ("error", "vm_lost")
 
 
-# -- the result files of a run (ADR-2488) ----------------------------------------------------------------------------------
+# -- the result files of a run (ADR-2488) ------------------------------------------------------------------------------
 
 ASKED: dict[str, object] = {"paths": ["out"], "max_files": 5, "max_bytes": 100}
 

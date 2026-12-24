@@ -457,8 +457,7 @@ Operation types and parameter examples:
   combine their coverage in a last run.
   Check `missing` and `reason` of the result's `files`, and `present` of each run in the result's `files_from` (in the
   VM: `/workspace/.test-runs/runs.json`): a part that is absent is named there, never left out.
-  The files are kept for a day on the device of your session; without the feature the request is `params_invalid`:
-  `{"type": "test.run", "params": {"kind": "unit", "command": "coverage combine .test-runs/*/parts/.coverage.* && coverage report", "files_from": ["tr-0123456789ab", "tr-0123456789ac"]}}`
+  The files are kept for a day on the device of your session; without the feature the request is `params_invalid`.
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:
   `{"type": "browser.open", "params": {"url": "https://example.com/", "idle_seconds": 900}}`

@@ -1,8 +1,8 @@
 """The result files of test runs (ADR-2488, `agent_runner.workvm.resultfiles`, `testrun`).
 
 `RealHelper` stands in for the VMs of the fake Lima with the real `workvm-job` of the work image: each VM is a directory
-of its own, the workspace is applied and the files are collected by the helper's own code, and a command runs in bash. So
-the coverage of two real runs is combined by a third real one. The store is real PostgreSQL; the sealing is real."""
+of its own, the workspace is applied and the files are collected by the helper's own code, and a command runs in bash.
+So the coverage of two real runs is combined by a third real one. The store is real PostgreSQL; the sealing is real."""
 
 from __future__ import annotations
 
@@ -38,8 +38,8 @@ from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.resultfiles import Ask, Kept, Policy, PolicyMissing
 from agent_runner.workvm.testrun import Store
 from agent_runner.workvm.testrun import TestRuns as Runs
+from tests.platform.images.test_workvm_job import load_helper
 
-from ...images.test_workvm_job import load_helper
 from .kit import VM_ID, FakeHelper, Job, World, pack_tar, session
 from .test_lifetime import guest
 
@@ -109,7 +109,7 @@ class RealHelper(FakeHelper):
             job: Job = self.jobs[argv[4]]
             if job.command not in self.world.scripts:
                 env = {key: value for key, value in os.environ.items() if not key.startswith("COVERAGE")}
-                done = subprocess.run(  # noqa: S603, ASYNC221 - the test's own command
+                done = subprocess.run(
                     ["/bin/bash", "-c", job.command], cwd=place, env=env, capture_output=True, check=False
                 )
                 job.output, job.state, job.exit_code = done.stdout + done.stderr, "exited", done.returncode
@@ -151,7 +151,7 @@ def ctx(command: str, local: Any = None, **params: Any) -> OperationContext:
         context=None,
         operation=op,
         session=local or session(vm_id=VM_ID),
-        params={"kind": "unit", "command": command, **params},
+        params={"cpus": 4, "kind": "unit", "command": command, **params},
         data={},
         attempt=1,
         env="env",
@@ -183,7 +183,7 @@ def rows(world: World) -> list[str]:
         ]
 
 
-# -- the real case: the coverage of two parts, combined by a third run ---------------------------------------------------
+# -- the real case: the coverage of two parts, combined by a third run -------------------------------------------------
 
 
 def test_the_coverage_of_two_runs_is_combined_by_a_third(world: World) -> None:
@@ -376,14 +376,14 @@ def test_files_that_do_not_fit_beside_the_workspace_are_a_clear_refusal(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def body(runs: Runs) -> Any:
-        made = await runs.execute(ctx("head -c 3000 /dev/zero > big", files=["big"]))
-        monkeypatch.setattr(sync, "MAX_BYTES", 2000)
+        made = [await runs.execute(ctx(f"head -c {size} /dev/zero > big", files=["big"])) for size in (3000, 3001)]
+        monkeypatch.setattr(sync, "MAX_BYTES", 4500)  # each archive reads, both beside the workspace are too much
         with pytest.raises(OperationFailed) as refused:
-            await runs.execute(ctx("true", files_from=[made["run_id"]]))
+            await runs.execute(ctx("true", files_from=[run["run_id"] for run in made]))
         return refused.value
 
     assert play(world, body).code == "limit_exceeded"
-    assert len(world.started) == 1
+    assert len(world.started) == 2
 
 
 def test_another_error_of_the_merge_is_not_called_a_size(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -539,7 +539,7 @@ def test_an_older_guest_gets_the_result_it_knows(world: World) -> None:
     assert len(archives(world)) == 1
 
 
-# -- kept, taken and removed ---------------------------------------------------------------------------------------------
+# -- kept, taken and removed -------------------------------------------------------------------------------------------
 
 
 def test_the_archive_is_sealed_with_the_task_s_key_and_goes_after_its_time(world: World) -> None:
@@ -586,7 +586,7 @@ def test_the_sweep_without_a_folder_and_beside_a_wipe(tmp_path: Path, monkeypatc
     assert resultfiles._remove_others(tmp_path, frozenset()) == 1  # the wipe had removed the file
 
 
-# -- the policy, the paths and the untrusted pack ------------------------------------------------------------------------
+# -- the policy, the paths and the untrusted pack ----------------------------------------------------------------------
 
 
 def named(policy: Policy = HUB) -> dict[str, Any]:

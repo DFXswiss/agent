@@ -27,8 +27,8 @@ of its own (`Target.carry`); an attempt the list no longer names (cancelled, los
    `RESULT_KEEP`); then the kept copy is deleted. An attempt the hub ended otherwise (cancelled, lost) or no longer
    knows gets no further offer: the hub would admit none, so the copy goes at once.
 
-The archive of a run's result files (ADR-2488) is sealed for the source as parts right after the run and kept as one file
-next to the result (`_seal_files`, `<placement>.<task>.parts` below `resultfiles.directory`: ciphertext this device
+The archive of a run's result files (ADR-2488) is sealed for the source as parts right after the run and kept as one
+file next to the result (`_seal_files`, `<placement>.<task>.parts` below `resultfiles.directory`: ciphertext this device
 cannot open again, its key is in the sealed result); it is offered after the result and goes with its copy.
 
 After a restart of this daemon: a run that had not ended is not resumed - its VM goes with the work VM reconciliation,
@@ -241,9 +241,7 @@ class Target:
                     )
                     deleted = True
                     if received.get("files") is not None:
-                        sealed_files = await self._seal_files(order, scratch / "files.tar")
-                        if sealed_files is not None:
-                            result["files_transfer"] = sealed_files
+                        await self._seal_files(order, scratch / "files.tar", result)
             finally:
                 await _stop(alive)
             fields = self._fields(order)
@@ -447,16 +445,15 @@ class Target:
         self.log(f"runner.runplace ran placement_id={placement} state={result['state']}")
         return dict(result)
 
-    async def _seal_files(self, order: Mapping[str, Any], archive: Path) -> dict[str, object] | None:
-        """Seal the run's archive of result files for the source (module docstring); its key and descriptor for the
-        sealed result, None when there is no archive or it could not be kept (the source says so)."""
+    async def _seal_files(self, order: Mapping[str, Any], archive: Path, result: dict[str, Any]) -> None:
+        """Seal the run's archive of result files for the source (module docstring); its key and descriptor go into
+        the sealed result, nothing when there is no archive or it could not be kept (the source says so)."""
         placement = str(order["placement_id"])
         out = resultfiles.directory(self.scratch) / f"{placement}.{order['task_id']}.parts"
         try:
-            return await bulkio.run(_seal_parts, archive, out, self._fields(order))
+            result["files_transfer"] = await bulkio.run(_seal_parts, archive, out, self._fields(order))
         except (CryptoError, OSError) as error:
             self.log(f"runner.runplace files_failed placement_id={placement} error={type(error).__name__}")
-            return None
 
     async def _send_files(self, sock: stream.Socket, placement: str) -> bool:
         """Offer the kept parts after the result; False for a run without result files."""

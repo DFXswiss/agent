@@ -1,11 +1,11 @@
 """The result files of a test run (ADR-2488, the switch `test_run_files`).
 
-A `test.run` names files of its work folder (`files`); the device takes them out of the run's VM before it deletes it and
-keeps them, sealed with the task's key, for a later run of the same task (`files_from`). The hub stores no copy, also no
-sealed one (owner decision of 2026-12-12), but it owns the limits (rule E-76): `policy` is the value of `test_run_files`
-in the device state while the switch is on, else None (the runner then refuses a run that names files). The runner has
-no value of its own (`agent_runner.workvm.resultfiles`). Constants: no statement of the database is behind them
-(ADR-1191).
+A `test.run` names files of its work folder (`files`); the device takes them out of the run's VM before it deletes it
+and keeps them, sealed with the task's key, for a later run of the same task (`files_from`). The hub stores no copy,
+also no sealed one (owner decision of 2026-12-12), but it owns the limits (rule E-76): `policy` is the value of
+`test_run_files` in the device state while the switch is on, else None (the runner then refuses a run that names files).
+The runner has no value of its own (`agent_runner.workvm.resultfiles`). Constants: no statement of the database is
+behind them (ADR-1191).
 """
 
 from __future__ import annotations

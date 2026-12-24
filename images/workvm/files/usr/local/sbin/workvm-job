@@ -1534,11 +1534,15 @@ def git_ignored(directory: str, nested: bool) -> set[str]:
 
 class Packing:
     def __init__(
-        self, archive: tarfile.TarFile, max_bytes: int = MAX_BYTES, max_files: int = MAX_ENTRIES, ignored: bool = False
+        self,
+        archive: tarfile.TarFile,
+        max_bytes: int | None = None,
+        max_files: int | None = None,
+        ignored: bool = False,
     ) -> None:
         self.archive = archive
-        self.max_bytes = max_bytes
-        self.max_files = max_files
+        self.max_bytes = MAX_BYTES if max_bytes is None else max_bytes
+        self.max_files = MAX_ENTRIES if max_files is None else max_files
         self.take_ignored = ignored
         self.files: list[str] = []
         self.excluded: list[str] = []

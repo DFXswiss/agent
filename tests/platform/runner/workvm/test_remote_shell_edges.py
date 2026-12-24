@@ -104,15 +104,16 @@ def argv_of(kind: str) -> list[str]:
 
 
 def test_every_kind_of_the_list_reaches_the_vm_and_answers_alike(tmp_path: Path) -> None:
-    """The kinds `memory`, `crypt`, `packfile`, `browser.call` (with an input) and `browser.selftest` run in the VM once
-    each and answer what the VM's own shell answers; the VM writes no output file, so the target keeps the output the
-    shell returned (`RemoteServer._run`)."""
+    """The kinds `memory`, `crypt`, `packfile`, `collect`, `browser.call` (both with an input) and `browser.selftest`
+    run in the VM once each and answer what the VM's own shell answers; the VM writes no output file, so the target
+    keeps the output the shell returned (`RemoteServer._run`)."""
 
     async def scene() -> None:
         own, vm = Recorder(), Recorder()
         shell, _hub = placed(vm, tmp_path)  # type: ignore[arg-type]
-        for kind in ("memory", "crypt", "packfile", "browser.call", "browser.selftest"):
-            stdin = b'{"tool": "navigate"}' if kind == "browser.call" else None
+        inputs = {"browser.call": b'{"tool": "navigate"}', "collect": b'["out"]'}
+        for kind in ("memory", "crypt", "packfile", "collect", "browser.call", "browser.selftest"):
+            stdin = inputs.get(kind)
             expected = await own(argv_of(kind), stdin=stdin, timeout=5.0, limit=4096)
             assert remote.classify(argv_of(kind)) == kind
             assert await shell(argv_of(kind), stdin=stdin, timeout=5.0, limit=4096) == expected, kind

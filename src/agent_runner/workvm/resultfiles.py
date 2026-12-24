@@ -1,8 +1,8 @@
 """The result files of a run in a disposable VM (ADR-2488; docs/platform/spec/13-work-vm.md section 12.2c).
 
-A `test.run` names files and folders of `/workspace` (`files`). After its command, before its VM goes, they are taken out
-of the VM and kept for a while; a later run of the same task names the run (`files_from`) and finds them in its own VM.
-So the parts of a split suite run apart and one last run combines their coverage. This module knows nothing of
+A `test.run` names files and folders of `/workspace` (`files`). After its command, before its VM goes, they are taken
+out of the VM and kept for a while; a later run of the same task names the run (`files_from`) and finds them in its own
+VM. So the parts of a split suite run apart and one last run combines their coverage. This module knows nothing of
 `TestRuns`: a CI check can take and keep files the same way.
 
 **Policy** (`of`). The hub names the limits and the time in the device state (`test_run_files`,
@@ -10,14 +10,15 @@ So the parts of a split suite run apart and one last run combines their coverage
 seconds until they go. The runner has none of its own (rule E-76): without the field no run takes files, a value in
 another form is `PolicyMissing` and the run is refused visibly.
 
-**Out of the VM** (`collect`). `workvm-job collect` packs exactly the named paths (also git-ignored ones, never through a
-link). The VM's root is the session, so its answer is untrusted: `build` checks the pack (`sync.read_pack`), refuses a
+**Out of the VM** (`collect`). `workvm-job collect` packs exactly the named paths (also git-ignored ones, never through
+a link). The VM's root is the session, so its answer is untrusted: `build` checks the pack (`sync.read_pack`), refuses a
 file nobody asked for, counts again and hashes every file itself.
 
-**The archive of a run** (`build`). A tar in the form of a workspace export (`sync.write_export`): `run.json` - the run's
-state and exit code, what was asked, every file with size and SHA-256, everything that is missing, and why nothing was
-taken (`REASONS`) - and the files below `files/`. A run that asked for files always gets one, also when none was there:
-a later run then sees that a part is absent. All or nothing: beyond a limit no file is taken, never a part of them.
+**The archive of a run** (`build`). A tar in the form of a workspace export (`sync.write_export`): `run.json` - the
+run's state and exit code, what was asked, every file with size and SHA-256, everything that is missing, and why nothing
+was taken (`REASONS`) - and the files below `files/`. A run that asked for files always gets one, also when none was
+there: a later run then sees that a part is absent. All or nothing: beyond a limit no file is taken, never a part of
+them.
 
 **Kept** (`Kept`). One sealed file per run in `<runner home>/run-files` (next to `tmp`, which a daemon start empties),
 sealed with the task's key and named by the task, so the task's wipe removes it and no copy opens afterwards

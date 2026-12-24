@@ -752,6 +752,8 @@ def test_an_archive_that_does_not_open_leaves_no_parts(tmp_path: Path, monkeypat
     monkeypatch.setattr(seal, "seal_part", broken)
     made, logs = make(tmp_path, Hub([{}]))
     made.scratch = tmp_path / "tmp"
-    assert asyncio.run(made._seal_files(ORDER, archive)) is None
+    result: dict[str, Any] = {}
+    asyncio.run(made._seal_files(ORDER, archive, result))
+    assert result == {}
     assert logs == [f"runner.runplace files_failed placement_id={PLACEMENT} error=CryptoError"]
     assert list(resultfiles.directory(made.scratch).iterdir()) == []

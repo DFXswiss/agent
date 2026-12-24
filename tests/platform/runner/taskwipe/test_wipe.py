@@ -398,6 +398,12 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             " 'standard', 60, 'passed', %s)",
             (f"tr-00000000{s}01", ids.op_child, ids.child, ids.task, ids.org, ids.wg, AT),
         ),
+        # the kept result files of that run (ADR-2488)
+        (
+            "INSERT INTO runner.test_run_files (run_id, task_id, bytes, kept_at, kept_until)"
+            " VALUES (%s, %s, 10, %s, %s::timestamptz + interval '1 day')",
+            (f"tr-00000000{s}01", ids.task, AT, AT),
+        ),
         (
             "INSERT INTO runner.browser_session (browser_id, operation_id, session_id, task_id, org_id, wg_id, state,"
             " idle_seconds, implicit, opened_at, last_call_at, closed_at, close_reason)"

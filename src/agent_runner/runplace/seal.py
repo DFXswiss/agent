@@ -18,9 +18,9 @@ verify (`signature_invalid`).
 - **The result** (`seal_result`, `open_result`): the HPKE seal of `{"result": {...}}` to the source's certified
   X25519 device key, `info = P || "run-result\\0" || canonical(F)`, signed by the target,
   `Ed25519_target(P || "run-result-sig\\0" || canonical(F + {"sha256"}))`.
-- **The result files** of a run that names some (ADR-2488): the run's archive travels after the result as parts of the same
-  form, sealed with a data key of its own; the key and the descriptor (`TRANSFER_KEYS`, `check_transfer`) are in the
-  sealed result (`files_transfer`), so only the source opens them.
+- **The result files** of a run that names some (ADR-2488): the run's archive travels after the result as parts of the
+  same form, sealed with a data key of its own; the key and the descriptor (`TRANSFER_KEYS`, `check_transfer`) are in
+  the sealed result (`files_transfer`), so only the source opens them.
 
 The keys are the devices' own, read from each runner's verified logs (`wiring._peer_keys`: the platform log, or the
 membership log of the run's organization for an own device); the hub hands neither keys nor plaintext. A malformed or

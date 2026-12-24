@@ -23,7 +23,7 @@ __all__ = ["scene"]
 
 
 @pytest.fixture
-def devices(scene: dict[str, Device], tmp_path: Path) -> dict[str, Device]:  # noqa: F811 - the fixture
+def devices(scene: dict[str, Device], tmp_path: Path) -> dict[str, Device]:
     for device_id, device in scene.items():
         device.world.helper = RealHelper(device.world, tmp_path / "vms" / device_id)
         device.world.workspace = dict(WORKSPACE)

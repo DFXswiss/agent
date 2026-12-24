@@ -84,12 +84,12 @@ and repeated by the sweep. Without the field nothing of this applies.
 **Result files** (ADR-2488, `resultfiles`): a run names files and folders of `/workspace` (`files`) and earlier runs of
 its task (`files_from`), while the hub names the limits (`Deps.run_files`; none: `params_invalid`, unreadable:
 `workvm_unavailable`, both before any VM is used). The files of the earlier runs are put into the exported workspace
-(`_with_earlier`), so they are part of the duplicate key and reach a VM on every device alike. After the command - also a
-red one, one the time limit or the lifetime ended - `conclude` takes the named files out of the VM before it goes
-(`_gather`, within the lifetime's finalization, after the tail) and writes the run's archive; a cancelled run gives none.
-The device of the session keeps the archive (`_hand_over`) before the run ends, and the result names `files` (sizes,
-SHA-256, what is missing, why nothing was kept, until when) and `files_from` (which earlier runs were there). A run whose
-VM's helper cannot pack files ends `error` (`start_failed`) unstarted, the sentence as its tail.
+(`_with_earlier`), so they are part of the duplicate key and reach a VM on every device alike. After the command - also
+a red one, one the time limit or the lifetime ended - `conclude` takes the named files out of the VM before it goes
+(`_gather`, within the lifetime's finalization, after the tail) and writes the run's archive; a cancelled run gives
+none. The device of the session keeps the archive (`_hand_over`) before the run ends, and the result names `files`
+(sizes, SHA-256, what is missing, why nothing was kept, until when) and `files_from` (which earlier runs were there). A
+run whose VM's helper cannot pack files ends `error` (`start_failed`) unstarted, the sentence as its tail.
 
 Memory (JOB-TIMELINE): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
 helper every 5 s from start to end, with its peak and OOM kills - goes to the hub under the run ID
@@ -415,7 +415,7 @@ class TestRuns:
                 str(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
                 digest,
                 json.dumps(params.get("vault", []), sort_keys=True),
-                json.dumps([None if ask is None else ask.wire(), given], sort_keys=True),
+                *(() if ask is None and not given else (json.dumps([ask and ask.wire(), given], sort_keys=True),)),
             )
             joined = next((found for found in self.active.values() if found.key == key and not found.cancel), None)
             if joined is None:
@@ -444,8 +444,8 @@ class TestRuns:
         return result
 
     def _asked(self, params: Mapping[str, Any]) -> tuple[resultfiles.Ask | None, resultfiles.Policy | None]:
-        """The result files the run names with the hub's limits (ADR-2488), checked before any VM is used; `(None, None)`
-        for a run that names neither `files` nor `files_from`."""
+        """The result files the run names with the hub's limits (ADR-2488), checked before any VM is used;
+        `(None, None)` for a run that names neither `files` nor `files_from`."""
         if not params.get("files") and not params.get("files_from"):
             return None, None
         try:
@@ -1051,8 +1051,8 @@ class TestRuns:
         return reason if done else resultfiles.NOT_COLLECTED
 
     async def _archive(self, run: Run, outcome: Outcome, reason: str | None) -> None:
-        """Write the run's archive (`resultfiles.build`); one that cannot be written is absent, and `_hand_over` - or the
-        session's device of a placed run - says so."""
+        """Write the run's archive (`resultfiles.build`); one that cannot be written is absent, and `_hand_over` - or
+        the session's device of a placed run - says so."""
         assert run.files.ask is not None
         try:
             await bulkio.run(
@@ -1398,7 +1398,7 @@ class Run:
     result: dict[str, Any] = field(default_factory=dict)
     resources: dict[str, Any] | None = None
     """The declared need, the cores and the reason (`resources.Choice.body`, ADR-390)."""
-    files: Files = field(default_factory=lambda: Files())
+    files: Files = field(default_factory=Files)
 
 
 @dataclass(frozen=True)
