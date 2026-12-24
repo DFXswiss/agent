@@ -29,7 +29,9 @@ settle_watched`: the task row, then the link, then the audit):
 **The device's report beside it** (`completion.report`, while the switch is on): a link the hub has booked keeps the
 hub's outcome; a device's item for it is not written, and each such item is counted per UTC day as `agrees` (the same
 outcome at the same second) or `differs` (`hub.pr_link_outcome_report_day`), so a disagreeing report is counted, never
-silently overwritten. A link the hub has not booked yet takes the device's report as before.
+silently overwritten. A link the hub has not booked yet takes the device's report as before, and so does a booked link
+once the comparison's pass wrote that it left coverage (`hub.pr_link_outcome_compare.covered` false,
+`completion._HELD`): the hub books nothing for it any more. A merge the hub booked is never replaced.
 """
 
 from __future__ import annotations

@@ -823,7 +823,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `pr_link_outcome_booking`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `outcome` text NULL (`merged`, `closed`; null: the hub booked the link open again), `outcome_at` NULL (GitHub's time of it; set exactly with `outcome`), `booked_at`
   - Notes: since 2026-12-23 (ADR-1316 P8, second slice, hub migration `20261223171153_pr_outcome_booking`): the outcome the hub booked on the link from its own state (`agent_hub.tasks.hub_booking`), written by each booking of the comparison's pass while the switch `pr_outcomes_book` of `src/agent_hub/features.json` is on.
-    While the switch is on, `POST /v1/device/pr-outcomes` leaves a link with a row alone: the device's item for it is counted in `pr_link_outcome_report_day`, never written; while it is off the device's report books every link again, and the rows stay.
+    While the switch is on, `POST /v1/device/pr-outcomes` leaves a link with a row alone: the device's item for it is counted in `pr_link_outcome_report_day`, never written; once the link left coverage (`pr_link_outcome_compare.covered` false) the device's report books it again, except over a merge the hub booked; while the switch is off the device's report books every link again, and the rows stay.
     A row of a removed link is removed with it (cascade); every change of a watched column and every removal is kept in `row_history` (trigger `pr_link_outcome_booking_history`, E-66); exported with its workgroup
 - Table: `pr_link_outcome_report_day`
   - Columns: (`day` date, `kind` text (`agrees`, `differs`)) PK, `items` bigint (> 0)
