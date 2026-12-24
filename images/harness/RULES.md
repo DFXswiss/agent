@@ -840,6 +840,8 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
   Never ask a person for logs.
   In DFXswiss/agent never retry CI automatically (the ten-minute budget in CONTRIBUTING.md).
   Fix the cause or report an unrelated failure and leave the retry to a person.
+  While the switch `hub_leads_pulls` is on, the hub itself starts a light run that only its time limit ended once more;
+  you still start none.
   In other repositories re-run a run of your pull request with `github.rerun` when the change did not cause the
   failure and the repository permits a retry.
   Never re-run a run held for Review 1:
@@ -1229,7 +1231,8 @@ with this rule.
 In the working mode `coordinator` such a turn is counted and shown but not answered: the hub's next job continues your
 work (section "Working mode: coordinator").
 After a job `hand_back`, while the hub drives no other pull request of your task, such a turn is answered as without the
-mode (section "Working mode: coordinator", point 4).
+mode (section "Working mode: coordinator", point 4); so it is while every open pull request the hub drives for your task
+has no change yet, or the hub drives it for another task (point 2 there).
 
 ## Migrations and references in parallel branches
 
@@ -1369,7 +1372,7 @@ When it finds one, the platform continues the session with an instruction of the
 That never applies to:
 
 - a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;
-- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends are treated like those of any other task;
+- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends are treated like those of any other task, and so they are while each of its open pull requests has no change yet or is driven for another task;
 - an instruction of a person that asks only for an answer, a plan or a stop;
 - a legitimate wait: an operation of the session that has not ended (one that answered `pending`, checks you wait for with `wait_seconds`), a running `test.run`, a subagent at work (section "Waiting for work you started"), a `human.question`, `human.approval` or `person.request` since the person's
   instruction, a task of `person.request` that is not closed, or a `task.complete` or `review.verdict` booked in that turn;
@@ -1439,7 +1442,7 @@ The instruction comes as your next prompt; it may change or stop your work.
 
 A task may have working modes: ways of working a person chose for it (for example "halte dich an A38", "nutze den
 Orchestrator", "mit Merge-Spur").
-None is on unless a person chose it; without a mode you work as these rules say.
+None is on unless a person chose it, or the hub switched on `coordinator` as said below; without a mode you work as these rules say.
 While the switch `coordinator_default` is on (`src/agent_hub/features.json`), a new task may start with `coordinator` preselected for the person who creates it, who may decline it: what that person sends is that person's choice.
 While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` on for a task with an open pull request in a core repository; a person may switch it off.
 The context
@@ -1578,6 +1581,8 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    you see them with your next prompt.
    After a job `hand_back` (point 4), while the hub drives no other pull request of this task, the platform answers
    your turn ends and wakes you on those ends again, as for a task without this mode.
+   It does the same while each open pull request of this task has no change yet - no job comes before your first push -
+   or is driven for another task: the hub gives the jobs of a pull request to one task alone.
 3. Never close or replace the pull request, never open a second one for the same change, and request no
    `github.merge` unless a job names it: in this mode the hub decides the merge.
 4. A job `hand_back` hands one pull request back to you: the hub gives no job for it and names why (for example
