@@ -33,14 +33,15 @@ It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: the st
 3. A fetch or a comparison that fails, or a branch without a merge base, runs every web check.
    The merge queue and a dispatch on `develop` or `main` always run every web check.
 4. The merge base needs develop's history, so the part fetches it without file contents, as `scripts/runner_raises.py` does for the platform tests.
-5. What a feature run leaves out still runs before `main`: the jobs `web`, `vitest` and `e2e static` of `platform-web.yml` run all of it on the release head, and the release gate requires the three.
+5. What a feature run leaves out still runs before the release: the jobs `web`, `vitest` and `e2e static` of `platform-web.yml` hold all of it.
+   Today the release gate requires the three on the release head; this decision needs only that their results are required before the release, not where they run.
 6. No limit changes.
 
 ## Consequences
 
 - A pull request that changes none of the paths no longer installs the web client's packages for the web part and runs no ESLint, Prettier, tsc or Vitest.
 - At every path the branch did not change, the merge result has develop's bytes, which were checked with the pull request that brought them.
-- Two pull requests that each pass and break the web checks together show at the next pull request that changes a listed path or at the release head, as already today without a merge queue.
+- Two pull requests that each pass and break the web checks together show at the next pull request that changes a listed path or before the release, as already today without a merge queue.
 - A pull request that changes a listed path runs as much as before; on the slowest runner seen it is estimated at about 380 s of the 420 s.
 - The time of a shortened run on GitHub's runner is not measured yet; the estimate is 290 to 340 s on a runner as slow as that of run 51560514332.
 - `tests/platform/test_ci_start_rule.py` runs the part in a real shallow clone for each path and each failure, and derives the paths from the files of `web/` and `e2e/platform`, so a new read outside the list fails a test.
