@@ -684,6 +684,13 @@ agent-platform task subtasks-follow --task <task_id> [--wait 60]   # after a mov
 agent-platform task subtasks-follow-retry --task <task_id> [--wait 60]   # a failed follow taken up again by the hub's
 # job, under you (the right to move the task); refused follow_not_failed while it runs or once it is done; a follow
 # failed keys_exhausted fails again until the topic has key numbers for them
+agent-platform topic move --org <org_id> --topic <topic_id> [--wait 60]   # after topic workflow or an archived status:
+# the hub's job moves the topic's tasks to their new statuses - running (moved and pending), done, or failed with its
+# reason (a new change takes it up again); outcome reconciling: nothing it names is left, but the job's round over
+# every topic has not looked at the topic since the change (reconciled false); --wait asks again every second while
+# it runs (at most 600 s); only an admin of the organization reads a move, a member gets none
+agent-platform topic move-retry --org <org_id> --topic <topic_id> [--wait 60]   # a failed move taken up again by the
+# hub's job, under you (admins); refused move_not_failed while it runs or once it is done
 agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
 agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
 agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
@@ -738,7 +745,8 @@ agent-platform topic work --org <org_id> --topic <topic_id>           # the work
 agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
 # --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
 # names_locked: true where the newest names cannot be opened here - every name is then unknown, not missing
-# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; run it again shortly
+# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; `topic move --wait`
+# shows when that move is done (measured: 5,000 tasks in 26-47 s, 100,000 in 9-18 minutes), then run it again
 ```
 
 Issue types, the hierarchy and keys (ADR-906 §2, behind the same switch).
@@ -2535,7 +2543,8 @@ window.
 
 Deploy approvals (ADR-849): a deploy target holds only public keys and a record sealed under the workgroup key, never
 a credential or any access to the receiving device; the device itself proposes each production deploy into the
-target's sealed mailbox and deploys once two keys of its own allowed-signers list signed.
+target's sealed mailbox and deploys once as many keys of its own allowed-signers list signed as its own
+configuration asks for: one for the one-step release (ADR-1821), two by default.
 `deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
 before your user relies on the target, and give the device the reader line for its `reader.pub`.
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
@@ -2567,7 +2576,7 @@ an hour before `complete_from` and an hour not begun by the hub clock (the end o
 window) have null figures.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
-since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
+since when, which operator or production release and why it is closed for new sessions: `device pause`), and a `summary` of the whole
 platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 
@@ -2690,9 +2699,14 @@ measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.
-A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM, the test VM of a test run included, has
-exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97); a record keeps the size its
-VM really had, also one from before that rule.
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM has
+exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97).
+The test VM of a test run may have more: counting it in was a wrong reading of the owner's words, corrected on
+2026-12-24.
+A test run without a named number always gets exactly 1 core; it gets more only by an explicit number, in the request
+(`cpus`) or in the repository's resource declaration of the command (`agent-resources`).
+The platform never chooses more on its own, never rounds and never falls back to another number.
+A record keeps the size its VM really had, also one from before that rule.
 A run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
 one written before keeps its old size name (`standard`, `large`, `xlarge`) as history, its `cpus`/`memory_mib` from
 the hub's `sizes`.

@@ -1,0 +1,8 @@
+{
+  "kind": "work",
+  "source_commit": "0123456789abcdef0123456789abcdef01234567",
+  "task_id": "01930028-0000-7000-8000-0000000000e2",
+  "cpus": 8,
+  "timeout_seconds": 7200,
+  "max_bytes": 34359738368
+}

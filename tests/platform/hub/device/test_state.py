@@ -144,7 +144,7 @@ PLATFORM_DECISIONS: dict[str, Any] = {
     },
     "queue": {"workvm_s": 900, "mac_s": 3600},
     "pool": {"session": 1, "workvm": 1},
-    "workvm": {"max_size": 8},
+    "workvm": {"max_size": 8, "max_size_by_person": False},
     "context": {"interval_s": 600, "workspace_mib": 4096, "transcript_mib": 4096, "wait_s": 180},
     "log_max_mib": 256,
     "browser": {"live_max_kbps": 3000, "search_url": ""},
@@ -311,6 +311,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
         "report_vm_purpose": True,
+        "report_vm_assignment": True,
         "run_vm_lifetime": run_lifetime.policy(fleet.hub.config.features),
         "test_run_files": run_files.policy(fleet.hub.config.features),
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says

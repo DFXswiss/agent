@@ -116,8 +116,12 @@ async def device_ws(websocket: WebSocket, principal: ActiveDevice) -> None:
         return
     features = parse_features(websocket.headers.get(FEATURES_HEADER))
     name = parse_name(websocket.headers.get(NAME_HEADER))
-    # KONZEPT E-89: the runner version of this connection; a runner that names none is older than the rule
-    runner = runner_version.Reported(runner_version.parse(websocket.headers.get(runner_version.HEADER)))
+    # KONZEPT E-89: the runner version of this connection; a runner that names none is older than the rule. Beside it
+    # the commit of its release (ADR-075 addendum 12)
+    runner = runner_version.Reported(
+        runner_version.parse(websocket.headers.get(runner_version.HEADER)),
+        runner_version.parse_commit(websocket.headers.get(runner_version.COMMIT_HEADER)),
+    )
     await service.run_device(websocket, cast(UUID, principal.principal_id), features, name=name, runner=runner)
 
 

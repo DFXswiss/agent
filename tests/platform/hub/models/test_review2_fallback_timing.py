@@ -37,7 +37,9 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.http import timing
 from agent_hub.models import limits
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - the fixtures of the volume
@@ -185,7 +187,11 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
 
 @pytest.mark.usefixtures("estate")
 def test_the_refusal_of_a_review_child_that_falls_back_answers_within_100_ms(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    keys: Keys,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    migrated_db: HubDatabase,
+    central_images: Switched,
 ) -> None:
     """The device refused review children of the preferred model for lack of capacity, and no device of the program
     takes their attempts: each attempt is an ordinary child on the base's model and records the fallback
@@ -223,6 +229,7 @@ def test_the_refusal_of_a_review_child_that_falls_back_answers_within_100_ms(
     caplog.clear()
     statements = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", statements)
+    central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
     found: list[float] = []
     for child in children:
         body = {
@@ -255,3 +262,4 @@ def test_the_refusal_of_a_review_child_that_falls_back_answers_within_100_ms(
     assert all(item.largest < BOUND for item in owned), [
         item.shape.text[:80] for item in owned if item.largest >= BOUND
     ]
+    central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none

@@ -530,6 +530,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the closed list of the dialog that adds a type to a topic: native <option>s of the types its list does not ' +
       'name yet (at most the five built-in types and the 50 live own types)',
   },
+  'src/ui/screens/topic-settings/BoardsSection.tsx': {
+    count: 5,
+    reason:
+      'the closed lists of the dialogs of a board: native <option>s of its two modes, four swimlanes and three units, ' +
+      'its live columns (at most 10, LIVE_COLUMNS of the hub) as rows and as native <option>s of the column of a ' +
+      'status, the live statuses of its topic (at most 30, LIVE_STATUSES of a workflow) and its quick filters (at ' +
+      'most 10, body_board_profile)',
+  },
   'src/ui/screens/automation/RuleScreen.tsx': {
     count: 3,
     reason:
