@@ -334,36 +334,60 @@ def audit_state(
     )
 
 
-def end_chain(connection: Connection, root: UUID, state: str, *, now: datetime, actor: Actor) -> list[RequestRow]:
-    """Close every active request of a chain with `state`; the closed requests."""
-    rows = [
+def _lock_chains(connection: Connection, roots: list[UUID]) -> list[RequestRow]:
+    """Lock every active request of the chains of `roots` in one statement, oldest first (`created_at`, `id`: a root
+    before its follow-ups); the locked requests.
+
+    The lock order of the request rows: every writer that changes several of them locks them all this way, or as
+    `fail_ineligible` and `fail_device` do, before its first audit row, and takes the global audit lock (`AUDIT_LOCK`)
+    last, as a device's response (`_addressed`) and a login's write (`authorizes_write` with `lock`) do for one
+    request. So no transaction holds the audit lock while it waits for a request row."""
+    if not roots:
+        return []
+    ids = [str(root) for root in roots]
+    return [
         _row(record)
         for record in connection.execute(
             f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered')"
-            " AND (id = %(root)s OR envelope::jsonb #>> '{header,follows}' = %(root)s::text)"
+            " AND (id = ANY(%(roots)s::uuid[]) OR envelope::jsonb #>> '{header,follows}' = ANY(%(roots)s::text[]))"
             " ORDER BY created_at, id FOR UPDATE",
-            {"root": root},
+            {"roots": ids},
         )
     ]
+
+
+def _close(connection: Connection, rows: list[RequestRow], state: str, *, now: datetime, actor: Actor) -> None:
+    """Set the locked `rows` to `state`, each with its audit row."""
     for row in rows:
         _set_state(connection, row, state, now=now, actor=actor)
+
+
+def end_chain(connection: Connection, root: UUID, state: str, *, now: datetime, actor: Actor) -> list[RequestRow]:
+    """Close every active request of a chain with `state` (locked first, `_lock_chains`); the closed requests."""
+    rows = _lock_chains(connection, [root])
+    _close(connection, rows, state, now=now, actor=actor)
     return rows
+
+
+def _due_roots(connection: Connection, now: datetime, user_id: UUID | None) -> list[UUID]:
+    """The roots of the chains with an active request past its expiry (of one user, or all), oldest first; unlocked."""
+    records = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered') AND expires_at <= %s"
+        " AND (%s::uuid IS NULL OR user_id = %s) ORDER BY created_at, id",
+        (now, user_id, user_id),
+    ).fetchall()
+    return list(dict.fromkeys(_row(record).root for record in records))
 
 
 def expire_due(connection: Connection, now: datetime, *, user_id: UUID | None = None) -> int:
     """Close the active requests past their expiry (of one user, or all) with their chains; the number closed.
 
-    A follow-up is created after its root and expires after it, so a due request always closes its whole chain."""
-    closed = 0
-    while True:
-        record = connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered') AND expires_at <= %s"
-            " AND (%s::uuid IS NULL OR user_id = %s) ORDER BY expires_at, id LIMIT 1 FOR UPDATE",
-            (now, user_id, user_id),
-        ).fetchone()
-        if record is None:
-            return closed
-        closed += len(end_chain(connection, _row(record).root, EXPIRED, now=now, actor=HUB))
+    A follow-up's expiry is never later than its root's, so a due request always closes its whole chain. Every request
+    of those chains is locked before the first audit row (`_lock_chains`), so the pass never waits for a request row
+    while it holds the audit lock - before, it closed one chain with its audit rows and then locked the next due one."""
+    rows = _lock_chains(connection, _due_roots(connection, now, user_id))
+    _close(connection, rows, EXPIRED, now=now, actor=HUB)
+    return len(rows)
 
 
 def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
@@ -594,6 +618,56 @@ def _require_device(
         raise HubError("peer_outdated", detail={"devices": [str(device_id)]})
 
 
+def _replaced_roots(
+    connection: Connection, header: dict[str, object], user_id: UUID, device_id: UUID, slot: UUID | None
+) -> list[UUID]:
+    """The open roots a new root replaces, unlocked: one open root per device, kind and slot; a `telegram.link` is one
+    per user on any device (its slot is the user), so a link to the device the orchestrator moved to ends the one still
+    open on the former device."""
+    params: tuple[object, ...]
+    if header["kind"] == TELEGRAM_LINK:
+        where, params = "kind = %s", (TELEGRAM_LINK,)
+    else:
+        where, params = "device_id = %s AND kind = %s", (device_id, header["kind"])
+    return [
+        _row(record).id
+        for record in connection.execute(
+            f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND {where}"
+            " AND slot IS NOT DISTINCT FROM %s"
+            " AND state IN ('pending', 'delivered') AND envelope::jsonb #>> '{header,follows}' = ''"
+            " ORDER BY created_at, id",
+            (user_id, *params, slot),
+        ).fetchall()
+    ]
+
+
+def _end_before_insert(
+    connection: Connection,
+    header: dict[str, object],
+    *,
+    user_id: UUID,
+    device_id: UUID,
+    slot: UUID | None,
+    now: datetime,
+    org_id: UUID | None,
+) -> tuple[RequestRow | None, bool]:
+    """What a new request ends before it is stored, and the root it follows (`_check_follows`, None for a root): the
+    user's due chains expire, and a new root replaces the open roots of its slot (`_replaced_roots`, `failed`); whether
+    it replaced one. Every request of those chains and of the chain it follows is locked in one statement under the
+    user's lock, before the first audit row (`_lock_chains`): before, the expiry's audit rows came first, and the root
+    of a follow-up or a replaced chain was locked after them."""
+    follows = cast(str, header["follows"])
+    due = set(_due_roots(connection, now, user_id))
+    replacing: set[UUID] = set() if follows else set(_replaced_roots(connection, header, user_id, device_id, slot))
+    named: set[UUID] = {UUID(follows)} if follows else set()
+    locked = _lock_chains(connection, sorted(due | replacing | named, key=str))
+    _close(connection, [row for row in locked if row.root in due], EXPIRED, now=now, actor=HUB)
+    followed = _check_follows(connection, header, user_id, now, org_id) if follows else None
+    ending = [row for row in locked if row.root in replacing and row.root not in due]
+    _close(connection, ending, FAILED, now=now, actor=Actor("user", user_id))
+    return followed, bool(ending)
+
+
 def create_request(
     connection: Connection,
     user_id: UUID,
@@ -639,30 +713,13 @@ def create_request(
         kind=str(header["kind"]),
     )
     slot = _device_rule(connection, str(header["kind"]), user_id, device_id, slot)
-    expire_due(connection, now, user_id=user_id)
     expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
-    if header["follows"]:
-        expires_at = min(expires_at, _check_follows(connection, header, user_id, now, org_id).expires_at)
-    replaced = False
-    if header["follows"]:
+    followed, replaced = _end_before_insert(
+        connection, header, user_id=user_id, device_id=device_id, slot=slot, now=now, org_id=org_id
+    )
+    if followed is not None:
+        expires_at = min(expires_at, followed.expires_at)
         slot = None
-    else:
-        # one open root per device, kind and slot; a `telegram.link` is one per user on any device (its slot is the
-        # user), so a link to the device the orchestrator moved to ends the one still open on the former device
-        params: tuple[object, ...]
-        if header["kind"] == TELEGRAM_LINK:
-            where, params = "kind = %s", (TELEGRAM_LINK,)
-        else:
-            where, params = "device_id = %s AND kind = %s", (device_id, header["kind"])
-        for record in connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND {where}"
-            " AND slot IS NOT DISTINCT FROM %s"
-            " AND state IN ('pending', 'delivered') AND envelope::jsonb #>> '{header,follows}' = ''"
-            " ORDER BY created_at, id",
-            (user_id, *params, slot),
-        ).fetchall():
-            end_chain(connection, _row(record).id, FAILED, now=now, actor=Actor("user", user_id))
-            replaced = True
     row = RequestRow(request_id, user_id, device_id, str(header["kind"]), PENDING, text, now, expires_at)
     try:
         with connection.transaction():
@@ -743,13 +800,18 @@ def picture(connection: Connection, row: RequestRow, now: datetime) -> dict[str,
     return None if found is None else {"frame": int(found[0]), "envelope": json.loads(found[1])}
 
 
-def _addressed(connection: Connection, device_id: UUID, request_id: UUID, root_key: bytes) -> RequestRow:
-    """The request, locked after its root (the lock order of `end_chain`, so no deadlock with it); a request of a kind
-    of `CENTRAL_ONLY` only while the device is still a valid central executor."""
+def _locked_after_root(connection: Connection, request_id: UUID) -> RequestRow | None:
+    """The request locked after its root, the lock order of `end_chain`, so no deadlock with it; None if unknown."""
     found = load(connection, request_id)
     if found is not None and found.follows:
         load(connection, found.root, lock=True)
-    row = load(connection, request_id, lock=True)
+    return load(connection, request_id, lock=True)
+
+
+def _addressed(connection: Connection, device_id: UUID, request_id: UUID, root_key: bytes) -> RequestRow:
+    """The request, locked after its root (`_locked_after_root`); a request of a kind of `CENTRAL_ONLY` only while the
+    device is still a valid central executor."""
+    row = _locked_after_root(connection, request_id)
     if row is None or row.device_id != device_id or not serves(connection, device_id, row, root_key):
         raise HubError("not_found")
     if row.kind in CENTRAL_ONLY and not central.is_executor(connection, device_id, root_key):
@@ -855,10 +917,11 @@ def add_response(
     # a picture lives only until the response after its own `verify` response (module docstring)
     connection.execute("DELETE FROM hub.request_picture WHERE request_id = %s AND after_seq + 1 < %s", (row.id, seq))
     actor = Actor("device", device_id)
+    # a final response locks the rest of its chain before its first audit row (`_lock_chains`)
+    chain = _lock_chains(connection, [row.root]) if header["final"] else []
     if row.state == PENDING:
         _set_state(connection, row, DELIVERED, now=now, actor=actor)
-    if header["final"]:
-        end_chain(connection, row.root, ANSWERED, now=now, actor=actor)
+    _close(connection, chain, ANSWERED, now=now, actor=actor)
     return Responded(user_id=row.user_id, seq=seq, stored=True)
 
 
@@ -878,7 +941,14 @@ def active_for_device(
 
 
 def authorizes_write(
-    connection: Connection, device_id: UUID, owner_id: UUID, *, request_id: UUID, kind: str, now: datetime
+    connection: Connection,
+    device_id: UUID,
+    owner_id: UUID,
+    *,
+    request_id: UUID,
+    kind: str,
+    now: datetime,
+    lock: bool = False,
 ) -> bool:
     """A device may write the owner's credential of `kind` only while answering an active request of the owner
     addressed to it whose kind produces that credential (`CREDENTIAL_KINDS`); for a `telegram.link` only while the
@@ -888,8 +958,14 @@ def authorizes_write(
 
     A request authorizes exactly one owner (`_owner_of`): a request of `ORG_SUBSCRIPTION_KINDS` that names an
     organization writes only that organization's record, while its sender is still an active admin of it - never the
-    sender's own record, also for a device that holds both keys; any other request writes only its sender's own."""
-    row = load(connection, request_id)
+    sender's own record, also for a device that holds both keys; any other request writes only its sender's own.
+
+    `lock` (the write of `PUT /v1/device/credentials`, under its owner's lock): the request is read locked after its
+    root (`_locked_after_root`) and stays locked until the write commits, before the write takes the audit lock - the
+    order of a device's response (`_addressed`, then `_set_state` with its audit row) and of the expiry (`end_chain`),
+    so the write's binding of the request (`bind_record`) never waits for a request row while it holds the audit lock,
+    and an answer or expiry that committed meanwhile is seen here."""
+    row = _locked_after_root(connection, request_id) if lock else load(connection, request_id)
     return (
         row is not None
         and _owner_of(connection, row, owner_id)

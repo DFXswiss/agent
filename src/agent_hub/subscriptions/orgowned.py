@@ -493,21 +493,26 @@ def _move_mirrors(connection: Connection, record_id: UUID, owner: UUID) -> None:
         connection.execute(f"UPDATE {table} SET owner_id = %s WHERE credential_id = %s", (owner, record_id))
 
 
+LOGIN_OPEN = "subscription_transfer_item_login_open"
+"""The constraint name with which the trigger of that name refuses an item of a second-program login while its former
+owner has an active `program.login`, bound or not (the migration `20261223233051_transfer_login_open_any`): that
+request may still write - through the previous hub code also without its binding -, so its owner's login does not move
+until it ended, and no write of a request started before a move lands after it."""
+
+
 def _mark_done(connection: Connection, transfer_id: UUID, record_id: UUID, now: datetime) -> None:
-    """The item becomes done, numbered by the trigger `subscription_transfer_item_done_seq`. The trigger
-    `subscription_transfer_item_login_open` refuses an item of a second-program login while its former owner has an
-    active `program.login` without a binding (the migration `20261223200001_transfer_login_replay_order`, part 3): that
-    request's write may have committed through the previous hub code, so it must never bind for the first time after
-    the move. Its refusal - the one check this update can break, as the numbering trigger runs first and always numbers
-    - is `409 conflict` with the reason `in_use`, and the caller's transaction with the record's write rolls back; the
-    person repeats the move once that request ended (`--job`)."""
+    """The item becomes done, numbered by the trigger `subscription_transfer_item_done_seq`. A refusal of the trigger
+    `LOGIN_OPEN` is `409 conflict` with the reason `in_use`, and the caller's transaction with the record's write rolls
+    back; the person repeats the move once that request ended (`--job`). Any other violation is raised as it is."""
     try:
         connection.execute(
             "UPDATE hub.subscription_transfer_item SET state = 'done', updated_at = %s"
             " WHERE transfer_id = %s AND credential_id = %s",
             (now, transfer_id, record_id),
         )
-    except psycopg.errors.CheckViolation:
+    except psycopg.errors.CheckViolation as error:
+        if error.diag.constraint_name != LOGIN_OPEN:
+            raise
         raise HubError("conflict", detail={"reason": "in_use"}) from None
 
 

@@ -15,6 +15,7 @@ and a request without an admin get nothing. No central executor and no relay exi
 
 from __future__ import annotations
 
+import threading
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -23,9 +24,14 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
 from agent_hub.credentials import eligibility, notices
+from agent_hub.credentials import routes as credential_routes
 from agent_hub.crypto.ids import uuid7
+from agent_hub.requests import jobs as request_jobs
+from agent_hub.requests import store as request_store
 from agent_hub.requests.store import expire_due
+from agent_hub.subscriptions import orgowned as transfers
 from tests.platform.hub.credentials.test_device import (
     LOGIN_BODY,
     PROGRAM_LOGIN,
@@ -1351,13 +1357,38 @@ def test_items_of_both_directions_take_the_owners_in_one_order(desk: Any) -> Non
 # --- findings 5 and 6 of the second review of #2302: one record per login request, the order of done moves ---------
 
 
-def test_a_repeated_login_write_after_a_move_never_recreates_the_login_under_the_former_owner(desk: Any) -> None:
-    """Second review of #2302, finding 5, the person's own login: the device's write of version 2 answering the
-    person's `program.login` commits and its answer is lost; the login moves to the organization before the runner
-    repeats it. The repeat of the same bytes finds the person's slot empty (`version_conflict`), and the write the
-    runner then builds for the empty slot names a new record ID: the request is bound to the record its first write
-    named (`requests.store.bind_record`), so it is refused (`request_invalid`, `/record/header/id`) and nothing is
-    created - one record of the login, the organization's."""
+IN_USE = (409, {"error": "conflict", "detail": {"reason": "in_use"}})
+"""The answer to an item of a login whose former owner has an open login request (`orgowned.LOGIN_OPEN`)."""
+ITEM_DONE = "UPDATE hub.subscription_transfer_item SET state = 'done' WHERE transfer_id = %s AND credential_id = %s"
+"""The item's update to done as the previous hub code writes it, past `orgowned._mark_done`."""
+
+
+def _previous_hub_item(studio: Studio, job: str, record_id: str) -> str | None:
+    """The previous hub code's update of the item to done in its own transaction: the constraint name of the trigger's
+    refusal, None when it was written."""
+    try:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(ITEM_DONE, (UUID(job), UUID(record_id)))
+    except psycopg.errors.CheckViolation as error:
+        return error.diag.constraint_name
+    return None
+
+
+def _expire(studio: Studio, person: Any) -> int:
+    """The expiry job's pass for `person`'s requests, an hour after their expiry (`requests.store.expire_due`)."""
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        return expire_due(connection, studio.hub.clock() + timedelta(hours=1), user_id=UUID(person.id))
+
+
+def test_a_bound_login_never_moves_while_its_request_is_open(desk: Any) -> None:
+    """Review 2 of #2325 at edf46f23, finding 2: the device's write of version 2 answering the person's
+    `program.login` commits through this hub, which binds the request to the record (`requests.store.bind_record`), and
+    its answer is lost. The previous hub code never checks a binding, so a repeat it serves after a move could store a
+    fresh record for the former owner's empty slot. While the request is open, every move of the login is refused - the
+    item through the endpoint with `409 conflict` (`in_use`), the previous hub code's item write by the trigger
+    `subscription_transfer_item_login_open` - and the record stays the person's. Once the request has expired, the move
+    goes through, and no write of the request lands any more - the repeat of the same bytes and the write for the empty
+    slot alike are `403`, the check every hub version makes (`authorizes_write`): one record, the organization's."""
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
@@ -1370,22 +1401,24 @@ def test_a_repeated_login_write_after_a_move_never_recreates_the_login_under_the
     assert _device_put(client, second, written, 1, request_id).json() == {"version": 2}
     assert studio.rows("SELECT credential_id::text FROM hub.device_request WHERE id = %s", request_id) == [(record_id,)]
     job = _job(studio, second, "to_org", record_id)
-    assert _item(studio, second, job, _record(studio, second, version=3, record_id=record_id), 2).status_code == 200
-    repeat = _device_put(client, second, written, 1, request_id)
-    assert (repeat.status_code, repeat.json()["error"]) == (409, "version_conflict")
+    moved = _record(studio, second, version=3, record_id=record_id)
+    refused = _item(studio, second, job, moved, 2)
+    assert (refused.status_code, refused.json()) == IN_USE
+    assert _previous_hub_item(studio, job, record_id) == "subscription_transfer_item_login_open"
+    assert _owner(studio, record_id) == [(second.id, "user", True, 2)]
+    assert _expire(studio, second) == 1
+    assert _item(studio, second, job, moved, 2).json() == {"state": "done", "version": 3}
+    assert _device_put(client, second, written, 1, request_id).status_code == 403
     fresh = desk.record(second, KIND, author=scene.device, version=1, body=PROGRAM_LOGIN)
-    refused = _device_put(client, second, fresh, 0, request_id)
-    assert (refused.status_code, refused.json()) == (
-        400,
-        {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}},
-    )
+    assert _device_put(client, second, fresh, 0, request_id).status_code == 403
     assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "org")]
 
 
-def test_a_repeated_login_write_of_the_organization_after_the_way_back_creates_nothing(desk: Any) -> None:
+def test_an_open_login_request_of_the_organization_holds_the_way_back(desk: Any) -> None:
     """The same in the other direction: an admin's `program.login` of the organization writes the organization's
-    record (moved there from the admin), the record goes back to the admin, and the repeat of the organization's
-    write for the empty slot names a new record ID - refused, nothing is created under the organization."""
+    record (moved there from the admin) and stays open; the way back of the record to the admin is refused while it is
+    open (`in_use`) and goes through once it expired, and the request's write for the organization's empty slot is
+    refused (`403`) - nothing is created under the organization."""
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
@@ -1399,13 +1432,198 @@ def test_a_repeated_login_write_of_the_organization_after_the_way_back_creates_n
     assert _store(studio, written, 2, request_id=request_id).json() == {"version": 3}
     back = _job(studio, second, "to_user", record_id, f"back={job}")
     returned = studio.desk.record(second, KIND, record_id=record_id, version=4, body=PROGRAM_LOGIN)
+    held = _item(studio, second, back, returned, 3)
+    assert (held.status_code, held.json()) == IN_USE
+    assert _expire(studio, second) == 1
     assert _item(studio, second, back, returned, 3).json() == {"state": "done", "version": 4}
+    assert _store(studio, _record(studio, scene.device), 0, request_id=request_id).status_code == 403
+    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "user")]
+
+
+def test_a_login_request_bound_to_another_record_writes_nothing(desk: Any) -> None:
+    """`requests.store.bind_record` stays the hub's second guard: a `program.login` bound to another record (seeded
+    here, as no move can pass an open request any more) refuses a write that names a new record
+    (`400 request_invalid`, pointer `/record/header/id`), and the write rolls back - no record is stored."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    studio.execute("UPDATE hub.device_request SET credential_id = %s WHERE id = %s", uuid7(), request_id)
     refused = _store(studio, _record(studio, scene.device), 0, request_id=request_id)
     assert (refused.status_code, refused.json()) == (
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}},
     )
-    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "user")]
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
+
+
+REQUEST_ROW = frozenset({"hub.device_request"})
+"""The relation of the request rows (`requests.store`): a transaction waiting for one holds its tuple lock."""
+DUE_COPY = (
+    "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at, org_id,"
+    " slot) SELECT %s, user_id, device_id, kind, state, envelope, created_at - interval '1 hour',"
+    " created_at - interval '45 minutes', org_id, slot FROM hub.device_request WHERE id = %s"
+)
+"""A root request (ID the first parameter) of the same sender, device, kind and slot as the second one that is due:
+created an hour earlier, past its expiry."""
+
+
+def _due_copy(studio: Studio, request_id: str) -> str:
+    """`DUE_COPY` of the request; its ID."""
+    due = uuid7()
+    studio.execute(DUE_COPY, due, request_id)
+    return due
+
+
+def _backends(monkeypatch: pytest.MonkeyPatch, module: Any, name: str) -> list[int]:
+    """Wrap the function `name` of `module` so that each call records the backend of its connection, before it runs:
+    the backend `_lock_wait` follows, and one entry per transaction that called it (a transaction aborted as a deadlock
+    victim and run once more, `credentials.routes._in_transaction` with `once_more`, records two)."""
+    backends: list[int] = []
+    original = getattr(module, name)
+
+    def recorded(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        backends.append(connection.info.backend_pid)
+        return original(connection, *args, **kwargs)
+
+    monkeypatch.setattr(module, name, recorded)
+    return backends
+
+
+def _holds_audit_lock(studio: Studio, backend: int) -> bool:
+    """The backend holds the global audit lock (`audit.chain.AUDIT_LOCK`, a transaction advisory lock)."""
+    with studio.hub.pool.connection() as watch:
+        found = watch.execute(
+            "SELECT count(*) FROM pg_locks WHERE pid = %s AND locktype = 'advisory' AND granted"
+            " AND (classid::bigint << 32) + objid::bigint = %s",
+            (backend, AUDIT_LOCK),
+        ).fetchone()
+    return found is not None and int(found[0]) > 0
+
+
+def _waits_without_audit(studio: Studio, connection: Any, backends: list[int]) -> None:
+    """The backend in `backends` waits for a request row (`_lock_wait`) without the audit lock, and this transaction,
+    which holds that row, takes the audit lock without waiting - the order of a login's write, request row then audit
+    lock (`authorizes_write` with `lock`); a backend that held the audit lock while it waited would deadlock here."""
+    held = _lock_wait(studio, backends)
+    assert held & REQUEST_ROW, held
+    assert not _holds_audit_lock(studio, backends[0])
+    assert connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone() == (True,)
+
+
+def test_a_login_write_waits_for_a_final_response_on_the_request_before_the_audit_lock(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2325 at edf46f23, finding 1: a device's final response locks its request (`_addressed`) and then
+    takes the audit lock for the request's state (`_set_state`). The login's write of the same request reads the
+    request locked under the owner's lock (`authorizes_write` with `lock`), before anything of it takes the audit lock:
+    it is shown waiting on the request's row without the audit lock while the response's transaction, which holds that
+    row, ends the request `answered` with its audit rows - before, the write held the audit lock and waited for the row
+    in `bind_record`, a deadlock, which the write's second attempt hid. The write ran once (no deadlock victim), saw the
+    request answered and is refused (`403`); nothing is stored."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    record = _record(studio, scene.device)
+    backends = _backends(monkeypatch, credential_routes, "authorizes_write")
+    answers: list[Any] = []
+    writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as `_addressed` holds it
+        writer.start()
+        _waits_without_audit(studio, connection, backends)
+        actor = request_store.Actor("device", UUID(scene.device.id))
+        ended = request_store.end_chain(
+            connection, UUID(request_id), request_store.ANSWERED, now=studio.hub.clock(), actor=actor
+        )
+        assert [str(row.id) for row in ended] == [request_id]
+    writer.join(10)
+    [answer] = answers
+    assert answer.status_code == 403
+    assert len(backends) == 1
+    assert studio.rows("SELECT state FROM hub.device_request WHERE id = %s", request_id) == [("answered",)]
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
+
+
+def test_the_expiry_job_never_holds_the_audit_lock_while_it_waits_for_a_login_request(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of the follow-up of #2325, D1: the job `requests.expire` closes the due chains with their audit rows and
+    fails the requests whose device no longer serves them, which locks every active request. In one transaction it
+    held the audit lock from the first closed chain on and then waited for the row a login's write holds, which waits
+    for the audit lock - a deadlock. Now the expiry and the failing run in transactions of their own, each locking its
+    rows before its first audit row: the failing waits for the login's request without the audit lock, and the pass
+    ends once the write's transaction committed - the due request expired, the login's request still pending."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    due = _due_copy(studio, request_id)
+    backends = _backends(monkeypatch, request_jobs, "fail_ineligible")
+    closed: list[int] = []
+    job = threading.Thread(target=lambda: closed.append(request_jobs.expire(desk.hub.app.state.hub)))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as the login's write holds it
+        job.start()
+        _waits_without_audit(studio, connection, backends)
+    job.join(10)
+    assert closed == [1]
+    states = "SELECT id::text, state FROM hub.device_request WHERE id = ANY(%s::uuid[]) ORDER BY created_at"
+    assert studio.rows(states, [due, request_id]) == [(due, "expired"), (request_id, "pending")]
+
+
+def test_a_new_login_of_the_admin_never_holds_the_audit_lock_while_it_waits_for_the_one_it_replaces(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of the follow-up of #2325, D2: a new request of the admin expires the admin's due chains and replaces the
+    open root of its slot. Before, the expiry's audit rows came first and the replaced root was locked after them,
+    while the organization's login write holds that root (under the organization's lock) and waits for the audit lock -
+    a deadlock. Now every row it ends is locked in one statement before its first audit row (`_end_before_insert`):
+    it waits for the replaced root without the audit lock and, once the write's transaction committed, stores the new
+    login - the due request expired, the replaced one failed."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    due = _due_copy(studio, request_id)
+    backends = _backends(monkeypatch, request_store, "create_request")
+    created: list[str] = []
+    sender = threading.Thread(target=lambda: created.append(_login(studio, second)))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as the login's write holds it
+        sender.start()
+        _waits_without_audit(studio, connection, backends)
+    sender.join(10)
+    [new] = created
+    assert len(backends) == 1
+    states = "SELECT id::text, state FROM hub.device_request WHERE id = ANY(%s::uuid[]) ORDER BY created_at"
+    assert studio.rows(states, [due, request_id, new]) == [(due, "expired"), (request_id, "failed"), (new, "pending")]
+
+
+def test_another_violation_of_an_items_update_is_not_answered_in_use(desk: Any) -> None:
+    """`orgowned._mark_done` answers only the trigger's refusal `orgowned.LOGIN_OPEN` with `in_use`: a violation of
+    another check (a probe constraint added in this transaction, which is rolled back) is raised as it is."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    probe = "ALTER TABLE hub.subscription_transfer_item ADD CONSTRAINT probe_not_done CHECK (state <> 'done') NOT VALID"
+    with studio.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        connection.execute(probe)
+        with pytest.raises(psycopg.errors.CheckViolation) as raised:
+            transfers._mark_done(connection, UUID(job), UUID(record_id), studio.hub.clock())
+    assert raised.value.diag.constraint_name == "probe_not_done"
+    assert studio.rows("SELECT count(*) FROM pg_constraint WHERE conname = 'probe_not_done'") == [(0,)]
 
 
 def test_a_login_written_through_the_previous_hub_code_never_moves_while_its_request_is_open(desk: Any) -> None:
@@ -1706,7 +1924,12 @@ REPLAY_ORDER = (
     Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261223200001_transfer_login_replay_order.sql"
 ).read_text(encoding="utf-8")
 
+LOGIN_OPEN_ANY = (
+    Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261223233051_transfer_login_open_any.sql"
+).read_text(encoding="utf-8")
+
 UNDO_REPLAY_ORDER = (
+    "DROP INDEX hub.device_request_program_login_open",
     "DROP INDEX hub.subscription_transfer_item_credential_last",
     "ALTER TABLE hub.subscription_transfer_item DROP CONSTRAINT subscription_transfer_item_done_numbered",
     "DROP TRIGGER subscription_transfer_item_login_open ON hub.subscription_transfer_item",
@@ -1714,10 +1937,11 @@ UNDO_REPLAY_ORDER = (
     "DROP TRIGGER subscription_transfer_item_done_seq ON hub.subscription_transfer_item",
     "DROP FUNCTION hub.subscription_transfer_item_done_seq()",
     "ALTER TABLE hub.subscription_transfer_item DROP COLUMN done_seq",
-    "DROP INDEX hub.device_request_program_login_unbound",
     "ALTER TABLE hub.device_request DROP COLUMN credential_id",
 )
-"""The objects `20261223200001_transfer_login_replay_order` adds, dropped in the order that frees each."""
+"""The objects `20261223200001_transfer_login_replay_order` and `20261223233051_transfer_login_open_any` add, dropped
+in the order that frees each (the later migration's index first; the earlier one's index of unbound requests went
+with the later migration); the test runs both migrations again, so the store ends as every other test finds it."""
 
 DONE_ITEM = (
     "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state, updated_at"
@@ -1762,6 +1986,7 @@ def test_the_replay_order_migration_numbers_the_done_moves_of_each_record_by_tim
         _done_move(connection, studio, admin, old, first, at=now - timedelta(hours=2))
         _done_move(connection, studio, admin, other, second, at=now)
         connection.execute(REPLAY_ORDER)
+        connection.execute(LOGIN_OPEN_ANY)
     numbers = (
         "SELECT transfer_id::text, done_seq FROM hub.subscription_transfer_item WHERE credential_id = %s"
         " AND state = 'done' ORDER BY done_seq"
