@@ -5421,7 +5421,9 @@ def cmd_coordinate(args: list[str]) -> None:
         die("coordinate requires an explicitly selected --session")
     if sid not in config:
         die("coordinator session is not configured")
+    from .a38_guard import finding_classes_of
     from .coordinator import tick
+    from .coordinator_a38 import set_finding_classes
 
     while True:
         config = load_coordinator_config(home())
@@ -5429,6 +5431,9 @@ def cmd_coordinate(args: list[str]) -> None:
         if worker is None:
             print("coordinator disabled by configuration")
             return
+        # The shape of the Review 2 blocks follows the hub's switch finding_classes, read each round from the switch
+        # file the guard reads (ADR-2294).
+        set_finding_classes(finding_classes_of())
         store = open_store()
         try:
             for line in tick(store, worker):
