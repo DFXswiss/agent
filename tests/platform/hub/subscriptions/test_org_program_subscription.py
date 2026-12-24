@@ -1692,16 +1692,31 @@ def _previous_bind_record(connection: Any, request_id: UUID, record_id: str) -> 
     return row is None or str(row[0]) == str(UUID(record_id))
 
 
+BINDING_KEPT_NAME = "device_request_binding_kept"
+"""The constraint name with which the trigger of that name refuses the previous hub code's binding of a request bound
+in `hub.request_binding` to another record (migration `20261224012514_request_binding_kept`)."""
+RECORD_COLUMNS = "owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind, created_at, is_primary"
+
+
+def _previous_hub_write(connection: Any, request_id: UUID, stored: tuple[Any, ...]) -> None:
+    """The previous hub code's write of a new record for the empty slot in the caller's transaction: the record's insert
+    (`records.put_record`, here the columns of a stored record under a new ID), then its `bind_record`."""
+    fresh = uuid7()
+    marks = ", ".join(["%s"] * (len(stored) + 1))
+    connection.execute(f"INSERT INTO hub.credential (id, {RECORD_COLUMNS}) VALUES ({marks})", (UUID(fresh), *stored))
+    _previous_bind_record(connection, request_id, fresh)
+
+
 def _bound_in_row(connection: Any, request_id: str) -> Any:
     found = connection.execute("SELECT credential_id::text FROM hub.device_request WHERE id = %s", (UUID(request_id),))
     return found.fetchone()[0]
 
 
-def test_the_previous_hub_codes_binding_returns_the_binding_of_the_table(desk: Any) -> None:
-    """Review 2 of #2401 at c628f05e, finding 1: the trigger `device_request_binding_kept` sets the request's column to
-    the binding `hub.request_binding` holds whenever a statement sets the column, so the previous hub code's statement
-    returns the first binding and that code refuses another record. Without a binding in the table, and during a backup
-    restore (`agent_hub.restoring`), the column takes the statement's value (each step in a transaction rolled back)."""
+def test_the_previous_hub_codes_binding_of_a_request_bound_to_another_record_is_refused(desk: Any) -> None:
+    """Review 2 of #2401 at c628f05e, finding 1: the trigger `device_request_binding_kept` refuses the previous hub
+    code's statement when `hub.request_binding` binds the request to another record (`check_violation`); the same
+    record, a request without a binding in the table and a backup restore (`agent_hub.restoring`) pass as before (each
+    step in a transaction rolled back)."""
     studio = Studio(desk)
     second = studio.promote(studio.scene.writer)
     _first_key(studio, second)
@@ -1712,8 +1727,15 @@ def test_the_previous_hub_codes_binding_returns_the_binding_of_the_table(desk: A
         assert _previous_bind_record(connection, UUID(request_id), other)
         assert _bound_in_row(connection, request_id) == other
     studio.execute("INSERT INTO hub.request_binding (request_id, credential_id) VALUES (%s, %s)", request_id, first)
+    with (
+        pytest.raises(psycopg.errors.CheckViolation) as refused,
+        studio.hub.pool.connection() as connection,
+        connection.transaction(),
+    ):
+        _previous_bind_record(connection, UUID(request_id), other)
+    assert refused.value.diag.constraint_name == BINDING_KEPT_NAME
     with studio.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
-        assert not _previous_bind_record(connection, UUID(request_id), other)
+        assert _previous_bind_record(connection, UUID(request_id), first)
         assert _bound_in_row(connection, request_id) == first
     with studio.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
         connection.execute("SELECT set_config('agent_hub.restoring', 'on', true)")
@@ -1721,16 +1743,14 @@ def test_the_previous_hub_codes_binding_returns_the_binding_of_the_table(desk: A
     assert studio.rows("SELECT credential_id FROM hub.device_request WHERE id = %s", request_id) == [(None,)]
 
 
-def test_a_rollback_to_the_previous_hub_code_never_stores_a_second_record_of_a_login(
-    desk: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review 2 of #2401 at c628f05e, finding 1, the rollback boundary: the device's write of version 2 answering the
-    person's `program.login` commits through this hub, which binds the request in `hub.request_binding` only (the
-    request's row stays NULL), and its answer is lost. The person deletes the record while the request is active - the
-    deletion is unchanged. The hub is rolled back to the code of #2325 (its `bind_record` put in place, verbatim), and
-    the runner's repeat names a new record ID for the empty slot: the previous code's binding returns the first record
-    (the trigger `device_request_binding_kept`), so the write is refused (`400 request_invalid`, `/record/header/id`)
-    and rolls back - no second record of the login is ever stored."""
+def test_a_rollback_to_the_previous_hub_code_never_recreates_a_deleted_login(desk: Any) -> None:
+    """Review 2 of #2401 at c628f05e, finding 1, the rollback boundary, replayed in SQL: the device's write of version 2
+    answering the person's `program.login` commits through this hub, which binds the request in `hub.request_binding`
+    only (the request's row stays NULL), and its answer is lost. The person deletes the record while the request is
+    active - the deletion is unchanged. After a rollback the code of #2325 serves the runner's repeat with a new record
+    ID for the empty slot: in one transaction it inserts the record (`records.put_record`) and binds it in the request's
+    row (`bind_record`, its statement verbatim). The trigger `device_request_binding_kept` refuses the binding, the
+    transaction rolls back as a whole, and nothing new stays: the deleted login is not recreated."""
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
@@ -1738,18 +1758,19 @@ def test_a_rollback_to_the_previous_hub_code_never_stores_a_second_record_of_a_l
     program_device(desk, scene.device)
     record_id = _own(studio, second)
     request_id = _request(desk, second, scene.device, "program.login", body=LOGIN_BODY)
-    client = desk.client(scene.device)
     written = desk.record(second, KIND, author=scene.device, version=2, record_id=record_id, body=PROGRAM_LOGIN)
-    assert _device_put(client, second, written, 1, request_id).json() == {"version": 2}
+    assert _device_put(desk.client(scene.device), second, written, 1, request_id).json() == {"version": 2}
     assert _binding(studio, request_id) == [(record_id,)]
-    assert studio.rows("SELECT credential_id FROM hub.device_request WHERE id = %s", request_id) == [(None,)]
+    [stored] = studio.rows(f"SELECT {RECORD_COLUMNS} FROM hub.credential WHERE id = %s", record_id)
     deleted = second.browser.delete(f"/v1/me/credentials/{KIND}")
     assert (deleted.status_code, deleted.json()) == (200, {})
-    fresh = desk.record(second, KIND, author=scene.device, version=1, body=PROGRAM_LOGIN)
-    with monkeypatch.context() as previous_code:
-        previous_code.setattr(credential_routes, "bind_record", _previous_bind_record)
-        repeat = _device_put(client, second, fresh, 0, request_id)
-    assert (repeat.status_code, repeat.json()) == OTHER_RECORD
+    with (
+        pytest.raises(psycopg.errors.CheckViolation) as refused,
+        studio.hub.pool.connection() as connection,
+        connection.transaction(),
+    ):
+        _previous_hub_write(connection, UUID(request_id), stored)
+    assert refused.value.diag.constraint_name == BINDING_KEPT_NAME
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
     assert studio.rows("SELECT credential_id FROM hub.device_request WHERE id = %s", request_id) == [(None,)]
     assert _binding(studio, request_id) == [(record_id,)]

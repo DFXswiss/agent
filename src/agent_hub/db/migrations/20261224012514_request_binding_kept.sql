@@ -5,29 +5,29 @@
 -- `program.login` to its record in `hub.request_binding` only and leaves `hub.device_request.credential_id` NULL. After
 -- a rollback, the hub code of #2325 binds in that column alone (`requests.store.bind_record`: `UPDATE hub.device_request
 -- SET credential_id = COALESCE(credential_id, <record>) WHERE id = <request> AND kind = 'program.login' RETURNING
--- credential_id`, refused when the returned record is not the one it writes). A repeat of the login's write that names
--- a new record ID - the slot read empty after the person deleted the record while the request was active - would then
--- find the column NULL and be bound to the new record, a second record of the same login.
+-- credential_id`, in the transaction of the record's write). A repeat of the login's write that names a new record ID -
+-- the slot read empty after the person deleted the record while the request was active - would then find the column
+-- NULL and bind the new record, a second record of the same login.
 --
--- The trigger `device_request_binding_kept` therefore sets the column to the binding `hub.request_binding` holds for the
--- request whenever a statement sets the column (`BEFORE UPDATE OF credential_id`): the previous code's `RETURNING`
--- shows the request's first binding, and that code refuses the new record ID (`400 request_invalid`) and rolls its write
--- back. Without a binding in the table the column takes the statement's value, as before. No deletion changes.
+-- The trigger `device_request_binding_kept` therefore refuses a statement that sets the column of a request bound in
+-- `hub.request_binding` to another record (`BEFORE UPDATE OF credential_id`), by the constraint name
+-- `device_request_binding_kept` (`check_violation`): the previous code's write fails as a whole and rolls back with its
+-- record, so the deleted login is not recreated. That code maps no database error, so its answer is `500`; the runner
+-- repeats the write until the request has expired (`403`). The same record, or a request without a binding in the
+-- table, passes as before. No deletion changes.
 --
 -- Locks: the trigger runs inside that `UPDATE`, which already holds the request's row; it reads `hub.request_binding`
 -- by its primary key with a plain read, which takes no row lock and waits for nothing. The hub of this change never
 -- updates the column, and a request's transitions never set it, so neither of them fires the trigger. During a backup
--- restore (`agent_hub.restoring`) no row is changed, as with the other triggers of these migrations.
+-- restore (`agent_hub.restoring`) nothing is refused, as with the other triggers of these migrations.
 
 CREATE FUNCTION hub.device_request_binding_kept() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-  bound uuid;
 BEGIN
-  IF current_setting('agent_hub.restoring', true) IS DISTINCT FROM 'on' THEN
-    SELECT b.credential_id INTO bound FROM hub.request_binding b WHERE b.request_id = NEW.id;
-    IF bound IS NOT NULL THEN
-      NEW.credential_id := bound;
-    END IF;
+  IF current_setting('agent_hub.restoring', true) IS DISTINCT FROM 'on'
+      AND EXISTS (SELECT 1 FROM hub.request_binding b WHERE b.request_id = NEW.id
+        AND b.credential_id IS DISTINCT FROM NEW.credential_id) THEN
+    RAISE EXCEPTION 'a login request stays bound to the record its first stored write named'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'device_request_binding_kept';
   END IF;
   RETURN NEW;
 END

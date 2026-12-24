@@ -366,8 +366,8 @@ It must work in production as it is now, without the relay.
    The request is read without a lock, as before #2325; a move takes the same owner's lock (`orgowned._lock_owners`), so a write that read its request active commits before any move of that login, and a write that starts after a move finds its request ended.
    A binding in `hub.device_request.credential_id`, written by the hub of #2325 or by the previous hub code during the roll-out or after a rollback, is copied by the migration and honoured as well; the column stays.
    After a rollback the previous hub code reads and writes the binding in that column alone, and a person may delete the record while its request is active, so a repeat that names a new record ID would find the column NULL.
-   The trigger `device_request_binding_kept` (migration `20261224012514_request_binding_kept`) sets the column to the binding `hub.request_binding` holds whenever a statement sets the column, for every writer.
-   The previous code's `UPDATE ... SET credential_id = COALESCE(credential_id, <record>) ... RETURNING credential_id` then returns the first binding, and that code refuses the new record ID and rolls its write back.
+   The trigger `device_request_binding_kept` (migration `20261224012514_request_binding_kept`) refuses a statement that sets the column of a request bound in `hub.request_binding` to another record (`check_violation`), for every writer.
+   The previous code binds in the transaction of the record's insert, so its write rolls back as a whole and the deleted login is not recreated; it maps no database error, so it answers `500`, and the runner repeats until the request expired (`403`).
    The trigger reads the table by its primary key without a lock, inside an update that holds the request's row already; the hub of this change never sets the column, and no deletion changes.
    The reading of the family's quota stays as decided on 2026-12-22 (variant B, `usage.polling.reads_family`) for every owner of the family, a person or an organization: this decision does not touch it.
 4. **The move without a new login.**

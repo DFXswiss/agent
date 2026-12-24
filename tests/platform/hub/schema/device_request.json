@@ -22,8 +22,8 @@
   ],
   "notes": {
     "triggers": [
-      "a statement that sets credential_id (only the previous hub code does) gets the binding hub.request_binding",
-      "holds for the request, so that code refuses a repeat naming another record after a rollback, for every writer",
+      "a statement that sets credential_id (only the previous hub code does) to another record than the binding in",
+      "hub.request_binding is refused, so that code's repeat after a rollback rolls back as a whole, for every writer",
       "(Review 2 of #2401, migration 20261224012514_request_binding_kept; 1 = row, 2 = before, 16 = update of",
       "credential_id)"
     ],
