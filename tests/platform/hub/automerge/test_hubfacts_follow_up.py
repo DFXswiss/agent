@@ -170,7 +170,9 @@ def test_the_files_of_a_pull_request_are_settled_per_head_and_base_for_at_most_a
     def files(head: str, base: str = "develop") -> list[Any]:
         found = _read(app, clock, cache)
         found.pin(REPO, 7, head, base)
-        return asyncio.run(found.items(FILES, max_pages=30))
+        listed = asyncio.run(found.items(FILES, max_pages=30))
+        hubfacts._confirm(found, REPO, 7, head, _pull(head, base))  # the build's last fresh read found the pin
+        return listed
 
     files(HEAD)
     clock.now += timedelta(minutes=5)
@@ -182,6 +184,71 @@ def test_the_files_of_a_pull_request_are_settled_per_head_and_base_for_at_most_a
     clock.now += timedelta(seconds=hubfacts.FILES_SETTLED_S)
     files(HEAD)  # an hour after it was kept: read again
     assert len(app.calls) == 4
+
+
+def _pull(head: str, base: str = "develop") -> dict[str, Any]:
+    """GitHub's answer of the pull request as the build's last fresh read gets it (`hubfacts._confirm`)."""
+    return {"head": {"sha": head}, "base": {"ref": base}}
+
+
+def test_files_read_while_the_head_moved_are_never_kept_under_the_pinned_head() -> None:
+    """Review 2 of #2617 (a merge blocker): GitHub answers the files of whatever head it holds, so a push between the
+    build's first read (pinned H1) and its files read lists H2's files. The build's last fresh read finds H2 and ends
+    `Moved`; before, H2's files stayed under H1 for an hour, and after a push back to H1 every build took them without a
+    request - the protected paths of another head."""
+    pushed = [{"filename": ".github/workflows/deploy.yml", "status": "modified", "patch": "+x"}]
+    app = FakeApp({FILES: pushed})  # the files of H2, pushed while the build of H1 read
+    clock, cache = Clock(), KeptAnswers()
+    build = _read(app, clock, cache)
+    build.pin(REPO, 7, HEAD, "develop")
+    assert asyncio.run(build.items(FILES, max_pages=30))[0]["filename"] == ".github/workflows/deploy.yml"
+    with pytest.raises(hubfacts.Moved):
+        hubfacts._confirm(build, REPO, 7, HEAD, _pull(OTHER))  # the last fresh read finds H2
+    assert len(cache) == 0  # nothing kept under H1
+    app.answers[FILES] = [{"filename": "a.py", "status": "modified"}]  # pushed back to H1 within the hour
+    clock.now += timedelta(minutes=5)
+    later = _read(app, clock, cache)
+    later.pin(REPO, 7, HEAD, "develop")
+    assert asyncio.run(later.items(FILES, max_pages=30)) == [{"filename": "a.py", "status": "modified"}]
+    assert len(app.calls) == 2  # asked GitHub again, never H2's list
+    assert later.settled == 0
+
+
+def test_files_are_kept_only_for_the_pinned_head_and_base_the_last_read_confirms() -> None:
+    app = FakeApp({FILES: [{"filename": "a.py", "status": "added"}]})
+    clock, cache = Clock(), KeptAnswers()
+    for confirmed in (_pull(HEAD, "main"), None):  # the base branch changed during the build; the build failed
+        build = _read(app, clock, cache)
+        build.pin(REPO, 7, HEAD, "develop")
+        asyncio.run(build.items(FILES, max_pages=30))
+        if confirmed is not None:
+            hubfacts._confirm(build, REPO, 7, HEAD, confirmed)
+        clock.now += timedelta(seconds=hubfacts.MEMO_S)
+    assert len(cache) == 0
+    build = _read(app, clock, cache)
+    build.pin(REPO, 7, HEAD, "develop")
+    asyncio.run(build.items(FILES, max_pages=30))
+    build.pin(REPO, 7, OTHER, "develop")  # a new pin drops what the earlier one staged
+    hubfacts._confirm(build, REPO, 7, OTHER, _pull(OTHER))
+    assert len(cache) == 0
+    assert len(app.calls) == 3
+
+
+def test_a_cancelled_first_caller_does_not_cancel_the_read_others_joined() -> None:
+    """Hint of Reviews 1 and 2 of #2617: the first caller of a read awaits it shielded, as the joined ones do."""
+    app = FakeApp({f"/repos/{REPO}": {"default_branch": "develop"}})
+    found = _read(app, Clock(), None)
+
+    async def both() -> Any:
+        first = asyncio.ensure_future(found.get(f"/repos/{REPO}"))
+        await asyncio.sleep(0)
+        joined = asyncio.ensure_future(found.get(f"/repos/{REPO}"))
+        await asyncio.sleep(0)
+        first.cancel()
+        return await joined
+
+    assert asyncio.run(both()) == {"default_branch": "develop"}
+    assert app.calls == [f"/repos/{REPO}"]
 
 
 def test_without_a_pin_or_a_cache_nothing_is_settled() -> None:

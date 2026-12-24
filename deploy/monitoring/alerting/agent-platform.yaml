@@ -149,9 +149,10 @@
 # agent-hub-pull-facts-late (warning, 0m). An open head of a core repository
 # waits longer than 120 seconds for its facts of auto-merge after its change
 # (agent_hub_pull_facts_wait_seconds of agent_hub.prom, as the pull reader
-# measures it every 30 seconds; hubfacts.LATE_S, incident of 2026-12-24): the
-# hub then starts no light checks and merges nothing by itself for it. The
-# hub's log line pulls.facts late names the heads and their wait.
+# measures it at the start of a pass, at most every 30 seconds; the gauge stands
+# still while the reader runs no pass; hubfacts.LATE_S, incident of
+# 2026-12-24): the hub then starts no light checks and merges nothing by itself
+# for it. The hub's log line pulls.facts late names the heads and their wait.
 #
 # agent-hub-database-growth (warning, 60m). The hub database grew by more than
 # 2 GiB within 24 hours (agent_hub_database_bytes against its own value of 24
