@@ -151,7 +151,7 @@ func TestARefusalNamesItsCodeOnlyWithTheHubsErrorBody(t *testing.T) {
 	}
 }
 
-// Fields reads exactly one object of the listed names, each once and in their case, with nothing after it.
+// Fields reads exactly one closed object of the listed names, each once and in their case, with nothing after it.
 func TestFieldsTakeOnlyTheExactShape(t *testing.T) {
 	if fields, ok := Fields([]byte(`{"state":"done"}`), "state"); !ok || string(fields["state"]) != `"done"` {
 		t.Fatalf("%v %v", fields, ok)
@@ -160,7 +160,8 @@ func TestFieldsTakeOnlyTheExactShape(t *testing.T) {
 		t.Fatalf("an empty object gave %v %v", fields, ok)
 	}
 	for _, body := range []string{`{"state":"done","other":1}`, `{"State":"done"}`, `{"state":"done","state":"done"}`,
-		`{"state":"done"} {}`, `{"state":"done"}]`, `"done"`, `null`, ``, `{"state":}`} {
+		`{"state":"done"} {}`, `{"state":"done"}]`, `{"state":"done"`, `{]`, `{`, `"done"`, `null`, ``,
+		`{"state":}`} {
 		if _, ok := Fields([]byte(body), "state"); ok {
 			t.Errorf("%q was taken", body)
 		}

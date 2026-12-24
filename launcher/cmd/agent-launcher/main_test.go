@@ -174,10 +174,16 @@ func TestALauncherRunsUntilItsContextEndsAfterItCleanedUp(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cfg.Run(), "call-999999.group")); err == nil {
 		t.Fatal("the call record stayed")
 	}
+	// a call of limactl past its deadline takes a snapshot through the launcher's taker
 	crossed := errors.New("limits: crossed")
-	code := run(context.Background(), cfg, func(launcher *agent.Agent) { launcher.Bounds = func() error { return crossed } })
-	if code != agent.ExitLimits {
-		t.Fatalf("exit %d", code)
+	var taken uint64
+	code := run(context.Background(), cfg, func(launcher *agent.Agent) {
+		launcher.Bounds = func() error { return crossed }
+		launcher.Lima.OnDeadline()
+		taken = launcher.Evidence.Taken()
+	})
+	if code != agent.ExitLimits || taken != 1 {
+		t.Fatalf("exit %d after %d snapshots of a deadline", code, taken)
 	}
 }
 

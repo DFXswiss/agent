@@ -334,6 +334,40 @@ func TestVerifyRefusesAFailedGetgroupsAGroupLeftAndARegainedRoot(t *testing.T) {
 	}
 }
 
+// A drop whose steps all succeed ends with Verify: the empty setgroups, setgid and setuid to the given IDs, then the
+// probe of root, which a dropped process is refused. The process's own IDs stand for the launcher account's, so the
+// test needs no root and changes no identity.
+func TestADropWhoseStepsSucceedEndsVerified(t *testing.T) {
+	uid, gid := ownIDs(t)
+	if uid <= 0 || gid <= 0 {
+		t.Skip("Drop refuses the IDs of root (TestDropRefusesRootAndNonPositiveIDs)")
+	}
+	var calls []string
+	replace(t, &setgroups, func(groups []int) error {
+		calls = append(calls, fmt.Sprintf("setgroups %v", groups))
+		return nil
+	})
+	replace(t, &setgid, func(id int) error {
+		calls = append(calls, fmt.Sprintf("setgid %d", id))
+		return nil
+	})
+	replace(t, &setuid, func(id int) error {
+		calls = append(calls, fmt.Sprintf("setuid %d", id))
+		if id == 0 {
+			return errRefused
+		}
+		return nil
+	})
+	replace(t, &getgroups, func() ([]int, error) { return []int{gid}, nil })
+	if err := Drop(uid, gid); err != nil {
+		t.Fatalf("a drop whose steps succeed: %v", err)
+	}
+	want := fmt.Sprintf("setgroups [] setgid %d setuid %d setuid 0", gid, uid)
+	if got := strings.Join(calls, " "); got != want {
+		t.Fatalf("the calls were %q, not %q", got, want)
+	}
+}
+
 // identityCalls are the calls that change or could change a process's identity.
 var identityCalls = []string{
 	"syscall.Setuid", "syscall.Setgid", "syscall.Seteuid", "syscall.Setegid", "syscall.Setreuid", "syscall.Setregid",

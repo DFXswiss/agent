@@ -2,22 +2,26 @@ package agent
 
 // The edges of the loop and of an order's files the other tests do not reach: a record that cannot be encoded, a delete
 // whose marker cannot be written, an image that goes before its removal, a target given free once its call settled, an
-// instance no order made, a create that failed after it made its instance, a restored result that waits already, a
-// round beyond its limit and the clean-up of what the launcher cannot remove.
+// instance no order made, a restarted start whose instance runs, a create that failed after it made its
+// instance, a restored result that waits already, a round beyond its limit and the clean-up of what the launcher cannot
+// remove.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DFXswiss/agent/launcher/internal/orders"
+	"github.com/DFXswiss/agent/launcher/internal/state"
 	"github.com/DFXswiss/agent/launcher/internal/watchdog"
 	"github.com/DFXswiss/agent/launcher/internal/whole"
 )
@@ -151,6 +155,41 @@ func TestAnInstanceNoOrderNamesFailsTheStartExists(t *testing.T) {
 	}
 	if made := calls(t, w); made != "" {
 		t.Fatalf("limactl ran:\n%s", made)
+	}
+}
+
+// A re-delivered start whose instance its marker names and whose host agent lives (its pid file names a live process of
+// the launcher's account, here a child of the test that the world's clean-up may end) is done: the instance takes the
+// order's ID, the marker goes and limactl is not called.
+func TestARestartedStartWhoseInstanceRunsIsDone(t *testing.T) {
+	w := newWorld(t)
+	host := exec.Command("sleep", "60")
+	if err := host.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = host.Process.Kill()
+		_ = host.Wait()
+	})
+	vm := "vm-0000e002"
+	dir := w.agent.instanceDir(vm)
+	write(t, filepath.Join(dir, "lima.yaml"), "disk: \"40GiB\"\n")
+	write(t, filepath.Join(dir, "disk"), "disk")
+	write(t, filepath.Join(dir, "ha.pid"), strconv.Itoa(host.Process.Pid)+"\n")
+	id := w.start(t, vm)
+	write(t, w.agent.marker(vm), id+"\n")
+	got := w.agent.Execute(context.Background(), w.parsed(t))
+	if !reflect.DeepEqual(got, done()) {
+		t.Fatalf("the start of a running instance gave %+v", got)
+	}
+	if made := calls(t, w); made != "" {
+		t.Fatalf("limactl ran:\n%s", made)
+	}
+	if instance := state.ReadInstance(dir, vm); instance.State != state.Running || instance.Order != id {
+		t.Fatalf("instance %+v", instance)
+	}
+	if _, err := os.Lstat(w.agent.marker(vm)); err == nil {
+		t.Fatal("the marker stayed after the instance took the order's ID")
 	}
 }
 
