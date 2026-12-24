@@ -30,11 +30,6 @@ lost answer), any other is `409 conflict` `ended`. What the hub's records decide
 never written (`view`, no job): an open start whose pull request is no longer open reads `not_open`, one whose head
 was pushed over `not_the_head`, one no controller ended within `OPEN_FOR_S` `expired`; the device list no longer names
 it, its end is `409 conflict` with that reason, and a new start of the head may be asked. The hub deletes no row.
-
-A start of origin `record` (`agent_hub.cistart.records`, migration `20261224090000_ci_start_record`) is no person's:
-the controller's read, its end, the read of one start and the duplicate check of a person's start name the origin
-`person`, and the person's read of a pull request (`OF_PULL`) is of a core pull request, which no start of a record
-names.
 """
 
 from __future__ import annotations
@@ -103,7 +98,7 @@ reads them, with the head's Review 1: no row for a repository of another organiz
 overview (`coordinated` false) or an unknown number."""
 OPEN_HEAD = (
     "SELECT id FROM hub.ci_start WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s AND state = 'open'"
-    " AND origin = 'person' AND created_at > %s LIMIT 1"
+    " AND created_at > %s LIMIT 1"
 )
 INSERT = (
     "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at)"
@@ -122,13 +117,12 @@ OF_PULL_BEFORE = (
 )
 OPEN_OF_WGS = (
     f"SELECT {S_COLUMNS} FROM hub.ci_start s{CURRENT}"
-    " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.origin = 'person' AND s.created_at > %s"
-    " ORDER BY s.created_at, s.id LIMIT %s"
+    " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s ORDER BY s.created_at, s.id LIMIT %s"
 )
 END = (
     "UPDATE hub.ci_start s SET state = %s, reason = %s, ended_at = %s, device_id = %s"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
-    " WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.origin = 'person' AND s.created_at > %s"
+    " WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s"
     " AND r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL AND r.coordinated"
     " AND p.number = s.number AND p.state = 'open' AND p.head_sha = s.head_sha"
     f" RETURNING {S_COLUMNS}"
@@ -136,9 +130,7 @@ END = (
 """The one end of an open start of a current head in one of the device's workgroups (module docstring)."""
 ONE = (
     f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS} WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[])"
-    " AND s.origin = 'person'"
 )
-"""A person's start by its key; a start of a record (`agent_hub.cistart.records`) is never one of the controller's."""
 
 
 @dataclass(frozen=True)
@@ -208,11 +200,11 @@ def view(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
     }
 
 
-def audit_row(
+def _row(
     *,
     now: datetime,
     kind: str,
-    actor: UUID | None,
+    actor: UUID,
     org: UUID,
     wg: UUID,
     target: str,
@@ -243,7 +235,7 @@ def audit_refusal(connection: Connection, refused: Refused, now: datetime) -> No
     back with the refusal."""
     append_audit(
         connection,
-        audit_row(
+        _row(
             now=now,
             kind="user",
             actor=refused.user,
@@ -310,7 +302,7 @@ def create(
     )
     append_audit(
         connection,
-        audit_row(
+        _row(
             now=now,
             kind="user",
             actor=user,
@@ -393,7 +385,7 @@ def end(
     if row is not None:
         append_audit(
             connection,
-            audit_row(
+            _row(
                 now=now,
                 kind="device",
                 actor=device,

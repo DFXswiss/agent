@@ -255,7 +255,6 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.github_identity',
   'read.device.guest_links',
   'read.device.launcher_orders',
-  'read.device.light_starts',
   'read.device.logs',
   'read.device.mailboxes',
   'read.device.model_credential',

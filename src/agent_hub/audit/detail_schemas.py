@@ -3087,21 +3087,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "pr.ci_start": {
         "properties": {
-            "event": [{"type": "string", "enum": ["requested", "queued", "refused", "taken"]}],
+            "event": [{"type": "string", "enum": ["requested", "refused", "taken"]}],
             "state": [{"type": "string", "enum": ["open", "taken", "refused"]}],
             "reason": [
                 {
                     "type": "string",
-                    "enum": [
-                        "not_open",
-                        "not_the_head",
-                        "review1_missing",
-                        "duplicate",
-                        "unknown_check",
-                        "no_light_workflows",
-                        "not_dispatchable",
-                        "workflow_changed",
-                    ],
+                    "enum": ["not_open", "not_the_head", "review1_missing", "duplicate", "unknown_check"],
                 },
                 {"type": "null"},
             ],
@@ -3260,7 +3251,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.ci_starts": {"properties": {}, "required": []},
-    "read.device.light_starts": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
     "read.device.core_local_ci": {"properties": {}, "required": []},

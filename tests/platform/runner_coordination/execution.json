@@ -5,7 +5,6 @@
     "dfx_keys": "credential",
     "files-watch": "execution:support",
     "github_fix_orders": "execution:support",
-    "github_light_starts": "execution:session",
     "guestlink": "execution:session",
     "inbox": "execution:support",
     "loop-watch": "execution:support",
@@ -195,10 +194,6 @@
     "agent_runner.github.hubpull": {
       "/v1/device/core-pulls/{owner}/{name}/{number}?session={session}": "execution:session"
     },
-    "agent_runner.github.light_starts": {
-      "/v1/device/light-starts": "execution:session",
-      "/v1/device/light-starts/{}": "execution:session"
-    },
     "agent_runner.github.review_records": {
       "/v1/device/core-reviews/{owner}/{name}/{head}": "execution:session"
     },
@@ -353,7 +348,6 @@
     "agent_runner.github.identity": "execution:session",
     "agent_runner.github.issues": "execution:session",
     "agent_runner.github.label_ci": "execution:session",
-    "agent_runner.github.light_starts": "execution:session",
     "agent_runner.github.merge": "execution:session",
     "agent_runner.github.merge_base": "execution:session",
     "agent_runner.github.migration_numbers": "execution:session",

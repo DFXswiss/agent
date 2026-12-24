@@ -36,10 +36,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub import features as hub_features
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.features import FINDING_CLASSES, PULL_PAGE_LINK, PULL_RECORDS, RECORDS_DECIDE, TASK_TODOS
+from agent_hub.features import (
+    FINDING_CLASSES,
+    PULL_PAGE_LINK,
+    PULL_RECORDS,
+    PULL_RECORDS_ALL_REPOSITORIES,
+    RECORDS_DECIDE,
+    TASK_TODOS,
+)
 from agent_hub.operations import releases, remote
 from agent_hub.records import kinds
 
@@ -103,9 +109,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "local_ci_decides": kinds.decides(request.config.features, "local_ci"),
             "release_record": kinds.stored(request.config.features, "release"),
             # the records of the pull requests outside the core repositories (`agent_hub.records.outside`)
-            "pull_records_all_repositories": request.config.features.enabled(
-                hub_features.PULL_RECORDS_ALL_REPOSITORIES
-            ),
+            "pull_records_all_repositories": request.config.features.enabled(PULL_RECORDS_ALL_REPOSITORIES),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
         "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,

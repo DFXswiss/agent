@@ -124,12 +124,21 @@ def test_an_older_guest_gets_no_field(monkeypatch: pytest.MonkeyPatch) -> None:
     assert asked == ["RECORDS-RULES"]
 
 
-@pytest.mark.parametrize("renders", [False, True], ids=["records-rules-only", "records-all-rules"])
+@pytest.mark.parametrize(
+    ("others", "renders", "expected"),
+    [
+        (["pull_records"], False, {switches.FIELD: ["pull_records"]}),
+        (["pull_records"], True, {switches.FIELD: ["pull_records", switches.ALL]}),
+        ([], False, {}),
+    ],
+    ids=["records-rules-only", "records-all-rules", "the-only-switch-left-out"],
+)
 def test_the_switch_of_every_repository_goes_only_to_a_guest_that_renders_it(
-    monkeypatch: pytest.MonkeyPatch, renders: bool
+    monkeypatch: pytest.MonkeyPatch, others: list[str], renders: bool, expected: dict[str, list[str]]
 ) -> None:
     """`pull_records_all_repositories` goes only to a guest with the change RECORDS-ALL-RULES; a guest with only
-    RECORDS-RULES gets the other switches that are on and keeps that block off (its contract's enum lacks the name)."""
+    RECORDS-RULES gets the other switches that are on and keeps that block off (its contract's enum lacks the name),
+    and no field when it was the only switch on."""
     asked: list[str] = []
 
     async def current_guest(_pool: Any, vm: str | None, feature: Any) -> bool:
@@ -138,11 +147,10 @@ def test_the_switch_of_every_repository_goes_only_to_a_guest_that_renders_it(
         return feature.name == "RECORDS-RULES" or renders
 
     monkeypatch.setattr(switches, "current_guest", current_guest)
-    switches.take({"limits": {"pull_records": True, switches.ALL: True}})
+    switches.take({"limits": dict.fromkeys([*others, switches.ALL], True)})
     request: dict[str, Any] = {"harness": {}}
     asyncio.run(switches.amend(SimpleNamespace(pool=None), session(), request))
-    expected = ["pull_records", switches.ALL] if renders else ["pull_records"]
-    assert request == {"harness": {switches.FIELD: expected}}
+    assert request == {"harness": expected}
     assert asked == ["RECORDS-RULES", "RECORDS-ALL-RULES"]
 
 

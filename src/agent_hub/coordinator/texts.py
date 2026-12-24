@@ -186,9 +186,9 @@ that the hub's machine does not drive; the session's brief says the same (images
 coordinator")."""
 HAND_BACK_OUTSIDE = (
     "2a. Where its repository is one the organization does not list at all, its reviews are records only: give Review 1"
-    " and Review 2 as review.verdict with record at exactly the head and post no review comment; the platform starts"
-    " the light checks of the repository's trusted .github/pr-guard.json from the Review 1 record, and a person"
-    " marks it ready (ask with human.question once both records of the head exist without a merge blocker)."
+    " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
+    " workflows run on their own triggers, and a person marks it ready (ask with human.question and the reason"
+    " reserved_approval once both records of the head exist without a merge blocker)."
     " Where the platform answers review_record not_core, the review stays a comment."
 )
 """The step a hand-back adds while the hub keeps pull requests outside the core repositories

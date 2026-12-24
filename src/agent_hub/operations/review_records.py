@@ -116,7 +116,6 @@ import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import Strict
-from agent_hub.cistart import records as cistart_records
 from agent_hub.errors import HubError
 from agent_hub.features import PULL_RECORDS, Switches
 from agent_hub.pulls import frames
@@ -564,21 +563,13 @@ def replayed(kept: Mapping[str, str | None]) -> dict[str, Any]:
 
 
 def record(
-    connection: Connection,
-    decision: Decision | None,
-    *,
-    switches: Switches,
-    now: datetime,
-    effects: Effects,
-    by: tuple[UUID, UUID | None] | None = None,
+    connection: Connection, decision: Decision | None, *, switches: Switches, now: datetime, effects: Effects
 ) -> None:
     """Store the record of an accepted decision (module docstring); nothing for a decision without one. It writes the
     record, its findings and the counts, and while `records_decide` is on the record decides (`store.decide_review`):
     the frame `pulls` of the organization goes out after the commit (`effects`) when the review columns changed;
     nothing compares it with a review comment. A record of another kind writes its row alone (`store.insert_record`)
-    and decides nothing; a session's notice record (H3h) is one statement (`hub_records.SessionNotice.store`). `by` is
-    the registering operation and its device, which takes the start of the light checks an outside Review 1 record
-    queues (`agent_hub.cistart.records.queue`)."""
+    and decides nothing; a session's notice record (H3h) is one statement (`hub_records.SessionNotice.store`)."""
     if decision is None:
         return
     if decision.notice is not None:
@@ -595,11 +586,9 @@ def record(
     if found.outside:
         # outside the core repositories (`pull_records_all_repositories`) the review is stored as a record only: no
         # decision of the hub (`store.decide_review` coordinates nothing there) and no frame - `pulls` carries the
-        # core pull requests only, and the page of such a pull request reads its records anew. A Review 1 record
-        # without merge blocker queues the start of the light checks of its head in this transaction, which the device
-        # that registered the record takes (`agent_hub.cistart.records`); nothing here waits for GitHub
-        if by is not None and by[1] is not None:
-            cistart_records.queue(connection, found, switches=switches, now=now, operation=by[0], device=by[1])
+        # core pull requests only, and the page of such a pull request reads its records anew. This step lands in two
+        # pull requests; the switch stays off until the second builds the light checks on the record, Ready and the
+        # prompts; while it is on before then, on a test hub, the review is still posted as a comment as well
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
     # the record as its source and the review columns of `hub.core_pull`, in this transaction; off it writes nothing

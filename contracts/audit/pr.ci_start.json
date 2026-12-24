@@ -2,14 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/pr.ci_start.json",
   "title": "audit detail pr.ci_start",
-  "description": "detail of audit rows with action pr.ci_start: one step of a start of heavy checks (docs/platform/pull-request-records.md, \"The comments end\"): requested (a person's start stored, target_kind ci_start), refused (the hub refused a person's start, result denied, target_kind workgroup, with the reason not_open, not_the_head, review1_missing or duplicate), taken or refused by the CI controller of a device (actor_kind device, the controller's reason unknown_check); queued (actor_kind hub: a Review 1 record without merge blocker of a pull request outside the core repositories stored a start of its light checks, contracts/changes/PULL-RECORDS-ALL-LIGHT.md), then taken or refused by the device that registered the record (actor_kind device, the device's reason no_light_workflows, not_dispatchable or workflow_changed); state is the start's state after the step, checks the number of named checks (0: every heavy check). No repository, branch or check name in the audit: the start names them. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action pr.ci_start: one step of a start of heavy checks (docs/platform/pull-request-records.md, \"The comments end\"): requested (a person's start stored, target_kind ci_start), refused (the hub refused a person's start, result denied, target_kind workgroup, with the reason not_open, not_the_head, review1_missing or duplicate), taken or refused by the CI controller of a device (actor_kind device, the controller's reason unknown_check); state is the start's state after the step, checks the number of named checks (0: every heavy check). No repository, branch or check name in the audit: the start names them. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "event": {
       "type": "string",
       "enum": [
         "requested",
-        "queued",
         "refused",
         "taken"
       ]
@@ -31,10 +30,7 @@
             "not_the_head",
             "review1_missing",
             "duplicate",
-            "unknown_check",
-            "no_light_workflows",
-            "not_dispatchable",
-            "workflow_changed"
+            "unknown_check"
           ]
         },
         {

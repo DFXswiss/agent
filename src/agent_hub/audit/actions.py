@@ -426,7 +426,6 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
         "read.device.ci_starts",  # pull-request-records.md "The comments end"
-        "read.device.light_starts",  # pull-request-records.md "Light checks, Ready and the prompts outside ..."
         "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
         "read.device.guest_links",  # ADR-2020 D-2020-7, ML-06
         "read.device.notices",  # ADR-1316 P4

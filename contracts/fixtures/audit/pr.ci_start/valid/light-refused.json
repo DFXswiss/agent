@@ -1,6 +1,0 @@
-{
-  "event": "refused",
-  "state": "refused",
-  "reason": "workflow_changed",
-  "checks": 0
-}

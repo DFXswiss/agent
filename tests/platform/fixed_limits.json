@@ -5698,10 +5698,6 @@
   },
   "contracts/audit/pr.ci_start.json": {
    "/properties/checks/maximum": "answer"
-  },
-  "contracts/api/device-light-starts.response.json": {
-   "/properties/starts/maxItems": "page",
-   "/properties/starts/items/properties/number/maximum": "integer"
   }
  }
 }

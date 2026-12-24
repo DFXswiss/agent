@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from agent_guest.schema import SchemaSet
-from agent_runner.github import approval_gate, autofix, budgets, events, light_starts, operator_audit, tasks
+from agent_runner.github import approval_gate, autofix, budgets, events, operator_audit, tasks
 
 from ..credentials.kit import ALICE, BOB, Env, kit_env, pid
 
@@ -74,5 +74,4 @@ def test_the_area_registers_the_task() -> None:
         ("github_budgets", budgets.run),
         ("github_approval_gate", approval_gate.run),
         ("github_fix_orders", autofix.run),
-        ("github_light_starts", light_starts.run),
     ]

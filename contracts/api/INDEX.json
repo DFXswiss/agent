@@ -9960,42 +9960,6 @@
       "read_resource": null,
       "streaming": false,
       "owner": "CI-START"
-    },
-    {
-      "method": "GET",
-      "path": "/v1/device/light-starts",
-      "name": "device-light-starts",
-      "section": "6.1",
-      "auth": "device",
-      "rights": [
-        "device:session"
-      ],
-      "path_params": {},
-      "request_kind": "query",
-      "request": "api/device-light-starts.request.json",
-      "response": "api/device-light-starts.response.json",
-      "read_resource": "device.light_starts",
-      "streaming": false,
-      "owner": "PULL-RECORDS"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/device/light-starts/{start}",
-      "name": "device-light-start-post",
-      "section": "6.1",
-      "auth": "device",
-      "rights": [
-        "device:session"
-      ],
-      "path_params": {
-        "start": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/device-light-start-post.request.json",
-      "response": "api/device-light-start-post.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "PULL-RECORDS"
     }
   ]
 }

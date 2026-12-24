@@ -1,1 +1,1 @@
-{"kind": "rule", "reason": "an older runner never reads the light-check starts the record of a first review queues outside the core repositories, so those light checks expire unstarted"}
+{"kind": "rule", "reason": "an older runner never names the switch pull_records_all_repositories in a session start, so its sessions are asked for review comments on the pull requests outside the core repositories while the hub keeps their records"}

@@ -37,7 +37,6 @@ The daemon tasks of the runner's registry (`<area>/tasks.py:TASKS`); `src/agent_
 | `github_fix_orders` | `github/autofix.py` (hands the hub's fix orders) | execution:support |
 | `notices` | `notices/tasks.py` (hands the hub's notices with the hub's text) | execution:support |
 | `operations` | `operations/tasks.py` | execution:session |
-| `github_light_starts` | `github/light_starts.py` (takes the hub's light-check starts of a Review 1 record outside the core list) | execution:session |
 | `prompts` | `prompts/tasks.py` | execution:session |
 | `guestlink` | `sessions/tasks.py` | execution:session |
 | `subagents` | `subagents/tasks.py` | execution:session |

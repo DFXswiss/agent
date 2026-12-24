@@ -1689,9 +1689,6 @@ class _Accepted:
     """The decision of H3f (a review record), computed once by `register` (ADR-1191)."""
     todo: dict[str, Any] | None = None
     """The answer of the to-do work `register` did before the operation's audit row (`_todo_work`)."""
-    device: UUID | None = None
-    """The registering device, which takes the start of the light checks a review record queues
-    (`agent_hub.cistart.records`)."""
 
 
 def _answer_work(
@@ -1740,14 +1737,7 @@ def _answer_work(
             outcome.body.update(readying.answer(request.type, request.ready_target))
         # H3f: the review record and its findings (nothing compares it with a review comment) and, with
         # `records_decide`, its review row and columns (the answer's field is `review_records.field` of the outcome)
-        review_records.record(
-            connection,
-            decided.recorded,
-            switches=switches,
-            now=now,
-            effects=outcome.effects,
-            by=(decided.operation, decided.device),
-        )
+        review_records.record(connection, decided.recorded, switches=switches, now=now, effects=outcome.effects)
         # PR-2279: the page address the device puts first in the text (`agent_hub.operations.pullpage`)
         outcome.body.update(
             pullpage.answer(
@@ -2146,7 +2136,6 @@ def register(
             readied=readied,
             recorded=recorded,
             todo=worked,
-            device=device,
         ),
         now=now,
         switches=switches,

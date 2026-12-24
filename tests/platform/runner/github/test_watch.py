@@ -913,7 +913,6 @@ def test_the_daemon_tick_runs_the_watch(monkeypatch: pytest.MonkeyPatch) -> None
         "github_budgets",
         "github_approval_gate",
         "github_fix_orders",
-        "github_light_starts",
     ]
 
 

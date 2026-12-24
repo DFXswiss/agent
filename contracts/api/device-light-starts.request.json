@@ -1,9 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agent.dfx.swiss/contracts/api/device-light-starts.request.json",
-  "title": "GET /v1/device/light-starts request",
-  "description": "query parameters",
-  "type": "object",
-  "properties": {},
-  "additionalProperties": false
-}

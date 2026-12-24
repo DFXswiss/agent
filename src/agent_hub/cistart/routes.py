@@ -7,10 +7,6 @@
   starts of a pull request, newest first.
 - `GET /v1/device/ci-starts` and `POST /v1/device/ci-starts/{start}` (`device:wg`): the open starts of the workgroups
   the device is assigned to and the one end of each by its CI controller (`agent_runner.ci.starts`).
-- `GET /v1/device/light-starts` and `POST /v1/device/light-starts/{start}` (`device:session`, switch
-  `pull_records_all_repositories`): the open starts a Review 1 record queued for the device that registered it, and
-  the one end of each by that device (`agent_hub.cistart.records`,
-  `agent_runner.github.light_starts`).
 
 While the feature is off no route exists (`404`, `agent_hub.http.routing`). No route waits for GitHub or a runner:
 each reads and writes the hub's own tables only, in one short transaction.
@@ -28,21 +24,19 @@ from fastapi import Query
 from agent_hub.auth.keys import Principal
 from agent_hub.device.keys import ActiveDevice
 from agent_hub.errors import HubError
-from agent_hub.features import CI_START_ACTION, PULL_RECORDS_ALL_REPOSITORIES
+from agent_hub.features import CI_START_ACTION
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.pulls.routes import NAME_RE, NUMBER_MAX, NUMBER_RE, OWNER_RE
-from agent_hub.records import outside
 from agent_hub.workgroups.routes import path_id
 
-from . import records, store
-from .models import EndRequest, LightEndRequest, StartRequest
+from . import store
+from .models import EndRequest, StartRequest
 
 router = HubRouter()
 STARTS = "/v1/workgroups/{wg}/ci-starts"
 DEVICE = "/v1/device/ci-starts"
-LIGHT = "/v1/device/light-starts"
 REPO = re.compile(rf"{OWNER_RE.pattern}/{NAME_RE.pattern}")
 """`owner/name`, with the path patterns of the core pull requests' routes (`agent_hub.pulls.routes`)."""
 
@@ -133,39 +127,4 @@ async def post_device_ci_start(
     ident, now = path_id(start), context.clock()
     return await _device_work(
         context, principal, lambda connection, view, device: store.end(connection, view, device, ident, body, now=now)
-    )
-
-
-@router.get(
-    LIGHT,
-    auth="device",
-    right="device:session",
-    read_resource="device.light_starts",
-    feature=PULL_RECORDS_ALL_REPOSITORIES,
-)
-async def get_device_light_starts(context: Context, principal: ActiveDevice) -> dict[str, Any]:
-    """The open starts of a record the device registered (`records.open_starts`); empty while `pull_records` is off,
-    since then no record queues one."""
-    from agent_hub.contexts.routes import _device_work  # noqa: PLC0415 - the contexts routes import the features
-
-    now = context.clock()
-    if not outside.on(context.config.features):
-        return {"starts": [], "cut": False}
-    return await _device_work(
-        context, principal, lambda connection, _view, device: records.open_starts(connection, device, now), read=True
-    )
-
-
-@router.post(LIGHT + "/{start}", auth="device", right="device:session", feature=PULL_RECORDS_ALL_REPOSITORIES)
-async def post_device_light_start(
-    context: Context, principal: ActiveDevice, start: str, body: LightEndRequest
-) -> dict[str, Any]:
-    """The one end of a start of a record by the device that registered the record (`records.end`)."""
-    from agent_hub.contexts.routes import _device_work  # noqa: PLC0415 - the contexts routes import the features
-
-    ident, now = path_id(start), context.clock()
-    return await _device_work(
-        context,
-        principal,
-        lambda connection, _view, device: records.end(connection, device, ident, body.outcome, body.reason, now=now),
     )

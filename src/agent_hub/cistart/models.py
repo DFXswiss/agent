@@ -42,19 +42,3 @@ class EndRequest(BaseModel):
         if (self.reason is not None) != (self.outcome == "refused"):
             raise ValueError("reason is given with the outcome refused and with no other")
         return self
-
-
-class LightEndRequest(BaseModel):
-    """Body of `POST /v1/device/light-starts/{start}`: the device dispatched the light workflows (`taken`, `reason`
-    null) or refused the start with the one reason only it can judge (`refused`, `records.DEVICE_REASONS`); the head
-    the hub judges itself (`records.state_of`)."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-    outcome: Literal["taken", "refused"]
-    reason: Literal["no_light_workflows", "not_dispatchable", "workflow_changed"] | None
-
-    @model_validator(mode="after")
-    def _reason_with_refused(self) -> LightEndRequest:
-        if (self.reason is not None) != (self.outcome == "refused"):
-            raise ValueError("reason is given with the outcome refused and with no other")
-        return self

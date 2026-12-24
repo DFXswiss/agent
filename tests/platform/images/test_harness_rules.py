@@ -1000,8 +1000,7 @@ SWITCHED = {
     ],
     "pull_records_all_repositories": [
         "its reviews are records only, and no review comment is asked for, posted or needed for it;",
-        "the platform starts them once it stored the Review 1 record of the head without a merge blocker: set no label"
-        " `ci` and post no comment to start them.",
+        "The repository's workflows run on their own triggers, as before: no review comment and no record starts them.",
         "Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`",
         "A repository its organization lists for the overview only keeps its review comments",
     ],
@@ -1009,13 +1008,7 @@ SWITCHED = {
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
 TOGETHER = {
     sentence: ("pull_records", "pull_records_all_repositories")
-    for sentence in (
-        "its reviews are records only, and no review comment is asked for, posted or needed for it;",
-        "the platform starts them once it stored the Review 1 record of the head without a merge blocker: set no label"
-        " `ci` and post no comment to start them.",
-        "Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`",
-        "A repository its organization lists for the overview only keeps its review comments",
-    )
+    for sentence in SWITCHED["pull_records_all_repositories"]
 }
 """Sentences that hold only while every one of their switches is on: the records outside the core repositories
 (`agent_hub.records.outside.on`) need `pull_records` as well."""
@@ -1288,8 +1281,8 @@ def test_the_rules_of_a_switch_keep_the_form_of_the_rules(switches: frozenset[st
 )
 def test_the_records_outside_the_core_repositories_need_both_switches(switches: frozenset[str]) -> None:
     """The rules outside the core repositories are read only with `pull_records` and `pull_records_all_repositories`
-    on; there the question for Ready names its reason of the closed list, and the light checks need no label and no
-    comment."""
+    on; there the question for Ready names its reason of the closed list, and the repository's workflows keep their own
+    triggers."""
     flat = flat_of(switches)
     on = {"pull_records", "pull_records_all_repositories"} <= switches
     for sentence in TOGETHER:

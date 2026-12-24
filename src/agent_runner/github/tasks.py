@@ -9,14 +9,13 @@ branch keeper's own round, which ran beside it as the task `github_branch_keeper
 package P9a: the hub detects a conflict and instructs the session (D-4, ADR-1088), the watch tells the watching
 sessions. The check of the sessions' turn ends for a moved target branch (ADR-497), which ran after the watch's round,
 left the runner with ADR-1316 P9b: the guest applies the hub's rule and the hub decides (`agent_hub.movedtarget`). The
-hub's orders "fix merge conflicts" are fetched and handed by their own task (`github.autofix.run`, ADR-1088), the
-light checks a Review 1 record starts outside the core repositories by `github_light_starts` (`light_starts.run`)."""
+hub's orders "fix merge conflicts" are fetched and handed by their own task (`github.autofix.run`, ADR-1088)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from agent_runner.github import approval_gate, autofix, budgets, events, light_starts, watch
+from agent_runner.github import approval_gate, autofix, budgets, events, watch
 from agent_runner.github.operator_audit import audit
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.registry import TaskSpec
@@ -50,5 +49,4 @@ TASKS = [
     TaskSpec("github_budgets", budgets.run),  # ADR-1051: the budgets to the hub, its shared view back
     TaskSpec("github_approval_gate", approval_gate.run),  # ADR-871: off unless the policy's switch is on here
     TaskSpec("github_fix_orders", autofix.run),  # ADR-1088: hands the hub's fix orders, reads no GitHub
-    TaskSpec("github_light_starts", light_starts.run),  # the light checks of a Review 1 record outside the core list
 ]

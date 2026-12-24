@@ -1002,9 +1002,7 @@ head it reviewed (section "Every other action is an operation").
   Give each review as `review.verdict` with `record` at exactly the head the platform keeps for it; a verdict it
   answers with `review_record` `not_kept` (no such pull request kept yet) stored no record, so give it again with its
   record once a session of the task pushed to the pull request.
-  Where the repository's trusted `.github/pr-guard.json` names `lifecycle.light_workflows`, the platform starts them
-  once it stored the Review 1 record of the head without a merge blocker: set no label `ci` and post no comment to
-  start them.
+  The repository's workflows run on their own triggers, as before: no review comment and no record starts them.
   Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`, so ask
   a person with `human.question` and the reason `reserved_approval` once both records of the head exist without a
   merge blocker.
