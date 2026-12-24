@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.agents import combinations
@@ -38,6 +39,9 @@ PROGRAM_KIND = "openai_subscription"
 """The credential kind of the second program's subscription (`combinations.Combination.credential_kind`)."""
 PROGRAM = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
 """The second program's subscription, the pin of the second program's tests below."""
+FAILS = "SELECT 1 / 0, %s::text"
+"""A statement with the workgroup as its one parameter that fails when it is made: a statement of `load` replaced by it
+shows whether the placement makes it."""
 
 
 @pytest.fixture
@@ -169,13 +173,19 @@ def test_without_a_usable_device_that_serves_it_the_candidates_stay(scene: Desk)
 
 def test_with_the_switch_off_nothing_changes(scene: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The switch off: the rule is not read (no statement of it), and the private organization is judged by itself as
-    before - it releases nothing and the owner holds nothing, so no device is ruled out."""
+    before - it releases nothing and the owner holds nothing, so no device is ruled out. The workgroup's organization
+    is read with the statement before (`load.ORG_OF`), not with `load.PRIVATE_ORG_OF`: each in turn replaced by one that
+    fails when it is made (`FAILS`)."""
     org = admin_org(scene)
     released(scene, org)
     calls = asked(monkeypatch)
     settings.bind(dataclasses.replace(scene.hub.config, features=WITHOUT))
+    monkeypatch.setattr(load, "PRIVATE_ORG_OF", FAILS)
     assert reaches(scene) == [True, True]
     assert calls == []
+    monkeypatch.setattr(load, "ORG_OF", FAILS)
+    with pytest.raises(psycopg.errors.DivisionByZero):
+        reaches(scene)
 
 
 def test_an_organization_that_is_not_private_is_not_judged_by_the_rule(

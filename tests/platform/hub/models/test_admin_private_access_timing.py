@@ -54,7 +54,7 @@ from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER
 from agent_hub.http import timing
 from agent_hub.models import access
 from agent_hub.operations import placement
-from agent_hub.scheduler import settings
+from agent_hub.scheduler import reach, settings
 from agent_hub.subscriptions import shared, verdict
 from agent_hub.urgency import store as urgency_store
 from tests.platform.hub import statement_budget
@@ -580,6 +580,138 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     assert placed.get(access.START, 0) == 2 * TRIES, placed  # the tasks' first sessions and their follow-ups
     assert [ops.state(operation) for operation in operations] == ["accepted"] * TRIES
     assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+def _judged(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], bool]]:
+    """`(devices, served)` of every call of `shared.admin_orgs_by_device` (which still runs whole): the devices the
+    placement judged by the one rule, and whether the rule served an organization on one of them."""
+    calls: list[tuple[list[str], bool]] = []
+    original = shared.admin_orgs_by_device
+
+    def counted(connection: Any, org: Any, owner: Any, devices: Any, *, on: bool) -> dict[str, tuple[str, ...]]:
+        found = original(connection, org, owner, devices, on=on)
+        calls.append((sorted(devices), bool(found)))
+        return found
+
+    monkeypatch.setattr(shared, "admin_orgs_by_device", counted)
+    return calls
+
+
+def _followed_beside(
+    keys: Keys, tasks: list[str], caplog: pytest.LogCaptureFixture, after: Callable[[], object]
+) -> tuple[list[tuple[float, float]], list[tuple[str, int]]]:
+    """`POST /v1/tasks/{task}/prompts` to each of `tasks` (their main session stopped, so each starts a new main
+    session) while the scene's other device - which acts in the private organization only - is online beside the scene's
+    device: every placement has both as candidates, so `agent_hub.scheduler.load._reached` reads `PRIVATE_ORG_OF` and
+    judges them by the one rule (`reach.admin_subscriptions`). The hub's and the client's seconds of each request
+    (`_hub_each`) and the main sessions of `tasks` by device."""
+    writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
+    # the signed prompt events and both devices' heartbeats are made before the timed calls
+    prompts = iter([(task, desk.prompt_event(writer, task)) for task in tasks])
+    desk.online(keys.bill.scene.other_device)
+    desk.online(keys.device)
+
+    def followed() -> None:
+        task, event = next(prompts)
+        _ok(desk.prompt(writer, task, event))
+
+    found = _hub_each(followed, caplog, len(tasks), after=after)
+    placed = keys.rows(
+        "SELECT device_id::text, count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND depth = 0"
+        " GROUP BY device_id",
+        tasks,
+    )
+    return found, [(str(device), int(count)) for device, count in placed]
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_follow_up_of_the_private_organization_beside_a_private_only_device_is_measured(
+    keys: Keys, ended_tasks: list[str], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2397 (V6 of `docs/platform/hub-call-inventory`): `POST /v1/tasks/{task}/prompts` to a task of the private
+    organization whose main session stopped, while the scene's other device - which acts in the private organization
+    only - is online beside the scene's device. The follow-up places its new main session (`sessions.prompts`,
+    `load.decide`, `load.choose_reaching`) over both candidates, so with the switch on its placement reads
+    `PRIVATE_ORG_OF` and judges them by the one rule: `ADMIN_ORGS_BY_DEVICE`, the count of the volume bound over each
+    distinct set (`shared.withheld_sets`) and the bounded `released_in` over the private organization and the
+    organizations served, at the volume bound of 180 candidates (`_judged`: once per request, over both devices, an
+    organization served). Every new main session lands on the scene's device, where its decision has the source `shared`
+    (`_each_decided_shared`). Every one of `TRIES` requests by the hub's own measure (`_hub_each`), held to `BOUND`
+    each; the client's is printed beside it. A follow-up places no subagent: `subagent.request` places its child on the
+    parent's device (`agent_hub.operations.placement`, V33), without this placement."""
+    judged = _judged(monkeypatch)
+    found, placed = _followed_beside(keys, ended_tasks, caplog, _each_decided_shared(keys))
+    figure = max(hub for hub, _client in found)
+    print(
+        f"\nE-87 POST /v1/tasks/{{task}}/prompts (private organization, a private-only device beside): hub"
+        f" {figure * 1000:.1f} ms (slowest); placed {placed}; every request hub ms {_ms(found, 0)}, client ms"
+        f" {_ms(found, 1)}"
+    )
+    both = sorted([keys.device.id, keys.bill.scene.other_device.id])
+    assert judged == [(both, True)] * TRIES, judged
+    # the tasks' first sessions (placed with the other device offline) and their follow-ups
+    assert placed == [(keys.device.id, 2 * TRIES)], placed
+    assert figure < BOUND, f"a follow-up beside a private-only device: slowest {figure * 1000:.1f} ms (hub)"
+
+
+@pytest.fixture
+def program_ended_tasks(keys: Keys, program_task_scene: tuple[str, str]) -> tuple[str, str, list[str]]:
+    """`program_task_scene` with `TRIES` tasks of `_ended` (pinned to the second program's subscription, the
+    workgroup's default), built in the fixture's setup with the scene's other device offline (as `ended_tasks`); the
+    other device then announces the program's runtime, so it is a candidate of each follow-up beside the scene's device,
+    acting in the private organization only. `(the scene's name, the record every decision takes, the tasks)`."""
+    scene, record = program_task_scene
+    with statement_budget.fixture_setup("program_ended_tasks"):
+        _only_scene_device(keys)
+        keys.bill.meter.desk.online(keys.device)
+        tasks = [_ended(keys) for _ in range(TRIES)]
+        keys.execute(
+            "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s",
+            [MODEL_ACCESS_ORDER, "agent.codex-app-server"],
+            keys.bill.scene.other_device.id,
+        )
+    return scene, record, tasks
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
+    keys: Keys,
+    program_ended_tasks: tuple[str, str, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2397 (V6): the follow-up of the test before for a task pinned to the second program's subscription
+    (`PROGRAM_ORGS`): its placement judges both candidates by the
+    one rule and reads the records of the organizations served (`shared.admin_records`, bound and fail closed) and the
+    primary records of the private organization and the owner (`reach._PRIMARY`) - `reach._further_admin` once per
+    request. Every new main session lands on the scene's device and orders the record of the first free organization
+    (`_each_ordered`). Every one of `TRIES` requests by the hub's own measure, held to `BOUND` each."""
+    scene, record, tasks = program_ended_tasks
+    judged = _judged(monkeypatch)
+    further: list[int] = []
+    original = reach._further_admin
+
+    def counted(*args: Any, **options: Any) -> reach.Subscriptions:
+        found = original(*args, **options)
+        further.append(len(found.released))
+        return found
+
+    monkeypatch.setattr(reach, "_further_admin", counted)
+    found, placed = _followed_beside(keys, tasks, caplog, _each_ordered(keys, record))
+    figure = max(hub for hub, _client in found)
+    print(
+        f"\nE-87 POST /v1/tasks/{{task}}/prompts (private organization, second program, {scene}, a private-only device"
+        f" beside): hub {figure * 1000:.1f} ms (slowest); placed {placed}; every request hub ms {_ms(found, 0)}, client"
+        f" ms {_ms(found, 1)}"
+    )
+    both = sorted([keys.device.id, keys.bill.scene.other_device.id])
+    assert judged == [(both, True)] * TRIES, judged
+    assert len(further) == TRIES, further
+    assert all(further), further
+    assert placed == [(keys.device.id, 2 * TRIES)], placed
+    assert figure < BOUND, f"a second program's follow-up, {scene}: slowest {figure * 1000:.1f} ms (hub)"
 
 
 VOLUME = ((shared.ADMIN_PRIVATE_LIMIT - 1, "just-below"), (shared.ADMIN_PRIVATE_LIMIT + 1, "just-above"))
