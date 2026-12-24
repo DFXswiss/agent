@@ -15,7 +15,9 @@
 # checks, the web consistency and UI tests and the release build checks that no automatic push run of platform-static
 # or platform-pr-check runs any more: `web` runs `npm ci` and `npm run build:check` (the commands of
 # `make platform-web-check`), ESLint and Prettier (`npm run lint`) and tsc (`npm run typecheck`), `vitest` every Vitest
-# file of both projects, and the third job `e2e static` the static checks of the E2E harness.
+# file of both projects, and the third job `e2e static` the static checks of the E2E harness. That job also runs the
+# check of the launcher (`make launcher-check`, ADR-2020), which no push run of platform-pr-check runs any more
+# (ADR-1998, amendment of 2026-12-24).
 name: platform-web
 
 on:
@@ -275,6 +277,11 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --prefix web
       - run: make -j2 --output-sync=target PYTHON=python3 platform-static-e2e-js platform-static-e2e-py
+      # The check of the launcher (ADR-2020; scripts/launcher/check.sh: format, vet, its Go tests and its darwin
+      # build with the pinned Go of scripts/launcher/go.sh, so no Go setup step). No push runs it (ADR-1998, amendment
+      # of 2026-12-24): a feature pull request gets it in the job `check` of platform-pr-check.yml, the release head
+      # here, in the job the release gate requires by name. It took 68 to 87 s as a step of `check`.
+      - run: make launcher-check
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
         if: always() && github.event_name == 'workflow_dispatch'
