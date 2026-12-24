@@ -498,12 +498,12 @@ counts as "no limit" (the behaviour before this ADR).
 > - **Only its own pause.**
 >   `pause` leaves a device a person closed as it is and is done.
 >   `reopen` opens a device only while its row names exactly this request; a device a person closed or another request holds stays closed, and the command is done as well.
+>   An operator who closes a device during a rollout takes the pause over: the time stays, the operator and the reason replace the request, and the rollout does not open the device any more.
+>   An operator may open a device a release closed, as every closed device.
 > - **A newer request takes over an older one.**
 >   `pause` of a newer release request takes the pause of an older one over, never that of a person: the time stays, the request and the reason become its own.
 >   From then on the older request's `reopen` leaves the device closed and the newer one's opens it, so a rollout that ended early leaves no device closed behind the next one, and it cannot open a device in the middle of the next one.
 >   Newer is the request whose text was issued later, where the hub holds both (`hub.release_request`); else the one that calls `pause` last.
->   An operator who closes a device during a rollout takes the pause over: the time stays, the operator and the reason replace the request, and the rollout does not open the device any more.
->   An operator may open a device a release closed, as every closed device.
 > - **Audit.**
 >   Each change writes `device.pause {release, commit}` or `device.resume {since, release, commit}` with the actor `hub`, never a person.
 > - **The release a device runs.**
