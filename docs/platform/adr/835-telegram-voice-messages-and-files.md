@@ -300,12 +300,15 @@ The options before the owner:
   update, so the owner's later texts wait behind it: 5 failed calls, not the 60 passes of other holds
   (`inbound.MAX_HOLDS`).
   Another answer of the guest in between starts the count anew; a failed download in between
-  (any kind, also `unreachable`) hands nothing over and keeps the count; a restart forgets it, and then the 60 passes
-  still bound the holds.
+  (any kind, also `unreachable`) hands nothing over and keeps the count; a restart forgets it, and after 60 passes
+  the message is kept with a word to its chat (ADR-706 §4, amendment of 2026-12-24).
   These hand-overs are spaced by the voice hold's 30 s (`inbound.VOICE_HOLD_S`, a wait without a
   budget, `inbound._hold_voice`), as are the holds after a refusal that keeps the update (`not_found`, another
   `state_conflict`) and after an outcome nobody can tell, not the 5 s of other holds, so up to 20 MiB are not
   downloaded every 5 s: at most 60 hand-overs, each at least 30 s plus the time of a hand-over after the one before.
+  Since 2026-12-24 the 60 passes no longer end such a message: its chat is told that it is kept, and it is handed over
+  again, spaced as before, until it is 23 hours old (ADR-706 §4, `inbound.KEPT_MAX_S`).
+  A download that keeps failing and the 5 answers in a row above still end it sooner.
 - Residual risk, stated: Whisper may write a word for pure silence (measured: 5 s of silence gave "you"); such a
   prompt reaches the orchestrator with the fixed first line that it is an automatic transcript.
 

@@ -35,6 +35,11 @@
       "description": "SUB-VARIANT: the one variant of the switch \"Fable\" the answer computes (`general` or `fable`); the other one is null. Without it the answer holds both.",
       "type": "string",
       "enum": ["general", "fable"]
+    },
+    "cursor": {
+      "description": "SUB-COURSE-PAGED (ADR-2469): only with the course, the next page of it, `history_page.next` of the answer before (with the same span, `variant` and `names`); without it the first page.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22}\\.(0|[1-9][0-9]{0,6})$"
     }
   },
   "additionalProperties": false
