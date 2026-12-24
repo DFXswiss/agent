@@ -3788,6 +3788,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["topic_id", "trigger", "trigger_field", "state", "actions", "version", "created"],
     },
+    "rule.switch": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["enabled", "disabled"]}],
+            "version": [{"type": "integer", "minimum": 2, "maximum": 1000000}],
+        },
+        "required": ["state", "version"],
+    },
     "run_stream.close": {
         "properties": {
             "phase": [{"type": "string", "enum": ["workspace", "result"]}],

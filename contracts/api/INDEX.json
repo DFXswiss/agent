@@ -9514,6 +9514,26 @@
       "owner": "WM-14"
     },
     {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/rules/{rule}/switch",
+      "name": "org-rule-switch",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "rule": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-rule-switch.request.json",
+      "response": "api/org-rule-switch.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-14"
+    },
+    {
       "method": "GET",
       "path": "/v1/orgs/{org}/rules/{rule}/runs",
       "name": "org-rule-runs",

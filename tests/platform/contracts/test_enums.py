@@ -341,6 +341,8 @@ WM09_AUDIT = "task.due"
 # ADR-906 section 8 (contracts/changes/WM-14.md): an admin saved or archived a rule, a rule's action offered to start
 # an agent on a task, a person answered the offer; the reads come from INDEX.json.
 WM14_AUDIT = "rule.put rule.archive task.offer task.offer_answer"
+# contracts/changes/work-put-versions.md: an admin switched a rule on or off alone
+RULE_SWITCH_AUDIT = "rule.switch"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
