@@ -27,6 +27,7 @@ from agent_hub.scheduler import load
 from tests.platform.hub.conftest import HubDatabase, hub_environ, switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import session_client
+from tests.platform.hub.monitoring.test_release_rollout import issued
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.release.canary_support import BEFORE, COMMIT, MADE, Release, head
 from tests.platform.hub.release.support import NUMBER, path, scene_release
@@ -288,7 +289,9 @@ def test_a_newer_request_that_takes_the_pause_over_keeps_a_bound_canary_from_sta
     release.settle()
     release.close()
     assert release.bind().running
-    assert shell("pause", release.device.id, "d" * 40, "ab" * 32)[0] == 0
+    newer = "ab" * 32
+    issued(release.desk, newer, minutes=5)  # the hub holds both requests, so their order is proven
+    assert shell("pause", release.device.id, "d" * 40, newer)[0] == 0
     assert release.place() is None
     assert shell("reopen", release.device.id, COMMIT, release.request)[0] == 0  # it stays closed for the newer one
     release.settle()
