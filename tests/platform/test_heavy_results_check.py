@@ -677,6 +677,8 @@ Change = Callable[[dict[str, Any]], object]
         (lambda data: data["kinds"].append(data["kinds"][0]), "two kinds have one name"),
         (lambda data: data["kinds"][0].update(suite="gone"), "pytest: no suite 'gone'"),
         (lambda data: data["kinds"][0].update(commands=[]), "commands of pytest is no non-empty list"),
+        (lambda data: data["kinds"][0].update(needs="A"), "needs of pytest is no non-empty list"),
+        (lambda data: data.update(code={"src/": []}), "code of src/ is no non-empty list"),
         # a reserve would shorten the owner's limit
         (lambda data: data.update(margin_minutes=720), "the definition has the unknown key 'margin_minutes'"),
         (lambda data: data.update(max_age_hours=0), "max_age_hours is more than 8784 or less than 1"),
@@ -785,6 +787,50 @@ def test_the_commands_of_a_run_name_its_files_and_tests(
     assert capsys.readouterr().out.splitlines() == list(expected)
     assert heavy.main(["gone"], repository.root) == 1
     assert capsys.readouterr().err == "no run 'gone' in tests/platform/heavy-suites.json\n"
+
+
+def test_the_reports_of_a_run_go_where_the_caller_says(repository: Repository) -> None:
+    repository.definition["kinds"][1]["commands"] = ["R={out}/r.json npx vitest run {paths}"]
+    repository.save()
+    loaded = heavy.load(repository.root)
+    inventory = heavy.tests_of(repository.root, loaded)
+    assert heavy.commands(loaded, inventory, UNITS) == ["cd web && R=./r.json npx vitest run tests/unit.test.ts"]
+    assert heavy.commands(loaded, inventory, UNITS, "/a b") == [
+        "cd web && R='/a b'/r.json npx vitest run tests/unit.test.ts"
+    ]
+
+
+def test_a_change_touches_the_runs_of_its_test_files_and_of_its_topics(repository: Repository) -> None:
+    repository.definition["runs"][0]["paths"] = ["tests/", "tests/deep/", "tests/sums/test_add*"]
+    repository.definition["runs"][2]["paths"] = ["web/tests/", "web/tests/board*"]
+    repository.definition["runs"][3]["paths"] = ["web/e2e/", "web/e2e/board*"]
+    repository.definition["code"] = {
+        "src/": ["tests/"],
+        "web/src/": ["web/tests/"],
+        "web/src/screens/": ["web/tests/", "web/e2e/"],
+    }
+    repository.save()
+    loaded = heavy.load(repository.root)
+    for file, runs in {
+        "tests/test_new.py": {ONE},
+        "tests/test_a.py": {ONE, GROUP},  # it holds the tests of two runs
+        "web/tests/unit.test.ts": {UNITS},
+        "tests/test_light.py": set(),
+        "src/deep/any.py": {ONE},
+        "src/sums/add_all.py": {ONE},
+        "web/src/BoardRow.tsx": {UNITS},
+        "web/src/screens/board/Row.tsx": {UNITS, PAGES},
+        "docs/any.txt": set(),
+        "src/deep/README.md": set(),
+        "NOTES.md": set(),
+    }.items():
+        found = heavy.touched(loaded, [file])
+        assert (set(found.runs), found.central) == (runs, []), file
+    # what only the directory of all tests would hold, and what no entry names
+    central = ["src/sums/test_helpers.txt", "src/any.py", "tests/conftest.py", "pyproject.toml"]
+    assert heavy.touched(loaded, central) == ({}, central)
+    both = heavy.touched(loaded, ["src/deep/a.py", "tests/test_new.py"])
+    assert both == ({ONE: ["src/deep/a.py", "tests/test_new.py"]}, [])
 
 
 # The tests of the source.
@@ -960,6 +1006,33 @@ def test_every_path_of_a_run_names_something(committed: Any) -> None:
         if not any(file.startswith(path.rstrip("*").partition("::")[0]) for file in files)
     ]
     assert lost == []
+
+
+def test_the_topics_of_the_code_name_directories_that_exist(committed: Any) -> None:
+    named = [path for source, tests in committed.code.items() for path in (source, *tests)]
+    assert [path for path in named if not path.endswith("/") or not (ROOT / path).is_dir()] == []
+    packages = {f"src/{path.name}/" for path in (ROOT / "src").glob("agent_*") if (path / "__init__.py").is_file()}
+    assert packages <= committed.code.keys()
+
+
+@pytest.mark.parametrize(
+    ("file", "runs"),
+    [
+        ("src/agent_hub/tasks/query.py", {"hub/tasks: query"}),
+        ("src/agent_hub/config.py", set()),
+        ("src/agent_runner/telegram/bot.py", {"runner/telegram"}),
+        ("web/src/core/tasks/store.ts", {"web core/tasks"}),
+        (
+            "web/src/ui/screens/home/Home.tsx",
+            {"web e2e devices/dashboard and home", "web e2e volume/home and overview"},
+        ),
+        ("pyproject.toml", set()),
+    ],
+)
+def test_a_file_of_a_topic_touches_its_runs(committed: Any, file: str, runs: set[str]) -> None:
+    found = heavy.touched(committed, [file])
+    assert set(found.runs) == runs
+    assert found.central == ([] if runs else [file])
 
 
 def marked(source: str, marker: str) -> Callable[[str], bool]:
