@@ -165,6 +165,42 @@ def store_raw(connection: Any, raw: Raw, now: datetime, *, locked: bool = False)
     return None if row is None else int(row[0])
 
 
+STORE_RECEIVED = (
+    "WITH raw AS (" + STORE_RAW + "), counted AS (INSERT INTO hub.github_delivery_count (day, outcome, reason, count)"
+    " SELECT %s, 'received', %s, 1 FROM raw ON CONFLICT (day, outcome, reason)"
+    " DO UPDATE SET count = hub.github_delivery_count.count + 1) SELECT seq FROM raw"
+)
+"""`STORE_RAW` and, in the same statement, the count of the stored delivery by its event (`count` with the outcome
+`received`, nothing for a delivery ID stored already): the webhook route's store, one statement instead of two
+(ADR-1191)."""
+
+
+def store_received(connection: Any, raw: Raw, now: datetime, *, locked: bool = False) -> int | None:
+    """`store_raw` with the delivery counted `received` by its event in the same statement (`STORE_RECEIVED`): the
+    webhook route's store. Its `seq`, None for a delivery ID stored already (counted nothing)."""
+    if not locked:
+        connection.execute(RAW_LOCK)
+    row = connection.execute(
+        STORE_RECEIVED,
+        (
+            raw.delivery_id,
+            raw.hook_id,
+            raw.event,
+            raw.action,
+            raw.owner,
+            raw.repository,
+            Jsonb(raw.headers),
+            raw.body,
+            len(raw.body),
+            raw.digest,
+            now,
+            now.date(),
+            raw.event,
+        ),
+    ).fetchone()
+    return None if row is None else int(row[0])
+
+
 def relay_lock(connection: Any) -> bool:
     """Take the relay's lock for this transaction; False when another relay holds it (`RELAY_LOCK`)."""
     return bool(connection.execute(RELAY_LOCK).fetchone()[0])

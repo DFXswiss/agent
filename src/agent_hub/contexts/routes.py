@@ -55,7 +55,7 @@ from agent_hub.contexts import involvement, same, store, watch, who
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
-from agent_hub.device.access import DeviceView, device_view
+from agent_hub.device.access import DeviceView, device_view, device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
@@ -294,6 +294,26 @@ async def _device_work[T](
             if read:
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             return work(connection, device_view(connection, device, root), device)
+
+    return await asyncio.to_thread(run)
+
+
+async def _device_read[T](context: HubContext, principal: Any, work: Callable[[Any, DeviceView, UUID], T]) -> T:
+    """`work(connection, view, device)` of a device's read of the pull request records (core-pulls, core-reviews) in one
+    worker thread, each statement on its own (autocommit), ADR-1191: no `BEGIN`, isolation level and `COMMIT` around
+    statements that each read one consistent snapshot - the view in one statement (`access.device_view_read`), then the
+    work's own, which reads its facts in one statement. Three round trips fewer than `_device_work`, each of which
+    waited for the database and then for the process's interpreter again under the hub's load."""
+    device = device_id(principal)
+    root = context.config.platform_root_key
+
+    def run() -> T:
+        with context.pool.connection() as connection:
+            connection.autocommit = True
+            try:
+                return work(connection, device_view_read(connection, device, root), device)
+            finally:
+                connection.autocommit = False
 
     return await asyncio.to_thread(run)
 
@@ -880,13 +900,12 @@ async def get_core_pull(
     core_org, now = context.config.core_repos_org, context.clock()
     pull = (f"{owner}/{name}", int(number), UUID(session))
     asking = None if operation is None else UUID(operation)
-    return await _device_work(
+    return await _device_read(
         context,
         principal,
         lambda connection, view, device: device_pull.device_pull(
             connection, view, device, core_org, pull, now=now, operation=asking
         ),
-        read=True,
     )
 
 
@@ -914,13 +933,12 @@ async def get_core_reviews(
             raise HubError("request_invalid", detail={"pointers": ["/number"]})
         asked = int(number)
     core_org, switches = context.config.core_repos_org, context.config.features
-    return await _device_work(
+    return await _device_read(
         context,
         principal,
         lambda connection, view, _device: device_reviews.device_reviews(
             connection, view, core_org, (f"{owner}/{name}", head, asked), switches=switches
         ),
-        read=True,
     )
 
 

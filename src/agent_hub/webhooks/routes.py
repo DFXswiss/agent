@@ -167,6 +167,28 @@ def _parse(body: bytes) -> tuple[object, bytes]:
     return payload, store.body_digest(body)
 
 
+def _verified(
+    context: HubContext, now: Any, signature: str | None, body: bytes
+) -> tuple[store.Hook, object, bytes] | None:
+    """The hook whose active secret verifies the delivery, its JSON (None when it is none) and its digest; None when no
+    secret verifies it. One worker step off the event loop (ADR-1191: before, three - the secrets, the HMACs, the parse):
+    the active secrets in one statement on its own (`store.ACTIVE_SECRETS`, no transaction around it), returned to the
+    pool before the HMACs (one per active secret over up to `MAX_BODY`), then the parse and the digest only for a
+    delivery a secret verified. GitHub signs with the text pasted into its form, which is the secret's hex (the create
+    route answers `secret.hex()`)."""
+    with context.pool.connection() as connection:
+        connection.autocommit = True
+        try:
+            hooks = store.active_secrets(connection, now)
+        finally:
+            connection.autocommit = False
+    index = deliveries.signature_valid(signature, body, [deliveries.pasted_key(hook.secret) for hook in hooks])
+    if index is None:
+        return None
+    payload, digest = _parse(body)
+    return hooks[index], payload, digest
+
+
 @router.post(PATH, auth="anon", right="anon", max_body=MAX_BODY, anon_limit="webhook")
 async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     event = request.headers.get("x-github-event")
@@ -184,15 +206,10 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     body = await request.body()
     now = context.clock()
     kinds = context.config.features.enabled(GITHUB_HOOK_KINDS)
-    hooks = await _in_transaction(context, lambda c: store.active_secrets(c, now))
-    # the HMACs (one per active secret over up to MAX_BODY), the parse and the digest run off the event loop; GitHub
-    # signs with the text pasted into its form, which is the secret's hex (the create route answers `secret.hex()`)
-    keys = [deliveries.pasted_key(hook.secret) for hook in hooks]
-    index = await asyncio.to_thread(deliveries.signature_valid, signature, body, keys)
-    if index is None:
+    verified = await asyncio.to_thread(_verified, context, now, signature, body)
+    if verified is None:
         raise await _refuse(context, "signature")
-    hook = hooks[index]
-    payload, digest = await asyncio.to_thread(_parse, body)
+    hook, payload, digest = verified
     if not isinstance(payload, dict):
         raise await _refuse(context, "body")
     app_path = _app_path(hook, kinds)
@@ -224,10 +241,7 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
             if reason is not None:
                 store.count(connection, "refused", reason, now)
                 return reason
-        seq = store.store_raw(connection, raw, now, locked=checked is not None)
-        if seq is not None:
-            store.count(connection, "received", event, now)
-        return seq
+        return store.store_received(connection, raw, now, locked=checked is not None)
 
     seq = await _in_transaction(context, work)
     if isinstance(seq, str):  # counted in the store transaction
