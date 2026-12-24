@@ -949,24 +949,26 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; th
 
   0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub` (`src/agent_runner/contexts/outcomes.py:228` to `:236`).
      This step needs no new change; only its review facts end with the records, B-033 and B-035 wholly and B-034 in part ([runner-background.md](github-request-inventory/runner-background.md)).
-  1. The keeper's conflict watch: a round woken by a `push` or `pull_request` event reads only the links of the repositories the events named.
+  1. The first read of `github.update_pull_request` is already answered from the hub's facts through the existing switch `hub_pull_facts`, for the first attempt of an update that sets no draft state and writes its labels, if any, as one replacement (`src/agent_runner/github/pull_update.py:106`, `:142` to `:148`; `src/agent_runner/github/hubpull.py:31`).
+     This step needs no new change.
+  2. The keeper's conflict watch: a round woken by a `push` or `pull_request` event reads only the links of the repositories the events named.
      The tick of 120 seconds still reads every uncovered link (`src/agent_runner/github/events.py:133` to `:144`, `:255` to `:257`, `:341` to `:347`; `src/agent_runner/github/tasks.py:33` to `:39`; `src/agent_runner/github/watch.py:1860` to `:1906`).
-     Planned switch: `keeper_event_scope`; this is the largest remaining load.
-  2. `github.push` skips the comparison R-090 when the head read R-089 equals the parent that the task's own `github.commit` recorded.
-     R-089 and the write R-091 with `force` false stay; planned switch: `push_own_child`.
-  3. `github.update_pull_request` drops the first read R-062 of an update that names neither `draft` nor `labels`; planned switch: `pull_update_no_first_read`.
-     It follows only after the change that moves the review comments to records has merged, because both change the same file.
-  4. `github.commit` takes the parent's tree listing R-085 from the task's own previous commit; planned switch: `commit_own_listing`.
-     R-083 stays as the check before the write.
-  5. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
-  6. The installation scope from deliveries (#2251), after S5b.
-  7. The session reads from the mirror, S9b to S9e, on the routes of #2255.
+     Planned switch: `keeper_event_scope` (#2405); this is the largest remaining load.
+  3. `github.update_pull_request` drops the first read R-062 of an update that names neither `draft` nor `labels`, where the hub has no facts or on a retry (`src/agent_runner/github/pull_update.py:104` to `:125`, `:239` to `:247`); this saves little.
+     Planned switch: `pull_update_no_first_read`; it follows only after the change that moves the review comments to records has merged, because both change the same file.
+  4. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
+  5. The installation scope from deliveries (#2251), after S5b.
+  6. The session reads from the mirror, S9b to S9e, on the routes of #2255.
 
+  - `github.push` without the comparison R-090 is not built: the comparison's answer also gives the verification of each pushed commit (`src/agent_runner/github/push.py:134` to `:169`).
+    Without it one read of the commit replaces it (`src/agent_runner/github/push.py:245` to `:260`), so no request is saved; the answer of the commit's creation does not keep its verification (`src/agent_runner/github/commit.py:922` to `:924`).
+  - `github.commit` without the parent's tree listing R-085 is not built: the listing gives the mode and type of every entry, the entries that are no regular files, the parent's tree and whether GitHub cut the listing (`src/agent_runner/github/commit.py:238` to `:306`, `:363` to `:371`).
+    The runner's own record holds only path and blob per session (`src/agent_runner/contexts/gittree.py:68` to `:69`, `:84` to `:95`, `:130` to `:145`), so it cannot serve the listing exactly.
+  - `github.commit`, `github.push` and `github.merge_base` keep their reads, because they prepare a write.
   - Of S7, only the part that would read A38 review comments from the mirror is dropped; the pull reader that stops reading after a delivery stays as planned.
   - The review-fact parts of S10 and S11 are dropped, because their rows end with the records; in S10 these are the moves of B-060 to B-065 and B-067 to B-070, in S11 those of B-028, B-033 and B-035 ([runner-background.md](github-request-inventory/runner-background.md), "Rows per package").
   - S12 has no row of the parts: its read routes keep taking the review rows and review columns the records write, and no route takes a review from a mirrored comment.
   - A package that is only a comparison is not built.
-  - The reads of `github.merge_base` stay, because they prepare a write.
   - The concept adds one `PATCH` of the link line per created pull request (`src/agent_runner/github/pulls.py:523` to `:539`) and none on an update of the text (`src/agent_runner/github/pull_update.py:112` to `:115`).
   - The concept adds one dispatch per light workflow and head (`src/agent_hub/prflow/plan.py:279`).
   - The comment requests of one pull request from its creation to its merge are about 65 today and about 5 with `records_decide` on, an estimate counted from the code paths, not a measurement.
