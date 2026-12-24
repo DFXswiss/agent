@@ -206,6 +206,22 @@ def github_access_fresh() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def hub_facts_fresh() -> Iterator[None]:
+    """Every test starts without the settled answers of the facts builds and without what a reader measured waiting
+    (`agent_hub.automerge.hubfacts.reset`): a build of one test must not answer another's read from its stand-in. Only
+    where a test imported the module already, so no other test imports it for this."""
+    _reset_hub_facts()
+    yield
+    _reset_hub_facts()
+
+
+def _reset_hub_facts() -> None:
+    module = sys.modules.get("agent_hub.automerge.hubfacts")
+    if module is not None:
+        module.reset()
+
+
+@pytest.fixture(autouse=True)
 def hub_decisions() -> Iterator[None]:
     """Every test's device runs with the hub's seeded decisions of a platform device (ADR-820, WP-00;
     `tests/platform/runner/decided.py`), as after its first device state; a test that needs others installs them, and

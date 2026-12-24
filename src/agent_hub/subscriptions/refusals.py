@@ -6,8 +6,9 @@ of a session's gateway that made one (`hub.access_observation`); nothing deletes
 for the owner of a subscription record, newest first (`at`, then the limit's ID), `PAGE` limits at a time with
 `next_cursor`:
 
-- the access key of the record: the record's ID for a further subscription, `own:<owner>` for the primary record
-  (`limits.own_key`; ADR-818 section 6);
+- the access keys of the record (`store.access_keys`): the record's ID for a further subscription, `own:<owner>` for the
+  primary record (`limits.own_key`; ADR-818 section 6), and for an organization's primary subscription of the second
+  program its ID and the family's key of the organization (ADR-1882);
 - per limit its `kind` (`blocked`, `exhausted`, `deferred`, `refused_model`, `runner_refused`), `at`, `until`, the
   `model` of a `refused_model`, the `reason` (the runner's reason of a `runner_refused`, `retry_after` of a mark from a
   provider's wait), the record version it was made for (`identity`; a limit of the primary record names none), and the
@@ -42,6 +43,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.models import limits
 from agent_hub.orgs import rights
+from agent_hub.subscriptions.store import access_keys
 
 Connection = psycopg.Connection[Any]
 
@@ -56,16 +58,20 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 _LIMITS = (
     "SELECT l.id, l.kind, l.at, l.until, l.ended_at, l.ended_by, l.model, l.reason, l.identity,"
-    " l.session_id, l.device_id, o.status, s.task_id, s.wg_id, s.org_id FROM hub.access_limit l"
+    " l.session_id, l.device_id, o.status, s.task_id, s.wg_id, s.org_id, l.access_key"
+    " FROM (SELECT x.* FROM unnest(%(keys)s::text[]) AS k(key) CROSS JOIN LATERAL (SELECT * FROM hub.access_limit a"
+    " WHERE a.access_key = k.key AND (%(at)s::timestamptz IS NULL OR a.at < %(at)s"
+    " OR (a.at = %(at)s AND a.id < %(id)s)) ORDER BY a.at DESC, a.id DESC LIMIT %(limit)s) x"
+    " ORDER BY x.at DESC, x.id DESC LIMIT %(limit)s) l"
     " LEFT JOIN LATERAL (SELECT x.status FROM hub.access_observation x WHERE l.kind <> 'runner_refused'"
     " AND x.session_id = l.session_id AND x.access_key = l.access_key AND x.at = l.at"
     " AND x.received_at = l.created_at AND x.status <> 'success'"
     " ORDER BY (x.effect = l.kind) DESC, x.id LIMIT 1) o ON true"
     " LEFT JOIN hub.session s ON s.id = l.session_id"
-    " WHERE l.access_key = %(key)s AND (%(at)s::timestamptz IS NULL OR l.at < %(at)s"
-    " OR (l.at = %(at)s AND l.id < %(id)s)) ORDER BY l.at DESC, l.id DESC LIMIT %(limit)s"
+    " ORDER BY l.at DESC, l.id DESC"
 )
-"""The limits of one access key, newest first, after the cursor `(at, id)` (none: from the newest). `ended_by` is the
+"""The limits of a record's access keys, newest first, after the cursor `(at, id)` (none: from the newest): at most one
+page of each key by its index, then the page of them all. `ended_by` is the
 column of `20261214163844_access_limit_ended_by`, which the hub's own writers (`limits.read`, `limits.worked`, and
 `limits.renewed_marks` for an `exhausted` mark of the primary record a new version ended) set."""
 
@@ -97,11 +103,6 @@ def checked(cursor: str | None) -> Cursor | None:
     except (CryptoError, ValueError, TypeError, KeyError, OverflowError, AttributeError, RecursionError):
         pass
     raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
-
-
-def access_key(identity: Identity) -> str:
-    """The access key the limits of a subscription record are kept under (module docstring)."""
-    return limits.own_key(identity.owner.id) if identity.primary else str(identity.id)
 
 
 def _made_for(identity: Identity, made_for: str | None, at: datetime) -> tuple[str, datetime | None]:
@@ -167,8 +168,8 @@ def end_of(
     return None if first is None else {"cause": first[1], "at": format_time(first[0])}
 
 
-def _item(identity: Identity, key: str, row: tuple[Any, ...], now: datetime, readable: bool) -> dict[str, Any]:
-    limit_id, kind, at, until, _ended, _by, model, reason, made_for, session, device, status, task, wg, org = row
+def _item(identity: Identity, row: tuple[Any, ...], now: datetime, readable: bool) -> dict[str, Any]:
+    limit_id, kind, at, until, _ended, _by, model, reason, made_for, session, device, status, task, wg, org, key = row
     return {
         "id": str(limit_id),
         "at": format_time(at),
@@ -192,9 +193,8 @@ def answer(
     connection: Connection, identity: Identity, caller: UUID, cursor: Cursor | None, now: datetime
 ) -> dict[str, Any]:
     """`GET /v1/subscriptions/{id}/limits` of the caller's own record `identity` (module docstring)."""
-    key = access_key(identity)
     values = {
-        "key": key,
+        "keys": access_keys(identity),
         "at": None if cursor is None else cursor.at,
         "id": None if cursor is None else cursor.id,
         "limit": PAGE + 1,
@@ -207,7 +207,7 @@ def answer(
         wg = row[13]
         if wg is not None and wg not in seen:
             seen[wg] = rights.wg_access(connection, wg, caller) is not None
-        items.append(_item(identity, key, row, now, wg is not None and seen[wg]))
+        items.append(_item(identity, row, now, wg is not None and seen[wg]))
     last = page[-1] if len(rows) > PAGE else None
     return {
         "subscription_id": str(identity.id),

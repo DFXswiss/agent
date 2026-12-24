@@ -57,6 +57,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import cache
 from typing import Any
 from uuid import UUID
 
@@ -159,7 +160,6 @@ def decide(
     `review2_fallback.start_window` (`now`; None reads no failed reviewer). The placement adds `no_device`
     (`agent_hub.operations.register`). Production logs the task read are no reason (module docstring)."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
-    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
     found_preferred = None if model is None else preferred_of(model)
     if profile != PROFILE or model is None or found_preferred is None or not features.enabled(MULTI_AGENT):
@@ -170,16 +170,7 @@ def decide(
     if held is not None and held.program != combinations.CLAUDE_CODE:
         return None
     admin_on = features.enabled(ADMIN_PRIVATE_ACCESSES)
-    found, reason = _access(
-        connection,
-        program,
-        owner=owner,
-        org=org,
-        model=model,
-        now=now,
-        admin_on=admin_on,
-        further=org is not None and shared.takes_further(connection, org),
-    )
+    found, reason = _access(connection, program, owner=owner, org=org, model=model, now=now, admin_on=admin_on)
     if reason is None and now is not None and review2_fallback.start_failed(connection, task_id, program, now):
         reason = review2_fallback.START_FAILED
     if reason is not None or found is None:
@@ -187,6 +178,18 @@ def decide(
             model=base_model, preferred=model, program=program, reason=reason or review2_fallback.CREDENTIAL
         )
     return found
+
+
+def usable(
+    connection: Connection, program: str, *, owner: UUID, org: UUID, model: str, now: datetime, admin_on: bool
+) -> tuple[Combination | None, str | None]:
+    """The access of a reviewer of `program` now, as its request decides it (`_access`): the combination with the device
+    feature it needs (`Combination.needs`), or None with the reason of the fallback (`quota`, `credential`). The next
+    attempt of a refused reviewer asks it again (`agent_hub.sessions.child_retry`), because the records may have been
+    used up since its request. `(None, None)` for a program without a family here, without a statement."""
+    if program not in FAMILY_OF:
+        return None, None
+    return _access(connection, program, owner=owner, org=org, model=model, now=now, admin_on=admin_on)
 
 
 def record_kinds(program: str) -> tuple[str | None, tuple[str, ...]]:
@@ -210,7 +213,6 @@ def _access(
     model: str,
     now: datetime | None,
     admin_on: bool = False,
-    further: bool = False,
 ) -> tuple[Combination | None, str | None]:
     """The combination the reviewer runs on and, when there is none it could use now, why (`decide`): in the order of
     the access walk of a session pinned to the family (`agent_hub.models.access._program_order`) - the organization's
@@ -229,12 +231,13 @@ def _access(
     organization's own record is missing or used up, and only while `admin_on` - the switch `admin_private_accesses`
     of the request's configuration - is on; nothing more is read while it is off.
 
-    `further`: a device of the organization can run a session on a further record (`shared.takes_further`, ADR-1882).
+    A further record counts while a device of the organization can run a session on it (`shared.takes_further`,
+    ADR-1882), which is read once, and only when `org` holds a further record or is served for another organization.
     Then every record of an organization that holds further ones is judged at once (`review2_fallback.judged`): one that
     is used up or needs a login is passed over for another. The combination names the device feature (`needs`) when the
     primary record is not usable, so the reviewer goes only to a device that opens the further one. The reason is
-    `quota` when a subscription is used up and `credential` when every one there is needs a login. Without it, and for
-    an organization without a further record, only the primary one is judged, exactly as before."""
+    `quota` when a subscription is used up and `credential` when every one there is needs a login. Without such a
+    device, and for an organization without a further record, only the primary one is judged, exactly as before."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
@@ -249,13 +252,19 @@ def _access(
     own = subscription is not None and access.has_record(connection, owner, subscription.credential_kind)
     key = api_key is not None and access.has_record(connection, owner, api_key.credential_kind)
 
+    @cache
+    def takes() -> bool:
+        return org is not None and shared.takes_further(connection, org)
+
     def candidates() -> Iterator[tuple[UUID, UUID | None, tuple[UUID, ...]]]:
         """The holders of the family's subscriptions in the walk's order, lazily, each with its primary record and its
-        further ones (`further`): the organization, then - for an admin's private organization, while `admin_on` -
+        further ones (while `takes`): the organization, then - for an admin's private organization, while `admin_on` -
         each organization it is served for by ID, read only when the organization's own are missing or not usable,
         then the owner's own (no record named)."""
         if subscription is not None and org is not None:
-            more = shared.org_further(connection, org, subscription.credential_kind) if further else ()
+            more = shared.org_further(connection, org, subscription.credential_kind)
+            if more and not takes():
+                more = ()
             if record is not None or more:
                 yield org, record, more
         if subscription is not None and org is not None:
@@ -263,7 +272,7 @@ def _access(
             if admin:
                 # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
                 held = shared.admin_records(connection, org, admin, subscription.credential_kind)
-                others = shared.admin_further(connection, org, admin, subscription.credential_kind) if further else {}
+                others = shared.admin_further(connection, org, admin, subscription.credential_kind) if takes() else {}
                 for served in admin:  # in the walk's order (`admin_program_steps`)
                     if served in held or served in others:
                         yield UUID(served), held.get(served), others.get(served, ())

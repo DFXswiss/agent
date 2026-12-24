@@ -20,7 +20,8 @@ not list the repository (`outside.LISTED`) and a row of it exists (`READY`); oth
 - `not_own`: the row names another task than the session's;
 - `guard_sets_ready`: the trusted guard configuration lets the A38 guard set Ready, so the guard keeps it;
 - `facts_unavailable`: the hub has no read of the row's head younger than `FRESH`, the configuration did not read, the
-  read names no draft, or a person's draft hold does not read;
+  read names no draft, a person's draft hold does not read, or the writer has not settled a Ready of an earlier head
+  (`IN_FLIGHT`);
 - `not_open`, `stale_head`: the pull request is closed, or the session asks for another head than the row keeps;
 - `draft_hold`: a person's `convert_to_draft` newer than a person's Ready;
 - `review1_missing`: no Review 1 record of the row's head without a merge blocker;
@@ -32,11 +33,14 @@ not list the repository (`outside.LISTED`) and a row of it exists (`READY`); oth
 - `conflict`, `mergeability_unknown`: GitHub cannot merge it, or has not computed it yet.
 
 Accepted, check H3e marks the row (`MARK`: the head, the operation, the account and the time) and the hub's own writer
-marks it ready outside the request path (`agent_hub.records.outside_write`); the device writes nothing.
+marks it ready outside the request path (`agent_hub.records.outside_write`); the device writes nothing. A Ready the
+writer has not settled (`IN_FLIGHT`) is never replaced: one at the same head counts as this one's mark. A refusal a
+newer read may change (`READ_DECIDES`) makes the row due for the reader's next pass (`DUE_NOW`), so a Ready asked on a
+quiet row is decided within a minute or two, not half an hour (Review 2 of #2549).
 
 Statements (ADR-1191, one pull request each): `outside.LISTED` (`core_repo_listed_name`), `READY` (the row by
-`pull_record_pull_key` and its two review records of the head by `pull_record_outside_review`), and for an accepted one
-`MARK` (the row by its primary key).
+`pull_record_pull_key` and its two review records of the head by `pull_record_outside_review`), for an accepted one
+`MARK` and for a refusal of `READ_DECIDES` `DUE_NOW` (each the row by its primary key).
 """
 
 from __future__ import annotations
@@ -81,12 +85,39 @@ without a record) and its Ready."""
 HELD: LiteralString = _COLUMNS + " WHERE p.id = %s FOR NO KEY UPDATE OF p SKIP LOCKED"
 """`READY` of one row by its primary key, held to the end of the writer's claim; none while another process holds it
 (`agent_hub.records.outside_write`)."""
+IN_FLIGHT = ("claimed", "unconfirmed", "compare", "reverting")
+"""The outcomes of a Ready the hub's writer has not settled yet (`agent_hub.records.outside_write`): claimed and
+perhaps written, waiting for its comparison, or on its way back to draft. A later Ready never replaces it (`MARK`),
+since its revert to draft would be lost (Review 1 of #2549)."""
+_IN_FLIGHT: LiteralString = "'claimed', 'unconfirmed', 'compare', 'reverting'"
 MARK: LiteralString = (
     "UPDATE hub.pull_record_pull SET ready_head = %(head)s, ready_operation = %(operation)s, ready_actor = %(actor)s,"
     " ready_at = %(now)s, ready_outcome = NULL, updated_at = %(now)s"
-    " WHERE id = %(id)s AND ready_operation IS DISTINCT FROM %(operation)s RETURNING id"
+    " WHERE id = %(id)s AND ready_operation IS DISTINCT FROM %(operation)s"
+    " AND (ready_outcome IS NULL OR ready_outcome NOT IN (" + _IN_FLIGHT + ")) RETURNING id"
 )
-"""The Ready check H3e accepted, on the row by its primary key, once per operation."""
+"""The Ready check H3e accepted, on the row by its primary key, once per operation; never over a Ready `IN_FLIGHT`."""
+DUE_NOW: LiteralString = (
+    "UPDATE hub.pull_record_pull SET read_due_at = GREATEST(%(now)s, read_at + %(fast)s)"
+    " WHERE id = %(id)s AND read_due_at > GREATEST(%(now)s, read_at + %(fast)s)"
+)
+"""A refusal the hub's read decides (`READ_DECIDES`) makes the row due for the reader's next pass, never sooner than
+`outside_read.READ_SECONDS` after its last read (Review 2 of #2549); by its primary key, and only `read_due_at`, which
+keeps no version of the row. A row not read yet is due already and stays as it is."""
+READ_DECIDES = frozenset(
+    {
+        FACTS_UNAVAILABLE,
+        "guard_sets_ready",
+        "not_open",
+        "draft_hold",
+        NO_CHECKS,
+        "checks_not_green",
+        "conflict",
+        "mergeability_unknown",
+    }
+)
+"""The reasons a newer read of the hub may change (`DUE_NOW`); the others - the task, the head the session names, the
+records and the writer - no read changes."""
 
 
 @dataclass(frozen=True)
@@ -155,9 +186,20 @@ def kept(connection: Any, org: UUID, repo: str, number: int, switches: Any, *, s
 
 
 def mark(connection: Any, row: Kept, *, head: str, operation: UUID, actor: int | None, now: datetime) -> bool:
-    """Mark the Ready check H3e accepted on the row (`MARK`); whether it was marked now (once per operation)."""
+    """Mark the Ready check H3e accepted on the row (`MARK`); whether it was marked now (once per operation). A Ready
+    `IN_FLIGHT` at exactly `head` already carries this one out: it counts as marked, with no statement, and keeps its
+    outcome (Review 1 of #2549); `reason` refuses one at another head before."""
+    if row.ready_outcome in IN_FLIGHT and row.ready_head == head:
+        return True
     params = {"id": row.id, "head": head, "operation": operation, "actor": actor, "now": now}
     return connection.execute(MARK, params).fetchone() is not None
+
+
+def due_now(connection: Any, row: Kept, found: str | None, now: datetime) -> None:
+    """Make the row due for the reader's next pass when the hub's read decides the refusal `found` (`DUE_NOW`)."""
+    if found in READ_DECIDES:
+        params = {"id": row.id, "now": now, "fast": timedelta(seconds=outside_read.READ_SECONDS)}
+        connection.execute(DUE_NOW, params)
 
 
 def fresh(row: Kept, now: datetime) -> Mapping[str, Any] | None:
@@ -195,6 +237,8 @@ def _moved(row: Kept, head_sha: str, facts: Mapping[str, Any]) -> str | None:
         return "not_open"
     if row.head_sha != head_sha:
         return "stale_head"
+    if row.ready_outcome in IN_FLIGHT and row.ready_head != head_sha:
+        return FACTS_UNAVAILABLE  # the writer has not settled a Ready of an earlier head yet: ask again in a minute
     return None if facts.get("draft") is True else FACTS_UNAVAILABLE
 
 

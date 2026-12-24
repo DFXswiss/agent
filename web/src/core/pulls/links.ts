@@ -537,8 +537,8 @@ export async function refreshCounts(context: TasksContext, org: string, wg: stri
 }
 
 /** The hub's figures of the workgroup's whole open list, for every person (`counts`, `stale_people`, `open_people`),
- *  under `figuresKey`: one row of the first page, whose row is not kept; the one page reads them for its filter of the
- *  responsible person whoever is chosen (PULLS-ONE-PAGE). With `age` (the feature `pulls_age_filter`, PULLS-AGE-FILTER)
+ *  under `figuresKey`: one row of the first page, whose row is not kept; the one page reads them for its numbers per
+ *  person, while no person is chosen (PULLS-ONE-PAGE). With `age` (the feature `pulls_age_filter`, PULLS-AGE-FILTER)
  *  the figures of the pull requests older than it, under their own key. A failed read keeps the figures it had. */
 export async function loadFigures(
   context: TasksContext,

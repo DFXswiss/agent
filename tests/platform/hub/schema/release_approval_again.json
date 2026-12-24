@@ -1,0 +1,34 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["release_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["person_id", "uuid"],
+    ["credential_id", "bytea"],
+    ["fingerprint", "text"],
+    ["signature", "text"],
+    ["at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "person_id": {"uuid": "new"},
+    "credential_id": {"bytes": "01"},
+    "fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "signature": "s",
+    "at": {"time": "now"}
+  },
+  "notes": {
+    "append_only": [
+      "the gesture of an approval given again stays as it was given (ADR-1821 section 7, migration",
+      "20261224102037_release_review)"
+    ],
+    "append_only_sample": [
+      "one approval given again (ADR-1821 section 7, migration 20261224102037_release_review)"
+    ]
+  }
+}

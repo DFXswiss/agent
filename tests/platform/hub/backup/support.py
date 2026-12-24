@@ -933,6 +933,14 @@ class Estate:
                 (new_id(), self.session, self.task, device.id, device.id, now, now, now, now, now, self.session),
             ),
             (
+                # what the VM of a CI check of the session carries, as the device's runner reported it last
+                # (FLEET-ASSIGNMENT, migration 20261221090000_workvm_assignment)
+                "INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, image, executing, check_id,"
+                " check_name, head_sha) VALUES ('wvm-0000000a', %s, %s, %s, 'ci', 'work-2026.12.20', true,"
+                " 'ck-0123456789ab', 'light', %s)",
+                (self.session, device.id, now, "a" * 40),
+            ),
+            (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
@@ -1110,9 +1118,24 @@ class Estate:
                 (new_id(), release_id, org, wg, writer.id, now),
             ),
             (
+                # the GitHub approval a release approval ordered (ADR-1821 section 7)
+                "INSERT INTO hub.release_review (release_id, org_id, wg_id, request_id, merge_request_id, person_id,"
+                " device_id, outcome, outcome_at, written_at, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s,"
+                " 'given', %s, %s, %s)",
+                (release_id, org, wg, new_id(), new_id(), writer.id, new_id(), now, now, now),
+            ),
+            (
+                # an approval given again with the same key
+                "INSERT INTO hub.release_approval_again (id, release_id, org_id, wg_id, person_id, credential_id,"
+                " fingerprint, signature, at) VALUES (%s, %s, %s, %s, %s, '\\x01'::bytea,"
+                " 'SHA256:' || repeat('A', 43), 'again', %s)",
+                (new_id(), release_id, org, wg, writer.id, now),
+            ),
+            (
                 "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head,"
-                " tree, read_at, read_error, error_at) VALUES (%s, 1830, repeat('c', 40), repeat('b', 40),"
-                " repeat('e', 40), repeat('b', 40), repeat('c', 40), repeat('d', 40), %s, 'http_502', %s)",
+                " tree, approved_by, approved_no_access, read_at, read_error, error_at) VALUES (%s, 1830,"
+                " repeat('c', 40), repeat('b', 40), repeat('e', 40), repeat('b', 40), repeat('c', 40),"
+                " repeat('d', 40), '{101}', '{102}', %s, 'http_502', %s)",
                 (org, now, now),
             ),
             (
@@ -2162,6 +2185,11 @@ class Estate:
                     *(target, new_id(), org, wg, request, now + timedelta(hours=1), now),
                     *(target, new_id(), org, wg, request, fingerprint, writer.id, now),
                 ),
+            ),
+            (
+                "INSERT INTO hub.deploy_attention (target_id, user_id, org_id, wg_id, request, not_after, since)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (target, writer.id, org, wg, request, now + timedelta(hours=1), now),
             ),
         ]
 

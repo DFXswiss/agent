@@ -61,12 +61,15 @@ BOUNDS: dict[str, str] = {
     "/v1/direct-messages": "paged",
     "/v1/direct-messages/conversations": "paged",
     "/v1/direct-messages/{id}": ONE,
-    "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
+    # `credentials.records.MAX_SUBSCRIPTIONS` and an organization's primary one of the second program (ADR-1882)
+    "/v1/device/subscriptions": "capped:201",
     "/v1/device/subscriptions/{id}": ONE,
     # ADR-849 sections 3.5 and 4: the deploy targets of a workgroup and the mailbox of one, `limit` at most 50
     "/v1/workgroups/{wg}/deploy-targets": "paged",
     "/v1/deploy-targets/{id}": ONE,
     "/v1/deploy-targets/{id}/entries": "paged",
+    # ADR-849 section 7: the caller's open deploy requests of an organization, `before` and `limit` (1 to 100)
+    "/v1/orgs/{org}/deploy-attention": "paged",
     "/v1/vault/items": "paged",  # ADR-904 S1a: always paged, no cap (KONZEPT A5)
     "/v1/vault/items/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
@@ -86,6 +89,9 @@ BOUNDS: dict[str, str] = {
     # pull request records: a page of `records.lists.PAGE` (50) records with its `next`, and the at most
     # `records.lists.MAX_FINDINGS` (50) findings of one record
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": "capped:50",
+    # the to-dos of a pull request and of a task: a page of `records.lists.PAGE` (50) to-dos with its `next`
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos": "capped:50",
+    "/v1/tasks/{task}/todos": "capped:50",
     "/v1/orgs/{org}/records/{record}/findings": "capped:50",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
@@ -125,6 +131,7 @@ BOUNDS: dict[str, str] = {
     # repositories its installation reaches, at most `agent_hub.pulls.tasks.DEVICE_LIST_MAX` (`pulls.tasks.device_list`)
     "/v1/device/core-repos": "capped:1000",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
+    "/v1/device/moved-target-rule": "structural: the fixed text rule of the release (`movedtarget.rule.RULE`)",
     "/v1/device/core-reviews/{owner}/{name}/{head}": ONE,  # pull request records (`pulls.device_reviews`)
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
@@ -132,6 +139,7 @@ BOUNDS: dict[str, str] = {
     "/v1/device/platform-log": "paged",
     "/v1/device/pull": "paged",
     "/v1/device/requests/{id}": ONE,
+    "/v1/device/early-stop-rule": "structural: the fixed text rule of the release (`earlystop.rule.RULE`)",
     "/v1/device/sessions/{session}/orchestrator": "structural: one session's owner, request and newest pairing",
     "/v1/device/state": "structural: the device's assignments, sessions and VMs, bounded by its capacity",
     "/v1/device/tasks/{task}": "capped:100",
@@ -311,6 +319,18 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/boards/{board}/sprints": "paged",
     "/v1/orgs/{org}/sprints/{sprint}": ONE,
     "/v1/orgs/{org}/sprints/{sprint}/health": "structural: the figures of one sprint per category (closed list)",
+    # ADR-906 section 7 (WM-12), agent_hub.reports.view: a page of a sprint's or a topic's report holds at most
+    # DAYS_PAGE (92) days, fewer for a reader of many workgroups of the scope (page_days: PROBES_MAX 4,000 probes,
+    # a reader of more than WORKGROUPS_MAX 2,000 is refused 413), `from` and `next_from` page; a day of the
+    # cumulative flow holds at most BANDS_MAX (34) bands - the BANDS_KEPT (33: LIVE_STATUSES 30 of a workflow and the
+    # 3 default statuses) statuses with the most tasks over the page and the band `other` of the rest -, so its page
+    # holds at most 92 x 34 = 3,128 bands; the velocity pages its closed sprints by `before` and `limit` (1 to 20, at
+    # most PROBES_MAX divided by the reader's workgroups, over 4,000 refused 413)
+    "/v1/orgs/{org}/sprints/{sprint}/reports/burndown": "capped:92",
+    "/v1/orgs/{org}/sprints/{sprint}/reports/burnup": "capped:92",
+    "/v1/orgs/{org}/boards/{board}/reports/velocity": "paged",
+    "/v1/orgs/{org}/topics/{topic}/reports/cumulative-flow": "capped:3128",
+    "/v1/orgs/{org}/topics/{topic}/reports/created-resolved": "capped:92",
     "/v1/orgs/{org}/boards/{board}/backlog": "capped:110",
     "/v1/orgs/{org}/boards/{board}/backlog/tasks": "paged",
     # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
@@ -410,8 +430,9 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/merge-freeze": ONE,
     # ADR-1892: an organization holds at most `records.MAX_SUBSCRIPTIONS` (200) records, its own and its pending
     # items (`orgowned.start_transfer`); the newest `orgowned.MAX_JOBS` (20) transfer jobs without items; one job with
-    # at most `orgowned.MAX_ITEMS` (200) items
-    "/v1/orgs/{org}/subscriptions": "capped:200",
+    # at most `orgowned.MAX_ITEMS` (200) items; its list also names the primary record of the second program (ADR-1882)
+    # and the KAS login (`orgkas.listed`)
+    "/v1/orgs/{org}/subscriptions": "capped:202",
     "/v1/orgs/{org}/subscription-transfers": "capped:20",
     "/v1/orgs/{org}/subscription-transfers/{id}": "capped:200",
     # ADR-418 as amended on 2026-12-23: the organization's one KAS login (`orgkas`)

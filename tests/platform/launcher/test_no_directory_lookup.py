@@ -63,7 +63,7 @@ def test_the_source_starts_no_program_that_asks_the_directory_service() -> None:
 
 def test_the_built_binary_imports_no_directory_function() -> None:
     if source.check_skipped():
-        pytest.skip("the launcher part of the job `check` or the release suites run this guard on their build")
+        pytest.skip("the launcher part of the job `check` or the heavy suites run this guard on their build")
     symbols = [name.removeprefix("_") for name in imported_symbols(built_binary().read_bytes())]
     assert symbols, "the binary imports nothing - no Mach-O file of the launcher"
     found = [name for name in symbols if name.startswith(DIRECTORY_FUNCTIONS)]
@@ -80,7 +80,7 @@ def test_the_platform_tests_of_the_light_job_skip_the_guard_of_the_build(monkeyp
     name, value = source.CHECK_SKIPPED
     monkeypatch.setenv(name, value)
     assert source.check_skipped()
-    with pytest.raises(pytest.skip.Exception, match="the launcher part of the job `check` or the release suites"):
+    with pytest.raises(pytest.skip.Exception, match="the launcher part of the job `check` or the heavy suites"):
         test_the_built_binary_imports_no_directory_function()
     for other in ("", "run", value.upper()):
         monkeypatch.setenv(name, other)

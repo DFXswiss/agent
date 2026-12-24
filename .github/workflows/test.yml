@@ -5,13 +5,15 @@
 # ADR-863: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh workflow run
 # test.yml --ref <branch>`, or Actions -> test -> Run workflow. No pull request event, no label (also not the label
 # `CI`), no ready for review, no Review 1 comment and no push starts it, and none of them starts a gate job either. A
-# manual run always runs the whole suite with its coverage gate. On the newest staging head a person starts it through
-# the release suites (platform-release-suites.yml, ADR-1065 section 11).
+# manual run always runs the whole suite with its coverage gate. An ordered run of all heavy suites on develop calls
+# this one (heavy-results.yml, ADR-2559); what a pull request runs says
+# "What a pull request tests and measures":
+# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 name: test
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
+  # heavy-results.yml calls it when a person orders a run of the heavy suites (ADR-2559)
   workflow_call:
     inputs:
       commit:
@@ -26,7 +28,7 @@ permissions:
 # one group per branch: a newer manual run of the same branch cancels the older one
 concurrency:
   # the name is written out: in a called run `github.workflow` is the caller's name, which would put every suite
-  # of the release suites into the caller's group
+  # of heavy-results.yml into the caller's group
   group: test-${{ github.ref }}
   cancel-in-progress: true
 

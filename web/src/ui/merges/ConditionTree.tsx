@@ -13,7 +13,7 @@
 // Nothing is judged or computed here beyond picking what is shown.
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { reasonKey } from '../../core/merges/model';
+import { reasonKey, reasonValues } from '../../core/merges/model';
 import {
   changedPlaces,
   type ConditionTree as Tree,
@@ -88,8 +88,10 @@ function useWords() {
     const name = (entry: Entry): string => entry.name ?? t(`merge.tree.kind.${entry.kind}`, entry.found.values);
     const found = (entry: Entry): string => {
       const { code, values } = entry.found;
-      if (code === 'attempt_failed')
-        return t('merge.tree.found.attempt_failed', { reason: t(reasonKey(values.reason ?? '')) });
+      if (code === 'attempt_failed' || code === 'attempt_waits') {
+        const reason = values.reason ?? '';
+        return t(`merge.tree.found.${code}`, { reason: t(reasonKey(reason), reasonValues(reason)) });
+      }
       return t(`merge.tree.found.${code}`, values);
     };
     /** The first entry below a group that gives it its state, null at the lowest level. A group of checks alike

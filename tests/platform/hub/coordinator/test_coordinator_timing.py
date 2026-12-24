@@ -8,12 +8,13 @@ state's `others` (ADR-1417 addendum "Every open pull request"), so the listing r
 job there too. `delivered` is measured from an undelivered job each time: the reset sets it undelivered again outside
 the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test), and so are
 the statements and the decision of a task with several open pull requests (the addendum's own test) and the closing
-record a pass writes (its own test)."""
+record a pass writes, the enrolment of `hub_leads_pulls` and what a hub that leads reads (their own tests)."""
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
@@ -21,13 +22,26 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import carry, machine, store
+from agent_hub.autofix import store as autofix
+from agent_hub.coordinator import carry, enrol, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.modes import catalog
+from agent_hub.prflow.facts import time_limited
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.coordinator.test_coordinator import NUMBER, REPO, _now, _on, _pull, _session, _sweep, _tied
+from tests.platform.hub.coordinator.test_coordinator import (
+    HEAD,
+    NUMBER,
+    REPO,
+    _now,
+    _on,
+    _pull,
+    _session,
+    _sweep,
+    _tied,
+)
 from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
@@ -532,3 +546,161 @@ def test_the_closing_record_of_a_pass_stays_below_100_ms(
         "SELECT count(*) FROM hub.pull_record WHERE repo_id = %s AND number = %s AND kind = 'closing'", repo, NUMBER
     )
     assert count == CALLS  # one record per new head, none for the head that has its record
+
+
+@pytest.mark.timing
+def test_the_enrolment_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub leads every pull request (switch `hub_leads_pulls`, `agent_hub.coordinator.enrol`): the statement that
+    finds the tasks to lead beside `LINKS` links and `LINKS` closed pull requests of other tasks and `JOBS` open ones
+    whose task has the mode, and the whole transaction that switches it on for one task, each in every one of `CALLS`
+    calls. The mode is removed outside the timer before each measured switch-on."""
+    _jobs(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task)
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, gen_random_uuid(), 'title', now()"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, LINKS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, 'Invented change', 'dev-one', false, 'merged', 'develop',"
+        " 'feature', %s, now(), now(), 'draft', false, false, false, now(), 'reconcile'"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, "e" * 40, LINKS),
+    )
+    quiet(migrated_db, *(f"hub.{table}" for table in ("core_pull_task", "core_repo", "core_pull", "task_mode", "task")))
+    pool, task_id = ops.hub.pool, UUID(task)
+    context = SimpleNamespace(pool=pool, clock=ops.hub.app.state.hub.clock)
+    mode = cast(Any, catalog.find(store.MODE, False))
+
+    def found() -> None:
+        with transaction(pool) as connection:
+            assert enrol.wanted(connection) == [task_id]
+
+    def switched() -> None:
+        assert enrol._switch_on(context, task_id, mode, Effects())
+
+    def removed() -> None:
+        ops.desk.execute("DELETE FROM hub.task_mode WHERE task_id = %s", task)
+
+    _timed((("wanted", found, lambda: None), ("switch on", switched, removed)))
+
+
+RED = 30_000
+"""Red check runs of other heads, orders of auto-fix for other pull requests and ended operations of other tasks beside
+the measured ones (the timing test of what a hub that leads reads)."""
+RED_OF_HEAD = 300
+"""Red check runs of the measured head."""
+OPERATIONS = 1_000
+"""Ended operations of the measured task."""
+
+
+@pytest.mark.timing
+def test_what_a_hub_that_leads_reads_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The statements of `hub_leads_pulls` the machine runs for each pull request (`store._led`) and auto-fix asks
+    before each order (`store.leading`), each in every one of `CALLS` calls: beside `LINKS` links and `LINKS` pull
+    requests of other tasks, `RED` red check runs of other heads and `RED_OF_HEAD` of the measured one, `RED` orders of
+    auto-fix for other pull requests and 200 earlier ones of the measured one, `RED` ended operations of other tasks and
+    `OPERATIONS` of the measured one, and `JOBS` other tasks in the mode; the measured task keeps `KEPT` other
+    pull requests in its driver state, and `JOBS` tasks in the mode name the measured one too."""
+    _jobs(ops)
+    task, session_id = _on(ops)
+    repo = _pull(ops, task, mergeable="conflict")
+    [(pull_id,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    org = ops.desk.org
+    link = "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+    owner.execute(
+        f"{link} SELECT gen_random_uuid(), %s, %s, 1000 + n, gen_random_uuid(), 'title', now()"
+        " FROM generate_series(1, %s) n",
+        (org, repo, LINKS),
+    )
+    owner.execute(
+        f"{link} SELECT gen_random_uuid(), %s, %s, %s, task_id, 'title', now() FROM hub.task_mode WHERE task_id <> %s",
+        (org, repo, NUMBER, task),
+    )
+    # the trigger `core_pull_task_claims` made the task of the newest title link the responsible one
+    owner.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE id = %s", (task, pull_id))
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, 'Invented change', 'dev-one', false, 'open', 'develop',"
+        " 'feature', lpad(to_hex(n), 40, '0'), now(), now(), 'draft', false, false, false, now(), 'reconcile'"
+        " FROM generate_series(1, %s) n",
+        (org, repo, LINKS),
+    )
+    check = (
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) SELECT gen_random_uuid(), %s, %s,"
+    )
+    red = " 'check_run', 'CI', 'check-' || n, 'completed', 'cancelled', n, now() FROM generate_series(1, %s) n"
+    owner.execute(f"{check} lpad(to_hex(n), 40, '0'),{red}", (org, repo, RED))
+    owner.execute(f"{check} %s,{red}", (org, repo, HEAD, RED_OF_HEAD))
+    fix = (
+        "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, ordered_at)"
+        " SELECT gen_random_uuid(),"
+    )
+    owner.execute(
+        f"{fix} id, org_id, %s, head_sha, %s, 'develop', 'ordered', now() FROM hub.core_pull"
+        " WHERE repo_id = %s AND number > 1000 LIMIT %s",
+        (task, "b" * 40, repo, RED),
+    )
+    owner.execute(
+        f"{fix} %s, %s, %s, lpad(to_hex(n), 40, '0'), %s, 'develop', 'superseded', now()"
+        " FROM generate_series(1, 200) n",
+        (pull_id, org, task, "b" * 40),
+    )
+    for whose, count in (("gen_random_uuid()", RED), ("s.task_id", OPERATIONS)):
+        owner.execute(
+            "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+            f" created_at, finished_at) SELECT gen_random_uuid(), s.org_id, s.wg_id, {whose}, s.id, s.device_id,"
+            " s.owner_id, 'github.push', 'succeeded', now(), now() FROM hub.session s, generate_series(1, %s) n"
+            " WHERE s.id = %s",
+            (count, session_id),
+        )
+    kept = {store.key_of(REPO, 100 + n): {"repo": REPO, "number": 100 + n, "head": f"{n:040x}"} for n in range(KEPT)}
+    own = {"repo": REPO, "number": NUMBER, "head": HEAD, "step": "quick_checks", store.OTHERS: kept}
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(own), task)
+    tables = ("core_pull_task", "core_repo", "core_pull", "task_mode", "core_check", "pr_fix", "operation", "task")
+    quiet(migrated_db, *(f"hub.{table}" for table in tables))
+    pool, task_id, repo_id = ops.hub.pool, UUID(task), UUID(repo)
+    built = {"check_details": {"time_limit": list(range(1, RED_OF_HEAD + 1)), "helpers": []}}
+
+    def leading() -> None:
+        with transaction(pool) as connection:
+            assert store.leading(connection, task_id, pull_id)
+
+    def limited() -> None:
+        with transaction(pool) as connection:
+            assert len(time_limited(connection, repo_id, HEAD, "develop", built)) == RED_OF_HEAD
+
+    def repairing() -> None:
+        with transaction(pool) as connection:
+            assert not autofix.repairing(connection, pull_id, HEAD, conflict=True)
+
+    def operated() -> None:
+        with transaction(pool) as connection:
+            assert store.operated_at(connection, task_id) is not None
+
+    def pulls() -> None:
+        with transaction(pool) as connection:
+            assert connection.execute(store._PULL, (task_id,)).fetchone() is not None
+
+    def unchanged() -> None:
+        return None
+
+    _timed(
+        (
+            ("leading", leading, unchanged),
+            ("time_limited", limited, unchanged),
+            ("repairing", repairing, unchanged),
+            ("operated_at", operated, unchanged),
+            ("the task's pull request (_PULL, one task alone)", pulls, unchanged),
+        )
+    )

@@ -51,6 +51,19 @@ minute. It decides nothing and exempts nothing; it shows whether a slow statemen
 were saturated (the shards run two workers beside the PostgreSQL service on one runner), so its cause is told apart by
 evidence.
 
+**Process.** The line also names how long the garbage collector of this process stopped it while the statement was being
+timed (`gc=<ms>/<collections>`, `COLLECTIONS`), and when the statement ended (`ended=`, UTC), which finds its line in
+the server's log. The budget is measured in the hub's process: a collection holds every thread of it, so a statement the
+server answered at once is slow there by the length of the collection. For an `executemany` it adds that word
+(`batched`): the hub times the whole batch, while the server's log names each row's statement alone. This decides
+nothing and exempts nothing either.
+
+**Every one named.** A failure text lists every slow statement, the slowest first, each line cut to `SHOWN_CHARS`
+(`report`). A test that fails on them also carries one short line per statement (`brief`: milliseconds, owner,
+collections, statement) as its user property `SLOW_PROPERTY`, and the run lists them all, the slowest first, with the
+test's ID, last before pytest's short summary (`Plugin.pytest_terminal_summary`): a long captured output between the
+failure and the end of the run no longer hides one from a kept tail of the output.
+
 Only a test of the timing machinery itself makes a statement slow on purpose (`pg_sleep` on the server) to prove that
 the line is written. It takes exactly the records it caused with `SlowStatements.take`, which fails when they are
 missing; every other record still fails the test. Only the files of `TAKERS` may take a record: the fixture
@@ -62,6 +75,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import functools
+import gc
 import json
 import logging
 import os
@@ -70,10 +84,12 @@ import sys
 import threading
 import time
 import warnings
+from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -123,15 +139,19 @@ def _real(filename: str) -> str:
 class Origin:
     """Where a slow statement was run (module docstring, "Origin"): the innermost frame of the hub's own code outside
     its plumbing (`hub`, None when there is none) and the innermost frames of the tests (`tests`); with `machine` also
-    the pressure of the machine when its record was made (`pressure`, module docstring, "Machine")."""
+    the pressure of the machine when its record was made (`pressure`, module docstring, "Machine"), and with `process`
+    the collector's share of it and its end (`collected`, module docstring, "Process")."""
 
     hub: str | None
     tests: tuple[str, ...]
     machine: str | None = None
+    process: str | None = None
 
     def text(self) -> str:
         where = f"hub {self.hub or 'none'}; test {' < '.join(self.tests) or 'none'}"
-        return f"[{where}; machine {self.machine}]" if self.machine else f"[{where}]"
+        for name, found in (("machine", self.machine), ("process", self.process)):
+            where += f"; {name} {found}" if found else ""
+        return f"[{where}]"
 
 
 PRESSURE = Path("/proc/pressure")
@@ -166,6 +186,47 @@ def pressure(root: Path = PRESSURE) -> str:
     )
 
 
+COLLECTIONS: deque[tuple[float, float]] = deque(maxlen=256)
+"""The start and end (`time.perf_counter`) of the last garbage collections of this process that took
+`COLLECTION_SECONDS` or longer (`collecting`)."""
+COLLECTION_SECONDS = 0.001
+_COLLECTING: list[float] = []
+"""The start of the collection that runs now."""
+
+
+def collecting(phase: str, info: dict[str, int]) -> None:
+    """The callback of the garbage collector (`gc.callbacks`, `install`): no lock and next to no work, because it runs
+    in whatever thread allocates, also in the middle of a statement. Collections never nest."""
+    now = time.perf_counter()
+    if phase == "start":
+        _COLLECTING[:] = [now]
+    elif _COLLECTING:
+        begun = _COLLECTING.pop()
+        if now - begun >= COLLECTION_SECONDS:
+            COLLECTIONS.append((begun, now))
+
+
+def collected(record: logging.LogRecord, now: float) -> str:
+    """How long collections stopped the process during the statement of `record`, which ended at `now`
+    (`time.perf_counter`), their number, and the time of its end (module docstring, "Process")."""
+    ended = datetime.fromtimestamp(record.created, UTC).strftime("%H:%M:%S.%f")[:-3]
+    args = record.args
+    if not isinstance(args, tuple) or len(args) < 2 or not isinstance(args[1], float):
+        return f"gc=n/a ended={ended}"
+    begun = now - args[1] / 1000
+    held = [min(end, now) - max(start, begun) for start, end in list(COLLECTIONS) if end > begun and start < now]
+    return f"gc={sum(held) * 1000:.1f}ms/{len(held)} ended={ended}"
+
+
+def batched(frame: FrameType | None) -> bool:
+    """The statement whose record is made below `frame` is an `executemany` of the hub's cursor: that method called
+    `statement_done`."""
+    while frame is not None and frame.f_code is not timing.statement_done.__code__:
+        frame = frame.f_back
+    caller = None if frame is None else frame.f_back
+    return caller is not None and caller.f_code is timing.TimedCursor.executemany.__code__
+
+
 def _where(frame: FrameType, path: str, root: str) -> str:
     return f"{os.path.relpath(path, root)}:{frame.f_lineno} in {frame.f_code.co_name}"
 
@@ -190,7 +251,9 @@ def stamp(record: logging.LogRecord) -> None:
     """Give a record that `statement_done` wrote its `Origin`, read in the thread that writes it; once."""
     if hasattr(record, ORIGIN) or record.funcName != "statement_done" or _real(record.pathname) != _TIMING:
         return
-    setattr(record, ORIGIN, replace(origin(sys._getframe(1)), machine=pressure()))
+    process = collected(record, time.perf_counter())  # first: the clock runs on
+    process += " executemany" if batched(sys._getframe(1)) else ""
+    setattr(record, ORIGIN, replace(origin(sys._getframe(1)), machine=pressure(), process=process))
 
 
 def describe(record: logging.LogRecord) -> str:
@@ -391,10 +454,58 @@ def detach(collector: SlowStatements) -> bool:
     return attached
 
 
+SHOWN_CHARS = 600
+"""Characters of one line of a failure text (`report`): the owner, duration and statement stand first in a line, so a
+cut keeps them; a longer line ends in `...`."""
+BRIEF_CHARS = 200
+"""Characters of one line of the run's closing list (`brief`, `Plugin.pytest_terminal_summary`)."""
+SLOW_PROPERTY = "slow_statement"
+"""The user property of a test that failed on slow statements, one per statement (`note`): its teardown report carries
+them to the run's closing list, also from an xdist worker (`Plugin.pytest_runtest_logreport`)."""
+_STRING = r'"(?:[^"\\]|\\.)*"'
+_WRITTEN = re.compile(
+    rf"^{re.escape(MARK)}owner=(?P<owner>{_STRING}) ms=(?P<ms>\d+(?:\.\d+)?) statement=\S+ sql=(?P<sql>{_STRING})"
+)
+"""The start of a line `statement_done` wrote: its owner, milliseconds and statement."""
+_COLLECTED = re.compile(r"; process (gc=\S+)")
+_LEADING_MS = re.compile(r"^(\d+(?:\.\d+)?) ms ")
+
+
+def _shown(line: str, chars: int) -> str:
+    return line if len(line) <= chars else line[: chars - 3] + "..."
+
+
+def duration(line: str) -> float:
+    """The milliseconds a `hub.statement` line names, or a line of `brief` starts with; -1 for any other line, which
+    sorts last."""
+    written = _WRITTEN.match(line)
+    if written is not None:
+        return float(written.group("ms"))
+    leading = _LEADING_MS.match(line)
+    return -1.0 if leading is None else float(leading.group(1))
+
+
+def ranked(lines: Iterable[str], chars: int = SHOWN_CHARS) -> list[str]:
+    """`lines`, the slowest first (`duration`; equal ones in their order), each cut to `chars`."""
+    return [_shown(line, chars) for line in sorted(lines, key=duration, reverse=True)]
+
+
+def brief(line: str) -> str:
+    """One slow statement for the run's closing list: its milliseconds, owner, the collections that stopped its process
+    (module docstring, "Process") and its statement, cut to `BRIEF_CHARS`; another line only cut."""
+    found = _WRITTEN.match(line)
+    if found is None:
+        return _shown(line, BRIEF_CHARS)
+    collected = _COLLECTED.search(line)
+    gc_part = f" {collected.group(1)}" if collected else ""
+    owner, sql = json.loads(found.group("owner")), json.loads(found.group("sql"))
+    return _shown(f"{float(found.group('ms')):.1f} ms {owner}{gc_part}: {sql}", BRIEF_CHARS)
+
+
 def report(messages: Iterable[str]) -> str:
-    """The failure text: one line per slow statement, with its statement, owner and milliseconds as the hub wrote
-    them."""
-    lines = list(messages)
+    """The failure text: one line per slow statement, the slowest first, with its statement, owner and milliseconds as
+    the hub wrote them, each cut to `SHOWN_CHARS`; every statement is listed."""
+    lines = ranked(messages)
     budget = f"{timing.BUDGET_SECONDS * 1000:.0f} ms"
     return (
         f"{len(lines)} hub statement(s) over the {budget} budget (priority 1, CONTRIBUTING.md"
@@ -424,11 +535,9 @@ def unseen(collector: SlowStatements) -> int:
     return max(0, now - before - collector.seen)
 
 
-def fail_on(collector: SlowStatements, *, attached: bool = True) -> None:
-    """Fail the running test when the collector holds a slow statement that is no fixture setup, when the hub counted
-    a statement over the budget that made no record (`unseen`), when it was no longer attached at the test's end
-    (`detach`), or when the timing logger is `disabled` (its records never reach a filter): each of the last two would
-    hide every later overrun. A level or `logging.disable` cannot hide one (`_always_warns`)."""
+def failing(collector: SlowStatements) -> list[str]:
+    """The lines the collector's test fails on: the slow statements made outside any window before it, its own that
+    are no fixture setup, and a line for the statements the hub counted without a record (`unseen`)."""
     left = [describe(record) for record in collector.records]
     before = [f"{line} (made outside any test's window before this test)" for line in collector.outside]
     missing = unseen(collector)
@@ -437,8 +546,23 @@ def fail_on(collector: SlowStatements, *, attached: bool = True) -> None:
             f"{missing} statement(s) the hub counted over the budget wrote no {timing.LOGGER} record a filter saw (the"
             " logger was disabled, its filter removed or its level check replaced during the test)"
         )
-    if left or before:
-        pytest.fail(report(before + left), pytrace=False)
+    return before + left
+
+
+def note(item: pytest.Item, lines: Iterable[str]) -> None:
+    """Give `item` one user property `SLOW_PROPERTY` per line it fails on, as `brief` shows it: its report carries them
+    to the run's closing list."""
+    item.user_properties.extend((SLOW_PROPERTY, brief(line)) for line in lines)
+
+
+def fail_on(collector: SlowStatements, *, attached: bool = True) -> None:
+    """Fail the running test when the collector holds a slow statement that is no fixture setup, when the hub counted
+    a statement over the budget that made no record (`unseen`), when it was no longer attached at the test's end
+    (`detach`), or when the timing logger is `disabled` (its records never reach a filter): each of the last two would
+    hide every later overrun. A level or `logging.disable` cannot hide one (`_always_warns`)."""
+    lines = failing(collector)
+    if lines:
+        pytest.fail(report(lines), pytrace=False)
     if not attached:
         pytest.fail(f"the collector of slow statements was removed from {timing.LOGGER}: an overrun would be hidden")
     if timing.LOG.disabled:
@@ -467,11 +591,14 @@ _AT_EXIT: list[bool] = []
 
 def install() -> None:
     """Make `ROUTER` a filter of the timing logger for the rest of the run, with `_always_warns` (`pytest_configure` of
-    `tests/platform/conftest.py`, before any test file is collected), and register the last check at the
+    `tests/platform/conftest.py`, before any test file is collected), time the garbage collections (`collecting`), and
+    register the last check at the
     process's exit (`at_exit`)."""
     if ROUTER not in timing.LOG.filters:
         timing.LOG.addFilter(ROUTER)
     timing.LOG.isEnabledFor = _always_warns  # type: ignore[method-assign]
+    if collecting not in gc.callbacks:
+        gc.callbacks.append(collecting)
     if not _AT_EXIT:
         _AT_EXIT.append(True)
         _BASELINE.update(threading.enumerate())
@@ -697,6 +824,7 @@ def end(item: pytest.Item) -> None:
             "took:\n" + "\n".join(f"  {line}" for line in collector.taken),
             pytrace=False,
         )
+    note(item, failing(collector))
     fail_on(collector, attached=attached)
 
 
@@ -779,6 +907,18 @@ class Plugin:
     """The hooks of the statement budget for every test of the platform run (module docstring), registered by
     `tests/platform/conftest.py` as `PLUGIN`."""
 
+    def __init__(self) -> None:
+        self.listed: list[str] = []
+        """Every slow statement a test of the run failed on (`brief`, with the test's ID), for the closing list."""
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        """Take the slow statements a test failed on from its teardown report (`note`), in this process or from an
+        xdist worker."""
+        if report.when == "teardown":
+            self.listed.extend(
+                f"{value} [{report.nodeid}]" for name, value in report.user_properties if name == SLOW_PROPERTY
+            )
+
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_setup(self, item: pytest.Item) -> Generator[None, None, None]:
         """Priority 1 (CONTRIBUTING.md, ADR-1191): the window opens before the first fixture of the test is set up."""
@@ -839,6 +979,12 @@ class Plugin:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
     def pytest_terminal_summary(self, terminalreporter: pytest.TerminalReporter) -> None:
+        """Last before the short summary, so the end of a long output names them: every slow statement a test failed
+        on, the slowest first, one short line each (`brief`), then those made outside any test."""
+        if self.listed:
+            terminalreporter.section("hub statements over the budget in tests (priority 1), slowest first", red=True)
+            for line in sorted(self.listed, key=duration, reverse=True):
+                terminalreporter.write_line(line)
         found = getattr(terminalreporter.config, OUTSIDE_TESTS, [])
         if found:
             terminalreporter.section("hub statements over the budget outside any test (priority 1)", red=True)

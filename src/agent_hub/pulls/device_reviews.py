@@ -30,9 +30,12 @@ for the review (fail closed, `agent_runner.github.review_records`): no failed re
 `pull_records_all_repositories`, acting with `pull_records`, `agent_hub.records.outside.on`): while that switch is on
 as well, a repository that is no listed coordinated core repository answers from the rows of `hub.pull_record_pull`
 of the asking task's organization only. The route names no task, so that organization is known only for a device of
-exactly one organization (`_asking_org`: every session of the device runs in a workgroup of it); a device of several
-answers `not_core`, so no row of another organization decides for the asking task. An organization that lists the
-repository, also for the overview only, keeps its comments: `not_core`, and none of its rows is read. With `number`,
+exactly one organization (`_asking_orgs`: every session of the device runs in a workgroup of it). A device of several
+- a pool device, whose CI controller asks for the pull request and not for a task - reads the rows of all of them, and
+they answer only while they all belong to one organization, the one that keeps the pull request, and none of the
+device's organizations lists the repository; rows of two organizations answer `not_core` (`outside.kept_by_one`). An
+organization that lists the repository, also for the overview only, keeps its comments: `not_core`, and none of its
+rows is read. With `number`,
 the row of that pull request; without it, the rows whose head is `head`. No row is `not_core`, as before: the comments
 decide for such a pull request - also, read without a number, for a head that is no current head of a row, so a pull
 request of the repository without a row keeps the comment procedure. One row answers `records` true with `pull` its
@@ -54,7 +57,9 @@ another model than the policy's the fallback of the pull request (`store.fallbac
 statement. Outside the core list, for a device of one organization, the statements of `agent_hub.records.outside`:
 `LISTED` (key `core_repo_listed_name`), `BY_NUMBER` (key `pull_record_pull_key`) or
 `BY_HEAD` (one range of `pull_record_pull_head`, at most `SAME_HEAD` rows), and `REVIEWS` (unique index
-`pull_record_outside_review`). Nothing is written, no GitHub request is made.
+`pull_record_outside_review`); for a device of several, `SEVERAL_BY_NUMBER` or `SEVERAL_BY_HEAD` in the place of the
+first two (the same indexes, one probe or range per organization), then `REVIEWS`. Nothing is written, no GitHub
+request is made.
 """
 
 from __future__ import annotations
@@ -138,20 +143,23 @@ def _run(row: Sequence[Any], *, counts: bool) -> dict[str, Any]:
     }
 
 
-def _asking_org(view: DeviceView) -> UUID | None:
-    """The organization of the asking task: the one organization of the device's workgroups (every session of the
-    device runs in one of them); None for a device of several, whose asking task the route cannot tell apart, so the
-    comments decide (module docstring)."""
-    orgs = [item.org_id for item in view.orgs if item.wgs]
-    return UUID(orgs[0]) if len(orgs) == 1 else None
+def _asking_orgs(view: DeviceView) -> tuple[UUID, ...]:
+    """The organizations of the device's workgroups (every session of the device runs in one of them): one is the
+    organization of the asking task; of several the route cannot tell the asking task's apart (module docstring)."""
+    return tuple(UUID(item.org_id) for item in view.orgs if item.wgs)
 
 
-def _outside_rows(connection: Connection, org: UUID, name: str, asked: tuple[str, int | None]) -> list[Any] | None:
-    """`(id, number, head)` of the rows of the organization `org` the answer outside the core list is for, at most
-    `SAME_HEAD` (module docstring); `asked` is `(head, number or None)`. None: the comments decide - the organization
-    lists the repository (`outside.LISTED`, also for the overview only), or no row is the asked pull request or has
-    the asked head."""
+def _outside_rows(
+    connection: Connection, orgs: tuple[UUID, ...], name: str, asked: tuple[str, int | None]
+) -> list[Any] | None:
+    """`(id, number, head)` of the rows of the organizations `orgs` the answer outside the core list is for, at most
+    `SAME_HEAD` (module docstring); `asked` is `(head, number or None)`. None: the comments decide - no organization,
+    an organization lists the repository (`outside.LISTED`, also for the overview only), no row is the asked pull
+    request or has the asked head, or the rows of several organizations do (`outside.kept_by_one`)."""
     head, number = asked
+    if len(orgs) != 1:
+        return outside.kept_by_one(connection, orgs, name, asked, SAME_HEAD) if orgs else None
+    org = orgs[0]
     if outside.listed(connection, org, name) is not None:
         return None
     if number is None:
@@ -177,8 +185,7 @@ def _outside(connection: Connection, view: DeviceView, asked: tuple[str, str, in
     """The answer for a repository that is no listed coordinated core repository while the hub keeps the pull requests
     outside the core list (module docstring, "Outside the core list")."""
     full_name, head, number = asked
-    org = _asking_org(view)
-    rows = None if org is None else _outside_rows(connection, org, full_name.lower(), (head, number))
+    rows = _outside_rows(connection, _asking_orgs(view), full_name.lower(), (head, number))
     if rows is None:
         return {"records": False, "reason": "not_core"}
     answer: dict[str, Any] = {"records": True, "head_sha": head, "pull": None, "review1": None, "review2": None}

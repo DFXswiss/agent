@@ -203,6 +203,9 @@ NEVER_REMOVED = frozenset({"kept", "additive"})
 DYNAMIC = {
     # the restore replaces the seeded rows of an empty database by exported ones (`TableRule.seeded`)
     "backup/restore.py": "seeded tables only",
+    # `agent-hub reports-reset` deletes the six projection tables of the reports by name, each `projection` in
+    # `EXEMPT` (ADR-906 section 7, migration 20261219174310_reports; the open E-66 deviation of KONZEPT part D)
+    "reports/projection.py": "the six report projection tables only",
 }
 MANUAL_CLEANUP = {
     # the owner's manual cleanup (E-67: "Manuelles Löschen zum Aufräumen ist erlaubt"): `agent-hub storage-cleanup

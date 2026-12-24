@@ -9,6 +9,7 @@
         "platform-guest-linux",
         "platform-web",
         "platform-web-e2e",
+        "platform-hub-volume",
         "platform",
         "legacy",
         "web"

@@ -16,6 +16,9 @@
     ["heavy", "boolean"],
     ["read_at", "timestamp with time zone"]
   ],
+  "indexes": [
+    "(repo_id, workflow, name, completed_at DESC) INCLUDE (started_at) WHERE ((kind = 'check_run'::text) AND (conclusion = 'success'::text) AND (started_at IS NOT NULL) AND (completed_at IS NOT NULL))"
+  ],
   "plaintext_allowed": [
     "repo_id"
   ],
@@ -24,6 +27,9 @@
     ["core_check_changed", "O", ["row", "insert", "update"], "core_pull_changed_by"]
   ],
   "notes": {
+    "indexes": [
+      "the last successful runs of a check, for its usual duration (migration 20261224120100_merge_tree_indexes)"
+    ],
     "triggers": [
       "and the time of the newest change of a core pull request: set before an insert or update of the pull request, and",
       "after an insert or update of one of its check runs or review comments (ADR-1316 P5, migration",

@@ -20,7 +20,7 @@
   ],
   "closed": [
     ["state", ["on", "off"]],
-    ["way", ["web", "tool", "sentence", "inherited"]],
+    ["way", ["web", "tool", "sentence", "inherited", "hub"]],
     ["reason", ["person", "session", "chooser_left"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],

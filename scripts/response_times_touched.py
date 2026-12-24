@@ -1,0 +1,292 @@
+"""The endpoints a pull request touches, and whether it measured each of them again.
+
+    python scripts/response_times_touched.py [--base <commit>] [--list]
+
+An endpoint is touched when the pull request changes its handler, or a function or class the handler calls itself (one
+step, also one it hands on, as in `asyncio.to_thread(_list, ...)`), or when it adds the endpoint. Nothing further away
+counts: what a change causes there is found by the release check, which asks for every endpoint within its hours
+(`scripts/response_times_check.py`). Comments and docstrings are no change.
+
+Code that serves more than `SHARED` endpoints is shared code (`path_id`, `HubError`, the page of the web client). A
+change of it touches no endpoint by itself; the report names it with its count and does not fail for it.
+
+The change is what differs between the checkout and its merge base with `origin/develop` (`--base` names another
+commit). Each touched endpoint needs a row in `docs/platform/measurements/response-times.csv` with a newer measurement
+than the base has: `scripts/measure_response_time.py "<endpoint>"` makes and enters it. The value itself is not judged
+here; one over 100 ms is named. `--list` only prints the touched endpoints, one per line. Exit code: 0 every touched
+endpoint is measured again, 1 one is not, 2 not judged (no git history of the base, a file of another form).
+
+The rule itself is in `images/harness/RULES.md`, section "What a pull request tests and measures". This script
+runs in the light check of every pull request (`scripts/light_consistency.py platform`) and imports the app for its
+routes; it starts no hub and measures nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import functools
+import importlib.util
+import sys
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from types import ModuleType
+from typing import NamedTuple
+
+SHARED = 10
+"""Code that more endpoints than this use is shared code and touches none of them by itself."""
+SOURCE = "src/"
+Function = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+
+
+def beside(name: str) -> ModuleType:
+    """Another script of this directory (`scripts/` is no package)."""
+    spec = importlib.util.spec_from_file_location(f"touched_{name}", Path(__file__).with_name(f"{name}.py"))
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # a dataclass looks its module up while the module runs
+    spec.loader.exec_module(module)
+    return module
+
+
+times = beside("response_times")
+raises = beside("runner_raises")
+
+
+class Place(NamedTuple):
+    """A function or class at the top of a file."""
+
+    path: str
+    name: str
+
+
+class Report(NamedTuple):
+    touched: list[str]
+    """The touched endpoints, sorted by path and method."""
+    shared: dict[Place, int]
+    """The changed shared code, with the count of the endpoints it serves."""
+
+
+def endpoint_of(method: str, path: str) -> str:
+    """The endpoint as the response-time file names it (`times.endpoints`)."""
+    return f"{'GET' if method == 'WEBSOCKET' else method} {path}"
+
+
+def handlers() -> dict[str, Place]:
+    """The handler of every endpoint of the hub's app."""
+    from agent_hub.app import collect_routes, discovered_routers  # noqa: PLC0415 - `--help` runs without them too
+
+    found: dict[str, Place] = {}
+    for route in collect_routes(discovered_routers()):
+        methods = set(getattr(route, "methods", None) or {"WEBSOCKET"})
+        handler = vars(route)["endpoint"]  # every route of the hub has one
+        place = Place(f"{SOURCE}{handler.__module__.replace('.', '/')}.py", handler.__qualname__)
+        for method in methods - {"HEAD"} or methods:
+            found[endpoint_of(method, str(getattr(route, "path", "")))] = place
+    return found
+
+
+class Files:
+    """The Python files of one state of the tree by path; None for a file it does not have."""
+
+    def __init__(self, root: Path, instead: Mapping[str, str | None] | None = None) -> None:
+        self.root = root
+        self.instead = instead or {}
+
+    @functools.cache  # noqa: B019 - two objects per run
+    def tree(self, path: str) -> ast.Module | None:
+        if path in self.instead:
+            text = self.instead[path]
+        else:
+            file = self.root / path
+            text = file.read_text(encoding="utf-8") if file.is_file() else None
+        return None if text is None else ast.parse(text)
+
+    @functools.cache  # noqa: B019
+    def functions(self, path: str) -> dict[str, Function]:
+        tree = self.tree(path)
+        return {node.name: node for node in tree.body if isinstance(node, Function)} if tree else {}
+
+    @functools.cache  # noqa: B019
+    def imports(self, path: str) -> dict[str, tuple[str, str | None]]:
+        """What each imported name of the file is: `(module, name in it)`, or `(module, None)` for `import a as b`."""
+        found: dict[str, tuple[str, str | None]] = {}
+        for node in ast.walk(self.tree(path) or ast.Module([], [])):
+            if isinstance(node, ast.ImportFrom):
+                module = self.module_of(path, node)
+                found.update({item.asname or item.name: (module, item.name) for item in node.names})
+            elif isinstance(node, ast.Import):
+                found.update({item.asname: (item.name, None) for item in node.names if item.asname})
+        return found
+
+    @staticmethod
+    def module_of(path: str, node: ast.ImportFrom) -> str:
+        """The full name of the module the file `path` imports from; a relative import (`from . import store`) starts
+        at the package of the file."""
+        if not node.level:
+            return node.module or ""
+        package = path.removeprefix(SOURCE).split("/")[: -node.level]
+        return ".".join([*package, *filter(None, [node.module])])
+
+    def file_of(self, module: str) -> str | None:
+        base = SOURCE + module.replace(".", "/")
+        return next((path for path in (f"{base}.py", f"{base}/__init__.py") if self.tree(path) is not None), None)
+
+    def place(self, path: str, name: str, attribute: str | None = None) -> Place | None:
+        """Where the code is that the file `path` calls `name` (or `name.attribute`); None for anything outside the
+        source. A name a module only passes on is followed to its own module."""
+        for _ in range(8):  # a chain of modules that pass a name on; a circle of them ends here
+            if attribute is None and name in self.functions(path):
+                return Place(path, name)
+            origin = self.imports(path).get(name)
+            if origin is None:
+                return None
+            module, inner = origin
+            if attribute is not None:
+                target, name, attribute = self.file_of(f"{module}.{inner}" if inner else module), attribute, None
+            else:
+                target, name = self.file_of(module), inner or ""
+            if target is None:
+                return None
+            path = target
+        return None
+
+
+def shape(function: Function | None) -> str | None:
+    """What a function does, as text: without its position, its comments and its docstrings."""
+    if function is None:
+        return None
+    copy = ast.parse(ast.unparse(function))
+    for node in ast.walk(copy):
+        if isinstance(node, Function) and ast.get_docstring(node, clean=False) is not None:
+            node.body = node.body[1:] or [ast.Pass()]
+    return ast.dump(copy)
+
+
+def called(function: Function) -> set[tuple[str, str | None]]:
+    """The names (`f`) and attributes of a name (`store.f`) the function calls or hands to a call."""
+    found: set[tuple[str, str | None]] = set()
+    for node in ast.walk(function):
+        if not isinstance(node, ast.Call):
+            continue
+        for part in (node.func, *node.args, *(keyword.value for keyword in node.keywords)):
+            if isinstance(part, ast.Name):
+                found.add((part.id, None))
+            elif isinstance(part, ast.Attribute) and isinstance(part.value, ast.Name):
+                found.add((part.value.id, part.attr))
+    return found
+
+
+def uses(files: Files, handler: Place) -> set[Place]:
+    """The handler and what it calls itself."""
+    function = files.functions(handler.path).get(handler.name)
+    if function is None:
+        return {handler}
+    places = (files.place(handler.path, name, attribute) for name, attribute in called(function))
+    return {handler, *(place for place in places if place is not None)}
+
+
+def touched(
+    served: Mapping[str, Place], head: Files, base: Files, paths: Iterable[str], added: Iterable[str] = ()
+) -> Report:
+    """The endpoints of `served` that the change of the files `paths` between `base` and `head` touches, with the
+    endpoints `added`, and the changed shared code."""
+    changed = {
+        Place(path, name)
+        for path in paths
+        for name, function in head.functions(path).items()
+        if shape(base.functions(path).get(name)) != shape(function)
+    }
+    used = {endpoint: uses(head, handler) for endpoint, handler in served.items()}
+    count = Counter(place for places in used.values() for place in places)
+    own = {place for place in changed if count[place] <= SHARED}
+    found = {endpoint for endpoint, places in used.items() if places & own} | (set(added) & served.keys())
+    return Report(
+        touched=sorted(found, key=lambda name: name.partition(" ")[::-1]),
+        shared={place: count[place] for place in sorted(changed - own)},
+    )
+
+
+def missing(report: Report, held: Mapping[str, times.Row], before: Mapping[str, times.Row]) -> list[str]:  # type: ignore[name-defined]
+    """The touched endpoints without a newer measurement than the base has."""
+    return [
+        name
+        for name in report.touched
+        if name not in held or held[name].measured_at is None or not times.newer(held[name], before.get(name))
+    ]
+
+
+def base_text(root: Path, base: str, paths: Sequence[str]) -> dict[str, str | None]:
+    """The text of each of `paths` in the commit `base`, None where it has no such file."""
+    if not paths:
+        return {}
+    listed = raises.git(root, "ls-tree", "-r", "-z", base, "--", *paths).decode().split("\0")
+    blobs = {entry.partition("\t")[2]: entry.split()[2] for entry in listed if entry}
+    texts = raises.read_blobs(root, sorted(set(blobs.values())))
+    return {path: texts[blobs[path]] if path in blobs else None for path in paths}
+
+
+def compare(root: Path, base: str) -> tuple[Report, list[str], dict[str, str]]:
+    """The report of the checkout `root` against the commit `base`, the touched endpoints that are not measured again,
+    and the touched ones over the bound with their duration."""
+    differing = raises.git(root, "diff", "--name-only", "--no-renames", "-z", base, "--", SOURCE).decode().split("\0")
+    paths = [path for path in differing if path.endswith(".py")]
+    file = str(times.FILE.relative_to(times.ROOT))
+    before = base_text(root, base, [*paths, file])
+    routes = str(times.ROUTES)
+    names = raises.git(root, "ls-tree", "-z", "--name-only", base, f"{routes}/").decode().split("\0")
+    known = {Path(name).name for name in names}
+    reader = times.inventory()
+    served = handlers()
+    added = []
+    for path in sorted((root / routes).iterdir()):
+        if path.name not in known:
+            (method, route, _auth, _kind), _state = reader.read_route(path)
+            added.append(endpoint_of(method, route))
+    report = touched(served, Files(root), Files(root, before), paths, added)
+    held = times.read((root / file).read_text(encoding="utf-8"))
+    over = {
+        name: held[name].duration_ms
+        for name in report.touched
+        if name in held and float(held[name].duration_ms) > 100.0  # rule E-87: named here, not judged
+    }
+    return report, missing(report, held, times.read(before[file] or "")), over
+
+
+def written(report: Report, lacking: Sequence[str], over: Mapping[str, str]) -> str:
+    """The report for a person."""
+    lines = [f"Response times: {len(report.touched)} touched endpoints, {len(lacking)} not measured again"]
+    for name in report.touched:
+        state = "NOT MEASURED AGAIN" if name in lacking else "measured again"
+        lines.append(f"- {name}: {state}{f', {over[name]} ms, over 100 ms' if name in over else ''}")
+    if report.shared:
+        lines.append(f"Changed shared code (more than {SHARED} endpoints use it; it touches none by itself):")
+        lines += [f"- {place.path} {place.name}: {count} endpoints" for place, count in report.shared.items()]
+    if lacking:
+        lines.append("Measure each one alone, feed the line it prints to scripts/response_times.py, commit the row:")
+        lines += [f'  python scripts/measure_response_time.py "{name}"' for name in lacking]
+    return "\n".join(lines)
+
+
+def main(argv: Sequence[str] | None = None, root: Path = times.ROOT) -> int:
+    parser = argparse.ArgumentParser(description="Check that every touched endpoint was measured again.")
+    parser.add_argument("--base", help=f"compare with this commit (default: the merge base with {raises.BASE_REF})")
+    parser.add_argument("--list", action="store_true", help="only print the touched endpoints")
+    args = parser.parse_args(argv)
+    try:
+        base = args.base or raises.git(root, "merge-base", raises.BASE_REF, "HEAD").decode().strip()
+        report, lacking, over = compare(root, base)
+    except (raises.Missing, ValueError, SyntaxError) as error:
+        print(f"Response times: not judged: {error}", file=sys.stderr)
+        return 2
+    if args.list:
+        print("\n".join(report.touched))
+        return 0
+    print(written(report, lacking, over))
+    return 1 if lacking else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

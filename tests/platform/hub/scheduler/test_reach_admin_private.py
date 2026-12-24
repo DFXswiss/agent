@@ -22,7 +22,7 @@ import psycopg
 import pytest
 
 from agent_hub.agents import combinations
-from agent_hub.device.features import ADMIN_PRIVATE
+from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.scheduler import load, reach, settings
 from agent_hub.scheduler.core import NO_SUBSCRIPTION, Placement
@@ -63,11 +63,11 @@ def scene(world: World) -> Iterator[Desk]:
     settings.unbind()
 
 
-def admin_org(desk: Desk) -> str:
-    """X: an organization the writer is an active admin of, in which `other_device` acts (a device member, assigned to
-    its workgroup) and admits such orders; one further subscription of the writer released for it. X's ID."""
+def admin_org(desk: Desk, acting: str | None = None) -> str:
+    """X: an organization the writer is an active admin of, in which `other_device` (or `acting`) acts (a device
+    member, assigned to its workgroup) and admits such orders. X's ID."""
     org, wg, now = new_id(), new_id(), desk.hub.clock()
-    writer, device = desk.scene.writer.id, desk.scene.other_device.id
+    writer, device = desk.scene.writer.id, desk.scene.other_device.id if acting is None else acting
     desk.execute(
         "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
         " VALUES (%s, false, %s, %s, %s, 0, 'h')",
@@ -250,7 +250,36 @@ def test_above_the_volume_bound_the_session_is_judged_as_with_the_switch_off(
     with scene.hub.pool.connection() as connection:
         assert shared.withheld_sets(connection, scene.org, [(org,), (org,)]) == {(org,)}
         assert shared.withheld_sets(connection, scene.org, []) == set()
+        devices = [scene.scene.device.id, scene.scene.other_device.id]
+        # every device serves no organization then, so it keeps the private organization's own accesses
+        assert shared.admin_orgs_by_device(connection, scene.org, scene.scene.writer.id, devices, on=True) == {
+            scene.scene.other_device.id: ()
+        }
     assert reaches(scene) == [True, True]
+
+
+def test_the_volume_bound_is_counted_once_over_the_union_of_the_sets(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2397 at 008f614: two devices serving different sets of admin organizations make one count of the
+    volume bound, over the union of their sets, not one per distinct set (`shared.withheld_sets`): the count grows with
+    the organizations, so a union within the bound holds each set within it."""
+    device = scene.scene.device.id
+    x = admin_org(scene)
+    y = admin_org(scene, device)
+    counted: list[list[tuple[str, ...]]] = []
+    original = shared.withheld_sets
+
+    def recorded(connection: Any, private: str, sets: Any) -> set[tuple[str, ...]]:
+        counted.append(list(sets))
+        return original(connection, private, sets)
+
+    monkeypatch.setattr(shared, "withheld_sets", recorded)
+    devices = [device, scene.scene.other_device.id]
+    with scene.hub.pool.connection() as connection:
+        found = shared.admin_orgs_by_device(connection, scene.org, scene.scene.writer.id, devices, on=True)
+    assert found == {device: (y,), scene.scene.other_device.id: (x,)}
+    assert counted == [[tuple(sorted((x, y)))]]
 
 
 def holds_key(desk: Desk, org: str, device: str) -> None:
@@ -269,15 +298,49 @@ def holds_key(desk: Desk, org: str, device: str) -> None:
     )  # fmt: skip
 
 
-def program_record(desk: Desk, owner: str, owner_kind: str) -> str:
-    """The primary record of the second program's subscription of `owner` (an organization or a person)."""
+def program_record(desk: Desk, owner: str, owner_kind: str, *, primary: bool = True) -> str:
+    """A record of the second program's subscription of `owner` (an organization or a person): its primary one, or a
+    further one (ADR-1882) without `primary`."""
     record, now = str(new_id()), desk.hub.clock()
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, true)",
-        record, owner, PROGRAM_KIND, b"ct", bytes(64), now, owner_kind, now,
+        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, %s)",
+        record, owner, PROGRAM_KIND, b"ct", bytes(64), now, owner_kind, now, primary,
     )  # fmt: skip
     return record
+
+
+def test_further_records_of_the_second_program_count_where_the_runner_opens_them(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2397 at 008f614: X holds only a further record of the second program (ADR-1882). The decision walks
+    it on a device whose runner opens further records (`model.program_records`, `access._further_steps`), so the
+    placement counts it there too: the device in X, which holds X's key, opens it and the private-only device is left
+    out. Without that feature the decision would not walk it, so nothing is ruled out, as before. The private
+    organization's own further record counts on such a device as well."""
+    assert PROGRAM is not None
+    org = admin_org(scene)
+    other = scene.scene.other_device.id
+    holds_key(scene, org, other)
+    record = program_record(scene, org, "org", primary=False)
+    walk = reach.Walk(PROGRAM.kind, PROGRAM)
+    monkeypatch.setattr(reach, "walked", lambda *_args, **_options: walk)
+    devices = [scene.scene.device.id, other]
+    assert reaches(scene) == [True, True]
+    scene.execute("UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [PROGRAM_RECORDS], other)
+    assert reaches(scene) == [False, True]
+    with scene.hub.pool.connection() as connection:
+        found = reach.admin_subscriptions(connection, scene.org, scene.scene.writer.id, devices, walk)
+    assert found is not None
+    assert found.released == ((record, org),)
+    assert found.counts(other, record)
+    assert not found.counts(scene.scene.device.id, record)
+    own = program_record(scene, scene.org, "org", primary=False)
+    with scene.hub.pool.connection() as connection:
+        found = reach.admin_subscriptions(connection, scene.org, scene.scene.writer.id, devices, walk)
+    assert found is not None
+    assert found.counts(other, own)
+    assert not found.counts(scene.scene.device.id, own)  # its runner opens no further record
 
 
 def test_the_walks_of_the_placement() -> None:
