@@ -18,9 +18,19 @@ is the one place that condition is written; every reader that decides by the row
 - `stale`: whether a run of the review columns of `p` rests on the other source (`held` false for a run with a result
   at the head): the reader's reconciliation reads such a pull request again (`agent_hub.pulls.reader._differs`), which
   writes its columns from the counted source, so every reader of the columns reads the right state after it.
+- `hidden`, `join` and `SHOWN`: what the pages answer until then (`agent_hub.pulls.read`, `agent_hub.pulls.every`,
+  `agent_hub.glance.read`); `join` tests each run once per row. A run of the columns that only rows of the other
+  source hold - none of the counted source has its head, run and result - is answered as no review (`SHOWN`: no
+  result, no head, not on the head, no count), and the stored `merge_ready` and the class `merge_ready` count only
+  while neither run is hidden, so a page shows the other source's reviews as history (the review comments of a pull
+  request), never as its state. The switch comes as the statement's parameter `%(records)s` (`params`), so each
+  statement stays one text with its one plan; a repository the hub reads only for the overview (`coordinated` false)
+  has no records, and its comments count in both states.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 
 def row(records: bool, alias: str = "v") -> str:
@@ -47,3 +57,67 @@ def stale(records: bool) -> str:
         for run in (1, 2)
     )
     return "(" + " OR ".join(runs) + ")"
+
+
+def counted(coordinated: str | None = "r.coordinated") -> str:
+    """The condition on a row `v` of the counted source by the statement's parameter `%(records)s` (the switch): a
+    review record while on in a coordinated repository (`coordinated`, the expression of the repository's flag; None for
+    a statement that reads coordinated repositories only), a comment otherwise (module docstring)."""
+    on = "%(records)s::boolean" if coordinated is None else f"(%(records)s::boolean AND coalesce({coordinated}, false))"
+    return f"((v.record_id IS NOT NULL) = {on})"
+
+
+def hidden(run: int, coordinated: str | None = "r.coordinated") -> str:
+    """Whether run `run` of the review columns of `p` is held only by rows of the other source (module docstring): no
+    counted row of the column's head and run has its result, and a row of the other source has. A run without a result,
+    or held by no row at all, is not hidden. Each test is one lookup by the index `core_review_number`, the second only
+    when the first finds nothing."""
+    match = (
+        "FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number"
+        f" AND v.head_sha = p.review{run}_head_sha AND v.run = {run} AND v.result = p.review{run}_result"
+    )
+    source = counted(coordinated)
+    return (
+        f"(CASE WHEN p.review{run}_result IS NULL THEN false WHEN EXISTS (SELECT 1 {match} AND {source}) THEN false"
+        f" ELSE EXISTS (SELECT 1 {match} AND NOT {source}) END)"
+    )
+
+
+def join(coordinated: str | None = "r.coordinated") -> str:
+    """The join of a page's statement that tests `hidden` once per row of `p`, as `h.review1_hidden` and
+    `h.review2_hidden` (`SHOWN` reads them); `OFFSET 0` keeps the planner from copying the tests into every column that
+    reads them."""
+    return (
+        f" CROSS JOIN LATERAL (SELECT {hidden(1, coordinated)} AS review1_hidden,"
+        f" {hidden(2, coordinated)} AS review2_hidden OFFSET 0) h"
+    )
+
+
+def ready(gone: tuple[str, str]) -> str:
+    """The stored `merge_ready` of `p` as a page answers it: only while neither run is hidden (`gone`, both tests)."""
+    return f"(p.merge_ready AND NOT {gone[0]} AND NOT {gone[1]})"
+
+
+def _shown() -> dict[str, str]:
+    """The expressions a page reads in place of the review columns of `p`, the stored `merge_ready` and the class, by
+    the columns' names, over the tests of `join` (module docstring)."""
+    found: dict[str, str] = {}
+    for run in (1, 2):
+        gone = f"h.review{run}_hidden"
+        found[f"review{run}_count"] = f"(CASE WHEN {gone} THEN 0 ELSE p.review{run}_count END)"
+        found[f"review{run}_result"] = f"(CASE WHEN {gone} THEN NULL ELSE p.review{run}_result END)"
+        found[f"review{run}_head_sha"] = f"(CASE WHEN {gone} THEN NULL ELSE p.review{run}_head_sha END)"
+        found[f"review{run}_on_head"] = f"(p.review{run}_on_head AND NOT {gone})"
+    shown_ready = ready(("h.review1_hidden", "h.review2_hidden"))
+    found["merge_ready"] = shown_ready
+    found["class"] = f"(CASE WHEN p.class = 'merge_ready' AND NOT {shown_ready} THEN 'waiting' ELSE p.class END)"
+    return found
+
+
+SHOWN = _shown()
+"""The expressions of `_shown` by the columns' names; a statement that reads them joins `join`."""
+
+
+def params(records: bool) -> dict[str, Any]:
+    """The statement parameter of the switch that `counted` reads (`%(records)s`)."""
+    return {"records": records}

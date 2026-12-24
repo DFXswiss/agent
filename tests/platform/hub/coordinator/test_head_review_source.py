@@ -4,7 +4,9 @@ comments while it is off (`agent_hub.pulls.review_source`) - in every reader of 
 columns of `hub.core_pull` that decides: the coordinator's facts and its carry-over (`coordinator.store._REVIEWS`,
 `carry.OWN`), the guard's Review 2 (`openpulls.store._REVIEW2`), the start of heavy checks (`cistart.store.PULL`), the
 reader's heal of the columns (`pulls.store.stored_pulls`, `reader._differs`), the merge's words of the columns
-(`automerge.review_columns.COLUMNS`) and the mirror's comparison (`ghmirror.compare.REVIEWS`).
+(`automerge.review_columns.COLUMNS`), the web's answers of the pull request's page and the task's glance
+(`pulls.read.PULL`, `glance.read._PULLS`: `review_source.SHOWN`) and the mirror's comparison
+(`ghmirror.compare.REVIEWS`).
 
 The two directions end to end: a pull request open at the activation with two clean review comments at its current
 head reads as not reviewed everywhere and gets its review job; one with two clean review records after the way back
@@ -13,8 +15,8 @@ decision in `tests/platform/hub/openpulls/test_review2_rerun.py`, the start rout
 `tests/platform/hub/cistart/test_routes.py`.
 
 Red on the old state: the coordinator counted the comments of the head while the records decided and closed the head
-without its review jobs, the start of heavy checks read the columns alone, and the reader kept the columns of the
-other source until the head moved."""
+without its review jobs, the start of heavy checks read the columns alone, the reader kept the columns of the
+other source until the head moved, and the pages showed them as the state."""
 
 from __future__ import annotations
 
@@ -31,7 +33,8 @@ from agent_hub.cistart import store as cistart
 from agent_hub.coordinator import carry, machine, store
 from agent_hub.ghmirror import compare
 from agent_hub.openpulls import store as openpulls
-from agent_hub.pulls import reader, review_source
+from agent_hub.glance import read as glance_read
+from agent_hub.pulls import read, reader, review_source
 from agent_hub.pulls import store as pulls_store
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -57,6 +60,8 @@ REVIEWED = {
 }
 """The review columns of a head with both runs clean, as the reader wrote them from the source it counted then."""
 FIRST = UUID(int=0)
+VIEWER = UUID(int=1)
+"""The caller of the pull request's page; it ignores nothing."""
 
 
 def test_the_condition_on_the_source_is_written_once() -> None:
@@ -72,13 +77,25 @@ def test_the_condition_on_the_source_is_written_once() -> None:
         stale = review_source.stale(records)
         assert review_source.held(1, records) in stale
         assert held in stale
+    # the pages: the switch is the statement's parameter, each run tested once per row by the join
+    assert "%(records)s" in review_source.counted()
+    assert "coalesce(r.coordinated, false)" in review_source.counted()
+    assert "coordinated" not in review_source.counted(None)
+    joined = review_source.join()
+    assert review_source.hidden(1) in joined
+    assert review_source.hidden(2) in joined
+    shown = review_source.SHOWN
+    assert "h.review1_hidden" in shown["merge_ready"]
+    assert "h.review2_hidden" in shown["merge_ready"]
+    assert shown["merge_ready"] in shown["class"]
+    assert review_source.params(True) == {"records": True}
 
 
 def _head(ops: Ops, *, records: bool) -> tuple[str, str, str]:
     """A task in the mode whose pull request has both runs clean at its head, of review records (`records`) or of
     review comments, with the columns the reader wrote from them: task, session and repository."""
     task, session = _on(ops)
-    repo = _pull(ops, task, **REVIEWED)
+    repo = _pull(ops, task, merge_ready=True, **REVIEWED)
     for run in (1, 2):
         given: dict[str, Any] = {"comment": None, "record": (task, session)} if records else {"comment": 700 + run}
         _review(ops, repo, run, "no_defect", at=_now(ops), **given)
@@ -95,6 +112,11 @@ def _switches(ops: Ops, records: bool) -> features.Switches:
 def _no_model(_base: str) -> str | None:
     """The policy names no Review 2 model for the base here (`reader._differs`' `model_of`)."""
     return None
+
+
+def _shown(pull: dict[str, Any]) -> tuple[bool, bool, bool]:
+    """Whether a page's pull request shows Review 1 and Review 2 done at the head and `merge_ready`."""
+    return (pull["review1"]["done"], pull["review2"]["done"], pull["merge_ready"])
 
 
 def _reads(ops: Ops, task: str, repo: str, records: bool) -> dict[str, Any]:
@@ -119,7 +141,12 @@ def _reads(ops: Ops, task: str, repo: str, records: bool) -> dict[str, Any]:
             f"SELECT {review_columns.COLUMNS} FROM hub.core_pull p WHERE p.repo_id = %s", [repo]
         )
         words = review_columns.words(cast(tuple[Any, ...], columns.fetchone()))
+        # the web's answers: the pull request's page and the task's glance show the columns as the state
+        page = read.pull(connection, org, VIEWER, REPO, NUMBER, records=records)
+        glanced, _total = glance_read.pulls_of(connection, UUID(task), org, records=records)
     return {
+        "page": _shown(page),
+        "glance": _shown(glanced[0]),
         "facts": (facts.review1 is not None, facts.review2 is not None),
         "own": own,
         "review2": review2 is not None,
@@ -130,8 +157,26 @@ def _reads(ops: Ops, task: str, repo: str, records: bool) -> dict[str, Any]:
     }
 
 
-NOT_REVIEWED = {"facts": (False, False), "own": set(), "review2": False, "held": False, "stale": True, "differs": True}
-REVIEWED_READS = {"facts": (True, True), "own": {1, 2}, "review2": True, "held": True, "stale": False, "differs": None}
+NOT_REVIEWED = {
+    "facts": (False, False),
+    "own": set(),
+    "review2": False,
+    "held": False,
+    "stale": True,
+    "differs": True,
+    "page": (False, False, False),
+    "glance": (False, False, False),
+}
+REVIEWED_READS = {
+    "facts": (True, True),
+    "own": {1, 2},
+    "review2": True,
+    "held": True,
+    "stale": False,
+    "differs": None,
+    "page": (True, True, True),
+    "glance": (True, True, True),
+}
 
 
 def _first_job(ops: Ops, task: str, session: str) -> machine.State:
