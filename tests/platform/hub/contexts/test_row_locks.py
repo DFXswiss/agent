@@ -602,7 +602,7 @@ def test_a_key_writer_never_waits_for_a_row_under_the_audit_lock(ops: Ops) -> No
 ORDERED = frozenset({"task", "session"})
 """The tables whose rows every writer locks or updates only after the global audit lock (`taskstate`, module
 docstring): a lock clause of them (`FOR UPDATE`, `FOR NO KEY UPDATE`, `ROW_LOCK`, `KEY_ROWS`, `KEY_LOCK`, a strength
-given at run time) and a plain `UPDATE`, which takes the row's lock as well."""
+given at run time) and a plain `UPDATE` or `DELETE`, which takes the row's lock as well."""
 AUDIT_WORDS = frozenset({"WAIT_AUDIT_LOCK", "TRY_AUDIT_LOCK", "AUDIT_LOCK"})
 """The words of a line that takes or tries the global audit lock itself."""
 AFTER_AUDIT_LOCK: dict[tuple[str, str], str] = {
@@ -634,7 +634,7 @@ AFTER_AUDIT_LOCK: dict[tuple[str, str], str] = {
 """The functions the call graph of `LockOrder` cannot follow to the audit lock - each is called by reference (a table
 of handlers, an extension point) or keeps no row - each with where its caller took the audit lock. Every entry must
 be needed: `test_every_task_or_session_write_comes_after_the_audit_lock` fails for one the graph proves alone."""
-_WRITE = re.compile(r"\bUPDATE hub\.(?:task|session)\b(?!_)")
+_WRITE = re.compile(r"\b(?:UPDATE|DELETE FROM) hub\.(?:task|session)\b(?!_)")
 _ROW_CLAUSE = re.compile(
     r"(?:\bFOR (?:NO KEY )?UPDATE\b|\{(?:taskstate\.)?(?:ROW_LOCK|KEY_ROWS|KEY_LOCK)\}|\bFOR \{\w+\})"
     r"(?: OF ([\w, ]+?))?(?= SKIP| NOWAIT| \{\w+\}|\)|\"|$|,)"
@@ -893,14 +893,16 @@ def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> N
         '        " WHERE t.id = %s FOR NO KEY UPDATE OF t SKIP LOCKED", (task,))\n'
         "def other(c, task):\n"
         '    c.execute("SELECT 1 FROM hub.agent a JOIN hub.session s ON s.id = a.session_id FOR UPDATE OF a")\n'
-        '    c.execute("UPDATE hub.task_follow SET state = 1 WHERE task_id = %s", (task,))\n',
+        '    c.execute("UPDATE hub.task_follow SET state = 1 WHERE task_id = %s", (task,))\n'
+        "def removed(c, session):\n"
+        '    c.execute("DELETE FROM hub.session WHERE id = %s", (session,))\n',
         encoding="utf-8",
     )
     graph = LockOrder(tmp_path)
     # `early` updates before its lock; `helper` is called by `unlocked` too; `lock_session` by `late`, which only a
-    # table names
-    assert graph.unordered(()) == ["locks.py:5", "writes.py:3", "writes.py:5"]
-    assert graph.unordered([("writes.py", "late")]) == ["writes.py:3", "writes.py:5"]
+    # table names; `removed` deletes a session's row without the lock
+    assert graph.unordered(()) == ["locks.py:5", "writes.py:3", "writes.py:5", "writes.py:26"]
+    assert graph.unordered([("writes.py", "late")]) == ["writes.py:3", "writes.py:5", "writes.py:26"]
 
 
 def test_an_insert_that_names_a_held_task_never_waits(ops: Ops) -> None:
