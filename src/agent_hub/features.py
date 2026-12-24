@@ -435,7 +435,7 @@ is off) and books the hub's outcome of each covered link of an open task whose k
 /v1/device/pr-outcomes` leaves a link the hub booked alone: the device's item for it is counted per day as agreeing or
 differing in `hub.pr_link_outcome_report_day`, never written, until the pass writes that the link left coverage (then
 the device's report takes it again, except over a merge the hub booked). The pass books an end once the link's watch
-row shows it.
+row shows it, or once no device's watch can report it (`agent_hub.tasks.hub_outcomes.unwatched`).
 On, the assignment of `GET /v1/device/pr-watch` names each covered link `covered` with GitHub's time of its end
 (`agent_hub.contexts.watch._covered`), and a device of ADR-2032 reads nothing of such a link at GitHub. Off, nothing is
 booked from the hub's state, no link is named covered and every device report books and every device reads as before;
@@ -550,9 +550,11 @@ such a pull request from that read and its review records instead of `not_coordi
 `records.outside_write` marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of
 its light checks, which the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's
 start registers the Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`, not while
-`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. Off, all of that is exactly as
-before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no record marks a start and no
-writer is registered."""
+`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. While `merge_executor` is on as
+well, the reader builds the facts of auto-merge of such a pull request and the job `records.outside_merge` asks the one
+merge executor for its merge on the rule and the conditions of a core pull request (`agent_hub.records.outside_merge`).
+Off, all of that is exactly as before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no
+record marks a start, no writer is registered and nothing is merged."""
 ORG_KAS = "org_kas"
 """The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
 ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,

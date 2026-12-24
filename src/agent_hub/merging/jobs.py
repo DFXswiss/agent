@@ -22,6 +22,11 @@ outside the scope is refused `not_found`. Its token source is exactly one of two
 Without either the writer stays fail-closed (`policy.Unconfigured`) and the executor claims nothing; the hub's start
 then writes one line `merging.writer_not_wired reason=<reason>` (`not_wired`, `REASONS`) while the switch is on. There
 is no other way to a token: no variable of a separate App, no installation-wide token.
+
+While the hub acts outside the core repositories (switch `pull_records_outside_hub`), the writer of the shared provider
+also admits a repository the installation reaches and the organization does not list (`outside_merge.access`), for the
+requests of the origin `records_outside`; the organization's own installation (source 2) keeps its scope, so such a
+request is refused `not_found` there.
 """
 
 from __future__ import annotations
@@ -123,7 +128,13 @@ def wire(context: Any) -> bool:
         # the scope of the installation that acts: what the organization's chosen installation reaches, as the provider
         # reads it, and what the organization lists (ADR-1778)
         scope = github_access.Scope(str(context.config.core_repos_org), tokens.installed)
-        writer = AppWriter(tokens, access=scope.permits, known=lambda: scope.known)
+        # while the hub acts outside the core repositories, also a repository the installation reaches and the
+        # organization does not list (switch `pull_records_outside_hub`, `agent_hub.records.outside_merge.access`)
+        from agent_hub.records import outside_merge  # noqa: PLC0415 - the records area imports the merging area
+
+        writer = AppWriter(
+            tokens, access=outside_merge.access(scope, context.config.features), known=lambda: scope.known
+        )
         label = "the shared provider"
     elif source == INSTALLATION:
         installation = github_access.installation_of(context.config)
