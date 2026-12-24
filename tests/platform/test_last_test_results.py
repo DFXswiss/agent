@@ -160,14 +160,33 @@ def test_a_playwright_report_belongs_to_the_suite_of_its_configuration() -> None
     ("rows", "name"),
     [
         ([{"Action": "start"}, {"Action": "fail", "Elapsed": 0}], "launcher/internal/a"),
+        ([{"Action": "fail", "Elapsed": 0}], "launcher/internal/a"),
         ([{"Action": "start"}], "launcher/internal/a"),
         ([{"Action": "run", "Test": "TestA", "Time": AT}], "launcher/internal/a::TestA"),
     ],
-    ids=["not built", "package cut off", "test cut off"],
+    ids=["not built", "failed without a start", "package cut off", "test cut off"],
 )
 def test_a_go_run_that_broke_off_is_refused(root: Path, rows: list[dict[str, object]], name: str) -> None:
     with pytest.raises(results.ReportError, match=f"^{name}: did not run to its end"):
         results.read(events(*rows), "1", root)
+
+
+@pytest.mark.parametrize("result", ["pass", "fail"])
+def test_a_go_run_that_reached_its_end_is_accepted(root: Path, result: str) -> None:
+    """A panic ends as `fail` as well: the test that panicked has failed, the ones after it are not in the report."""
+    report = events(
+        {"Action": "start"},
+        {"Action": "run", "Test": "TestA", "Time": AT},
+        {"Action": result, "Test": "TestA", "Elapsed": 1},
+        {"Action": result, "Elapsed": 1},
+    )
+    assert results.read(report, "1", root) == {("launcher/internal/a::TestA", ""): Run(AT, "1.000", "1", result)}
+
+
+def test_a_go_package_without_tests_and_a_list_are_accepted(root: Path) -> None:
+    assert results.read(events({"Action": "start"}, {"Action": "skip", "Elapsed": 0}), "1", root) == {}
+    listed = events({"Action": "start"}, {"Output": "TestA\n"}, {"Action": "pass", "Elapsed": 0})
+    assert results.read(listed, "", root) == {("launcher/internal/a::TestA", ""): NEVER}
 
 
 def test_go_test_functions_hold_their_subtests(root: Path) -> None:

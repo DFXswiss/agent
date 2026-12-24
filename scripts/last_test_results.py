@@ -181,7 +181,8 @@ def go(lines: Iterable[str], cores: str, root: Path) -> Cases:
     """The test functions: the seconds and the result of one hold those of its subtests.
 
     A report with a package that did not build, failed outside of its tests or was cut off is refused: its tests would
-    keep their old results."""
+    keep their old results. A package that a panic of a test ended is not: that test is entered as failed, and the tests
+    that never started because of it keep their last result."""
     module = (root / "launcher" / "go.mod").read_text(encoding="utf-8").split(maxsplit=2)[1]
     cases: Cases = {}
     started: dict[str, str] = {}
@@ -195,9 +196,9 @@ def go(lines: Iterable[str], cores: str, root: Path) -> Cases:
             listed = event.get("Output", "").strip()
             if action == "output" and GO_TEST.fullmatch(listed):
                 cases.setdefault((f"{package}::{listed}", ""), NEVER)
-            if action == "start":
+            if action == "start" or (action == "fail" and package not in failed):
                 broken.add(package)
-            elif action in ("pass", "skip") or (action == "fail" and package in failed):
+            elif action in ("pass", "fail", "skip"):
                 broken.discard(package)
         elif "/" in test:
             continue
