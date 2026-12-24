@@ -606,17 +606,22 @@ def test_a_served_relayed_pin_gets_no_access_once_the_task_read_production_logs(
 
 
 @pytest.mark.parametrize(
-    ("logs", "asks", "order"),
-    [(False, ["record", "relay"], Order("api_key", "own")), (True, [], Order(reason=access_module.QUOTA))],
-    ids=["no-logs-read", "logs-read"],
+    ("logs", "profile", "asks", "order"),
+    [
+        (False, False, ["record", "relay"], Order("api_key", "own")),
+        (True, False, [], Order(reason=access_module.QUOTA)),
+        (True, True, [], Order(reason=combinations.UNAVAILABLE, detail=combinations.PROFILE)),
+    ],
+    ids=["no-logs-read", "logs-read", "logs-read-and-unavailable"],
 )
 def test_a_relayed_family_the_logs_bar_is_asked_for_no_record_and_no_relay(
-    monkeypatch: pytest.MonkeyPatch, logs: bool, asks: list[str], order: Order
+    monkeypatch: pytest.MonkeyPatch, logs: bool, profile: bool, asks: list[str], order: Order
 ) -> None:
     """The rule of the test above on the facts alone (`access.facts_of`): it needs no database and runs with its file in
     the heavy suite. Once production logs bar the pinned family, neither the owner's record nor the relay is asked while
     the facts are read, and the order is no access although both would serve the session; before the read both are
-    asked."""
+    asked. A barred session its program cannot run at all (`Facts.unavailable`, here for its rights profile) fails
+    with that reason, `combination_unavailable`, never with `model_quota_exhausted`."""
     asked: list[str] = []
 
     def answers(name: str) -> Callable[..., bool]:
@@ -635,13 +640,14 @@ def test_a_relayed_family_the_logs_bar_is_asked_for_no_record_and_no_relay(
     # the columns of `access.SESSION` in their order
     row = (
         *(org, owner, device, 0, "auto", None, False, False, True, None, False, True, task, None, None, False, None),
-        *(logs, *pin, False, False, "normal", False),
+        *(logs, *pin, profile, False, "normal", False),
     )
     connection: Any = SimpleNamespace(execute=lambda *_args: SimpleNamespace(fetchone=lambda: row))
     facts = access_module.facts_of(connection, session, T0, b"")
     assert facts is not None
     assert facts.pinned == Combination(*pin)
     assert facts.logs is logs
+    assert facts.unavailable == (combinations.PROFILE if profile else None)
     assert (facts.relay_record, facts.relay_served) == (not logs, not logs)
     assert asked == asks
     assert access_module._fixed(facts) == order
