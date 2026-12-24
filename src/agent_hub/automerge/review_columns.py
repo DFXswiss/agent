@@ -186,8 +186,8 @@ def comment_decided(facts: object) -> bool:
     """Whether kept facts built without the switch (no `BUILT`) may carry what only a review comment decided: a class
     the comments confirmed (`COMMENT_CLASSES`), or no draft hold while a person's hold stands in the Ready rule's
     reading of the same timeline (`ready_hold` `held`, which no comment ends: only the newer Review 1 comment of the
-    head ended auto-merge's hold). While the switch is on such facts are not fresh (`hubfacts.fresh`): the decision waits
-    for the next build, which reads no comment."""
+    head ended auto-merge's hold). While the switch is on such facts are not fresh (`hubfacts.fresh`): the decision
+    waits for the next build, which reads no comment."""
     if not isinstance(facts, Mapping) or facts.get(BUILT) is True:
         return False
     hold = facts.get("ready_hold")

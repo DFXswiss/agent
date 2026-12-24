@@ -3,8 +3,9 @@ auto-merge class confirmed by the counted review records of the head and a perso
 record of exactly the head while the switch `records_decide` is on, decided without a database - the facts build's
 class (`hubfacts.head_class`) and hold (`rules.draft_hold.held_since`, `hubfacts._guarded_facts`), the values of the
 review columns (`review_columns.confirmations`, `confirmed_class`, `released`) and the decisions that take them
-(`review_columns.reviews_of`, `hubfacts.facts_of`). The review columns themselves on PostgreSQL are
-`tests/platform/hub/automerge/test_visual_carry.py`. The file is listed in `tests/platform/light-consistency.json`."""
+(`review_columns.reviews_of`, `hubfacts.facts_of`, `engine.inputs_of`, `executor._still_pending`). The review columns
+themselves on PostgreSQL are `tests/platform/hub/automerge/test_visual_carry.py`. The file is listed in
+`tests/platform/light-consistency.json`."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import dataclasses
 import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -24,6 +25,7 @@ from agent_hub.automerge.rules import draft_hold, paths
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import engine
+from agent_hub.merging import executor, policy
 from agent_hub.merging.policy import Pinned
 from tests.platform.hub.mergepolicy.corpus import NOW, REPOS, feature_facts
 
@@ -338,3 +340,32 @@ def test_the_executor_merges_on_no_class_and_ends_no_hold_a_comment_decided() ->
         None,
         "none",
     )
+
+
+class Probe:
+    """A connection whose one statement (`executor._WAITING`) finds the reader's row of the request's pinned state with
+    `facts` kept for the head just now."""
+
+    def __init__(self, facts: dict[str, Any]) -> None:
+        self.found = (True, *fresh_row(facts))
+
+    def execute(self, _statement: str, _params: object = None) -> Probe:
+        return self
+
+    def fetchone(self) -> tuple[Any, ...]:
+        return self.found
+
+
+@pytest.mark.parametrize("records", [False, True])
+def test_a_request_waits_quietly_for_the_build_of_the_switch(records: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`executor._still_pending` (hint of Review 1 at 49d91d32): while the switch is on, a request that waits for facts
+    keeps waiting on facts a comment may have decided, instead of being claimed and requeued on every pass; facts of a
+    build of the switch end the wait; off, the probe judges as before."""
+    monkeypatch.setattr(review_columns, "_BOUND", [records])
+    monkeypatch.setattr(executor, "_authority", lambda *_args: None)
+    row: list[Any] = [None] * 25
+    row[executor.ORG], row[executor.REPO], row[executor.NUMBER] = UUID(int=2), REPO, 7
+    row[executor.BASE], row[executor.HEAD], row[executor.CREATED] = "develop", HEAD, NOW
+    row[executor.REASON], row[executor.CANCEL] = policy.FACTS_PENDING, False
+    probes = [cast(Any, Probe(facts)) for facts in (BY_COMMENT, {**BY_COMMENT, **MARKED})]
+    assert [executor._still_pending(probe, tuple(row), NOW) for probe in probes] == [records, False]
