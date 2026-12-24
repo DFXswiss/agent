@@ -3,7 +3,8 @@ device for the minimal VM launcher, its three device routes behind the switch `v
 `launcher.expire`.
 
 - Queue (`agent_hub.launcher.orders.enqueue`): only a platform device, only an order inside the contract, idempotent
-  by its ID, at most `QUEUE_MAX` queued orders per device, never waiting for another producer's lock, audited `queued`.
+  by its ID, at most `QUEUE_MAX` queued orders per device, never waiting for another producer's lock, audited `queued`;
+  the largest start order with the longest image address fits the stored bound of an order's parameters.
 - `GET /v1/device/launcher/orders`: the device's own queued orders that may still begin, oldest first, each signed by
   the hub over its canonical JSON; never another device's, never an expired or ended one.
 - `POST /v1/device/launcher/orders/{id}/result`: the first result ends the order once (`done`, `failed` with its fault
@@ -38,7 +39,7 @@ from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, prepare, verify_chain
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.launcher import jobs, orders, reports
+from agent_hub.launcher import jobs, models, orders, reports
 from agent_hub.launcher.models import ReportRequest, ResultRequest
 from tests.platform.hub.conftest import HubHarness, switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -160,6 +161,40 @@ def test_an_id_stored_by_another_producer_meanwhile_is_the_repeat_path(
 def test_an_order_outside_the_contract_is_never_queued(bench: Bench, kind: str, params: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="order"):
         bench.enqueue(kind, params)
+    assert bench.rows("SELECT count(*) FROM hub.launcher_order") == [(0,)]
+
+
+LONGEST = "https://" + ("Az09._~:/?#[]@!$&'()*+,;=%-" * 80)[: models.ADDRESS_MAX - len("https://")]
+"""An address of `models.ADDRESS_MAX` characters made of every character of `models.ADDRESS_CHARS`."""
+
+
+def _largest_start(address: str) -> dict[str, Any]:
+    """The largest start order the contract allows (the largest size of the class table, the largest image), its image
+    named by `address`."""
+    image = {"sha256": SHA, "size_bytes": 1_099_511_627_776, "address": address}
+    return {**start_params(), "image": image, "cpus": 16, "memory_mib": 1_048_576, "disk_gib": 4096}
+
+
+def test_the_largest_start_with_the_longest_address_fits_the_stored_bound(bench: Bench) -> None:
+    """Review 2 of #2231 at e1f064b: the stored parameters of an order are at most 4,096 bytes as text (the check of
+    `hub.launcher_order.spec`); an address takes exactly as many bytes as characters (`models.ADDRESS_CHARS`, nothing
+    JSON escapes), so the largest start order with the longest address is queued through the real transaction."""
+    order = bench.enqueue("start", _largest_start(LONGEST))
+    assert order.spec["image"]["address"] == LONGEST
+    stored = "SELECT octet_length(spec::text), octet_length(spec->'image'->>'address') FROM hub.launcher_order"
+    [(size, address)] = bench.rows(stored + " WHERE id = %s", str(order.id))
+    assert address == models.ADDRESS_MAX
+    assert size <= 4096
+
+
+@pytest.mark.parametrize(
+    "address", [LONGEST + "a", LONGEST[:-1] + '"', LONGEST[:-1] + "\\"], ids=["beyond", "quote", "backslash"]
+)
+def test_an_address_beyond_the_bound_or_with_an_escaped_character_is_never_queued(bench: Bench, address: str) -> None:
+    """One character more, or the quotation mark or the backslash - which JSON writes in two bytes, so an address of
+    them could break the stored bound - is out of the contract (`models.ADDRESS_PATTERN`): nothing is queued."""
+    with pytest.raises(ValueError, match="order"):
+        bench.enqueue("start", _largest_start(address))
     assert bench.rows("SELECT count(*) FROM hub.launcher_order") == [(0,)]
 
 

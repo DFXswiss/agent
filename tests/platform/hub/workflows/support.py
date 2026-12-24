@@ -12,6 +12,15 @@ from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 Json = dict[str, Any]
+UNANNOUNCED = (
+    "SELECT t.id FROM hub.task t JOIN hub.workflow_status s ON s.id = t.status_id"
+    " LEFT JOIN hub.topic_workflow w ON w.topic_id = t.topic_id"
+    " WHERE t.org_id = %s AND (s.workflow_id IS DISTINCT FROM w.workflow_id OR s.archived_at IS NOT NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.topic_move m WHERE m.topic_id = t.topic_id AND m.state <> 'done'"
+    " AND t.status_id = ANY(m.statuses))"
+)
+"""The tasks of the organization that hold a status their topic's workflow does not have as a live one without a move
+of their topic that runs or failed and names it (inventory V-PR2190-b): none, at every moment."""
 
 
 def status(status_id: str, category: str, **extra: Any) -> Json:

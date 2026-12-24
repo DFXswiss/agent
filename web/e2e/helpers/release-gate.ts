@@ -316,30 +316,6 @@ export function releasePull(target: string, org: string, head: string, tree: str
   );
 }
 
-/** The release pull request as the reader keeps it closed (or open again), its head and facts unchanged. */
-export function pullState(target: string, org: string, state: 'open' | 'closed'): void {
-  sql(
-    target,
-    `UPDATE hub.core_pull p SET state = ${q(state)}, updated_at = now(), read_at = now() FROM hub.core_repo r WHERE ` +
-      `p.repo_id = r.id AND r.org_id = ${q(org)} AND r.full_name = 'dfxswiss/agent' AND p.number = ${PULL}`,
-  );
-}
-
-/** The hub's `void` audit rows (`pr.release_approval`, ADR-1821 section 6) of the release request of the text with the
- *  SHA-256 `requestId`, oldest first, each as `<reason> <count at the void>`: the history the API's count of a void
- *  request (always 0) does not show. */
-export function voidAudits(target: string, requestId: string): string[] {
-  return sql(
-    target,
-    `SELECT (a.detail::jsonb ->> 'reason') || ' ' || (a.detail::jsonb ->> 'count') FROM hub.audit a JOIN ` +
-      `hub.release_request q ON a.target_id = q.id::text WHERE a.action = 'pr.release_approval' AND ` +
-      `a.target_kind = 'release_request' AND a.detail::jsonb ->> 'event' = 'void' AND q.request_id = ${q(requestId)} ` +
-      `ORDER BY a.seq`,
-  )
-    .split('\n')
-    .filter((line) => line !== '');
-}
-
 /** Makes the trusted configuration in `dir` unsafe (the allowlist writable by others): the hub then trusts nothing. */
 export function unsafeTrust(dir: string): void {
   chmodSync(`${dir}/allowed_signers`, 0o666);

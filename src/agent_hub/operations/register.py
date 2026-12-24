@@ -821,6 +821,8 @@ def _replay(
         org=session.org_id,
         wg_id=session.wg_id,
         task_id=session.task_id,
+        switches=switches,
+        now=now,
     )
     # H3f, H3g, H3h and H3b: exactly what the registration decided, kept with its audit row (`_kept_answers`)
     body.update(readying.refused_field(readied) | _kept_answers(audited, announced=REVIEW_ENDED in announced_now))
@@ -1364,7 +1366,7 @@ def _device_facts(
     session's, `review_records.responsible`), each decided once and reused for the refusal and the answer (ADR-1191)."""
     announced, running = features_and_version(connection, parent.device_id)
     decided = _review_fallback(connection, request, task, parent, now=now, announced=announced)
-    readied = _ready_decision(connection, decided, task, announced, running)
+    readied = _ready_decision(connection, decided, task, announced, running, switches=switches, now=now)
     recorded = _record_decision(
         connection, decided, task, parent, switches=switches, running=running, now=now, responsible=responsible
     )
@@ -1644,6 +1646,7 @@ def _place(
         now,
         requested_model=_requested(connection, task, parent, request)["requested_model"],
         runtime=None if reviewer is None else reviewer.runtime_feature,
+        needs=None if reviewer is None else reviewer.needs,
     )
 
 
@@ -1808,12 +1811,16 @@ def _ready_decision(
     task: TaskRow,
     features: frozenset[str],
     running: int | None,
+    *,
+    switches: Switches = OFF,
+    now: datetime | None = None,
 ) -> readying.Decision | None:
     """H3e (WP-29b of ADR-1932, ADR-1191): Ready decided once from the hub's own facts, reused for the refusal and the
     answer; only for a registration that passed the local checks (a local rejection names no target). Whether the
     device announced `ready.hub` and its runner version (`running`, which refuses a runner below
     `policy.GATE_WORK_MINIMUM`, `readying.refuses_below_gate_work`) come from the one read of the device of the
-    registration (`features`, `features_and_version`, ADR-1191 section 6), no statement of their own."""
+    registration (`features`, `features_and_version`, ADR-1191 section 6), no statement of their own; `switches` and
+    `now` decide a pull request outside the core repositories (`readying.outside_decision`)."""
     if request.local_check != "passed":
         return None
     return readying.decide(
@@ -1825,6 +1832,8 @@ def _ready_decision(
         task_id=task.id,
         announced=lambda: readying.FEATURE in features,
         version=lambda: running,
+        switches=switches,
+        now=now,
     )
 
 

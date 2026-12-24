@@ -6,9 +6,9 @@ VM. So the parts of a split suite run apart and one last run combines their cove
 `TestRuns`: a CI check can take and keep files the same way.
 
 **Policy** (`of`). The hub names the limits and the time in the device state (`test_run_files`,
-`agent_hub.sessions.run_files`) while its switch is on: files and bytes of one run, bytes of one task on this device,
-seconds until they go. The runner has none of its own (rule E-76): without the field no run takes files, a value in
-another form is `PolicyMissing` and the run is refused visibly.
+`agent_hub.sessions.run_files`) while its switch is on: files and bytes of one run, bytes of one task and of
+all tasks on this device, seconds until they go. The runner has none of its own (rule E-76): without the field no run
+takes files, a value in another form is `PolicyMissing` and the run is refused visibly.
 
 **Out of the VM** (`collect`). `workvm-job collect` packs exactly the named paths (also git-ignored ones, never through
 a link). The VM's root is the session, so its answer is untrusted: `build` checks the pack (`sync.read_pack`), refuses a
@@ -18,7 +18,8 @@ file nobody asked for, counts again and hashes every file itself.
 run's state and exit code, what was asked, every file with size and SHA-256, everything that is missing, and why nothing
 was taken (`REASONS`) - and the files below `files/`. A run that asked for files always gets one, also when none was
 there: a later run then sees that a part is absent. All or nothing: beyond a limit no file is taken, never a part of
-them.
+them. What is left out counts as a file for the limit, and the list itself has one (`LIST_BYTES`): an untrusted VM never
+decides how much this daemon holds.
 
 **Kept** (`Kept`). One sealed file per run in `<runner home>/run-files` (next to `tmp`, which a daemon start empties),
 sealed with the task's key and named by the task, so the task's wipe removes it and no copy opens afterwards
@@ -39,7 +40,7 @@ import contextlib
 import json
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -54,7 +55,7 @@ from agent_runner.workvm import jobs, sync
 
 FIELD = "test_run_files"
 """The field of the device state that names the hub's policy (`agent_hub.sessions.run_files`)."""
-KEYS = ("max_files", "max_bytes", "task_bytes", "keep_seconds")
+KEYS = ("max_files", "max_bytes", "task_bytes", "device_bytes", "keep_seconds")
 """The keys of that policy, each a positive integer."""
 FOLDER = ".test-runs"
 """The folder of `/workspace` that holds the files of earlier runs."""
@@ -69,7 +70,7 @@ NOT_KEPT = "not_kept"
 REASONS = (LIMIT, TASK_LIMIT, NOT_COLLECTED, NOT_KEPT)
 """Why no file of a run is kept: more than the hub's limits of one run; more than the hub gives the task; the files
 could not be taken out of the VM (the command never ran, was cancelled, the VM did not answer or its life was over);
-this device could not store them."""
+this device could not store them or holds its most already."""
 COLLECT_SECONDS = 600.0
 """How long the VM may take to hand the files over (a transfer, as the workspace mirror's); a lifetime cuts it."""
 ENTRY_BYTES = 16 * 1024
@@ -77,6 +78,10 @@ ENTRY_BYTES = 16 * 1024
 LISTED = 100
 LISTED_BYTES = 16 * 1024
 """A result lists at most this many entries and bytes of paths per list; the counts and `run.json` are complete."""
+LIST_BYTES = 2 * 1024 * 1024
+"""The most the names of an archive may take in `run.json`: a later run reads up to 32 of them at once."""
+ROW_BYTES = 256
+"""What a file may take in `run.json` beside its name."""
 PATH_MAX = 4000
 """The longest path taken: below `FOLDER` it is still a path the workspace mirror accepts (`sync.MAX_PATH`)."""
 PLAIN_MODE = "100644"
@@ -96,8 +101,13 @@ class PolicyMissing(Exception):
     """The device state names the policy in a form the runner cannot apply (rule E-76, ADR-820 sections 4 and 5)."""
 
 
-class TaskFull(Exception):
-    """The files of the run would exceed what the hub gives one task (`Policy.task_bytes`)."""
+class Full(Exception):
+    """The files of the run would exceed what the hub gives one task (`Policy.task_bytes`, the reason `task_limit`) or
+    this device (`Policy.device_bytes`, `not_kept`)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -107,6 +117,7 @@ class Policy:
     max_files: int
     max_bytes: int
     task_bytes: int
+    device_bytes: int
     keep_seconds: int
 
 
@@ -144,7 +155,7 @@ def ask_of(value: Mapping[str, Any] | None) -> Ask | None:
 
 def clean(paths: Sequence[str]) -> tuple[str, ...]:
     """The paths a run names, without a trailing slash, each once; `ValueError` naming one that is no path inside
-    `/workspace` (absolute, `..`, a control character, inside `.git`)."""
+    `/workspace` (absolute, an empty, `.` or `..` segment, a control character, inside `.git`)."""
     found: dict[str, None] = {}
     for path in paths:
         plain = path.removesuffix("/")
@@ -175,17 +186,25 @@ async def collect(shell: jobs.Shell, ask: Ask, packed: Path) -> str | None:
     return None if result.returncode == 0 else NOT_COLLECTED
 
 
+def _hold(ask: Ask, files: Collection[str], size: int, left_out: Collection[str]) -> None:
+    """Hold what a VM or another device handed over to what the run asked for and the hub's limits (`RunnerError`):
+    `files` with `size` bytes together, and the entries that were left out."""
+    if any(not any(_covers(asked, path) for asked in ask.paths) for path in files):
+        raise RunnerError(sync.INVALID, "path_invalid")
+    if len(files) + len(left_out) > ask.max_files or size > ask.max_bytes:
+        raise RunnerError(sync.TOO_LARGE, "size_exceeded")
+    if sum(len(json.dumps(path)) for path in (*files, *left_out)) > LIST_BYTES:
+        raise RunnerError(sync.TOO_LARGE, "size_exceeded")
+
+
 def _checked(packed: Path, ask: Ask) -> tuple[dict[str, tuple[int, str, int]], list[str]]:
     """The files of a pack and what is missing; `RunnerError` for a pack that breaks the form or the limits."""
     pack = sync.read_pack(packed)
-    if any(not any(_covers(asked, path) for asked in ask.paths) for path in pack.files):
-        raise RunnerError(sync.INVALID, "path_invalid")
-    if len(pack.files) > ask.max_files or sum(size for size, _sha, _at in pack.files.values()) > ask.max_bytes:
-        raise RunnerError(sync.TOO_LARGE, "size_exceeded")
     long = [path for path in pack.files if len(path) > PATH_MAX]
     files = {path: found for path, found in pack.files.items() if path not in long}
     absent = [asked for asked in ask.paths if not any(_covers(asked, path) for path in files)]
     left_out = sorted({*(path.removesuffix("/") for path in pack.left_out), *long} - set(absent))
+    _hold(ask, pack.files, sum(size for size, _sha, _at in pack.files.values()), set(left_out) - set(long))
     return files, absent + left_out
 
 
@@ -222,7 +241,7 @@ def read(archive: Path) -> dict[str, Any]:
     """The `run.json` of an archive, whose every member is checked (`RunnerError` for one that breaks the form)."""
     export = sync.read_export(archive)
     entry = export.manifest.get(RUN_FILE)
-    if entry is None:
+    if entry is None or entry.size > 2 * LIST_BYTES + len(export.manifest) * ROW_BYTES:
         raise RunnerError(sync.INVALID, "manifest_invalid")
     try:
         run = json.loads(sync.read_files(archive, [RUN_FILE], entry.size)[RUN_FILE])
@@ -234,6 +253,21 @@ def read(archive: Path) -> dict[str, Any]:
     if listed != held or not whole:
         raise RunnerError(sync.INVALID, "manifest_invalid")
     return dict(run)
+
+
+def archive_bytes(ask: Ask) -> int:
+    """The most an archive of the files `ask` names takes: their bytes, every entry's place in the tar and its lists
+    of names. What another device offers beyond it is not taken (`runplace.source`)."""
+    return ask.max_bytes + (ask.max_files + 64) * ENTRY_BYTES + 2 * LIST_BYTES
+
+
+def _verify(run: Mapping[str, Any], ask: Ask) -> None:
+    """Hold an archive, which another device may have made, to what this run asked for and the hub's limits, as the
+    device that made it did (`_hold`)."""
+    if run.get("asked") != list(ask.paths) or not all(isinstance(path, str) for path in run["missing"]):
+        raise RunnerError(sync.INVALID, "manifest_invalid")
+    size = sum(int(item["bytes"]) for item in run["files"])
+    _hold(ask, [str(item["path"]) for item in run["files"]], size, set(run["missing"]) - set(ask.paths))
 
 
 # -- the result of the operation -------------------------------------------------------------------------------------
@@ -310,7 +344,7 @@ def merge(export: Path, runs: Sequence[tuple[str, Path | None]], out: Path) -> l
         )
     runs_file = json.dumps({"runs": listing}, sort_keys=True, indent=1).encode("utf-8")
     pieces.append(sync.piece(f"{FOLDER}/{RUNS_FILE}", runs_file, mode=mode))
-    sync.write_export(out, pieces, skipped=workspace.skipped)
+    sync.write_export(out, pieces, skipped=workspace.skipped, excluded=workspace.excluded)
     return given
 
 
@@ -354,7 +388,8 @@ class Kept:
         self, archive: Path, ask: Ask, policy: Policy, *, task_id: str, run_id: str, state: str, exit_code: int | None
     ) -> dict[str, Any]:
         """Keep the archive of a run and answer the `files` of its result. Never raises: a run whose archive is absent
-        or broken, does not fit into its task or cannot be stored is told with its reason (`REASONS`)."""
+        or broken, holds what the run did not ask for, does not fit into its task or cannot be stored is told with its
+        reason (`REASONS`)."""
 
         async def empty(reason: str) -> dict[str, Any]:
             await bulkio.run(build, archive, ask, state=state, exit_code=exit_code, reason=reason)
@@ -363,12 +398,13 @@ class Kept:
         try:
             try:
                 run = await bulkio.run(read, archive)
+                _verify(run, ask)
             except (RunnerError, CryptoError, OSError):
                 run = await empty(NOT_COLLECTED)
             try:
                 until = await self._store(archive, policy, task_id, run_id)
-            except TaskFull:
-                run = await empty(TASK_LIMIT)
+            except Full as full:
+                run = await empty(full.reason)
                 until = await self._store(archive, policy, task_id, run_id, always=True)
         except Exception as error:  # the disk or the store: the run's outcome stands, its files are gone
             self.log(f"runner.testrun files_not_kept run_id={run_id} error={type(error).__name__}")
@@ -383,8 +419,8 @@ class Kept:
     async def _store(
         self, archive: Path, policy: Policy, task_id: str, run_id: str, *, always: bool = False
     ) -> datetime:
-        """Store the archive and its row; `TaskFull` when the task's archives would exceed `task_bytes` (`always`: an
-        archive without files, which only says so)."""
+        """Store the archive and its row; `Full` when the task's archives would exceed `task_bytes` or the device's
+        `device_bytes` (`always`: an archive without files, which only says so)."""
         size = await bulkio.run(sealfile.plain_size, archive)
         target = self.path(task_id, run_id)
         async with self.lock:
@@ -392,11 +428,15 @@ class Kept:
             until = now + timedelta(seconds=policy.keep_seconds)
             async with self.db.connection() as conn:
                 cursor = await conn.execute(
-                    "SELECT coalesce(sum(bytes), 0)::bigint FROM runner.test_run_files WHERE task_id = %s", (task_id,)
+                    "SELECT coalesce(sum(bytes) FILTER (WHERE task_id = %s), 0)::bigint,"
+                    " coalesce(sum(bytes), 0)::bigint FROM runner.test_run_files",
+                    (task_id,),
                 )
-                held = int((await cursor.fetchone())[0])
-            if held + size > policy.task_bytes and not always:
-                raise TaskFull
+                of_task, of_device = await cursor.fetchone()
+            if of_task + size > policy.task_bytes and not always:
+                raise Full(TASK_LIMIT)
+            if of_device + size > policy.device_bytes and not always:
+                raise Full(NOT_KEPT)
             try:
                 await bulkio.run(ensure_private_dir, self.directory)
                 await bulkio.run(_copy, archive, target, sealed=task_id)

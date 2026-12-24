@@ -24,7 +24,7 @@
     },
     "image": {
       "type": "object",
-      "description": "an image by its digest and size (D-2020-8); the launcher fetches it from the hub by its digest and checks the SHA-256 before use (ML-05 adds the route)",
+      "description": "an image by its digest and size (D-2020-8), as a launcher's report names the images it holds; a start order names its image with the address it is fetched from ($defs/start_image, ML-05), never from the hub",
       "properties": {
         "sha256": {
           "$ref": "../common.json#/$defs/sha256_hex"
@@ -41,6 +41,30 @@
       ],
       "additionalProperties": false
     },
+    "start_image": {
+      "type": "object",
+      "description": "the image of a start order (ADR-2020 section 3 point 1, ML-05, contracts/changes/ML-05.md): its digest and size and the address it is fetched from; the hub fills address from its image registry when it queues a start and queues none while the image has no address, and the order's signature covers it; the launcher fetches the image from the address with a request signed with its device key, never from the hub (no route /v1/device/launcher/images/{sha256} exists), and checks the SHA-256 and the size before use. Only a start order names an address: the images of a report are $defs/image",
+      "properties": {
+        "sha256": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1099511627776
+        },
+        "address": {
+          "type": "string",
+          "description": "https address of the image at the archive channel of the central executor that keeps it: at most 2048 characters, only those RFC 3986 lets a URI carry unescaped (no quotation mark, backslash, <, >, ^, backquote, {, | or }), so each is one byte of the stored order (agent_hub.launcher.models.ADDRESS_CHARS)",
+          "pattern": "^https://[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]{1,2040}$"
+        }
+      },
+      "required": [
+        "sha256",
+        "size_bytes"
+      ],
+      "additionalProperties": false
+    },
     "start_params": {
       "type": "object",
       "description": "start (section 3 point 1): create the VM from the image with exactly these values and start it; vm_id is the hub's ID of the VM, cpus a size of the class table of the device with its memory_mib and disk_gib (E-84), network the one network the installation loaded (platform; O-2020-2 decides its mechanism, L8), boot the VM's boot data with its single-use enrollment code, which reach the VM unchanged as the order's b64u text in the file /var/lib/agent/boot.b64u - not as cloud-init user data, because the pinned Lima writes its own user data - and which the launcher neither decodes, reads nor keeps; the guest decodes them (D-2020-9 as amended on 2026-12-23)",
@@ -49,7 +73,7 @@
           "$ref": "../common.json#/$defs/vm_id"
         },
         "image": {
-          "$ref": "#/$defs/image"
+          "$ref": "#/$defs/start_image"
         },
         "cpus": {
           "$ref": "../common.json#/$defs/vm_cpus"
