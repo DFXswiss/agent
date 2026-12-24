@@ -12,11 +12,11 @@ task is never woken. An order of a pull request no longer in effect (the setting
 never waited for; when another writer holds one of them, the next pass wakes it. The sweep (`detect.sweep_pass`) is the
 only caller: a device's `lost` re-opens the order and the next pass wakes the task (ADR-1191 section 4). The sweep
 decides the new session's placement before it takes the task's row (`watch.placement`, Review 1 of #2562), so it holds
-no task row while the placement reads. The placement counts the devices' work under the global audit lock
-(`load.decide` -> `scheduler.occupancy.counts`, whose `LOCK` is the audit lock and which waits for it), and the sweep
-holds the pull request's rows (`detect._held`), so the sweep tries the audit lock right before the placement
-(`audit.chain.try_audit_lock`) and gives the step up when another transaction holds it (`AuditHeld`): it never waits
-for it, and holds it from there to its commit.
+no task row while the placement reads. The placement's reads run without the audit lock, but it chooses under it: right
+before it chooses, `load.decide` counts the devices' work (`load.refreshed` -> `scheduler.occupancy.counts`, whose
+`LOCK` is the global audit lock), and that count waits for the lock - while the sweep holds the pull request's rows
+(`detect._held`). So the wake of the sweep is the one step of the sweep that may wait for the audit lock; from there it
+holds it to its commit, and the task's prompt lock and row after it are only tried.
 """
 
 from __future__ import annotations
@@ -68,10 +68,8 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         before = read_task(connection, order.task)
         if before is None or before.state == "closed":
             return
-        # the placement counts under the global audit lock (`scheduler.occupancy.counts`, which waits for it): the sweep
-        # holds the pull request's rows, so it tries the lock first and gives the step up when another transaction
-        # holds it (`audit.chain.AuditHeld`); the placement then takes it again without waiting
-        chain.try_audit_lock(connection)
+        # the placement reads without the audit lock and takes it right before it chooses (`scheduler.occupancy.counts`
+        # waits for it, module docstring); the sweep holds it from there to its commit
         decided = watch.placement(connection, before, decision.now, online_seconds)
     else:
         # a step that waits for the audit lock takes it before the task's row (`sessions.taskstate`, module docstring)
@@ -80,8 +78,7 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         connection, order.task, write=True, audit_tried=decision.try_lock
     ):
         return  # a person's prompt or another writer holds the task: the next pass wakes it
-    # the sweep holds the audit lock it tried above: a try never waits, and the task's row is only tried as well
-    # (`_task_free`), so the rows it holds close no cycle
+    # the task's row comes after the audit lock the placement took and is only tried (`_task_free`), never waited for
     task = cast(TaskRow, lock_task(connection, order.task, audit_tried=decision.try_lock))
     # closed meanwhile, or moved or handed over since the placement was decided: the next pass decides it again
     moved = before is not None and (task.wg_id, task.owner_id) != (before.wg_id, before.owner_id)
@@ -94,8 +91,8 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         online_seconds=online_seconds,
         effects=decision.effects,
         reason=CONFLICT_FIX_REASON,
-        # the session's own audit rows are appended as it is created: the sweep holds the audit lock it tried before the
-        # placement, so this try takes it again at once
+        # the session's own audit rows are appended as it is created: when the placement counted devices, the sweep
+        # holds the audit lock already and this try takes it again at once; otherwise it is only tried here
         placed=(lambda: chain.try_audit_lock(connection)) if decision.try_lock else None,
         decided=decided,
     )

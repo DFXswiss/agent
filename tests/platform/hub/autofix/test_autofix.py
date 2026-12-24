@@ -751,32 +751,6 @@ def test_the_wake_waits_for_a_held_task(checkpoints: Checkpoints, pulls: PullsDo
     assert jobs.sweep(job(checkpoints)) == 1
 
 
-def test_the_wake_only_tries_the_audit_lock(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
-    """The placement of the woken session counts under the global audit lock (`scheduler.occupancy.counts`), while the
-    sweep holds the pull request's rows: the wake tries that lock before the placement (`wake.wake`), so a pass meets a
-    held lock without waiting, starts nothing and wakes the task on the next pass."""
-    from concurrent.futures import ThreadPoolExecutor, wait  # noqa: PLC0415
-
-    from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK  # noqa: PLC0415
-
-    desk = checkpoints.outbox.desk
-    pull, task, session = linked(checkpoints, pulls)
-    failed(checkpoints, session, "guest_unreachable")
-    decide(checkpoints, pull)
-    # the pass in a thread of its own: a regression that waits fails here, and the holder lets the lock go before the
-    # thread is waited for, so it never hangs the test
-    with ThreadPoolExecutor(max_workers=1) as worker:
-        with checkpoints.outbox.hub.pool.connection() as holder, holder.transaction():
-            holder.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-            passed = worker.submit(jobs.sweep, job(checkpoints))
-            done, _pending = wait([passed], timeout=10)
-        assert done, "the wake waited for the global audit lock"
-        assert passed.result() == 0  # tried, not waited for: the pass ends at once
-    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
-    assert rows(checkpoints)[0][0] == "ordered"
-    assert jobs.sweep(job(checkpoints)) == 1
-
-
 # -------------------------------------------------------------------------------- part C: what cannot be done
 
 
