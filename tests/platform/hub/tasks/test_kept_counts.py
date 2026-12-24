@@ -24,6 +24,7 @@ from agent_hub.backup import rebuild
 from agent_hub.db.pool import transaction
 from agent_hub.http import limits
 from agent_hub.tasks import days, kept
+from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import kept_previous as previous
@@ -128,21 +129,26 @@ def _unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def scene(desk: Desk) -> Desk:
     """A workgroup of `TASKS` seeded tasks over every state, status, urgency and situation, some without a record, and
-    closed tasks around the start of today in UTC, Zurich, Kathmandu and St. John's."""
+    closed tasks around the start of today in UTC, Zurich, Kathmandu and St. John's. The seed's bulk statements are the
+    test's own SQL, run as marked fixture setup (`tests/platform/hub/statement_budget.py`, as `test_query_cost.py`
+    seeds the same scene): reported with the test, not failed; the task the route creates, the agents the hub stores
+    and every statement of a test's call stay under the budget."""
     response = desk.create(desk.scene.writer)
     assert response.status_code == 200, response.text
-    large.seed(desk, response.json()["task"]["task_id"], TASKS)
+    with statement_budget.fixture_setup("scene"):
+        large.seed(desk, response.json()["task"]["task_id"], TASKS)
     _reader_owns(desk)
     now = _context(desk).clock()
     starts = [days.start_of(days.DAY, now, days.zone_of(zone)) for zone in ("UTC", "Europe/Zurich", "Asia/Kathmandu")]
     offsets = [timedelta(0), timedelta(microseconds=-1), timedelta(minutes=7), timedelta(hours=-3)]
     times = [start + offset for start in starts for offset in offsets]
-    desk.execute(
-        "UPDATE hub.task_attention a SET since = (%s::timestamptz[])[1 + (t.number %% %s)] FROM hub.task t"
-        " WHERE t.id = a.task_id AND a.category = 'done' AND a.reason = 'closed' AND t.number %% 3 = 0",
-        times,
-        len(times),
-    )
+    with statement_budget.fixture_setup("scene"):
+        desk.execute(
+            "UPDATE hub.task_attention a SET since = (%s::timestamptz[])[1 + (t.number %% %s)] FROM hub.task t"
+            " WHERE t.id = a.task_id AND a.category = 'done' AND a.reason = 'closed' AND t.number %% 3 = 0",
+            times,
+            len(times),
+        )
     return desk
 
 
@@ -152,6 +158,13 @@ def _reader_owns(desk: Desk) -> list[UUID]:
     assigned by the same agent. `mine=1` counts each of them once, and `people=1` counts each for the reader."""
     reader = UUID(desk.scene.reader.id)
     agents = [stored_agent(desk.hub, reader).agent_id for _ in range(2)]
+    with statement_budget.fixture_setup("scene"):
+        _reassign(desk, reader, agents)
+    return agents
+
+
+def _reassign(desk: Desk, reader: UUID, agents: list[UUID]) -> None:
+    """The bulk updates of `_reader_owns`: the test's own SQL over the seeded tasks."""
     desk.execute(
         "UPDATE hub.task SET owner_id = %s, assignee_id = %s WHERE number %% 13 = 3 AND number > %s",
         reader,
@@ -175,7 +188,6 @@ def _reader_owns(desk: Desk) -> list[UUID]:
         agents[1],
         large.FIRST_NUMBER,
     )
-    return agents
 
 
 def _counts(desk: Desk, query: str, route: str = "org") -> dict[str, Any]:
