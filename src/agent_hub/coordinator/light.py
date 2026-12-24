@@ -31,7 +31,7 @@ RUNS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 runs and the hub's reader keeps in `hub.core_check.workflow` (`agent_hub.pulls.graphql`); the file name is not kept
 there. DFXswiss/app's `pr.yml` is named `PR CI` (its develop at 27b1c2a0b), so the file name says nothing of the run.
 Only a run of one of these is a run of the light checks (`agent_hub.prflow.store.read_pull`): a skipped
-`cancel older runs (<target>) / nothing to run` of the canceller (ADR-957) lies on every head of DFXswiss/agent."""
+`cancel older runs / ... / nothing to run` of the canceller (ADR-957) lies on every head of DFXswiss/agent."""
 WITH_BASE: frozenset[tuple[str, str]] = frozenset({("dfxswiss/app", "pr.yml")})
 """The light workflows that also take the input `base`, the pull request's base branch, as the gate of their repository
 passes it (DFXswiss/app's `ci-after-review-1.yml`: without it `pr.yml` runs the whole Jest suite instead of the tests

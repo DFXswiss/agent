@@ -142,6 +142,26 @@ def test_a_run_never_moves_to_another_task(scene: Scene) -> None:
     assert _stored(scene, run) == [(str(scene.device.id), task)]
 
 
+def test_a_run_never_moves_to_another_task_within_one_call(scene: Scene) -> None:
+    """The new events of a call are written together after their checks: the second event of a run in the same call
+    is checked against the first one all the same, so a run named with two tasks in one call is refused and nothing of
+    the call is stored; the same run twice with its one task is taken."""
+    task, session = scene.start_session()
+    other_task, other_session = scene.start_session()
+    run = new_id()
+    both = (
+        _check(scene, scene.device, task, session, run),
+        _check(scene, scene.device, other_task, other_session, run),
+    )
+    with pytest.raises(HubError) as refused:
+        scene.append(scene.device, *both)
+    assert refused.value.code == "author_not_writer"
+    assert _stored(scene, run) == []
+    same = (_check(scene, scene.device, task, session, run), _check(scene, scene.device, task, session, run))
+    assert len(scene.append(scene.device, *same)) == 2
+    assert _stored(scene, run) == [(str(scene.device.id), task)] * 2
+
+
 def test_the_session_belongs_to_the_task_and_runs_somewhere_the_device_may_write(scene: Scene) -> None:
     task, session = scene.start_session()
     assert _refusal(scene, scene.device, _check(scene, scene.device, new_id(), session, new_id())) == (
