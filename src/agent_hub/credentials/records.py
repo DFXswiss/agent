@@ -192,12 +192,14 @@ class Stored:
 class Change:
     """The outcome of a write: the version now stored, the devices that got a change notice and the recipients of
     the wraps stored with it (a company record's new key epoch); `stored` false for an idempotent repeat of the bytes
-    stored already, which writes no version (`put_record`)."""
+    stored already, which writes no version (`put_record`, `put_identity`); `record` the ID of the record a deletion
+    removed (`delete_record`), None otherwise."""
 
     version: int
     devices: tuple[UUID, ...]
     recipients: frozenset[str] = frozenset()
     stored: bool = True
+    record: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -351,6 +353,16 @@ def _insert(
     except psycopg.errors.UniqueViolation:
         raise HubError("id_conflict") from None
     return record_id
+
+
+def _created_under(connection: Connection, kind: str, record_id: UUID, now: datetime) -> None:
+    """A new subscription record ends every address stored under its ID (ADR-1892 section 6c): a caller names the ID of
+    a new record, so a record created under the ID of a deleted one never shows that record's address
+    (`agent_hub.subscriptions.addresses.clear_for_login`, one statement, in the transaction of the insert)."""
+    from agent_hub.subscriptions import addresses  # noqa: PLC0415 - the subscriptions area imports this module
+
+    if kind in addresses.KINDS:
+        addresses.clear_for_login(connection, record_id, now)
 
 
 def _update(
@@ -510,6 +522,7 @@ def put_record(
     user = Owner(owner, owner_kind)
     if stored is None:
         record_id = _insert(connection, owner=user, kind=kind, header=header, content=content, now=now, primary=True)
+        _created_under(connection, kind, record_id, now)
     elif str(stored.id) != header["id"]:
         raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
@@ -526,7 +539,8 @@ def put_record(
 
 
 def delete_record(connection: Connection, *, owner: Author, kind: str, now: datetime, root_key: bytes) -> Change:
-    """Hard-delete the user's primary record of `kind` (`404 not_found` when there is none)."""
+    """Hard-delete the user's primary record of `kind` (`404 not_found` when there is none); the change names the
+    deleted record (`record`), whose row the deletion holds until the transaction ends."""
     lock_owner(connection, owner.id)
     row = connection.execute(
         f"DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s AND {_LEGACY} RETURNING id, version",
@@ -546,7 +560,7 @@ def delete_record(connection: Connection, *, owner: Author, kind: str, now: date
         detail={"kind": kind, "version": row[1], "owner_kind": USER},
     )
     devices = notices.note_change(connection, owner.id, [kind], now, root_key=root_key)
-    return Change(version=row[1], devices=tuple(devices))
+    return Change(version=row[1], devices=tuple(devices), record=UUID(str(row[0])))
 
 
 @dataclass(frozen=True)
@@ -721,7 +735,7 @@ def put_identity(
         if kind == GITHUB and github_app(connection, record_id) != app:
             raise HubError("request_invalid", detail={"pointers": ["/app"]})
         unchanged()
-        return Change(version=row[2], devices=())
+        return Change(version=row[2], devices=(), stored=False)
     current = 0 if row is None else row[2]
     if expected_version != current:
         raise HubError("version_conflict", detail={"expected": current})
@@ -731,6 +745,7 @@ def put_identity(
     if row is None:
         primary = login and _new_primary(connection, owner, kind)
         _insert(connection, owner=owner, kind=kind, header=header, content=content, now=now, primary=primary)
+        _created_under(connection, kind, record_id, now)
     else:
         if not login and _is_primary(connection, record_id):
             raise HubError("request_invalid", detail={"pointers": ["/login"]})

@@ -30,6 +30,7 @@ from agent_hub.features import (
     Switches,
 )
 from agent_hub.mergepolicy import engine
+from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.merging import policy
@@ -48,13 +49,15 @@ def fail_closed() -> Iterator[None]:
 
 
 def stored(facts: Any, gate: str | None = None, config: Any = ...) -> dict[str, Any]:
-    """The facts as `hub.core_pull_facts.facts` keeps them, with the inputs of the merge assessment."""
+    """The facts as `hub.core_pull_facts.facts` keeps them, with the inputs of the merge assessment, built as a hub of
+    the switch `records_decide` builds them (`review_columns.BUILT`, which only the switch's decision reads)."""
     data = dataclasses.asdict(facts)
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
     data["head_at"] = format_time(facts.head_at)
     data["merge_methods"] = list(facts.merge_methods)
     data[KEY] = {"config": config_subset(APP.config()) if config is ... else config, "release_gate": gate}
+    data[review_columns.BUILT] = True
     return data
 
 
@@ -131,9 +134,17 @@ def test_the_count_of_open_blockers_is_read_only_with_the_switch() -> None:
     off, _origin = engine.inputs_of(row(stored(feature_facts(APP)), open_blockers=3), request(), NOW)
     on, _origin = engine.inputs_of(row(stored(feature_facts(APP)), open_blockers=3), request(), NOW, classes=True)
     short, _origin = engine.inputs_of(row(stored(feature_facts(APP))), request(), NOW, classes=True)
+    # #2383: no review record of the head is a NULL count (`engine.HEAD_BLOCKERS`), which is unknown as well
+    unrecorded, _origin = engine.inputs_of((*row(stored(feature_facts(APP))), None), request(), NOW, classes=True)
     assert (off.classes, off.open_blockers) == (False, None)
     assert (on.classes, on.open_blockers) == (True, 3)
     assert (short.classes, short.open_blockers) == (True, None)
+    assert (unrecorded.classes, unrecorded.open_blockers) == (True, None)
+    unknown = assess(unrecorded)
+    assert unknown.verdict not in ("merge", "person")  # unknown never counts as met
+    assert ("merge_blockers", "unknown") in {(rule.code, rule.outcome) for rule in unknown.rules}
+    [counted] = [rule for rule in unknown.rules if rule.code == "merge_blockers"]
+    assert counted.explanation == "The hub has no merge-blocker count for this head."
 
 
 @pytest.mark.parametrize(
@@ -284,10 +295,11 @@ def test_inputs_of_names_why_facts_are_missing() -> None:
     assert failed.unread == "moved"
 
 
-NO_RECORD = (None, None, None, None)
+NO_RECORD = (None, None, None, None, None, None, None)
 """The review columns of a pull request without a review record (`review_columns.COLUMNS`)."""
-RECORDED = ("no_defect", True, "no_defect", True)
-"""The review columns of a clean Review 1 and Review 2 record of the head."""
+RECORDED = ("no_defect", True, "no_defect", True, None, None, None)
+"""The review columns of a clean Review 1 and Review 2 record of the head that confirm no class (and no time of
+Review 1: no hold to end)."""
 
 
 @pytest.mark.parametrize("records", [False, True])
@@ -322,10 +334,17 @@ def test_the_switched_statement_appends_the_review_columns_to_the_one_from_befor
     assert columns + ", " + review_columns.COLUMNS + " FROM " + rest == engine._ROW_RECORDED
     assert engine.row_statement(classes=False, records=False) == engine._ROW
     assert engine.row_statement(classes=False, records=True) == engine._ROW_RECORDED
-    assert engine.row_statement(classes=True, records=False) == columns + ", p.open_blockers FROM " + rest
-    assert engine.row_statement(classes=True, records=True) == (
-        columns + ", p.open_blockers, " + review_columns.COLUMNS + " FROM " + rest
+    # #2383: the merge blockers are counted at the head the statement reads, never taken from `p.open_blockers`
+    counted = (
+        "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
+        " AND b.head_sha = p.head_sha AND b.kind = 'review')"
     )
+    assert counted == engine.HEAD_BLOCKERS
+    assert engine.row_statement(classes=True, records=False) == columns + ", " + counted + " FROM " + rest
+    assert engine.row_statement(classes=True, records=True) == (
+        columns + ", " + counted + ", " + review_columns.COLUMNS + " FROM " + rest
+    )
+    assert "open_blockers" not in engine._ROW_BLOCKERS + engine._ROW_RECORDED_BLOCKERS
 
 
 SWITCHED = [(False, False), (False, True), (True, False), (True, True)]
@@ -414,7 +433,8 @@ def decided_pool(
 ) -> DecidedPool:
     """The executor's row of the switch `records_decide` (the review columns of a clean record of the head) and the
     decision's row of the same pull request (`decide.row_statement`: the 15 columns after the origin, its own five,
-    the review columns, the freeze `frozen`, None for no freeze row, and the freeze revision)."""
+    the review columns, the freeze `frozen`, None for no freeze row, the freeze revision and the repository's revision,
+    #2383)."""
     found = (*row(facts, origin=origin, head_ref=head_ref, built_head=built_head), *RECORDED)
     # the repository's name as the executor's statement joins it (`r.full_name = m.repo`)
     pulled = (
@@ -427,6 +447,7 @@ def decided_pool(
         *RECORDED,
         frozen,
         0 if frozen is None else 1,
+        0,
     )
     return DecidedPool(found, pulled, written)
 

@@ -1023,6 +1023,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), runs the JSON, Markdown, consistency, applicable UI and release build checks; a push skips the web consistency, UI and E2E static checks and the release build checks, and sets up no Node, since the release suites run them on the release head (ADR-1998).
+    One step runs the platform consistency tests and, at the same time in a copy of the checkout outside the workspace, the web checks and then the release build checks, so `npm ci` never writes a `node_modules` into the tree the hygiene scan walks.
+    While both run, `nice` gives the processor to the Vitest runs first (limits of seconds), then to the platform tests (`nice -n 10`, 180 s per test), then to lint, types and the release build (`nice -n 19`, no limit of their own); it changes no limit and no check.
+    The step prints the output of each part in a group of its own after all parts ended and fails unless every part that had to run left the exit code 0.
 - Workflow: `platform-static.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
@@ -1042,7 +1045,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     under `coverage run` with the calls untraced (`tests/platform/conftest.py`), so no other worker's load decides a wall-clock bound (run 49555973701), a part without such a test passes, uploads `.coverage.*`;
     `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads its own coverage artefacts
     (`coverage-runner-*`, the parts of `realhub` among them, `coverage-timing-*`, `coverage-guest-linux`, never those of `test.yml` in the same run of the release suites), combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed:
-    the macOS code paths run on Linux with injected tools
+    the macOS code paths run on Linux with injected tools;
+    `cancelled` (2 minutes): needs `combine`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-guest-linux.yml`
   - Trigger: `workflow_call` from a run of `platform-runner.yml` (by hand, or on the newest staging head by the release suites a person started), manual
   - Jobs: `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*`
@@ -1051,7 +1055,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: one call per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`), each granting `statuses: write`,
     so the suites post commit statuses `... (workflow_dispatch)` that the release pull request `staging` -> `main` shows ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md)),
     one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`,
-    and one `report <suite>` job per suite that dispatches the release gate on `main` once the suite ended, only when the gate file of `main` names this workflow ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9)
+    and one `report <suite>` job per suite that dispatches the release gate on `main` once the suite ended, only when the gate file of `main` names this workflow ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9).
+    A suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) ends with the job `cancelled`, which runs in every dispatched run and, when the run was cancelled before the aggregator started, posts `error` (`cancelled`) for the suite's status ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-release-source.yml`
   - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited; not ready for review), and the dispatch of `auto-release-pr.yaml` on the head branch of each release pull request it opens, with the input `pr`, since GitHub holds the `pull_request` run of a pull request the workflow token opened ([ADR-943](../adr/943-release-pull-request-within-seconds.md), addendum)
   - Jobs: `source`: reads the facts of the pull request fresh from GitHub and fails unless the pull request is open and a release pull request of ADR-758 - into `staging` from `develop` of this repository, into `main` from `staging` of this repository, opened by the release automation (`github-actions[bot]`, `auto-release-pr.yaml`) -
@@ -1067,6 +1072,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-web-e2e.yml`
   - Trigger: manual on any branch (ADR-854, ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
   - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; the release gate counts the suite only when every one of them ran and passed (`REQUIRED_JOBS` of `platform-release-gate.yml`)
+    - `cancelled` (2 minutes): needs `merge`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
+      It is no job of `REQUIRED_JOBS`, since it tests nothing, but it must succeed like every job of the run.
     - Why shards: in one job every lane, the hubs, PostgreSQL and the instrumented build shared four cores; run 50335808712 ended at its 90 minutes with 78 failures and 502 passed, run 50316507542 with 179 failures.
     - `vitest` (15 minutes): `npm run build:check`, `npm run test:coverage`; uploads the raw Vitest coverage for `merge`
     - `shard` (60 minutes each, side by side): one runner per shard with its own `postgres:16` container in the host network on 127.0.0.1:55432 (no service container, so no Docker port proxy copies its round trips) and its own hubs: the lanes its projects need, so no lane shares a runner with a lane of another shard
@@ -1082,7 +1089,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     - far longer than ten minutes, so never started by a pull request, a label, a schedule or a push (the trigger above: by hand only)
 - Workflow: `test.yml`
   - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
-  - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`
+  - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`;
+    `cancelled` (2 minutes): needs `pytest`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
   the work devices and produce a local CI report (A38 style) attached to the PR.

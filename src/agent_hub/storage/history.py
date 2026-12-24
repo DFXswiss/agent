@@ -934,6 +934,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " is in device_decision and the audit chain (ADR-820, migration 20261221211500_device_decision)",
         ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
+        "subscription_address_head": (
+            "3c",
+            "the current row of subscription_address per record and organization, replaced only by the insert trigger"
+            " of that append-only table, which keeps every row it replaces (ADR-1892 section 6c, migration"
+            " 20261224090137_subscription_address_head)",
+        ),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
@@ -961,6 +967,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the state of each workgroup's kept counts, written only by the job tasks.counts "
             "(20261223094944_task_counts_kept)",
+        ),
+        "release_todos_due": (
+            "3c",
+            "the open request of the count of a repository's release pull requests, overwritten by every new request"
+            " and marked by the job records.contained; the count is a kept column of the release pull request's row"
+            " of core_pull, whose changes core_pull keeps (20261224090000_release_todos_due)",
         ),
         "task_count_job": (
             "3c",
@@ -1152,6 +1164,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "device_request": ("kept", "never deleted; its state moves forward"),
         "device_response": ("kept", "never deleted or changed"),
+        "request_binding": (
+            "kept",
+            "never deleted or changed (no UPDATE or DELETE grant, 20261224005232_request_binding)",
+        ),
         "device_enrollment": ("kept", "never deleted; certified_at is set once"),
         "context_start_failure": ("kept", "never deleted"),
         "community_epoch": ("kept", "never deleted or changed"),

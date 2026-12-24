@@ -13,7 +13,9 @@
 //    each by its position, class, harm and to-do (a finding has no sealed words).
 // 3. The tasks that link the pull request, each with its to-do list (`TodoList`), the to-dos this pull request left
 //    marked.
-// 4. The other records of the head (the newest of each kind), with who gave it and when.
+// 4. The other records of the head (the newest of each kind; a release record of each type), with who gave it and when;
+//    a local CI record with whether every job passed and its jobs per result, a release record with its outcome, base
+//    and count of findings, a visual review record with its result, its baselines and the reviewed head.
 // 5. The earlier heads, folded: on request the records of the pull request newest first, a page of 50 at a time up to
 //    `EARLIER_MAX`, without those of the current head, by their clear facts.
 //
@@ -46,7 +48,16 @@ import {
   readRecords,
   type RecordRow,
 } from '../../core/records/api';
-import { blockersFirst, type Decision, type Finding, FINDING_CLASSES } from '../../core/records/model';
+import {
+  blockersFirst,
+  type Decision,
+  type Finding,
+  FINDING_CLASSES,
+  type LocalCiFacts,
+  type PullRecord,
+  type ReleaseFacts,
+  type VisualFacts,
+} from '../../core/records/model';
 import { HubError } from '../../core/net/signedFetch';
 import { requestErrorCode } from '../../core/requests/client';
 import { pullRecordsAllOn, pullRecordsOn, taskTodosOn } from '../../core/work/features';
@@ -659,13 +670,14 @@ const recordAttributes = (item: RecordItem) => ({
   'data-head': item.row.record.head_sha,
 });
 
-/** The words of a record's kind (a review with its run). */
+/** The words of a record's kind (a review with its run, a release record by its type). */
 function useKindLabel(): (row: RecordRow) => string {
   const { t } = useI18n();
-  return (row) =>
-    row.record.review === null
-      ? t(`records.kind.${row.record.kind}`)
-      : t('records.review.run', { run: String(row.record.review.run) });
+  return (row) => {
+    const { review, release } = row.record;
+    if (review !== null) return t('records.review.run', { run: String(review.run) });
+    return release ? t(`records.release.${release.type}`) : t(`records.kind.${row.record.kind}`);
+  };
 }
 
 function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
@@ -696,9 +708,7 @@ function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
       header: t('records.record.col.facts'),
       cell: ({ row }) =>
         row.record.review === null ? (
-          <span className="text-gray-600">
-            {t(row.record.session_id === null ? 'records.record.by.hub' : 'records.record.by.session')}
-          </span>
+          <OtherFacts record={row.record} />
         ) : (
           <span data-testid="records.record.counts">
             {t('records.review.counts', {
@@ -717,6 +727,86 @@ function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
     },
   );
   return columns;
+}
+
+/** The facts of a record of another kind than a review: those of a local CI or release record, else who gave it. */
+function OtherFacts({ record }: { readonly record: PullRecord }) {
+  const { t } = useI18n();
+  if (record.local_ci) return <LocalCiCounts facts={record.local_ci} />;
+  if (record.release) return <ReleaseCounts facts={record.release} />;
+  if (record.visual) return <VisualCounts facts={record.visual} />;
+  return (
+    <span className="text-gray-600">
+      {t(record.session_id === null ? 'records.record.by.hub' : 'records.record.by.session')}
+      {record.codes ? (
+        <span data-testid="records.record.codes">
+          {' · '}
+          {record.codes
+            .map((code) => t(`records.code.${code}`, { login: record.login ?? t('records.code.nobody') }))
+            .join(' · ')}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** The facts of a visual review record: its result, the baselines it reviewed and the reviewed head whose reviews it
+ *  carries (module comment, point 4). */
+function VisualCounts({ facts }: { readonly facts: VisualFacts }) {
+  const { t, locale } = useI18n();
+  return (
+    <span
+      data-testid="records.record.visual"
+      data-result={facts.result}
+      data-defects={facts.defects}
+      data-files={facts.files}
+    >
+      {t(`records.visual.${facts.result}`, {
+        files: t(facts.files === 1 ? 'records.visual.files.one' : 'records.visual.files', {
+          count: formatNumber(facts.files, locale),
+        }),
+        defects: t(facts.defects === 1 ? 'records.visual.defects.one' : 'records.visual.defects', {
+          count: formatNumber(facts.defects, locale),
+        }),
+        base: facts.base_sha.slice(0, SHORT),
+      })}
+    </span>
+  );
+}
+
+/** The facts of a release record: its outcome, base and count of findings (module comment, point 4). */
+function ReleaseCounts({ facts }: { readonly facts: ReleaseFacts }) {
+  const { t, locale } = useI18n();
+  return (
+    <span
+      data-testid="records.record.release"
+      data-type={facts.type}
+      data-outcome={facts.outcome}
+      data-findings={facts.findings}
+    >
+      {t(facts.findings === 1 ? 'records.release.facts.one' : 'records.release.facts', {
+        outcome: t(`records.release.outcome.${facts.outcome}`),
+        base: facts.base,
+        count: formatNumber(facts.findings, locale),
+      })}
+    </span>
+  );
+}
+
+/** The facts of a local CI record: whether every job passed and its jobs per result (module comment, point 4). */
+function LocalCiCounts({ facts }: { readonly facts: LocalCiFacts }) {
+  const { t, locale } = useI18n();
+  const failed = facts.counts.fail + facts.counts.error + facts.counts.timeout;
+  return (
+    <span data-testid="records.record.local_ci" data-passed={String(facts.passed)}>
+      {t(facts.passed ? 'records.local_ci.passed' : 'records.local_ci.failed', {
+        jobs: formatNumber(facts.jobs.length, locale),
+        pass: formatNumber(facts.counts.pass, locale),
+        failed: formatNumber(failed, locale),
+        skipped: formatNumber(facts.counts.not_applicable, locale),
+      })}
+    </span>
+  );
 }
 
 /** The other records of the head (module comment, point 4). */

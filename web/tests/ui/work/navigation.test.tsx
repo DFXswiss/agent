@@ -101,6 +101,8 @@ describe('the views of a topic', () => {
       ['summary', '', 'worknav.view.summary'],
       // WM-22: the timeline
       ['timeline', 'timeline', 'worknav.view.timeline'],
+      // WM-15a: the automation of the topic
+      ['automation', 'automation', 'worknav.view.automation'],
       // WM-19b: the settings, the last view
       ['settings', 'settings', 'worknav.view.settings'],
     ]);

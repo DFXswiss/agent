@@ -855,6 +855,22 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/settings/resolutions',
     module: 'src/ui/screens/work-config/ResolutionsScreen.tsx',
   },
+  // every automation rule of the organization, the archived ones too, and every run of a rule on the tasks of one
+  // workgroup (WM-15a): the organization's page and the rule's page show the first ten
+  '/o/:org/settings/automation/all': {
+    landing: '/o/:org/settings/automation',
+    module: 'src/ui/screens/automation/RulesScreen.tsx',
+  },
+  '/o/:org/settings/automation/rules/:rule/runs': {
+    landing: '/o/:org/settings/automation/rules/:rule',
+    module: 'src/ui/screens/automation/RuleScreen.tsx',
+  },
+  // every rule that acts on a topic's tasks, the archived ones too (WM-15a): the view `automation` of the topic's shell
+  // (`screens/automation/topic-views.ts`), a child of this route, shows the first ten
+  '/o/:org/topics/:topic/automation/all': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/automation/RulesScreen.tsx',
+  },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {
     landing: '/o/:org',

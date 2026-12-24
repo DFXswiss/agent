@@ -600,10 +600,11 @@ class Estate:
             ),
             (
                 # the hub's stored decision of that pull request (E-93, ADR-1869 part 1), computed on the first
-                # revision of the organization's freeze below (ADR-2363 point 5)
+                # revision of the organization's freeze below and the first revision of its repository (ADR-2363
+                # point 5)
                 "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
-                " blockers, rule_version, assessed_at, freeze_revision)"
-                " VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s, 1)",
+                " blockers, rule_version, assessed_at, freeze_revision, repo_revision)"
+                " VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s, 1, 1)",
                 (core_repo, org, "b" * 40, "b" * 40, now),
             ),
             (
@@ -645,6 +646,11 @@ class Estate:
                 "INSERT INTO hub.core_pull_revert (id, org_id, repo_id, number, by_number, found_at)"
                 " VALUES (%s, %s, %s, 7, 8, %s)",
                 (new_id(), org, core_repo, now),
+            ),
+            (
+                # the repository's open request of the count of its release pull requests (task_todos)
+                "INSERT INTO hub.release_todos_due (repo_id, org_id, requested_at) VALUES (%s, %s, %s)",
+                (core_repo, org, now),
             ),
             (
                 # the core pull request merged without Review 1: the task's merge obligation and its first step
@@ -1196,6 +1202,12 @@ class Estate:
             (
                 "INSERT INTO hub.device_response (request_id, seq, envelope, created_at) VALUES (%s, 1, 'reply', %s)",
                 (request, now),
+            ),
+            # the binding of a login request to its record, outside the request's row (migration
+            # 20261224005232_request_binding; no foreign key, so any request of the org's users stands for one here)
+            (
+                "INSERT INTO hub.request_binding (request_id, credential_id) VALUES (%s, %s)",
+                (request, new_id()),
             ),
             # one load measurement of the device (ADR-819 section 3: the append-only history behind its score)
             (

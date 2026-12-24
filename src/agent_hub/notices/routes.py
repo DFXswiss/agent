@@ -28,6 +28,7 @@ from agent_hub.features import FINDING_CLASSES, Switches
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.monitorops.notices import LIST_MAX
+from agent_hub.records import outside
 from agent_hub.workgroups.routes import path_id
 
 from . import coordinator, early_stop, monitor, moved_target, pull, supervision
@@ -89,7 +90,13 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
     # continuations of the early-stop check (#2194) the room left after all five, and the rest are listed with a later
     # fetch once these are delivered
     found = monitor.listed(connection, device)
-    found += coordinator.listed(connection, device, LIST_MAX - len(found), classes=switches.enabled(FINDING_CLASSES))
+    found += coordinator.listed(
+        connection,
+        device,
+        LIST_MAX - len(found),
+        classes=switches.enabled(FINDING_CLASSES),
+        outside=outside.on(switches),
+    )
     found += pull.listed(connection, device, LIST_MAX - len(found), switches)
     found += supervision.listed(connection, device, LIST_MAX - len(found), now)
     found += moved_target.listed(connection, device, LIST_MAX - len(found), now)

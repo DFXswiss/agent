@@ -13,7 +13,8 @@ Measured, `TRIES` calls each, at the hub (`HubTime`), every figure asserted belo
 
 - `admission, placed over the estate`: a new ticket of an idle main session judged in full - the workgroup's
   candidates, the eligible targets of `work.placed` in one statement, their occupancy under the placement lock and the
-  bookings of every ranked device in three statements (`room.booked_many`) - placed on the first device with room;
+  bookings of every ranked device in three statements plus the batched needs of the tasks a move books there
+  (`room.booked_many` with `room.need_many`) - placed on the first device with room;
 - `admission, placed on the scene's other device`: the same where only the scene's other device may take it (the one
   device of the estate whose requests the harness can sign), so the following paths are its own;
 - the paths that take no placement lock, each without a held lock and again under `, audit lock held` while another

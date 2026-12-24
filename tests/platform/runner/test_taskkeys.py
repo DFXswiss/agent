@@ -173,6 +173,10 @@ def test_a_result_keeps_only_its_references_in_plaintext() -> None:
     found = {"head": {"ref": "fix", "sha": "a" * 40, "label": "o:fix", "repo": {"name": "r"}}, "body": "text"}
     assert records.references("github.get_pull_request", found) == {"head": {"ref": "fix", "sha": "a" * 40}}
     assert records.references("github.get_pull_request", {"head": "x"}) == {"head": "x"}
+    # #2439: the state of a pull request read, as `contexts.store.OPEN_NOW` finds it
+    assert records.references("github.get_pull_request", {"state": "closed", "title": "t"}) == {"state": "closed"}
+    issue = {"state": "open", "pull_request": True, "title": "t", "body": "text"}
+    assert records.references("github.get_issue", issue) == {"state": "open", "pull_request": True}
     assert records.references("loki.query", {"entries": [{"line": "x"}]}) == {}
     assert records.references("dfx.debug", {"rows": [{"id": 1}]}) == {}
     branch = {"branch": "work", "sha": "b" * 40, "fork": "me/r"}
