@@ -4,6 +4,7 @@ Status: Accepted (2026-12-22), the owner's decision after the stall of a product
 Sharpens [ADR-538](538-a-runner-is-only-hardware.md) §1 and §6, [ADR-820](820-a-device-decides-nothing.md) §3, [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) and [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) for the operating system of a runner device.
 Corrects [ADR-059](059-work-vm-on-request.md) (the slot accounts, the egress watcher and the slot homes on macOS), [ADR-074](074-own-device-without-terminal.md) (the maintenance daemon and the payload of the runner on a platform device) and the runner's own PostgreSQL on macOS (05-runner.md section 1.4): each is today's state that this decision removes, never the target.
 Builds on [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md): the minimum version of E-89 then applies to the launcher, the one program left on macOS, and rises for VM operation only.
+Amended on 2026-12-23 (a decision taken in the sense of the owner's decision, which the owner may reverse): how the boot data of a start reach the VM, section "Amendment of 2026-12-23".
 
 - [KONZEPT](../KONZEPT.md): [E-96](../KONZEPT.md#e-96), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89), [E-92](../KONZEPT.md#e-92), [E-10](../KONZEPT.md#e-10)
 - Deviates from DESIGN.md: no
@@ -394,6 +395,25 @@ The owner may reverse each of them.
 - [05-runner.md](../spec/05-runner.md) section 1 (one note at its head for the whole host daemon), section 1.4 and section 3.7: they describe today's state that this decision removes.
 - [13-work-vm.md](../spec/13-work-vm.md) sections 6.1 to 6.4 and 6.6 (one note at the head of section 6): the slot accounts, the packet filter per account with its watcher, and the fail-closed check of that boundary through `sudo -n` with the tear-down of every work VM when it fails are today's state that this decision removes.
 - The runbooks [runner-installation.md](../runbooks/runner-installation.md) and [work-vms.md](../runbooks/work-vms.md): they install today's state, which this decision removes; nothing in them is set up on a further device beyond what they already install.
+
+## Amendment of 2026-12-23
+
+A decision taken in the sense of the owner's decision, like those of section 8; the owner may reverse it.
+It corrects the way D-2020-9 hands the boot data to the VM and this sentence of section 3 point 1: "The boot data reach the VM unchanged (cloud-init user data); the launcher neither reads nor keeps them (decision D-2020-9)."
+
+- The boot data of a start reach the VM unchanged as the order's b64u text in the file `/var/lib/agent/boot.b64u` of the VM (owned by root, mode 0600), which Lima's provisioning writes.
+- Reason: the pinned Lima writes the VM's cloud-init user data itself from its own template and takes no user data of the order's own, and its template is YAML, whose strings cannot carry arbitrary bytes unchanged.
+- The launcher neither decodes, reads nor keeps them; the template that carries them to the one `limactl create` is removed after it, and Lima keeps its copy in the instance directory until the VM is deleted.
+- A template that a launcher left because it ended during the `limactl create` is removed by the next launcher at its start, before its first round.
+- The guest decodes them (package ML-06).
+- The single-use enrollment code of D-2020-9, its validity of minutes and the VM's own key stay as they are.
+- The descriptions of `start_params` and `$defs/boot` in `contracts/launcher/objects.json` follow in the same change as this amendment (package ML-04, `contracts/changes/ML-04.md`), text only.
+
+It also adds one value to what a start order names in section 3 point 1, by the owner's decision of 2026-12-23 that the launcher refuses no order by a figure of its own (E-76):
+
+- A start order names the room in GiB that must stay free on the VM volume after the launcher fetched its image, beyond the fetches in flight, for the disks of the VMs there (`reserve_gib` of `start_params`, a required field).
+- The hub names it in every start order from its one value (`agent_hub.launcher.orders.RESERVE_GIB`, 8 GiB); a producer of orders never names it.
+- The launcher applies it and has no value of its own: a fetch without that room fails `disk`, and a start order without the field or with one out of its bounds is refused `schema`.
 
 ## Consequences
 

@@ -62,6 +62,8 @@ PLATFORM_PREFIXES = (
     "web/",
     # the repository's own native bindings (AUTH-02: native/opaque, the OPAQUE binding of 04-crypto.md section 1)
     "native/",
+    # the launcher of a runner device, the one program on its macOS (ADR-2020, package ML-04)
+    "launcher/",
     "e2e/platform/",
     ".github/workflows/platform-",
 )

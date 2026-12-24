@@ -173,6 +173,11 @@ jobs:
           exit "$status"
       - name: The Markdown files keep one sentence per line (ADR-1040)
         run: python3 -I scripts/check_markdown.py
+      # The launcher of ADR-2020 (launcher/, Go, ML-04): format, vet, its Go tests and its darwin build with the Go of
+      # scripts/launcher/go.sh, checked against its pinned SHA-256 (no further action); before the consistency tests,
+      # whose guards of tests/platform/launcher read the build.
+      - name: The launcher builds and its Go tests pass (ADR-2020)
+        run: make launcher-check
       # The fast consistency tests (tests/platform/light-consistency.json, scripts/light_consistency.py): they check
       # repository files and need no PostgreSQL, browser, Docker or internet. The platform tests run before
       # `npm ci`, whose node_modules the hygiene scan would walk.

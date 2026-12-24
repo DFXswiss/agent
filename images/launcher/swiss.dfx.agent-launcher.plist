@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The launcher's LaunchDaemon (ADR-2020 sections 1, 5 and 6; docs/platform/runbooks/launcher.md).
+  No UserName, GroupName or InitGroups: launchd starts the launcher as root and resolves no account; the launcher drops
+  to its account by numeric IDs itself (L1, D-2020-16). No SoftResourceLimits or HardResourceLimits: the launcher lowers
+  its own limits (L2, L3, D-2020-12). AbandonProcessGroup keeps Lima's host agents running across a restart (L7).
+  tests/platform/launcher/test_plist.py checks this file.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>swiss.dfx.agent-launcher</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/dfx-agent-launcher/bin/agent-launcher</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>AbandonProcessGroup</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Standard</string>
+	<key>StandardOutPath</key>
+	<string>/dev/null</string>
+	<key>StandardErrorPath</key>
+	<string>/dev/null</string>
+	<key>WorkingDirectory</key>
+	<string>/</string>
+</dict>
+</plist>

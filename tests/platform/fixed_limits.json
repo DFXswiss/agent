@@ -4186,7 +4186,8 @@
    "/$defs/report/properties/instances/maxItems": "answer",
    "/$defs/report/properties/running/maxItems": "rate",
    "/$defs/start_params/properties/disk_gib/maximum": "integer",
-   "/$defs/start_params/properties/memory_mib/maximum": "integer"
+   "/$defs/start_params/properties/memory_mib/maximum": "integer",
+   "/$defs/start_params/properties/reserve_gib/maximum": "integer"
   },
   "contracts/vault/api_key.json": {
    "/properties/tags/maxItems": "answer"
