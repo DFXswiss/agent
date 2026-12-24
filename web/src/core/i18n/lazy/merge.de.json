@@ -272,6 +272,7 @@
   "tree.found.base_busy": "Ein anderer Merge läuft",
   "tree.found.no_failed_attempt": "Keiner gescheitert",
   "tree.found.attempt_failed": "{reason}",
+  "tree.found.attempt_waits": "{reason}",
   "tree.found.approval_given": "Erteilt",
   "tree.found.approval_missing": "Noch nicht erteilt",
   "approve": "Release nach {base} freigeben",

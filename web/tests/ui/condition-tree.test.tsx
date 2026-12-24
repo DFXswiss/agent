@@ -248,4 +248,12 @@ describe('the tree of the merge conditions', () => {
     show(pointsWith(group('hub', [failed])));
     expect(short('hub')).toBe('GitHub refused the merge. · 0 of 1');
   });
+
+  it('says in words that a release waits for its GitHub approval', () => {
+    const waits = leaf('last_attempt', 'running', 'attempt_waits', {
+      found: { code: 'attempt_waits', values: { reason: 'github_approval_pending' } },
+    });
+    show(pointsWith(group('hub', [waits])));
+    expect(short('hub')).toBe('The release waits for the GitHub approval of its commit. · 0 of 1');
+  });
 });

@@ -272,6 +272,7 @@
   "tree.found.base_busy": "Another merge is running",
   "tree.found.no_failed_attempt": "None failed",
   "tree.found.attempt_failed": "{reason}",
+  "tree.found.attempt_waits": "{reason}",
   "tree.found.approval_given": "Given",
   "tree.found.approval_missing": "Not given yet",
   "approve": "Approve the release into {base}",

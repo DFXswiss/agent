@@ -88,8 +88,8 @@ function useWords() {
     const name = (entry: Entry): string => entry.name ?? t(`merge.tree.kind.${entry.kind}`, entry.found.values);
     const found = (entry: Entry): string => {
       const { code, values } = entry.found;
-      if (code === 'attempt_failed')
-        return t('merge.tree.found.attempt_failed', { reason: t(reasonKey(values.reason ?? '')) });
+      if (code === 'attempt_failed' || code === 'attempt_waits')
+        return t(`merge.tree.found.${code}`, { reason: t(reasonKey(values.reason ?? '')) });
       return t(`merge.tree.found.${code}`, values);
     };
     /** The first entry below a group that gives it its state, null at the lowest level. A group of checks alike
