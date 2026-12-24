@@ -308,6 +308,25 @@ def test_lists_stop_after_their_most_pages(monkeypatch: pytest.MonkeyPatch) -> N
     assert len(hub.calls) == 2
 
 
+def test_the_runs_stop_after_their_most_pages_with_the_first_page_s_total(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`automation runs` against a hub that names a next page on every page reads `PAGES_MAX` pages, no further, keeps
+    the `total` of the first page and returns only the runs of the pages it read."""
+    monkeypatch.setattr(automation, "PAGES_MAX", 2)
+    served = iter(range(100))
+
+    def page(_body: Any) -> dict[str, Any]:
+        number = next(served)
+        return {"runs": [{"run_id": f"r{number}"}], "next_before": f"r{number}", "total": 345 + number}
+
+    hub = Hub({"GET /v1/orgs/": page})
+    found = automation.rule_runs(hub, ORG, RULE, TOPIC)  # type: ignore[arg-type]
+    assert ([item["run_id"] for item in found["runs"]], found["total"]) == (["r0", "r1"], 345)
+    assert [call[1] for call in hub.calls] == [
+        f"/v1/orgs/{ORG}/rules/{RULE}/runs?workgroup={TOPIC}&limit=200",
+        f"/v1/orgs/{ORG}/rules/{RULE}/runs?workgroup={TOPIC}&limit=200&before=r0",
+    ]
+
+
 def test_a_save_without_a_name_or_a_description_seals_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     posted = _events(monkeypatch, [])
     hub = Hub({"PUT /v1/orgs/": lambda body: {"rule": {"rule_id": RULE, **body}}})
