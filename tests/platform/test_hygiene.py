@@ -447,7 +447,7 @@ SAMPLES = (
     *NAMES,
     *(sample.upper() for sample in (*PRAGMAS, *VIOLATIONS, *NAMES)),
     *(sample.replace("i", DOTLESS) for sample in PRAGMAS),
-    *(sample + " – ü" for sample in (*PRAGMAS, *SPECIFIC_IGNORES)),
+    *(sample + " ü" for sample in (*PRAGMAS, *SPECIFIC_IGNORES)),
     "\n".join((*PRAGMAS, *VIOLATIONS, *NAMES, *ALLOWED_TEXTS)),
     " ".join(NAMES) + " " + NAMES[0] + "7 " + NAMES[0],
     "",
