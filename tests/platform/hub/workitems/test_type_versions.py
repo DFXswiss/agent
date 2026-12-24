@@ -70,7 +70,9 @@ def test_a_write_names_the_version_it_replaces(desk: Desk) -> None:
     kept = own_type(desk)
     entries: list[dict[str, Any]] = [TASK, {"issue_type": "custom", "type_id": kept}, {**STORY, "hidden": True}, BUG]
     assert _put(desk, subject, entries, 3).json()["topic"]["version"] == 4
-    assert desk.rows("SELECT version FROM hub.topic_type_list WHERE topic_id = %s", subject) == [(4,)]
+    assert desk.rows(
+        "SELECT version FROM hub.topic_type_list WHERE org_id = %s AND topic_id = %s", desk.org, subject
+    ) == [(4,)]
     # another topic counts its own list
     other = topic(desk)
     assert _put(desk, other, [BUG], 0).json()["topic"]["version"] == 1
@@ -95,9 +97,12 @@ def test_a_writer_that_knows_no_version_moves_it_too(desk: Desk) -> None:
     subject = topic(desk)
     assert _put(desk, subject, [BUG, STORY], 0).json()["topic"]["version"] == 1
     with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("UPDATE hub.topic_type SET position = 1 - position WHERE topic_id = %s", (subject,))
         connection.execute(
-            "UPDATE hub.topic_type SET hidden_at = now() WHERE topic_id = %s AND issue_type = 'bug'", (subject,)
+            "UPDATE hub.topic_type SET position = 1 - position WHERE org_id = %s AND topic_id = %s", (desk.org, subject)
+        )
+        connection.execute(
+            "UPDATE hub.topic_type SET hidden_at = now() WHERE org_id = %s AND topic_id = %s AND issue_type = 'bug'",
+            (desk.org, subject),
         )
     assert _read(desk, subject)["version"] == 2
     assert refusal(_put(desk, subject, [BUG, STORY], 1)) == (409, "version_conflict", {"expected": 2})
@@ -119,50 +124,50 @@ def _versions(desk: Desk, subject: str) -> dict[str, int]:
 
 def test_each_organization_counts_its_own_version_of_a_shared_topic_ref(desk: Desk) -> None:
     """Two organizations whose topics have the same ref hold two lists with two versions: a write of one organization's
-    list never moves the other's version, and a write in one organization is never accepted with the other's version.
-    The entries of each list are their own organization's types (the index of `hub.topic_type` by topic alone, which
-    #2332 keys by organization, would refuse the same built-in code twice)."""
+    list never moves the other's version or entries, and a write in one organization is never accepted with the
+    other's version. Each list holds its own organization's entries, the same built-in code in both (the index
+    `topic_type_one` is by organization, topic and type, migration `20261223193552_topic_per_org`)."""
     subject = topic(desk)
     other = Desk.build(desk.scene.world)
     _same_topic(other, subject)
     ours, more, theirs = own_type(desk), own_type(desk), own_type(other)
+
+    def put_other(entries: list[dict[str, Any]], version: int) -> Any:
+        body = {"types": entries, "expected_version": version}
+        return other.scene.admin.browser.put(f"/v1/orgs/{other.org}/topics/{subject}/types", json=body)
+
+    def ids(found: dict[str, Any]) -> tuple[list[tuple[str, str | None, bool]], int]:
+        entries = [(item["issue_type"], item["type_id"], item["hidden"]) for item in found["types"]]
+        return entries, int(found["version"])
+
     assert _put(desk, subject, [{"issue_type": "custom", "type_id": ours}], 0).json()["topic"]["version"] == 1
-    mine = [{"issue_type": "custom", "type_id": ours}, {"issue_type": "custom", "type_id": more}]
+    mine = [{"issue_type": "custom", "type_id": ours}, {"issue_type": "custom", "type_id": more}, BUG]
     assert _put(desk, subject, mine, 1).json()["topic"]["version"] == 2
-    # the other organization's list, stored by a writer of its own organization; until #2332 the hub's write reads the
-    # stored entries by topic alone, so this stands for its first save
-    other.execute(
-        "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position, hidden_at)"
-        " VALUES (%s, %s, %s, 'custom', %s, 0, NULL)",
-        uuid7(),
-        subject,
-        other.org,
-        theirs,
-    )
+    ours_listed = [("custom", ours, False), ("custom", more, False), ("bug", None, False)]
+    # the other organization's first list through the hub, with the same built-in code under the same ref
+    first = put_other([{"issue_type": "custom", "type_id": theirs}, BUG], 0)
+    assert first.status_code == 200, first.text
+    assert ids(first.json()["topic"]) == ([("custom", theirs, False), ("bug", None, False)], 1)
     assert _versions(desk, subject) == {desk.org: 2, other.org: 1}
-    found = _read(desk, subject)
-    assert ([item["type_id"] for item in found["types"]], found["version"]) == ([ours, more], 2)
+    assert ids(_read(desk, subject)) == (ours_listed, 2)
     read = other.scene.reader.browser.get(f"/v1/orgs/{other.org}/topics/{subject}/types")
     assert read.status_code == 200, read.text
-    theirs_found = read.json()["topic"]
-    assert ([item["type_id"] for item in theirs_found["types"]], theirs_found["version"]) == ([theirs], 1)
+    assert ids(read.json()["topic"]) == ([("custom", theirs, False), ("bug", None, False)], 1)
     # a write in the other organization with our version: refused with its own stored version, nothing written
-    body = {"types": [{"issue_type": "custom", "type_id": theirs}], "expected_version": 2}
-    stale = other.scene.admin.browser.put(f"/v1/orgs/{other.org}/topics/{subject}/types", json=body)
+    stale = put_other([{"issue_type": "custom", "type_id": theirs}, {**BUG, "hidden": True}], 2)
     assert refusal(stale) == (409, "version_conflict", {"expected": 1})
-    # a write in the other organization with its own version (refused `400` until #2332 keys the stored entries by
-    # organization, written after it) never moves our version or our entries
-    body = {"types": [{"issue_type": "custom", "type_id": theirs, "hidden": False}], "expected_version": 1}
-    own = other.scene.admin.browser.put(f"/v1/orgs/{other.org}/topics/{subject}/types", json=body)
-    assert own.status_code in {200, 400}, own.text
-    held = _versions(desk, subject)
-    assert held[desk.org] == 2
+    # a write in the other organization with its own version is written there alone
+    own = put_other([{**BUG, "hidden": True}, {"issue_type": "custom", "type_id": theirs}], 1)
+    assert own.status_code == 200, own.text
+    assert ids(own.json()["topic"]) == ([("bug", None, True), ("custom", theirs, False)], 2)
+    assert _versions(desk, subject) == {desk.org: 2, other.org: 2}
+    assert ids(_read(desk, subject)) == (ours_listed, 2)
     # a writer that knows no version changes the other organization's list: only its version moves
     other.execute("UPDATE hub.topic_type SET position = 3 WHERE topic_id = %s AND org_id = %s", subject, other.org)
-    assert _versions(desk, subject) == {desk.org: 2, other.org: held[other.org] + 1}
-    found = _read(desk, subject)
-    assert ([item["type_id"] for item in found["types"]], found["version"]) == ([ours, more], 2)
-    assert len(audited(desk, "topic.types")) == 2
+    assert _versions(desk, subject) == {desk.org: 2, other.org: 3}
+    assert ids(_read(desk, subject)) == (ours_listed, 2)
+    # two writes in each organization, no other
+    assert len(audited(desk, "topic.types")) == 4
 
 
 def test_a_list_at_the_highest_version(desk: Desk) -> None:
@@ -175,7 +180,10 @@ def test_a_list_at_the_highest_version(desk: Desk) -> None:
     subject = topic(desk)
     assert _put(desk, subject, [BUG, STORY], 0).status_code == 200
     with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("UPDATE hub.topic_type_list SET version = %s WHERE topic_id = %s", (highest, subject))
+        connection.execute(
+            "UPDATE hub.topic_type_list SET version = %s WHERE org_id = %s AND topic_id = %s",
+            (highest, desk.org, subject),
+        )
     exhausted = (409, "conflict", {"reason": "version_exhausted"})
     assert refusal(_put(desk, subject, [STORY, BUG], highest)) == exhausted
     assert refusal(_put(desk, subject, [BUG, STORY, TASK])) == exhausted
@@ -192,7 +200,9 @@ def test_a_list_at_the_highest_version(desk: Desk) -> None:
     assert len(audited(desk, "topic.types")) == 1
     # the previous hub code writes the rows without a version: the trigger keeps the highest and fails no writer
     with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("UPDATE hub.topic_type SET position = 1 - position WHERE topic_id = %s", (subject,))
+        connection.execute(
+            "UPDATE hub.topic_type SET position = 1 - position WHERE org_id = %s AND topic_id = %s", (desk.org, subject)
+        )
     found = _read(desk, subject)
     assert (_codes(found), found["version"]) == ([("story", False), ("bug", False)], highest)
 
@@ -225,7 +235,8 @@ def test_a_read_answers_the_list_with_its_own_version(desk: Desk) -> None:
     def hide() -> None:
         with desk.hub.pool.connection() as other, other.transaction():
             other.execute(
-                "UPDATE hub.topic_type SET hidden_at = now() WHERE topic_id = %s AND issue_type = 'bug'", (subject,)
+                "UPDATE hub.topic_type SET hidden_at = now() WHERE org_id = %s AND topic_id = %s AND issue_type = 'bug'",
+                (desk.org, subject),
             )
 
     with desk.hub.pool.connection() as connection:
@@ -322,7 +333,9 @@ def test_the_migration_counts_the_lists_stored_before_it(hub_db: HubDatabase, tm
         assert sorted(counted) == sorted([(one, org, 1), (two, org, 1)])
         # the statements of the previous release on the new schema: each transaction counts once
         with writer.transaction():
-            writer.execute("UPDATE hub.topic_type SET position = position + 10 WHERE topic_id = %s", (one,))
+            writer.execute(
+                "UPDATE hub.topic_type SET position = position + 10 WHERE org_id = %s AND topic_id = %s", (org, one)
+            )
             writer.execute(insert, (uuid7(), one, org, "epic", 20))
         writer.execute(insert, (uuid7(), none, org, "bug", 0))
         found = dict(writer.execute("SELECT topic_id, version FROM hub.topic_type_list").fetchall())
@@ -333,10 +346,12 @@ def test_the_migration_counts_each_organization_s_list_of_a_shared_topic_ref(
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
     """Two organizations whose topics have the same ref stored their lists before the migration: each gets its own
-    version row, and a later write of one moves only its own."""
+    version row, and a later write of one moves only its own. Such lists exist only under the keys by organization and
+    topic of `20261223193552_topic_per_org` (which refuses to run over rows two organizations share under one ref), so
+    the hub already runs that migration and this one arrives late (ADR-504 section 9), as on a hub of develop."""
     previous = tmp_path / "previous"
     previous.mkdir()
-    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.stem < NAME]
+    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.stem != NAME]
     for path in files:
         shutil.copy(path, previous / path.name)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
@@ -346,9 +361,8 @@ def test_the_migration_counts_each_organization_s_list_of_a_shared_topic_ref(
         " VALUES (%s, %s, %s, %s, NULL, %s, NULL)"
     )
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
-        # different codes: the index of `hub.topic_type` by topic alone (keyed by organization in #2332) holds a code
-        # once per ref
-        for org, codes in ((first, ("bug", "story")), (second, ("epic",))):
+        # the same codes under the same ref: the index `topic_type_one` is by organization, topic and type
+        for org, codes in ((first, ("bug", "story")), (second, ("bug", "epic"))):
             for position, code in enumerate(codes):
                 writer.execute(insert, (uuid7(), shared, org, code, position))
 
@@ -404,6 +418,8 @@ def test_the_migration_counts_a_list_the_previous_writer_stores_meanwhile(hub_db
         counted = dict(writer.execute("SELECT topic_id, version FROM hub.topic_type_list").fetchall())
         assert counted == {stored: 1, first: 1}
         # the list's next write counts on from there
-        writer.execute("UPDATE hub.topic_type SET hidden_at = now() WHERE topic_id = %s", (first,))
-        version = writer.execute("SELECT version FROM hub.topic_type_list WHERE topic_id = %s", (first,)).fetchone()
+        writer.execute("UPDATE hub.topic_type SET hidden_at = now() WHERE org_id = %s AND topic_id = %s", (org, first))
+        version = writer.execute(
+            "SELECT version FROM hub.topic_type_list WHERE org_id = %s AND topic_id = %s", (org, first)
+        ).fetchone()
         assert version == (2,)

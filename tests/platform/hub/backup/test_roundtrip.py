@@ -407,7 +407,10 @@ def versioned(estate: Estate) -> Estate:
     with estate.hub.pool.connection() as connection:
         for position in (1, 2):
             with connection.transaction():
-                connection.execute("UPDATE hub.topic_type SET position = %s WHERE topic_id = %s", (position, listed))
+                connection.execute(
+                    "UPDATE hub.topic_type SET position = %s WHERE org_id = %s AND topic_id = %s",
+                    (position, estate.org, listed),
+                )
         with connection.transaction():
             connection.execute(
                 "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position)"
