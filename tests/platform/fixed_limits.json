@@ -504,7 +504,8 @@
    "MAX_SOURCES": "answer"
   },
   "src/agent_hub/backup/tables.py": {
-   "MAX_BIGINT": "integer"
+   "MAX_BIGINT": "integer",
+   "MAX_INT4": "integer"
   },
   "src/agent_hub/billing/cli.py": {
    "MAX_FILE_BYTES": "size"
