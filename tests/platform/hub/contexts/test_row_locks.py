@@ -505,12 +505,13 @@ def test_a_key_writer_never_waits_for_a_row_under_the_audit_lock(ops: Ops) -> No
     task, _session = ops.session()
     with ops.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (task,))  # an insert that names the task
-        with ops.hub.pool.connection() as mover:
+        with ops.hub.pool.connection() as mover, mover.transaction():
+            mover.execute("SET LOCAL lock_timeout = '2s'")  # a regression waits 2 s and fails the timing below
             started = time.monotonic()
-            with pytest.raises(psycopg.errors.LockNotAvailable), mover.transaction():
-                mover.execute("SET LOCAL lock_timeout = '2s'")  # a regression waits 2 s and fails the timing below
+            with pytest.raises(psycopg.errors.LockNotAvailable):
                 taskstate.lock_task(mover, task, key=True)
             assert time.monotonic() - started < 1
+            raise psycopg.Rollback()
     with ops.hub.pool.connection() as mover, mover.transaction():
         assert taskstate.lock_task(mover, task, key=True) is not None
 
