@@ -12,9 +12,10 @@ The storage is `agent_hub.records.store`; this module adds what both ways around
   (its foreign keys).
 - `add`, `done`, `drop`, `reopen`: a person's writes (the routes), each the store's one transaction and one audit row
   of the task (`task.todo_add`, `task.todo_done`, `task.todo_drop`, `task.todo_reopen`). The caller checked
-  `task:write` without the task's row lock (`agent_hub.tasks.service.writable`); each write then takes the global audit lock first and the store takes the
-  task's row after it - the lock order of every writer of `hub.task` (02-data-model.md, `hub.core_pull`), which the
-  registration of a session's operation keeps as well (`agent_hub.operations.register`: the audit lock, then the task).
+  `task:write` without the task's row lock (`agent_hub.tasks.service.writable`); each write then takes the global audit
+  lock first and the store takes the task's row after it - the lock order of every writer of `hub.task`
+  (02-data-model.md, `hub.core_pull`), which the registration of a session's operation keeps as well
+  (`agent_hub.operations.register`: the audit lock, then the task).
 - `done_pull`: the pull request a done to-do names, checked against the hub's own facts before anything is written
   (`listed_repo`, then one probe of the unique key of `hub.core_pull`): the task is its responsible task
   (`core_pull.responsible_task`, the rule of ADR-1137 section 6 that the database keeps from the task's links in
