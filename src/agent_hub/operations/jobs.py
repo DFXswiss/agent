@@ -58,7 +58,7 @@ CODES = {"received": "hub_unreachable", "accepted": "timeout"}
 OVERDUE_SQL = (
     "((state = 'received' AND created_at <= %(received)s) OR (state = 'accepted' AND decided_at <= %(accepted)s))"
 )
-"""An operation is overdue (`_limits`); the states are literals, so the partial index `operation_unstarted` serves it."""
+"""An operation is overdue (`_limits`); the states are literals, so the index `operation_unstarted` serves it."""
 DUE_SQL = (
     f"SELECT id FROM hub.operation WHERE {OVERDUE_SQL} AND id <> ALL(%(skipped)s::uuid[])"
     " ORDER BY created_at, id LIMIT %(batch)s"
