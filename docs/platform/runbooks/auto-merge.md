@@ -150,6 +150,8 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
 - The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.
 - The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the authoring session marks it ready itself once both reviews name its head (ADR-1905).
   Its light checks start with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), and the session asks the hub to merge it (`github.merge`) under its task owner's merge grant.
+- While the hub's switch `hub_self_merge` is on, no head waits `not_eligible`: the class is information only, and the hub takes a finished draft nobody works on out of draft itself ([the rule](../../pull-request-lifecycle.md#the-hub-merges-by-itself)).
+  A finished draft that stays a draft then has a session still at work, a prompt not delivered yet, `off`, or a person's draft hold.
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
 ## Merge orders of a person (ADR-1433)

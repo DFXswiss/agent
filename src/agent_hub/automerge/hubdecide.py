@@ -27,8 +27,10 @@ Now the hub also decides a link whose pull request may be finished by its own re
   other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it alone
   delivers is marked delivered. A draft's Ready is decided in the device's report as well: since WP-29b (#1939) the hub
   writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the task, while
-  this pass keeps no Ready (its intent is rolled back with the decision). A link decided without an order is left
-  alone on the same build of its facts for `TRIED_SECONDS` (`TRIED`).
+  this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch `hub_self_merge` is on
+  (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts nobody works on (`_FINISHED_DRAFTS`)
+  and keeps the hub's Ready of one (`_readied_only`), so a finished draft needs no device's report. A link decided
+  without an order is left alone on the same build of its facts for `TRIED_SECONDS` (`TRIED`).
 - **Bounds**: at most `SCAN_LIMIT` pull requests and links are read - of each pull request its `ROWS_PER_PULL` newest
   task links - and `DECIDE_PER_PASS` decided per pass, the newest build first, and
   at most `HAND_OVERS_PER_PASS` hand-overs are tried per pass (the hub's own bound in place of a report's
@@ -50,7 +52,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import hubfacts, metrics, store
+from agent_hub.automerge import hubfacts, metrics, selfmerge, store
 from agent_hub.merging import policy as merging_policy
 
 LOG = logging.getLogger("agent_hub.automerge")
@@ -97,6 +99,11 @@ _FINISHED_PULLS = (
 )
 """The pull requests that may be finished by the hub's own records (module docstring, "Which links"): at most
 `SCAN_LIMIT`, the newest build first - a pull request that has just become finished has the newest build."""
+_FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1).replace(
+    "{pulls}", " AND NOT " + selfmerge.WORKED_ON.format(repo="p.repo_id", number="p.number") + "{pulls}", 1
+)
+"""The same for the drafts nobody works on (`selfmerge.WORKED_ON`), read only while the switch `hub_self_merge` is on,
+through the partial index `core_pull_finished_draft`."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"
@@ -139,11 +146,14 @@ def finished_of(built: hubfacts.Built, *, records: bool = False) -> bool:
     nothing: no draft is enough here, because the selection of `decide_finished` (`_FINISHED_PULLS`) takes only a pull
     request whose review columns name both reviews of the head clean, in a listed coordinated repository. The decision
     checks every condition again, the reviews only while a review record of the head carries them
-    (`review_columns.COLUMNS` through `hubfacts.kept_many`)."""
+    (`review_columns.COLUMNS` through `hubfacts.kept_many`). While the switch `hub_self_merge` is on a draft is
+    selected as well (`_FINISHED_DRAFTS`)."""
     facts = built.facts
+    draft = facts.get("draft")
+    taken = draft is False or (draft is True and selfmerge.on())
     if records:
-        return facts.get("draft") is False
-    return facts.get("draft") is False and facts.get("review1") == "clean" and facts.get("review2") == "clean"
+        return taken
+    return taken and facts.get("review1") == "clean" and facts.get("review2") == "clean"
 
 
 def _ordered_only(answer: dict[str, Any], events: list[str]) -> bool:
@@ -154,6 +164,21 @@ def _ordered_only(answer: dict[str, Any], events: list[str]) -> bool:
         and answer.get("ready") is None
         and answer.get("dispatch") is None
         and answer.get("tell") is None
+    )
+
+
+def _readied_only(answer: dict[str, Any], events: list[str]) -> bool:
+    """Whether the decision recorded the hub's own Ready of a finished draft (`store._readied`) and carries nothing a
+    device must carry out or say: only while the switch `hub_self_merge` is on. The notice `readied` alone is no reason
+    to leave it to a device's report: the audit and the pull request's page show it."""
+    tell = answer.get("tell")
+    return (
+        selfmerge.on()
+        and store.READIED in events
+        and store.NOT_READY not in events
+        and answer.get("ready") is None
+        and answer.get("dispatch") is None
+        and (tell is None or tell["event"] == store.READIED)
     )
 
 
@@ -184,12 +209,14 @@ def _candidates(
     """The links to decide (`_FINISHED_PULLS`, `_LINKS_OF`), without those decided without an order on the same build
     (`TRIED`)."""
     params: dict[str, Any] = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": SCAN_LIMIT}
-    statement = _FINISHED_PULLS.replace("{pulls}", "" if pulls is None else _PULLS)
     if pulls is not None:
         wanted = sorted(set(pulls), key=lambda pull: (str(pull[0]), pull[1]))
         params["repos"] = [repo for repo, _number in wanted]
         params["numbers"] = [number for _repo, number in wanted]
-    pulled = connection.execute(statement, params).fetchall()
+    named = "" if pulls is None else _PULLS
+    pulled = connection.execute(_FINISHED_PULLS.replace("{pulls}", named), params).fetchall()
+    if selfmerge.on():
+        pulled += connection.execute(_FINISHED_DRAFTS.replace("{pulls}", named), params).fetchall()
     if not pulled:
         return []
     left = _left_alone(now)
@@ -223,7 +250,7 @@ def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[boo
             answer, events = store.decide(
                 connection, key, store.Report(None), store.Scope(None, None), now=now, prefetched=prefetched
             )
-            if not _ordered_only(answer, events):
+            if not (_ordered_only(answer, events) or _readied_only(answer, events)):
                 raise _Undo
     except _Undo:
         return None
@@ -257,10 +284,13 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[tuple[UUID, int]
         if events is None:
             _remember(key, built, now)
             continue
-        _forget(key)
-        handed += 1
         for event in events:
             metrics.count(event)
+        if "ordered" not in events:  # a Ready: nothing more to decide until the reader sees it out of draft
+            _remember(key, built, now)
+            continue
+        _forget(key)
+        handed += 1
     if handed:
         LOG.info("automerge.hub_decide handed=%d", handed)
     return handed

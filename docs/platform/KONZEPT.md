@@ -2327,6 +2327,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Nachtrag (Entscheid des Owners vom 2026-12-22):** „diese merge verweigerung darf nicht nochmals passieren, fix das!“, dann zur Regel, dass nur eine Person Merge-Freigaben setzt: „diese regel jetzt entfernen, programmiere selbst!“
   Ein lokal verbundener Agent oder der gehostete Orchestrator setzt und widerruft auf das Wort seiner Person und mit deren Rechten eine Merge-Freigabe in eine Basis, die keine Release-Basis ist, und ernennt und beendet den dafür nötigen Merge-Manager ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), „Amendment (2026-12-22)“).
   Freigaben in `staging` oder `main`, der Freeze und der Release-Weg bleiben bei der Person; ein Agent als Plattform-Session bleibt abgewiesen (`mode_needs_instruction`).
+- **Nachtrag (Entscheid des Owners vom 2026-12-24):** „der hub muss immer alles sofort mergen wenn die bedingungen erfüllt sind. ich bitte den hub nicht um einen merge. es ist sein job zu mergen“.
+  Der Hub merged jeden fertigen Pull Request in eine erlaubte Basis (`develop`) von selbst und sofort, sobald auf genau seinem Head alle Bedingungen gelten; niemand bittet ihn darum.
+  Die Klassen-Regel vom 2026-12-15 hält einen Merge in eine erlaubte Basis damit nicht mehr zurück; die Klasse bleibt festgehaltene Information, und jede andere Bedingung gilt unverändert ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), „Amendment (2026-12-24)“).
+  Einen fertigen Entwurf nimmt der Hub selbst aus dem Draft, sobald beide Reviews an seinem Head festgehalten sind und keine Session eines Tasks mehr daran arbeitet; ein neuer Commit beginnt die Bedingungen von vorn.
+  Eine Person hält einen Merge weiter zurück: mit dem Freeze, mit „Aus“ beim Pull Request oder mit dem Draft-Hold.
+  Das gilt, solange der Schalter `hub_self_merge` an ist ([Lebenslauf eines Pull Requests](../pull-request-lifecycle.md), „The hub merges by itself“).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“

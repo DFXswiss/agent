@@ -262,6 +262,15 @@ def test_a_merge_order_authorizes_without_a_class() -> None:
     assert found.provenance["merge_order"] is True
 
 
+def test_the_hub_that_merges_by_itself_needs_no_class_but_every_rule() -> None:
+    """Switch `hub_self_merge` (`Conditions.self_merge`): the class authorizes nothing any more, a rule still holds."""
+    itself = Conditions(self_merge=True)
+    found = assess(_inputs(facts=feature_facts(APP, change_class="none"), conditions=itself))
+    assert (found.verdict, found.authorization) == ("merge", "unattended")
+    held = assess(_inputs(facts=feature_facts(APP, change_class="none", review2="defects"), conditions=itself))
+    assert (held.verdict, held.first_failing) == ("wait", "review2")
+
+
 def test_a_missing_fact_is_unknown_never_pass() -> None:
     found = assess(_inputs(facts=feature_facts(APP, review1=None)))
     rule = found.rule("review1")

@@ -62,6 +62,10 @@ class - in the owner's words of 2026-12-16, "der hub hat keine inteligenz, der k
 erkennen" - and merges once every mechanical condition after `not_eligible` holds: both reviews clean at the head, the
 checks green, no conflict, no protected path, no release, no draft, not set off.
 
+With the switch `hub_self_merge` (`agent_hub.automerge.selfmerge`) no head needs a class (`Conditions.self_merge`): the
+hub merges every finished pull request into an allowed base once every condition after `not_eligible` holds, as under a
+merge order; the class stays recorded information.
+
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
 failed but the verdicts on A38 (`red_checks` exactly `False`: the gate's `agent/approval` and the guard's status, which
@@ -254,11 +258,16 @@ class Conditions:
     """A person's merge order covers the link (ADR-1433, `agent_hub.automerge.orders`): the head needs no class - the
     hub never judges the kind of a pull request - and every other condition holds as for any link. Never stored with
     the link's conditions (`store.conditions_json`); the hub sets it from the orders when it reads the link."""
+    self_merge: bool = False
+    """The hub merges every finished pull request by itself (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`):
+    the head needs no class, every other condition holds. Never stored with the link's conditions; the hub sets it from
+    the switch when it reads the link or the request."""
 
 
 def _unclassed(facts: Facts, conditions: Conditions) -> bool:
-    """`not_eligible` (module docstring): the head is in no class and no merge order covers the link."""
-    return conditions.merge_order is not True and not classed(facts)
+    """`not_eligible` (module docstring): the head is in no class, no merge order covers the link and the hub does not
+    merge every finished pull request by itself."""
+    return conditions.merge_order is not True and conditions.self_merge is not True and not classed(facts)
 
 
 def _release(facts: Facts) -> bool:

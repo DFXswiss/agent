@@ -35,6 +35,10 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   read with the link, `orders.COVERING`); such a link needs no class (`Conditions.merge_order`): the hub judges no kind
   of change and decides it on every other condition as any candidate. The link shows the order (`view`, `merge_order`)
   and every `pr.auto_merge` row of it names the order in place of the class (`_audit`).
+- **Every finished pull request** (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`): while it is on no link
+  needs a class (`Conditions.self_merge`), the class stays in the audit as information, and a draft is marked ready only
+  once no session of a task that works on it is active (`selfmerge.worked_on`, `_readied`); the hub's own pass keeps
+  that Ready as well (`agent_hub.automerge.hubdecide`).
 - **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the hub's own facts
   (`hubfacts.build`, ADR-1316 P5) carry the facts of the owner's rule besides those of ADR-695 section 10:
   `head_release`, `review1`, `guard_source`, `migration_files`, `wording`, `merge_methods`, `light_missing` and
@@ -197,7 +201,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import hubfacts, orders, reads, review_columns
+from agent_hub.automerge import hubfacts, orders, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
     HAND_OVER,
     Conditions,
@@ -547,7 +551,7 @@ def _link(row: tuple[Any, ...]) -> Link:
         ended=bool(ended),
         # an `off` of any link of the pull request holds for this one too (`PULL_OFF`): the strictest setting wins
         setting=OFF if pull_off else own,
-        conditions=replace(conditions_of(stored), merge_order=merge_order is not None),
+        conditions=replace(conditions_of(stored), merge_order=merge_order is not None, self_merge=selfmerge.on()),
         mode_on=bool(mode_on),
         enabled=bool(enabled),
         identity_id=cast(UUID | None, identity_id),
@@ -1965,7 +1969,9 @@ def _readied(
     state = cast(State, decision.state)
     head_sha = state.head_sha
     outcome = readying.NOT_NOW
-    if kept is not None and head_sha is not None:
+    # a draft a session still works on is not finished (`selfmerge`): the Ready is forgotten and wanted again later
+    worked_on = selfmerge.on() and kept is not None and selfmerge.worked_on(connection, kept.repo_id, kept.number)
+    if kept is not None and head_sha is not None and not worked_on:
         outcome = readying.ordered(connection, kept.repo_id, kept.number, head_sha, head_key=decision.ready, now=now)
     if outcome == readying.RECORDED:
         if looks is not None:

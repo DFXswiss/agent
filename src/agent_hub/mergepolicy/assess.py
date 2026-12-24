@@ -9,8 +9,9 @@ The rules of a stage, in their order:
 - `feature`: exactly the conditions of auto-merge (`agent_hub.automerge.conditions.CHECKS`, ADR-695, ADR-1153,
   ADR-1276, ADR-1433) after `not_eligible`, with the same predicates - the hub's existing evaluation, not a second
   one. `not_eligible` is no rule here but the authorization: a class of ADR-1276 or a merge order of ADR-1433 is
-  `unattended`, everything else `person_order`. With the switch `finding_classes` on (`Inputs.classes`, ADR-2294) the
-  rule `merge_blockers` follows `review2`: no review record of Review 1 or Review 2 at the head names an open merge
+  `unattended`, and so is every head while the hub merges every finished pull request by itself
+  (`Conditions.self_merge`, switch `hub_self_merge`); everything else is `person_order`.
+  With the switch `finding_classes` on (`Inputs.classes`, ADR-2294) the rule `merge_blockers` follows `review2`: no review record of Review 1 or Review 2 at the head names an open merge
   blocker (`engine.HEAD_BLOCKERS`, counted at the assessed head; no record of the head is unknown); open to-dos are no
   condition. Off, the stage is exactly as before.
 - `release_staging` and `release_main`: `closed`, `draft`, `fork`, `release_head` (the approval policy's heads of the
@@ -399,7 +400,7 @@ def assess(inputs: Inputs) -> Assessment:
         rules = _feature_rules(facts, inputs.conditions, inputs.now)
         if inputs.classes:
             rules = _with_blockers(rules, inputs.open_blockers)
-        if inputs.conditions.merge_order is True or classed(facts):
+        if inputs.conditions.merge_order is True or inputs.conditions.self_merge is True or classed(facts):
             authorization = "unattended"
         verdict = _verdict(rules, authorization)
         legacy = first_missing(facts, inputs.conditions, inputs.now, enabled=True, account=True)

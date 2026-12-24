@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-15, rule of the owner; the decisions of section 9 taken on 2026-12-15 and 2026-12-16 under the owner's mandate of 2026-12-15, not by the owner, and reversible by the owner).
 Corrected by the owner on 2026-12-16: the hub also merges bug fixes and features behind a feature switch (section "Correction of 2026-12-16").
+Changed by the owner on 2026-12-24: the class holds no merge into an allowed base back any more (section "Amendment (2026-12-24)").
 Extends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge per task and pull request), its addendum of 2026-12-14 (the classes) and the owner decision of 2026-12-14 (merge by default); it weakens no condition of them.
 Builds on [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (no merge without Review 1 and a defect-free Review 2 of the merged head) and follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only).
 
@@ -208,6 +209,22 @@ The owner asked on 2026-12-21 for narrowly scoped support of that existing forma
   They run in the hub's background build of the facts (`hubfacts.build`, rule E-88); no API request path, endpoint or SQL statement changes (ADR-1191).
 - Built in: `agent_hub.automerge.declared` and `tests/platform/hub/automerge/test_declared_app.py` (with the switch files and `feature-flags.ts` of DFXswiss/app `develop` at 4ac2568 as fixtures below `tests/platform/hub/automerge/fixtures/app/`); the runbook auto-merge and CONTRIBUTING.md name the layout.
 - Alternatives considered: a switch file or layout named by the repository itself (a rule a pull request could write, rejected); a converted copy of the app's switches in `features/v1` (a shadow switch, rejected); reading the patch of `feature-flags.ts` instead of the two files (a cut patch and lines outside the list are harder to fail closed, rejected).
+
+## Amendment (2026-12-24): the class holds no merge into an allowed base back
+
+The owner, 2026-12-24, verbatim:
+
+> das naming ist falsch. der hub muss immer alles sofort mergen wenn die bedingungen erfüllt sind. ich bitte den hub nicht um einen merge. es ist sein job zu mergen
+
+This is the owner's change of the rule of 2026-12-15, for merges into an allowed base (`develop`), while the hub's switch `hub_self_merge` is on.
+
+- `not_eligible` holds no pull request back: a head in no class, or one whose declared class does not hold, merges once every other condition holds, as a pull request a merge order covers does since ADR-1433.
+- The class stays recorded information: the hub still decides it as above, keeps it in the facts and writes it into the audit.
+- No other condition changes: Review 1 and Review 2 of exactly the head, the checks, no conflict, no change request, the protected paths, forks, the freeze, `off` and a person's draft hold hold as before (ADR-695 §3, ADR-1153).
+- A finished draft is taken out of draft by the hub itself once no session of a task works on it ([the rule](../../pull-request-lifecycle.md#the-hub-merges-by-itself)).
+- Nothing changes for a release pull request into `staging` or `main`.
+- Built in: `agent_hub.automerge.selfmerge`, `conditions.Conditions.self_merge`, `hubdecide._FINISHED_DRAFTS`, migration `20261224130000_core_pull_finished_draft`.
+- Off, every decision is as before this amendment.
 
 ## Alternatives considered
 

@@ -111,6 +111,7 @@ ALL = frozenset(
         "ci_start_action",
         "github_owner_map",
         "guest_hub_link",
+        "hub_self_merge",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -239,7 +240,10 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "ci_start_action",
         "github_owner_map",
         "guest_hub_link",
+        "hub_self_merge",
     )
+    assert features.HUB_SELF_MERGE == "hub_self_merge"
+    assert features.HUB_SELF_MERGE not in features.KIND_FEATURES.values()
     assert features.GITHUB_OWNER_MAP == "github_owner_map"
     assert features.GITHUB_OWNER_MAP not in features.KIND_FEATURES.values()
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -488,7 +492,7 @@ def test_switches_of_an_environment() -> None:
             " github_mirror, github_mirror_checks_model, github_owner_map, github_write_echo,"
             " guest_hub_link, head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
-            " hub_pr_orchestration, hub_pull_facts, mac_booking,"
+            " hub_pr_orchestration, hub_pull_facts, hub_self_merge, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
             " pull_decision_read, pull_page_link, pull_records, pull_records_all_repositories, pull_records_closing,"
@@ -710,6 +714,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "ci_start_action",
                 "github_owner_map",
                 "guest_hub_link",
+                "hub_self_merge",
             }
         ),
     )
