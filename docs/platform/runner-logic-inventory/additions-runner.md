@@ -11,7 +11,7 @@
 ## Items
 
 ### AR-01  How often the device pulls its events from the hub
-- where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (765), `PERIOD_S` (103), `RETRY_FIRST_S` (104), `Inbox._wait_after` (756), `Inbox._settle` (294)
+- where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (767), `PERIOD_S` (105), `RETRY_FIRST_S` (106), `Inbox._wait_after` (758), `Inbox._settle` (296)
 - names: `agent_runner.inbox.pull:PERIOD_S`, `agent_runner.inbox.pull:RETRY_FIRST_S`
 - kind: schedule, retry-policy
 - decides: that the inbound events are pulled every 30 s, besides every pull a hint (also `reconcile` after lost hints), a reconnect, a stored key, a new scope or a pull cut at its round limit asks for, and that a failed pull or one that left a scope blocked by a failing consumer or begin, whoever started it, is tried again after 1 s, doubling up to that period (ADR-1191).
@@ -20,7 +20,7 @@
 - two devices differ: a device with another period receives prompts and settings later or earlier when a hint was lost, so the same event takes effect at different times.
 - verdict: stays
 - why: the device has to ask by itself to learn anything when no hint reaches it, as for the desired state (SE-63); the hub may send the period with the device state, but the poll itself cannot be ordered by a hub the device does not hear.
-  Since ADR-1191 the hub hints a runner of `wait.self_pull` only for the kinds a device consumes, so the device also asks by itself after a failure, which no hint ends: soon at first and ever more rarely while it lasts, never more often than once a second (`sync.backoff.Backoff`, the backoff of the connection, without jitter).
+  Since ADR-1191 the hub hints a runner of `wait.self_pull` only for the kinds a device consumes, so the device also asks by itself after a failure, which no hint ends: soon at first and ever more rarely while it lasts, the loop never more often than once a second (`sync.backoff.Backoff`, the backoff of the connection, without jitter).
 - adr538: none
 - risk: low
 

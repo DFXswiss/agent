@@ -59,16 +59,18 @@ reconcile run's verified logs added or gave back (`scopes_added`, called by `rec
 it too; a scope a pull that raised set out to cover counts as covered, so it waits for the retry below instead. A pull
 that ended at `MAX_ROUNDS` while the hub still had more, every round having moved, wakes it for the rest. The hub's
 `reconcile` hint, which it also sends after hints of the device it lost, wakes it as well (`hints_lost`, called by
-`reconcile.hints`), since a lost `events` hint is not sent again. A pull that raised, or that left a scope blocked by a failing consumer or begin, is tried again after `RETRY_FIRST_S`, then
-after twice the wait before, up to `PERIOD_S` (`sync.backoff.Backoff` without jitter); a pull without either forgets
-the wait. That holds for every pull, whoever started it (the loop, the connect hook, a start or refresh that pulls for
-itself): each pull sets the loop's next wait from its end (`Inbox.next_wait`) and ends the wait the loop is in
-(`Inbox.rearm`). A held scope (`_Held`, a key the hub has no wrap of yet) and a stopped org do not count: a stored key
-or a reconcile run wakes them. So the loop asks about a failure that lasts at most once a second at first and then ever
-more rarely, never faster than the `events` hints of a busy workgroup (one pull per 0.6 to 0.75 s before ADR-1191);
-other callers pull when they need to, not on this series. The added wait after the cause ended is never more than
-`PERIOD_S`. While only the loop pulls, it is also less than the time the failure lasted plus one second; a failing pull
-of another caller moves the same series on, so then only the bound of `PERIOD_S` holds.
+`reconcile.hints`), since a lost `events` hint is not sent again. A pull that raised, or that left a scope blocked by
+a failing consumer or begin, is tried again after `RETRY_FIRST_S`, then after twice the wait before, up to `PERIOD_S`
+(`sync.backoff.Backoff` without jitter); a pull without either forgets the wait. That holds for every pull, whoever
+started it (the loop, the connect hook, a start or refresh that pulls for itself): each pull sets the loop's next wait
+from its end (`Inbox.next_wait`) and ends the wait the loop is in (`Inbox.rearm`). A held scope (`_Held`, a key the
+hub has no wrap of yet) and a stopped org do not count: a stored key or a reconcile run wakes them.
+
+So the loop asks about a failure that lasts at most once a second at first and then ever more rarely, never faster
+than the `events` hints of a busy workgroup (one pull per 0.6 to 0.75 s before ADR-1191); other callers pull when they
+need to, not on this series. The added wait after the cause ended is never more than `PERIOD_S`. While only the loop
+pulls, it is also less than the time the failure lasted plus one second; a failing pull of another caller moves the
+same series on, so then only the bound of `PERIOD_S` holds.
 """
 
 from __future__ import annotations
