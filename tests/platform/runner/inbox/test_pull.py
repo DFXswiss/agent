@@ -734,13 +734,87 @@ def test_a_hint_during_the_refresh_keeps_the_slot_open(rig: Rig, monkeypatch: py
     asyncio.run(body())
 
 
+def test_a_refresh_that_raised_in_a_begin_keeps_no_slot(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #2462: a wraps refresh that raises inside a scope's begin (the pull goes on, `begin_failed`) keeps
+    no slot it met later in the same pull as missing; the next pull asks again and hands the held event over once the
+    hub has the wrap, without a hint."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        wg = spec.default_wg
+        spec.log.add("rotate", "alice", scope="wg", scope_id=wg, epoch=2)
+        spec.log.add("rotate", "alice", scope="org", scope_id=spec.org, epoch=2)
+        settings = seal(spec, "alice", "settings.workgroup", label="s2", epoch=2, body={"repositories": []})
+        world.add_event(wg, 1, settings)
+        profile = seal(spec, "alice", "org.profile", scope="org", label="o2", epoch=2, body={"name": "n"})
+        world.add_event(spec.org, 1, profile)
+        world.heads = True  # the workgroup is begun at its present position: the begin itself meets the held event
+        async with rig.env(world) as env:
+            recorder = Recorder(frozenset({"settings.workgroup", "org.profile"}))
+            inbox = await ready(env, recorder)
+            calls: list[str] = []
+            original = reconcile_wraps.sync_wraps
+
+            async def down(_run: Any, **_kwargs: Any) -> int:
+                calls.append("down")
+                raise wire.ResponseInvalid("wraps")
+
+            monkeypatch.setattr(reconcile_wraps, "sync_wraps", down)
+            await inbox.pull_all()
+            assert calls == ["down"]  # in the begin of the workgroup; the org scope's slot came after it
+            assert f"runner.inbox begin_failed scope={wg}" in env.log()
+            assert inbox.asked is None
+            assert inbox.missing == {}
+            monkeypatch.setattr(reconcile_wraps, "sync_wraps", original)
+            world.wraps.append(wrap_for("alice", "wg", wg, 2))
+            before = asked(env)
+            await inbox.pull_all()
+            assert asked(env) - before == 1  # asked again, no hint needed
+            assert "settings.workgroup" in [e.kind for e in recorder.seen]
+
+    asyncio.run(body())
+
+
+def test_a_slot_whose_wrap_the_refresh_left_for_later_is_not_kept(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #2462: a refresh that returns but left the slot's wrap unjudged because the logs could not be
+    refreshed (`Run.wraps_unsure`, set by `sync_wraps`, see `test_wraps_ahead.py`) keeps that slot open: the next pull
+    asks again."""
+
+    async def body() -> None:
+        world, spec = held_world()
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            original = reconcile_wraps.sync_wraps
+
+            async def unsure(run: Any, **kwargs: Any) -> int:
+                stored = await original(run, **kwargs)
+                run.wraps_unsure.add(("wg", wg, 2))
+                return stored
+
+            monkeypatch.setattr(reconcile_wraps, "sync_wraps", unsure)
+            before = asked(env)
+            await inbox.pull_all()
+            assert inbox.missing == {}
+            monkeypatch.setattr(reconcile_wraps, "sync_wraps", original)
+            await inbox.pull_all()
+            assert asked(env) - before == 2
+            assert inbox.missing == {("wg", wg, 2): 0}
+            await inbox.pull_all()
+            assert asked(env) - before == 2
+
+    asyncio.run(body())
+
+
 def test_the_missing_slots_are_bounded_and_signals_need_an_inbox(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body() -> None:
         async with rig.env() as env:
             inbox = Inbox(env.context, [])
             monkeypatch.setattr(pull, "MAX_SEEN", 1)
             inbox._note(("wg", "a", 1), found=False, refreshed=False)  # no refresh in this pull: nothing known
+            inbox._note(("wg", "a", 1), found=False, refreshed=True)  # the refresh did not return (`asked` None)
             assert inbox.missing == {}
+            inbox.asked = 0
             inbox._note(("wg", "a", 1), found=False, refreshed=True)
             inbox._note(("wg", "a", 1), found=False, refreshed=True)  # the same slot again: no clearing
             assert inbox.missing == {("wg", "a", 1): 0}
