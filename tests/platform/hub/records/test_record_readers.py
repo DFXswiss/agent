@@ -53,7 +53,10 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
       (`tests/platform/hub/coordinator/test_carry.py`, `tests/platform/hub/coordinator/test_scope.py`).
     - The tree of the merge conditions reads the review records of the head and the harms of their merge blockers
       (`merging/conditions.py`, `REVIEWS`) only while `records_decide` is on
-      (`tests/platform/hub/merging/test_merge_conditions.py`)."""
+      (`tests/platform/hub/merging/test_merge_conditions.py`).
+    - The operator's evidence report `agent-hub evaluation self-merge` reads the stored decisions and the review
+      records in one read-only snapshot (`evaluation/cli.py`, `evaluation/replay.py`, `RECORDS`): a command a person
+      runs by hand, under no switch, that writes nothing (`tests/platform/hub/evaluation/test_replay.py`)."""
     root = Path(agent_hub.__file__).parent
     found = sorted(
         str(path.relative_to(root))
@@ -64,6 +67,8 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "automerge/review_columns.py",
         "coordinator/carry.py",
         "coordinator/scope.py",
+        "evaluation/cli.py",
+        "evaluation/replay.py",
         "mergepolicy/assess.py",
         "mergepolicy/engine.py",
         "merging/conditions.py",
