@@ -18,6 +18,7 @@ from agent_cli.a38_head_class import (
     MAX_STEPS,
     MERGE,
     OTHER,
+    RECORDS_FULL,
     RESULT_COMMENT,
     RESULT_RECORD,
     SAME,
@@ -32,6 +33,7 @@ from agent_cli.a38_head_class import (
     imports_of,
     python_imports,
     scope_of,
+    reviewed_class,
     script_imports,
     start_text,
 )
@@ -619,13 +621,13 @@ def test_a_full_head_keeps_the_full_start_text_with_the_switch(history: dict) ->
 @pytest.mark.parametrize("classes", [False, True])
 @pytest.mark.parametrize("records", [False, True])
 @pytest.mark.parametrize("kind", [MERGE, MARKDOWN])
-def test_the_reduced_start_text_names_the_records_only_while_they_decide(
+def test_a_later_head_gets_no_reduced_review_while_the_records_decide(
     history: dict, kind: str, records: bool, classes: bool
 ) -> None:
-    """docs/platform/pull-request-records.md, "When the comments end": with the switch `records_decide` (`records`)
-    the reduced review reads the review records of the last reviewed head and gives its result as the record of
-    `review.verdict`, never as a comment; off, it reads the review comments and answers with the review comment. The
-    finding classes follow in either case, and only with the records they say that the review holds."""
+    """The session rules of `records_decide` (`records`): a record counts only for exactly its head, so a later head
+    gets its own Review 1 and Review 2 records in place of a reduced review; its start text is the full review's and
+    asks for the record of `review.verdict`, never a comment, and carries no verdict of the last reviewed head over.
+    Off, the reduced review reads the review comments and answers with the review comment."""
     repo = history["repo"]
     if kind == MARKDOWN:
         head = _commit(repo, {"docs/a.md": "Text.\n"}, "Docs.")
@@ -633,35 +635,41 @@ def test_the_reduced_start_text_names_the_records_only_while_they_decide(
     else:
         scope = scope_of(repo, reviewed=history["reviewed"], head=history["merged"], base=history["base"])
     text = start_text(scope, compliance=COMPLIANCE_PROMPT, number=7, classes=classes, records=records)
-    assert ("Review 1 and Review 2 records of pull request #7" in text) is records
-    assert ("Review 1 and Review 2 comments of pull request #7" in text) is not records
-    assert (RESULT_RECORD in text, RESULT_COMMENT in text) == (records, not records)
+    assert reviewed_class(scope, records=records) == (FULL if records else kind)
+    assert ("Review the complete diff of pull request #7." in text) is records
+    assert ("reduced review of head" in text) is not records
+    assert ("their verdict stands" in text) is not records
+    assert (RECORDS_FULL in text, RESULT_RECORD in text, RESULT_COMMENT in text) == (records, records, not records)
     assert ("review.verdict" in text) is records
-    if classes:
-        assert ("never hold the review" in text) is records
-        assert ("never hold the comment" in text) is not records
+    assert (CLASSES_REDUCED[0] in text) is (classes and not records)
 
 
-def test_a_full_head_names_no_records_or_comments_of_a_reduced_review(history: dict) -> None:
-    """A head that needs the full review gets the job's own prompt: `--records` changes nothing of its start text."""
+def test_a_full_head_keeps_its_start_text_and_asks_for_the_record_while_the_records_decide(history: dict) -> None:
+    """A head that needs the full review keeps its start text; with `records` it only adds the two record lines."""
     repo = history["repo"]
     head = _commit(repo, {"pkg/app.py": "VALUE = 3\n"}, "Code.")
     scope = scope_of(repo, reviewed=history["merged"], head=head, base=history["base"])
     off = start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
-    assert start_text(scope, compliance=COMPLIANCE_PROMPT, number=None, records=True) == off
+    assert reviewed_class(scope, records=True) == scope.head_class == FULL
+    assert start_text(scope, compliance=COMPLIANCE_PROMPT, number=None, records=True) == off + "\n".join(
+        [RECORDS_FULL, RESULT_RECORD, ""]
+    )
 
 
 @pytest.mark.parametrize("records", [False, True])
 def test_review_scope_command_with_records(
     history: dict, tmp_path: Path, capsys: pytest.CaptureFixture[str], records: bool
 ) -> None:
+    """With `--records` the command prints the class `full`, so the session runs both reviews, and writes the full
+    review's text without the diff of a reduced review."""
     prompt = tmp_path / "prompt.txt"
     args = ["review-scope", "--repo", str(history["repo"]), "--reviewed", history["reviewed"]]
     args += ["--head", history["merged"], "--base-sha", history["base"], "--prompt", str(prompt)]
     assert a38.main([*args, *(["--records"] if records else [])]) == 0
-    assert json.loads(capsys.readouterr().out)["class"] == MERGE
+    assert json.loads(capsys.readouterr().out)["class"] == (FULL if records else MERGE)
     written = prompt.read_text(encoding="utf-8")
     assert (RESULT_RECORD in written, RESULT_COMMENT in written) == (records, not records)
+    assert not records or "```diff" not in written
 
 
 @pytest.mark.parametrize("classes", [False, True])

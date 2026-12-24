@@ -388,22 +388,24 @@ CLASSES_REDUCED = (
 )
 """The finding classes in the start text of a reduced review while the switch ``finding_classes`` is on (the same
 rules as ``CLASSES_PROMPT`` of ``agent_hub.coordinator.texts``, for the scope of the reduced review; ADR-2294)."""
-CLASSES_REDUCED_RECORD = tuple(
-    line.replace("never hold the comment", "never hold the review") for line in CLASSES_REDUCED
-)
-"""``CLASSES_REDUCED`` while the review records decide (``records``): the record is the review, as ``CLASSES_RECORD`` of
-``agent_hub.coordinator.texts`` says it."""
-REVIEWED_COMMENTS = "read the Review 1 and Review 2 comments of {pull} that name it"
-REVIEWED_RECORDS = "read the Review 1 and Review 2 records of {pull} that name it"
-"""Where the verdict of the last reviewed head stands: its review comments, or its review records while the records
-decide (``records``, docs/platform/pull-request-records.md, "When the comments end")."""
 RESULT_COMMENT = "Answer with the result as the A38 Review 1 comment of this head."
+"""How the reviewer of a reduced review gives its result while the review comments decide."""
+RECORDS_FULL = (
+    "While the review records decide, a record counts only for exactly its head: this head gets its own Review 1 and"
+    " Review 2 records in place of a reduced review."
+)
 RESULT_RECORD = (
     "Give the result as the Review 1 record of this head with review.verdict; post no review comment, the hub refuses"
     " one while the review records decide."
 )
-"""How the reviewer gives its result: the review comment, or the record of ``review.verdict`` while the records decide
-(``records``)."""
+"""While the review records decide (``records``, the session rules of ``records_decide``): no reduced review, the full
+review of the head, and its result as the record of ``review.verdict``."""
+
+
+def reviewed_class(scope: Scope, *, records: bool = False) -> str:
+    """The class the session acts on: the head's own, but ``full`` for a reduced class while the review records decide
+    (``RECORDS_FULL``), so that the session runs both reviews of the head."""
+    return FULL if records and scope.head_class in REDUCED else scope.head_class
 
 
 def start_text(
@@ -411,25 +413,25 @@ def start_text(
 ) -> str:
     """The reviewer's start text of a reduced review (one pass); for ``full`` and ``same`` the full review's. With
     ``classes`` a reduced review's text ends with the finding classes (``CLASSES_REDUCED``), its scope unchanged. With
-    ``records`` (the hub's switch ``records_decide``) it names the review records of the last reviewed head and asks
-    for the record of ``review.verdict`` (``REVIEWED_RECORDS``, ``RESULT_RECORD``); without, the review comments
-    (``REVIEWED_COMMENTS``, ``RESULT_COMMENT``)."""
+    ``records`` (the hub's switch ``records_decide``) every head gets the full review's text, which then names its own
+    records and asks for the record of ``review.verdict`` (``RECORDS_FULL``, ``RESULT_RECORD``)."""
     pull = f"pull request #{number}" if number is not None else "this pull request"
     lines = [compliance, QUALITY_PROMPT]
-    if scope.head_class not in REDUCED:
+    if records or scope.head_class not in REDUCED:
         lines.append(f"Review the complete diff of {pull}.")
+        if records:
+            lines += [RECORDS_FULL, RESULT_RECORD]
         return "\n".join(lines) + "\n"
-    text = _reduced(scope, lines, pull, records=records) + (RESULT_RECORD if records else RESULT_COMMENT) + "\n"
-    return text + "\n".join(CLASSES_REDUCED_RECORD if records else CLASSES_REDUCED) + "\n" if classes else text
+    text = _reduced(scope, lines, pull) + RESULT_COMMENT + "\n"
+    return text + "\n".join(CLASSES_REDUCED) + "\n" if classes else text
 
 
-def _reduced(scope: Scope, lines: list[str], pull: str, *, records: bool = False) -> str:
+def _reduced(scope: Scope, lines: list[str], pull: str) -> str:
     """The start text of a reduced review without the finding classes and without the way of its result."""
-    reviewed = (REVIEWED_RECORDS if records else REVIEWED_COMMENTS).format(pull=pull)
     lines += [
         f"This is the reduced review of head {scope.head} of {pull} (A38, reduced review, ADR-1193).",
-        f"Its last reviewed head is {scope.reviewed}: {reviewed}; their verdict stands for everything this head did not"
-        " change.",
+        f"Its last reviewed head is {scope.reviewed}: read the Review 1 and Review 2 comments of {pull} that name it;"
+        " their verdict stands for everything this head did not change.",
     ]
     if scope.head_class == MARKDOWN:
         lines.append(
@@ -500,11 +502,11 @@ def _cmd_scope(args: argparse.Namespace) -> int:
         text = start_text(
             scope, compliance=COMPLIANCE_PROMPT, number=args.pr, classes=args.classes, records=args.records
         )
-        diff = diff_of(repo, scope)
+        diff = "" if args.records else diff_of(repo, scope)
         Path(args.prompt).write_text(text + ("\n```diff\n" + diff + "```\n" if diff else ""), encoding="utf-8")
     json.dump(
         {
-            "class": scope.head_class,
+            "class": reviewed_class(scope, records=args.records),
             "reviewed": scope.reviewed,
             "head": scope.head,
             "merges": scope.merges,
@@ -538,6 +540,6 @@ def add_scope_parser(sub: Any) -> None:
     scope_p.add_argument(
         "--records",
         action="store_true",
-        help="Name the review records and review.verdict instead of the review comments (switch records_decide)",
+        help="The review records decide (switch records_decide): class full and the full review with review.verdict",
     )
     scope_p.set_defaults(func=_cmd_scope)
