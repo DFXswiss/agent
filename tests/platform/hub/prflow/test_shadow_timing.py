@@ -10,7 +10,8 @@ request. The plans of the two candidate reads must use the partial indexes `core
 the view's open cycle and the shown transition read through `core_pull_change_cycle`, and `HEAD_CHANGES` head changes,
 the heads the view left, read through `core_pull_change_head`. Measured: both candidate
 statements, the view, what was recorded, the shown transition, the insert of a pass's intents and the reads of the start
-of the light checks (`prflow.start`), with a clean Review 1 on every open pull request - every call, never an average.
+of the light checks (`prflow.start`), with a clean Review 1 on every open pull request, its records and its starts
+(`_records`) - every call, never an average.
 """
 
 from __future__ import annotations
@@ -39,6 +40,8 @@ SEEDED = (
     "hub.core_check",
 )
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+RECORDED = ("hub.pull_record", "hub.core_review", "hub.core_pull_intent_run")
+"""The tables `_records` fills besides them."""
 BOUND = 0.100
 CALLS = 20
 OPEN = 3_000
@@ -140,6 +143,44 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     return repo
 
 
+def _records(owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock) -> None:
+    """A clean Review 1 record with its review row for `HEADS` heads of each open pull request, the current one among
+    them, and for the current head a marked start the hub claimed and carried out."""
+    now = clock()
+    each = (CLOSED + 1, CLOSED + OPEN)
+    head = "lpad(to_hex(CASE WHEN h = 1 THEN n ELSE n * 10 + h END), 40, '0')"
+    heads = "generate_series(%s::integer, %s::integer) AS n, generate_series(1, %s::integer) AS h"
+    owner.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+        " passes, models, blockers, todos, hints) SELECT md5(n || ':' || h)::uuid, %s, gen_random_uuid(), %s, n,"
+        f" 'review', {head}, gen_random_uuid(), gen_random_uuid(), %s, 1, 1, ARRAY['model-one'], 0, 0, 0 FROM {heads}",
+        (ORG, repo, now, *each, HEADS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects,"
+        " model_read, author, at, read_at) SELECT gen_random_uuid(), %s, %s, n, md5(n || ':' || h)::uuid, 1,"
+        f" {head}, 'no_defect', 0, true, 'dev-one', %s, %s FROM {heads}",
+        (ORG, repo, now, now, *each, HEADS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, n, lpad(to_hex(n), 40, '0'), 'ci_dispatch',"
+        " encode(sha256(('start:' || n)::bytea), 'hex'), 'live',"
+        " jsonb_build_object('records', 'true', 'cycle', %s::text), %s"
+        " FROM generate_series(%s::integer, %s::integer) AS n",
+        (ORG, repo, str(CHANGES // 20), now, *each),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT gen_random_uuid(), i.org_id, i.key, o, %s FROM hub.core_pull_intent i,"
+        " unnest(ARRAY['claimed', 'done']) AS o WHERE i.repo_id = %s AND i.kind = 'ci_dispatch'",
+        (now, repo),
+    )
+    owner.execute(
+        "ANALYZE hub.pull_record, hub.core_review, hub.core_pull, hub.core_pull_intent, hub.core_pull_intent_run"
+    )
+
+
 def _each_call(label: str, call: Callable[[], object]) -> None:
     call()  # the first call warms the plan cache, as the job's first pass does
     for index in range(CALLS):
@@ -194,7 +235,19 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
             store.record_new(writer, pull, [Intent("status", key, pull.view.head_sha, {"description": attempt})], now)
 
     _each_call("record", record)
-    # the start of the light checks (`prflow.start`): every open pull request has a clean Review 1 and no start
+    _start_calls(writer, owner, clock, migrated_db, pull)
+
+
+def _start_calls(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    migrated_db: HubDatabase,
+    pull: store.Pull,
+) -> None:
+    """The reads of the start of the light checks (`prflow.start`): every open pull request has a clean Review 1, first
+    without a start and then with one (`_records`)."""
+    repo, middle = pull.repo_id, pull.view.number
     owner.execute(
         "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect' WHERE repo_id = %s"
         " AND state = 'open'",
@@ -204,7 +257,14 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
     quiet(migrated_db, *SEEDED)
     assert len(store.unstarted(writer, 200)) == 200
     _each_call("unstarted", lambda: store.unstarted(writer, 200))
-    assert start.kept(writer, pull) is not None
+    _records(owner, repo, clock)
+    quiet(migrated_db, *SEEDED, *RECORDED)
+    found = start.kept(writer, pull)
+    assert found is not None
+    assert found.review1 == "clean"
     _each_call("kept", lambda: start.kept(writer, pull))
-    started = ("0", repo, middle, pull.view.head_sha)
+    started = (str(pull.view.cycle), repo, middle, pull.view.head_sha)
+    row = writer.execute(start._STARTED, started).fetchone()
+    assert row is not None
+    assert row[1:] == (True, False)
     _each_call("started", lambda: writer.execute(start._STARTED, started).fetchone())

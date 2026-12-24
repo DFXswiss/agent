@@ -39,7 +39,8 @@ plans the dispatch of the head's light checks at once, as the planner's own tran
 `prflow.dispatch` carries them out through the coordinator role of the shared provider (`dispatch`), without
 `hub_pr_live`; every other intent keeps the mode above. The start waits for no fresh facts (`start`): a pass plans it on
 the kept ones, takes the heads with a clean Review 1 and no planned start first, whatever the position of the cycle
-(`store.unstarted`), and records a start missing two minutes after its record as an error (`start.overdue`).
+(`store.unstarted`), and records a start still missing two minutes after it became possible as an error
+(`start.overdue`).
 """
 
 from __future__ import annotations
@@ -134,7 +135,9 @@ def decide(
         assessment, outcome = None, "stale_assessment"
     done = store.read_done(connection, pull, now, records=records)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
-    intents = (*planned.intents, *(_start(connection, pull, chain, assessment, done=done, now=now) if records else ()))
+    intents = planned.intents
+    if records:
+        intents = (*intents, *_start(connection, pull, chain, assessment, planned=intents, done=done, now=now))
     added = store.record_new(connection, pull, intents, now, mode)
     if handed is not None:
         handed.extend(handoff.hand_over(connection, pull, added, now))
@@ -143,37 +146,49 @@ def decide(
 
 
 def _start(
-    connection: Any, pull: store.Pull, chain: routes.Chain, assessment: plan.Assessment | None, *, done: Any, now: Any
+    connection: Any,
+    pull: store.Pull,
+    chain: routes.Chain,
+    assessment: plan.Assessment | None,
+    *,
+    planned: tuple[plan.Intent, ...],
+    done: plan.Done,
+    now: Any,
 ) -> list[plan.Intent]:
     """What a pass adds for the start of the light checks while the records decide (`start`): the start on the kept
-    facts, whatever their age, while the head has no fresh assessment (with one the planner plans it), and the question
-    of a head whose clean Review 1 record brought no start in time, logged as an error. Each only once per key."""
-    found: list[plan.Intent | None] = []
+    facts, whatever their age, while the head has no fresh assessment (with one the planner plans it, in `planned`), or
+    the question of a head whose clean Review 1 record brought no start in time, logged as an error. Each only once per
+    key, and never the question in the pass that plans the start."""
+    if any(plan.hub_starts(intent) for intent in planned):
+        return []
     try:
         # a savepoint: a statement that fails rolls back to here, so the pass records what the planner planned
         with connection.transaction():
-            deciding = assessment
-            if deciding is None:
+            if assessment is None:
                 pull, deciding = start.on_kept(connection, pull)
                 if deciding is not None and deciding.review1 == "clean" and done.dispatched_at is None:
                     view = pull.view
-                    found.append(
-                        plan.record_dispatch(
-                            view, chain, view.head_sha, deciding, now=now, light_seen=pull.light_seen
-                        )
+                    begun = plan.record_dispatch(
+                        view, chain, view.head_sha, deciding, now=now, light_seen=pull.light_seen
                     )
-            found.append(start.overdue(connection, pull, chain, deciding, now))
+                    if begun is not None and begun.key not in done.keys:
+                        return [begun]
+            else:
+                deciding = start.settled(pull, assessment)
+            question = start.overdue(connection, pull, chain, deciding, now)
     except Exception:  # the next pass tries again
         LOG.exception("prflow.shadow start repo=%s number=%d failed", pull.repo_id, pull.view.number)
         return []
-    new = [intent for intent in found if intent is not None and intent.key not in done.keys]
-    for intent in new:
-        if intent.kind == "ask":
-            LOG.error(
-                "prflow start missing repo=%s number=%d head=%s: a clean Review 1 record and no light checks after %d s",
-                pull.full_name, pull.view.number, intent.head_sha, start.START_SECONDS,
-            )  # fmt: skip
-    return new
+    if question is None or question.key in done.keys:
+        return []
+    LOG.error(
+        "prflow start missing repo=%s number=%d head=%s: a clean Review 1 and no light checks after %d s",
+        pull.full_name,
+        pull.view.number,
+        question.head_sha,
+        start.START_SECONDS,
+    )
+    return [question]
 
 
 @dataclass(frozen=True)
@@ -241,6 +256,7 @@ def sweep(context: Any) -> dict[str, int]:
         return {}
     now = context.clock()
     known = chains()
+    start.forget(now)
     with transaction(context.pool) as connection:
         opened, ended = store.candidates(connection, SWEEP_LIMIT, now, _after[0])
         waiting = store.unstarted(connection, SWEEP_LIMIT) if switches.enabled(RECORDS_DECIDE) else []

@@ -1,5 +1,5 @@
-"""What the start of the light checks on a clean Review 1 record needs, and no more (docs/platform/pull-request-records.md,
-"What follows a record instead of a comment").
+"""What the start of the light checks on a clean Review 1 record needs, and no more
+(docs/platform/pull-request-records.md, "What follows a record instead of a comment").
 
 Every other step of the flow is decided on fresh facts of the head (`facts.FactsAssessor`, `hubfacts.fresh`): none older
 than the reader's newest change, none while the reader has no budget. The start cannot wait for them. The record's own
@@ -16,14 +16,26 @@ on what cannot go out of date, or on rows the hub always holds:
   head, whose checks ran, only name what the trusted lifecycle requires;
 - a person's hold as the kept facts name it, until the record of the head is newer (`review_columns.released`).
 
-`StartAssessor` answers the fresh assessment where there is one, else this narrower one (`kept`). It allows neither
-Ready nor the merge and approves nothing, and only the start uses it: the record's transaction and the passes, which plan
-it (`jobs`), and the job that carries it out (`dispatch`).
+Two limits follow: a hold set after the kept facts were built is not known, and neither is a run started by hand after
+them in a repository whose light workflows `light.RUNS` does not name, whose light checks may then run twice.
 
-`overdue`: a clean Review 1 record older than `START_SECONDS` without a start the hub carried out and without a run is an
-error. It is recorded once per head and open cycle as the question `ask` with the reason `light_not_started`, which the
-view of the intents shows (`GET /v1/orgs/{org}/pr-intents`), and logged as an error. The start still follows as soon as
-the hub can send it.
+What the hub could not read is unknown (`light` `unreadable`), never "no start belongs": facts whose build could not
+read the checks or the workflow runs (`hubfacts.LIGHT_UNREAD`, `checks_read`), and facts of an earlier head without the
+trusted configuration. An unknown head gets no start on a guess, a start planned before waits for the next pass instead
+of ending `stale`, and the question of `overdue` follows.
+
+`StartAssessor` answers the fresh assessment where there is one, else this narrower one (`kept`). It allows neither
+Ready nor the merge and approves nothing, and only the start uses it: the record's transaction and the passes, which
+plan it (`jobs`), and the job that carries it out (`dispatch`).
+
+`overdue`: a head with a clean Review 1 record that got no start within `START_SECONDS` of the moment a start became
+possible is an error. It is recorded once per head and open cycle as the question `ask` with the reason
+`light_not_started`, which the view of the intents shows (`GET /v1/orgs/{org}/pr-intents`), and logged as an error. The
+start still follows while the hub can send it (`store.LIVE_WINDOW`). The moment is the latest of the record, the planned
+start, the last reopening, and the last pass that saw no start belong to the head (`BLOCKED`: a hold, a conflict, light
+checks that are not missing). A start counts as carried out as `store.read_done` counts it, once it is claimed: its call
+may have been sent, and a run that never comes is the planner's `ci_recover`. One that was refused, failed or ended
+`stale` was not carried out.
 """
 
 from __future__ import annotations
@@ -32,8 +44,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import hubfacts, review_columns
+from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light
 from agent_hub.mergepolicy import inputs
 
@@ -42,37 +56,52 @@ from .plan import Assessment, Intent, LightState
 from .store import Pull
 
 START_SECONDS = 120
-"""How long after its record a clean Review 1 may stay without a start before that is an error."""
+"""How long a head may stay without a start once one is possible before that is an error."""
 NOT_STARTED = "light_not_started"
 """The reason of the question `overdue` records."""
+BLOCKED: dict[tuple[UUID, int, str], datetime] = {}
+"""The last pass that saw no start belong to a head, by repository, number and head; only the last `START_SECONDS`
+(`forget`). It lives in this process: after a restart the time runs from the hub's rows alone."""
 _COLUMNS = slice(13, 13 + review_columns.COUNT)
 """The review columns in a row of `facts._FACTS_RECORDED`."""
 _STARTED = (
-    "SELECT x.at, EXISTS (SELECT 1 FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id"
-    " AND r.key = i.key AND r.outcome = 'done' WHERE i.repo_id = x.repo_id AND i.number = x.number"
-    " AND i.head_sha = x.head_sha AND i.kind IN ('ci_dispatch', 'ci_recover') AND (i.detail ->> 'records') = 'true'"
-    " AND COALESCE(i.detail ->> 'cycle', '0') = %s),"
+    "SELECT GREATEST(x.at, s.planned_at, (SELECT max(c.at) FROM hub.core_pull_change c WHERE c.repo_id = x.repo_id"
+    " AND c.number = x.number AND c.kind = 'reopened')), COALESCE(s.sent, false),"
     " (SELECT (f.facts ->> 'fork')::boolean FROM hub.core_pull_facts f WHERE f.repo_id = x.repo_id"
     " AND f.number = x.number)"
-    " FROM hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id"
+    " FROM hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id CROSS JOIN LATERAL ("
+    "SELECT max(i.recorded_at) FILTER (WHERE i.kind = 'ci_dispatch') AS planned_at, bool_or("
+    "EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key"
+    " AND r.outcome NOT IN ('claimed', 'done'))) AS sent"
+    " FROM hub.core_pull_intent i WHERE i.repo_id = x.repo_id AND i.number = x.number AND i.head_sha = x.head_sha"
+    " AND i.kind IN ('ci_dispatch', 'ci_recover') AND (i.detail ->> 'records') = 'true'"
+    " AND COALESCE(i.detail ->> 'cycle', '0') = %s) s"
     " WHERE x.repo_id = %s AND x.number = %s AND x.head_sha = %s AND x.kind = 'review' AND x.run = 1"
     " AND v.result = 'no_defect'"
 )
-"""The time of the clean Review 1 record of the head, whether the hub carried a start of it out in the open cycle, and
-whether the pull request is a fork's: at most one record (`pull_record_review`), each part by its key."""
+"""When a start of the head with a clean Review 1 record became possible by the hub's rows, whether the hub carried one
+out in the open cycle, and whether the pull request is a fork's (module docstring): at most one record
+(`pull_record_review`), each part by its key."""
 
 
 def _light(row: Any, found: Mapping[str, Any], pull: Pull) -> LightState:
-    """The light checks of the head as the start may know them (module docstring); `pending` where nothing is to be
-    started: a run was seen, or the facts of exactly the head say that none is missing."""
+    """The light checks of the head as the start may know them (module docstring): `pending` where nothing is to be
+    started, a run was seen or the facts of exactly the head say that none is missing; `unreadable` for unknown."""
     if pull.light_seen:
         return "pending"
     if row[1] == row[0]:
-        return "missing" if found.get("light_missing") is True else "pending"
+        if found.get("light_missing") is True:
+            return "missing"
+        return "unreadable" if row[10] is not True or found.get(hubfacts.LIGHT_UNREAD) is True else "pending"
     policy = found.get(inputs.KEY)
     config = policy.get("config") if isinstance(policy, Mapping) else None
-    lifecycle = config.get("lifecycle") if isinstance(config, Mapping) else None
-    required = lifecycle.get("required_workflows") if isinstance(lifecycle, Mapping) else None
+    if not isinstance(config, Mapping):
+        return "unreadable"
+    try:
+        required, _names = checks.required_lifecycle(config, pull.view.base, frozenset(pull.view.labels))
+    except (KeyError, TypeError):  # a kept configuration out of form is unread
+        return "unreadable"
     return "missing" if required else "not_required"
 
 
@@ -87,9 +116,7 @@ def kept(connection: Any, pull: Pull) -> Assessment | None:
         return None
     columns = row[_COLUMNS]
     first, second = review_columns.words(columns)
-    held = found.get("draft_hold") == "held" and not review_columns.released(
-        found.get(review_columns.HELD_AT), columns
-    )
+    held = found.get("draft_hold") == "held" and not review_columns.released(found.get(review_columns.HELD_AT), columns)
     return Assessment(
         head_sha=str(row[0]),
         review1=facts._review(first),
@@ -101,38 +128,64 @@ def kept(connection: Any, pull: Pull) -> Assessment | None:
     )
 
 
+def settled(pull: Pull, found: Assessment) -> Assessment:
+    """A fresh assessment as the start reads it: its light checks are unknown where the build could not read them,
+    unless the reader's own rows show a run."""
+    return found if found.light_read or pull.light_seen else replace(found, light="unreadable")
+
+
 @dataclass(frozen=True)
 class StartAssessor:
-    """The assessor of the start of the light checks (module docstring), only while the review records decide."""
+    """The assessor of the start of the light checks (module docstring), only while the review records decide; None
+    while they are unknown, so the start waits for a later pass."""
 
     def assess(self, connection: Any, pull: Pull) -> Assessment | None:
         fresh = facts.FactsAssessor(records=True).assess(connection, pull)
-        return kept(connection, pull) if fresh is None else fresh
+        found = kept(connection, pull) if fresh is None else settled(pull, fresh)
+        return None if found is None or found.light == "unreadable" else found
 
 
 def on_kept(connection: Any, pull: Pull) -> tuple[Pull, Assessment | None]:
-    """`kept` with the pull request it is of: an assessment on kept facts exists only for a head of the repository's own,
-    so a view that counts as a fork's only because the facts are of an earlier head is corrected."""
+    """`kept` with the pull request it is of: an assessment on kept facts exists only for a head of the repository's
+    own, so a view that counts as a fork's only because the facts are of an earlier head is corrected."""
     found = kept(connection, pull)
     return (pull if found is None else replace(pull, view=replace(pull.view, fork=False))), found
 
 
-def overdue(
-    connection: Any, pull: Pull, chain: routes.Chain, found: Assessment | None, now: datetime
-) -> Intent | None:
-    """The question of a head whose clean Review 1 record brought no start in time (module docstring); None where no start
-    belongs: a run was seen, the assessment names light checks that are not missing or a hold, a conflict, a fork, no
-    ordinary route, or a repository whose light checks the platform runs itself (`light.PLATFORM`)."""
+def forget(now: datetime) -> None:
+    """Drop the entries of `BLOCKED` that no longer move the moment of any head."""
+    for key in [key for key, at in BLOCKED.items() if now - at >= timedelta(seconds=START_SECONDS)]:
+        del BLOCKED[key]
+
+
+def _belongs(pull: Pull, chain: routes.Chain, found: Assessment | None) -> bool:
+    """Whether a start belongs to the head: not to a run that was seen, a hold, a conflict, light checks the assessment
+    says are not missing, another route than the ordinary one, or a repository whose light checks the platform runs
+    itself (`light.PLATFORM`). Unknown facts (no assessment, `unreadable`) say nothing against it."""
     view = pull.view
     if view.tied or view.state != "open" or view.conflict or pull.light_seen or light.platform_runs(view.repo):
-        return None
-    if found is not None and (found.review1 != "clean" or found.light != "missing" or found.holds):
-        return None
+        return False
+    if found is not None and (
+        found.review1 != "clean" or found.light not in ("missing", "unreadable") or bool(found.holds)
+    ):
+        return False
     step = routes.classify(chain, head_ref=view.head_ref, base=view.base, fork=False)
-    if step.kind != "ordinary" or chain.is_long_lived(view.head_ref):
+    return step.kind == "ordinary" and not chain.is_long_lived(view.head_ref)
+
+
+def overdue(connection: Any, pull: Pull, chain: routes.Chain, found: Assessment | None, now: datetime) -> Intent | None:
+    """The question of a head whose clean Review 1 record brought no start in time (module docstring); None where no
+    start belongs (`_belongs`), which is kept in `BLOCKED`, and for a fork's head."""
+    view = pull.view
+    head = (pull.repo_id, view.number, view.head_sha)
+    if not _belongs(pull, chain, found):
+        BLOCKED[head] = now
         return None
-    row = connection.execute(_STARTED, (str(view.cycle), pull.repo_id, view.number, view.head_sha)).fetchone()
-    if row is None or row[1] or row[2] is True or now - row[0] < timedelta(seconds=START_SECONDS):
+    row = connection.execute(_STARTED, (str(view.cycle), *head)).fetchone()
+    if row is None or row[1] or row[2] is True:
+        return None
+    possible = max(row[0], BLOCKED.get(head, row[0]))
+    if now - possible < timedelta(seconds=START_SECONDS):
         return None
     key = plan.intent_key(view.repo, view.number, view.head_sha, "ask", f"{NOT_STARTED}{plan.cycle_attempt(view)}")
     return Intent("ask", key, view.head_sha, {"reason": NOT_STARTED, "cycle": str(view.cycle)})

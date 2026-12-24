@@ -1,5 +1,5 @@
-"""U-HUB-prflow start on the record, on PostgreSQL (docs/platform/pull-request-records.md, "What follows a record instead
-of a comment"; `agent_hub.prflow.start`): a clean Review 1 record starts the light checks of its head within two
+"""U-HUB-prflow start on the record, on PostgreSQL (docs/platform/pull-request-records.md, "What follows a record
+instead of a comment"; `agent_hub.prflow.start`): a clean Review 1 record starts the light checks of its head within two
 minutes, also while the reader's kept facts are out of date and no build comes.
 
 The replay is the evidence of 2026-12-24 (production at 6b468e96): six heads of four core repositories got a clean
@@ -39,9 +39,9 @@ CASES = {
 }
 """The heads without a start and their repositories; the light checks were started by hand at 12:08 UTC."""
 STATES = ("current", "aged", "changed", "throttled", "moved", "failed")
-"""What the kept facts are when the record comes: `current` ones, which the record's own review row makes stale; built too
-long ago; older than a change of a check; current while the reader has no budget; of the head before; and current ones
-beside a failed build."""
+"""What the kept facts are when the record comes: `current` ones, which the record's own review row makes stale; built
+too long ago; older than a change of a check; current while the reader has no budget; of the head before; and current
+ones beside a failed build."""
 LIGHT = [".github/workflows/ci.yml"]
 LISTED = frozenset({AGENT, APP})
 """The repositories `light.LIGHT` names; the others take the workflows of their trusted file."""
@@ -52,6 +52,7 @@ def _positions(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every test starts as a hub that just started: the positions of the passes live in its memory only."""
     monkeypatch.setattr(jobs, "_after", [store.FIRST])
     monkeypatch.setattr(dispatch, "RESUME", [None])
+    monkeypatch.setattr(start, "BLOCKED", {})
 
 
 def _scene(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: str) -> Scene:
@@ -96,14 +97,14 @@ def _facts(owner: psycopg.Connection[Any], scene: Scene, state: str = "current",
 
 
 def _passes(
-    pool: Pool, start: datetime, monkeypatch: pytest.MonkeyPatch, dispatcher: Dispatching, *, first: int, last: int
+    pool: Pool, begin: datetime, monkeypatch: pytest.MonkeyPatch, dispatcher: Dispatching, *, first: int, last: int
 ) -> dict[UUID, int]:
-    """The passes of both jobs from `first` to `last` seconds after `start` at their intervals, the slowest order (the
+    """The passes of both jobs from `first` to `last` seconds after `begin` at their intervals, the slowest order (the
     dispatch job before the planner's pass of the same second); each organization's first start by its second."""
     monkeypatch.setattr(dispatch, "DISPATCHER", [dispatcher])
     begun: dict[UUID, int] = {}
     for second in range(first, last + 1, int(dispatch.INTERVAL_SECONDS)):
-        at = start + timedelta(seconds=second)
+        at = begin + timedelta(seconds=second)
         context = SimpleNamespace(pool=pool, clock=lambda at=at: at, config=SimpleNamespace(features=FLOW))
         dispatch.sweep(context)
         for write in dispatcher.writes:
@@ -199,6 +200,134 @@ def test_nothing_starts_and_nothing_is_an_error_where_no_start_belongs(
     assert [_asked(owner, scene) for scene in (fork, held, ran, blocked, platform)] == [[], [], [], [], []]
 
 
+UNREAD: dict[str, tuple[str, str]] = {
+    "runs unread": ("aged", 'facts = facts || \'{"light_missing": false, "light_unread": true}\''),
+    "checks unread": ("aged", "facts = facts || '{\"light_missing\": false}', checks_read = false"),
+    "fresh, runs unread": ("current", 'facts = facts || \'{"light_missing": false, "light_unread": true}\''),
+    "earlier head without configuration": ("moved", 'facts = facts || \'{"merge_policy": {"config": null}}\''),
+}
+"""Kept facts whose build could not read what the start needs: their state and what the build kept instead."""
+
+
+def _unread(owner: psycopg.Connection[Any], scene: Scene, name: str) -> None:
+    state, changed = UNREAD[name]
+    _facts(owner, scene, state)
+    owner.execute(f"UPDATE hub.core_pull_facts SET {changed} WHERE repo_id = %s".encode(), (scene.repo,))
+
+
+@pytest.mark.parametrize("name", list(UNREAD))
+def test_unread_facts_are_unknown_and_never_mean_that_no_start_belongs(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    """Nothing starts on a guess, the missing start is an error after two minutes, and it follows once the facts read;
+    a start planned before the unread build waits for the next one instead of ending `stale`."""
+    now = datetime.now(UTC)
+    unplanned, planned = _scene(writer, owner, AGENT), _scene(writer, owner, AGENT)
+    _facts(owner, planned)
+    decide(writer, review(planned, at=now), FLOW, now=now)
+    assert _dispatches(owner) == 1
+    with monkeypatch.context() as ending:
+        ending.setattr(jobs, "plan_record", lambda *_args, **_kwargs: jobs.RecordPlan("none"))
+        decide(writer, review(unplanned, at=now), FLOW, now=now)
+    scenes = (unplanned, planned)
+    for scene in scenes:
+        _unread(owner, scene, name)
+    dispatcher = Dispatching(listed=LISTED)
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60) == {}
+    assert [_asked(owner, scene) for scene in scenes] == [[], []]
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=90, last=120) == {}
+    assert [_asked(owner, scene) for scene in scenes] == [["light_not_started"], ["light_not_started"]]
+    for scene in scenes:
+        _facts(owner, scene, "aged")
+    assert set(_passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=240)) == {s.org for s in scenes}
+
+
+def test_the_two_minutes_run_from_when_a_start_became_possible(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person's hold ends five minutes after the record. The pass that plans the start then asks nothing, nor does a
+    pass within two minutes of it; the same holds while the facts of the head do not say whether a start is needed."""
+    now = datetime.now(UTC)
+    known, unknown = _scene(writer, owner, AGENT), _scene(writer, owner, AGENT)
+    scenes = (known, unknown)
+    for scene in scenes:
+        _facts(owner, scene, "aged", draft_hold="held")
+        decide(writer, review(scene, at=now), FLOW, now=now)
+    held = Dispatching("no_provider", listed=LISTED)
+    _passes(hub_pool, now, monkeypatch, held, first=0, last=300)
+    assert _dispatches(owner) == 0
+    _facts(owner, known, "aged")
+    _unread(owner, unknown, "runs unread")
+    _passes(hub_pool, now, monkeypatch, held, first=360, last=360)
+    assert _dispatches(owner) == 1
+    assert [_asked(owner, scene) for scene in scenes] == [[], []]
+    _passes(hub_pool, now, monkeypatch, held, first=420, last=420)
+    # the last pass that saw the hold was at 300 s; the known head's start was planned at 360 s
+    assert [_asked(owner, scene) for scene in scenes] == [[], ["light_not_started"]]
+    _passes(hub_pool, now, monkeypatch, held, first=480, last=480)
+    assert [_asked(owner, scene) for scene in scenes] == [["light_not_started"], ["light_not_started"]]
+
+
+def test_a_reopened_pull_request_gets_its_two_minutes_anew(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    reopened = now + timedelta(minutes=5)
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
+        " VALUES (gen_random_uuid(), %s, %s, %s, %s, 'reopened', 'open', 'reconcile')",
+        (scene.org, scene.repo, NUMBER, reopened),
+    )
+    pull, chain = _pull(owner, scene), jobs.chains()[AGENT]
+    assert pull.view.cycle == 1
+    late = reopened + timedelta(seconds=start.START_SECONDS)
+    assert start.overdue(owner, pull, chain, None, late - timedelta(seconds=1)) is None
+    assert start.overdue(owner, pull, chain, None, late) is not None
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "missing"),
+    [
+        ((), True),
+        (("claimed",), False),  # the call may have been sent; a run that never comes is the planner's recovery
+        (("claimed", "done"), False),
+        (("claimed", "refused:github_422"), True),
+        (("claimed", "failed"), True),
+        (("stale",), True),
+    ],
+)
+def test_only_a_start_that_may_have_been_sent_counts_as_carried_out(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], outcomes: tuple[str, ...], missing: bool
+) -> None:
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    for outcome in outcomes:
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) SELECT gen_random_uuid(), org_id,"
+            " key, %s, %s FROM hub.core_pull_intent WHERE repo_id = %s AND kind = 'ci_dispatch'",
+            (outcome, now, scene.repo),
+        )
+    late = now + timedelta(seconds=start.START_SECONDS)
+    found = start.overdue(owner, _pull(owner, scene), jobs.chains()[AGENT], None, late)
+    assert (found is not None) is missing
+
+
+def test_the_heads_seen_without_a_start_are_forgotten_after_two_minutes() -> None:
+    now = datetime.now(UTC)
+    old, new = (UUID(int=1), 1, HEAD), (UUID(int=1), 2, HEAD)
+    start.BLOCKED.update({old: now - timedelta(seconds=start.START_SECONDS), new: now})
+    start.forget(now)
+    assert list(start.BLOCKED) == [new]
+
+
 def _pull(owner: psycopg.Connection[Any], scene: Scene) -> store.Pull:
     pull = store.read_pull(owner, scene.repo, NUMBER)
     assert pull is not None
@@ -239,12 +368,27 @@ def test_the_kept_facts_answer_only_what_cannot_go_out_of_date(
 
 
 @pytest.mark.parametrize(
-    "policy",
-    [None, {}, {"config": None}, {"config": {"lifecycle": None}}, {"config": {"lifecycle": {"required_workflows": []}}}],
-)
-def test_facts_of_an_earlier_head_without_a_required_light_check_require_none(policy: Any) -> None:
-    pull: Any = SimpleNamespace(light_seen=False)
-    assert start._light((OTHER, HEAD), {inputs.KEY: policy}, pull) == "not_required"
+    ("policy", "light"),
+    [
+        (None, "unreadable"),
+        ({}, "unreadable"),
+        ({"config": None}, "unreadable"),
+        ({"config": {"lifecycle": {}}}, "unreadable"),  # out of form
+        ({"config": {}}, "not_required"),  # the repository has no trusted file
+        ({"config": {"lifecycle": None}}, "not_required"),
+        ({"config": {"lifecycle": {"required_workflows": []}}}, "not_required"),
+        ({"config": {"lifecycle": {"required_workflows": LIGHT}}}, "missing"),
+        ({"config": {"lifecycle": {"required_workflows": [], "conditional_workflows": [
+            {"workflow": LIGHT[0], "base_branches": ["develop"], "labels_any": []}]}}}, "missing"),
+        ({"config": {"lifecycle": {"required_workflows": [], "conditional_workflows": [
+            {"workflow": LIGHT[0], "base_branches": ["main"], "labels_any": ["web"]}]}}}, "missing"),
+        ({"config": {"lifecycle": {"required_workflows": [], "conditional_workflows": [
+            {"workflow": LIGHT[0], "base_branches": ["main"], "labels_any": ["other"]}]}}}, "not_required"),
+    ],
+)  # fmt: skip
+def test_facts_of_an_earlier_head_name_what_the_base_requires_or_nothing_at_all(policy: Any, light: str) -> None:
+    pull: Any = SimpleNamespace(light_seen=False, view=SimpleNamespace(base="develop", labels=("web",)))
+    assert start._light((OTHER, HEAD), {inputs.KEY: policy}, pull) == light
 
 
 def test_a_missing_start_is_an_error_only_where_a_start_belongs(
@@ -273,6 +417,8 @@ def test_a_missing_start_is_an_error_only_where_a_start_belongs(
     _facts(owner, scene)
     found = start.kept(owner, pull)
     assert found is not None
+    assert start.overdue(owner, pull, chain, found, late) is None  # the conflict and the others above were just seen
+    start.BLOCKED.clear()
     assert start.overdue(owner, pull, chain, found, late) is not None
     for changes in ({"review1": "missing"}, {"light": "passed"}, {"holds": ("draft_hold:held",)}):
         other: Any = replace(found, **changes)

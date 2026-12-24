@@ -121,6 +121,16 @@ def test_config_subset_keeps_the_light_workflows_where_the_file_names_them() -> 
     assert "light_workflows" not in inputs.config_subset(CONFIG)["lifecycle"]
 
 
+def test_config_subset_keeps_the_conditional_workflows_where_the_file_names_one() -> None:
+    """The start of the light checks reads them from facts of an earlier head (`prflow.start`)."""
+    conditional = [{"workflow": ".github/workflows/web.yml", "base_branches": ["develop"], "labels_any": ["web"]}]
+    named = {"lifecycle": {**CONFIG["lifecycle"], "conditional_workflows": conditional}}  # type: ignore[dict-item]
+    assert inputs.config_subset(named)["lifecycle"]["conditional_workflows"] == conditional
+    for absent in ({}, {"conditional_workflows": []}):
+        lifecycle = {**CONFIG["lifecycle"], **absent}  # type: ignore[dict-item]
+        assert "conditional_workflows" not in inputs.config_subset({"lifecycle": lifecycle})["lifecycle"]
+
+
 def test_required_contexts_of_every_rule() -> None:
     rules = [
         *GATE_RULES,
