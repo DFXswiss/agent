@@ -432,8 +432,9 @@ It must work in production as it is now, without the relay.
 
 ### Owner order
 
-The owner ordered on 2026-12-24 that the organization DFX can hold several subscriptions of the second program and that the platform uses all of them for everybody in the organization, exactly as it does with the organization's first-program subscriptions.
-The owner's standing rule in it: the subscriptions of both programs are treated exactly alike, with no difference in handling.
+This section paraphrases the owner's order of 2026-12-24; it quotes no words of it.
+The organization DFX can hold several subscriptions of the second program, and the platform uses all of them for everybody in the organization, exactly as it does with the organization's first-program subscriptions.
+The owner's standing rule in it, paraphrased as well: the subscriptions of both programs are treated exactly alike, with no difference in handling.
 It supersedes the sentence "one record per organization, not a list" of the amendment of 2026-12-21 (decision 1).
 
 ### Defect
@@ -448,8 +449,10 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    - `credential_primary_check`: a record of this kind that is not primary belongs to an organization; a person keeps one login of it, the primary one.
 2. It writes no stored record: the organization's existing record keeps its ID, its bytes, its version and its primary mark, so it needs no new login, and the orders of running sessions, which name its ID, stay valid.
 3. The trigger function `subscription_transfer_item_further` marks a transfer item of a further record of either program, so the bound of a start counts both; an item of a primary record stays unmarked.
+   Its `EXISTS` probe stays one probe of the primary key of `hub.credential` per inserted item, with a filter that names one more kind.
 4. No route, no command and no page creates a further record.
-   The previous hub code, which reads the primary one only, runs on this schema unchanged.
+   The previous hub code runs on this schema unchanged: every reader that chooses a record reads the primary one only.
+   The readers that take every record of an owner (`orgowned.rotate_org`, the addresses, `verdict._WARM`) choose none.
 
 ### Built: the hub chooses among the records
 
@@ -506,7 +509,7 @@ These points bind the changes that build the rest; "Not built" below names what 
    The existing record keeps working on every runner through the older endpoint, and a `program.login` that names no record means the primary one.
    A device's list of subscriptions names records of the second program only when the device asks for them.
 7. **The switch.**
-   The feature switch `org_program_subscriptions` guards only the creation of a further record; every reader handles several whatever the switch, so switching it off strands none.
+   The feature switch `org_program_subscriptions` guards only the creation of a further record; every reader that chooses a record handles several whatever the switch, so switching it off strands none.
    It goes on in an environment only once every device that holds an organization's credential key announces the feature of point 6: an older device that is elected to renew would leave a further record unrenewed.
 8. **One account, one record.**
    The hub cannot see that two records are logins of one account, which share one quota; the admin's client, which opens them, refuses such a login or move with its reason.
@@ -520,13 +523,17 @@ The session that runs this task took these decisions under the owner's order; th
   This replaces variant B of 2026-12-22 for the organization's records (decision 3 of the amendment "held exactly like the first-program subscriptions") once it is built; until then `usage.polling.reads_family` decides.
   Both programs move to [KONZEPT E-95](../KONZEPT.md#e-95) together at gate 3.
 - **The precedence is the first program's.**
-  The order says to follow the first program's rule where the two differ, and they do: the first program takes the owner's own subscription first and the organization's by comparing their figures.
-  Both programs then go through one code path with the same settings, not a copy; the reason `quota` still needs that nothing usable is left.
-  Until it is built, the organization's record comes first (decision 3 of the amendment of 2026-12-21).
+  The order says to follow the first program's rule where the two differ, and they do.
+  The second program goes through the first program's walk unchanged, one code path and not a copy: with its crossing rule (`access.barred`), the person's setting `fallback_own_to_dfx` and the task's consent.
+  By that rule a member who has an own subscription of the family gets the organization's only with the setting or the consent; then the higher selection figure decides between them.
+  A member without an own one, or whose own one is refused or needs a login, gets the organization's.
+  The consequence: a member whose own login of the family is used up and who has neither the setting nor the consent is not served by the organization's records, even while one is free; a Review 2 of that member's task then falls back to the base's model.
+  `review_child._access` decides by the same function as the walk, so that fallback is recorded with its reason at the request, not only when the reviewer starts.
+  Until the change that builds the precedence, today's order stays: the organization's records come first, then the owner's own (decision 3 of the amendment of 2026-12-21).
 - **A deferred record serves when nothing else is free.**
   The first program lets a new session wait there; an organization's only record of the second program serves while it is deferred, and an organization that holds several is not worse off.
   Both programs meet when the second one goes through the first one's walk.
-- **The further records are read by a second statement, only for a device that opens them**, so an organization with one record runs exactly the statements it ran before.
+- **The further records are read by a second statement, only for a device that opens them**, so on every other device the choice reads the primary record alone, as before.
 - **The sentence "one record per organization, not a list" is superseded** by the order itself.
 - **The web offers for both programs what it offers for the first one**: the list, the login and the mailbox actions.
   Managing an organization's subscriptions fully in the web is separate work for both programs.
