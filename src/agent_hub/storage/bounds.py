@@ -438,6 +438,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),
         "device_response": ("entity", "the responses of a request"),
+        "request_binding": ("entity", "at most one per login request whose write was stored: the record it named"),
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
         "org_member": ("entity", "one per member of an org"),

@@ -16,6 +16,7 @@ and a request without an admin get nothing. No central executor and no relay exi
 from __future__ import annotations
 
 import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -1398,7 +1399,7 @@ def test_a_bound_login_never_moves_while_its_request_is_open(desk: Any) -> None:
     client = desk.client(scene.device)
     written = desk.record(second, KIND, author=scene.device, version=2, record_id=record_id, body=PROGRAM_LOGIN)
     assert _device_put(client, second, written, 1, request_id).json() == {"version": 2}
-    assert studio.rows("SELECT credential_id::text FROM hub.device_request WHERE id = %s", request_id) == [(record_id,)]
+    assert _binding(studio, request_id) == [(record_id,)]
     job = _job(studio, second, "to_org", record_id)
     moved = _record(studio, second, version=3, record_id=record_id)
     refused = _item(studio, second, job, moved, 2)
@@ -1439,34 +1440,21 @@ def test_an_open_login_request_of_the_organization_holds_the_way_back(desk: Any)
     assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "user")]
 
 
-def test_a_login_request_bound_to_another_record_writes_nothing(desk: Any) -> None:
-    """`requests.store.bind_record` stays the hub's second guard: a `program.login` bound to another record (seeded
-    here, as no move can pass an open request any more) refuses a write that names a new record
-    (`400 request_invalid`, pointer `/record/header/id`), and the write rolls back - no record is stored."""
-    studio = Studio(desk)
-    scene = studio.scene
-    second = studio.promote(scene.writer)
-    _first_key(studio, second)
-    program_device(desk, scene.device)
-    request_id = _login(studio, second)
-    studio.execute("UPDATE hub.device_request SET credential_id = %s WHERE id = %s", uuid7(), request_id)
-    refused = _store(studio, _record(studio, scene.device), 0, request_id=request_id)
-    assert (refused.status_code, refused.json()) == (
-        400,
-        {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}},
-    )
-    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
+OTHER_RECORD = (400, {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}})
+"""The answer to a login's write that names another record than the one its request is bound to (`bind_record`)."""
+BOUND_IN_ROW = "UPDATE hub.device_request SET credential_id = %s WHERE id = %s"
+"""A binding in the request's own row, as the hub of #2325 and the previous hub code write it."""
 
 
-def test_a_login_write_never_waits_for_a_request_another_transaction_holds(
-    desk: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review 2 of #2325 at edf46f23, finding 1: a device's final response, the expiry and a new request lock request
-    rows and then take the audit lock, while the login's write took the audit lock (`records.put_record`) and then
-    waited for its request's row in `bind_record` - a deadlock. The write now locks its request without waiting: while
-    another transaction holds the row for all its attempts, each attempt rolls back and pauses (`HELD_PAUSES`), and the
-    last one is `503 unavailable` with `Retry-After: 1`; the write holds the audit lock no more and stored nothing.
-    Once the row is free, the same write is stored and binds the request."""
+def _binding(studio: Studio, request_id: str) -> list[tuple[Any, ...]]:
+    """The binding of a login request in `hub.request_binding` (migration `20261224005232_request_binding`)."""
+    return studio.rows("SELECT credential_id::text FROM hub.request_binding WHERE request_id = %s", request_id)
+
+
+def test_a_login_write_binds_its_request_outside_the_request_row(desk: Any) -> None:
+    """The write of the organization's record answering an admin's `program.login` binds the request in
+    `hub.request_binding` and leaves the request's row as it was (`device_request.credential_id` stays NULL): the
+    write takes no lock on it. A repeat of the same write is answered with the stored version and keeps the binding."""
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
@@ -1474,88 +1462,109 @@ def test_a_login_write_never_waits_for_a_request_another_transaction_holds(
     program_device(desk, scene.device)
     request_id = _login(studio, second)
     record = _record(studio, scene.device)
-    pauses: list[float] = []
-    monkeypatch.setattr(credential_routes, "_pause", pauses.append)
+    assert _store(studio, record, 0, request_id=request_id).json() == {"version": 1}
+    assert _binding(studio, request_id) == [(record["header"]["id"],)]
+    assert studio.rows("SELECT credential_id FROM hub.device_request WHERE id = %s", request_id) == [(None,)]
+    assert _store(studio, record, 0, request_id=request_id).json() == {"version": 1}
+    assert _binding(studio, request_id) == [(record["header"]["id"],)]
+
+
+@pytest.mark.parametrize("where", ["table", "row"])
+def test_a_login_request_bound_to_another_record_writes_nothing(desk: Any, where: str) -> None:
+    """`requests.store.bind_record` stays the hub's second guard: a `program.login` bound to another record (seeded
+    here, as no move can pass an open request any more) refuses a write that names a new record
+    (`400 request_invalid`, pointer `/record/header/id`), and the write rolls back - no record is stored and the
+    binding stays. The binding counts in `hub.request_binding` (`table`) and, written by the hub of #2325 or by the
+    previous hub code during the roll-out or after a rollback, in the request's own row (`row`)."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    other = uuid7()
+    if where == "table":
+        studio.execute("INSERT INTO hub.request_binding (request_id, credential_id) VALUES (%s, %s)", request_id, other)
+    else:
+        studio.execute(BOUND_IN_ROW, other, request_id)
+    refused = _store(studio, _record(studio, scene.device), 0, request_id=request_id)
+    assert (refused.status_code, refused.json()) == OTHER_RECORD
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
+    assert _binding(studio, request_id) == ([(other,)] if where == "table" else [])
+
+
+def _waiting_backend(studio: Studio, mine: int, timeout: float = 10.0) -> list[int]:
+    """The backend other than `mine` that waits on a lock (`pg_stat_activity.wait_event_type` `Lock`), as the list
+    `_lock_wait` reads; fails when none waits within `timeout`."""
+    deadline = time.monotonic() + timeout
+    while True:
+        with studio.hub.pool.connection() as watch:
+            found = watch.execute(
+                "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                " AND pid <> %s",
+                (mine,),
+            ).fetchall()
+        if found:
+            return [int(found[0][0])]
+        assert time.monotonic() < deadline, "no other transaction waited on a lock"
+        time.sleep(0.005)
+
+
+def test_two_writes_of_one_login_request_are_serialized_by_the_owners_lock(desk: Any) -> None:
+    """Two writes of one `program.login` never bind at once: the first one's transaction holds the organization's
+    row (`records.lock_owner`, the first lock of every write) and binds its record, uncommitted; the second write -
+    another record for the slot the first one has not filled yet - waits on the organization's row, never on the
+    binding's key or on the request's row, and once the first one commits it finds the request bound to the first
+    record and is refused (`400`, `/record/header/id`). No deadlock: the second write held nothing while it waited."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    first, answers = uuid7(), []
+    writer = threading.Thread(
+        target=lambda: answers.append(_store(studio, _record(studio, scene.device), 0, request_id=request_id))
+    )
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (UUID(studio.org),))
+        assert request_store.bind_record(connection, UUID(request_id), first)
+        writer.start()
+        held = _lock_wait(studio, _waiting_backend(studio, connection.info.backend_pid))
+        assert "hub.org" in held, held
+        assert not held & {"hub.request_binding", "hub.device_request"}, held
+        assert answers == []
+    writer.join(10)
+    [answer] = answers
+    assert (answer.status_code, answer.json()) == OTHER_RECORD
+    assert _binding(studio, request_id) == [(first,)]
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
+
+
+def test_a_login_write_never_waits_for_a_transition_of_its_request(desk: Any) -> None:
+    """Review 2 of #2325 at edf46f23, finding 1: a device's response, the expiry, a new request and the job
+    `requests.expire` lock request rows and then take the audit lock, while the login's write takes the audit lock
+    (`records.put_record`) before it binds. Another transaction holds the request's row as such a transition does,
+    and the write is stored while it holds it - the write waits on nothing the transition holds, so the two never
+    wait for each other - and the transition then takes the audit lock at once."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    record = _record(studio, scene.device)
     answers: list[Any] = []
     writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
     with studio.hub.pool.connection() as connection, connection.transaction():
-        assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as a response holds it
+        assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as a transition holds it
         writer.start()
         writer.join(10)
+        assert not writer.is_alive(), "the login's write waited for the request's row"
         [answer] = answers
-        assert (answer.status_code, answer.json()) == (503, {"error": "unavailable"})
-        assert answer.headers["retry-after"] == "1"
+        assert (answer.status_code, answer.json()) == (200, {"version": 1})
         assert connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone() == (True,)
-    assert pauses == list(credential_routes.HELD_PAUSES)
-    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
-    assert _store(studio, record, 0, request_id=request_id).json() == {"version": 1}
-    bound = studio.rows("SELECT credential_id::text FROM hub.device_request WHERE id = %s", request_id)
-    assert bound == [(str(record["header"]["id"]),)]
-
-
-def test_a_login_write_that_found_its_request_held_is_stored_once_the_holder_ends(
-    desk: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review 1 of #2401 at 3fc6bea2: the job `requests.expire` holds every active request for its pass
-    (`fail_ineligible`), so a login's write may find its request held by a pass that does not touch it. Another
-    connection holds the request as such a pass; the write's first attempt finds it held and rolls back, the holder
-    commits during the first pause (`credentials.routes._pause`), and the second attempt stores the write - no `503`,
-    one pause, the request bound to the record."""
-    studio = Studio(desk)
-    scene = studio.scene
-    second = studio.promote(scene.writer)
-    _first_key(studio, second)
-    program_device(desk, scene.device)
-    request_id = _login(studio, second)
-    record = _record(studio, scene.device)
-    locked, release = threading.Event(), threading.Event()
-
-    def hold() -> None:
-        with studio.hub.pool.connection() as connection, connection.transaction():
-            assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as the job's pass
-            locked.set()
-            release.wait(10)
-
-    holder = threading.Thread(target=hold)
-    holder.start()
-    assert locked.wait(10)
-    pauses: list[float] = []
-
-    def paused(seconds: float) -> None:
-        pauses.append(seconds)
-        release.set()
-        holder.join(10)
-
-    monkeypatch.setattr(credential_routes, "_pause", paused)
-    assert _store(studio, record, 0, request_id=request_id).json() == {"version": 1}
-    assert pauses == [credential_routes.HELD_PAUSES[0]]
-    bound = studio.rows("SELECT credential_id::text FROM hub.device_request WHERE id = %s", request_id)
-    assert bound == [(str(record["header"]["id"]),)]
-
-
-def test_a_login_write_of_a_request_that_ended_meanwhile_writes_nothing(
-    desk: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`bind_record` checks the request again under its lock: a request that ended after `authorizes_write` read it
-    active (here in the write's own transaction, as an expiry that committed in between) refuses the write (`403`), and
-    the write rolls back - no record is stored and the request is as before."""
-    studio = Studio(desk)
-    scene = studio.scene
-    second = studio.promote(scene.writer)
-    _first_key(studio, second)
-    program_device(desk, scene.device)
-    request_id = _login(studio, second)
-    original = request_store.authorizes_write  # the function the routes call (`credentials.routes`)
-
-    def ended_after(connection: Any, *args: Any, **kwargs: Any) -> bool:
-        allowed = original(connection, *args, **kwargs)
-        connection.execute("UPDATE hub.device_request SET state = 'expired' WHERE id = %s", (UUID(request_id),))
-        return bool(allowed)
-
-    monkeypatch.setattr(credential_routes, "authorizes_write", ended_after)
-    assert _store(studio, _record(studio, scene.device), 0, request_id=request_id).status_code == 403
-    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
-    assert studio.rows("SELECT state FROM hub.device_request WHERE id = %s", request_id) == [("pending",)]
+    assert _binding(studio, request_id) == [(record["header"]["id"],)]
 
 
 def test_another_violation_of_an_items_update_is_not_answered_in_use(desk: Any) -> None:
@@ -1575,14 +1584,16 @@ def test_another_violation_of_an_items_update_is_not_answered_in_use(desk: Any) 
     assert studio.rows("SELECT count(*) FROM pg_constraint WHERE conname = 'probe_not_done'") == [(0,)]
 
 
-def test_a_login_written_through_the_previous_hub_code_never_moves_while_its_request_is_open(desk: Any) -> None:
+def test_a_login_written_through_the_previous_hub_code_never_moves_while_its_request_is_open(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Review 2 of #2325 at 578ed9f5, the upgrade boundary of finding 5: the device's write of version 2 answering the
-    person's `program.login` commits through the previous hub code, which binds nothing (the binding is cleared here
-    as that code leaves it), and its answer is lost. While that request is active, the move of the login is refused -
-    the item through the endpoint with `409 conflict` (`in_use`), the previous hub code's item write by the trigger
-    `subscription_transfer_item_login_open` - and the record stays the person's. Once the request has expired, the
-    move goes through, and the runner's write for the former owner's empty slot is refused (the request no longer
-    authorizes a write, `403`): one record of the login, the organization's."""
+    person's `program.login` commits through the hub code before #2325, which binds nothing (`bind_record` is replaced
+    here for that write by one that binds nothing), and its answer is lost. While that request is active, the move of
+    the login is refused - the item through the endpoint with `409 conflict` (`in_use`), the previous hub code's item
+    write by the trigger `subscription_transfer_item_login_open` - and the record stays the person's. Once the request
+    has expired, the move goes through, and the runner's write for the former owner's empty slot is refused (the
+    request no longer authorizes a write, `403`): one record of the login, the organization's."""
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
@@ -1592,8 +1603,10 @@ def test_a_login_written_through_the_previous_hub_code_never_moves_while_its_req
     request_id = _request(desk, second, scene.device, "program.login", body=LOGIN_BODY)
     client = desk.client(scene.device)
     written = desk.record(second, KIND, author=scene.device, version=2, record_id=record_id, body=PROGRAM_LOGIN)
-    assert _device_put(client, second, written, 1, request_id).json() == {"version": 2}
-    studio.execute("UPDATE hub.device_request SET credential_id = NULL WHERE id = %s", request_id)
+    with monkeypatch.context() as previous_code:
+        previous_code.setattr(credential_routes, "bind_record", lambda *_: True)
+        assert _device_put(client, second, written, 1, request_id).json() == {"version": 2}
+    assert _binding(studio, request_id) == []
     job = _job(studio, second, "to_org", record_id)
     moved = _record(studio, second, version=3, record_id=record_id)
     refused = _item(studio, second, job, moved, 2)
