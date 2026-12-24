@@ -407,6 +407,101 @@ def test_a_newer_row_of_develop_leaves_a_run_renewed(repository: Repository, cap
     assert call(repository, "check", "--base", develop) == 1
 
 
+def test_an_older_pass_hides_no_newer_failure(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    base = repository.commit()
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,fail"
+    repository.commit()
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert call(repository, "check", "--base", base) == 1
+    assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
+    repository.rows[UNITS] = "2026-12-24T11:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert call(repository, "check", "--base", base) == 0
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert call(repository, "check", "--base", base) == 1
+    assert f"- {UNITS}: older than the run of the branch ({PAGE})" in capfd.readouterr().out
+
+
+def test_a_newer_pass_of_develop_hides_no_failure_of_the_branch(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    repository.commit()
+    repository.git("branch", "topic")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
+    repository.commit()
+    repository.git("merge", "--quiet", "--strategy-option", "theirs", "--message", "take develop", develop)
+    assert rows(repository)[UNITS].result == "pass"
+    assert call(repository, "check", "--base", develop) == 1
+    assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
+    # nor when the merge keeps the failure and a later commit takes the row of develop
+    repository.git("reset", "--quiet", "--hard", "HEAD~1")
+    repository.git("merge", "--quiet", "--strategy-option", "ours", "--message", "keep the failure", develop)
+    assert rows(repository)[UNITS].result == "fail"
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert call(repository, "check", "--base", develop) == 1
+    assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_row_of_develop_is_no_run_of_the_branch_without_a_merge_either(
+    repository: Repository, capfd: pytest.CaptureFixture[str], moved: bool
+) -> None:
+    repository.commit()
+    repository.git("branch", "topic")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    develop = repository.commit()
+    if moved:
+        repository.rows[UNITS] = "2026-12-24T12:00:00Z,1.000,4,pass"
+        develop = repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    assert call(repository, "check", "--base", develop) == 1  # not committed yet
+    repository.commit()
+    assert call(repository, "check", "--base", develop) == 1
+    assert capfd.readouterr().out.count(f"- {UNITS}: not renewed ({PAGE})") == 2
+
+
+def test_an_older_pass_in_place_of_a_failure_of_develop_is_no_run(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,fail"
+    base = repository.commit()
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert call(repository, "check", "--base", base) == 1
+    assert f"- {UNITS}: not renewed ({PAGE})" in capfd.readouterr().out
+
+
+def test_a_row_entered_in_a_merge_is_one_of_the_branch(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    base = repository.commit()
+    repository.git("branch", "topic")
+    repository.rows[ONE] = "2026-12-24T08:00:00Z,1.000,4,pass"
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.git("commit", "--quiet", "--all", "--message", "a change")
+    repository.git("merge", "--quiet", "--no-commit", develop)
+    assert call(repository, "check", "--base", develop) == 1
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert repository.git("rev-list", "--count", "--merges", f"{base}..HEAD") == "1"
+    assert call(repository, "check", "--base", develop) == 0
+    assert set(due.renewed(repository.root, base, develop)) == {UNITS}  # not the row of develop
+
+
 def test_a_row_that_cannot_be_compared_is_not_taken_as_renewed(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:

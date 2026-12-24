@@ -1163,6 +1163,15 @@ judge the data of the whole suite, which no single run has (`pytest`, `combine`,
 platform-web-e2e: the coverage gates)."""
 
 
+PROJECTS = {
+    "playwright": {"desktop", "mobile", "mobile-iphone"},
+    "playwright devices": {"devices", "attention-volume", "mobile-devices", "mobile-iphone-devices"},
+    "playwright volume": {"volume", "volume-mobile"},
+    "playwright performance": {"performance", "performance-mobile", "performance-mobile-iphone"},
+}
+"""The projects of the browser suite that open the specs of each kind (`web/playwright.config.ts`)."""
+
+
 def test_every_job_of_a_heavy_suite_is_in_runs_or_needs_no_row(committed: Any) -> None:
     suites = {suite.name: suite.workflow for suite in committed.suites}
     for file in suites.values():
@@ -1177,6 +1186,22 @@ def commands_of(file: str, key: str) -> str:
     recipes = re.split(r"^([\w-]+):.*\n", (ROOT / "Makefile").read_text(encoding="utf-8"), flags=re.MULTILINE)
     targets = dict(zip(recipes[1::2], recipes[2::2], strict=True))
     return "\n".join([text, *(recipe for name, recipe in targets.items() if f"make {name}" in text)])
+
+
+def checks_of_job(file: str, key: str) -> list[str]:
+    """The commands of a job that check something: neither the report of its status nor an installation."""
+    steps = [step for step in workflow(file)["jobs"][key]["steps"] if "workflow_dispatch" not in str(step.get("if"))]
+    lines = [line for step in steps for line in step.get("run", "").splitlines()]
+    return [line for line in lines if not re.match(r"npm ci\b|python3 -m pip install\b", line)]
+
+
+def single(commands: list[str]) -> list[str]:
+    """The commands with each target of a `make` as one of its own, without its options and variables."""
+    found = []
+    for command in commands:
+        words = [word for word in command.split() if not word.startswith("-") and "=" not in word]
+        found += [f"make {target}" for target in words[1:]] if words[0] == "make" else [command]
+    return sorted(found)
 
 
 def selections(text: str) -> set[str]:
@@ -1196,7 +1221,7 @@ def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
                 kind = committed.kinds[name]
                 if kind.job:
                     assert kind.job == workflow(file)["jobs"][key].get("name", key)
-                    assert set(" ".join(kind.commands).split()) <= set(text.split()), name
+                    assert single(kind.commands) == single(checks_of_job(file, key)), name
         for name, chosen in found.items():
             assert chosen == selections(" ".join(committed.kinds[name].commands)), name
     for name in ("legacy", "platform", "linux as root", "volume"):
@@ -1204,9 +1229,12 @@ def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
     plan = (ROOT / "web" / "e2e" / "shards" / "plan.ts").read_text(encoding="utf-8")
     lists = re.findall(r"projects\(([^)]*)\)|PERFORMANCE = \[([^\]]*)\]", plan)
     planned = set(re.findall(r"'([\w-]+)'", " ".join(part for pair in lists for part in pair)))
-    playwright = " ".join(" ".join(committed.kinds[name].commands) for name in JOBS["platform-web-e2e.yml"]["shard"])
-    assert planned == set(re.findall(r"--project=([\w-]+)", playwright))
-    assert len(planned) > 5
+    assert planned == set().union(*PROJECTS.values())
+    opened = {
+        name: set(re.findall(r"--project=([\w-]+)", " ".join(committed.kinds[name].commands)))
+        for name in JOBS["platform-web-e2e.yml"]["shard"]
+    }
+    assert opened == PROJECTS
 
 
 def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:

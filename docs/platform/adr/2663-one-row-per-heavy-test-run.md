@@ -41,8 +41,8 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
 
 ## What each job of a suite is now
 
-A release needs no run of a suite; it needs the rows below, so every test a job of a suite ran is in one of them.
-`tests/platform/test_heavy_results_check.py` fails when a job is missing here, when a job and its runs select other tests, or when a test file is in no run.
+A release needs no run of a suite; it needs the rows below, so every heavy test a job of a suite ran is in one of them.
+`tests/platform/test_heavy_results_check.py` holds the same table and fails when a job is missing in it, when a job and its runs select other tests or checks, or when a test file is in no run.
 
 - `test`: `shard` and `timing` are the 9 runs `legacy/...`.
 - `platform-runner`: `runner`, `realhub` and `timing` are the 186 runs `hub/...`, `runner/...`, `tool/...`, `realhub/...`, `repository/...`, `guest/...`, `doubles/...` and `hostchrome/...`.
@@ -57,6 +57,7 @@ These jobs test nothing by themselves and have no row:
 - `plan`, `cancelled` and the call of `platform-guest-linux` prepare, report or start.
 - `pytest` and `combine` judge the coverage of the whole pytest suites, `e2e unit coverage` and `e2e merge` that of the browser suite, its volume and its inventory (point 8).
   No release checks these any more: only a run of the suite a person orders does.
+- The jobs of `platform-runner` also run the light test files (`tests/platform/light-consistency.json`), which have no row: the light checks run them on every head, and the release needs those green.
 - A test no hosted suite can run stands under `skipped` of the definition with its reason, as before.
 
 ## Consequences
