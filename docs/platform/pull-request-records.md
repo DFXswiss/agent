@@ -938,10 +938,10 @@ A place that reads only what people write by hand stays, and its entry says so.
   Replaced by: the time of the Review 1 record of the head.
   Precondition: the switch `records_decide`.
   Built otherwise: in a coordinated core repository the report is the `local_ci` record, which alone counts, so the executor checks and posts nothing (`src/agent_runner/github/comments.py:108`); the order check reads the comments only for a report of a repository the hub keeps no row of (`not_core`, `src/agent_hub/operations/register.py:102`).
-- `src/agent_runner/github/label_ci.py:197`, with the hub's check `src/agent_hub/operations/labels.py:70`: a device reads the comments for a defect-free Review 1 of the current head before an operation may add the label `ci`.
+- `src/agent_runner/github/label_ci.py:201`, with the hub's check `src/agent_hub/operations/labels.py:70`: a device reads the comments for a defect-free Review 1 of the current head before an operation may add the label `ci`.
   Replaced by: the Review 1 record of the head, until the label starts nothing in the repository (below).
   Precondition: the switch `records_decide`.
-  Built: with records deciding, the fact `review1` is the hub's count of a clean Review 1 record of the current head (`_head_facts`, `src/agent_runner/github/label_ci.py:230`) and no comment is read, and a failed read names it unknown, so the hub's check refuses; the check itself stays as it is.
+  Built: with records deciding, the fact `review1` is the hub's count of a clean Review 1 record of the current head (`_head_facts`, `src/agent_runner/github/label_ci.py:247`) and no comment is read, and a failed read names it unknown, so the hub's check refuses; the check itself stays as it is.
 - `src/agent_runner/github/review_rule.py:214`: the merge pre-check of a device reads the review comments at the head ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
   Replaced by: the review records of the head, which the hub's merge reads ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)).
   Precondition: the switch `records_decide`.
@@ -1022,12 +1022,13 @@ The comments of every coordinated repository end together with `records_decide` 
   It is the way back as well: with the switch off again it starts the light checks as before.
   Its removal, with its entries in the inventory of triggers (below), is a pull request of its own after the activation, once the way back is given up.
 - `src/agent_hub/automerge/store.py:905` with `src/agent_runner/github/automerge.py:569`: auto-merge orders the device to start the CI gate for a head with a clean Review 1 and no run of a required light workflow, once per head (`dispatch_wanted`, `State.dispatched`).
-  `src/agent_runner/github/pull_update.py:279` (`start_gate`): an update that adds the label `ci` to a draft dispatches the gate.
+  `src/agent_runner/github/pull_update.py:281` (`start_gate`): an update that adds the label `ci` to a draft dispatches the gate.
   The gate reads the Review 1 comment, so while the record decides either start starts nothing and spends auto-merge's one start of the head.
   Replaced by: the hub's job `ci_dispatch` on the Review 1 record, planned again by the passes of the flow after a start that brought no run (`ci_recover`, then `ask` with `ci_lost`, once per head and cycle).
   Precondition: the switch `records_decide`, in the one activation.
   Built: while the record decides for a pull request in its scope, auto-merge orders no start and keeps `dispatched` empty (`_facts` with `records`, `src/agent_hub/automerge/store.py:905`), so an older runner simply gets no order (pull request #2440).
   Built: the update sends no dispatch and reads nothing for it, logged as `gate=records`, when the pre-check's facts of the label say that the records decide (`records_decided`, `src/agent_runner/github/pull_update.py:308`); with the switch off both places are as before.
+  Built: those facts name the records also when the pre-check finds `ci` already present (`_present`, `src/agent_runner/github/label_ci.py:235`), so an update whose own read no longer finds the label starts no gate either, and the company App's token then asks no `actions: write` (Review 2 of #2440, pull request #2441).
   The flow plans the start and its recovery by itself (`tests/platform/hub/prflow/test_facts.py`, `test_with_records_the_passes_plan_the_light_checks_again_by_themselves`); it is carried out only in the mode `live`, that is while `hub_pr_live` is on and the organization has a writer (`src/agent_hub/prflow/jobs.py:184`).
 - `src/agent_runner/github/comments.py:40`, `src/agent_hub/coordinator/machine.py:200`, `src/agent_hub/coordinator/texts.py:285` and `src/agent_hub/prflow/triggers.py:72`: the label `ci` is set on a draft right before its Review 1 comment, by the device or by the hub, so the CI gate starts.
   Replaced by: nothing; the light checks start on the record, and the label starts nothing.
