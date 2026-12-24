@@ -747,14 +747,16 @@ async def _withdraw_marked(env: SessionEnv, session: LocalSession, cause: str) -
     before the withdrawal, so a purge listener inside it does not withdraw the session twice, and the mark is taken
     back when the withdrawal fails, so neither a retry nor the next renewal skips a session whose credential may still
     be live (Review 2 of #2375, finding 1, and its siblings). Only a mark this call set is taken back: a session marked
-    by an earlier withdrawal that went through stays marked (Review 2 of #2375 at 89988fd5, finding 2)."""
+    by an earlier withdrawal that went through stays marked (Review 2 of #2375 at 89988fd5, finding 2). A withdrawal
+    whose guest part went through and only its session transition failed stays marked as well: the next renewal of all
+    sessions finishes it (`Provisions.transitions`, `finish_withdrawal`; Review 2 of #2375 at f77e22bd, finding 2)."""
     found = provisions(env.context)
     marked = session.id not in found.withdrawn
     found.withdrawn.add(session.id)
     try:
         await _withdraw(env, session, cause)
     except BaseException:
-        if marked:
+        if marked and session.id not in found.transitions:
             found.withdrawn.discard(session.id)
         raise
 
@@ -777,17 +779,45 @@ async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     provisions(env.context).proposed.pop(session.id, None)
     if delivered:
         await access.keep_held(env, session.id, access.HELD_NONE)  # the guest took the withdrawal: it holds nothing
+    # the guest part went through: the session's transition is kept until it is stored (`finish_withdrawal`)
+    provisions(env.context).transitions[session.id] = (kind, cause, delivered)
+    await _transition(env, session, kind, cause, delivered)
+
+
+async def _transition(env: SessionEnv, session: LocalSession, kind: str, cause: str, delivered: bool) -> None:
+    """The session transition of a withdrawal whose guest part went through (`_withdraw`): the pause for its order
+    (`_paused`) or the failure with its guest stopped; dropped from `Provisions.transitions` once stored."""
+    pending = provisions(env.context).transitions
     # after an undelivered change of the holder (`_renew`), and for a holder that is not known (`reprovision`), a guest
     # that did not take the withdrawal either may still hold the former credential: never paused then - the session
     # fails and its guest is stopped
     if (delivered or cause not in (UNDELIVERED, HOLDER_UNKNOWN)) and await _paused(env, session):
+        pending.pop(session.id, None)
         _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause} paused=true")
         return
     async with env.transaction() as conn:
         moved = await fail(conn, env.outbox, session.id, access.UNAVAILABLE, at=env.at())
+    pending.pop(session.id, None)
     _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause}")
     if moved is not None:
         await stop_guest(env, session.id)
+
+
+async def finish_withdrawal(env: SessionEnv, session: LocalSession) -> None:
+    """Store the transition of a withdrawal of `session` whose guest part went through but whose pause or failure
+    failed (`Provisions.transitions`), under its lock and on its row as it is now - also when its gateway holds
+    nothing any more, which no purge decides again (Review 2 of #2375 at f77e22bd, finding 2). Nothing for a session
+    without one; a session whose row is gone drops it."""
+    held = provisions(env.context)
+    if session.id not in held.transitions:
+        return
+    async with session_lock(env.context, session.id):
+        pending = held.transitions.get(session.id)
+        current = None if pending is None else await _current(env, session)
+        if pending is None or current is None:
+            held.transitions.pop(session.id, None)
+            return
+        await _transition(env, current, *pending)
 
 
 async def _paused(env: SessionEnv, session: LocalSession) -> bool:
@@ -1002,8 +1032,8 @@ async def live_sessions(env: SessionEnv, busy: set[str], states: frozenset[str] 
 async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     """Renew or withdraw the credential of every live session; the state kept for other sessions is dropped. A
     session whose start runs (`busy`) is renewed - or withdrawn when its record was deleted meanwhile - on the first
-    run after its start ended. A purge a failed task left for a session (`Provisions.purges`) is decided before its
-    renewal (`retry_purges`)."""
+    run after its start ended. A withdrawal whose session transition failed is finished first (`finish_withdrawal`),
+    then a purge kept for a session (`Provisions.purges`) is decided before its renewal (`retry_purges`)."""
     live = await live_sessions(env, busy, CHECKED)
     found = provisions(env.context)
     keep = {s.id for s in await live_sessions(env, set())} | busy
@@ -1021,17 +1051,31 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     for stale in [sid for sid in found.locks if sid not in keep and not found.locks[sid].locked()]:
         del found.locks[stale]
     found.withdrawn &= keep
-    for stale in [sid for sid in found.purges if sid not in keep]:
-        del found.purges[stale]
+    _prune_kept(found, keep)
     orders.forget(env.context, keep, env.desired)
     await operator.prune(env.context, keep)
     for session in live:
         try:
+            await finish_withdrawal(env, session)
             # a purge a failed task left is decided first (`retry_purges`): the renewal alone may keep the credential
             await retry_purges(env, session)
             await (refresh if session.state in RENEWED else check_binding)(env, session)
         except Exception as exc:
             _line(env, f"refresh_failed session_id={session.id} error={type(exc).__name__}")
+
+
+def _prune_kept(found: access.Provisions, keep: set[str]) -> None:
+    """The obligations `refresh_all` keeps: a purge kept for every session (`ANY_SESSION`, a listener that could not
+    list them) becomes each kept session's - fail-closed, `_purge_one` decides each on the holder it holds -, and the
+    purges and unfinished transitions of sessions that ended are dropped."""
+    every = found.purges.pop(ANY_SESSION, set())
+    if every:
+        for sid in keep:
+            found.purges.setdefault(sid, set()).update(every)
+    for stale in [sid for sid in found.purges if sid not in keep]:
+        del found.purges[stale]
+    for stale in [sid for sid in found.transitions if sid not in keep]:
+        del found.transitions[stale]
 
 
 def holder_of(context: Any, session: LocalSession) -> str | None:
@@ -1074,20 +1118,54 @@ async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
     The listener may run inside the renewal of one session (a fetch of its `target` purged the record): that session
     is decided under the lock its renewal holds, and no other session's lock is taken while it is held - each other
     session is left to a task of its own (`Provisions.later`), which takes that session's lock alone once it is free
-    and decides it the same way, so no purge is lost and no two renewals wait for each other."""
+    and decides it the same way, so no purge is lost and no two renewals wait for each other.
+
+    Each session's decision stands alone: one that fails (a store error) is kept as that session's obligation
+    (`Provisions.purges`, bound to no record) and the next session is still decided or left to its task; a list of the
+    sessions that fails is kept for every session (`ANY_SESSION`). The next `refresh_all` decides them under each
+    session's lock (Review 2 of #2375 at f77e22bd, finding 1)."""
     found = provision.family_of_kind(credential_kind)
     service = running_service(context)
     if found is None or service is None:
         return
+    try:
+        sessions = await live_sessions(service.env, set(service.tasks))
+    except Exception as exc:
+        _kept(service.env, ANY_SESSION, (owner, *found, None), exc)
+        return
+    for session in sessions:
+        try:
+            await _purge_listed(context, service.env, session, owner, found)
+        except Exception as exc:
+            _kept(service.env, session.id, (owner, *found, None), exc)
+
+
+ANY_SESSION = "*"
+"""The key of a purge kept for every session (`Provisions.purges`): the listener could not list the sessions
+(`on_purge`); the next `refresh_all` gives it to each session it keeps."""
+
+
+def _kept(env: SessionEnv, session_id: str, purge: tuple[str, str, str, str | None], exc: BaseException) -> None:
+    """Keep a purge that could not be decided as the obligation of `session_id` (`Provisions.purges`) for the next
+    `refresh_all`, and log it."""
+    provisions(env.context).purges.setdefault(session_id, set()).add(purge)
+    _line(env, f"purge_failed session_id={session_id} error={type(exc).__name__} retry=true")
+
+
+async def _purge_listed(
+    context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str]
+) -> None:
+    """One listed session of `on_purge`: passed by when its gateway cannot hold a credential of `owner` and no renewal
+    of it runs, left to a task of its own (`_later`) when the listener holds another session's lock, else decided
+    here (`_purge_one`)."""
     held, inside = provisions(context), _HELD.get()
-    for session in await live_sessions(service.env, set(service.tasks)):
-        own = session.id in inside
-        if not own and not held.lock(session.id).locked() and not await _holds(service.env, session, owner):
-            continue
-        if inside and not own:
-            _later(context, service.env, session, owner, found)
-            continue
-        await _purge_one(context, service.env, session, owner, found)
+    own = session.id in inside
+    if not own and not held.lock(session.id).locked() and not await _holds(env, session, owner):
+        return
+    if inside and not own:
+        _later(context, env, session, owner, found)
+        return
+    await _purge_one(context, env, session, owner, found)
 
 
 def _later(context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str]) -> None:

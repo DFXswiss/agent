@@ -24,6 +24,7 @@ from agent_runner.prompts.resume import desired_of
 from agent_runner.quota import after_limit
 from agent_runner.reconcile import wire as reconcile_wire
 from agent_runner.sessions import desired as desired_module
+from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import time_text
 from agent_runner.subagents import controller
 from agent_runner.vm import records as vm_records
@@ -2936,3 +2937,104 @@ def test_a_purge_inside_a_reprovisioning_withdraws_once_and_its_mark_stays(monke
     with pytest.raises(RuntimeError):
         asyncio.run(gateways.withdraw(service.env, session, "credential_deleted"))
     assert (done, access.provisions(context).withdrawn) == ([("s1", "credential_deleted")], {"s1"})
+
+
+def once_failing(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str, failures: list[Exception]) -> None:
+    """`owner.<name>` (a store function) raises the next of `failures` while there is one, then runs as before."""
+    real = getattr(owner, name)
+
+    async def once(*args: Any, **kwargs: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, once)
+
+
+async def transitioned(found: FKit, sid: str) -> bool:
+    """The session's withdrawal reached its row: paused for its order (`runner.pause`) or failed."""
+    return await found.pause_row(sid) is not None or (await found.stored(sid)).state == "failed"
+
+
+def withdrawals(found: FKit, sid: str) -> int:
+    """The withdrawn credentials the session's guest got (`provision.withdrawn_credential`)."""
+    return sum(1 for target, body in found.credentials() if target == sid and secret(body) == "withdrawn")
+
+
+@pytest.mark.parametrize("path", ["direct", "deferred"])
+def test_a_failed_purge_of_one_session_leaves_the_others_decided_or_kept_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Review 2 of #2375 at f77e22bd, finding 1, over the real runner store: two sessions hold the owner's own
+    subscription, and the cache purges it. The first session's decision fails once at the store - its row read under
+    its lock (`direct`, the listener decides each session itself), or the read of the holder its row keeps in the
+    unlocked check of a listener inside another session's renewal (`deferred`, before the second session's task is
+    started). The second session is still decided or left to its task, the first is kept as its obligation
+    (`Provisions.purges`, `purge_failed`), and after the next `refresh_all` both guests got the withdrawal, hold
+    nothing and are paused or failed; no obligation is left."""
+
+    async def body(found: FKit) -> None:
+        owner = desired().owner_id
+        sids = [await started(found, n, order(1, "subscription")) for n in (1, 2)]
+        if path == "direct":
+            once_failing(monkeypatch, session_records, "get", [RuntimeError("store")])
+            await gateways.on_purge(found.context, owner, "claude_subscription")
+        else:
+            restart(found)  # the holder comes from the session's row (`access.held`)
+            once_failing(monkeypatch, access, "held", [RuntimeError("store")])
+            async with gateways.session_lock(found.context, "renewal-of-another-session"):
+                await gateways.on_purge(found.context, owner, "claude_subscription")
+            await asyncio.gather(*access.provisions(found.context).later)
+        [kept] = access.provisions(found.context).purges
+        assert kept in sids
+        assert f"purge_failed session_id={kept} error=RuntimeError retry=true" in found.log()
+        [decided] = [sid for sid in sids if sid != kept]
+        assert (withdrawals(found, kept), withdrawals(found, decided)) == (0, 1)
+        await gateways.refresh_all(found.kit.session_env, set())
+        for sid in sids:
+            assert (withdrawals(found, sid), await held_holder(found, sid)) == (1, access.HELD_NONE)
+            assert await transitioned(found, sid)
+        assert access.provisions(found.context).purges == {}
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("failing", ["transition", "holder"])
+def test_a_withdrawal_interrupted_after_its_guest_write_is_finished_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """Review 2 of #2375 at f77e22bd, finding 2, over the real runner store: the cache purges the owner's own
+    subscription a session holds; its guest takes the withdrawal, and then a store write fails once - the session's
+    pause or failure (`transition`, after the holder `HELD_NONE` was kept), or the holder itself (`holder`). The
+    purge is kept (`Provisions.purges`). A pending transition is kept apart (`Provisions.transitions`) with the mark:
+    although the gateway holds nothing any more, the next `refresh_all` stores the pause or failure
+    (`gateways.finish_withdrawal`) and withdraws nothing again. A holder that was not kept leaves no mark, so the
+    retry withdraws again (`retry_purges`). Either way the session ends paused or failed, holding nothing."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, order(1, "subscription"))
+        failures: list[Exception] = [RuntimeError("store")]
+        if failing == "transition":
+            once_failing(monkeypatch, pauses, "record", failures)
+            once_failing(monkeypatch, gateways, "fail", failures)
+        else:
+            real = access.keep_held
+
+            async def keep_held(env: Any, session: str, holder: str | None, kind: str | None = None) -> None:
+                if holder == access.HELD_NONE and failures:
+                    raise failures.pop()
+                await real(env, session, holder, kind)
+
+            monkeypatch.setattr(access, "keep_held", keep_held)
+        await gateways.on_purge(found.context, desired().owner_id, "claude_subscription")
+        held = access.provisions(found.context)
+        assert (sid in held.purges, withdrawals(found, sid), await transitioned(found, sid)) == (True, 1, False)
+        assert (sid in held.transitions, sid in held.withdrawn) == (failing == "transition",) * 2
+        assert (await held_holder(found, sid) == access.HELD_NONE) == (failing == "transition")
+        await gateways.refresh_all(found.kit.session_env, set())
+        again = 0 if failing == "transition" else 1  # a kept holder is never withdrawn twice
+        assert (withdrawals(found, sid), await held_holder(found, sid)) == (1 + again, access.HELD_NONE)
+        assert await transitioned(found, sid)
+        assert (held.purges, held.transitions) == ({}, {})
+
+    case(store_dsn, tmp_path, body)
