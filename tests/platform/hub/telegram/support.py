@@ -368,9 +368,10 @@ class Bot:
         )
 
     def serving_session(self) -> str | None:
-        """The newest main session of the user's hosted orchestrator (`hosted.newest_main`), None without."""
+        """The newest main session of the user's hosted orchestrator that has a device (`hosted.channel`), None
+        without."""
         with self.hub.pool.connection() as connection:
-            found = hosted.newest_main(connection, uuid.UUID(self.user.id))
+            found = hosted.channel(connection, uuid.UUID(self.user.id))
         return None if found is None else str(found[0])
 
     def claimed(self) -> bool:

@@ -233,5 +233,5 @@ def test_the_mirror_compares_the_comment_rows_alone(ops: Ops) -> None:
     _review(ops, repo, 1, "no_defect", comment=801, at=_now(ops))
     rows = ops.desk.rows("SELECT id::text, comment_id FROM hub.core_review WHERE repo_id = %s", repo)
     with ops.hub.pool.connection() as connection:
-        paged = {str(row[0]) for row in connection.execute(compare.REVIEWS, (FIRST, 10_000)).fetchall()}
+        paged = {str(row[0]) for row in connection.execute(compare.REVIEWS, (False, FIRST, 10_000)).fetchall()}
     assert sorted((row[0] in paged, row[1] or 0) for row in rows) == [(False, 0), (False, 0), (True, 801)]

@@ -570,7 +570,8 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
         "gh_repo_full_name",
         "gh_pull_repository_id_number_owner_key",
     )
-    _uses(writer, compare.REVIEWS, (compare.FIRST, compare.PAGE), "core_review_pkey", "gh_a38_review_pkey")
+    reviews = (False, compare.FIRST, compare.PAGE)
+    _uses(writer, compare.REVIEWS, reviews, "core_review_pkey", "gh_a38_review_pkey")
     rows = writer.execute(compare.PULLS, (compare.FIRST, compare.PAGE)).fetchall()
     assert len(rows) == compare.PAGE
     assert all(row[9] for row in rows)
@@ -582,7 +583,7 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
     page = (compare.FIRST, compare.PAGE)
     with writer.transaction(force_rollback=True):
         _each_call("compare.PULLS", lambda: writer.execute(compare.PULLS, page).fetchall())
-        _each_call("compare.REVIEWS", lambda: writer.execute(compare.REVIEWS, page).fetchall())
+        _each_call("compare.REVIEWS", lambda: writer.execute(compare.REVIEWS, reviews).fetchall())
         _each_call("compare.STORED", lambda: writer.execute(compare.STORED, (ids,)).fetchall())
         _each_call("compare.POSITION", lambda: writer.execute(compare.POSITION, ("compare_pull",)).fetchone())
         _each_call("compare.MOVE", lambda: writer.execute(compare.MOVE, (None, NOW, "compare_pull")))
@@ -592,6 +593,10 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
         _each_call("compare.COUNT", lambda: writer.execute(compare.COUNT, COMPARE_COUNT))
         _each_call("compare.compare_page pull", lambda: compare.compare_page(writer, "pull", NOW))
         _each_call("compare.compare_page review", lambda: compare.compare_page(writer, "review", NOW))
+        _each_call(
+            "compare.compare_page review records",
+            lambda: compare.compare_page(writer, "review", NOW, records=True),
+        )
     assert set(compare.STATEMENTS) == {
         compare.LOCK,
         compare.PULLS,
@@ -684,8 +689,8 @@ def _rebuild(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
     through = ("gh_pull", 7, 0, OWNER, NOW)
     _uses(writer, rebuild.CLEARED_THROUGH, through, "gh_position_pkey")
     for table, statement in rebuild.CLEAR.items():
-        if table in rebuild.CHECK_TABLES:
-            continue  # S4's batches, seeded and checked at volume by test_checks_timing._clear
+        if table in rebuild.CHECK_TABLES | rebuild.REVIEW_TABLES:
+            continue  # their batches, seeded and checked at volume by test_checks_timing and test_reviews_timing
         _uses(writer, statement, rebuild.clear_params(rebuild.START_KEY, rebuild.BATCH), f"{table}_pkey")
     with writer.transaction(force_rollback=True):
         _each_call("rebuild.REQUEST", lambda: writer.execute(rebuild.REQUEST, (NOW,)).fetchone())
