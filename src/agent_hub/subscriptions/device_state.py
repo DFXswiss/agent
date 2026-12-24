@@ -36,6 +36,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.credentials.eligibility import is_eligible
+from agent_hub.device import row as device_row
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.orgs.logs import platform_state
@@ -60,10 +61,10 @@ def api_of(switches: Switches) -> int:
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field of this area."""
     orgs = sorted({org for org, _wg in request.view.assigned()})
-    row = request.connection.execute("SELECT kind FROM hub.device WHERE id = %s", (request.device_id,)).fetchone()
+    row = device_row.of(request.connection, request.device_id)  # kept for the request (`agent_hub.device.row`)
     # the operator's pool reaches platform devices only
     platform = None
-    if row is not None and row[0] == "platform":
+    if row is not None and row.kind == "platform":
         platform = platform_state(request.connection, request.config.platform_root_key)
     duplicates = [
         str(owner)

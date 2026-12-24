@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-owner-confirm.request.json",
+  "title": "POST /v1/platform/github-owners/{owner}/confirm request",
+  "description": "A platform operator confirms the open request of the GitHub owner {owner} that it verified, named by the id the request's answer gave (ADR-2032 S3b); a request that is no longer the open one is 409 conflict.",
+  "type": "object",
+  "properties": {
+    "request_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "request_id"
+  ],
+  "additionalProperties": false
+}

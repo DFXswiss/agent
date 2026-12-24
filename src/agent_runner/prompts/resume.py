@@ -337,7 +337,10 @@ class Resumer:
         try:
             if isinstance(placed, Exception):
                 raise placed
-            await self._resume(session, desired, placed, amend, made)
+            # the proposal `_resume` resolves lives only for this attempt (`access.attempt`): a failure before the
+            # delivery, a retry the session waits for in `resuming` and a cancellation leave none
+            with access.attempt(env.context, sid):
+                await self._resume(session, desired, placed, amend, made)
         except Withdrawn:
             # the withdrawal failed the session with its cause (`model_access_unavailable`) and stopped its guest; that
             # cause is never overwritten

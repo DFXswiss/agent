@@ -16,7 +16,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import features
-from agent_hub.agents import acceptance
+from agent_hub.agents import acceptance, review2_fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices import pull
@@ -62,6 +62,17 @@ def _accepted(monkeypatch: pytest.MonkeyPatch) -> None:
     for `develop`."""
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == DEVELOP.review2_program)
     monkeypatch.setattr(policy, "gates_take_decision", lambda: True)
+
+
+LIVE_READ = review2_fallback.unstartable_pulls
+"""The live read of ADR-1882's second amendment of 2026-12-23 (`review2_fallback.unstartable_pulls`)."""
+
+
+@pytest.fixture(autouse=True)
+def _startable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every task here can start the preferred model, as if its owner held a record of the family; the case of a task
+    that cannot is `test_a_review2_of_the_base_model_is_not_due_for_a_task_that_cannot_start_the_preferred_one`."""
+    monkeypatch.setattr(review2_fallback, "unstartable_pulls", lambda _connection, _pulls: {})
 
 
 def _review2(
@@ -130,14 +141,20 @@ def test_an_idle_task_told_before_is_told_at_once_of_the_new_review2(ops: Ops) -
     _session(ops, session, "idle", now)
     assert _sweep(ops, now + LATER) == {"notice": 1}
     [first] = _notices(ops)
-    assert first["text"] == pull.text("notice", SERVED, NUMBER, HEAD)
+    assert first["text"] == pull.text("notice", SERVED, NUMBER, HEAD, recorded=True)  # the test hub: records decide
     assert _post(ops, first["id"], session).json() == {"state": "delivered"}
     _review2(ops, repo, now, model=OTHER)
     assert _due(ops, repo) == PREFERRED
     assert _sweep(ops, now + LATER) == {"notice": 1}  # at once, not an hour after the first notice
     assert _orders(ops, repo) == [("notice", session, HEAD, None), ("notice", session, HEAD, PREFERRED)]
     [told] = _notices(ops)
-    assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED)
+    # the test hub runs with `records_decide` on: the new Review 2 is a record, no comment, and with the notice record
+    # on the session gives its notice record
+    assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED, records=True, recorded=True)
+    assert pull.RECORD_GIVEN in told["text"]
+    assert pull.COMMENT_POSTED not in told["text"]
+    codes = ops.desk.rows("SELECT codes FROM hub.pull_record WHERE kind = 'notice'")
+    assert sorted(row[0] for row in codes) == [["told"], ["told", "review2_model"]]  # both at the fixed clock
     assert f"model_id `{PREFERRED}`" in told["text"]
     assert "new Review 2" in told["text"]
     assert told["text"].endswith(pull.RULE)
@@ -170,7 +187,7 @@ def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, third[0])
     _session(ops, third[0], "idle", later)
     [notice] = _notices(ops)
-    assert notice["text"] == pull.text("start", SERVED, NUMBER, HEAD, PREFERRED)
+    assert notice["text"] == pull.text("start", SERVED, NUMBER, HEAD, PREFERRED, records=True, recorded=True)
     assert "started this session" in notice["text"]
     _session(ops, third[0], "failed", later)
     assert _sweep(ops, later + LATER) == {"gave_up": 1}  # told once: the guard's own rule goes on
@@ -243,6 +260,24 @@ def test_a_review2_of_the_base_model_is_not_due_for_a_task_that_fell_back(ops: O
     assert _due(ops, repo) is None
     _review2(ops, repo, now + timedelta(seconds=1), model="claude-opus-5-5")
     assert _due(ops, repo) == PREFERRED  # a third model counts for nothing
+
+
+def test_a_review2_of_the_base_model_is_not_due_for_a_task_that_cannot_start_the_preferred_one(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 second amendment of 2026-12-23: neither the organization nor the owner of the pull request's task holds
+    a record of the preferred model's family, so the hub decided the base's model for it before any reviewer was asked
+    for: a Review 2 of that model is not due for a new one, without a recorded fallback."""
+    monkeypatch.setattr(review2_fallback, "unstartable_pulls", LIVE_READ)
+    now = _now(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    _review2(ops, repo, now, model=OTHER)
+    assert _due(ops, repo) is None
+    assert ops.desk.rows("SELECT 1 FROM hub.review2_fallback WHERE task_id = %s", task) == []
+    # a third model counts for nothing, and the new Review 2 runs with the model decided for the pull request
+    _review2(ops, repo, now + timedelta(seconds=1), model="claude-opus-5-5")
+    assert _due(ops, repo) == OTHER
 
 
 def test_the_base_model_decided_or_no_preferred_model_orders_nothing_new(
@@ -450,3 +485,11 @@ def test_the_notice_text_of_a_new_review2() -> None:
     assert found.endswith(pull.RULE)
     assert "no session works on it" in pull.text("notice", SERVED, NUMBER, HEAD)
     assert PREFERRED not in pull.text("start", SERVED, NUMBER, HEAD)
+    # `records_decide` off: the comment as before; on: the record of `review.verdict` and no comment
+    assert pull.COMMENT_POSTED in found
+    assert pull.RECORD_GIVEN not in found
+    recorded = pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED, records=True)
+    assert pull.RECORD_GIVEN in recorded
+    assert pull.COMMENT_POSTED not in recorded
+    assert recorded.replace(pull.RECORD_GIVEN, pull.COMMENT_POSTED) == found  # nothing else changes
+    assert pull.text("notice", SERVED, NUMBER, HEAD, records=True) == pull.text("notice", SERVED, NUMBER, HEAD)

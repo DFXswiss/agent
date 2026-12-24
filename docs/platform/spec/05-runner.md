@@ -2310,6 +2310,7 @@ until a cause is fixed; while it holds, a waiting start is logged (`start_queued
   - Action: register initial prompt hash; start tmux window + unit (no prompt on the command line, §4.1)
   - Budget: 120 s without progress of the agent (its CPU time), at most 1800 s; then a main session is set up again once on another VM, after that `failed` `capacity_exhausted` (the hub's next attempt); a subagent `failed` `agent_start_failed` (reconcile step 56, counted from the first reconcile that saw the state; KOR-02, HOT-42)
     A start set up again whose new VM's golden lacks the guest change of the session's required model ends `failed` `agent_start_failed` with the details `step: model`, `model_guest_change` instead, and the checkpoint the first attempt restored is not refused for it (decisions/CLI-355.md decision 9, amendment of 2026-12-23).
+    Amendment of 2026-12-23 (second review of #2229, L2): the same holds for a start set up again that fails with `decision_missing` at the step `model`.
 - Step: 6
   - State pushed (`session_transition`): `prompt_delivering`
   - Action: the agent listed the platform tools (`tools/list` on `/mcp`, journal `session.tools_ready`, runner start step `tools_ready` ≤ 2 s from step 5) **and** the Claude TUI is up (input box visible); then the initial prompt is typed or pasted (§6.2).
@@ -3237,10 +3238,11 @@ the feature `model.access_order`.
 - **A hub that sends no orders** (`subscriptions.api` below 6, or an entry without `access`; ADR-818 §7): the runner
   starts, resumes and continues no session on a model access - the session fails with the visible reason
   `access_order_missing` - and a session that already runs keeps what its gateway holds (a bound token file is
-  renewed from the same file while the runner reads a token from it, `model.gateways.bound_target`; a session bound
-  to a further subscription keeps the token its gateway holds while the hub's list still names that subscription
-  for it - the runner opens no record without an order, so it neither renews nor withdraws it - and loses it when
-  the list no longer releases it for the session's organization, ADR-788 §4).
+  renewed from the same file while the runner reads a token from it, `model.gateways.bound_target`; a session whose
+  gateway holds a further subscription - the installed holder, the confirmed stamp or the holder its row keeps, never
+  the binding alone - keeps the token while the hub's list still names that subscription for it, its record is
+  opened without an order only to check its sealed use, and it loses the token when the list no longer releases it
+  for the session's organization, ADR-788 §4).
   There is no silent fallback to a
   resolution of its own.
 
@@ -3248,7 +3250,8 @@ the feature `model.access_order`.
   record of the kind, the further subscription `subscription_id`, the token file `file` of this device, or DFX
   access - after the runner's own check: an own record opens on this device; for a further subscription the
   ordered record is opened (`operator.refresh_shared` opens the ordered records and, only to check their sealed use
-  while a gateway holds their token, the records its live sessions are bound to; it opens no other listed record),
+  while a gateway may hold their token, the records its live sessions are bound to and those a session's row keeps
+  as its installed holder, `operator._installed`; it opens no other listed record),
   its row of
   `subscriptions.shared` names the organization the session is served for, its sealed use allows it, the record
   verifies and its token is current; a token file is the runner's own and readable, and the organization may use the
@@ -3322,12 +3325,15 @@ What stays on the runner is execution, its own check, measurement and reporting:
   The access is reported as `claude_subscription` (`session_transition`, web); only
   the runner log and the textfile metrics show the file.
 - **Further subscriptions** (KOR-69, ADR-090 §3, ADR-788): the entries `sub-<record ID>` of `subscriptions.shared`.
-  Only the records an access order of this device names and the records its live sessions are bound to are fetched
-  and opened; a listed record nobody is ordered onto and no session runs on is never opened.
-  A bound record is
+  Only the records an access order of this device names, the records its live sessions are bound to and the records
+  a session's row keeps as its installed holder (`runner.session.held_holder`, `operator._installed`) are fetched and
+  opened; a listed record nobody is ordered onto, bound to or holds is never opened.
+  A bound or held record is
   opened also without an order (a hub that sends none, a subagent whose order waits without an access): the
-  session's gateway holds its token, and only the opened record says whether its sealed use still allows the
+  session's gateway may hold its token, and only the opened record says whether its sealed use still allows the
   session's organization.
+  A binding is written before a delivery and proves no completed change: what the gateway holds is decided by the
+  installed holder (`model.gateways.holding`), and the binding only adds a record to open.
   The ordered record is used only when its row's `orgs` names an organization the session is
   served for (its own; for the hosted orchestrator one of its owner, `model.hosted.served_for`) and the record's
   **sealed** `use` allows it as well (`orgs` names it, or `pool` while the owner holds the platform role `operator`
@@ -3562,10 +3568,21 @@ Otherwise the runner provisions the direct form:
   A failed delivery of the holder the row names, or while it is empty, keeps the session and the next renewal tries
   again; a failed delivery of another holder and one while the holder is not known are withdrawn
   (`model.gateways._undelivered`).
-  The same holder decides, without a stamp, which owner's record the gateway holds (`model.gateways.installed_owner`):
+  The same holder decides, without a stamp, which owner's record the gateway holds (`model.gateways.Holding.owner`):
   a renewal without an order keeps another owner's record or an unknown one (`KEEP`), an own order opens the own
   record as a start does and is refused when it does not open, and a purge withdraws the session from the owner its
   row names - an unknown holder from a purge of its owner or of its organization.
+  A purge left to a task of its own (one listener inside another session's renewal) that fails before it decided its session stays as that session's obligation (`model.access.Provisions.purges`), because the cache deleted the record already and calls no listener for it again.
+  The next renewal of all sessions decides it under the session's lock before that session's renewal, on the holder installed then, and drops it once decided (`model.gateways.retry_purges`, Review 2 of #2266, finding 9).
+  Such a purge is bound to the record the installed stamp named when it was left (`Stamp.record`), so another record of the same owner, family and kind delivered before the decision is kept (Review 2 of #2375, finding 2).
+  A purge left while the session's lock is held - a delivery of another record may be in flight, and the cache names no record it deleted - is bound to no record and decided on the holder alone (Review 2 of #2375 at 89988fd5, finding 1).
+  A withdrawal that fails - of a purge, a renewal, a reprovisioning, an undelivered change of the holder or `withdraw` - takes the session's withdrawn mark back, so the retry and the renewal still decide the session (`model.gateways._withdraw_marked`, Review 2 of #2375, finding 1).
+  It takes back only a mark it set, and a reprovisioning whose fetch withdrew the session meanwhile withdraws nothing more, as a renewal does (Review 2 of #2375 at 89988fd5, finding 2).
+  The listener decides each session on its own: a decision that fails, also its unlocked check of the holder, is kept as that session's obligation bound to no record, and the next session is still decided or left to its task (`model.gateways.on_purge`, Review 2 of #2375 at f77e22bd, finding 1).
+  A listener that cannot list the sessions keeps the purge for every session, and the next renewal of all sessions gives it to each session it keeps, fail-closed (`model.gateways.ANY_SESSION`).
+  A withdrawal whose guest part went through keeps its store part - the holder `HELD_NONE` when the guest took it, then the pause or failure - as a pending transition from that moment on, before any store write, and keeps the mark until it is stored (`model.access.Provisions.transitions`, Review 2 of #2375 at d796df62, finding 2).
+  The next renewal of all sessions stores it under the session's lock before it decides the kept purges, for every session the purge listener lists, also a `resuming` one, which it does not renew, and also when the gateway holds nothing any more; both writes are safe to repeat (`model.gateways.finish_withdrawal`, Review 2 of #2375 at f77e22bd, finding 2, and at d796df62, finding 1).
+  A new provisioning of the session drops it, so it never reaches a guest provisioned after the withdrawal (`model.ordered._resolved`).
   An unknown holder (NULL: a session provisioned before this change) is withdrawn on a failed delivery as well, and a
   further family's session with it keeps its credential without an order until its next delivery - a one-time limit
   of the roll-out, which ends with the next delivery of each session.
@@ -3581,13 +3598,37 @@ Otherwise the runner provisions the direct form:
   (`model.access.Provisions.proposed`, `model.ordered._resolved`), published as installed once the delivery was
   confirmed and its holder kept, and dropped on every other exit; without a proposed stamp nothing is sent and the start
   fails `model_access_unavailable` (`sessions.start.Starter._provision`).
-  A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery):
-  without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps -,
-  keeps an unknown holder of a bound session (`KEEP`), and never delivers the bound entry on a guess
-  (`model.gateways._installed_entry`); the bound entry is still tested first (`bound_target`), so an ended release
-  (`ENDED`) or a revoked approval of the operator's subscriptions withdraws that session, whichever holder the guest
-  holds; a purge decides on the installed holder alone, so a matching or unknown holder is
-  withdrawn despite a binding.
+  The proposal lives only for its attempt (`model.access.attempt`): from the resolution through the delivery, every exit of a start, a set-up-again start or a resume - a failure before the guest session exists, a retry, a cancellation - leaves no proposal (Review 2 of #2349, finding 4).
+  A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery): without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps - and never delivers the bound entry on a guess (`model.gateways.Holding.entry`).
+  The record of a shared entry a session's row keeps as its holder is opened by the pool's refresh whatever the binding says (`model.operator.refresh_shared`), so its sealed use is checked for the session's organization also after its binding was replaced or dropped (Review 2 of #2349, finding 2).
+  A bound session without an order whose holder is not known is withdrawn only for a verified end: an ended release (`ENDED`) or a revoked approval of the bound entry withdraws it for that cause.
+  Otherwise it keeps what it holds (`bound_holder_unknown_kept`), since only an order of the hub or a verified end of a release takes an access away (owner decision on #2371, after Review 2 of #2349, finding 3).
+  A subagent whose order waits tests the entry its gateway holds (the installed one, never the binding) for an ended release; one whose holder is not known tests the entry its binding names, or with only its origin on the pool the end of every release, and otherwise keeps what it holds (`model.gateways._waiting`).
+  A daemon restarted without a pool and without token files makes the pool for the complete list of the desired state, also an empty one, when the session's row holds a shared entry or the store binds a session of unknown holder to one (`model.gateways._pool_evidence`, `model.operator.ensure`), so that list is evaluated against the held entry and never skipped (Review 2 of #2371, finding 1).
+  A session whose row holds an entry of the pool is renewed as one holding that entry whatever its stored access kind says, since a switch in place whose delivery the guest took before the daemon stopped keeps the former kind in `model_access` (`model.gateways.target`, Review 2 of #2371 at 1b197332, finding 1).
+  A session of unknown holder without a binding that was bound to an entry of the pool once (`runner.operator_origin`, which `unbind` keeps) may still hold an entry no check names, because an order that moved it off the pool unbound it and cleared its holder before a delivery that may never have completed (`model.operator.used_pool`, finding 2).
+  It is withdrawn once the pool's complete list releases nothing for its organizations and they may use no token file - a verified end of whatever entry it may hold (`model.operator.Pool.releases_nothing`, `model.gateways._origin_ended`) -, and otherwise keeps what it holds (`pool_holder_unknown_kept`).
+  Without an order a session is renewed by the access kind its gateway holds - the confirmed stamp's, else the kind its row keeps with a known holder - and not by `model_access`, so a switch in place to the API key whose delivery the guest took before `taken` ran keeps the key (`model.gateways._held_session`, Review 2 of #2371 at 24fb8e53, finding 1).
+  A known holder whose kind is not known (a switch of kind whose delivery was not confirmed, a withdrawal the guest took) or that names DFX access on another stored kind is kept without a delivery, and a reprovisioning of such a session withdraws it as `holder_unknown` (`model.gateways._unknown_holding`).
+  A shared record whose new version was opened and verified but whose token expires within the margin is no entry and its token is offered to nobody, yet its verified sealed use stays, so an end of its release for the session's organization withdraws the session (`model.operator.Pool.lapsed`, finding 2).
+  An expired token is never published into the pool, a record whose check fails leaves the pool the moment its check ends, and two refreshes of the shared subscriptions never overlap (`model.operator.Pool.refreshing`, Review 2 of #2371 at 2fa4fcf3, finding 3).
+  A renewal of the owner's own record reuses the stamp the gateway holds only for the same access kind, so an order for the own subscription never keeps the API key of the same version live, nor the reverse (`model.gateways.owner_target`, finding 1).
+  A desired state without a list of shared subscriptions (absent, not empty) is no evidence of an ended release: a session that holds or may hold an entry of the pool keeps it without an order, also on a daemon that cannot make a pool, and never gets the owner's own record in its place (`model.gateways._subscription_target`, `model.gateways._not_served`, finding 2).
+  What the gateway of a session holds - its holder, its access kind, or that either is not known - is answered in one place (`model.gateways.holding`): the confirmed stamp, else the holder and kind the session's row keeps.
+  The target selection, the renewal by the held kind, the reuse of the owner's stamp, the order's checks, a purge and a reprovisioning read only that answer (owner order on #2371 after Review 2 at 2fa4fcf3).
+  A holder that may hold an entry of the pool while the evidence to decide on is missing (no pool can be made, no list of shared subscriptions) is kept without an order: neither replaced by the owner's record nor withdrawn (`pool_unknown_kept`).
+  This holds on a running daemon that keeps its pool as well: an unknown holder that is bound, has only its origin on the pool or waits on an order without an access is kept while the list is absent and while a complete list still releases what it may hold, and only a verified end in a complete list withdraws it (Review 2 of #2371 at aadebc80, finding 1, and the owner's decision on #2371).
+  A live session provisioned before its holder was kept gets it from the runner migration `20261224013500_session_held_holder_backfill`, which runs before the first renewal.
+  It writes `entry:<file name>` for a session bound to an entry of the pool, and `owner:<owner ID>` on its stored kind for every other session of the first program with an owner, the evidence the renewal decided them on before.
+  A session of a further program keeps no known holder and is kept as above (`model.gateways.owner_target`), so no running session is stopped by the upgrade.
+  A filled holder is a guess, because a NULL row may also be one whose change of the holder was cut off by the write-ahead of a delivery (`model.access.before_delivery`), so the migration marks it (`runner.session.held_backfilled`, `model.access.backfilled`).
+  A delivery or a withdrawal the guest took clears the mark, and a failed delivery of a holder still marked withdraws the access (`credential_undelivered`, `model.gateways._same_holder_kept`), as before the holder was kept (Review 1 of #2371 at 4315424a, finding 1).
+  A renewal under an order whose access the gateway already holds by a confirmed stamp still makes the session's row follow that order once - its access kind, label and key - and keeps the order's `seq`, without delivering the credential again (`model.gateways.taken`, finding 2).
+  A shared token is checked for its expiry again where it is handed out (`model.operator.Pool.current`, used by `bound_target` and `ordered.entry`), so a token that lapsed while the refresh read other records is never delivered, while the verified sealed use of its record stays for the release decision (finding 3).
+  A token a renewal of this device hands over carries its end (`expires_at` of the renewal) into the pool under the same rule, so a renewed token that expires within the margin is published to nobody and the verified use of its record stays (`model.operator.renewed`, `model.gateways.hand_over`, Review 2 of #2371 at 016dd173, finding 1).
+  The pool remembers for each record the highest version a hand-over brought (`model.operator.Pool.handed_over`), and no refresh publishes a lower version of that record, whether the handed-over token is usable or not; the verified use stays, and the mark goes once a record of at least that version was verified or a complete list no longer releases the record (Review 2 of #2371 at 3ef3e7ad).
+  The renewal of a bound session and the release test of a waiting subagent read the session's organizations before their refresh and decide on the refreshed pool without an await in between, so they never combine the list of one refresh with the entries of another (`model.gateways.bound_target`, `_release_ended`, Review 2 of #2371 at 3ddfc199, finding 1).
+  A purge decides on the installed holder alone, so a matching or unknown holder is withdrawn despite a binding.
   A withdrawal or a purge that waited for the session's lock reads the session's row again under it
   (`model.gateways._current`): its credential and its stop reach the VM a resume moved the session to meanwhile.
   A resume whose session a withdrawal ended while the guest created its session (its login deleted meanwhile)
@@ -3596,6 +3637,8 @@ Otherwise the runner provisions the direct form:
   Under that lock it also reads whether the record its provisioning was opened from (`Stamp.record`) is still the one
   this device caches (`model.access.record_present`): a record purged after its opening - whose purge may have found
   the session without that stamp - fails the session with `model_access_unavailable`, and nothing is delivered.
+  A provisioning of the owner's own record that names no record ID (the first program's own subscription and API key) is checked there on the record it opened from (`Stamp.opened`, the ID of `credentials.cache.opened_header`): exactly that record must still be cached.
+  So a resume onto it from a pool entry, an empty holder or another access kind, whose purge the listener skips, never delivers a record purged while the guest created its session, also when another record of that kind was cached after the purge at any version (Review 2 of #2349, finding 1, and of #2365).
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
   program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it
@@ -5186,14 +5229,16 @@ Pipeline for every `request_operation`:
     on a difference or a non-retryable refusal the texts as blobs, each content once, and the tree again; then `tree_mismatch`) → `POST /git/commits` (parent as determined);
     a company account's GitHub App (ADR-681 §4) sends only `message` (with the `Co-authored-by` trailers), `tree` and `parents` - no `author`, `committer`, `signature` - so GitHub makes `<slug>[bot]` author and committer and signs it;
     a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2)
-  - The parent's tree is the `sha` of that listing: GitHub's trees API resolves a commit to its root tree (ADR-2032).
+  - The parent's tree is the one the entries of that listing make: asked with a commit, GitHub's trees API lists its root tree and names the commit in the answer's `sha` (ADR-2032).
 - Type: `github.push`
   - Steps: check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48);
     with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2)
 - Type: `github.merge_base` (KOR-48, ADR-084 §4)
   - Steps: pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository or on the task's own branch of its identity's fork, whose writes go to that fork) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest;
-    `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/trees/{commit}?recursive=1` each, ADR-2032) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest,
+    `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/trees/{commit}?recursive=1` each, ADR-2032) → `merge3.merge_entries` → contents from the base's, then the head's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest,
     ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention`
+    - The contents come from the pre-check's export first, when there is one (`merge_base.fill`).
+    - The tarballs are read only while more than 20 contents are missing (`BLOB_READS_CHEAP`), and the rest is read one blob at a time.
 - Type: name rule (ADR-657; `github.vendor_names`)
   - Steps: pre-check of every type that sends a text (`text_gate.TEXT_FIELDS`: `github.comment`, `github.create_pull_request`, `github.update_pull_request`, `github.create_issue` and `github.update_issue` through `text_gate.issue_checked`, `github.commit`), after the identity resolution, before the repository check and before anything is written:
     a title, text, label or message that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI is `params_invalid` with the pointer of the parameter and the message `vendor_names=<codes>: <field> line <n> column <m>: …` and the fix, registered as a local rejection.

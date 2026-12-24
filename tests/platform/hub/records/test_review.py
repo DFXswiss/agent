@@ -1,5 +1,6 @@
 """U-HUB-records on PostgreSQL (docs/platform/pull-request-records.md, "What a review does with the list"; ADR-2294):
-`agent_hub.records.review.store_review` in both states of the switch `finding_classes` - on, a `task_todo` finding
+`agent_hub.records.review.store_review` in both states of the switch `finding_classes` (with `task_todos` on) - on, a
+`task_todo` finding
 opens a to-do of the task responsible for the pull request (`hub.core_pull.responsible_task`, kept by the database from
 `hub.core_pull_task`) and a finding that names a done to-do opens it again; off, no to-do is opened and nothing is read
 first; a merge blocker without its harm is refused in both states, through the storage functions.
@@ -14,15 +15,16 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.features import FINDING_CLASSES, Switches
+from agent_hub.features import FINDING_CLASSES, TASK_TODOS, Switches
 from agent_hub.records import review as records_review
 from agent_hub.records import store
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.records.test_store import NOW, NUMBER, Scene, counts, make_scene, raises, review, rows
 
-ON = Switches("dev", frozenset({FINDING_CLASSES}))
-OFF = Switches("dev")
+ON = Switches("dev", frozenset({FINDING_CLASSES, TASK_TODOS}))
+"""Findings open to-dos only while both switches are on (`records_review.classes`, ADR-2294 point 6)."""
+OFF = Switches("dev", frozenset({TASK_TODOS}))
 
 
 @pytest.fixture

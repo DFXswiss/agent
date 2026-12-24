@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.handling import settings as handling_settings
 from agent_hub.models import access
 from agent_hub.operations.types import OPERATION_TYPES
 from agent_hub.profiles import device_state, model, store
@@ -59,8 +60,8 @@ COORDINATION = (
     "task.complete",
 )
 """Coordination an orchestrator session keeps (ADR-1012 section 2)."""
-EXECUTOR = "claude-opus-5-6"
-"""DFX's executor model (`handling.settings.DEFAULTS`; the 5.6 Opus model by the amendment to CLI-355 decision 9)."""
+EXECUTOR = handling_settings.DEFAULTS["executor_model"]
+"""DFX's executor model (`handling.settings.DEFAULTS`; decisions/CLI-355.md decision 9 and its amendments)."""
 ORCHESTRATOR_MODEL, HAIKU = "claude-fable-5-2", "claude-haiku-4-5"
 
 

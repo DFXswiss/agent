@@ -7,7 +7,9 @@ like the relay of ADR-1937 section 4.5; the webhook route keeps its statements. 
 1. the try lock `LOCK` keeps a second hub process out without waiting (the relay's `store.RELAY_LOCK` pattern);
 2. `STATE` reads the position and the state of a rebuild: a requested rebuild starts, a clearing takes its next batch
    instead of a delivery (`agent_hub.ghmirror.rebuild`, each step a transaction of its own);
-3. `NEXT` reads the next stored delivery by the primary key of `hub.github_delivery_raw`;
+3. `NEXT` reads the next stored delivery by the primary key of `hub.github_delivery_raw`, with the GitHub owner the
+   webhook route stored with it after checking it against the hook (ADR-2032 S3b): every row it writes is bound to
+   that owner (`agent_hub.ghmirror.store`, "The binding");
 4. its facts (`agent_hub.ghmirror.facts.read`) are written in a savepoint (`agent_hub.ghmirror.store.apply`) - during
    a rebuild's replay up to `replay_until` the rows and the event, without new reasons;
 5. `COUNT` counts the delivery per UTC day by its outcome and name in `hub.gh_count` and in its running total of
@@ -24,7 +26,11 @@ recorded (`store.record_reason`); a body that is no JSON object names nothing, a
 delivery's (`hub.github_delivery_raw.repository` of its `seq`). An error that is no delivery's fault
 (`DATABASE_ERRORS`) - inside the savepoint or outside it - rolls the whole step back, so the position stays and the
 next pass takes the delivery again. An event or action this version does not project is counted `skipped` by its name;
-its repository is still kept.
+its repository is still kept. A readable delivery whose stored owner is unknown speaks for no owner: it writes nothing,
+is counted `failed` and gets the reason `owner` of kind `delivery`, recorded closed (the webhook route stores no such
+delivery since it checks the owner, so this guards a row of another writer); a replay with the switch
+`github_mirror_checks_model` on records it once more where it names a commit no record of it names yet, which keeps
+that commit `unknown` for every owner.
 
 A pass projects at most `PASS_LIMIT` deliveries; the job runs every `PASS_SECONDS` while the switch `github_mirror`
 is on (`src/agent_hub/features.json`), and reads and writes nothing while it is off.
@@ -51,10 +57,10 @@ PASS_LIMIT = 500
 """Deliveries one pass projects at most; the measured peak was 6 417 deliveries an hour (plan section 9)."""
 LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.gh_position'))"
 STATE = (
-    "SELECT seq, replay_until, clearing, rebuild_requested_at IS NOT NULL, clear_table, cleared_through"
-    " FROM hub.gh_position WHERE name = 'projector'"
+    "SELECT seq, replay_until, clearing, rebuild_requested_at IS NOT NULL, clear_table, cleared_through,"
+    " cleared_attempt, cleared_owner FROM hub.gh_position WHERE name = 'projector'"
 )
-NEXT = "SELECT seq, event, body, received_at FROM hub.github_delivery_raw WHERE seq > %s ORDER BY seq LIMIT 1"
+NEXT = "SELECT seq, event, body, received_at, owner FROM hub.github_delivery_raw WHERE seq > %s ORDER BY seq LIMIT 1"
 ADVANCE = (
     "UPDATE hub.gh_position SET seq = %s, moved_at = %s,"
     " replay_until = CASE WHEN replay_until <= %s THEN NULL ELSE replay_until END"
@@ -77,7 +83,9 @@ RECORDED = (
     " AND (s.closed_at IS NULL OR s.kind = 'delivery') AND s.seq = %s LIMIT 1"
 )
 """Whether a reason of a delivery's `seq` names its commit already (`_failed`), by the partial index
-`gh_sync_reason_head` (its predicate written as the index writes it)."""
+`gh_sync_reason_head` (`repository_id`, `head_sha`, `seq`; its predicate written as the index writes it): one entry
+of the delivery or none, however many records name the commit (hub migration
+`20261224090005_github_mirror_reason_head_seq`)."""
 COUNT = (
     "WITH day AS (INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (%(day)s, %(outcome)s, %(name)s, %(by)s)"
     " ON CONFLICT (day, outcome, name) DO UPDATE SET count = hub.gh_count.count + EXCLUDED.count)"
@@ -152,63 +160,77 @@ def _failed(
     connection: Any,
     subject: store.Subject,
     cause: str,
-    delivery: store.Delivery,
+    seq: int,
     *,
     now: datetime,
-    detail: str,
+    detail: str | None,
     record: bool,
 ) -> None:
-    """The reason of a delivery that failed (`store.note_reason`): also in a replay for an object; for a delivery whose
-    object cannot be read (kind `delivery`) in a replay only where it names a commit (S4, `subject.head_sha`) and no
-    record of its `seq` names that commit yet (`RECORDED`), so a delivery stored with the switch off and replayed with
-    it on keeps its commit `unknown` (`agent_hub.ghmirror.ci.UNHELD`) and a second replay records nothing twice."""
+    """The reason of the delivery `seq` that failed (`store.note_reason`): also in a replay for an object; for a
+    delivery whose object cannot be read or that names no owner (kind `delivery`) in a replay only where it names a
+    commit (S4, `subject.head_sha`) and no record of its `seq` names that commit yet (`RECORDED`), so a delivery stored
+    with the switch off and replayed with it on keeps its commit `unknown` - for its owner, and for every owner where it
+    names none (`agent_hub.ghmirror.ci.UNHELD`) - and a second replay records nothing twice."""
     if record or subject.kind != "delivery":
-        store.note_reason(connection, subject, cause, delivery.seq, now, detail=detail)
+        store.note_reason(connection, subject, cause, seq, now, detail=detail)
     elif subject.head_sha is not None and subject.repository_id is not None:
-        found = connection.execute(RECORDED, (subject.repository_id, subject.head_sha, delivery.seq)).fetchone()
+        found = connection.execute(RECORDED, (subject.repository_id, subject.head_sha, seq)).fetchone()
         if found is None:
-            store.note_reason(connection, subject, cause, delivery.seq, now, detail=detail)
+            store.note_reason(connection, subject, cause, seq, now, detail=detail)
+
+
+@dataclass(frozen=True)
+class Stored:
+    """One stored delivery as `NEXT` reads it: its `seq`, event, body, arrival and the owner the webhook route stored
+    with it (None when it names none)."""
+
+    seq: int
+    event: str
+    body: bytes
+    received_at: datetime
+    owner: str | None
 
 
 def _project(
-    connection: Any,
-    delivery: store.Delivery,
-    event: str,
-    body: bytes,
-    now: datetime,
-    *,
-    record: bool,
-    checks_on: bool = False,
-    classes: bool = False,
+    connection: Any, stored: Stored, now: datetime, *, record: bool, checks_on: bool = False, classes: bool = False
 ) -> tuple[str, str]:
     """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by. Without `record`
     (a rebuild's replay) it writes the rows and the event and counts nothing (`agent_hub.ghmirror.rebuild`); a delivery
     that fails again keeps or opens its object's reason (`store.note_reason`), and one of kind `delivery` - no object
-    readable, recorded closed at its first projection - is not recorded again."""
-    seq = delivery.seq
-    payload = payload_of(body)
+    readable or no owner named, recorded closed at its first projection - is recorded again only with a commit no
+    record of it names yet (`_failed`). Every row and reason is bound to the delivery's owner; a readable delivery
+    without one writes nothing (module docstring)."""
+    seq, event, owner = stored.seq, stored.event, stored.owner
+    payload = payload_of(stored.body)
     if payload is None:
         if record:
-            store.record_reason(connection, store.Subject("delivery"), "unreadable", seq, now)
+            store.record_reason(connection, store.Subject("delivery", owner=owner), "unreadable", seq, now)
         return "unreadable", event
+    if owner is None:  # recorded at its first projection, and in a replay with the commit it names (`_failed`)
+        head = checks.head_of(event, payload) if checks_on else None  # S4: the commit it names stays unknown
+        subject = store.Subject("delivery", None, checks.named(event, payload)[2], None, head)
+        _failed(connection, subject, "owner", seq, now=now, detail=None, record=record)
+        return "failed", event
+    delivery = store.Delivery(seq, stored.received_at, owner)
     try:
         with connection.transaction():
             found = checks.read_all(event, payload, enabled=checks_on, **({"classes": True} if classes else {}))
             applied = store.apply(connection, found, delivery, now, record=record)
     except facts.Missing as missing:
         head = checks.head_of(event, payload) if checks_on else None  # S4: the commit the failed delivery names
-        subject = store.Subject(missing.kind, missing.object_id, checks.named(event, payload)[2], head)
-        _failed(connection, subject, "field_missing", delivery, now=now, detail=missing.field, record=record)
+        repository = checks.named(event, payload)[2]
+        subject = store.Subject(missing.kind, missing.object_id, repository, owner, head)
+        _failed(connection, subject, "field_missing", seq, now=now, detail=missing.field, record=record)
         return "failed", event
     except DATABASE_ERRORS:
         raise
     except Exception as exc:  # the delivery's own: the savepoint is rolled back alone, the position moves on
         LOG.warning("ghmirror.project seq=%d event=%s failed (%s)", seq, event, type(exc).__name__)
         if checks_on:  # S4's events name their object and commit; with the switch off the names are S3a's
-            subject = store.Subject(*checks.named(event, payload), checks.head_of(event, payload))
+            subject = store.Subject(*checks.named(event, payload), owner, checks.head_of(event, payload))
         else:
-            subject = store.Subject(*facts.named(event, payload))
-        _failed(connection, subject, "failed", delivery, now=now, detail=type(exc).__name__, record=record)
+            subject = store.Subject(*facts.named(event, payload), owner)
+        _failed(connection, subject, "failed", seq, now=now, detail=type(exc).__name__, record=record)
         return "failed", event
     for table in applied.ties:
         count(connection, "tie", table, now)
@@ -225,20 +247,21 @@ def project_one(connection: Any, now: datetime, *, checks_on: bool = False, clas
     ADR-2294) reads a comment's review as the hub's reader of pull requests reads it (`facts._review`)."""
     if not connection.execute(LOCK).fetchone()[0]:
         return None
-    position, replay_until, clearing, requested, table, after = connection.execute(STATE).fetchone()  # seeded
+    position, replay_until, clearing, requested, table, *after = connection.execute(STATE).fetchone()  # seeded
     if requested and not clearing:
         connection.execute(rebuild.START, (now,))
         return Step(0, "rebuild", "start")
     if clearing:
-        return Step(0, "rebuild", rebuild.clear_step(connection, now, table, int(after), checks_on=checks_on))
+        key = (int(after[0]), int(after[1]), str(after[2]))
+        return Step(0, "rebuild", rebuild.clear_step(connection, now, table, key, checks_on=checks_on))
     row = connection.execute(NEXT, (position,)).fetchone()
     if row is None:
         return None
-    seq, event, body = int(row[0]), str(row[1]), bytes(row[2])
+    stored = Stored(int(row[0]), str(row[1]), bytes(row[2]), row[3], None if row[4] is None else str(row[4]))
+    seq = stored.seq
     replaying = replay_until is not None and seq <= replay_until
-    delivery = store.Delivery(seq, row[3])
     named = {"classes": True} if classes else {}
-    outcome, name = _project(connection, delivery, event, body, now, record=not replaying, checks_on=checks_on, **named)
+    outcome, name = _project(connection, stored, now, record=not replaying, checks_on=checks_on, **named)
     if not replaying:
         count(connection, outcome, name, now)
     if checks_on:

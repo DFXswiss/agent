@@ -1,9 +1,11 @@
 """ADR-2294 through the hub's records and a real PostgreSQL: a Review 1 and a Review 2 record stored by the records
-storage (`agent_hub.records.store.insert_record`) count the open merge blockers of the pull request's head
-(`core_pull.open_blockers`), and the merge executor's assessment (`engine.HubAssessor`, statement `engine._ROW`) and
-the stored decision (`evaluation.decide.decide_switched`, the one path, statements `decide.row_statement` and
-`decide._WRITE`) read that count only while the switch `finding_classes` is on: then an open merge blocker refuses the
-request with `merge_blockers` and is a blocker of `hub.core_pull_decision`; to-dos and hints never hold a merge. Beside
+storage (`agent_hub.records.store.insert_record`) name the open merge blockers of the pull request's head, and the
+merge executor's assessment (`engine.HubAssessor`, statement `engine._ROW`) and the stored decision
+(`evaluation.decide.decide_switched`, the one path, statements `decide.row_statement` and `decide._WRITE` or
+`decide._WRITE_GUARDED`) count them at the head they read (`engine.HEAD_BLOCKERS`, #2383) only while the switch
+`finding_classes` is on: then an open merge blocker, or no review record of the head at all (an unknown count),
+refuses the request with `merge_blockers` and is a blocker of `hub.core_pull_decision`; to-dos and hints never hold a
+merge. Beside
 the switch `records_decide` (the source of Review 1 and Review 2) each of the four states of both reads its one
 statement, and with both off the statements and the decision are those from before both.
 
@@ -12,6 +14,7 @@ blocker let the head pass."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -20,6 +23,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.automerge import review_columns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.features import (
@@ -58,6 +62,18 @@ def _prepared(scene: Scene) -> tuple[UUID, str]:
     return UUID(str(scene.repo.id)), _request(scene)
 
 
+def _rebuilt(scene: Scene) -> None:
+    """The facts of the head anew (the review rows moved the pull request's time of change), as a hub of the switch
+    `records_decide` keeps them (`review_columns.BUILT`): its decision takes no facts a build without it made."""
+    scene.run(built())
+    scene.desk.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s::jsonb WHERE repo_id = %s AND number = %s",
+        json.dumps({review_columns.BUILT: True}),
+        str(scene.repo.id),
+        support.NUMBER,
+    )
+
+
 def _store(scene: Scene, run: int, *found: Finding, decided: bool = False) -> None:
     """A review record of `run` at `HEAD` with `found`, stored by the records storage in its own transaction; `decided`:
     with its review row and the review columns of the pull request, as the record's path writes them while the switch
@@ -84,7 +100,9 @@ def _store(scene: Scene, run: int, *found: Finding, decided: bool = False) -> No
         stored = store.insert_record(connection, new)
         if decided:
             switches = Switches("dev", frozenset({RECORDS_DECIDE}))
-            assert store.decide_review(connection, stored, switches=switches, now=scene.desk.hub.clock()).written
+            store.decide_review(connection, stored, switches=switches, now=scene.desk.hub.clock())
+            written = connection.execute("SELECT 1 FROM hub.core_review WHERE record_id = %s", (stored.record.id,))
+            assert written.fetchone() is not None  # the record's review row
 
 
 class _Asked:
@@ -159,7 +177,10 @@ def _open_blockers(scene: Scene) -> int:
 
 def test_a_stored_merge_blocker_holds_the_merge_only_with_the_switch_on(scene: Scene, stub_inputs: list[str]) -> None:
     repo, request = _prepared(scene)
-    assert _assessed(scene, request, classes=True).passes is True  # no review record yet: nothing is open
+    # no review record of the head yet: the count is unknown, which holds the merge (#2383)
+    unrecorded = _assessed(scene, request, classes=True)
+    assert (unrecorded.passes, unrecorded.reasons) == (False, ("merge_blockers",))
+    assert _assessed(scene, request, classes=False).passes is True
     _store(scene, 1, Finding("hint"))
     _store(scene, 2, Finding("merge_blocker", harm="data"))
     assert _open_blockers(scene) == 1
@@ -246,7 +267,7 @@ def _in_each_state(scene: Scene, repo: UUID, request: str) -> dict[tuple[bool, b
     for classes, records in STATES:
         asked: list[str] = []
         verdict, _kept, blockers = _decided(scene, repo, _switches(classes, records), asked)
-        read = [sql for sql in asked if sql != decide._WRITE]
+        read = [sql for sql in asked if sql not in (decide._WRITE, decide._WRITE_GUARDED)]
         assessed: list[str] = []
         assessment = _assessed(scene, request, classes=classes, records=records, asked=assessed)
         found[classes, records] = (verdict, blockers, read, assessment.passes, assessment.reasons, assessed)
@@ -274,7 +295,7 @@ def test_in_each_state_of_the_two_switches_the_one_path_reads_its_statement_and_
     assert _assessed(scene, request, classes=False).passes is True
     _store(scene, 1, Finding("hint"), decided=True)
     _store(scene, 2, Finding("merge_blocker", harm="data"), decided=True)
-    scene.run(built())  # the review rows moved the pull request's time of change: the facts of the head anew
+    _rebuilt(scene)
     assert _open_blockers(scene) == 1
     found = _in_each_state(scene, repo, request)
     _statements_are_those_of_the_states(found)
@@ -301,7 +322,7 @@ def test_in_each_state_of_the_two_switches_clean_records_decide_as_the_clean_com
     before, _kept, blockers_before = _decided(scene, repo, _switches(False, False))
     _store(scene, 1, Finding("hint"), decided=True)
     _store(scene, 2, Finding("task_todo"), decided=True)
-    scene.run(built())
+    _rebuilt(scene)
     assert _open_blockers(scene) == 0
     found = _in_each_state(scene, repo, request)
     _statements_are_those_of_the_states(found)

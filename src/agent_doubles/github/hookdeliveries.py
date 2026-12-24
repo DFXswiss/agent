@@ -1,7 +1,8 @@
-"""The webhook of a GitHub App in the double: its deliveries and their list (ADR-2032 S1a).
+"""The webhook of a GitHub App in the double: its deliveries, their list and their redelivery (ADR-2032 S1a, S1c).
 
-GitHub keeps for every webhook the list of its delivery attempts (`GET /app/hook/deliveries` with the App's JWT); its
-redelivery comes with S1c. The double keeps one `AppHook` per App (`HookLedger`):
+GitHub keeps for every webhook the list of its delivery attempts (`GET /app/hook/deliveries` with the App's JWT) and
+sends one again on request (`POST /app/hook/deliveries/{id}/attempts`). The double keeps one `AppHook` per App
+(`HookLedger`):
 
 - `configure`: the hook's URL, the secret it signs with and whether it is active; a deactivated hook sends nothing and
   lists nothing new (GitHub has no event for a deactivation; plan section 5.2 assumes that it lists nothing, which the
@@ -13,6 +14,11 @@ redelivery comes with S1c. The double keeps one `AppHook` per App (`HookLedger`)
 - `page`: the attempts newest first, at most `per_page`, from `cursor` on, only those of the past `WINDOW_SECONDS`
   (GitHub's three days); the cursor of the next page or None. Every attempt has its own ID and the delivery ID
   (`guid`).
+- `redeliver`: send the delivery of one listed attempt again, as GitHub does: the same delivery ID and body, signed
+  with the hook's current secret, posted through the sink and recorded as a new attempt marked `redelivery`; `202`,
+  or `404` for an attempt the hook does not list (unknown, or older than the three days) and `422` while the hook is
+  not active. `refuse` makes the next redeliveries answer that status instead (a test's refusal), `requests` counts
+  every redelivery asked.
 
 The sink is a function `(url, headers, body) -> status` (`http_sink` posts with the standard library; a test passes
 one that posts to the hub it runs in process).
@@ -20,6 +26,7 @@ one that posts to the hub it runs in process).
 
 from __future__ import annotations
 
+import json
 import threading
 import urllib.error
 import urllib.request
@@ -96,6 +103,10 @@ class HookLedger:
         self._lock = threading.Lock()
         self._hooks: dict[int, AppHook] = {}
         self._next = 1
+        self.refuse: int | None = None
+        """While set, every redelivery answers this status and sends nothing."""
+        self.requests = 0
+        """Redeliveries asked of the double."""
 
     def configure(self, app_id: int, url: str, secret: bytes, *, active: bool = True) -> None:
         with self._lock:
@@ -109,6 +120,7 @@ class HookLedger:
         with self._lock:
             self._hooks.clear()
             self._next = 1
+            self.refuse, self.requests = None, 0
 
     def hook(self, app_id: int) -> AppHook | None:
         with self._lock:
@@ -141,6 +153,35 @@ class HookLedger:
         status = 0 if drop else sink(hook.url, delivery.headers, delivery.body)
         return self._record(hook, self._attempt(delivery, payload, now, status, listed=listed))
 
+    def redeliver(self, app_id: int, attempt_id: int, *, sink: Sink, now: int, drop: bool = False) -> int:
+        """Send the delivery of the listed attempt `attempt_id` again (module docstring); GitHub's status. `drop`
+        records the new attempt as failed without posting."""
+        hook = self.hook(app_id)
+        with self._lock:
+            self.requests += 1
+            refused = self.refuse
+            found = next(
+                (
+                    a
+                    for a in ([] if hook is None else hook.attempts)
+                    if a.id == attempt_id and a.listed and a.delivered_at >= now - WINDOW_SECONDS
+                ),
+                None,
+            )
+        if refused is not None:
+            return refused
+        if hook is None or found is None:
+            return 404
+        if not hook.active:
+            return 422
+        payload = json.loads(found.delivery.body)
+        delivery = webhooks.deliver(found.delivery.event, payload, hook.secret, delivery_id=found.delivery.delivery_id)
+        status = 0 if drop else sink(hook.url, delivery.headers, delivery.body)
+        attempt = self._attempt(delivery, payload, now, status)
+        attempt.redelivery = True
+        self._record(hook, attempt)
+        return 202
+
     @staticmethod
     def _attempt(
         delivery: webhooks.Delivery,
@@ -157,7 +198,7 @@ class HookLedger:
             0,
             delivery,
             now,
-            False,  # no redelivery in the double before S1c
+            False,
             status,
             action if isinstance(action, str) else None,
             installation.get("id") if isinstance(installation, dict) else None,

@@ -47,7 +47,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
@@ -172,6 +173,11 @@ class Stamp:
     """The ID of the record a direct login of a further program's family was opened from (`ordered._program_own`,
     `ordered._program_org`, `model.gateways._opened_target`): two records of one owner and version - a login moved away
     and another one moved in - are two provisionings (ADR-1882 amendment). None for every other access."""
+    opened: str | None = field(default=None, compare=False)
+    """The ID of the owner's own first-program record the provisioning was opened from (`ordered._own`,
+    `cache.opened_header`), read only by `record_present`: a resume delivers it only while this very record is cached,
+    never a record of the same kind cached after its purge (Review 2 of #2365). Neither compared by the refresh nor part
+    of the holder (`holder_of`)."""
 
 
 @dataclass
@@ -197,6 +203,16 @@ class Provisions:
     later: set[asyncio.Task[None]] = field(default_factory=set)
     """The purges of other sessions a purge listener left to tasks of their own (`model.gateways.on_purge` inside a
     renewal never takes another session's lock), kept until each has taken its session's lock and decided."""
+    purges: dict[str, set[tuple[str, str, str, str | None]]] = field(default_factory=dict)
+    """Session ID -> the purges `(owner, family, credential kind, record)` whose task (`later`) failed before it decided
+    the session - `record` the one the installed stamp named when the purge was left (`Stamp.record`, None when none
+    was named): the cache deleted the record already, so no second purge calls the listener again; the next renewal of
+    all sessions decides each under the session's lock (`model.gateways.retry_purges`) and drops it once decided."""
+    transitions: dict[str, tuple[str, str, bool]] = field(default_factory=dict)
+    """Session ID -> `(access kind, cause, delivered)` of a withdrawal whose guest part went through
+    (`model.gateways._withdraw`: the withdrawn credential put, its holder kept) but whose session transition - the
+    pause or the failure - did not (a store error): the next renewal of all sessions finishes it
+    (`model.gateways.finish_withdrawal`), also when the gateway holds nothing any more."""
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())
@@ -209,6 +225,21 @@ def provisions(context: Any) -> Provisions:
     created = Provisions()
     setattr(context, ATTRIBUTE, created)
     return created
+
+
+@contextmanager
+def attempt(context: Any, session_id: str) -> Iterator[None]:
+    """One attempt of a start or resume, from the resolution of its access - `model.ordered._resolved` proposes its
+    stamp (`Provisions.proposed`) - through its delivery (`sessions.start.Starter._provision`, which takes it): on
+    every exit of the attempt - a delivery, a failure before or after the guest session was created, a retry of the
+    steps, a cancellation - no proposal of the session is left, so none outlives the attempt that made it and none is
+    read by a later attempt or kept by the renewal for a session that stays `resuming` (Review 2 of #2349, finding 4).
+    Without a daemon context nothing is proposed."""
+    try:
+        yield
+    finally:
+        if context is not None:
+            provisions(context).proposed.pop(session_id, None)
 
 
 @dataclass(frozen=True)
@@ -316,12 +347,14 @@ async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str,
 @dataclass(frozen=True, repr=False)
 class Opened:
     """An owner's credential as it opened on this device: the secret, the record version (`owner_status`), for an
-    `openai_subscription` the login's account (`provision.owner_account`) and the ID of the record it opened from."""
+    `openai_subscription` the login's account (`provision.owner_account`), the ID of the record it opened from for a
+    further program's family (`record`, the stamp's) and for every family (`source`, `cache.opened_header`)."""
 
     secret: str
     version: int
     account: str | None = None
     record: str | None = None
+    source: str | None = None
 
     def __repr__(self) -> str:
         return f"Opened(version={self.version!r}, secret=<redacted>)"
@@ -353,13 +386,16 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
                 secret = provision.owner_secret(credential_kind, body)
                 account = provision.owner_account(credential_kind, body)
                 record, version = str(header["id"]), int(header["version"])
+                source = record
         else:
             async with store_session(context.pool) as conn:
                 before = await cache.cached(conn, owner, credential_kind)
-            async with cache.opened(context, owner, credential_kind) as body:
+            # the ID of the very record the body was opened from (`cache.opened_header`), kept apart from the version
+            async with cache.opened_header(context, owner, credential_kind) as (header, body):
                 further = provision.further(credential_kind, body)
                 secret = provision.owner_secret(credential_kind, body)
                 account = provision.owner_account(credential_kind, body)
+                source = str(header["id"])
             async with store_session(context.pool) as conn:
                 found = await cache.cached(conn, owner, credential_kind)
             # the cached version before and after the opening: a new version stored meanwhile is no known version
@@ -380,7 +416,7 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
         if not further:
             _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return MISSING if further else UNUSABLE
-    return Opened(secret, version, account, record)
+    return Opened(secret, version, account, record, source)
 
 
 def record_of(found: tuple[int, dict[str, Any]] | None) -> str | None:
@@ -491,16 +527,22 @@ def holder_of(stamp: Stamp) -> str:
     return "owner:" + stamp.owner_id + ("" if stamp.record is None else ":" + stamp.record)
 
 
-async def keep_held(env: Any, session_id: str, holder: str | None, kind: str | None = None) -> None:
+async def keep_held(
+    env: Any, session_id: str, holder: str | None, kind: str | None = None, confirmed: bool = True
+) -> None:
     """Keep the holder of the credential the session's guest holds (`runner.session.held_holder`, the runner migration
     `20261223180457_session_held_holder`) and its access kind (`held_access`, `20261223201504_session_held_access`) in
     one statement: `holder_of` and `Stamp.access` of a delivery once the guest took it; before a delivery that changes
     either the holder and kind the guest may hold afterwards (`before_delivery`); None (unknown) while the guest may
     hold either of two; `HELD_NONE` (no kind) only when the guest provably holds nothing. It survives a restart of the
-    daemon, whose stamps live in memory only."""
+    daemon, whose stamps live in memory only. A `confirmed` write - the guest took the delivery or provably holds
+    nothing - clears the mark of a holder the upgrade guessed (`backfilled`); the write-ahead of an unconfirmed
+    delivery and the restore after a refusal (`before_delivery`, `after_refusal`) keep it."""
     async with store_session(env.context.pool) as conn:
         await conn.execute(
-            "UPDATE runner.session SET held_holder = %s, held_access = %s WHERE id = %s", (holder, kind, session_id)
+            "UPDATE runner.session SET held_holder = %s, held_access = %s,"
+            " held_backfilled = held_backfilled AND NOT %s WHERE id = %s",
+            (holder, kind, confirmed, session_id),
         )
 
 
@@ -522,6 +564,16 @@ async def held_access(env: Any, session_id: str) -> str | None:
     return None if row is None else cast(str | None, row[0])
 
 
+async def backfilled(env: Any, session_id: str) -> bool:
+    """Whether the holder the session's row keeps is the guess of the runner migration
+    `20261224013500_session_held_holder_backfill` (`runner.session.held_backfilled`) that no delivery confirmed yet: a
+    row an interrupted change of the holder left NULL got the former evidence, which may not be what the guest holds."""
+    async with store_session(env.context.pool) as conn:
+        cur = await conn.execute("SELECT held_backfilled FROM runner.session WHERE id = %s", (session_id,))
+        row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
 Held = tuple[str | None, str | None]
 """`(held_holder, held_access)` of a session's row (`before_delivery`, `after_refusal`)."""
 
@@ -541,17 +593,17 @@ async def before_delivery(env: Any, session_id: str, holder: str, kind: str) -> 
     if before[0] == HELD_NONE:
         await keep_held(env, session_id, holder, kind)
     elif before[0] == holder:
-        await keep_held(env, session_id, holder, None)
+        await keep_held(env, session_id, holder, None, confirmed=False)
     else:
-        await keep_held(env, session_id, None, None)
+        await keep_held(env, session_id, None, None, confirmed=False)
     return before
 
 
 async def after_refusal(env: Any, session_id: str, before: Held, holder: str, kind: str) -> None:
     """A delivery of `holder` with `kind` the guest provably did not take (`guestlink.errors.credential_not_taken`):
-    the values `before_delivery` replaced are true again."""
+    the values `before_delivery` replaced are true again, also a guessed holder's mark (`backfilled`)."""
     if before != (holder, kind):
-        await keep_held(env, session_id, *before)
+        await keep_held(env, session_id, *before, confirmed=False)
 
 
 def owner_held(kept: str | None, owner: str) -> str | None:
@@ -577,13 +629,18 @@ async def record_present(env: Any, stamp: Stamp | None, program: str | None) -> 
     the organization's) is still the one this device caches for its owner and kind - read under the session's lock
     before a resume delivers it (`prompts.resume.Resumer._resume`): a purge deletes the cached record before its
     listener decides the sessions (`credentials.cache.purge`), so a record deleted between its opening and the delivery
-    is seen here, also one whose purge found the session without that stamp. A local read of the cache only: no fetch,
-    no purge. False without a stamp; True for every provisioning that names no record (the pool's entries, the relay,
-    the first program's records, which their own rules decide)."""
+    is seen here, also one whose purge found the session without that stamp. A provisioning of the owner's own direct
+    record that names no record ID (the first program's subscription and API key) is checked the same way on the ID of
+    the record it opened from (`Stamp.opened`): exactly that record of the owner and kind is still cached - its purge
+    leaves no row or, once another record of the kind was cached after it, another ID at any version, and the purge's
+    listener skips a session whose installed holder is another one (a pool entry, an empty holder, another access kind),
+    so only this check sees it (Review 2 of #2349 and of #2365); such a stamp without that ID is never delivered. A
+    local read of the cache only: no fetch, no purge. False without a stamp; True for the pool's entries and the relay,
+    which their own rules decide, and for an access kind without an owner's record (DFX access)."""
     if stamp is None:
         return False
     family = provision.family_of(program)
-    if stamp.record is None or family is None or family == provision.CLAUDE:
+    if stamp.operator is not None or stamp.grant is not None or family is None:
         return True
     try:
         kind = provision.credential_kind(family, stamp.access)
@@ -591,7 +648,8 @@ async def record_present(env: Any, stamp: Stamp | None, program: str | None) -> 
         return True  # an access kind without an owner's record of the family names none
     async with store_session(env.context.pool) as conn:
         found = await cache.cached(conn, stamp.owner_id, kind)
-    return record_of(found) == stamp.record
+    expected = stamp.record if stamp.record is not None else stamp.opened
+    return expected is not None and record_of(found) == expected
 
 
 async def stored_access(env: Any, session: records.LocalSession) -> tuple[str, str | None] | None:

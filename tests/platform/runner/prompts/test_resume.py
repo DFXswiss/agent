@@ -11,7 +11,7 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.model import access, ordered, orders
+from agent_runner.model import access, gateways, ordered, orders
 from agent_runner.profiles import session_request as profiles_request
 from agent_runner.prompts import resume
 from agent_runner.prompts.deliver import TYPED_RETRY_S
@@ -525,8 +525,6 @@ async def withdrawn_while_created(
     resume creates the guest session on a new VM. Returns the kit, the session, its VM before the resume and the VM of
     every guest client in order with the number of guest calls made before it (`vm_of`): every VM of the kit answers
     with the same fake guest."""
-    from agent_runner.model import gateways  # noqa: PLC0415
-
     pk = await setup(env)
     sid = await pk.add_session(state="suspended")
     old = (await pk.session(sid)).vm_id
@@ -660,7 +658,6 @@ def test_a_withdrawal_waiting_behind_a_moved_resume_reaches_the_vm_the_session_i
     of the session names its former VM waits for the session's lock while a resume that moved the session to another VM
     delivers under it. Once it has the lock it reads the session's row again (`gateways._current`): its credential
     reaches the new VM, where the guest session now runs, never the former one."""
-    from agent_runner.model import gateways  # noqa: PLC0415
 
     async def body(env: Any) -> None:
         pk = await setup(env)

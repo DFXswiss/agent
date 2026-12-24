@@ -204,6 +204,58 @@ def test_a_queued_launcher_start_comes_back_without_its_boot_data(
     assert restored_order[7] is None
 
 
+FREEZE_REVISIONS = (
+    "SELECT z.revision, d.freeze_revision FROM hub.merge_freeze z"
+    " JOIN hub.core_pull_decision d ON d.org_id = z.org_id WHERE z.org_id = %s"
+)
+"""The revision of the organization's freeze and the one its stored decision was computed on (ADR-2363 point 5)."""
+
+
+def test_a_restore_keeps_the_freeze_revision_and_a_later_change_moves_it(
+    estate: Estate, migrated_db: HubDatabase, target: HubDatabase
+) -> None:
+    """Migration `20261223225500_merge_freeze_revision_restore`: the restore writes the freeze with its exported
+    revision, so the restored decision names the same revision as its freeze; after the restore, a change of the freeze
+    moves the revision forward again."""
+    with migrated_db.admin() as connection:
+        source = connection.execute(FREEZE_REVISIONS, (estate.org,)).fetchall()
+    assert source == [(1, 1)]
+    restored(target, [estate.export(), estate.export(estate.other_org)])
+    with target.admin() as connection:
+        assert connection.execute(FREEZE_REVISIONS, (estate.org,)).fetchall() == source
+    with target.connect(target.writer_role, autocommit=True) as connection:
+        connection.execute("UPDATE hub.merge_freeze SET frozen = false WHERE org_id = %s", (estate.org,))
+        moved = connection.execute(FREEZE_REVISIONS, (estate.org,)).fetchall()
+    assert moved == [(2, 1)]
+
+
+REPO_REVISIONS = (
+    "SELECT r.decision_revision, d.repo_revision FROM hub.core_repo r"
+    " JOIN hub.core_pull_decision d ON d.repo_id = r.id WHERE r.org_id = %s"
+)
+"""The revision of the repository's row the stored decision reads and the one the decision was computed on (#2383)."""
+
+
+def test_a_restore_keeps_the_repository_revision_and_a_later_change_moves_it(
+    estate: Estate, migrated_db: HubDatabase, target: HubDatabase
+) -> None:
+    """Migration `20261223230115_core_repo_decision_revision`: the restore writes the repository with its exported
+    revision, and the restored decision names the revision it was computed on; after the restore, a read error of the
+    repository moves the revision forward again."""
+    with migrated_db.admin() as connection:
+        source = connection.execute(REPO_REVISIONS, (estate.org,)).fetchall()
+    [(revision, computed_on)] = source
+    assert computed_on == 1
+    assert revision >= computed_on
+    restored(target, [estate.export(), estate.export(estate.other_org)])
+    with target.admin() as connection:
+        assert connection.execute(REPO_REVISIONS, (estate.org,)).fetchall() == source
+    with target.connect(target.writer_role, autocommit=True) as connection:
+        connection.execute("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE org_id = %s", (estate.org,))
+        moved = connection.execute(REPO_REVISIONS, (estate.org,)).fetchall()
+    assert moved == [(revision + 1, 1)]
+
+
 def test_a_restored_hub_exports_byte_identical_files(estate: Estate, target_hub: HubHarness) -> None:
     for org in (estate.org, estate.other_org):
         original = estate.export(org)

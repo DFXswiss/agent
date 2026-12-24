@@ -65,7 +65,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from agent_hub import features, github_access
+from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
 from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
@@ -87,6 +87,7 @@ from agent_hub.pulls.graphql import (
     variables,
 )
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
+from agent_hub.records import contained
 
 LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 1.0
@@ -441,11 +442,11 @@ class Reader:
             frozenset(() if entry is None else entry.heavy_suites),
             self._waiver(repo),
             classes_on(context),
-            # pull request records: a review comment new to the hub is compared with the record of its run and head
-            records=getattr(context.config, "features", features.OFF).enabled(features.PULL_RECORDS),
             # the record decides only in a coordinated repository (an entry of `core_repos.json`, `coordinated`): a
             # repository the hub reads only for the overview has no records and keeps its comments
             records_decide=entry is not None and context.config.features.enabled(RECORDS_DECIDE),
+            # the count of open to-dos a release contains (switch `task_todos`, `agent_hub.records.contained`)
+            count_contained=contained.on(context.config.features),
         )
         with transaction(context.pool) as connection:
             written = store.write_pull(

@@ -820,9 +820,9 @@ Names and descriptions of rules are encrypted here.
 agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
 agent-platform automation save --org <org_id> --template <template> --name "Done when merged"
 agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
-agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules
+agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules; figures: on, off, archived, live (not archived; null from an older hub); full_reason: live or stored
 agent-platform automation show --org <org_id> --rule <rule_id>
-agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks
+agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks; total: the hub's count (10001: more than 10000; null from an older hub)
 agent-platform automation archive --org <org_id> --rule <rule_id>
 agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
 agent-platform task offers --task SEC-12                      # the offers to start an agent on a task
@@ -1203,6 +1203,9 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
 head) runs only after the defect-free Review 1 comment of that head; the platform holds it until then, and before it a
 session runs only targeted tests of the changed files (ADR-655).
+While the hub has `records_decide` switched on (docs/platform/pull-request-records.md, "When the comments end"), the
+Review 1 record of that head given with `review.verdict` without a merge blocker takes the place of that comment in a
+coordinated repository, and a review comment is refused there.
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold.
@@ -1400,6 +1403,9 @@ In DFXswiss/app a switch is a camelCase name of `src/config/feature-flags.ts` wi
 `src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21).
 The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
 `Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
+A review that gives its record with `review.verdict` names the class in the record's `automerge_class`, only when the
+pull request's text declares a class and the review confirms it; while records decide, the hub takes the class only
+from the counted Review 1 and Review 2 record of exactly the head.
 The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
 fix, for a feature the switch exists and no value of `stg` or `prd` changes and it is off there, no CI, deploy,
 dependency or migration file.
@@ -1546,7 +1552,8 @@ else `hub_refused` `task_todos_off` and nothing is sent).
 An open to-do keeps its task from being finished: `task.complete` is refused and the hub does not book the task while
 one is open.
 A session lists, adds and marks done its own task's to-dos with the operations `task.todo_list`, `task.todo_add` and
-`task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do.
+`task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do or opens
+a done or dropped one again.
 `done` takes only a pull request of the task at the head the hub knows (else `hub_refused` with `reason` `pull` or
 `head`); the list is for members of the task's organization.
 
@@ -1555,8 +1562,17 @@ agent-platform todo list --task <task_id>                  # by position with st
 agent-platform todo add --task <task_id> --text "<what is left>"   # the text is sealed as task.todo
 agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<n> --head <sha>
 agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
+agent-platform todo reopen --task <task_id> --todo <todo_id>   # only a person; a done or dropped to-do is open again
 agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
+agent-platform task create --wg <wg_id> --text - --todo "<first step>" --todo "<second step>"  < prompt.txt   # the task's first to-dos
+agent-platform task capture --wg <wg_id> --title "…" --todo "<first step>"   # the same for a captured task
 ```
+
+`--todo` (repeatable, at most 20, 1-300 characters each, kept in their order) names the first to-dos of a new task.
+Their texts are sealed here and stored with the task in one step, as to-dos of origin `order` written by you.
+More than 20 or a text out of bounds is refused before anything is sent; add further to-dos afterwards with `todo add`.
+While the hub has `task_todos` off the option is refused (`task_todos_off`) and no task is created; without it the request is as before.
+A failed `task create` names its `task_id`: run it again with `--id <task_id>`, and the task its first attempt created, with its to-dos, is the answer.
 
 **Milestones** (ADR-1049; a dated goal - "by Friday the YubiKey login is live" - of an organization or one workgroup,
 with a responsible member; only while the hub has `milestones` switched on, else `hub_refused` `milestones_off` and

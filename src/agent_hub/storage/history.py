@@ -612,6 +612,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "task_link": (Kept(ORG, ("id",)),),
+        # the mapping of a GitHub owner to an organization (ADR-2032 S3b, 20261223224127_github_mirror_owner): a
+        # confirmation or an end overwrites its row once
+        "gh_owner_map": (Kept(ORG, ("id",)),),
         # milestones (ADR-1049 section 1, 20261212151830_milestones): an edit overwrites the target or the responsible
         # person, the hub sets reached and cancelled; unlinking and removing end a row, a tick taken back clears it
         # (milestones/service.py); `milestone_transition` is append-only
@@ -763,6 +766,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "state",
                     "state_at",
                     "done_repo_id",
+                    "done_pull_id",
                     "done_number",
                     "done_head_sha",
                     "done_session_id",
@@ -771,6 +775,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
+        # the pull requests outside the core repositories (docs/platform/pull-request-records.md, last step,
+        # 20261223213000_pull_record_pull): overwritten by the next registration and by a stored review record, never
+        # deleted; a change of `updated_at` alone keeps nothing
+        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at",)),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
@@ -926,6 +934,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " is in device_decision and the audit chain (ADR-820, migration 20261221211500_device_decision)",
         ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
+        "subscription_address_head": (
+            "3c",
+            "the current row of subscription_address per record and organization, replaced only by the insert trigger"
+            " of that append-only table, which keeps every row it replaces (ADR-1892 section 6c, migration"
+            " 20261224090137_subscription_address_head)",
+        ),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
@@ -953,6 +967,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the state of each workgroup's kept counts, written only by the job tasks.counts "
             "(20261223094944_task_counts_kept)",
+        ),
+        "release_todos_due": (
+            "3c",
+            "the open request of the count of a repository's release pull requests, overwritten by every new request"
+            " and marked by the job records.contained; the count is a kept column of the release pull request's row"
+            " of core_pull, whose changes core_pull keeps (20261224090000_release_todos_due)",
         ),
         "task_count_job": (
             "3c",
@@ -1144,6 +1164,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "device_request": ("kept", "never deleted; its state moves forward"),
         "device_response": ("kept", "never deleted or changed"),
+        "request_binding": (
+            "kept",
+            "never deleted or changed (no UPDATE or DELETE grant, 20261224005232_request_binding)",
+        ),
         "device_enrollment": ("kept", "never deleted; certified_at is set once"),
         "context_start_failure": ("kept", "never deleted"),
         "community_epoch": ("kept", "never deleted or changed"),
@@ -1253,7 +1277,18 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_delivery_gap": (
             "kept",
             "never deleted; a gap is appended once and closed_at and closed_by set once (ADR-2032 S1,"
-            " 20261222182000_github_delivery_ledger)",
+            " 20261222182000_github_delivery_ledger); asks, asked_at, ask_at and ask_pending are the redelivery's"
+            " cursor, every answer kept in gh_redelivery (ADR-2032 S1c, 20261223202833_github_delivery_redelivery)",
+        ),
+        "gh_redelivery": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per redelivery the hub asked GitHub for"
+            " (ADR-2032 S1c, 20261223202833_github_delivery_redelivery)",
+        ),
+        "gh_redelivery_budget": (
+            "cursor",
+            "one row per identity, replaced by each redelivery: the asks of this hour and the hour before; every ask"
+            " stays in gh_redelivery (ADR-2032 S1c, 20261223202833_github_delivery_redelivery)",
         ),
         "github_budget_word": (
             "cursor",

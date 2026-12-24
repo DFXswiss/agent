@@ -11,7 +11,8 @@ The rules of a stage, in their order:
   one. `not_eligible` is no rule here but the authorization: a class of ADR-1276 or a merge order of ADR-1433 is
   `unattended`, everything else `person_order`. With the switch `finding_classes` on (`Inputs.classes`, ADR-2294) the
   rule `merge_blockers` follows `review2`: no review record of Review 1 or Review 2 at the head names an open merge
-  blocker (`hub.core_pull.open_blockers`); open to-dos are no condition. Off, the stage is exactly as before.
+  blocker (`engine.HEAD_BLOCKERS`, counted at the assessed head; no record of the head is unknown); open to-dos are no
+  condition. Off, the stage is exactly as before.
 - `release_staging` and `release_main`: `closed`, `draft`, `fork`, `release_head` (the approval policy's heads of the
   base, `approval-policy.json` `bases.<base>.heads`), `release_reviews` (the policy's `reviews` of the base: `none`
   does not apply, `a38` asks Review 1 and Review 2 clean at the head), `checks` (every check that ran on the head and on
@@ -146,6 +147,8 @@ SOURCES: Mapping[str, tuple[str, str, str]] = {
     ),
 }
 """Per rule: where its fact comes from, the record that states it and the sentence of a failing rule."""
+UNCOUNTED = "The hub has no merge-blocker count for this head."
+"""The sentence of `merge_blockers` while its count is unknown (#2383); the unknown rule holds the merge."""
 
 _FEATURE_CHECKS = tuple((code, test) for code, test in CHECKS if code != "not_eligible")
 _BY_CODE: Mapping[str, Callable[[Facts, Conditions, datetime], bool]] = dict(_FEATURE_CHECKS)
@@ -201,8 +204,9 @@ class Inputs:
     classes: bool = False
     """The switch `finding_classes` of the hub (ADR-2294): on, a feature head also needs `merge_blockers`."""
     open_blockers: int | None = None
-    """`hub.core_pull.open_blockers`: the merge blockers of the review records of Review 1 and Review 2 at the pull
-    request's current head (`agent_hub.records.store`); None when the hub did not read it."""
+    """The merge blockers of the review records of Review 1 and Review 2 at exactly the assessed head, counted in the
+    assessment's own statement (`engine.HEAD_BLOCKERS`); None when the hub did not read it or no review record of that
+    head exists, both unknown."""
 
 
 def _outcome(code: str, facts: Facts, missing: bool) -> str:
@@ -230,7 +234,7 @@ def _with_blockers(rules: tuple[Rule, ...], open_blockers: int | None) -> tuple[
     when no review record of the head names an open merge blocker, fails when one does and is `unknown` when the hub
     did not read the count. The count of open to-dos is no condition."""
     outcome = "unknown" if open_blockers is None else ("fail" if open_blockers > 0 else "pass")
-    rule = _rule("merge_blockers", outcome)
+    rule = _rule("merge_blockers", outcome, explanation=UNCOUNTED if outcome == "unknown" else None)
     at = next((index + 1 for index, found in enumerate(rules) if found.code == "review2"), len(rules))
     return (*rules[:at], rule, *rules[at:])
 
