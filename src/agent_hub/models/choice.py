@@ -492,9 +492,7 @@ def _further_record(connection: Connection, org: UUID, admin: Sequence[str], kin
     if shared_rule.org_further(connection, org, kind):
         return shared_rule.takes_further(connection, org)
     return bool(
-        admin
-        and shared_rule.takes_further(connection, org)
-        and shared_rule.admin_further(connection, org, admin, kind)
+        admin and shared_rule.takes_further(connection, org) and shared_rule.admin_further(connection, org, admin, kind)
     )
 
 
