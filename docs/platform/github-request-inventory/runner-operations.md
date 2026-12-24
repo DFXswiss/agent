@@ -383,7 +383,7 @@ Notes:
 | `SCAN_PER_PAGE`, `SCAN_PAGES` | github/issues.py | 100, 10 | The pages one `list_issues` reads. |
 | `MAX_PULLS` | github/dispatch.py, github/pullbatch.py | 20, 50 | Pull requests per dispatch read; per GraphQL batch. |
 | `MAX_COMMITS` | github/dispatch.py, github/rebase.py | 100 | Commits per compare page; commits a rebase replays. |
-| `MAX_BROUGHT`, `MAX_PULL_COMMITS`, `MAX_COMPARE_FILES` | github/push.py | 100, 250, 300 | Verification reads after a push; the bounds of the lists. |
+| `MAX_BROUGHT`, `MAX_PULL_COMMITS`, `MAX_COMPARE_FILES`, `MAX_DIRECTORY_FILES` | github/push.py | 100, 250, 300, 1000 | Verification reads after a push; the bounds of the lists. |
 | `MAX_BLOB_READS`, `BLOB_READS_CHEAP`, `BLOB_PARALLEL` | github/merge_base.py | 1000, 20, 8 | The blob reads of a merge. |
 | `LIMIT_S` | github/merge_base.py | 600 s | The time limit of a merge before its import. |
 | `INLINE_BYTES` | github/commit.py | 2 MiB | Texts sent inline in one tree write. |
@@ -743,7 +743,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-075 | `a + c-key` | `push` (the tip of a branch). | A short commit ID is resolved once per ID, kept. | S9 |
 | R-076 | `write` | `create` confirms it. | The write. | - |
 | R-077 | `a` | The repository object of every payload (default branch). | None. | S9 |
-| R-078 | `c-key` | `push` gives the tips; no payload lists the files between two commits. | One comparison per pair of commits, kept. | S6 |
+| R-078 | `c-key` | `push` gives the tips; no payload lists the files between two commits or those of a directory. | One comparison per pair of commits and one list per commit, kept. | S6 |
 | R-079 | `a + c-direct` | `push` (a branch or tag to its commit). | The direct read of a tag without a held delivery, open decision O-8. | S9 |
 | R-080 | `c-content` | Content. | The tarball once per commit, kept on the device. | - |
 | R-081 | `a + c-direct` | `push` (a branch or tag to its commit). | The direct read of a tag without a held delivery, open decision O-8. | S9 |
