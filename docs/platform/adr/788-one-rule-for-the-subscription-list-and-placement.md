@@ -56,8 +56,9 @@ nothing is widened; where the placement took a subscription the list left out, t
      subscription for a session of O only when its row names O **and** its sealed use allows O. (Amended by
      [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 to §5, 2026-12-08: the hub asks the rule once
      more, for the placement itself - it chooses the released subscription a session runs on and names it in the
-     session's access order; the runner makes this check for the ordered records and, while a gateway holds their
-     token, for the records its live sessions are bound to - for no other listed record.)
+     session's access order; the runner makes this check for the ordered records and, while a gateway may hold their
+     token, for the records its live sessions are bound to or hold as their installed holder - for no other listed
+     record.)
 2. **Every difference found, and its decision.**
 
    - #: a
