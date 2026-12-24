@@ -1636,7 +1636,7 @@ it runs on the device whose controller holds its head archive.
 - A placed run (§12.2a) gives the same: its target sends the archive after the result, in sealed parts on the same stream, and drops its copy when the source took both.
   So parts that ran on several devices are together on the device of their session.
   Files that do not arrive are `not_collected`, and the run keeps the result of its command: a disk that fills up while they come, or a stream that breaks until the hub closes the result, the run is stopped or an ask is refused.
-  Files that arrived and cannot be stored are `not_kept`; the parts that wait for the device of their session count for `device_bytes` as well.
+  Files that arrived and cannot be stored are `not_kept`; when an archive is stored, the parts that wait on this device for the device of their session count for `device_bytes` as well.
 - Limit, not the target of E-92: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent (ADR-2488, Limits).
 - The module `agent_runner.workvm.resultfiles` knows nothing of test runs, so a CI check can use it as it is.
 
