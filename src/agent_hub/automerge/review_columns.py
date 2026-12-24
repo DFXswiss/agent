@@ -38,6 +38,12 @@ head that ended it before is no longer posted, so the build keeps a hold that ho
 (`rules.draft_hold.held_since`, the kept fact `draft_held_at`), and every decision ends it when the Review 1 record of
 exactly the head is newer than the hold (`rules.draft_hold.released`) - never a carried record.
 
+Kept facts stay fresh for `hubfacts.MAX_AGE_S`, and the switch is bound at each hub's start, so facts a build of the
+switch off made (on the first start with the switch, or by a process of a rolling deploy) can still be fresh: a build
+of the switch marks its facts (`BUILT`, `mark`), and while the switch is on facts without the mark that may carry a
+class or the end of a hold only a comment decided are not fresh (`comment_decided`, `hubfacts.fresh` with `records`),
+as stale facts are not: the decision waits for the next build (`hubfacts.REBUILD_S`).
+
 `COLUMNS` are the expressions each of them reads in its own statement by the pull request's key (`p` the pull request),
 in the order `words` and `confirmations` take them; only the statements picked while the switch is on read them, the
 statements of the switch off are those from before it. `bind` keeps the switch for the parts that have no switches of
@@ -47,7 +53,7 @@ reads it, from memory.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -145,6 +151,12 @@ COUNT = 7
 CLASS_OWED = "class_owed"
 """The kept fact of a build while the switch is on (`hubfacts.head_class`): the declared class whose mechanical checks
 hold, kept as `none` with `class_unconfirmed` until both records confirm it (`confirmed_class`)."""
+BUILT = "records_built"
+"""The kept fact of every build while the switch is on (`mark`): the build read no review comment for the class and the
+draft hold, so the decision may take both from the records (`comment_decided`)."""
+COMMENT_CLASSES = frozenset({"bugfix", "feature_off"})
+"""The classes only a review comment confirmed before the switch (`declared.check`; a declared `tests` never holds,
+the class `tests` is the paths')."""
 HELD_AT = "draft_held_at"
 """The kept fact of a build while the switch is on (`rules.draft_hold.held_since`): the time a person set the pull
 request to draft, for a hold that holds, kept as `held` until the Review 1 record of exactly the head is newer
@@ -162,6 +174,25 @@ def bind(switches: Any) -> None:
 def records() -> bool:
     """Whether the switch `records_decide` is on in this process (`bind`); no statement."""
     return _BOUND[0]
+
+
+def mark() -> dict[str, bool]:
+    """The kept fact a build adds while the switch is on (`BUILT`); none while it is off, so a build of the switch off
+    keeps exactly the facts from before it."""
+    return {BUILT: True} if records() else {}
+
+
+def comment_decided(facts: object) -> bool:
+    """Whether kept facts built without the switch (no `BUILT`) may carry what only a review comment decided: a class
+    the comments confirmed (`COMMENT_CLASSES`), or no draft hold while a person's hold stands in the Ready rule's
+    reading of the same timeline (`ready_hold` `held`, which no comment ends: only the newer Review 1 comment of the
+    head ended auto-merge's hold). While the switch is on such facts are not fresh (`hubfacts.fresh`): the decision waits
+    for the next build, which reads no comment."""
+    if not isinstance(facts, Mapping) or facts.get(BUILT) is True:
+        return False
+    hold = facts.get("ready_hold")
+    held = isinstance(hold, Mapping) and hold.get("state") == "held"
+    return facts.get("change_class") in COMMENT_CLASSES or (facts.get("draft_hold") == "none" and held)
 
 
 def _kept(result: object, on_head: object) -> str:

@@ -22,6 +22,9 @@ from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import draft_hold, paths
 from agent_hub.crypto.encoding import format_time
+from agent_hub.evaluation import decide
+from agent_hub.mergepolicy import engine
+from agent_hub.merging.policy import Pinned
 from tests.platform.hub.mergepolicy.corpus import NOW, REPOS, feature_facts
 
 REPO = "dfxswiss/agent"
@@ -98,12 +101,17 @@ def test_the_decision_takes_the_class_from_the_same_records_as_the_reviews(given
     assert review_columns.reviews_of(built, columns("bugfix", "bugfix")).change_class == "none"
 
 
-def kept(reviews: tuple[Any, ...], facts: Facts = OWING) -> hubfacts.Kept:
-    """The kept facts `facts` (`OWING`) as the build keeps them (`hubfacts.keep`), with the review columns `reviews`."""
-    data = {**dataclasses.asdict(facts), "head_at": format_time(NOW), "merge_methods": ["squash"]}
+def stored(facts: Facts, **kept_facts: Any) -> dict[str, Any]:
+    """`facts` as the build keeps them (`hubfacts.keep`), with the further kept facts `kept_facts`."""
+    data = {**dataclasses.asdict(facts), "head_at": format_time(NOW), "merge_methods": ["squash"], **kept_facts}
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
-    return hubfacts.Kept(UUID(int=1), 7, HEAD, data, True, reviews=reviews)
+    return data
+
+
+def kept(reviews: tuple[Any, ...], facts: Facts = OWING) -> hubfacts.Kept:
+    """The kept facts `facts` (`OWING`) as the build keeps them (`hubfacts.keep`), with the review columns `reviews`."""
+    return hubfacts.Kept(UUID(int=1), 7, HEAD, stored(facts), True, reviews=reviews)
 
 
 @pytest.mark.parametrize("records", [False, True])
@@ -254,3 +262,79 @@ def test_the_build_keeps_the_hold_s_time_only_from_a_guard_of_the_switch() -> No
     assert hubfacts._guarded_facts(SimpleNamespace(**vars(before), held_at=None)) == expected
     switched = SimpleNamespace(**vars(before), held_at=HELD_AT)
     assert hubfacts._guarded_facts(switched) == {**expected, review_columns.HELD_AT: HELD_AT}
+
+
+# ---------------------------------------------------------------------------------------------- built without it
+
+MARKED = {review_columns.BUILT: True}
+BY_COMMENT = stored(feature_facts(REPOS[0], change_class="bugfix"))
+"""Kept facts a build without the switch made for a `bugfix` the review comments confirmed: no mark, no owed class."""
+ENDED_BY_COMMENT = stored(feature_facts(REPOS[0]), ready_hold={"state": "held"})
+"""Kept facts a build without the switch made for a person's hold that only a newer Review 1 comment ended: no hold
+for auto-merge, while the Ready rule's reading of the same timeline still holds."""
+
+
+def fresh_row(facts: dict[str, Any]) -> tuple[Any, ...]:
+    """The columns `hubfacts.fresh` reads of facts built for the head just now by a reader that reads."""
+    return (HEAD, HEAD, facts, None, NOW, NOW, None, "polling", None, None)
+
+
+@pytest.mark.parametrize(
+    ("facts", "waits"),
+    [
+        (BY_COMMENT, True),
+        (ENDED_BY_COMMENT, True),
+        ({**BY_COMMENT, **MARKED}, False),  # a build of the switch reads no comment
+        ({**ENDED_BY_COMMENT, **MARKED}, False),
+        (stored(feature_facts(REPOS[0])), False),  # the class of the paths and no hold: nothing a comment decided
+        (stored(feature_facts(REPOS[0], draft_hold="held"), ready_hold={"state": "held"}), False),  # still held
+    ],
+)
+def test_with_the_switch_facts_a_comment_may_have_decided_wait_for_the_next_build(
+    facts: dict[str, Any], waits: bool
+) -> None:
+    """`hubfacts.fresh` (D1 of Review 1 at 86add989): facts of a build without the switch stay fresh for `MAX_AGE_S`;
+    while the switch is on those that may carry a class or the end of a hold only a comment decided are not fresh, so
+    the decision waits for the next build; off, nothing changes."""
+    assert hubfacts.fresh(fresh_row(facts), NOW) is True
+    assert hubfacts.fresh(fresh_row(facts), NOW, records=True) is not waits
+    assert review_columns.comment_decided(facts) is waits
+
+
+def test_a_build_marks_its_facts_only_with_the_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    assert review_columns.mark() == {}
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    assert review_columns.mark() == MARKED
+
+
+def executor_row(facts: dict[str, Any], reviews: tuple[Any, ...]) -> tuple[Any, ...]:
+    """The merge executor's row of the switch `records_decide` (`engine._ROW_RECORDED`): the request's origin, the
+    default branch, the head ref, the heads, the kept facts of the head built just now with their checks read, the
+    reader that reads, the repository and the number, then the review columns."""
+    reads = (None, NOW, NOW, None, "polling", None, None)
+    return (decide.ORIGIN, "develop", "feature", HEAD, HEAD, facts, True, *reads, UUID(int=1), 7, *reviews)
+
+
+def test_the_executor_merges_on_no_class_and_ends_no_hold_a_comment_decided() -> None:
+    """D1 of Review 1 at 86add989: facts built without the switch and decided with it give the assessment no facts
+    (`not_read_yet`) - no merge on a class the comments confirmed, no hold ended by a comment only - and facts built
+    with the switch decide as before: the class holds by the records, the hold ends by the newer Review 1 record."""
+    request = Pinned("", REPO, 7, "develop", HEAD, engine.VERSION, 0, origin=decide.ORIGIN, person=False)
+    newer = HELD + timedelta(minutes=1)
+    for facts in (BY_COMMENT, ENDED_BY_COMMENT):
+        found, _origin = engine.inputs_of(
+            executor_row(facts, columns("bugfix", "bugfix", at=newer)), request, NOW, records=True
+        )
+        assert (found.facts, found.unread) == (None, "not_read_yet")
+    owing = stored(feature_facts(REPOS[0], **OWED), **MARKED)
+    holding = stored(HOLDING, **MARKED)
+    confirmed, _origin = engine.inputs_of(executor_row(owing, columns("bugfix", "bugfix")), request, NOW, records=True)
+    ended, _origin = engine.inputs_of(executor_row(holding, columns(None, None, at=newer)), request, NOW, records=True)
+    assert confirmed.facts is not None
+    assert ended.facts is not None
+    assert (confirmed.facts.change_class, confirmed.facts.class_check, ended.facts.draft_hold) == (
+        "bugfix",
+        None,
+        "none",
+    )

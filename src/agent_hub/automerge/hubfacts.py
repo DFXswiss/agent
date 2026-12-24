@@ -51,6 +51,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   time the person set it (`rules.draft_hold.held_since`, the fact `draft_held_at`), and every decision on the kept
   facts releases it when the Review 1 record of exactly the head is newer, read in the same statement
   (`review_columns.released`).
+- **Built with the switch** (`review_columns.BUILT`): every build while `records_decide` is on marks its facts, and
+  while it is on facts without the mark that may carry a class or the end of a hold only a review comment decided are
+  not `fresh` (`review_columns.comment_decided`), so no decision takes them from a build of the switch off.
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
@@ -848,7 +851,7 @@ async def build(
     guarded = await rules["guard"].guarded(
         read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes, records=review_columns.records())
     )
-    facts.update(_guarded_facts(guarded))
+    facts.update(_guarded_facts(guarded), **review_columns.mark())
     facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
     wording = await rules["text"].keeps(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
@@ -1252,14 +1255,19 @@ Review 1 record of exactly the head (`review_columns.NAMED`, `Kept.reviews`), re
 `records_decide` is on."""
 
 
-def fresh(row: Sequence[Any], now: datetime) -> bool:
+def fresh(row: Sequence[Any], now: datetime, *, records: bool = False) -> bool:
     """Whether a link's kept facts may be decided on (module docstring, "Decided on"): built for exactly the pull
     request's current head without a failure since, at most `MAX_AGE_S` ago, after the reader's newest change of the
     pull request, its checks and its review comments, and while the reader reads the repository (not throttled, no
     read error, no failed read but GitHub's rate limit, whose hold the throttle names). `row`: pull head, built head,
-    facts, failure, built at, source read at, changed at, reader, read error, read failure."""
+    facts, failure, built at, source read at, changed at, reader, read error, read failure. With `records` (the switch
+    `records_decide`, where the decision takes the class and the end of a draft hold from the records), facts of a
+    build without the switch that may carry what only a review comment decided are not fresh either
+    (`review_columns.comment_decided`): the decision waits for the next build."""
     pull_head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure = row
     if built_head is None or facts is None or failure is not None or pull_head != built_head:
+        return False
+    if records and review_columns.comment_decided(facts):
         return False
     if built_at < now - timedelta(seconds=MAX_AGE_S):
         return False
@@ -1275,7 +1283,8 @@ def kept_many(
     """The kept facts of every link of `keys` in one statement (a report of many candidates, ADR-1191), by `(wg_id as
     text, epoch, tag)`; a link whose facts are not `fresh` is absent - the decision then names why
     (`agent_hub.automerge.reads`). With `records` (the switch `records_decide`) each also carries the review columns of
-    its pull request (`_KEPT_MANY_RECORDED`, `Kept.reviews`); without, none (`_KEPT_MANY`)."""
+    its pull request (`_KEPT_MANY_RECORDED`, `Kept.reviews`), and facts of a build without the switch that may carry
+    what only a comment decided are not fresh (`fresh` with `records`); without, none (`_KEPT_MANY`)."""
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
@@ -1290,7 +1299,7 @@ def kept_many(
     found: dict[tuple[str, int, str], Kept] = {}
     for row in rows:
         repo_id, number, pull_head, built_head, facts, checks_read = row[3:9]
-        if not fresh((pull_head, built_head, facts, *row[9:16]), now):
+        if not fresh((pull_head, built_head, facts, *row[9:16]), now, records=records):
             continue
         checks = tuple((str(kind), str(name), str(state), conclusion) for kind, name, state, conclusion in row[16])
         found[(str(row[0]), int(row[1]), str(row[2]))] = Kept(
