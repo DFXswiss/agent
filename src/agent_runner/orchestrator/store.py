@@ -70,12 +70,34 @@ async def reported(
 
 
 async def ended(conn: AsyncConnection[Any], session_id: str, pairing_id: str) -> bool:
-    """The hub listed `pairing_id` as revoked: the row ends (no relay; still no checkpoint and no idle suspend)."""
+    """The hub listed `pairing_id` as revoked: the row ends (no relay; still no checkpoint and no idle suspend), and the
+    sealed state kept for the pairing is deleted."""
     cur = await conn.execute(
         "UPDATE runner.orchestrator SET state = 'ended' WHERE session_id = %s AND pairing_id = %s AND state <> 'ended'",
         (session_id, pairing_id),
     )
-    return cur.rowcount == 1
+    if cur.rowcount != 1:
+        return False
+    await conn.execute(
+        "DELETE FROM runner.orchestrator_state WHERE session_id = %s AND pairing_id = %s", (session_id, pairing_id)
+    )
+    return True
+
+
+async def hold(conn: AsyncConnection[Any], session_id: str, pairing_id: str) -> bool:
+    """Whether the session's row is `handed_over` with this pairing; it stays so until the transaction ends."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.orchestrator WHERE session_id = %s AND pairing_id = %s AND state = 'handed_over'"
+        " FOR SHARE",
+        (session_id, pairing_id),
+    )
+    return await cur.fetchone() is not None
+
+
+async def held(conn: AsyncConnection[Any]) -> set[str]:
+    """The pairings of the rows that have not ended (`ended`): only their revocation is still to be carried out."""
+    cur = await conn.execute("SELECT pairing_id::text FROM runner.orchestrator WHERE state <> 'ended'")
+    return {row[0] for row in await cur.fetchall()}
 
 
 async def of_ended_sessions(conn: AsyncConnection[Any], parked_after: datetime | None = None) -> list[Pairing]:
