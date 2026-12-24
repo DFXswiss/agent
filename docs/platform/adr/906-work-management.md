@@ -4086,7 +4086,7 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `useHandOnFocus`, `useStillAllowed`, `HandsOnFocus` (`web/src/ui/screens/automation/parts.tsx:74`, `:90`, `:105`)
 - Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `NamesFailure`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:37`, `:38`, `:39`, `:40`, `:44`, `:53`, `:66`, `:116`, `:130`, `:222`, `:249`, `:489`)
 - Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:58`, `:438`, `:454`, `:469`, `:485`)
-- Added: `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `CONDITION_PREVIEW_CHARS`, `conditionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:60`, `:67`, `:96`, `:100`, `:570`, `:685`)
+- Added: `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `CONDITION_PREVIEW_CHARS`, `conditionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:60`, `:67`, `:96`, `:100`, `:578`, `:693`)
 - Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
 - Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
 - Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:67`, `:68`)

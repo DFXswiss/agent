@@ -102,6 +102,19 @@ export function conditionPreview(line: string): string | null {
   return chars.length > CONDITION_PREVIEW_CHARS ? `${chars.slice(0, CONDITION_PREVIEW_CHARS).join('')}…` : null;
 }
 
+/** The sentences of a condition, one paragraph each (a handful: the actor's and the query's). */
+function ConditionLines({ lines, testId }: { readonly lines: readonly string[]; readonly testId?: string }) {
+  return (
+    <>
+      {lines.map((line, index) => (
+        <p key={index} className="[overflow-wrap:anywhere]" data-testid={testId}>
+          {line}
+        </p>
+      ))}
+    </>
+  );
+}
+
 /** A rule's condition: each sentence as it is, a long one as its preview, and then the whole condition closed until it is
  *  asked for (C2, C6; the pattern of `Description`). */
 function Condition({ lines }: { readonly lines: readonly string[] }) {
@@ -109,18 +122,13 @@ function Condition({ lines }: { readonly lines: readonly string[] }) {
   const previews = lines.map(conditionPreview);
   return (
     <>
-      {lines.map((line, index) => (
-        <p key={index} className="[overflow-wrap:anywhere]" data-testid="automation.rule.condition.line">
-          {previews[index] ?? line}
-        </p>
-      ))}
+      <ConditionLines
+        lines={lines.map((line, index) => previews[index] ?? line)}
+        testId="automation.rule.condition.line"
+      />
       {previews.some((preview) => preview !== null) && (
         <Disclosure summary={t('automation.rule.condition-all')} testId="automation.rule.condition.more">
-          {lines.map((line, index) => (
-            <p key={index} className="[overflow-wrap:anywhere]">
-              {line}
-            </p>
-          ))}
+          <ConditionLines lines={lines} />
         </Disclosure>
       )}
     </>
