@@ -519,7 +519,7 @@ class Scene:
             "SELECT state, placements, ordinal, source_commit FROM hub.vm_image_build WHERE id = %s", build
         )[0]
         row = bench.rows(f"SELECT {store.COLUMNS} FROM hub.vm_image_build WHERE id = %s", build)[0]
-        written = store.Build(*row)
+        written = store._build(row)
         current = [str(row[0]) for row in bench.rows(store._CURRENT, "golden", store.KEPT)]
         device, executor = uuid.UUID(bench.device.id), uuid.UUID(bench.executor.id)
         devices = [str(row[0]) for row in bench.rows("SELECT id FROM hub.device")]

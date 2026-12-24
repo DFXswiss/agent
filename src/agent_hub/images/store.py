@@ -544,8 +544,10 @@ class Image:
 
 
 def _build(row: Iterable[Any]) -> Build:
-    *fields, refused, refused_at = row
-    return Build(*fields, tuple(refused), tuple(refused_at))
+    """A build of its row, `refused` and `refused_at` (the last two columns) as tuples."""
+    fields = list(row)
+    fields[-2:] = [tuple(fields[-2]), tuple(fields[-1])]
+    return Build(*fields)
 
 
 def _image(row: Iterable[Any]) -> Image:
