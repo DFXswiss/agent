@@ -28,7 +28,8 @@
   `Pull.handed` (`agent_hub.coordinator.store.handed_back`, ADR-1417 addendum "The hand-back"): the mode runs every
   other one, which is then neither a case nor unread.
 - A pull request is read since the turn end when the hub wrote its row since then (`hub.core_pull.read_at`, written
-  only when the reader or a webhook rewrites the row) or a reconciliation of its repository that started since then
+  only when the reader or a `pull_request` webhook rewrites the row, never by the write of a check or of a push of the
+  base, `agent_hub.pulls.handoff`) or a reconciliation of its repository that started since then
   completed (`hub.core_repo.reconciled_at`, while the repository has no `read_error` and no `read_failure`). The
   reader writes that mark with the reconciliation's start time only once every page was answered and every pull
   request it queued because its state differed was written (`agent_hub.pulls.reader`, `store.write_reconciled`); a
