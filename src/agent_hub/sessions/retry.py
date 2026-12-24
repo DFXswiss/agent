@@ -45,7 +45,7 @@ import psycopg
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import load, settings
-from agent_hub.scheduler.core import CAPACITY_EXHAUSTED, Decision, NoPlacement
+from agent_hub.scheduler.core import AFTER_ANSWER, CAPACITY_EXHAUSTED, Decision, NoPlacement, after_answer
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import Continues, create_main_session
@@ -114,12 +114,22 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     )
 
 
-def start(connection: Connection, task: TaskRow, attempt: Attempt, effects: Effects, reason: str = REASON) -> TaskRow:
+def start(
+    connection: Connection,
+    task: TaskRow,
+    attempt: Attempt,
+    effects: Effects,
+    reason: str = REASON,
+    *,
+    later: bool = False,
+) -> TaskRow:
     """Create and place the next attempt (after the refusal is stored, so the scheduler sees it); the derived task.
     At the refusal limit the attempt waits and is held back (module docstring). `reason` is the reason of the
     attempt's first transition: `capacity_exhausted`, or `model_access_unavailable` for the attempt after the owner
     connected model access (`agent_hub.sessions.model_retry`, ADR-079), which is never held back. The attempt is
-    triggered by the author of the first prompt it takes over (`triggered_by`, ADR-083 section 2)."""
+    triggered by the author of the first prompt it takes over (`triggered_by`, ADR-083 section 2). `later`: the attempt
+    is created waiting and placed by the scheduler's worker right after the answer (`scheduler.core.after_answer`,
+    ADR-2431) - a request that may create many of them (`model_retry.after_credential`) places none itself."""
     created = attempt.created
     limit = settings.capacity_refusals()
     # the attempt counts as the next one in the row: the refusals before it are the row of the refused session
@@ -128,6 +138,9 @@ def start(connection: Connection, task: TaskRow, attempt: Attempt, effects: Effe
     if held:
         LOG.warning("capacity_refusal_limit task_id=%s session_id=%s", task.id, session_id)
         decision: Decision = HELD
+    elif later:
+        decision = AFTER_ANSWER
+        after_answer(effects, task.wg_id)
     else:
         decision = load.decide(
             connection,

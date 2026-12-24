@@ -586,6 +586,8 @@ its `patch`: the session gets the patches with its answer, and git holds the cod
 The owner's decision of 2026-12-14 (rule [E-83](../KONZEPT.md#e-83), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the hub keeps the current state of every pull request of the core repositories of `docs/a38.md` itself.
 For a delivery of such a repository, `POST /v1/github/webhooks` hands its routed fields in memory to the hub's own reader after the checks of A1.1, besides storing it sealed and hinting the platform devices as before.
 The reader writes what it then reads at GitHub in the clear into the tables of ADR-1137 section 4; the stored delivery stays sealed (A1.3a), and option A of 2026-12-09 stays for every other repository.
+Amended 2026-12-22 by decision D-2 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md): a linked pull request named into `hub.pr_link_pull` keeps its repository, number and state in the clear for every repository the installation reaches, and a `pull_request` delivery writes that state at once (`agent_hub.pulls.linked.from_delivery`); the stored delivery stays sealed.
+The same decision keeps the names of the repositories the installation reaches in `hub.installation_reach` (no pull request data).
 The event `pull_request_review_comment` is added to the subscribed events (A1.7).
 The webhook of the hub's read-only GitHub App uses the same endpoint; its secret is a new hook of the owner `dfxswiss` (A1.2), a rotation.
 Within the day the older secret stays valid, every webhook of DFXswiss signed with it gets the new secret or is removed at GitHub: the organization webhook of A1.7 step 2, where it still exists, and the webhook of the DFX GitHub App of ADR-681, where A1.7 step 4 was carried out.

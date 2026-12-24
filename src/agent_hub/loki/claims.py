@@ -22,6 +22,15 @@ device then claims every start or resume of a session on such an access here bef
 
 Every decided claim is audited `loki.claim` (`ACTION`). A session that is not the device's, is unknown or has ended is
 `404 not_found` (an unknown and a foreign session look alike).
+
+Locks (ADR-1191; the order of the work start, `agent_hub.capacity.starts`, "Lock order"): the session is found without a
+lock, then the global audit lock is taken while the claim holds no row, then the session row without waiting
+(`taskstate.ROW_LOCK SKIP LOCKED`), then the lock of the log queries. A writer of the session holds its row and takes
+the audit lock after it (`agent_hub.sessions.transitions.apply`: task, session, then its audit row, the order of
+`agent_hub.sessions.taskstate`); a claim that took the audit lock first and then waited for that row closed a cycle
+(production 2026-12-24: `DeadlockDetected` at the claim's update of the row, answered `500` after the deadlock timeout).
+A held row now answers `agent_hub.errors.busy` (`503`, `Retry-After: 1`) at once: nothing changed, and the runner tries
+the start again (`agent_runner.loki.claims`, `UNANSWERED`).
 """
 
 from __future__ import annotations
@@ -34,13 +43,16 @@ import psycopg
 
 from agent_hub.audit.agents import session_actor
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
-from agent_hub.errors import HubError
+from agent_hub.errors import HubError, busy
 from agent_hub.loki import service
+from agent_hub.sessions.taskstate import ROW_LOCK
 
 Connection = psycopg.Connection[Any]
 ACTION = "loki.claim"
 """The audit of every decided claim: result `ok` (granted) or `denied` (the task read production logs), detail
 `{granted}`, the session as target and actor."""
+FIND = "SELECT task_id, org_id, wg_id FROM hub.session WHERE id = %s AND device_id = %s AND state <> ALL(%s)"
+"""The device's session that has not ended: unlocked to find it, then held (`ROW_LOCK`) under the audit lock."""
 READ = "SELECT 1 FROM hub.log_query WHERE task_id = %s AND (outcome = 'ok' OR outcome IS NULL) LIMIT 1"
 """The task read production logs: an attempt that answered or has not finished (`device_state.LOGS_READ_OUTCOME`)."""
 
@@ -49,16 +61,17 @@ def claim(connection: Connection, device: UUID, session_id: UUID, position: int,
     """Grant (True, recorded with the device's outbox `position`) or refuse (False: the task read production logs) the
     claim of a start or resume of the device's session outside the permitted access (module docstring), inside the
     caller's transaction."""
-    row = connection.execute(
-        "SELECT task_id, org_id, wg_id FROM hub.session WHERE id = %s AND device_id = %s AND state <> ALL(%s)",
-        (session_id, device, list(service.ENDED)),
-    ).fetchone()
+    values = (session_id, device, list(service.ENDED))
+    row = connection.execute(FIND, values).fetchone()
     if row is None:
         raise HubError("not_found")
     task_id, org_id, wg_id = row
     # the one order of the two locks (`service.admit`): the global audit lock, which the audit row below takes
-    # anyway, before the lock of the log queries, so a claim and an admission never wait for each other in a cycle
+    # anyway, before the lock of the log queries, so a claim and an admission never wait for each other in a cycle;
+    # taken while the claim holds no row, and the session row after it without waiting (module docstring, "Locks")
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    if connection.execute(f"{FIND} {ROW_LOCK} SKIP LOCKED", values).fetchone() is None:
+        raise busy()  # found above: a writer of the session holds its row (or it ended meanwhile: 404 on the retry)
     connection.execute(service.LOCK)
     granted = connection.execute(READ, (task_id,)).fetchone() is None
     if granted:

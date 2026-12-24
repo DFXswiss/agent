@@ -652,7 +652,8 @@ test of a rule that only one component enforces, as `path::test name`.
   - Enforced by: runner
   - Evidence: test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_decision_table`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_a_session_reads_only_its_own_workgroup_whoever_instructs_it`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_person_captured_when_the_read_arrived_is_named_in_the_audit`
 - Rule: KM-35
-  - Statement: Credentials owned by an organization (a company identity, an organization's subscription) are readable by the devices that run its tasks and by its admins, never by every member ([ADR-078](adr/078-github-identities.md), [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md)).
+  - Statement: Credentials owned by an organization (a company identity, an organization's subscription, its KAS login) are readable by the devices that run its tasks and by its admins, never by every member ([ADR-078](adr/078-github-identities.md), [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md)).
+    Amended 2026-12-23 (owner, [ADR-418](adr/418-subscription-mailboxes-from-kas.md) as amended): the organization's one `kas` record is sealed under the same scope; its readers are the active admins and their agents, and no device opens it (the hub serves it to no device).
     The organization's `cred` scope has its assigned member devices, its active admins and their agents that are not revoked as readers.
     Amended 2026-12-21 (owner, ADR-1892 section 6 "Amended 2026-12-21"): among the devices only the central executors (named by a valid central certificate, ADR-538 section 1) are readers; no runner device - platform device or device of an organization - holds the key from the next rotation on.
     A member that is no admin and a removed or demoted admin are no readers.
@@ -799,6 +800,7 @@ bearing on keys).
   - Section: KM-22, KM-24
 - Concept: [§5 point 2](KONZEPT.md#k-5-b2)
   - Bearing on the key model: The hub sees no confidential plaintext (an active hub serving malicious JavaScript remains a residual risk), except the query text and the relayed result of a `loki.query` ([ADR-775](adr/775-production-logs-through-the-hub.md)) and the pull requests of the core repositories ([E-83](KONZEPT.md#e-83)).
+    It also keeps the repository, number and state of a named linked pull request of any repository its installation reaches, and the names of the repositories the installation reaches ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) D-2).
     Since ADR-1937 W1 it also keeps every GitHub webhook delivery it accepted, whole and in the clear for every repository ([E-94](KONZEPT.md#e-94)).
   - Status: carried
   - Section: [§7](#7-what-the-hub-sees), KM-36

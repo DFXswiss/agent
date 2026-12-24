@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import tarfile
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -764,6 +765,57 @@ def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path, l
         assert any("kind=invalid_response at=" in line for line in said)
 
     run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+class ParentListing:
+    """A client whose every answer is `data`, the listing of the parent commit's tree."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.data = data
+
+    async def request(self, _method: str, _path: str, **_: Any) -> Any:
+        return SimpleNamespace(data=self.data)
+
+
+def test_the_parent_listing_is_flattened_outside_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`commit._parent_files` flattens the parent's listing in the `bulkio` pool, never in the event loop's thread (a
+    whole repository's listing blocks it for tens of milliseconds), with the same outcomes as before: the tree and the
+    files, a cut listing `size_exceeded` with its sentence, a listing outside the git format `upstream_error`."""
+    real = gitobj.flatten
+    threads: list[int] = []
+
+    def flatten(items: Any, fmt: str | None = None) -> dict[str, tuple[str, str]]:
+        threads.append(threading.get_ident())
+        return real(items, fmt)
+
+    monkeypatch.setattr(gitobj, "flatten", flatten)
+    blob = gitobj.blob_sha(b"x\n")
+    entries = [{"path": "a", "mode": gitobj.FILE_MODE, "type": "blob", "sha": blob}]
+    files = {"a": (gitobj.FILE_MODE, blob)}
+
+    async def body() -> None:
+        loop = threading.get_ident()
+        whole: Any = ParentListing({"sha": PARENT, "truncated": False, "tree": entries})
+        assert await commit._parent_files(whole, REPO, PARENT) == (gitobj.build_tree(files), files)
+        assert threads
+        assert loop not in threads
+        cut: Any = ParentListing({"sha": PARENT, "truncated": True, "tree": entries})
+        with pytest.raises(CheckFailed) as caught:
+            await commit._parent_files(cut, REPO, PARENT)
+        assert caught.value.code == "size_exceeded"
+        assert caught.value.message == "The parent tree is too large to compare."
+        threads.clear()
+        unknown: Any = ParentListing({"sha": PARENT, "truncated": None, "tree": entries})
+        with pytest.raises(GitHubError, match="invalid_response"):
+            await commit._parent_files(unknown, REPO, PARENT)
+        assert threads == []  # refused by `merge_base.listed_entries` before any walk of the listing
+        outside: Any = ParentListing({"sha": PARENT, "truncated": False, "tree": [{**entries[0], "mode": "100600"}]})
+        with pytest.raises(GitHubError, match="invalid_response"):
+            await commit._parent_files(outside, REPO, PARENT)
+        assert threads
+        assert loop not in threads
+
+    asyncio.run(body())
 
 
 # -- the executor directly -------------------------------------------------------------------------------------

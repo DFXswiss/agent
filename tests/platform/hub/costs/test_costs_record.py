@@ -21,7 +21,7 @@ from agent_hub.costs import record
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring import rollup
-from agent_hub.sessions import rows as session_rows
+from agent_hub.usage import outbox as usage_outbox
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.costs.support import OPUS, SONNET, Costs
 from tests.platform.hub.monitoring.support import insert_sample
@@ -356,7 +356,7 @@ def test_a_failed_item_leaves_neither_the_counters_nor_the_hours(costs: Costs, m
     def failing(*_args: Any) -> Any:
         raise HubError("forbidden")  # a step after the counters refuses the item
 
-    monkeypatch.setattr(session_rows, "session_frame", failing)
+    monkeypatch.setattr(usage_outbox, "frame_later", failing)  # the handler's last step, after the counters
     assert costs.bill.usage(session) == ("rejected", "forbidden")
     assert costs.rows("SELECT count(*) FROM hub.usage_counter WHERE session_id = %s", session) == [(0,)]
     assert costs.cost_rows(session) == []

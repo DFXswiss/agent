@@ -27,6 +27,7 @@ SPEC_HINTS = (
     " github_events"  # ADR-798 addendum 1: GitHub's webhooks delivered something new (platform devices)
     " fix_order_now"  # ADR-1088 section 6: read the hub's orders to fix a conflict now
     " notice_now"  # ADR-1316 P4: read the hub's notices to the device's sessions now
+    " work.call"  # ML-18: join the calls stream of a work VM placed on the device now
 )
 # 03-api.md section 6.2 (ADR-1776): the frames of a placed run's stream from the hub - no hints, sealed fragments only
 SPEC_RUN_FRAMES = "run.paired run.data run.credit run.closed"
@@ -165,6 +166,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ML-18",  # a target reports a placed work VM, a source ends it (runner-host-inventory.md, second part)
         "ADR-1417",  # addendum of 2026-12-21: a device reads the hub's state of a core pull request
         "ML-03",  # ADR-2020 section 4: the minimal VM launcher fetches the hub's orders, posts results and reports
+        "ML-05",  # ADR-2020 D-2020-8: a device reads the images by digest and its builds, and reports a build
         "ADR-2020",  # ML-20: a device asks the hub to place a CI check on another device, polls, cancels and reports
         "ADR-2194",  # a device fetches the hub's early-stop text rule (contracts/changes/EARLY-STOP.md)
         "ML-06",  # ADR-2020 D-2020-7: a device asks for the link of a work VM's guest and reads the state of its links
@@ -230,6 +232,7 @@ def test_hints_carry_no_content(contracts: Contracts, hint: str) -> None:
         "level",
         "entry_id",
         "via_agent",  # a flag of the prompt hint (ADR-083), no content
+        "placement_id",  # the work placement of the hint `work.call` (ML-18), an ID
     }
     definition = defs(contracts, "ws/device/objects.json")[f"hint_{hint.replace('.', '_')}"]
     for variant in definition.get("oneOf", [definition]):
@@ -454,7 +457,8 @@ def test_outbox_metric_samples_extend_the_row(contracts: Contracts) -> None:
     # of the row - the hub keeps the newest queue per device apart (VM-QUEUE, `hub.device_vm_queue`); the network rates
     # and the figures of the row are the hub's, computed when it reads a sample (`agent_hub.monitoring.read.net_rates`,
     # `share`, `stale_at`), never reported; `purpose`: work VM samples only (ADR-1836), not a column of the row - the
-    # hub records a test VM once in `hub.test_vm`
+    # hub records a test VM once in `hub.test_vm`; `assignment`: work VM samples only (FLEET-ASSIGNMENT), not a column
+    # of the row - the hub keeps the newest per work VM and session in `hub.workvm_assignment`
     rates = {"net_rx_rate", "net_tx_rate", "mem_share", "disk_share", "guest_mem_available_share", "stale_at"}
     assert set(sample["properties"]) == set(row["properties"]) - rates | {
         "entity_kind",
@@ -462,6 +466,7 @@ def test_outbox_metric_samples_extend_the_row(contracts: Contracts) -> None:
         "session_id",
         "vm_queue",
         "purpose",
+        "assignment",
     }
     assert sample["required"] == ["entity_kind", "entity_id", *(name for name in row["required"] if name not in rates)]
 

@@ -60,6 +60,9 @@ SPA_ROUTES = (
     # off
     "/o/{org}/t/{task}/watchers",
     "/o/{org}/t/{task}/worklogs",
+    # the full list of the runs of the rules on a task (ADR-906 section 10, WM-15b); the web client hides it while the
+    # feature is off
+    "/o/{org}/t/{task}/rule-runs",
     # the navigation of work management (ADR-906 section 10, WM-18): the topics, their full list and one open topic
     "/o/{org}/topics",
     "/o/{org}/topics/all",
@@ -68,6 +71,12 @@ SPA_ROUTES = (
     # topic shell (`web/src/ui/screens/timeline/topic-views.ts`), the full list a route of its own
     "/o/{org}/topics/{topic}/timeline",
     "/o/{org}/topics/{topic}/timeline/all",
+    # a topic's view "Board", the full list of one of its columns and the list of its lanes (ADR-906 sections 3 and 10,
+    # WM-20); the view is a child route of the topic shell (`web/src/ui/screens/board/topic-views.ts`), the lists
+    # routes of their own
+    "/o/{org}/topics/{topic}/board",
+    "/o/{org}/topics/{topic}/board/columns/{column}",
+    "/o/{org}/topics/{topic}/board/lanes",
     # a topic's view "Settings" and the full list of the types it offers (ADR-906 section 10, WM-19b); the view is a
     # child route of the topic shell (`web/src/ui/screens/topic-settings/topic-views.ts`), the full list a route of
     # its own

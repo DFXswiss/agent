@@ -72,25 +72,44 @@ def test_the_report_and_the_result_are_the_contracts() -> None:
 
 
 def test_a_start_orders_image_is_exactly_its_definition() -> None:
-    """The launcher accepts a start order's image of exactly the fields of the definition the contract of this revision
-    names for it, and its parsed image has no other field: an extra one is refused `schema`. #2231 (ML-05 part 2) adds
-    the image's address to the contract and the launcher together, so this guard asks nothing of a state to come."""
+    """The launcher accepts a start order's image of exactly the fields of the definition the contract names for it
+    (`$defs/start_image`, ML-05): its required digest and size, alone or with the one optional field, the address to
+    fetch it from; its parsed image has these fields and no other, and an extra one is refused `schema`. The report's
+    image (`$defs/image`) is the required fields alone and never names an address."""
     defs = contract()
     reference = defs["start_params"]["properties"]["image"]["$ref"]
     start = defs[reference.removeprefix("#/$defs/")]
     assert start["additionalProperties"] is False
     fields = set(start["properties"])
-    assert set(start["required"]) == fields
+    required = set(start["required"])
+    assert fields - required == {"address"}
     orders = go_files()["internal/orders/orders.go"]
     listed = re.findall(r"^\t(\w+Keys)\s*=\s*\[\]string\{([^}]*)\}", orders, re.M)
-    image_lists = [set(re.findall(r'"(\w+)"', items)) for _name, items in listed if "sha256" in items]
-    assert image_lists == [fields], listed
-    assert "exactKeys(image, imageKeys)" in orders
+    image_lists = {name: set(re.findall(r'"(\w+)"', items)) for name, items in listed if "sha256" in items}
+    assert image_lists == {"imageKeys": required, "addressKeys": fields}, listed
+    assert "!(exactKeys(image, imageKeys) || exactKeys(image, addressKeys))" in orders
     assert tags(orders, "Image") == fields
-    code = "\n".join(line for line in orders.splitlines() if not line.lstrip().startswith("//"))
-    assert "address" not in code
-    # the report's image is the same definition's fields
-    assert tags(go_files()["internal/report/report.go"], "Image") == set(defs["image"]["properties"]) == fields
+    # the report's image is the required fields alone
+    report = go_files()["internal/report/report.go"]
+    assert tags(report, "Image") == set(defs["image"]["properties"]) == set(defs["image"]["required"]) == required
+    assert "address" not in report
+
+
+def test_a_start_orders_address_is_the_contracts() -> None:
+    """The launcher checks an image's address as the contract writes it: `https://` and the contract's characters, at
+    most the contract's length in bytes (every character of the class is one byte), checked apart from the pattern
+    because RE2 repeats at most 1,000 times."""
+    address = contract()["start_image"]["properties"]["address"]
+    found = re.fullmatch(r"\^https://\[(.+)\]\{1,(\d+)\}\$", address["pattern"])
+    assert found, address["pattern"]
+    orders = go_files()["internal/orders/orders.go"]
+    pattern = re.search(r"\baddressPattern\s*=\s*regexp\.MustCompile\(`([^`]+)`\)", orders)
+    assert pattern, "orders.go names no addressPattern"
+    assert pattern.group(1) == f"^https://[{found.group(1)}]+$"
+    longest = re.search(r"^\tmaxAddress\s*=\s*(\d+)$", orders, re.M)
+    assert longest, "orders.go names no maxAddress"
+    assert int(longest.group(1)) == len("https://") + int(found.group(2))
+    assert "!okAddress || len(address) > maxAddress" in orders
 
 
 def test_the_network_is_one_of_the_closed_list_loaded_at_the_installation() -> None:

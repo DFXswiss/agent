@@ -326,9 +326,12 @@ def test_a_clean_review_1_record_records_the_dispatch_of_the_light_checks(
 
 
 TARGETS = ("platform-web", "platform-pr-check", "platform-runner", "test", "platform-web-e2e", "platform-static")
-CANCELLER = tuple(f"cancel older runs ({target}) / nothing to run" for target in TARGETS)
-"""The canceller's skipped runs on every head of DFXswiss/agent (ADR-957), workflow `ci cancel`: the check runs of
-#2474 at e539dff8a."""
+CHAIN = (
+    "cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / platform-pr-check"
+)
+CANCELLER = (*(f"cancel older runs ({target}) / nothing to run" for target in TARGETS), f"{CHAIN} / nothing to run")
+"""The canceller's skipped runs on every head of DFXswiss/agent (ADR-957), workflow `ci cancel`: the six check runs of
+#2474 at e539dff8a and the one row of its chain (ADR-957, addendum "One canceller row"), seen on #2526 at 1bc6fda0."""
 Run = tuple[str, str, str, str | None]
 """A check run of the head: its workflow, name, status and conclusion."""
 
@@ -437,7 +440,7 @@ def test_no_dispatch_without_the_flow_its_chain_its_pull_request_or_a_known_head
     [
         {"draft_hold": "held"},  # the assessment holds the pull request
         {"checks": "success", "light_missing": False},  # the light checks passed already
-        {"built_head": "stale"},  # no fresh facts of the head: no assessment, the planner plans nothing
+        {"built_head": "stale"},  # facts of the head before, whose trusted lifecycle requires no light check
     ],
 )
 def test_no_dispatch_where_the_planners_transitions_plan_none(
@@ -449,7 +452,7 @@ def test_no_dispatch_where_the_planners_transitions_plan_none(
 ) -> None:
     """The record dispatches only as the planner's own transitions would (`plan.record_dispatch`), on the assessment of
     the head before the record's review row: never while it holds the pull request, once its light checks are no
-    longer `missing`, or without fresh facts of the head."""
+    longer `missing`, or on facts of an earlier head that name no required light check (`prflow.start`)."""
     if changes.get("built_head") == "stale":
         facts_of(owner, scene)
         owner.execute("UPDATE hub.core_pull_facts SET head_sha = %s WHERE repo_id = %s", (OTHER, scene.repo))

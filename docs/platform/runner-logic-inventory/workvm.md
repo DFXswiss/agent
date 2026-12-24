@@ -303,7 +303,7 @@
 
 ### WV-20  Boundary check and guard
 - where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601)
-- names: `agent_runner.workvm.service:Boundary`, `agent_runner.workvm.service:BOUNDARY_TTL`, `agent_runner.workvm.service:WATCHER_GRACE`, `agent_runner.workvm.service:WATCHER_RECHECK`, `agent_runner.workvm.manager:WorkVms.guard_pass`, `agent_runner.workvm.firewall:check`, `agent_runner.workvm.firewall:STATE_FRESH_SECONDS`
+- names: `agent_runner.workvm.service:Boundary`, `agent_runner.workvm.service:BOUNDARY_TTL`, `agent_runner.workvm.service:WATCHER_GRACE`, `agent_runner.workvm.service:WATCHER_RECHECK`, `agent_runner.workvm.manager:WorkVms.guard_pass`, `agent_runner.workvm.firewall:check`, `agent_runner.workvm.firewall:LISTING_READS`, `agent_runner.workvm.firewall:STATE_FRESH_SECONDS`
 - kind: measure-decide, threshold
 - decides: deletes every VM and pool entry when the host filter does not hold, and bears a missing watcher alone for 180 s.
 - inputs: `pfctl` reads, the watcher's state file.

@@ -28,6 +28,7 @@ PLATFORM: Mapping[str, object] = {
     "pool.session": 1,
     "pool.workvm": 1,
     "workvm.max_size": 8,
+    "workvm.max_size_by_person": False,
     "context.interval_s": 600,
     "context.workspace_mib": 4096,
     "context.transcript_mib": 4096,

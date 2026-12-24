@@ -271,7 +271,14 @@ def step(connection: Connection, follow: Follow, now: datetime, effects: Effects
         connection.execute("UPDATE hub.task_follow SET attempts = 0 WHERE task_id = %s", (follow.task_id,))
     lock_tasks(connection, batch)
     before = _values(connection, batch)
-    connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = ANY(%s::uuid[])", (topic, batch))
+    settled = _settled(connection, batch)
+    connection.execute(
+        "UPDATE hub.task t SET topic_id = %s,"
+        " status_id = CASE WHEN s.id IS NULL THEN t.status_id ELSE s.target END"
+        " FROM unnest(%s::uuid[]) AS b(id) LEFT JOIN unnest(%s::uuid[], %s::uuid[]) AS s(id, target) ON s.id = b.id"
+        " WHERE t.id = b.id",
+        (topic, batch, list(settled), list(settled.values())),
+    )
     moved = connection.execute(
         f"SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, {VALUES} FROM hub.task t"
         " WHERE t.id = ANY(%s::uuid[]) ORDER BY t.created_at, t.id",
@@ -355,6 +362,55 @@ def ended(connection: Connection, follow: Follow, now: datetime) -> None:
         "UPDATE hub.task_follow SET state = 'done', frames = false, attempts = 0, finished_at = %s WHERE task_id = %s",
         (now, follow.task_id),
     )
+
+
+SETTLE_ROUNDS = 3
+"""The reads of the sub-tasks' workflows `_settled` makes at most: a change that gave a topic another workflow between
+the read and the lock is seen by the next read."""
+
+
+def _settled(connection: Connection, batch: list[UUID]) -> dict[UUID, UUID | None]:
+    """The final status of each sub-task of `batch` whose status a change of configuration left to the job
+    `workflows.moves` (an archived status, a status of its topic's earlier workflow), as that job would give it
+    (`agent_hub.workflows.store.final_status`): only the sub-tasks whose final status is not their own. The step gives
+    them that status in the update that changes their topic, so the trigger `task_workflow_status` judges the final
+    status in the new topic - an own, non-default status of the new topic's workflow stays, anything else is the
+    default status - and a sub-task ends where a move of both changes in one go takes it, whichever job comes first
+    (before, a follow that came first left a sub-task whose status was archived in the default status, the move first
+    in the successor).
+
+    The configuration is read under the rows of the workflows the sub-tasks' topics use, `FOR SHARE` as a status
+    change and a step of the moves hold them (`agent_hub.workflows.moves`), so no archive of a status of them commits
+    meanwhile; the sub-tasks' rows are held already (`lock_tasks`), and no change of configuration waits for a task's
+    row, so the order task rows, then workflow rows makes no cycle. A topic given another workflow between the read and
+    the lock is read again (`SETTLE_ROUNDS`)."""
+    from agent_hub.workflows.store import final_status  # noqa: PLC0415 - the workflows area imports the tasks area
+
+    held: set[UUID] = set()
+    found: list[tuple[Any, ...]] = []
+    for _ in range(SETTLE_ROUNDS):
+        found = connection.execute(
+            "SELECT t.id, t.org_id, t.topic_id, t.status_id, w.workflow_id FROM hub.task t"
+            " LEFT JOIN hub.topic_workflow w ON w.org_id = t.org_id AND w.topic_id = t.topic_id"
+            " WHERE t.id = ANY(%s::uuid[]) AND t.topic_id IS NOT NULL AND t.status_id IS NOT NULL",
+            (batch,),
+        ).fetchall()
+        needed = sorted({cast(UUID, row[4]) for row in found if row[4] is not None} - held)
+        if not needed:
+            break
+        connection.execute(
+            "SELECT 1 FROM hub.workflow WHERE id = ANY(%s::uuid[]) ORDER BY id FOR SHARE", (needed,)
+        ).fetchall()
+        held.update(needed)
+    finals: dict[tuple[UUID, UUID, UUID], UUID | None] = {}
+    settled: dict[UUID, UUID | None] = {}
+    for task, org, topic, status, _workflow in found:
+        key = (cast(UUID, org), cast(UUID, topic), cast(UUID, status))
+        if key not in finals:
+            finals[key] = final_status(connection, *key)
+        if finals[key] != status:
+            settled[cast(UUID, task)] = finals[key]
+    return settled
 
 
 def _values(connection: Connection, tasks: list[UUID]) -> dict[UUID, tuple[Any, ...]]:

@@ -80,6 +80,7 @@ export const VIEW_PATTERNS = {
     '/subscriptions/manage',
     '/subscriptions/manage/all',
     '/subscriptions/access',
+    '/subscriptions/access/kas',
     '/o/:org/billing',
     '/o/:org/skills',
     '/o/:org/settings/task-handling',
@@ -134,6 +135,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/t/:task/children',
     '/o/:org/t/:task/watchers',
     '/o/:org/t/:task/worklogs',
+    // the full list of the runs of the rules on a task (WM-15b, behind the switch `work_management`)
+    '/o/:org/t/:task/rule-runs',
     // the full to-do list of a task (pull request records, behind the switch `task_todos`)
     '/o/:org/t/:task/todos',
     // the navigation of work management (WM-18): the list of topics and the shell of a topic
@@ -142,6 +145,9 @@ export const VIEW_PATTERNS = {
     '/o/:org/topics/:topic',
     // the full list of the timeline of a topic (WM-22)
     '/o/:org/topics/:topic/timeline/all',
+    // the full list of a column of a topic's status board and the list of its lanes (WM-20)
+    '/o/:org/topics/:topic/board/columns/:column',
+    '/o/:org/topics/:topic/board/lanes',
     // the full list of the types a topic offers (WM-19b)
     '/o/:org/topics/:topic/settings/types',
     // the organization's configuration of work management (WM-19a): the issue types and the resolutions

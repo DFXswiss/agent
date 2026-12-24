@@ -94,13 +94,16 @@ comment ID only - a row with a review record as its source (`hub.core_review.rec
 request's author while `records_decide` is on) names no comment, and a candidate is a comment."""
 RECORD_CANDIDATES = (
     "SELECT DISTINCT ON (x.run) x.run, x.id, x.head_sha, v.result, x.at, v.model FROM hub.pull_record x"
-    " JOIN hub.core_review v ON v.record_id = x.id WHERE x.repo_id = %s AND x.number = %s AND x.kind = 'review'"
-    " AND x.head_sha <> %s ORDER BY x.run, x.at DESC, x.id DESC"
+    " LEFT JOIN hub.core_review v ON v.record_id = x.id"
+    " WHERE x.repo_id = %s AND x.number = %s AND x.kind = 'review' AND x.head_sha <> %s"
+    " ORDER BY x.run, x.at DESC, x.id DESC"
 )
 """The newest review record of each run on another head with the result and the model of its review row, while
 `records_decide` is on (module docstring, "Candidates"; docs/platform/pull-request-records.md, "What follows a record
 instead of a comment"): the records of the pull request by `pull_record_by_pull`, each review row by
-`core_review_record`. No comment is a candidate then, also none from before the activation."""
+`core_review_record`. No comment is a candidate then, also none from before the activation. A record stored while
+the switch was off has no review row (`records.store.decide_review` writes it only while on): as the newest of its
+run it names no result and is no candidate, and no older clean record takes its place (Review 2 of #2429)."""
 OWN = {
     records: "SELECT DISTINCT run FROM hub.core_review v WHERE repo_id = %s AND number = %s AND head_sha = %s"
     f" AND {review_source.row(records)}"

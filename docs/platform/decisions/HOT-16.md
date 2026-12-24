@@ -23,6 +23,7 @@ Two stages: a temporary tolerance, then a smaller first load.
    The element of a route stays a component, so registrations and tests keep their shape.
    Vitest loads every lazy
    screen before the tests (`tests/ui/setup.ts`, `preloadScreens`), so screen tests still render synchronously.
+   A test file that renders no lazy screen says so and loads none (`tests/ui/lazy-screens.ts`, the amendment of 2026-12-24 to ADR-1998).
    The
    small registry behind `preloadScreens` ships in the bundle; it costs a few bytes and keeps the tests off the module
    internals.
@@ -58,7 +59,7 @@ Two stages: a temporary tolerance, then a smaller first load.
    group `start` with rolldown's built-in tag `$initial`: the app modules imported statically from the entry.
    The
    first load is now three scripts (framework, start, runtime).
-   The E2E time check and `e2e/notfound.spec.ts` find the
+   The E2E time check and `e2e/shared/notfound.spec.ts` find the
    entry scripts through `index.html` instead of the single name `index-`.
    4a.
    **The lazy screens share one chunk (`screens`).**

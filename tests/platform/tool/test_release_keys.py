@@ -1,7 +1,7 @@
 """`agent-platform release keys` (ADR-1821, `agent_platform.security.release_keys`) as its user runs it, through the
 tool and its signed requests against the hub double: the registered approval keys with the same fingerprint and
 allowed-signers line as the web client and the hub's reference (`agent_hub.deploy.sshsig`), how many distinct keys
-count towards the two, a strict refusal of every malformed answer, and a refusal of the hub."""
+count towards the one a release needs, a strict refusal of every malformed answer, and a refusal of the hub."""
 
 from __future__ import annotations
 
@@ -36,24 +36,24 @@ def _answer(hub: HubFake, status: int, body: Any) -> None:
 def test_lists_the_keys_with_the_reference_fingerprint_and_line(tool: Tool, hub: HubFake, account: User) -> None:
     code, empty = tool.run("release", "keys")
     assert code == 0, empty
-    assert (empty["keys"], empty["registered"], empty["required"]) == ([], 0, 2)
+    assert (empty["keys"], empty["registered"], empty["required"]) == ([], 0, 1)
     first, second = _point(), _point()
     hub.approval_keys = {account.id: [_key(first), _key(second, "a2V5Mg")]}
     code, listed = tool.run("release", "keys")
     assert code == 0, listed
-    assert listed["registered"] == 2
+    assert listed["registered"] == 1  # one key is enough; every key is listed
     assert [key["credential_id"] for key in listed["keys"]] == ["a2V5", "a2V5Mg"]
     for key, point in zip(listed["keys"], (first, second), strict=True):
         assert key["fingerprint"] == sshsig.fingerprint(sshsig.sk_key_blob(point, RP))
         assert key["line"] == sshsig.allowed_signers_line(point, RP)
 
 
-def test_counts_distinct_keys_up_to_two(tool: Tool, hub: HubFake, account: User) -> None:
+def test_counts_distinct_keys_up_to_the_one_a_release_needs(tool: Tool, hub: HubFake, account: User) -> None:
     point = _point()
     hub.approval_keys = {account.id: [_key(point), _key(point, "b3RoZXI")]}
     assert tool.run("release", "keys")[1]["registered"] == 1
     hub.approval_keys = {account.id: [_key(_point(), f"a2V5{n}") for n in ("MQ", "Mg", "Mw")]}
-    assert tool.run("release", "keys")[1]["registered"] == 2
+    assert tool.run("release", "keys")[1]["registered"] == 1
 
 
 @pytest.mark.parametrize(

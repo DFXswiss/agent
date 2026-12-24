@@ -30,14 +30,12 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from agent_hub.billing.outbox import attributed, measured
-from agent_hub.outbox.base import Handler, ItemContext
+from agent_hub.outbox.base import Handler, ItemContext, session_facts
 from agent_hub.outbox.bodies import UsageBody
 from agent_hub.subscriptions import tokens
 from agent_hub.subscriptions.shared import admin_orgs
 
 SLOT = timedelta(minutes=5)
-SESSION = "SELECT task_id, org_id, owner_id, model_access, model_id FROM hub.session WHERE id = %s"
-"""The session of an item: its task (who wrote a prompt of it), organization, owner, access kind and model."""
 COUNTS = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 _ADD = ", ".join(f"{name} = hub.subscription_usage.{name} + EXCLUDED.{name}" for name in COUNTS)
 _UPSERT = (
@@ -68,9 +66,9 @@ def slot_of(at: datetime) -> datetime:
 def record_usage(item: ItemContext, body: UsageBody) -> None:
     """Add the item's tokens to its subscription and, whatever served it, to the token use of its session
     (`agent_hub.subscriptions.tokens`, ADR-896 section 8) (module docstring)."""
-    row = item.connection.execute(SESSION, (body.session_id,)).fetchone()
-    assert row is not None  # the base handler refused an unknown session
-    task, org, owner, session_access, session_model = row
+    facts = session_facts(item, body.session_id)  # the row the base handler read for this item
+    task, org, owner = facts.task_id, facts.org_id, facts.owner_id
+    session_access, session_model = facts.model_access, facts.model_id
     person = attributed(item, task, body.triggered_by)
     slot = slot_of(measured(item, body.at))
     session = (UUID(body.session_id), org, owner, session_access, session_model)

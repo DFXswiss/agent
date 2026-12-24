@@ -22,6 +22,7 @@ import pytest
 from agent_hub.contexts import jobs
 from agent_hub.db.pool import transaction
 from agent_hub.features import PR_OUTCOMES_COMPARE, Switches
+from agent_hub.pulls.device_pull import FRESH_S
 from agent_hub.tasks import hub_outcomes
 from agent_hub.tasks.hub_outcomes import Prior, Row, Seen
 from tests.platform.hub.autofix.support import without_auto_fix
@@ -117,6 +118,8 @@ def seen_of(state: str | None = "merged", *, opened: bool = True, **changes: Any
         booked=NIL,
         booked_seen_at=None,
         prior=None,
+        watched=state,  # the device's watch reported the hub's state (`hub_outcomes.seen_end`)
+        as_of=NOW,  # the reader read the row at the pass's time (`hub_outcomes.current`)
     )
     return replace(found, **changes)
 
@@ -144,7 +147,66 @@ def test_a_link_never_covered_or_already_left_is_neither_compared_nor_written() 
 
 
 def test_an_unchanged_link_is_compared_and_not_written() -> None:
-    assert hub_outcomes.decide(seen_of(prior=prior()), NOW) == hub_outcomes.Decision("hub_ahead", None)
+    """Not written, and still named for the booking: the comparison's row stays while the booking is behind."""
+    decision = hub_outcomes.decide(seen_of(prior=prior()), NOW)
+    assert decision == hub_outcomes.Decision("hub_ahead", None, (KEY, ("merged", MERGED_AT)), NIL)
+
+
+@pytest.mark.parametrize(
+    ("changes", "book"),
+    [
+        ({}, (KEY, ("merged", MERGED_AT))),  # hub_ahead
+        ({"booked": ("merged", MERGED_AT)}, None),  # same
+        ({"booked": ("merged", MERGED_AT + timedelta(minutes=3))}, (KEY, ("merged", MERGED_AT))),  # time
+        ({"booked": ("closed", MERGED_AT)}, (KEY, ("merged", MERGED_AT))),  # differs
+        ({"state": "open", "booked": ("closed", CLOSED_AT)}, (KEY, NIL)),  # booked_ended: reopened
+        ({"state": "open", "booked": ("merged", MERGED_AT)}, None),  # a merge is final: the reader is behind
+        ({"state": "closed", "booked": ("merged", MERGED_AT)}, None),  # likewise
+        ({"own_open": False}, None),  # an adopted link of a closed task
+        ({"merged_at": None}, None),  # a merge without GitHub's time: nothing to book it at
+        ({"opened": False, "prior": "kept"}, None),  # the last comparison of a link whose task closed
+        # ADR-2032: an end waits until the device's watch reported it, so the device saw it before the booking takes
+        # the link out of its assignment; a new time of the booked end and a reopen wait for nothing
+        ({"watched": "clean"}, None),
+        ({"watched": None}, None),
+        ({"state": "closed", "closed_at": CLOSED_AT, "watched": "clean"}, None),
+        ({"state": "closed", "closed_at": CLOSED_AT, "watched": "closed"}, (KEY, ("closed", CLOSED_AT))),
+        ({"watched": "clean", "booked": ("merged", MERGED_AT + timedelta(minutes=3))}, (KEY, ("merged", MERGED_AT))),
+        ({"state": "open", "watched": "closed", "booked": ("closed", CLOSED_AT)}, (KEY, NIL)),
+        # only from a current reader's row (`hub_outcomes.current`): served, at most FRESH_S old, not older than the
+        # booked end
+        ({"as_of": None}, None),
+        ({"as_of": NOW - timedelta(seconds=FRESH_S + 1)}, None),
+        ({"as_of": NOW - timedelta(seconds=FRESH_S)}, (KEY, ("merged", MERGED_AT))),
+        ({"state": "open", "booked": ("closed", CLOSED_AT), "booked_seen_at": NOW + timedelta(seconds=1)}, None),
+        ({"state": "open", "booked": ("closed", CLOSED_AT), "booked_seen_at": NOW}, (KEY, NIL)),
+    ],
+)
+def test_which_links_a_pass_names_for_the_booking(changes: dict[str, Any], book: Any) -> None:
+    """ADR-1316 P8, second slice (`Decision.book`, `bookable`): a covered link of an open task whose kind is not `same`,
+    never over a booked merge the hub does not show. Red on the first slice: no decision named a booking."""
+    changes = dict(changes)
+    opened = changes.pop("opened", True)
+    if changes.pop("prior", None) == "kept":
+        changes["prior"] = prior()
+    state = changes.pop("state", "merged")
+    assert hub_outcomes.decide(seen_of(state, opened=opened, **changes), NOW).book == book
+
+
+def test_an_open_booking_is_booked_over_only_from_a_row_read_since_the_comparison_kept_it() -> None:
+    """`hub_outcomes.current` for a booked open state, which has no time of its own: a reopen reported since the last
+    pass (the comparison still keeps the booked close) changed at a time the pass does not know, so nothing is booked;
+    once kept, the reader's row must be read since the pass that wrote the comparison. Red before: a reader's row that
+    still showed the close was booked over the reported reopen."""
+    closed = ("closed", CLOSED_AT)
+
+    def book(**changes: Any) -> Any:
+        return hub_outcomes.decide(seen_of("closed", closed_at=CLOSED_AT, **changes), NOW).book
+
+    assert book(prior=prior(booked=closed)) is None
+    kept_open = prior(changed_at=NOW - timedelta(seconds=10))
+    assert book(prior=kept_open, as_of=NOW - timedelta(seconds=11)) is None
+    assert book(prior=kept_open, as_of=NOW - timedelta(seconds=10)) == (KEY, closed)
 
 
 def test_only_a_time_changes_keeps_the_kind_since() -> None:
@@ -316,8 +378,8 @@ def test_a_link_from_open_to_its_booked_end_and_the_close_of_its_task(
     first = clock()
     assert sweep(context) == {"walked": 1, "compared": 1, "written": 1, "left": 0, "cut": False, "same": 1}
     assert caplog.messages[-1] == (
-        "contexts.pr_outcomes_compare walked=1 compared=1 written=1 left=0 cut=0 same=1 hub_ahead=0 booked_ended=0"
-        " differs=0 time=0"
+        "contexts.pr_outcomes_compare walked=1 compared=1 written=1 left=0 booked=0 cut=0 same=1 hub_ahead=0"
+        " booked_ended=0 differs=0 time=0"
     )
     [row] = kept(checkpoints)
     assert (row["task_id"], row["kind"], row["covered"], row["hub_outcome"]) == (UUID(task), "same", True, None)
@@ -663,7 +725,9 @@ def test_a_cut_pass_goes_on_where_it_stopped(
     clock, context = checkpoints.outbox.hub.clock, context_of(checkpoints)
     began = clock()
     assert sweep(context) == {"walked": 1, "compared": 0, "written": 0, "left": 0, "cut": True}
-    assert caplog.messages[-1].startswith("contexts.pr_outcomes_compare walked=1 compared=0 written=0 left=0 cut=1 ")
+    assert caplog.messages[-1].startswith(
+        "contexts.pr_outcomes_compare walked=1 compared=0 written=0 left=0 booked=0 cut=1 "
+    )
     assert cycle(checkpoints) == []
     clock.advance(300)
     assert sweep(context) == {"walked": 1, "compared": 1, "written": 1, "left": 0, "cut": True, "same": 1}

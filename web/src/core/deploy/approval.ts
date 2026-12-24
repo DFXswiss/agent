@@ -87,6 +87,8 @@ export interface SignatureView {
 /** The device's newest status that verified, with its lines about this request. */
 export interface StatusView {
   readonly seq: number;
+  /** The signed text itself; the records of a release's rollout are lines of it (`release/rollout.ts`). */
+  readonly text: string;
   readonly status: DeviceStatus;
   readonly results: DeviceStatus['results'];
 }
@@ -177,7 +179,7 @@ async function checkText(
 }
 
 /** The device's newest status that verifies and names the target. */
-async function newestStatus(target: DeployTarget, entries: readonly Listed[]): Promise<StatusView | null> {
+export async function newestStatus(target: DeployTarget, entries: readonly Listed[]): Promise<StatusView | null> {
   const statuses = entries.filter((item) => kindOf(item) === 'status').reverse();
   for (const item of statuses) {
     try {
@@ -185,7 +187,7 @@ async function newestStatus(target: DeployTarget, entries: readonly Listed[]): P
       await verifyDeviceSignature(body.sig, utf8(body.text!), NS_STATUS, target.deviceKey);
       const status = parseStatus(body.text!);
       if (status.target !== target.secret!.target) continue;
-      return { seq: item.seq, status, results: [] };
+      return { seq: item.seq, text: body.text!, status, results: [] };
     } catch {
       // a status that does not open or verify is no status of the device
     }
