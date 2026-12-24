@@ -555,6 +555,7 @@ Who may read the task reads the page; nobody else.
 A check whose Review 1 comment is there but that does not start says why in its status and in the aggregate `agent/ci`, with the time since when it waits (UTC); nothing waits silently as a plain "queued".
 `agent_ci_checks_waiting_by_reason{reason}` counts the waiting checks by the same closed codes.
 
+- `queued: another heavy check of this pull request runs since HH:MM UTC` (`heavy`): a pull request has at most one heavy check running at a time; the next one starts when it ended.
 - `queued: no room for a <n>-core CI VM on this device (<reason>) since HH:MM UTC` (`room`): the device's admission keeps the VM; `<reason>` is `cpu`, `memory`, `disk`, `macos` or `turn` of the admission, `slot` (every slot taken) or `image` (no ready image and boundary); without `(<reason>)` the runner is older and answers only whether it fits.
   The check starts on the first tick (10 s) on which the device has room; a check is never moved to another device (ADR-631), so free room elsewhere does not help.
   Look at the device's VMs and its admission in the runner's log.

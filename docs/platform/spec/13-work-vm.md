@@ -1428,6 +1428,11 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   P7): the session's guest makes the pre-check above (full suite before Review 1) and hands
   the runner the refusal code; the runner no longer reads the command or `cwd`.
   Until then it is the runner's.
+- At most one heavy run at a time per pull request (harness rules, "What a pull request tests and measures"): a run that is no light check is refused `limit_exceeded` before any VM while another one of the same task and repository is queued, starting or running on the device.
+  The sentence names the run it waits for (`testrun.second_heavy`); nothing is retried, and the session asks again when that run has ended.
+  Light are the kinds `lint`, `format` and `custom` while the command names no test program of `test_rule` (§12.1a); every other run is heavy.
+  The device does not know the pull request of a run, so the task and the repositories the command and `cwd` name stand for it; a command that names none counts for every repository of the task.
+  Limits: runs of subagents on other devices and of two tasks on one pull request are not seen, because the hub cannot read the sealed command (E-62); there the rule alone holds.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `cpus`,
   `timeout_seconds`, `vault`, `files`, `files_from` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same

@@ -177,7 +177,9 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   answer check in time` or `runner not reachable`, `waiting for GitHub (quota)` (the head's archive could not be
   fetched: GitHub's kind of failure), `owner of the pull request not known yet`, or `an earlier pull request waits for
   room first` (the strict order below; behind an earlier head whose `capacity` the runner did not answer, the runner's
-  reason under `runner`). Another reason replaces the shown one only after `poll_seconds`, and an
+  reason under `runner`), or `another heavy check of this pull request runs` (`heavy`: a pull request has at most one
+  heavy check running at a time, so several ordered ones run one after the other; light checks do not count, and it
+  holds no room). Another reason replaces the shown one only after `poll_seconds`, and an
   unchanged text is not posted again, so a waiting check costs GitHub one status per change. The check starts on the
   first tick on which `capacity` answers `fits`.
   Started (`check`, with a key of repository, pull request, head, digest of the definition and name, so a restarted
@@ -383,7 +385,8 @@ admission under its transaction (a CPU sample takes up to `admission.TOP_TIMEOUT
 key before it answers, `pull` asks the hub for the links of other devices' sessions."""
 SLOW_OPS = frozenset({"capacity", "check", "pull"})
 WAIT_BEHIND, WAIT_ROOM, WAIT_RUNNER, WAIT_GITHUB, WAIT_OWNER = "behind", "room", "runner", "github", "owner"
-WAITS = (WAIT_BEHIND, WAIT_ROOM, WAIT_RUNNER, WAIT_GITHUB, WAIT_OWNER)
+WAIT_HEAVY = "heavy"
+WAITS = (WAIT_BEHIND, WAIT_ROOM, WAIT_RUNNER, WAIT_GITHUB, WAIT_OWNER, WAIT_HEAVY)
 """Why a queued check that may start (its Review 1 comment is there, no label is missing) did not start on a tick
 (`Run.waiting`, module docstring "queued"): a check of an earlier pull request waits for room first, the device has no
 room for its VM, the runner does not answer or refuses the look, the head's archive is not there (GitHub), the head has
@@ -2991,6 +2994,9 @@ class Controller:
                     run.want = ("pending", "queued")  # Review 1 or the label is there: it waits for capacity only
                 if run.not_before is not None and self.clock() < run.not_before:
                     continue  # the hub's schedule queued it again: it waits out its backoff, holding no room
+                if run.check.heavy and any(other.check.heavy and other.state == "running" for other in head.runs):
+                    self._wait(run, WAIT_HEAVY, "another heavy check of this pull request runs")
+                    continue  # at most one at a time per pull request; it holds no room the heads after it need
                 if ahead is not None:
                     self.metrics.deferred += 1
                     if ahead[0] == WAIT_RUNNER:

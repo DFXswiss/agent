@@ -61,6 +61,9 @@ jobs:
   plan:
     # what the suite tests (scripts/ci_plan.py platform): for a manual run everything
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -180,14 +183,17 @@ jobs:
     if: ${{ needs.plan.outputs.shards != '0' }}
     name: platform tests ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
     timeout-minutes: 9
     strategy:
       fail-fast: false
-      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
-      max-parallel: 5
+      # one job at a time, and so at most one of the matrix waits in the group
+      max-parallel: 1
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shard_list) }}
     services:
@@ -360,13 +366,16 @@ jobs:
     if: ${{ needs.plan.outputs.realhub_count != '0' }}
     name: platform realhub ${{ matrix.part }}/${{ needs.plan.outputs.realhub_count }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
     timeout-minutes: 9
     strategy:
       fail-fast: false
-      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
+      # one job at a time, and so at most one of the matrix waits in the group
       max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.realhub_parts) }}
@@ -536,14 +545,17 @@ jobs:
     if: ${{ needs.plan.outputs.timing_count != '0' }}
     name: platform timing ${{ matrix.part }}/${{ needs.plan.outputs.timing_count }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
     timeout-minutes: 9
     strategy:
       fail-fast: false
-      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
-      max-parallel: 3
+      # one job at a time, and so at most one of the matrix waits in the group
+      max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.timing_parts) }}
     services:
@@ -728,6 +740,9 @@ jobs:
     needs: [plan, runner, realhub, timing, guest-linux]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -818,6 +833,9 @@ jobs:
     needs: [combine]
     if: ${{ always() && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write

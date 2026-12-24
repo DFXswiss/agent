@@ -57,6 +57,13 @@ CALLED_SUITES = HEAVY_SUITES | {"platform-guest-linux.yml", "platform-hub-volume
 volume run of the hub."""
 HEAVY_RESULTS_FILE = "heavy-results.yml"
 """The one workflow that runs every heavy suite, on a person's order, and enters the results (ADR-2559)."""
+HEAVY_RUNNER = {"group": "heavy-runner-${{ github.ref_name }}", "queue": "max"}
+"""The group every job of a heavy workflow waits in: one hosted runner per branch, and so per pull request. Without
+`queue: max` a third waiting job would silently cancel the second one."""
+HEAVY_RUNNER_OF = {
+    "platform-hub-volume.yml": {**HEAVY_RUNNER, "group": "heavy-runner-${{ inputs.ref || github.ref_name }}"}
+}
+"""`HEAVY_RUNNER` of the workflow that tests another branch than the one it is started on."""
 GATE_FILE = "ci-after-review-1.yml"
 GATE_JOB = "dispatch"
 CANCEL_FILE = "ci-cancel.yml"
@@ -1600,6 +1607,21 @@ def example_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     ]
 
 
+def _heavy_runner_breaches(where: str, job: dict[str, Any], group: dict[str, str]) -> list[str]:
+    """At most one hosted runner per pull request for all heavy suites together: every job that takes a runner waits in
+    the group of its branch, and a matrix hands in one job at a time, so its jobs never fill the queue of 100."""
+    found: list[str] = []
+    if "uses" in job:
+        # the calling job would hold the group its own called jobs wait for
+        if "concurrency" in job:
+            found.append(f"{where}: a calling job in a concurrency group waits for itself")
+    elif job.get("concurrency") != group:
+        found.append(f"{where}: not in the group of the one heavy runner of its branch")
+    if "strategy" in job and job["strategy"].get("max-parallel") != 1:
+        found.append(f"{where}: a matrix without max-parallel 1")
+    return found
+
+
 def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, Any]) -> list[str]:
     """The rules a, b, c, e, G, J and L on the job level."""
     found: list[str] = []
@@ -1632,7 +1654,10 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
             found += _step_breaches(where, step, kind=kind, name=name, automatic=automatic)
     # K) the workflow's group decides what a newer commit cancels: a job's own group would keep the older run. Only the
     # jobs of the canceller's links have one each, exactly their target's group (`_canceller_job_breaches`, ADR-957)
-    if "concurrency" in job and name not in CANCEL_LINKS:
+    # - and the jobs of the heavy suites, which share the one runner of their branch
+    if name in CALLED_SUITES | {HEAVY_RESULTS_FILE}:
+        found += _heavy_runner_breaches(where, job, HEAVY_RUNNER_OF.get(name, HEAVY_RUNNER))
+    elif "concurrency" in job and name not in CANCEL_LINKS:
         found.append(f"{where}: job-level concurrency")
     # c) the exact light gate on every light job
     if light:
@@ -3540,6 +3565,42 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "platform-static.yml",
         lambda d: d["jobs"]["static"].update({"concurrency": {"group": "static", "cancel-in-progress": False}}),
         "job-level concurrency",
+    ),
+    (
+        "K-light-job-in-the-heavy-queue",
+        "platform-static.yml",
+        lambda d: d["jobs"]["static"].update({"concurrency": dict(HEAVY_RUNNER)}),
+        "job-level concurrency",
+    ),
+    (
+        "K-heavy-job-without-the-group",
+        "platform-guest-linux.yml",
+        lambda d: d["jobs"]["linux-root"].pop("concurrency"),
+        "not in the group of the one heavy runner",
+    ),
+    (
+        "K-heavy-job-that-cancels-a-waiting-one",
+        HEAVY_RESULTS_FILE,
+        lambda d: d["jobs"]["enter"]["concurrency"].pop("queue"),
+        "not in the group of the one heavy runner",
+    ),
+    (
+        "K-heavy-job-in-a-group-of-its-own",
+        "platform-hub-volume.yml",
+        lambda d: next(iter(d["jobs"].values())).update({"concurrency": dict(HEAVY_RUNNER)}),
+        "not in the group of the one heavy runner",
+    ),
+    (
+        "K-calling-job-in-the-group-of-its-jobs",
+        HEAVY_RESULTS_FILE,
+        lambda d: d["jobs"]["test"].update({"concurrency": dict(HEAVY_RUNNER)}),
+        "waits for itself",
+    ),
+    (
+        "K-heavy-matrix-side-by-side",
+        "test.yml",
+        lambda d: next(job for job in d["jobs"].values() if "strategy" in job)["strategy"].update({"max-parallel": 2}),
+        "a matrix without max-parallel 1",
     ),
     # P) the control workflows are pinned
     (

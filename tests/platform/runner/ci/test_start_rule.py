@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from agent_runner.ci.area import TIME
-from agent_runner.ci.controller import HELD, PAUSED, TICK_S, Controller, Orphan, light_allowed
+from agent_runner.ci.controller import HELD, PAUSED, TICK_S, WAIT_HEAVY, Controller, Orphan, light_allowed
 from agent_runner.ci.definition import parse
 from agent_runner.ci.github import COMMAND, AppGitHub, Commands, GitHubUnavailable, Order, Pull, order_of
 from agent_runner.ci.link import LinkDown, LinkRefused
@@ -217,7 +217,33 @@ def test_the_manual_command_starts_a_heavy_check_for_exactly_that_head(tmp_path:
     orders.append(Order(2, 8, SHA, (), WALL + 6))  # without names: every heavy check of pull request 8
     _tick(control)
     _tick(control)
-    assert sorted(name for number, _sha, name in _started(link) if number == 8) == ["e2e", "lint", "suite"]
+    # pull request 7 still runs its own; of pull request 8 one heavy check runs at a time
+    assert [name for number, _sha, name in _started(link) if number == 8] == ["lint", "suite"]
+    link.finish("ck-000000000004", "failed", exit_code=1)
+    _tick(control)
+    _tick(control)
+    assert [name for number, _sha, name in _started(link) if number == 8] == ["lint", "suite", "e2e"]
+
+
+def test_a_pull_request_has_one_heavy_check_running_at_a_time(tmp_path: Path) -> None:
+    """Harness rules, "What a pull request tests and measures": several heavy checks ordered at once run one after the
+    other, the waiting one says why and holds no room, and a light check starts beside a heavy one."""
+    control, link, github, clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, (), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert sorted(_started(link)) == [(7, SHA, "lint"), (7, SHA, "suite"), (8, SHA, "lint")]
+    [waiting] = [run for run in control.heads[(REPO, 7)].runs if run.check.name == "e2e"]
+    assert waiting.waiting is not None
+    assert waiting.waiting[0] == WAIT_HEAVY
+    text = control.metrics.render(list(control.heads.values()), clock[0])
+    assert 'agent_ci_checks_waiting_by_reason{reason="heavy"} 1' in text
+    assert _statuses(github, "agent/e2e")[-1][1].startswith("queued: another heavy check of this pull request runs")
+    link.finish(next(run.check_id for run in control.heads[(REPO, 7)].runs if run.check.name == "suite"))
+    _tick(control)
+    _tick(control)
+    assert _started(link)[-1] == (7, SHA, "e2e")
 
 
 def test_a_heavy_check_ordered_by_hand_still_waits_for_review_1(tmp_path: Path) -> None:

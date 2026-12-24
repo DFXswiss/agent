@@ -41,6 +41,9 @@ jobs:
     # the raw Vitest coverage for the merged gate of the job `merge` (and Vitest's own thresholds)
     name: e2e unit coverage
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -141,14 +144,17 @@ jobs:
     # shard of the plan without output, and a Vitest test compares both lists).
     name: e2e ${{ matrix.shard }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
-      max-parallel: 10
+      # one job at a time, and so at most one of the matrix waits in the group
+      max-parallel: 1
       matrix:
         shard:
           - volume-1
@@ -299,6 +305,9 @@ jobs:
     needs: [vitest, shard]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -376,6 +385,9 @@ jobs:
     needs: [merge]
     if: ${{ always() && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
