@@ -439,6 +439,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the images of the VMs (ADR-2020 D-2020-8, ML-05, 20261223114500_vm_images): hub-wide like the central builds;
+        # the tables are the only record of a build and an image (no audit row of their own, audit/generic_routes.py),
+        # so every change of a build's state and placement and an image's retirement is kept; the hub deletes no row
+        "vm_image_build": (
+            Kept(
+                HUB,
+                ("id",),
+                watched=("state", "reason", "device_id", "executor_id", "sha256"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
+        "vm_image": (Kept(HUB, ("sha256",), watched=("retired_at",), events="UPDATE", changed=True),),
         # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
         # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row; the claim's
         # time a refusal or cancel after it clears and the placement's time and VM size a placement anew overwrites
@@ -993,6 +1006,13 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the kept counts of the closed tasks per dimension, value and quarter hour, written only by the job "
             "tasks.counts (20261223162335_task_counts_by)",
+        ),
+        "vm_image_executor": (
+            "3c",
+            "the central executors the job images.loop last verified as keepers of VM images, with the time of that"
+            " verification, replaced by each pass, which deletes the rows of the executors it no longer verifies;"
+            " derived from hub.central_certificate, the verified platform log and hub.device, which keep every change"
+            " (ML-05, 20261223114500_vm_images)",
         ),
         "session_open_count": (
             "3c",

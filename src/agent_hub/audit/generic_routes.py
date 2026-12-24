@@ -48,6 +48,12 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   and reason in `hub.work_placement` (its own record, never deleted, every change of state kept by its history
   trigger), and a target reports every live placement every 30 seconds, so an audit row each would only repeat that
   table;
+* it is a report of a build of an image of the VMs or the operator's order of one (ADR-2020 D-2020-8, ML-05, switch
+  `central_images`): `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds` keep each build's
+  order, state, device, executor, digest and size in `hub.vm_image_build` and each published image in `hub.vm_image`
+  (their own record, never deleted, every change of a build's state and placement and of an image's retirement kept by
+  their history triggers), so an audit row each would only repeat those tables. Their write log rows wait for their
+  place in the chain while another transaction holds the audit lock (`agent_hub.audit.readwait.IMAGE_ROUTES`);
 * it is a step of the operation protocol of a handed-over operation (ADR-538 section 4b): the route of a pre-check, the
   pre-check request, a value of the central executor, a receiver's read and take of it and a request for re-delivery
   (`POST /v1/device/central-checks/route`, `POST /v1/device/central-checks`, `POST /v1/device/central-transfers/answer`,
@@ -93,6 +99,8 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/guest-links/end"),
         ("POST", "/v1/guest/enroll"),
         ("POST", "/v1/guest/health"),
+        ("POST", "/v1/device/image-builds/{id}/report"),
+        ("POST", "/v1/platform/image-builds"),
         ("POST", "/v1/device/requests/{id}/responses"),
         ("POST", "/v1/community/join"),
         ("PUT", "/v1/community/read"),

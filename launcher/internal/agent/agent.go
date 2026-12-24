@@ -88,8 +88,6 @@ const (
 	// RoundFloor is the least time between the starts of two rounds, whatever asks for one: a round follows the
 	// previous one at once only after an order ended (Kick), else at the report period, and never sooner than this.
 	RoundFloor = time.Second
-	// noAddress is the image address of every start: this revision's contract names none (#2231 adds it).
-	noAddress = ""
 )
 
 // ResultStates are the states the hub answers to a result (contracts/api device-launcher-result.response.json): only
@@ -984,10 +982,10 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 		return a.first(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID)
 	}
 	image := spec.Image
-	// the room that stays free after a fetch is the order's (reserve_gib), never the launcher's; no order of this
-	// revision's contract names an image's address (#2231, ML-05 part 2, adds it), so an image the launcher does not
-	// hold fails `image_fetch`
-	path, release, err := a.Images.Ensure(ctx, image.SHA256, image.Size, spec.ReserveBytes(), noAddress,
+	// the room that stays free after a fetch is the order's (reserve_gib), never the launcher's; the image is fetched
+	// from the address the hub signed into the order (ML-05), and an image the launcher does not hold fails
+	// `image_fetch` when the order names none
+	path, release, err := a.Images.Ensure(ctx, image.SHA256, image.Size, spec.ReserveBytes(), image.Address,
 		step(ctx, FetchDeadline))
 	if fault := imageFault(err, errors.Is(ctx.Err(), context.DeadlineExceeded)); fault != "" {
 		return failed(fault, nil)
