@@ -32,7 +32,8 @@ an epoch of at least `held_epoch`, the lowest of
   epoch at its `accept` (`agent_runner.enroll.org.entitled_keys`) - also when the scope rotated in between, so that
   the device holds an epoch older than the first one of its `accept`;
 - the lowest epoch of a wrap stored for the device (`hub.key_wrap`; older epochs may be wrapped on request,
-  04-crypto.md section 4.2 W2), because the runner opens every event whose key it has.
+  04-crypto.md section 4.2 W2), because the runner opens every event whose key it has; read for every scope of the
+  device in one statement when the pull reads its first scope (`Wrapped`, ADR-1191), not once per scope.
 
 The runner skips an event of an older epoch anyway (no key, not a holder: `key_missing`); an event it would open or
 wait for (`key_waiting`) is at or above `held_epoch` and always returned. The one exception is `ANY_EPOCH_KINDS` of
@@ -184,18 +185,40 @@ def log_held_epoch(log: VerifiedLog, device: str, scope: str, scope_id: str) -> 
     return held
 
 
-def held_epoch(connection: Connection, view: DeviceView, scope_id: UUID) -> int:
+WRAPPED = (
+    "SELECT scope, scope_id, min(epoch) FROM hub.key_wrap WHERE recipient_id = %s AND scope_id = ANY(%s::uuid[])"
+    " GROUP BY scope, scope_id"
+)
+"""The lowest epoch of a wrap stored for the device, per scope of the given IDs (index `key_wrap_recipient`)."""
+
+
+class Wrapped:
+    """The lowest epoch of a wrap stored for the device per scope it reads (module docstring), read for every scope of
+    the view in one statement (`WRAPPED`) the first time a scope asks, so a pull reads them once however many of its
+    scopes it reads."""
+
+    def __init__(self, connection: Connection, view: DeviceView) -> None:
+        self._connection = connection
+        self._view = view
+        self._lowest: dict[tuple[str, str], int] | None = None
+
+    def lowest(self, scope: str, scope_id: UUID | str) -> int | None:
+        """The lowest wrapped epoch of the scope, None without a wrap for the device."""
+        if self._lowest is None:
+            ids = [found for item in self._view.orgs for _scope, found in item.scopes()]
+            rows = self._connection.execute(WRAPPED, (self._view.device_id, ids)).fetchall() if ids else []
+            self._lowest = {(str(row[0]), str(row[1])): int(row[2]) for row in rows}
+        return self._lowest.get((scope, str(scope_id)))
+
+
+def held_epoch(view: DeviceView, scope_id: UUID, wrapped: Wrapped) -> int:
     """`held_epoch` of a scope the device reads (module docstring): the log's first held epoch, lowered to the lowest
     epoch of a wrap stored for the device."""
     scope, org_id = cast(tuple[str, str], view.scope(scope_id))
     org = cast(OrgView, view.org(org_id))
     held = log_held_epoch(org.log, view.device_id, scope, str(scope_id))
-    row = connection.execute(
-        "SELECT min(epoch) FROM hub.key_wrap WHERE scope = %s AND scope_id = %s AND recipient_id = %s",
-        (scope, scope_id, view.device_id),
-    ).fetchone()
-    wrapped = None if row is None else row[0]
-    return held if wrapped is None else min(held, int(wrapped))
+    lowest = wrapped.lowest(scope, scope_id)
+    return held if lowest is None else min(held, lowest)
 
 
 def _read(
@@ -207,12 +230,14 @@ def _read(
     limit: int,
     kinds: list[str],
     max_bytes: int,
+    wrapped: Wrapped,
     task: UUID | None = None,
     ref: str | None = None,
 ) -> EventPage:
     """The events of one scope for the device: from the first event of a held epoch on, and the org scope's
-    `ANY_EPOCH_KINDS` of every epoch (module docstring); only those of `task` or with `ref` when given."""
-    after, min_epoch = cursor.after, held_epoch(connection, view, cursor.scope_id)
+    `ANY_EPOCH_KINDS` of every epoch (module docstring); only those of `task` or with `ref` when given. The page's
+    `head` is not read (`with_head`): the pull answers the heads of `heads=true` from one statement of its own."""
+    after, min_epoch = cursor.after, held_epoch(view, cursor.scope_id, wrapped)
     any_epoch = sorted(ANY_EPOCH_KINDS.intersection(kinds)) if scope == ORG else []
     if min_epoch > 1:
         starts = [first_seq(connection, cursor.scope_id, after=after, min_epoch=min_epoch)]
@@ -235,6 +260,7 @@ def _read(
         any_epoch_kinds=any_epoch,
         task=task,
         ref=ref,
+        with_head=False,
     )
 
 
@@ -259,6 +285,7 @@ def pull_page(
 ) -> PullPage:
     """The pull answer and the drained scopes (module docstring)."""
     check_kinds(kinds)
+    wrapped = Wrapped(connection, view)  # read once, when the first scope is read
     events: list[dict[str, Any]] = []
     drained: list[str] = []
     more = False
@@ -282,6 +309,7 @@ def pull_page(
             limit=max(remaining, 1),
             kinds=selected,
             max_bytes=max(PAGE_BYTES - size, 0),
+            wrapped=wrapped,
             task=task,
             ref=ref,
         )

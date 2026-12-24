@@ -19,8 +19,9 @@ applies that rule again to the open tasks whose pull requests all ended and on w
 also when no report arrives after its agent went idle (`completion.pulls_ended`).
 
 `contexts.pr_outcomes_compare` (ADR-1316 P8, first slice), every `hub_outcomes.INTERVAL_SECONDS` while the switch
-`pr_outcomes_compare` is on, derives the outcome of every covered link from the hub's own state and keeps it beside the
-booked one (`agent_hub.tasks.hub_outcomes.sweep`); it books nothing."""
+`pr_outcomes_compare` or `pr_outcomes_book` is on, derives the outcome of every covered link from the hub's own state
+and keeps it beside the booked one (`agent_hub.tasks.hub_outcomes.sweep`); it books only while `pr_outcomes_book` is on
+(second slice, `agent_hub.tasks.hub_booking`)."""
 
 from __future__ import annotations
 
