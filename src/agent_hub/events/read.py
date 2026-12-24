@@ -318,6 +318,10 @@ def _by_kind(search: _Search) -> _Finder:
     """The next positions of all kinds: one ordered search per kind through the index that holds the kind, merged
     (module docstring, "Segments"). The kind of a search is a subselect, so its value never chooses the plan: a partial
     index of one kind (`event_task_prompt_seq`) holds no epoch and would read the row of each older event it passes.
+    `BETWEEN` that same kind adds nothing to the search, but the planner then expects few events of it whatever the
+    statistics say. Without it a table of few kinds made an index without the kind (`event_task`, `event_session_seq`,
+    the primary key) look as cheap, and each kind the task has no event of walked the whole task: 197 ms for a page
+    over 40,000 events.
 
     The limits count rows, and `DISTINCT` follows them. In a scope, and so for a task, a position is one row. A
     session's positions come without their scope, and there the count relies on the rule that a session's events are
@@ -352,7 +356,8 @@ def _by_kind(search: _Search) -> _Finder:
     for number, kind in enumerate(params["kinds"]):
         params[f"kind{number}"] = kind
         branches.append(
-            f"(SELECT scope_seq FROM hub.event WHERE kind = (SELECT %(kind{number})s::text) AND {where}"
+            f"(SELECT scope_seq FROM hub.event WHERE kind = (SELECT %(kind{number})s::text)"
+            f" AND kind BETWEEN (SELECT %(kind{number})s::text) AND (SELECT %(kind{number})s::text) AND {where}"
             f" ORDER BY {order} LIMIT {SEGMENT_EVENTS + 1})"
         )
     # the fixed limits tell the planner how few rows are wanted, whatever `count` is; `count` then stops the merge

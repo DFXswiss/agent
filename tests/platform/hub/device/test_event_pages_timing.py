@@ -45,7 +45,7 @@ from tests.platform.hub.quiet import quiet
 
 pytestmark = pytest.mark.timing
 
-ROWS = 200_000
+ROWS = 310_000  # so each of the three rare kinds has more than the 1,000 events a read of `READS` asks for
 FOREIGN = 2
 LARGE = 60_000
 RUNS = 20
