@@ -9,6 +9,7 @@ import { netRates } from '../../../src/core/monitoring/overview';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   assignmentOf,
+  ciPullKey,
   ciPullsOf,
   fleetQueueOf,
   groupsOf,
@@ -407,7 +408,13 @@ describe('parseFleet', () => {
     const cap = { cpus_max: 1, roles: ['browser', 'session', 'task'] };
     // as the client reads it: every detail resolved
     const read = { ...assignment, image: 'work-2026.12.20', cpus_max: null };
-    const pull = { vm_id: 'wvm-c1000001', sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 };
+    const pull = {
+      vm_id: 'wvm-c1000001',
+      session_id: OWNER,
+      sha: 'c'.repeat(40),
+      repo: 'dfxswiss/agent',
+      number: 1888,
+    };
     const queue = {
       waiting: { session: 0, work: 2, ci: 1 },
       reasons: { memory: 1, cpu: 1, none: 1 },
@@ -457,11 +464,20 @@ describe('parseFleet', () => {
     const older = parseFleet(body());
     expect([older.work_state, older.devices[0]!.vm_queue, older.vms[0]!.assignment]).toEqual([null, null, null]);
     expect(older.ci_pulls.size).toBe(0);
-    expect(ciPullsOf([{ ...pull, repo: null, number: null }]).get(pull.vm_id)).toEqual({
+    const key = ciPullKey(pull.vm_id, pull.session_id)!;
+    expect(ciPullsOf([{ ...pull, repo: null, number: null }]).get(key)).toEqual({
       ...pull,
       repo: null,
       number: null,
     });
+    // keyed by VM and session: a VM of another session that drew the same ID gets no entry of this one
+    const repeated = ciPullsOf([pull, { ...pull, session_id: OTHER_DEVICE, number: 7 }]);
+    expect(repeated.get(key)?.number).toBe(1888);
+    expect(repeated.get(ciPullKey(pull.vm_id, OTHER_DEVICE)!)?.number).toBe(7);
+    expect(ciPullKey(pull.vm_id, null)).toBeNull();
+    // an entry without its session (a hub before the follow-up of #1888) is not matched, never put on a VM
+    const { session_id: _session, ...unkeyed } = pull;
+    expect(ciPullsOf([unkeyed]).size).toBe(0);
     // a malformed one is not known, never a guess
     const shared = sharedOf(images, cap);
     for (const bad of [

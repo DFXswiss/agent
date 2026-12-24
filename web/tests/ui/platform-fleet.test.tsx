@@ -874,10 +874,18 @@ describe('platform overview: one device', () => {
       },
       images: ['work-2026.12.20'],
       assignment_cap: { cpus_max: 1, roles: ['browser', 'session', 'task'] },
-      // the hub names the pull request of one check for the reader's own organization; the other it keeps none for
+      // the hub names the pull request of one check for the reader's own organization; the other it keeps none for;
+      // the third belongs to a VM of another session that drew the same ID as the starting one: never shown on it
       ci_pulls: [
-        { vm_id: 'wvm-c1000001', sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 },
-        { vm_id: 'wvm-c1000004', sha: 'd'.repeat(40), repo: null, number: null },
+        { vm_id: 'wvm-c1000001', session_id: OWNER, sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 },
+        { vm_id: 'wvm-c1000004', session_id: OWNER, sha: 'd'.repeat(40), repo: null, number: null },
+        {
+          vm_id: 'wvm-c1000004',
+          session_id: '01930099-0000-7000-8000-000000000099',
+          sha: 'e'.repeat(40),
+          repo: 'dfxswiss/other',
+          number: 7,
+        },
       ],
       work_state: {
         queued: 4,
