@@ -8,7 +8,7 @@ import { uuid7 } from '../../../core/encoding/ids';
 import {
   checkedDescription,
   checkedRuleName,
-  putRule,
+  createRule,
   type Rule,
   RULE_DESCRIPTION_MAX,
   RULE_NAME_MAX,
@@ -216,7 +216,8 @@ export function NewRuleDialog({
     try {
       if (!rowStored) {
         const template = templates[chosen]!;
-        await putRule(app.tasks, org, id, { ...template.rule, topic_id: topic, enabled });
+        // a save repeated after a lost answer finds the rule its first save stored and keeps it as it is (`createRule`)
+        await createRule(app.tasks, org, id, { ...template.rule, topic_id: topic, enabled });
         setStored(true);
         rowStored = true;
       }

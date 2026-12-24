@@ -4,11 +4,11 @@
 // the sealed `rule.profile` of the organization (header `ref` = the rule's ID, the newest verified event wins), read to
 // the start at every visit of a page that shows them and written through `changeOrgEvent`.
 //
-// A new rule takes an ID the client chose once (a UUIDv7), so a `PUT` repeated after a lost answer is the same rule; its
-// row is stored first and its name after it, as the agent tool writes them (`agent_platform.automation`). A change of a
-// stored rule's switch reads the rule right before its write and sends it whole with only the switch changed
-// (`switchedSpec`): the route replaces a rule whole and keeps no version a request could name, so this narrows the
-// window in which another admin's save is overwritten to the time between that read and the write. Only an admin of the
+// A new rule takes an ID the client chose once (a UUIDv7), so a save repeated after a lost answer is the same rule; its
+// row is stored first and its name after it, as the agent tool writes them (`agent_platform.automation`), and a repeated
+// save reads the rule first and never replaces what its first save stored (`createRule`). No stored rule is sent whole:
+// `PUT /v1/orgs/{org}/rules/{rule}` takes no version, so such a write could undo another admin's save; switching a rule
+// off and on follows with the version of a rule (#2277) in a pull request of its own. Only an admin of the
 // organization writes (D-906-2, the hub decides); every member reads. Code of the feature: called only while the hub has
 // work management on and only by a reader of the organization's scope.
 import { HubError } from '../net/signedFetch';
@@ -433,13 +433,24 @@ export async function readRuns(
   return page.items.every((run) => run.rule === rule) ? page : out();
 }
 
-/** Stores the rule `id` (a new one under the client's ID, or a stored one replaced whole). */
-export async function putRule(
+/**
+ * Creates the rule `id` under the ID the client chose once (module comment) and answers the stored rule. The rule is read
+ * first: a save repeated after a lost answer finds the rule its first save stored and leaves it as it is - another admin
+ * may have changed it since -, so a `PUT` is sent only for an ID the organization holds no rule of (`404`). Nobody else
+ * knows that ID before the hub stored it, so the `PUT` replaces nothing. A stored rule is never sent whole: the switch
+ * follows with the version of a rule (#2277).
+ */
+export async function createRule(
   context: Pick<TasksContext, 'client'>,
   org: string,
   id: string,
   spec: RuleSpec,
 ): Promise<Rule> {
+  try {
+    return await readRule(context, org, id);
+  } catch (error) {
+    if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
+  }
   const body = await context.client.request('PUT', `/v1/orgs/${seg(org)}/rules/${seg(id)}`, { body: spec });
   const rule = isRecord(body) ? parseRule(body.rule) : null;
   return rule !== null && rule.id === id ? rule : out();
@@ -450,51 +461,6 @@ export async function archiveRule(context: Pick<TasksContext, 'client'>, org: st
   const body = await context.client.request('POST', `/v1/orgs/${seg(org)}/rules/${seg(id)}/archive`, { body: {} });
   const rule = isRecord(body) ? parseRule(body.rule) : null;
   return rule !== null && rule.id === id && rule.state === 'archived' ? rule : out();
-}
-
-/** The rule as a `PUT` sends it again: its stored parts and `enabled`. */
-export function specOf(rule: Rule, enabled: boolean): RuleSpec {
-  return { topic_id: rule.topic, trigger: rule.trigger, condition: rule.condition, actions: rule.actions, enabled };
-}
-
-/** Why a switch was not changed: the rule was archived meanwhile, it already is as asked, or it names a person who is no
- *  longer an active member of the organization (`former-member`). */
-export type SwitchRefusal = 'archived' | 'already' | 'former-member';
-
-/** The pointers of the people a rule names (`catalog.people` of the hub): the actor of its condition, the person of an
- *  action (`to`, `who`). */
-const PERSON_POINTER = /^\/(condition\/actor|actions\/[0-9]+\/(to|who))$/;
-
-/** Whether `error` is the hub's refusal of a save because the rule names a person who is no longer an active member:
- *  every save re-checks the people a rule names (`_check_names`), the save of a switch too. */
-export function namesFormerMember(error: unknown): boolean {
-  if (!(error instanceof HubError) || error.code !== 'request_invalid' || !isRecord(error.detail)) return false;
-  const pointers = error.detail.pointers;
-  return (
-    Array.isArray(pointers) && pointers.some((pointer) => typeof pointer === 'string' && PERSON_POINTER.test(pointer))
-  );
-}
-
-/**
- * Switches the rule `id` on or off (module comment): reads it right before the write and sends it whole with only
- * `enabled` changed. Refused in words when the rule was archived meanwhile, already is as asked, or names a person who
- * is no longer a member (the hub re-checks them on every save; the page cannot switch such a rule).
- */
-export async function switchRule(
-  context: Pick<TasksContext, 'client'>,
-  org: string,
-  id: string,
-  enabled: boolean,
-): Promise<Rule | SwitchRefusal> {
-  const rule = await readRule(context, org, id);
-  if (rule.state === 'archived') return 'archived';
-  if ((rule.state === 'enabled') === enabled) return 'already';
-  try {
-    return await putRule(context, org, id, specOf(rule, enabled));
-  } catch (error) {
-    if (namesFormerMember(error)) return 'former-member';
-    throw error;
-  }
 }
 
 /** The name and description of a rule as the reader sees them: sealed, `locked` when the newest event cannot be opened

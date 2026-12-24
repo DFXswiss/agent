@@ -4,15 +4,14 @@
 // state, its trigger, its condition and its actions in words (`words.ts`), who saved it last - the person whose rights
 // it acts with - and the first ten of its runs on the tasks of one workgroup the reader reads, with the full list of
 // those runs `/o/:org/settings/automation/rules/:rule/runs?workgroup=<wg>` (calm pages C3 and C4). A member reads. An
-// admin of the organization renames the rule or changes its description, switches it off or on and archives it; an
-// archived rule is read only. Changing what a rule does is left to the agent tool until the editor of WM-15c.
+// admin of the organization renames the rule or changes its description and archives it; an archived rule is read
+// only. The page writes no stored rule whole: switching a rule off and on follows with the version of a rule (#2277),
+// and until the editor of WM-15c the agent tool changes what a rule does and switches it.
 //
 // Every read of the page is the hub's at this visit (`GET /v1/orgs/{org}/rules/{rule}`, the runs) and the names to the
 // start. A write is followed by a read of the page, and the actions - the name too - wait for that read (`held`); an
-// open dialog closes when the rule is held or no longer editable. An archive the hub confirmed - its answer, or the
-// switch's read that found the rule archived - holds also when that read fails: the rule is shown archived and offers
-// no action. A switch reads the rule right before its write and sends it whole with only the switch changed
-// (`switchRule`).
+// open dialog closes when the rule is held or no longer editable. An archive the hub confirmed holds also when that
+// read fails: the rule is shown archived and offers no action.
 import { useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
@@ -26,7 +25,6 @@ import {
   RUNS_SHOWN,
   RUNS_TOTAL_MAX,
   type Run,
-  switchRule,
 } from '../../../core/work/automation';
 import { ActionGroup } from '../../calm/ActionGroup';
 import { Disclosure } from '../../calm/Disclosure';
@@ -357,14 +355,13 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
   const page: ConfigPage<Rule> = useConfigPage(org, RULE_KIND, (session) => readRule(session.tasks, org, rule));
   const readable = page.scope === 'readable';
   useActionNames(org, readable);
-  // an archive the hub confirmed - its answer to the archive, or the switch's read that found the rule archived - holds
-  // while the read after it has not shown it: an archive is never undone, so a failed re-read never makes the last read
-  // rule editable again (`seen`: the switch's read found it archived; the page keeps that state, not that read's rule)
-  const [archived, setArchived] = useState<Rule | 'seen' | null>(null);
+  // an archive the hub confirmed - its answer to the archive - holds while the read after it has not shown it: an archive
+  // is never undone, so a failed re-read never makes the last read rule editable again
+  const [archived, setArchived] = useState<Rule | null>(null);
   const read = page.read.value;
   const value = useMemo<Rule | null>(() => {
     if (read === null || read.state === 'archived' || archived === null) return read;
-    return archived === 'seen' ? { ...read, state: 'archived' } : archived;
+    return archived;
   }, [read, archived]);
   const shown = useMemo(() => (value === null ? [] : [value]), [value]);
   const profile = useRuleProfiles(org, shown).get(rule);
@@ -380,23 +377,6 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
   if (!open && dialog !== null) setDialog(null);
   const say = (tone: Notice['tone'], text: string, focus = false) =>
     setNotice((before) => ({ tone, text, focus, seq: (before?.seq ?? 0) + 1 }));
-  const switchTo = async (enabled: boolean) => {
-    setActing(true);
-    try {
-      const done = await switchRule(app.tasks, org, rule, enabled);
-      if (done === 'archived') {
-        setArchived((before) => before ?? 'seen');
-        say('failed', t('automation.switch.archived'), true);
-      } else if (done === 'former-member') say('failed', t('automation.switch.former-member'), true);
-      else if (done === 'already')
-        say('done', t(enabled ? 'automation.switch.already-on' : 'automation.switch.already-off'), true);
-      else say('done', t(enabled ? 'automation.switch.on-done' : 'automation.switch.off-done', { name: label }), true);
-    } catch (error) {
-      say('failed', t('automation.switch.failed', { reason: reason(requestErrorCode(error)) }), true);
-    }
-    setActing(false);
-    page.reload();
-  };
   const archive = async () => {
     setDialog(null);
     setActing(true);
@@ -410,18 +390,12 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
     page.reload();
   };
   const notFound = page.read.status === 'error' && page.read.code === 'not_found' && value === null;
-  // the switch beside the menu, the name and description in it, the archive - it cannot be undone - in its destructive
-  // group (calm pages C13, ADR-796: a destructive action never stands side by side with a harmless one)
+  // the name and description in the menu, the archive - it cannot be undone - in its destructive group (calm pages C13,
+  // ADR-796: a destructive action never stands side by side with a harmless one); no switch: a switch sends the rule
+  // whole, which without the version of a rule could undo another admin's save, so it follows with that version (#2277)
   const tools =
     editable && value !== null ? (
       <ActionGroup
-        primary={{
-          id: 'switch',
-          label: t(value.state === 'enabled' ? 'automation.rule.switch-off' : 'automation.rule.switch-on'),
-          disabled: held,
-          onSelect: () => void switchTo(value.state !== 'enabled'),
-          testId: 'automation.rule.switch',
-        }}
         more={[
           {
             id: 'rename',

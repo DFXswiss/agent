@@ -20,6 +20,9 @@ the viewport).
 Every picture's page passed the suite's checks first: no axe violation in both themes, no layout problem, no sideways
 scroll; the organization's page, the rule's page, the topic's view and both full lists also passed the calm-page check
 (C2, C3, C7, C8, C9, C12).
+Not yet taken again since #2241 dropped the switch of a rule (it follows with the version of a rule, #2277), bounded a
+long description to its preview and named the hub's total of the runs: pictures 03 and 08 still show "Switch off" beside
+the menu, which the page no longer offers; they are to be taken again by the spec above, not by hand.
 The banner "The status of task #1 Ship the invoice changed" of pictures 03 and 04 is the platform's own notification of
 the story the rule moved, not a part of this package.
 

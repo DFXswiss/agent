@@ -5731,27 +5731,23 @@ a condition `web/src/core/work/rule-text.ts`.
   its name and a sentence of what it does, the rule's name (the ready rule's name until the person types one), an
   optional description and "Switch the rule on at once"; on the organization's page the rule is the whole
   organization's, on a topic's view the topic's.
-  The rule is stored first under an ID the client chose once (`PUT /v1/orgs/{org}/rules/{rule}`), then its name (the
-  sealed `rule.profile`, `{name, description?}`); a rule stored whose name failed stays stored, the dialog says so and
+  The rule is stored first under an ID the client chose once, then its name (the sealed `rule.profile`,
+  `{name, description?}`): the dialog reads that ID first (`GET /v1/orgs/{org}/rules/{rule}`) and stores the rule
+  (`PUT /v1/orgs/{org}/rules/{rule}`) only when the organization holds none of it, so a save repeated after a lost answer
+  never replaces the rule its first save stored; a rule stored whose name failed stays stored, the dialog says so and
   "Save rule" sends the name again, and closing it reads the page again.
   A name has 1 to 100 code points on one line and a description at most 2,000, as the contract counts them.
-  On the rule's page the actions are the shared action group (C13): the switch beside its menu "More actions of the
-  rule", "Name and description" in the menu and "Archive" in its destructive group.
-  "Name and description" changes the sealed profile (a newest event this browser cannot open is
-  refused in words, never replaced); "Switch off" and "Switch on" read the rule right before the write and send it whole
-  with only the switch changed, and say in words when it was archived meanwhile or already is as asked; "Archive" asks
-  first and archives (`POST …/archive`); an archived rule is read only.
-  An archive the hub confirmed - its answer to the archive, or the switch's read that found the rule archived - holds
-  also when the read after it fails: the page shows the rule archived and offers no action, and the focus goes to the
-  notice of the archive, since the menu it came from is gone.
-  A switch is a save of the whole rule: the admin who switches becomes its last saver, so the rule then acts with that
-  admin's rights, and the facts say so after the read that follows.
-  The page sends no version yet, so a save another admin or the agent tool makes between the switch's read and its
-  write is overwritten; that window is the time between the two requests and closes when the page sends the version the
-  hub's `PUT` takes (#2277) or switches through a route of its own, in a follow-up.
-  The hub checks every person a rule names as an active member on every save, the switch's too: a rule that names a
-  person who left the organization cannot be switched here, and the page says so in words with what an admin can do
-  (archive the rule, or change it with the agent tool).
+  On the rule's page the actions are the shared action group (C13): its menu "More actions of the rule" with "Name and
+  description", and "Archive" in its destructive group; no action stands beside the menu.
+  "Name and description" changes the sealed profile (a newest event this browser cannot open is refused in words, never
+  replaced); "Archive" asks first and archives (`POST …/archive`); an archived rule is read only.
+  An archive the hub confirmed - its answer to the archive - holds also when the read after it fails: the page shows the
+  rule archived and offers no action, and the focus goes to the notice of the archive, since the menu it came from is
+  gone.
+  The page offers no switch and writes no stored rule whole: the hub's `PUT` replaces a rule whole without a version, so
+  a switch could undo a save another admin or the agent tool made since the page read the rule. Switching a rule off and
+  on comes with the version of a rule (#2277, `POST …/rules/{rule}/switch` with the version) in a pull request of its
+  own; until then the agent tool switches a rule, and the page says so.
   What a rule does is not changed here yet: the editor of a trigger, a condition and actions follows in WM-15c, and until
   then the agent tool changes it.
   A member reads every page and is told that only an admin adds, changes and archives rules.
