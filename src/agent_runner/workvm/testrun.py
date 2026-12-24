@@ -461,7 +461,10 @@ class TestRuns:
         try:
             paths = resultfiles.clean(params.get("files") or [])
         except ValueError as wrong:
-            message = f"files: {json.dumps(str(wrong))} is no path inside /workspace (relative, without .. and .git)."
+            message = (
+                f"files: {json.dumps(str(wrong))} is no path inside /workspace (relative, without empty, . or .."
+                " segments and .git)."
+            )
             raise OperationFailed("params_invalid", message=message) from None
         return (resultfiles.Ask(paths, policy.max_files, policy.max_bytes) if paths else None), policy
 

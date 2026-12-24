@@ -3439,6 +3439,7 @@
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/items/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer",
+   "/oneOf/1/properties/test_run_files/anyOf/0/properties/device_bytes/maximum": "size",
    "/oneOf/1/properties/test_run_files/anyOf/0/properties/keep_seconds/maximum": "time",
    "/oneOf/1/properties/test_run_files/anyOf/0/properties/max_bytes/maximum": "size",
    "/oneOf/1/properties/test_run_files/anyOf/0/properties/max_files/maximum": "answer",
