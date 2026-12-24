@@ -147,8 +147,8 @@ runner or job fails until the owner's rule covers it and the pin is updated here
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "8a2334350edda49f953293a4eea7da3c77eb06db5551729780af7ea1b94d151a",
-    "scripts/heavy_tests.py": "b46d9f86de5eae9be6753b619e102c5fc720f0b4ee1f8665c0ab7bb3138a7038",
-    "scripts/last_test_results.py": "3c3060d1871519168d72b9b6e775d271acbd1adf5ce9e0bdb6526bae292e1912",
+    "scripts/heavy_tests.py": "4cd231fd36ef2cfe9030c67a3afe7cdf451b4d78729c2e41304d13a0b499737d",
+    "scripts/last_test_results.py": "f9c6f199530f4fd06404ec8670f35dced5f64f7973eaf9645f77fd5ff50f79a8",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
 the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so
