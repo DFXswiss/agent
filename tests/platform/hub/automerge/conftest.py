@@ -35,11 +35,12 @@ __all__ = [
 
 
 @pytest.fixture
-def checkpoints(outbox: Outbox, monkeypatch: pytest.MonkeyPatch) -> Checkpoints:
+def checkpoints(outbox: Outbox) -> Checkpoints:
     """The contexts suites' helper, with the process switch `records_decide` off after the test hub bound it
     (`review_columns.bind`, every feature on in the test hub's environment): the kept facts of these suites carry the
     reviews the build parsed from the comments, as before the records decide. The suites of the switch pin it
-    themselves (`_BOUND` in `test_hubfacts_lifecycle.py`) or build a hub of their own switches, which binds it again
-    (`test_merge_blockers_lifecycle.py`)."""
-    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    themselves (`_BOUND` in `test_hubfacts_lifecycle.py`) or pass their own switches to the decision and the assessor
+    and do not read the binding (`test_merge_blockers_lifecycle.py`). The pin is in place, so the autouse
+    `records_switch_unbound` restores the binding after the test."""
+    review_columns._BOUND[0] = False
     return Checkpoints(outbox)
