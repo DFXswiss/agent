@@ -22,7 +22,8 @@ or a pass of the job holds one of them, the order is refused whole with `503 una
 `waiting` -> `placed` (the job chose the device and the executor) -> `started` -> `built` (the device reported the
 image's SHA-256 and size) -> `published` (the executor reported that it keeps exactly that image; the row of
 `hub.vm_image`). A device's `failed` ends the build `failed` with its reason, except `refused` (the device refused the
-build's VM before it existed): the build waits again, with that device left out of its next placement. A build whose
+build's VM before it existed): the build waits again, with that device left out of its placements within the hold of
+a refusal (`_refusing`, from the time of the refusal, which no later try moves), then judged again. A build whose
 device or executor is lost, or that is overdue, waits again (`lost`, `executor_lost`); its fourth placement that ends so
 ends it `failed`. The executor's `refused` (the archive does not match what the device reported, or is too large) ends
 it `failed`. A build whose task the hub no longer holds (the tables name no task by a foreign key) ends `failed` with
@@ -74,8 +75,11 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    not yet measured (the hub's reservations, the live image builds not started yet or started since the measurement
    among them, this pass's own included, judged against the same disk figures; a device without measured disk figures
    takes none), its RAM by the class table beside the live builds' RAM, and a free slot
-   (`agent_hub.centralbuilds.store.ranked_device` with `sized`); the placed build records the disk it was admitted on
-   (`disk_mib`) -, and only with an executor among
+   (`agent_hub.centralbuilds.store.ranked_device` with `sized`), and beside every start the hub promised there that
+   its report does not show yet: no other open grant, and its reported RAM covers the VM beside everything booked on
+   it (`_booking`, `agent_hub.capacity.room.has_room`); the placed build records the disk and the RAM it was admitted
+   on (`disk_mib`, `memory_mib`), which every admission of RAM counts until its report shows the build VM -, and only
+   with an executor among
    `serving` that keeps fewer than `DEVICE_BUILDS`, the one with the fewest first; otherwise it waits and is marked
    tried, with the reason `UNMEASURED_DISK` and a log line while devices that would take it report no measured disk
    figures (`_waits`). So no device or executor is ever given more builds than its read (`device_view`) names. A pass
@@ -144,7 +148,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -155,10 +159,11 @@ import psycopg
 
 from agent_hub import vm_size
 from agent_hub.audit.recorder import unchanged
+from agent_hub.capacity import room, starts
 from agent_hub.central import store as central
 from agent_hub.central.buildrule import MAX_BYTES_RANGE, TIMEOUT_DEFAULT, TIMEOUT_RANGE
 from agent_hub.centralbuilds.loop import MAX_PLACEMENTS  # placements of one build at most, as a central build's
-from agent_hub.centralbuilds.store import TRY_BUILD_LOCK, ranked_device
+from agent_hub.centralbuilds.store import TRY_BUILD_LOCK, ranked_device, refusal_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError, busy
@@ -262,7 +267,8 @@ waiting builds that do not fit wait for the next passes, every 30 s."""
 
 COLUMNS = (
     "id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason, device_id, executor_id,"
-    " placements, sha256, size_bytes, created_at, placed_at, ended_at, ordinal, disk_mib, started_at"
+    " placements, sha256, size_bytes, created_at, placed_at, ended_at, ordinal, disk_mib, started_at, memory_mib,"
+    " refused_at"
 )
 _ONE = f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE id = %s"
 _MINE = _ONE + " AND (device_id = %s OR executor_id = %s)"
@@ -328,8 +334,8 @@ _EXECUTOR_LOAD = (
 _UPDATE = (
     "UPDATE hub.vm_image_build SET state = %(state)s, reason = %(reason)s, device_id = %(device)s,"
     " executor_id = %(executor)s, placements = %(placements)s, sha256 = %(sha256)s, size_bytes = %(size)s,"
-    " placed_at = %(placed_at)s, ended_at = %(ended_at)s, disk_mib = %(disk)s, started_at = %(started)s"
-    " WHERE id = %(id)s"
+    " placed_at = %(placed_at)s, ended_at = %(ended_at)s, disk_mib = %(disk)s, started_at = %(started)s,"
+    " memory_mib = %(memory)s, refused_at = %(refused)s WHERE id = %(id)s"
 )
 _PUBLISH = (
     "INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id, ordinal,"
@@ -508,6 +514,13 @@ class Build:
     started_at: datetime | None
     """When the device reported the build VM started (None before, and again once the build waits): until then its disk
     reservation counts whole, from then until the device's measurement holds it (`IMAGE_RESERVED_SQL`)."""
+    memory_mib: int | None
+    """The RAM the placement admitted on the build's device, in MiB (None while it waits): counted by every admission of
+    RAM until the device reported the build VM started and then a heartbeat after that (`IMAGE_RESERVED_SQL`,
+    `agent_hub.capacity.room.has_room`)."""
+    refused_at: datetime | None
+    """When the build's device answered `refused` (None before, and again once it is placed): its next placements leave
+    that device out only within the hold of a refusal (`_refusing`), whatever later tries of the placement wrote."""
 
 
 @dataclass(frozen=True)
@@ -824,6 +837,8 @@ def _write(connection: Connection, build: Build, **changed: Any) -> Build:
         "ended_at": build.ended_at,
         "disk": build.disk_mib,
         "started": build.started_at,
+        "memory": build.memory_mib,
+        "refused": build.refused_at,
     }
     values.update(changed)
     connection.execute(_UPDATE, values)
@@ -833,7 +848,8 @@ def _write(connection: Connection, build: Build, **changed: Any) -> Build:
 def _again(connection: Connection, build: Build, reason: str, now: datetime) -> Build:
     """A build whose placement ran nothing to its end waits again (module docstring, **States**), or, after its
     `MAX_PLACEMENTS`th placement, ends `failed` with the same reason. A `refused` one keeps the refusing device in its
-    row, so its next placement leaves that device out."""
+    row with the time of the refusal (`refused_at`), so its placements within the hold of a refusal leave that device
+    out (`_refusing`)."""
     if build.placements >= MAX_PLACEMENTS:
         return _write(connection, build, state=FAILED, reason=reason, ended_at=now)
     keep = build.device_id if reason == REFUSED else None
@@ -849,6 +865,8 @@ def _again(connection: Connection, build: Build, reason: str, now: datetime) -> 
         placed_at=None,
         disk=None,
         started=None,
+        memory=None,
+        refused=now if reason == REFUSED else None,
     )
 
 
@@ -1149,13 +1167,55 @@ def _waits(connection: Connection, build: Build, unmeasured: set[str]) -> None:
     """Say why a waiting build the placement found no device for waits (`UNMEASURED_DISK`): while devices that would
     judge it report no measured disk figures (`unmeasured`, from `ranked_device`), the build carries the reason and the
     job logs one line of it, at most `PLACE_LIMIT` per pass; once none is left, the reason goes. A build a device
-    refused keeps `REFUSED`, which leaves that device out of its next placement (the log line still says it)."""
+    refused keeps `REFUSED`, which leaves that device out of its placements within the hold (`_refusing`; the log line
+    still says it)."""
     if unmeasured:
         LOG.warning("images.placement unmeasured build=%s devices=%d", build.id, len(unmeasured))
         if build.reason not in (REFUSED, UNMEASURED_DISK):
             _write(connection, build, reason=UNMEASURED_DISK)
     elif build.reason == UNMEASURED_DISK:
         _write(connection, build, reason=None)
+
+
+def _refusing(build: Build, now: datetime) -> frozenset[str]:
+    """The device a waiting build's placement leaves out: the device that refused its VM (`REFUSED`, kept in its row by
+    `_again`) while the refusal (`refused_at`) lies within the hold of a refusal - the central builds' hold
+    (`agent_hub.centralbuilds.store.refusal_hold`, ADR-1774 section 1 point 4) -, else none. So the build goes at once
+    to an eligible device that did not refuse it, and to the refusing one again once the hold ended, also when that is
+    its only eligible device; no try of the placement moves the time of the refusal (`_CHECKED` writes `checked_at`)."""
+    if build.reason != REFUSED or build.device_id is None or build.refused_at is None:
+        return frozenset()
+    within = build.refused_at > now - timedelta(seconds=refusal_hold())
+    return frozenset({str(build.device_id)}) if within else frozenset()
+
+
+def _booking(
+    connection: Connection, cpus: int, now: datetime, memories: dict[str, int]
+) -> Callable[[list[Any], Mapping[str, str | None]], list[Any]]:
+    """The images' part of the admission of `ranked_device` (its `admits`): of the candidates with room by their class,
+    disk and live builds, those that hold the build's VM of `cpus` cores beside every start the hub promised there that
+    their report does not show yet, as a placed test run's or a placed work VM's target is judged
+    (`agent_hub.capacity.starts._admit_run`, `agent_hub.workplace.store`): no other open grant on the device
+    (`starts._offering`, one start at a time each), and its reported RAM covers the VM's RAM in its class beside
+    everything booked on it (`room.has_room` with `room.booked_many`, read for all of them at once: the moves, the open
+    grants of work starts, placed runs and placed work VMs, the unstarted children, and the live image builds its report
+    does not show yet, this pass's own among them, `diskroom.Reserved.image_memory_mib`). Each device admitted records
+    that RAM in `memories`, which the placement writes as the build's (`memory_mib`)."""
+
+    def admits(found: list[Any], classes: Mapping[str, str | None]) -> list[Any]:
+        devices = [candidate.device_id for candidate in found]
+        offering = starts._offering(connection, devices, cpus, now)
+        booked = room.booked_many(connection, devices, now)
+        kept: list[Any] = []
+        for candidate in found:
+            vm_class = cast(str, classes[candidate.device_id])  # a candidate with room has a class (`sized_room`)
+            need = vm_size.memory_mib(cpus, vm_class, candidate.capacity.vm_memory_budget_mib)
+            if candidate.device_id in offering and room.has_room(candidate, need, booked[candidate.device_id]):
+                memories[candidate.device_id] = need
+                kept.append(candidate)
+        return kept
+
+    return admits
 
 
 def place_pass(connection: Connection, *, now: datetime, online_seconds: int) -> int | None:
@@ -1166,7 +1226,8 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int) ->
     write of each of the at most `PLACE_LIMIT` builds to the commit; the pass never waits for it. A build that is not
     placed is marked tried, so the next pass tries others first - also while no executor serves or the placement's lock
     is held, so the scan always moves on; a build whose task is gone ends `failed` (`NO_TASK`). A placed build records
-    the disk its device admitted (`disk_mib`, `ranked_device` with `disks`)."""
+    the disk and the RAM its device admitted (`disk_mib`, `ranked_device` with `disks`; `memory_mib`, `_booking`); a
+    device that refused the build is left out only within the hold (`_refusing`)."""
     if not lock(connection):
         return None
     read = [_build(row) for row in connection.execute(_WAITING, (PLACE_LIMIT,)).fetchall()]
@@ -1190,9 +1251,9 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int) ->
         executor = load.executor()
         device = None
         disks: dict[str, int] = {}
+        memories: dict[str, int] = {}
         unmeasured: set[str] = set()
         if executor is not None:
-            refused = frozenset({str(build.device_id)}) if build.reason == REFUSED and build.device_id else frozenset()
             device = ranked_device(
                 connection,
                 owner[1],
@@ -1200,10 +1261,11 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int) ->
                 DEVICE_FEATURE,
                 now=now,
                 online_seconds=online_seconds,
-                refused=refused | load.full(),
+                refused=_refusing(build, now) | load.full(),
                 sized=load.devices,
                 disks=disks,
                 unmeasured=unmeasured,
+                admits=_booking(connection, build.cpus, now, memories),
             )
         if not _claim(connection, build):
             continue  # a report or an order holds it: the next pass tries it
@@ -1221,6 +1283,8 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int) ->
             placements=build.placements + 1,
             placed_at=now,
             disk=disks[device],
+            memory=memories[device],
+            refused=None,
         )
         load.take(device, executor, build.cpus)
         placed += 1

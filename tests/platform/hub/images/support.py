@@ -62,9 +62,13 @@ TASK = (
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
     " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)"
 )
-MEASURED = {**CAPACITY, CONTAINER_FREE: 1024 * 1024, CONTAINER_GROWTH: 0}
+HOST_FREE = CAPACITY["vm_memory_budget_mib"] - CAPACITY["vm_memory_used_mib"]
+"""The RAM a build device of `Placing` reports free for a new VM (`memory_free_mib`, `Capacity.host_free_mib`): its
+budget less what its VMs use, 56 GiB."""
+MEASURED = {**CAPACITY, CONTAINER_FREE: 1024 * 1024, CONTAINER_GROWTH: 0, "memory_free_mib": HOST_FREE}
 """The capacity of a build device of `Placing`: the scheduler's test capacity with measured disk figures (a TiB free in
-the container, no growth, DISK-MEASURED.md), which the placement of an image build requires."""
+the container, no growth, DISK-MEASURED.md), which the placement of an image build requires, and the RAM it has free
+for a new VM, which the placement weighs against the hub's bookings (`store._booking`, `room.has_room`)."""
 CHANNEL_ROW = (
     "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s) RETURNING executor_id"
 )

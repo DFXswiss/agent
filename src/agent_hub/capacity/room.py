@@ -139,9 +139,12 @@ def eligible(candidates: Iterable[Candidate], now: datetime) -> list[tuple[Candi
 
 def has_room(item: Candidate, need_mib: int, booked: int) -> bool:
     """An eligible candidate (`eligible`) has room for a task that needs `need_mib` while `booked` MiB are booked on
-    it (module docstring): its capacity warning is off and its free RAM covers the need and the bookings."""
+    it (module docstring): its capacity warning is off and its free RAM covers the need and the bookings - with the
+    switch `central_images` on also the RAM of the live image builds placed there that its report does not show yet
+    (`diskroom.Reserved.image_memory_mib`, read with the candidate's reservations; 0 with the switch off, so the
+    judgement is the one before)."""
     capacity = item.capacity
-    return not capacity.low and capacity.host_free_mib >= need_mib + booked
+    return not capacity.low and capacity.host_free_mib >= need_mib + booked + item.reserved.image_memory_mib
 
 
 def _devices(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -> dict[str, Device]:

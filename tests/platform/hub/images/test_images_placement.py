@@ -2,12 +2,16 @@
 `agent_hub.images.store`, `tests/platform/hub/images/support.py` `Placing`): two eligible build devices of a
 workgroup and a certified, online central executor that serves images; doubles only at the outer boundary (the clock).
 
-- `place_pass` ranks, claims and writes a build; it leaves out a device that refused the build, ends a build whose task
+- `place_pass` ranks, claims and writes a build; it leaves out a device that refused the build only within the hold of a
+  refusal - at once to another eligible device, to the refusing one again once the hold ended -, ends a build whose task
   is gone, places nothing without a ranked device, leaves a build a report holds to the next pass, and ends at once
   while another pass holds the pass lock (None) or the placement lock is held (0); while no executor serves or the
   placement lock is held, it neither waits for nor marks a build another transaction holds.
 - Its admission: what the live builds hold counts in every pass, also without a new heartbeat; a device whose class
-  offers no VM of the build's size, or whose RAM by the class table is short, takes none; no device and no executor
+  offers no VM of the build's size, or whose RAM by the class table is short, takes none; a build's RAM counts for
+  every admission of RAM until a heartbeat after its start, and a start granted since the last heartbeat keeps a build
+  off its device, both without a heartbeat between and with the build going to the other device; no device and no
+  executor
   gets more than `store.DEVICE_BUILDS` live builds, and the executors are taken by their fewest live builds. A device
   without measured disk figures (none, or only the legacy room) takes none, and the build shows the reason
   `unmeasured_disk` and is logged - written once, kept behind a refusal, cleared by a measured pass while the build
@@ -55,9 +59,11 @@ from typing import Any
 import pytest
 
 import agent_hub.db
-from agent_hub.capacity import disk
+from agent_hub import vm_size
+from agent_hub.capacity import disk, room
 from agent_hub.central import buildrule
 from agent_hub.central import store as central_store
+from agent_hub.centralbuilds.store import refusal_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
@@ -66,7 +72,7 @@ from agent_hub.http import limits
 from agent_hub.images import states, store
 from agent_hub.launcher import orders
 from agent_hub.launcher.models import ADDRESS_MAX
-from agent_hub.scheduler import diskroom, occupancy
+from agent_hub.scheduler import diskroom, load, occupancy
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.images.support import (
@@ -105,6 +111,18 @@ START_ORDER = (
     "INSERT INTO hub.launcher_order (id, device_id, kind, spec, state, created_at, expires_at)"
     " VALUES (%s, %s, 'start', %s::jsonb, 'queued', %s, %s) RETURNING id"
 )
+REFUSAL = (
+    "UPDATE hub.vm_image_build SET reason = 'refused', device_id = %s, placements = 1, refused_at = %s WHERE id = %s"
+    " RETURNING id"
+)
+"""A waiting build a device refused at a given time, as `store._again` writes it (the device and `refused_at`)."""
+REFUSED_AT = "SELECT refused_at FROM hub.vm_image_build WHERE id = %s"
+GRANT = (
+    "INSERT INTO hub.work_start (session_id, caller, ticket, kind, cpus, memory_mib, created_at, expires_at, retry_at,"
+    " target) VALUES (%s, %s, %s, 'work', 4, %s, %s, %s, %s, %s) RETURNING session_id"
+)
+"""An open grant of a work start on its device (a VM of 4 cores, its RAM), as the hub writes one when it grants the
+start; no grant time, so it promises no disk (`diskroom.RESERVED_SQL`)."""
 HEARTBEAT = "UPDATE hub.device SET capacity = capacity || %s::jsonb, updated_at = %s WHERE id = %s RETURNING id"
 """A heartbeat with a changed capacity as the hub stores it (`agent_hub.stream.presence.heartbeat`)."""
 RETIRED_HISTORY = """
@@ -290,14 +308,54 @@ def test_the_placement_ranks_claims_and_writes_a_build(placing: Placing) -> None
 def test_the_placement_leaves_out_a_device_that_refused_the_build(placing: Placing) -> None:
     build_id = placing.order()["build"]["id"]
     first, second = placing.devices
-    placing.world.rows(
-        "UPDATE hub.vm_image_build SET reason = 'refused', device_id = %s, placements = 1 WHERE id = %s RETURNING id",
-        first.id,
-        build_id,
-    )
-    assert placing.place() == 1
+    placing.world.rows(REFUSAL, first.id, placing.hub.clock(), build_id)
+    assert placing.place() == 1  # at once, on the eligible device that did not refuse it
     assert placing.row(build_id)[2] == second.id
     assert placing.row(build_id)[4] == 2
+
+
+def test_a_refused_build_goes_at_once_to_an_eligible_device_that_did_not_refuse_it(placing: Placing) -> None:
+    """A device's `refused` through its report (`store._again`): the build waits with that device and the time of the
+    refusal, and the next pass places it on the other eligible device at once, without waiting for the hold; the
+    placement clears the time of the refusal."""
+    build_id = _placed(placing)
+    refusing = placing.device_of(build_id)
+    other = next(actor for actor in placing.devices if actor.id != refusing.id)
+    assert placing.report(refusing, build_id, "failed", reason="refused").json() == {"state": "waiting"}
+    assert placing.row(build_id)[:3] == ("waiting", store.REFUSED, refusing.id)
+    assert placing.place() == 1
+    assert placing.row(build_id)[2:] == (other.id, placing.executor.id, 2)
+    assert placing.world.rows(REFUSED_AT, build_id) == [(None,)]
+
+
+def test_a_refusal_holds_back_the_only_eligible_device_only_for_the_hold(placing: Placing) -> None:
+    """ADR-1774 section 1 point 4, as the central builds hold a refusal (`centralbuilds.store.refusal_hold`): the only
+    eligible device refused the build, so it stays out of the build's placements while the refusal lies within the
+    hold - whatever tries of the placement came between, which move `checked_at`, never the time of the refusal - and
+    once the hold ended it takes the same waiting build: a refusal never keeps a build from its device for good."""
+    first, second = placing.devices
+    placing.world.rows(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s RETURNING id",
+        store.DEVICE_FEATURE,
+        second.id,
+    )
+    build_id = _placed(placing)
+    assert placing.row(build_id)[2] == first.id
+    assert placing.report(first, build_id, "failed", reason="refused").json() == {"state": "waiting"}
+    refused_at = placing.world.rows(REFUSED_AT, build_id)[0][0]
+    assert placing.place() == 0  # right after the refusal
+    placing.hub.clock.advance(refusal_hold() - 1)
+    placing.renew()
+    assert placing.place() == 0  # the last second of the hold, after a try that moved `checked_at`
+    assert _checked(placing, build_id)
+    assert placing.row(build_id)[:3] == ("waiting", store.REFUSED, first.id)
+    assert placing.world.rows(REFUSED_AT, build_id) == [(refused_at,)]
+    placing.hub.clock.advance(1)
+    placing.renew()
+    assert placing.place() == 1  # the hold ended: the same build goes to its only eligible device again
+    assert placing.row(build_id)[:3] == ("placed", None, first.id)
+    assert placing.row(build_id)[4] == 2
+    assert placing.world.rows(REFUSED_AT, build_id) == [(None,)]
 
 
 def test_a_waiting_build_whose_task_is_gone_ends(placing: Placing) -> None:
@@ -412,6 +470,72 @@ def test_a_device_whose_class_offers_no_such_vm_or_whose_ram_is_short_takes_none
     four = _row(placing, store.WAITING, cpus=4)
     assert placing.place() == 1
     assert placing.row(four)[0] == "placed"
+
+
+def _ram_for_one(placing: Placing) -> int:
+    """Heartbeats of both build devices whose free RAM holds one VM of 4 cores of their class and not two
+    (`memory_free_mib`, `Capacity.host_free_mib`), every other figure as `MEASURED`; the RAM of that VM."""
+    need = vm_size.memory_mib(4, "M6", CAPACITY["vm_memory_budget_mib"])
+    for device in placing.devices:
+        placing.desk.online(device, {**MEASURED, "memory_free_mib": need + need // 2})
+    return need
+
+
+def _ram_admits(placing: Placing, device: Actor, need: int) -> bool:
+    """Whether the hub's admission of RAM lets a VM of `need` MiB onto `device` now, as a work start, a placed run or a
+    placed work VM judges its target (`room.has_room` with everything booked there, `room.booked_mib`, on the
+    workgroup's candidate with its reservations read at the hub's clock, `load.candidates`)."""
+    now = placing.hub.clock()
+    with placing.hub.pool.connection() as connection:
+        found = load.candidates(connection, placing.desk.wg, now, placing.hub.config.device_online_seconds, run=True)
+        item = next(candidate for candidate in found if candidate.device_id == device.id)
+        return room.has_room(item, need, room.booked_mib(connection, device.id, now))
+
+
+def test_an_image_build_placed_since_the_last_heartbeat_holds_its_ram_for_every_admission(placing: Placing) -> None:
+    """ADR-1774 section 1 point 3 (REVIEW.md, "A choice that ignores starts in flight"): both devices hold the disk of
+    many builds but the RAM of one VM. The first build's RAM (`memory_mib`) counts on its device without a heartbeat
+    (`Reserved.image_memory_mib` in `room.has_room`), so the second build of the pass goes to the other device, a third
+    finds room on neither, and a work start's admission of RAM finds none on the build's device either; once the device
+    reported the build VM started and a heartbeat after that shows it, its report holds the VM's RAM."""
+    need = _ram_for_one(placing)
+    builds = [_row(placing, store.WAITING, created=placing.hub.clock() - timedelta(seconds=3 - n)) for n in range(3)]
+    assert placing.place() == 2  # one on each device
+    holder, other = placing.device_of(builds[0]), placing.device_of(builds[1])
+    assert holder.id != other.id
+    assert placing.world.rows("SELECT memory_mib FROM hub.vm_image_build WHERE id = %s", builds[0]) == [(need,)]
+    assert not _ram_admits(placing, holder, need)  # a work start beside the build: no room for its VM
+    assert placing.place() == 0  # nor for the third build, on either device
+    assert placing.row(builds[2])[0] == "waiting"
+    assert placing.report(holder, builds[0], "started").json() == {"state": "started"}
+    assert not _ram_admits(placing, holder, need)  # started, but no heartbeat since: its report lacks the VM
+    placing.hub.clock.advance(1)
+    _ram_for_one(placing)  # heartbeats after the start: the reported RAM holds the build VM
+    assert _ram_admits(placing, holder, need)
+    assert not _ram_admits(placing, other, need)  # the other build has not started there
+    assert placing.place() == 1
+    assert placing.row(builds[2])[2] == holder.id
+
+
+def test_an_image_build_is_not_placed_beside_a_start_granted_since_the_last_heartbeat(placing: Placing) -> None:
+    """ADR-1774 section 1 point 3: a work start granted on a device since its last heartbeat (an open grant) holds the
+    device's one start at a time and its RAM (`store._booking`: `starts._offering`, `room.booked_many`), so a build
+    goes to the other eligible device; while that one is held back after a refusal, the next build waits, and once the
+    grant closed it goes to the first device."""
+    first, second = placing.devices
+    _task, session = placing.desk.started()
+    now = placing.hub.clock()
+    placing.world.rows(GRANT, session, first.id, f"{1:016x}", 8192, now, now + timedelta(minutes=2), now, first.id)
+    build_id = _row(placing, store.WAITING, cpus=4)
+    assert placing.place() == 1
+    assert placing.row(build_id)[2] == second.id
+    later = _row(placing, store.WAITING, cpus=4)
+    placing.world.rows(REFUSAL, second.id, placing.hub.clock(), later)
+    assert placing.place() == 0  # the first device holds the grant, the second refused the build
+    assert placing.row(later)[0] == "waiting"
+    placing.world.rows("UPDATE hub.work_start SET closed_at = %s WHERE session_id = %s RETURNING seq", now, session)
+    assert placing.place() == 1
+    assert placing.row(later)[2] == first.id
 
 
 def _figures(placing: Placing, free_mib: int) -> dict[str, Any]:
@@ -683,11 +807,7 @@ def test_the_reason_of_a_waiting_build_is_written_once_kept_for_a_refusal_and_cl
     assert written == [(waiting, {"reason": store.UNMEASURED_DISK})]
     assert caplog.text.count(f"images.placement unmeasured build={waiting} ") == 2
     refused = _row(placing, store.WAITING, cpus=4)
-    placing.world.rows(
-        "UPDATE hub.vm_image_build SET reason = 'refused', device_id = %s, placements = 1 WHERE id = %s RETURNING id",
-        second.id,
-        refused,
-    )
+    placing.world.rows(REFUSAL, second.id, placing.hub.clock(), refused)
     placing.hub.clock.advance(1)
     assert placing.place() == 0
     assert placing.row(refused)[:3] == ("waiting", store.REFUSED, second.id)
@@ -734,19 +854,11 @@ def test_no_device_gets_more_than_its_visible_builds(placing: Placing) -> None:
     for _ in range(store.DEVICE_BUILDS - 1):
         _row(placing, states.PLACED, cpus=1, device=first.id, executor=other)
     build_id = _row(placing, store.WAITING, cpus=1)
-    placing.world.rows(
-        "UPDATE hub.vm_image_build SET reason = 'refused', device_id = %s, placements = 1 WHERE id = %s RETURNING id",
-        second.id,
-        build_id,
-    )
+    placing.world.rows(REFUSAL, second.id, placing.hub.clock(), build_id)
     assert placing.place() == 1  # one below the bound: the device takes it
     assert placing.row(build_id)[2] == first.id
     later = _row(placing, store.WAITING, cpus=1)
-    placing.world.rows(
-        "UPDATE hub.vm_image_build SET reason = 'refused', device_id = %s, placements = 1 WHERE id = %s RETURNING id",
-        second.id,
-        later,
-    )
+    placing.world.rows(REFUSAL, second.id, placing.hub.clock(), later)
     assert placing.place() == 0  # at the bound: no more
     assert placing.row(later)[0] == "waiting"
     assert len(placing.client(first).get(IMAGES).json()["builds"]) == store.DEVICE_BUILDS

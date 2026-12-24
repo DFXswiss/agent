@@ -88,7 +88,7 @@ it is costs no statement.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -464,6 +464,11 @@ def device_for(
     )
 
 
+def admitted(found: list[Any], classes: Mapping[str, str | None]) -> list[Any]:
+    """Every candidate with room (`ranked_device` without `admits`, the central builds): nothing more to weigh."""
+    return found
+
+
 def ranked_device(
     connection: Connection,
     wg_id: UUID | str,
@@ -477,6 +482,7 @@ def ranked_device(
     sized: Mapping[str, Sequence[int]] | None = None,
     disks: dict[str, int] | None = None,
     unmeasured: set[str] | None = None,
+    admits: Callable[[list[Any], Mapping[str, str | None]], list[Any]] = admitted,
 ) -> str | None:
     """The first of the platform runner devices the scheduler offers the workgroup `wg_id` that announced `feature` and
     has room for a VM of `cores` (module docstring, point 4: the order of ADR-1452), or None while none has room; the
@@ -498,7 +504,8 @@ def ranked_device(
     free slot per held build, instead of `placed` and 2 GiB per core. `disks` takes the disk admitted on each device
     that has room, in MiB, which the placement records as its reservation (`hub.vm_image_build.disk_mib`);
     `unmeasured` takes the devices that announced `feature` and would be judged but report no measured disk figure, so
-    the placement can say why a build waits."""
+    the placement can say why a build waits. `admits` (the images' placement, `agent_hub.images.store._booking`) keeps
+    those of the candidates with room that also hold the VM beside the hub's bookings, given the candidates' classes."""
     from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     taken = placed or {}
@@ -553,7 +560,7 @@ def ranked_device(
     if sized is not None and listed:
         rows = connection.execute(CLASSES, ([candidate.device_id for candidate in listed],)).fetchall()
         classes.update({str(row[0]): None if row[1] is None else str(row[1]) for row in rows})
-    found = [candidate for candidate in listed if room(candidate)]
+    found = admits([candidate for candidate in listed if room(candidate)], classes)
     asked = [candidate.device_id for candidate in found] + sorted(blocked)
     announced = {str(device) for (device,) in connection.execute(ANNOUNCED, (asked, feature)).fetchall()}
     if unmeasured is not None:

@@ -103,11 +103,12 @@ NEWEST_RETIRED = (
 )
 MEASURED_DISK = (
     "UPDATE hub.device SET capacity = coalesce(capacity, '{}'::jsonb)"
-    " || jsonb_build_object('disk_container_free_mib', 1048576, 'disk_container_growth_mib', 0)"
-    " WHERE id = ANY(%s::uuid[])"
+    " || jsonb_build_object('disk_container_free_mib', 1048576, 'disk_container_growth_mib', 0,"
+    " 'memory_free_mib', 57344) WHERE id = ANY(%s::uuid[])"
 )
 """Measured disk figures on every device of the estate's workgroup (a TiB free, no growth): the placement of an image
-build takes only a device that reports them."""
+build takes only a device that reports them; and 56 GiB of RAM free for a new VM, which it weighs against the hub's
+bookings (`store._booking`)."""
 HOLDERS = f"UPDATE hub.launcher_report SET images = {NEWEST_RETIRED}"
 """The launcher of every platform device holds the 16 newest retired images (refreshed before every pass)."""
 SEED = f"""
@@ -538,6 +539,8 @@ class Scene:
             "ended_at": written.ended_at,
             "disk": written.disk_mib,
             "started": written.started_at,
+            "memory": written.memory_mib,
+            "refused": written.refused_at,
         }
         insert = {
             "id": uuid7(),
