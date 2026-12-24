@@ -2764,8 +2764,12 @@
    "URL_MAX": "size"
   },
   "src/agent_hub/tasks/kept.py": {
+   "MINE_PROBES_MAX": "answer",
+   "PRESENT_MAX": "answer",
    "READ_PENDING_MAX": "answer",
-   "WORKGROUPS_MAX": "answer"
+   "WORKGROUPS_MAX": "answer",
+   "catch_xmax": "integer",
+   "round_xmax": "integer"
   },
   "src/agent_hub/records/device_local_ci.py": {
    "MAX_RUNS": "answer"
@@ -3039,6 +3043,9 @@
    "LIMIT 2": "integer"
   },
   "src/agent_hub/earlystop/store.py": {
+   "LIMIT 2": "integer"
+  },
+  "src/agent_hub/subscriptions/steps.py": {
    "LIMIT 2": "integer"
   }
  },
@@ -3645,6 +3652,7 @@
   },
   "contracts/api/objects.json": {
    "/$defs/pull_finding/properties/position/maximum": "integer",
+   "/$defs/task_counts/oneOf/1/maxProperties": "integer",
    "/$defs/pull_record/properties/codes/anyOf/0/maxItems": "answer",
    "/$defs/pull_record/properties/number/maximum": "integer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/models/maxItems": "answer",

@@ -64,6 +64,8 @@ GROWING = frozenset(
         "metric_rollup",
         "subscription_sample",
         "operator_sample",
+        "subscription_step",
+        "operator_step",
     }
 )
 """The tables that grow with time, not with use: each needs a `retention` rule."""
@@ -210,6 +212,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one reading per token file and 5-minute bucket, 90 days, the newest of each file a device lists whatever"
             " its age (subscriptions.prune_history); pruned and replaced readings are kept in row_history",
         ),
+        "subscription_step": (
+            "retention",
+            "one row per record, owner, step length (300, 1800, 7200, 21600 s) and step; each length keeps its range"
+            " and two lead steps (290, 338, 362, 362 steps), the older ones go with the record's next sample and the"
+            " sweep subscriptions.prune_steps (20261224091001_subscription_step)",
+        ),
+        "operator_step": (
+            "retention",
+            "one row per device, token file, step length and step, kept as subscription_step"
+            " (20261224091001_subscription_step)",
+        ),
         "ceremony": (
             "retention",
             "passkey ceremonies live 300 s, purged after a day; kept in row_history without challenge and hub value",
@@ -312,6 +325,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_count_job": (
             "latest",
             "one row: the job tasks.counts (20261223094944_task_counts_kept)",
+        ),
+        "task_count_by": (
+            "latest",
+            "one row per workgroup, dimension, value and key that ever held a task; a count that falls to zero stays "
+            "(20261223162335_task_counts_by)",
+        ),
+        "task_count_by_closed": (
+            "latest",
+            "one row per workgroup, dimension, value, quarter hour with a close and key; the request reads only "
+            "today's (20261223162335_task_counts_by)",
         ),
         "session_open_count": (
             "latest",

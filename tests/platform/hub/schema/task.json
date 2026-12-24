@@ -58,6 +58,7 @@
     "(wg_id, start_date) WHERE (start_date IS NOT NULL)",
     "(due_date, id) WHERE ((due_date IS NOT NULL) AND (status <> 'completed'::text))",
     "(count_xid) WHERE (count_xid IS NOT NULL)",
+    "(wg_id, ((count_xid + 0))) WHERE (count_xid IS NOT NULL)",
     "(owner_id, state_at, id) WHERE ((state = 'failed'::text) AND (state_reason = 'model_access_unavailable'::text))"
   ],
   "checks": [
@@ -125,6 +126,8 @@
       "ADR-906 sections 5 and 9, migration 20261216091853_work_dates: a date within the workgroup of the task list,",
       "the open tasks of a due day for the job, the due days in the order a rule reads them",
       "(count_xid): the tasks marked since the watermark of the kept counts (20261223094946_task_counts_kept_index)",
+      "(wg_id, (count_xid + 0)), here and on hub.task_attention: the marks of the workgroups a counter request reads,",
+      "bounded before they are de-duplicated, by a key only that read names (20261224093005_task_counts_wg_xid_index)",
       "(owner_id, state_at, id): an owner's tasks that failed for want of model access, oldest failure first (ADR-2431,",
       "20261224160513_task_model_access_failed)"
     ],
