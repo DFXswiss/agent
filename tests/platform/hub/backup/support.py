@@ -1233,6 +1233,11 @@ class Estate:
                 (device.id, writer.id, now),
             ),
             (
+                # the open mark of a model credential write that left tasks for after its answer (ADR-2431)
+                "INSERT INTO hub.model_retry_due (owner_id, written_at, writes) VALUES (%s, %s, 1)",
+                (writer.id, now),
+            ),
+            (
                 "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at)"
                 " VALUES (%s, %s, %s, 'github.connect', 'answered', 'envelope', %s, %s)",
                 (request, writer.id, device.id, now, now + timedelta(minutes=15)),
