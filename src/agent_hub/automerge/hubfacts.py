@@ -77,8 +77,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   every pass; a pull request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go
   by `_RANK`, the least recently built first within a rank: a live merge request, then a pull request that may be
   finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
-  without facts (no build yet, a moved head), any other change since the build, and only then the rebuilds of facts that merely
-  aged, a finished pull request's first. At the start of each pass the reader builds the changes, up to
+  without facts (no build yet, a moved head), any other change since the build, and only then the rebuilds of facts that
+  merely aged, a finished pull request's first. At the start of each pass the reader builds the changes, up to
   `URGENT_PER_PASS` (`urgent`), then, after its own reads, up to `PER_PASS` of all; `CONCURRENT` builds read at once,
   and each takes the next due pull request when it starts, so a change written meanwhile is the next build (incident of
   2026-12-22: least recently built first alone, about two builds a minute for 360 open pull requests that nearly all
@@ -86,8 +86,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   requests that merely aged came before every other change and filled every pass of seven builds one after another, so
   the facts of changed heads were an hour old or never built). The reader measures what waits (`look`) and logs an
   error for a head whose change waits longer than `LATE_S`, also while its budget is paused. While its guard is slow one
-  build reads at a time, and only changes and the aged facts of a finished pull request are built. The builds run on the reader's loop and budget (`agent_hub.pulls.reader`), in the lane `read` of
-  the hub's meter, and REST only (resource `core`). The build of a coordinator's pull request whose head GitHub
+  build reads at a time, and only changes and the aged facts of a finished pull request are built. The builds run on the
+  reader's loop and budget (`agent_hub.pulls.reader`), in the lane `read` of the hub's meter, and REST only (resource `core`). The build of a coordinator's pull request whose head GitHub
   reports as conflicting also lists the files both sides changed, while the switch `coordinator_base_merge` is on
   (`_CONFLICTED`, `agent_hub.coordinator.basemerge`, ADR-1469); auto-merge decides nothing on that list.
 - **Decided on** (`kept_many`, `facts_of`): the `conditions.Facts` of a link of a core repository for the decision,

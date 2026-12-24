@@ -767,8 +767,8 @@ class Tree:
         return Node("last_attempt", MET, "no_failed_attempt", read_at=self.source.now)
 
     def approval(self) -> Node:
-        """The word of a person every merge into `main` needs: a request a person started for this commit. A release into
-        `staging` needs none (contracts/changes/HUB-MERGE-REQUESTS.md)."""
+        """The word of a person every merge into `main` needs: a request a person started for this commit. A release
+        into `staging` needs none (contracts/changes/HUB-MERGE-REQUESTS.md)."""
         attempt = self.source.attempt
         given = (
             attempt is not None
