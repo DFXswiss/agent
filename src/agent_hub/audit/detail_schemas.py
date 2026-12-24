@@ -2506,7 +2506,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "release_record": [
                 {
                     "type": "string",
-                    "enum": ["release_facts", "not_release", "stale_head", "not_preparer", "release_recorded"],
+                    "enum": [
+                        "release_facts",
+                        "not_synced",
+                        "not_release",
+                        "stale_head",
+                        "not_preparer",
+                        "release_recorded",
+                    ],
                 }
             ],
             "review_ended": [{"type": "boolean", "enum": [True]}],

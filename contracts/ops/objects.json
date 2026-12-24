@@ -2581,7 +2581,7 @@
         },
         "notice": {
           "$ref": "#/$defs/pull_notice",
-          "description": "only with state closed or with labels that name a person to wait for (waits-for:<login>), else params_invalid with the pointer /notice: the session's notice why it closes the pull request or what it waits for, kept as the pull request's notice record (docs/platform/pull-request-records.md)"
+          "description": "only with state closed and no other change (on a pull request's number this type changes only the state; a person-wait label is github.update_pull_request), else params_invalid with the pointer /notice: the session's notice why it closes the pull request, kept as the pull request's notice record (docs/platform/pull-request-records.md)"
         },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",

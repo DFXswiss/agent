@@ -103,6 +103,7 @@
       "type": "string",
       "enum": [
         "release_facts",
+        "not_synced",
         "not_release",
         "stale_head",
         "not_preparer",

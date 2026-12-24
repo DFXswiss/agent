@@ -17,8 +17,9 @@ earlier heads of the same, `BUSY_LINKS` links of other tasks and the link of the
 Measured, `ROUNDS` times, each on a new head of the measured pull request: an accepted record, its repetition, the same
 comment under a new operation ID (`duplicate`), a second record of the same type and head (`release_recorded`), the
 other type (accepted), a record of an earlier head (`stale_head`) and one of a pull request the hub keeps no row of
-(`not_kept`) - every single request through the hub app, and at the hub (`agent_hub.http.timing`): every request and
-every statement of the route must hold the bound, no percentile and no second round (ADR-1191 section 2). The test
+(`not_kept`, `not_synced` while the record alone counts: the same statements) - every single request through the hub
+app, and at the hub (`agent_hub.http.timing`): every request and every statement of the route must hold the bound, no
+percentile and no second round (ADR-1191 section 2). The test
 prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING,
 "Tests marked `timing`")."""
 
@@ -149,6 +150,8 @@ def _timed(ops: Ops, body: dict[str, Any]) -> tuple[tuple[Any, ...], float]:
 def _measured_round(ops: Ops, session: str, round_: int, accepted: tuple[Any, ...]) -> dict[str, float]:
     """The cases of one round (`CASES`, module docstring), in their order, each with its time in ms."""
     head = _head(round_)
+    # no row of the pull request: posted without a record, or refused while the record alone counts (`not_synced`)
+    unkept = stored_none("not_kept") if accepted == POSTED else refused("not_synced")
     first = comment(ops, session, head_sha=head, dedupe=f"round-{round_}")
     second = comment(ops, session, head_sha=head, outcome="fail", findings=1)
     cases: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
@@ -158,7 +161,7 @@ def _measured_round(ops: Ops, session: str, round_: int, accepted: tuple[Any, ..
         ("release_recorded", second, refused("release_recorded")),
         ("other type", comment(ops, session, head_sha=head, type="security_review"), accepted),
         ("stale_head", comment(ops, session, head_sha=_head(ROUNDS + 1)), refused("stale_head")),
-        ("not_kept", comment(ops, session, number=8, head_sha=head), stored_none("not_kept")),
+        ("not_kept", comment(ops, session, number=8, head_sha=head), unkept),
     ]
     took: dict[str, float] = {}
     for case, body, expected in cases:

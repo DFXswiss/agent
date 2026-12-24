@@ -84,7 +84,8 @@ SCAN_NOTE = (
 )
 MAX_COUNT = 9_007_199_254_740_991
 ANY_TEXT = re.compile(r"^.*$", re.S)
-UPDATE_FIELDS = ("state", "state_reason", "title", "body", "labels")
+UPDATE_FIELDS = notice_record.ISSUE_FIELDS
+"""The fields the update writes; the rule of a `notice` (`notice_record.fits`) reads the same tuple."""
 PULL_REQUEST = (
     "The number is a pull request, not an issue: github.update_issue only closes or reopens it (state alone, without"
     " state_reason); change its title, text, labels or draft state with github.update_pull_request."

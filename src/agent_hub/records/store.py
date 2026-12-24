@@ -1107,7 +1107,11 @@ def insert_visual(connection: Any, new: NewRecord, visual: Visual) -> Record:
     path (`insert_record` with `NewRecord.visual`): the organization of the giver's task (`not_found` for another), the
     pull request's row held to the end (`not_found` without it or of another organization), the record and the pull
     request's `changed_at` (`VISUAL_CHANGED`). No uniqueness: a newer visual record of a head stands beside the older
-    one, and the newest of a reviewed head decides (ADR-1525); the operation's dedupe keeps one per session and head."""
+    one, and the newest of a reviewed head decides (ADR-1525); the operation's dedupe keeps one per session and head.
+    `new` of another kind is refused with the reason `kind` before anything is read; the complete record (`new` with
+    `visual`) is then checked once by `insert_record` (`_check`)."""
+    if new.kind != "visual_review":
+        raise _refuse("params_invalid", "kind")
     return insert_record(connection, replace(new, visual=visual)).record
 
 

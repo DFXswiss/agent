@@ -8,8 +8,10 @@ text stays sealed in the parameters. This device decides nothing about a record 
 beside the sealed parameters - the repository as `owner/name`, the number, whether the update closes the pull request
 and the login a `waits-for:` label names - and the hub checks and stores them (`agent_hub.operations.notice_records`).
 
-- `notice(value)`, `fits(op_type, params)`: the form of `notice` and its formal rule (`checks.TYPES`): with `state`
-  closed, or with labels that name a person to wait for; else `params_invalid` with the pointer `/notice`.
+- `notice(value)`, `fits(op_type, params)`: the form of `notice` and its formal rule (`checks.TYPES`), exactly what
+  the executor carries out: `github.update_issue` with `state` closed and nothing else (on a pull request it changes
+  only the state, `agent_runner.github.issues.update_issue`), `github.update_pull_request` with labels that name a
+  person to wait for; else `params_invalid` with the pointer `/notice`, before anything is registered.
 - `field(op_type, params, enabled=...)`: `notice_record` of the registration of an update with `notice`, only towards a
   hub that takes it (`hub_takes`, `limits.api` `HUB_API`); empty otherwise. A hub before it gets the registration it
   always got: the update goes on and no record is kept.
@@ -26,6 +28,10 @@ from collections.abc import Mapping
 from typing import Any
 
 TYPES = frozenset({"github.update_issue", "github.update_pull_request"})
+ISSUE_TYPE = "github.update_issue"
+ISSUE_FIELDS = ("state", "state_reason", "title", "body", "labels")
+"""The fields `github.update_issue` writes (`agent_runner.github.issues.UPDATE_FIELDS` is this tuple): with `notice`
+only `state`, the one field the executor writes on a pull request's number (`issues.PULL_FIELDS`)."""
 DATA = "notice_record"
 """The key of the facts in the registration and of the hub's answer."""
 PARAM = "notice"
@@ -75,8 +81,13 @@ def closes(op_type: str, params: Mapping[str, Any]) -> bool:
 
 
 def fits(op_type: str, params: Mapping[str, Any]) -> bool:
-    """A `notice` comes with something it records (module docstring, `check`): the close, or a person to wait for."""
-    return closes(op_type, params) or waits_for(params) is not None
+    """A `notice` comes with exactly what the executor carries out and it records (module docstring): on a pull
+    request's number `github.update_issue` changes only the state (`agent_runner.github.issues.PULL_FIELDS`), so its
+    notice goes with `state` closed and no other field of `ISSUE_FIELDS`; `github.update_pull_request` never closes,
+    so its notice goes with a `waits-for:<login>` label."""
+    if op_type == ISSUE_TYPE:
+        return closes(op_type, params) and [name for name in ISSUE_FIELDS if name in params] == ["state"]
+    return op_type in TYPES and waits_for(params) is not None
 
 
 def field(op_type: str, params: Mapping[str, Any], *, enabled: bool) -> dict[str, Any]:
@@ -103,7 +114,10 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         "The update is done, but the hub keeps no row of this pull request yet, so no notice record was kept; say it"
         " in a comment instead."
     ),
-    "notice_facts": "A notice records a close (state closed) or a person to wait for (a label waits-for:<login>).",
+    "notice_facts": (
+        "A notice records what the update carries out: github.update_issue a close (state closed alone),"
+        " github.update_pull_request a person to wait for (a label waits-for:<login>)."
+    ),
     "not_worker": "This session's task has no link of this pull request, so it gives no notice of it.",
 }
 """The hub's reasons (`notice_record: {refused}`) with their sentences."""

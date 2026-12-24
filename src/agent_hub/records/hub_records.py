@@ -73,7 +73,7 @@ def check(kind: str, *, session: bool, codes: Sequence[str], login: str | None) 
         return "kind"
     if kind == "closing" and session:
         return "giver"
-    allowed = lists.CLOSING_CODES if kind == "closing" else lists.SESSION_NOTICE_CODES
+    allowed: tuple[str, ...] = lists.CLOSING_CODES if kind == "closing" else lists.SESSION_NOTICE_CODES
     if kind == "notice" and not session:
         allowed = lists.HUB_NOTICE_CODES
     first = kind != "closing" or (bool(codes) and codes[0] == "finished")

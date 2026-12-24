@@ -252,7 +252,8 @@ Who writes which record, each in the transaction that writes what it records, in
 - `notice`, a session: `github.update_issue` with `state` closed, or `github.update_pull_request` with a label `waits-for:<login>`, with the new optional parameter `notice` (`{text}`, sealed).
   Its runner names the clear facts beside the sealed parameters (`notice_record`: repository, number, whether it closes, the login), only toward a hub of `limits.api` 13; the hub checks them (check H3h, `agent_hub.operations.notice_records`) and stores the record with the head it keeps, the codes `closed` and/or `waits_for` and the login.
   `not_core` and `not_kept` store nothing and refuse nothing: the update is done, and its result names the reason, so a session that posted no comment says it in one instead.
-  `notice_facts` (neither a close nor a login) and `not_worker` (the session's task has no link of the pull request) refuse the update with `params_invalid`.
+  The notice names exactly what the update carries out: `github.update_issue` on a pull request changes only its state, so its notice goes with `state` closed alone, and `github.update_pull_request` never closes, so its notice goes with the label; the runner refuses anything else with `params_invalid` before it registers.
+  `notice_facts` (facts that name what the update does not carry out) and `not_worker` (the session's task has no link of the pull request) refuse the update with `params_invalid`.
   A second update under a new operation is a second notice, as a second comment was.
 - The label `waits-for:<login>` stays the person-wait's mark on GitHub and rule 1 of the guard still reads it.
 
@@ -277,6 +278,7 @@ The kind `release` keeps what the platform's session prepared for a release pull
 - The head must be the head the hub keeps (`stale_head`), and one release record of each type exists per head (`release_recorded`, the unique index `pull_record_release`).
 - Facts out of the closed lists or limits are refused with `release_facts`.
 - Where the hub keeps no row (`not_core`, `not_kept`), the comment is accepted and posted as without the facts, and the answer names the reason.
+- While the record alone counts, a listed coordinated core repository whose pull request the hub has not read yet is `not_synced` instead of `not_kept`: the comment is refused, nothing is stored or posted, and the session repeats it once the hub keeps the pull request.
 - The same comment given again under a new operation ID is the `duplicate` of the first, because the hub decides the record after the dedupe slot.
 - The decision keeps what the check decided (the detail `release_record` of the decision's audit row), and a repetition answers exactly that.
 - The kind has its own switch, `pull_records_release`, beside `pull_records`, and no phase of comparison (decided by the owner on 2026-12-23).

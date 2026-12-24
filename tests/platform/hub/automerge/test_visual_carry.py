@@ -21,6 +21,7 @@ from agent_hub import features
 from agent_hub.automerge import review_columns, visual_carry
 from agent_hub.automerge.hubfacts import Built, Checked
 from agent_hub.automerge.rules import guard, guard_reviews
+from agent_hub.automerge.rules.read import Params
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.pulls.github_app import GitHubAppError
@@ -149,7 +150,9 @@ def test_the_storage_of_the_kind(writer: psycopg.Connection[Any], scene: Scene) 
     assert changed[0] == NOW + timedelta(minutes=5)  # from the scene's read at `NOW`
     [found] = store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)
     assert found.visual == APPROVED
-    assert store.record(writer, scene.org, record.id).visual == APPROVED
+    read = store.record(writer, scene.org, record.id)
+    assert read is not None
+    assert read.visual == APPROVED
     for wrong in (
         Visual(HEAD, "approved", 0, 2, DIGEST),
         Visual(REVIEWED, "approved", 1, 2, DIGEST),
@@ -252,13 +255,29 @@ def test_a_build_with_a_visual_record_of_its_head_adds_the_carried_heads(
     assert built.facts == {"review1": "missing"}  # the build itself is unchanged
 
 
+class NoRead:
+    """A `GitHubRead` the case never reads: `guard.carried` decides on the pull request it is given and the rules the
+    test replaces; any read fails the test."""
+
+    async def get(self, path: str, params: Params | None = None) -> Any:
+        raise AssertionError(path)
+
+    async def items(
+        self, path: str, *, key: str | None = None, params: Params | None = None, max_pages: int = 10
+    ) -> list[Any]:
+        raise AssertionError(path)
+
+    async def file(self, repo: str, path: str, ref: str) -> str | None:
+        raise AssertionError(path)
+
+
 def test_the_guards_rules_carry_by_the_records(monkeypatch: pytest.MonkeyPatch) -> None:
     """`rules.guard.carried`: the reviewed heads of `guard_reviews.visual_carried` against the pull request's base;
     none for a pull request out of the guard's form (`snapshot_of` raises `ValueError`); a held read
     (`guard_reviews.RateLimited`) is raised as the App's error behind it."""
     visual = store.HeadVisual(UUID(str(uuid7())), NUMBER, HEAD, APPROVED, NOW, UUID(str(uuid7())))
     recorded = visual_carry.recorded([visual], HEAD)
-    assert asyncio.run(guard.carried(object(), "dfxswiss/agent", {"state": "open"}, HEAD, recorded)) == ()
+    assert asyncio.run(guard.carried(NoRead(), "dfxswiss/agent", {"state": "open"}, HEAD, recorded)) == ()
     monkeypatch.setattr(guard, "snapshot_of", lambda _repo, _pull: SimpleNamespace(base_sha="f" * 40))
     given: list[tuple[str, str, Any, str]] = []
 
@@ -267,7 +286,7 @@ def test_the_guards_rules_carry_by_the_records(monkeypatch: pytest.MonkeyPatch) 
         return (REVIEWED,)
 
     monkeypatch.setattr(guard_reviews, "visual_carried", visual_carried)
-    assert asyncio.run(guard.carried(object(), "dfxswiss/agent", {}, HEAD, recorded)) == (REVIEWED,)
+    assert asyncio.run(guard.carried(NoRead(), "dfxswiss/agent", {}, HEAD, recorded)) == (REVIEWED,)
     assert given == [("dfxswiss/agent", HEAD, recorded, "f" * 40)]
     held = GitHubAppError("rate_limited", 403)
 
@@ -276,7 +295,7 @@ def test_the_guards_rules_carry_by_the_records(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(guard_reviews, "visual_carried", limited)
     with pytest.raises(GitHubAppError) as raised:
-        asyncio.run(guard.carried(object(), "dfxswiss/agent", {}, HEAD, recorded))
+        asyncio.run(guard.carried(NoRead(), "dfxswiss/agent", {}, HEAD, recorded))
     assert raised.value is held
 
 
