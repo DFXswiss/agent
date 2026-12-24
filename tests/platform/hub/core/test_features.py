@@ -107,6 +107,7 @@ ALL = frozenset(
         "pull_records_release",
         "pull_records_visual_review",
         "pull_records_all_repositories",
+        "pull_records_outside_hub",
         "work_through",
         "github_mirror_checks_model",
         "ci_start_action",
@@ -238,6 +239,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "pull_records_release",
         "pull_records_visual_review",
         "pull_records_all_repositories",
+        "pull_records_outside_hub",
         "work_through",
         "github_mirror_checks_model",
         "ci_start_action",
@@ -505,7 +507,8 @@ def test_switches_of_an_environment() -> None:
             " org_program_subscriptions,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_book, pr_outcomes_compare,"
             " pull_decision_read, pull_page_link, pull_records, pull_records_all_repositories, pull_records_closing,"
-            " pull_records_local_ci, pull_records_notice, pull_records_release, pull_records_visual_review,"
+            " pull_records_local_ci, pull_records_notice, pull_records_outside_hub, pull_records_release,"
+            " pull_records_visual_review,"
             " pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
@@ -719,6 +722,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "pull_records_release",
                 "pull_records_visual_review",
                 "pull_records_all_repositories",
+                "pull_records_outside_hub",
                 "work_through",
                 "github_mirror_checks_model",
                 "ci_start_action",
