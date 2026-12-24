@@ -15,7 +15,7 @@
     },
     "program_records": {
       "type": "array",
-      "description": "the organization's records beside its first-program subscriptions: its subscriptions of the second agent program, at most 201, the primary one first (ADR-1882 as amended on 2026-12-21 and 2026-12-24), then its KAS login, at most one (kind kas, only kind and record, ADR-418 as amended on 2026-12-23; listed whatever the switch org_kas). A client seals each of them again with every rotation of the organization's key and shows only the kinds it knows. Never to an admin's agent paired to a platform session: the hub leaves the kas item out for it (the owner's order of 2026-12-23).",
+      "description": "the organization's records beside its first-program subscriptions: its subscriptions of the second agent program, at most 201, the primary one first (ADR-1882 as amended on 2026-12-21 and 2026-12-24), then its KAS login, at most one (kind kas, only kind and record, ADR-418 as amended on 2026-12-23; listed whatever the switches org_kas and org_subscriptions say). A client seals each of them again with every rotation of the organization's key and shows only the kinds it knows. Never to an admin's agent paired to a platform session: the hub leaves the kas item out for it (the owner's order of 2026-12-23).",
       "items": {
         "type": "object",
         "properties": {

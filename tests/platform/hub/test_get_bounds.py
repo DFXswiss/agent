@@ -68,6 +68,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/deploy-targets": "paged",
     "/v1/deploy-targets/{id}": ONE,
     "/v1/deploy-targets/{id}/entries": "paged",
+    # ADR-849 section 7: the caller's open deploy requests of an organization, `before` and `limit` (1 to 100)
+    "/v1/orgs/{org}/deploy-attention": "paged",
     "/v1/vault/items": "paged",  # ADR-904 S1a: always paged, no cap (KONZEPT A5)
     "/v1/vault/items/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
@@ -87,6 +89,9 @@ BOUNDS: dict[str, str] = {
     # pull request records: a page of `records.lists.PAGE` (50) records with its `next`, and the at most
     # `records.lists.MAX_FINDINGS` (50) findings of one record
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": "capped:50",
+    # the to-dos of a pull request and of a task: a page of `records.lists.PAGE` (50) to-dos with its `next`
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos": "capped:50",
+    "/v1/tasks/{task}/todos": "capped:50",
     "/v1/orgs/{org}/records/{record}/findings": "capped:50",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
@@ -134,6 +139,7 @@ BOUNDS: dict[str, str] = {
     "/v1/device/platform-log": "paged",
     "/v1/device/pull": "paged",
     "/v1/device/requests/{id}": ONE,
+    "/v1/device/early-stop-rule": "structural: the fixed text rule of the release (`earlystop.rule.RULE`)",
     "/v1/device/sessions/{session}/orchestrator": "structural: one session's owner, request and newest pairing",
     "/v1/device/state": "structural: the device's assignments, sessions and VMs, bounded by its capacity",
     "/v1/device/tasks/{task}": "capped:100",
