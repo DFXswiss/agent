@@ -1982,8 +1982,8 @@ def test_with_the_switch_off_a_request_reads_no_leftover_and_the_sweep_ends_them
     re-run of a workgroup (`reschedule.reschedule`, which the signal thread runs after `PUT /v1/tasks/{task}/placement`,
     ADR-2431) reads no first child left from a time the switch was on - its one statement leaves them out in its SQL
     (`reschedule.FIRSTS_OUT`) and reads the partial index `session_waiting_ordinary`, which holds none of them (no
-    request runs a pass, with the switch on or off); the job's read of the workgroups with waiting sessions (`reschedule.wgs_sql`) reads
-    `session_waiting_ordinary` too. Each examines as many rows of `hub.session` with three
+    request runs a pass, with the switch on or off); the job's read of the workgroups with waiting sessions
+    (`reschedule.wgs_sql`) reads `session_waiting_ordinary` too. Each examines as many rows of `hub.session` with three
     leftovers as with one (the plan's rows, not the rows returned), and every leftover still waits after them. The job
     reads at most `LEFTOVERS_PER_PASS` of them per pass (here 2: `child_retry.LEFTOVER_SQL` returns 2 of 3 and its
     plan examines 2 entries of `session_waiting_first`), oldest first, and ends them `stopped` with

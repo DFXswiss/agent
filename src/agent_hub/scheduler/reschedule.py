@@ -319,12 +319,12 @@ def _waiting(
     ended parent (rule E-92, `Waiting.orphaned`). A first child that has waited `child_retry.OVERDUE` is ended as well,
     never placed (`Waiting.overdue`, `_end_first` with `child_retry.REASON`, the ending of `end_leftovers`): its wait is
     a condition of the placement decision under its rows, whichever pass comes to it first - the job or the signal
-    thread (no request runs a pass, ADR-2431), and one that comes after a batch of `end_leftovers` left it (Review 2 of #2046 at 0420519e,
-    finding 2). The global audit lock comes first, only tried (`AuditHeld` while another transaction holds it; `_one`
-    takes it anyway): the child's request then keeps the state read here until the commit (module docstring). A main
-    session, and every session while the switch is off, is read nothing here: `_one` places it after the lock of
-    `develop`, an attempt by the lookups of before the switch (`child_retry.candidates`, whose `fitting` reads the
-    bookings of all candidates at once)."""
+    thread (no request runs a pass, ADR-2431), and one that comes after a batch of `end_leftovers` left it (Review 2 of
+    #2046 at 0420519e, finding 2). The global audit lock comes first, only tried (`AuditHeld` while another transaction
+    holds it; `_one` takes it anyway): the child's request then keeps the state read here until the commit (module
+    docstring). A main session, and every session while the switch is off, is read nothing here: `_one` places it after
+    the lock of `develop`, an attempt by the lookups of before the switch (`child_retry.candidates`, whose `fitting`
+    reads the bookings of all candidates at once)."""
     child: child_retry.Waiting | None = None
     if read:
         try_audit_lock(connection)
