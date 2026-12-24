@@ -91,6 +91,26 @@ They read the session's own organization; for a session of P they also read the 
   While the switch is on, every session of any organization reads its workgroup's organization with whether it is private (`load.PRIVATE_ORG_OF`, a join with `hub.org`) instead of `ORG_OF`.
   A session pinned to the second program's subscription in an organization that is not private then makes one statement more than before (`PRIVATE_ORG_OF`, where before the placement stopped after reading the access preference).
   A session of a private organization on whose candidates the rule serves no X also reads `shared.ADMIN_ORGS_BY_DEVICE` (and the count of `shared.withheld_sets` when that finds a set) before it is judged as before.
+  This placement runs wherever the hub places a new main session, in one of two forms: `load.decide` and `load.choose_reaching` judge the device chosen first and all usable candidates only when it opens none; `load.elsewhere` (through `capacity.room.plan`) judges every usable candidate but the device a task leaves (`load.with_reach`).
+  The routes that run it inside the request (#2397, each named with its entry of the hub-call inventory):
+  - `POST /v1/tasks` (`tasks.service._placed`, V7);
+  - `POST /v1/tasks/{task}/prompts`: the new main session of a follow-up (`_follow_up_placement`), before the locks the room of a task waiting on a short device (`capacity.rebalance.prepare`, `room.plan`) and after the end of a session a move released (`prompts.task_move_plan`, `room.plan`), then the placement like that end (`prompts.moved_to`) (V6);
+  - `PUT /v1/tasks/{task}/model`: the successor of a start taken back from a device without `task.model` (`models.choice.replace_outdated`, V25);
+  - `POST /v1/device/outbox` with a session transition: the attempt after a capacity refusal (`sessions.retry.start`), the successor of an interrupted session (`transitions._continue`) and the next session after an end (`prompts.carry_over`) (V2);
+  - the same route before the locks: the room of a released session's end (`prompts.move_plan`) and of a turn's end with `move_after_turn` (`rebalance.prepare_after_turn`) (V2);
+  - `POST /v1/device/work-start`: the plan of a move the admission weighs (`capacity.starts._move`, `room.plan`, V23);
+  - `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` with a model credential of a user: the attempt of each of the owner's tasks that failed for want of model access (`sessions.model_retry.after_credential`, V48 and M54);
+  - `POST /v1/me/telegram/test`: the owner's ended orchestrator session placed again (`monitorops.orchestrator.place`, V42);
+  - `POST /v1/device/pr-watch`: a session started for a conflict (`contexts.watch._start`, V17);
+  - `PUT /v1/tasks/{task}/placement`: the waiting sessions of the workgroup placed again after the commit (`scheduler.reschedule`, not measured).
+  The jobs that run it (no request path):
+  - `scheduler.jobs.sweep` and `scheduler.signals.run` (`reschedule`);
+  - `capacity.balance`, `capacity.rebalance` and `capacity.stuck` (`room.plan`);
+  - `failover.sweep`, `failover.outdated`, `failover.keyless` (`load.monitor_holder`) and `failover.watchdog`;
+  - `sessions.overflow`, `monitor.jobs.sweep` and `heal_orchestrators`;
+  - the coordinator's and the open pulls' steps (`openpulls.store.start_main`) and the auto-fix sweep (`contexts.watch._start`).
+  Measured with the switch on at the volume bound of 180 candidates, with a private-only device online beside a serving one and every placement judging both by the one rule: every request of every driven route below 100 ms by the hub's measure (figures in the entries named above and in `tests/platform/hub/models/test_admin_private_access_timing.py`).
+  A whole placement of such a session took at most 10.6 ms (`load.decide`) and 6.1 ms (`load.elsewhere`) in the same file; a route that places several sessions in one request (`model_retry.after_credential`, `contexts.watch`, `scheduler.reschedule`) pays that once per session placed, as it pays the placement without the switch.
 - Every reader takes the switch from its own configuration and passes it on: a route the request's (`config.features`), a job the job's, the decision the configuration it is bound with (`agent_hub.scheduler.settings`, `Facts.admin_on`), without which no decision is made; so right after a start the views answer by their configuration and no decision is made before the binding.
 
 ### 3. The list

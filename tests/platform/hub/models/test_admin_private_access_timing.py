@@ -8,10 +8,11 @@ table. The same decision for a session of one of the admin's organizations (the 
 next to it: the figures "before" and "after" of the pull request. The volume is an estimate, not a reading of
 production.
 
-**The measure.** `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts` and `POST /v1/device/operations` with
-`subagent.request` are judged by the hub's own measure of every single request, as ADR-1191 section 2 measures and as
-#1942's timing test does (`_hub_each`: the line `hub.request ... ms=` of `agent_hub.http.timing`); strict, no retry, no
-percentile. The client's measure of each request is printed beside it.
+**The measure.** `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `POST /v1/device/operations` with
+`subagent.request` and, since #2397, `PUT /v1/tasks/{task}/model`, `POST /v1/device/outbox` and `POST
+/v1/device/work-start` are judged by the hub's own measure of every single request, as ADR-1191 section 2 measures and
+as #1942's timing test does (`_hub_each`: the line `hub.request ... ms=` of `agent_hub.http.timing`); strict, no
+retry, no percentile. The client's measure of each request is printed beside it.
 
 **Warm as production is warm.** The scenes write their subscription records with SQL, not through the credential
 routes, so neither of the two places where production makes the signature checks of a record runs for them: the write
@@ -42,6 +43,7 @@ import logging
 import re
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -50,14 +52,16 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER
+from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.http import timing
 from agent_hub.models import access
 from agent_hub.operations import placement
-from agent_hub.scheduler import reach, settings
+from agent_hub.scheduler import load, reach, settings
 from agent_hub.subscriptions import shared, verdict
 from agent_hub.urgency import store as urgency_store
 from tests.platform.hub import statement_budget
+from tests.platform.hub.capacity.test_work_start import PATH as WORK_START
+from tests.platform.hub.capacity.test_work_start_disk import MINI_FULL, ROOMY, sized
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
@@ -65,9 +69,10 @@ from tests.platform.hub.models.test_access import T0, _decide, _further, _privat
 from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _restart
 from tests.platform.hub.models.test_admin_private_access import _holds_key, _pin, _program_record
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.tasks.test_model import OPUS_48
 
 ANY_LINE = re.compile(r"hub\.request method=\w+ route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+)")
 """The hub's line of one request of any method (`HUB_LINE` names `POST` only): the picker's `GET` (`_hub_each`)."""
@@ -1165,3 +1170,457 @@ def test_a_preferred_reviewer_of_the_private_organization_is_measured(
     )
     assert ordered == [(access.SHARED, record, TRIES)], ordered
     assert figure < BOUND, f"subagent.request, preferred reviewer, {scene}: slowest {figure * 1000:.1f} ms (hub)"
+
+
+@dataclass(frozen=True)
+class Trio:
+    """The devices of `trio_estate` (#2397): `serving`, the scene's device, acting in every admin organization;
+    `private_only`, the scene's other device, acting in the private organization only; and `source`, a third device of
+    the workgroup acting in every admin organization as well, on which the sessions of a route's scene run and which
+    every placement of the route leaves or passes. So `load.elsewhere` (which leaves the source out) and `load.decide`
+    both keep the serving and the private-only device as usable candidates beside each other."""
+
+    serving: Actor
+    private_only: Actor
+    source: Actor
+
+    @property
+    def beside(self) -> list[str]:
+        """The two devices every placement of these tests judges by the one rule, sorted."""
+        return sorted([self.serving.id, self.private_only.id])
+
+
+def _joined_device(keys: Keys) -> Actor:
+    """A third org device of the scene's organization assigned to its workgroup (as `capacity.test_moves.Moves.device`
+    adds one), joined while the organization still has its founder, so it holds the workgroup's keys."""
+    desk = keys.bill.meter.desk
+    world = desk.scene.world
+    found: Actor = world.device()
+    world.join(desk.scene.draft, found, wgs={desk.wg: "device"})
+    desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", desk.org, found.id)
+    return found
+
+
+def _serving(keys: Keys, device: Actor) -> None:
+    """`device` acts in every admin organization of `_private_scene` as the scene's device does (`_admin_org`: a device
+    member, assigned to its workgroup), admits the orders of an admin's private organization and holds a live DFX key of
+    the private organization."""
+    writer = keys.bill.scene.writer.id
+    admin = keys.rows(
+        "SELECT o.id::text, o.default_wg::text FROM hub.org o JOIN hub.org_member m ON m.org_id = o.id"
+        " WHERE m.principal_id = %s AND m.kind = 'user' AND m.role = 'admin' AND m.removed_seq IS NULL AND o.id <> %s",
+        writer,
+        keys.org,
+    )
+    assert len(admin) == ADMIN_ORGS, admin
+    member = "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, %s, %s, 0)"
+    for org, wg in admin:
+        keys.execute(member, org, device.id, "device", "device")
+        keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, device.id)
+    keys.execute("UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [ADMIN_PRIVATE], device.id)
+    keys.execute(
+        "INSERT INTO hub.dfx_key (request_id, org_id, device_id, requested_at) VALUES (%s, %s, %s, %s)",
+        new_id(),
+        keys.org,
+        device.id,
+        T0,
+    )
+
+
+@pytest.fixture
+def trio_estate(keys: Keys, migrated_db: HubDatabase, bound: None) -> Trio:
+    """`_private_scene` (the volume bound of 180 candidates) with a third device that serves the admin organizations
+    (`_joined_device`, `_serving`), loaded as the fixture's setup, then warmed as production is (`_warmed`)."""
+    with statement_budget.fixture_setup("trio_estate"):
+        source = _joined_device(keys)
+        _private_scene(keys)
+        _serving(keys, source)
+        quiet(migrated_db, *SEEDED)
+    _warmed(keys)
+    return Trio(keys.device, keys.bill.scene.other_device, source)
+
+
+def _on_source(keys: Keys, trio: Trio, count: int) -> list[tuple[str, str]]:
+    """`count` tasks of the private organization created through `POST /v1/tasks` while only the source is online, so
+    every main session is placed there (`requested`); then the serving and the private-only device come online beside
+    it. `(task, session)` each."""
+    desk, writer = keys.bill.meter.desk, keys.bill.scene.writer
+    desk.offline(trio.serving)
+    desk.offline(trio.private_only)
+    desk.online(trio.source)
+    started = [desk.started(writer) for _ in range(count)]
+    placed = keys.rows(
+        "SELECT DISTINCT device_id::text FROM hub.session WHERE id = ANY(%s::uuid[])", [s for _, s in started]
+    )
+    assert placed == [(trio.source.id,)], placed
+    desk.online(trio.serving)
+    desk.online(trio.private_only)
+    return [(str(task), str(session)) for task, session in started]
+
+
+def _working(keys: Keys, trio: Trio, sessions: list[str], *more: str) -> None:
+    """The sessions walked on the source to `working` (their first prompt delivered), then through `more`."""
+    for session in sessions:
+        keys.bill.meter.desk.walk(session, "vm_assigning", "prompt_delivering", "working", *more, device=trio.source)
+
+
+def _newest_on(keys: Keys, tasks: list[str]) -> list[tuple[str, int]]:
+    """The devices of the newest main session of each of `tasks`, with their counts."""
+    found = keys.rows(
+        "SELECT d, count(*) FROM (SELECT DISTINCT ON (task_id) device_id::text d FROM hub.session"
+        " WHERE task_id = ANY(%s::uuid[]) AND depth = 0 ORDER BY task_id, created_at DESC, id DESC) n"
+        " GROUP BY d ORDER BY d",
+        tasks,
+    )
+    return [(str(device), int(count)) for device, count in found]
+
+
+def _beside_each(trio: Trio, judged: list[tuple[list[str], bool]], *, exactly: bool) -> bool:
+    """Every reading of `_judged` judged the serving and the private-only device by the one rule (`exactly`: those two
+    alone; else the source may be judged beside them) and found an organization served."""
+    return all(
+        served and (devices == trio.beside if exactly else set(trio.beside) <= set(devices))
+        for devices, served in judged
+    )
+
+
+@pytest.fixture
+def model_tasks(keys: Keys, trio_estate: Trio) -> tuple[Trio, list[str]]:
+    """`TRIES` tasks of `_on_source` whose main session waits to start (`requested`) on the source, which has not
+    announced `task.model`; the serving and the private-only device announce it. Built in the fixture's setup."""
+    trio = trio_estate
+    with statement_budget.fixture_setup("model_tasks"):
+        started = _on_source(keys, trio, TRIES)
+        keys.execute(
+            "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", TASK_MODEL, trio.source.id
+        )
+        keys.execute(
+            "UPDATE hub.device SET features = features || %s::text[] WHERE id = ANY(%s::uuid[])",
+            [TASK_MODEL],
+            trio.beside,
+        )
+    return trio, [task for task, _ in started]
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_model_choice_of_the_private_organization_beside_a_private_only_device_is_measured(
+    keys: Keys,
+    model_tasks: tuple[Trio, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2397 (V25): `PUT /v1/tasks/{task}/model` of a task of the private organization whose main session waits to start
+    on a device without `task.model` (`agent_hub.models.choice.replace_outdated`): the hub ends that start and places
+    its successor for the task's model (`load.decide` with `model`, `load.choose_reaching`, `load._reached`). With the
+    switch on, the placement reads `PRIVATE_ORG_OF` and judges the serving and the private-only device - both run the
+    model, the source does not - by the one rule at the volume bound of 180 candidates (`_judged`: once per request,
+    exactly those two, an organization served); every successor lands on the serving device. Every one of `TRIES`
+    requests by the hub's own measure (`_hub_each`), held to `BOUND` each."""
+    trio, tasks = model_tasks
+    judged = _judged(monkeypatch)
+    writer = keys.bill.scene.writer
+    chosen = iter(tasks)
+
+    def put() -> None:
+        _ok(writer.browser.put(f"/v1/tasks/{next(chosen)}/model", json={"model_id": OPUS_48}))
+
+    found = _hub_each(put, caplog, line=ANY_LINE)
+    figure = max(hub for hub, _client in found)
+    placed = _newest_on(keys, tasks)
+    print(
+        f"\nE-87 PUT /v1/tasks/{{task}}/model (private organization, a private-only device beside): hub"
+        f" {figure * 1000:.1f} ms (slowest); placed {placed}; every request hub ms {_ms(found, 0)}, client ms"
+        f" {_ms(found, 1)}"
+    )
+    assert len(judged) == TRIES, judged
+    assert _beside_each(trio, judged, exactly=True), judged
+    assert placed == [(trio.serving.id, TRIES)], placed
+    assert figure < BOUND, f"PUT /v1/tasks/{{task}}/model beside a private-only device: slowest {figure * 1000:.1f} ms"
+
+
+RELEASE_ASKED = (
+    "UPDATE hub.session SET release_requested_at = %s, release_cut = false, release_need_mib = 4096"
+    " WHERE id = ANY(%s::uuid[])"
+)
+"""The hub asked the sessions to release for a move without a cut and without a stored target (ADR-631 section 3 step
+1, the mark of `agent_hub.capacity.marks.request`), as test data of the fixture."""
+
+OUTBOX_SERIES = ("refused", "interrupted", "released")
+"""The three transitions of `test_the_outbox_transitions_of_the_private_organization_beside_a_private_only_device_are_
+measured`: a start refused for capacity (`retry.start`), an interrupted session failed after a restart
+(`transitions._continue`) and the end of a session a move released (`prompts.move_plan`, `room.plan`,
+`load.elsewhere`, then `prompts.moved_to`)."""
+
+
+@pytest.fixture
+def outbox_tasks(keys: Keys, trio_estate: Trio) -> tuple[Trio, dict[str, list[tuple[str, str]]]]:
+    """`TRIES` tasks of `_on_source` for each of `OUTBOX_SERIES`, built in the fixture's setup: `refused` waits to start
+    on the source (`requested`, its prompt pending); `interrupted` works there and is marked interrupted (a device back
+    after a restart, `failover.interrupted_main`); `released` works there, got a follow-up prompt while `idle`, then
+    was asked to release (`release_requested_at`, ADR-631) and is `stopping`."""
+    trio = trio_estate
+    desk, writer = keys.bill.meter.desk, keys.bill.scene.writer
+    with statement_budget.fixture_setup("outbox_tasks"):
+        started = _on_source(keys, trio, len(OUTBOX_SERIES) * TRIES)
+        groups = {name: started[index * TRIES : (index + 1) * TRIES] for index, name in enumerate(OUTBOX_SERIES)}
+        _working(keys, trio, [session for _, session in groups["interrupted"]])
+        keys.execute(
+            "UPDATE hub.session SET interrupted_at = %s WHERE id = ANY(%s::uuid[])",
+            keys.hub.clock(),
+            [session for _, session in groups["interrupted"]],
+        )
+        released = [session for _, session in groups["released"]]
+        _working(keys, trio, released, "idle")
+        for task, _ in groups["released"]:
+            _ok(desk.prompt(writer, task))
+        keys.execute(RELEASE_ASKED, keys.hub.clock(), released)
+        for session in released:
+            desk.transition(session, "stopping", "device_short", device=trio.source)
+    return trio, groups
+
+
+def _pushed_each(
+    keys: Keys, trio: Trio, started: list[tuple[str, str]], step: tuple[str, str], caplog: pytest.LogCaptureFixture
+) -> list[tuple[float, float]]:
+    """`POST /v1/device/outbox` by the source with one `session_transition` `step` (state, reason) of each session of
+    `started`, every request by the hub's own measure (`_hub_each`); each item taken (`ok`)."""
+    outbox = keys.bill.meter.outbox
+    seq = [outbox.position(trio.source)]
+    sessions = iter(session for _, session in started)
+
+    def pushed() -> None:
+        seq[0] += 1
+        response = outbox.push(outbox.transition(seq[0], next(sessions), *step), device=trio.source)
+        _ok(response)
+        assert response.json()["results"][0]["status"] == "ok", response.json()
+
+    return _hub_each(pushed, caplog, len(started))
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_outbox_transitions_of_the_private_organization_beside_a_private_only_device_are_measured(
+    keys: Keys,
+    outbox_tasks: tuple[Trio, dict[str, list[tuple[str, str]]]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2397 (V2): the runner's session transitions through `POST /v1/device/outbox` that place a session of the
+    private organization inside the request (`OUTBOX_SERIES`): `failed` `capacity_exhausted` of a waiting start
+    (`retry.start`, `load.decide`), `failed` `device_shutdown` of an interrupted session (`transitions._continue`,
+    `load.decide`) and `stopped` `device_short` of a session a move released (`handlers_session.prepare`:
+    `prompts.move_plan`, `room.plan`, `load.elsewhere`, `load.with_reach`, which judges every usable candidate; then
+    `prompts.carry_over`, `moved_to`). With the switch on every placement judges the serving and the private-only device
+    by the one rule at the volume bound of 180 candidates (`_judged`: at least once per request, an organization
+    served; the source, which serves the admin organizations too, may be judged beside them where it is a candidate);
+    no new main session lands on the private-only device. Every one of `TRIES` requests of each series by the hub's
+    own measure (`_hub_each`), held to `BOUND` each."""
+    trio, groups = outbox_tasks
+    judged = _judged(monkeypatch)
+    steps = {
+        "refused": ("failed", "capacity_exhausted"),
+        "interrupted": ("failed", "device_shutdown"),
+        "released": ("stopped", "device_short"),
+    }
+    measured: dict[str, list[tuple[float, float]]] = {}
+    readings: dict[str, list[tuple[list[str], bool]]] = {}
+    placed: dict[str, list[tuple[str, int]]] = {}
+    for name in OUTBOX_SERIES:
+        judged.clear()
+        measured[name] = _pushed_each(keys, trio, groups[name], steps[name], caplog)
+        readings[name] = list(judged)
+        placed[name] = _newest_on(keys, [task for task, _ in groups[name]])
+    print(
+        "".join(
+            f"\nE-87 POST /v1/device/outbox ({' '.join(steps[name])}, private organization, a private-only device"
+            f" beside): hub {max(hub for hub, _client in found) * 1000:.1f} ms (slowest); readings"
+            f" {len(readings[name])}; placed {placed[name]}; every request hub ms {_ms(found, 0)}, client ms"
+            f" {_ms(found, 1)}"
+            for name, found in measured.items()
+        )
+    )
+    for name in OUTBOX_SERIES:
+        assert len(readings[name]) >= TRIES, (name, readings[name])
+        assert _beside_each(trio, readings[name], exactly=False), (name, readings[name])
+        assert sum(count for _, count in placed[name]) == TRIES, (name, placed[name])
+        assert trio.private_only.id not in dict(placed[name]), (name, placed[name])
+    assert all(hub < BOUND for found in measured.values() for hub, _client in found), {
+        name: _ms(found, 0) for name, found in measured.items()
+    }
+
+
+@pytest.fixture
+def released_tasks(keys: Keys, trio_estate: Trio) -> tuple[Trio, list[str]]:
+    """`TRIES` tasks of `_on_source` whose main session a move released and ended on the source with nothing to carry
+    (`stopping`, `stopped` `device_short`), so no next session exists and a follow-up within `MOVE_COOLDOWN` is placed
+    like that end (`prompts.pending_move`, `moved_to`). Built in the fixture's setup."""
+    trio = trio_estate
+    desk = keys.bill.meter.desk
+    with statement_budget.fixture_setup("released_tasks"):
+        started = _on_source(keys, trio, TRIES)
+        sessions = [session for _, session in started]
+        _working(keys, trio, sessions, "idle")
+        keys.execute(RELEASE_ASKED, keys.hub.clock(), sessions)
+        for session in sessions:
+            desk.transition(session, "stopping", "device_short", device=trio.source)
+            desk.transition(session, "stopped", "device_short", device=trio.source)
+        assert _newest_on(keys, [task for task, _ in started]) == [(trio.source.id, TRIES)]
+    return trio, [task for task, _ in started]
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_follow_up_after_a_move_of_the_private_organization_beside_a_private_only_device_is_measured(
+    keys: Keys,
+    released_tasks: tuple[Trio, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2397 (V6): `POST /v1/tasks/{task}/prompts` to a task whose main session a move released and ended without a next
+    session: the request computes the room of the move before its locks (`prompts.task_move_plan`, `room.plan`,
+    `load.elsewhere`, `load.with_reach`: every usable candidate but the source judged) and places the new main session
+    like that end would have (`prompts.moved_to`, `room.pick`). With the switch on the serving and the private-only
+    device are judged by the one rule at the volume bound of 180 candidates (`_judged`: at least once per request,
+    exactly those two, an organization served); no new main session lands on the private-only device. Every one of
+    `TRIES` requests by the hub's own measure (`_hub_each`), held to `BOUND` each."""
+    trio, tasks = released_tasks
+    judged = _judged(monkeypatch)
+    writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
+    prompts = iter([(task, desk.prompt_event(writer, task)) for task in tasks])
+
+    def followed() -> None:
+        task, event = next(prompts)
+        _ok(desk.prompt(writer, task, event))
+
+    found = _hub_each(followed, caplog)
+    figure = max(hub for hub, _client in found)
+    placed = _newest_on(keys, tasks)
+    print(
+        f"\nE-87 POST /v1/tasks/{{task}}/prompts (after a move, private organization, a private-only device beside):"
+        f" hub {figure * 1000:.1f} ms (slowest); readings {len(judged)}; placed {placed}; every request hub ms"
+        f" {_ms(found, 0)}, client ms {_ms(found, 1)}"
+    )
+    assert len(judged) >= TRIES, judged
+    assert _beside_each(trio, judged, exactly=False), judged
+    assert sum(count for _, count in placed) == TRIES, placed
+    assert trio.private_only.id not in dict(placed), placed
+    assert figure < BOUND, f"a follow-up after a move beside a private-only device: slowest {figure * 1000:.1f} ms"
+
+
+@pytest.fixture
+def start_sessions(keys: Keys, trio_estate: Trio) -> tuple[Trio, list[str]]:
+    """`TRIES` main sessions of `_on_source` working on the source, each with a work VM, built in the fixture's setup;
+    the three devices of the class sold (M6), the source with 8 GiB of disk left to promise (`MINI_FULL`, so a work VM
+    of one core does not fit there), the serving and the private-only device with disk to spare (`ROOMY`)."""
+    trio = trio_estate
+    desk = keys.bill.meter.desk
+    with statement_budget.fixture_setup("start_sessions"):
+        sessions = [session for _, session in _on_source(keys, trio, TRIES)]
+        _working(keys, trio, sessions)
+        for session in sessions:
+            keys.execute(
+                "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, mem_limit_bytes,"
+                " reachable, state) VALUES ('workvm', %s, %s, %s, %s, %s, true, 'running')",
+                "wvm-" + new_id().replace("-", "")[-8:],
+                keys.hub.clock(),
+                trio.source.id,
+                session,
+                4096 * 1024 * 1024,
+            )
+        keys.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = ANY(%s::uuid[])", [*trio.beside, trio.source.id])
+        desk.online(trio.source, MINI_FULL)
+        desk.online(trio.serving, ROOMY)
+        desk.online(trio.private_only, ROOMY)
+    return trio, sessions
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_work_start_of_the_private_organization_beside_a_private_only_device_is_measured(
+    keys: Keys,
+    start_sessions: tuple[Trio, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2397 (V23): `POST /v1/device/work-start` of a main session of the private organization whose device has no disk
+    for the start while other devices have it: the admission weighs a move (`capacity.starts._move`) and computes its
+    plan (`room.plan`, `load.elsewhere`, `load.with_reach`), which judges every usable candidate but the source - the
+    heaviest form of the placement. With the switch on the serving and the private-only device are judged by the one
+    rule at the volume bound of 180 candidates (`_judged`: exactly once per request, exactly those two, an organization
+    served). Every one of `TRIES` requests by the hub's own measure (`_hub_each`), held to `BOUND` each; the answers are
+    printed (the first moves ask a release, later ones meet the bound of releases per source and round)."""
+    trio, sessions = start_sessions
+    judged = _judged(monkeypatch)
+    client = keys.bill.meter.outbox.fleet.client(trio.source)
+    pending = iter(sessions)
+    states: list[str] = []
+
+    def started() -> None:
+        response = client.post(WORK_START, json=sized(next(pending), 1, 1))
+        _ok(response)
+        states.append(str(response.json()["state"]))
+
+    found = _hub_each(started, caplog)
+    figure = max(hub for hub, _client in found)
+    print(
+        f"\nE-87 POST /v1/device/work-start (private organization, a move weighed, a private-only device beside): hub"
+        f" {figure * 1000:.1f} ms (slowest); answers {sorted(set(states))}; readings {len(judged)}; every request hub"
+        f" ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
+    )
+    assert len(judged) == TRIES, judged
+    assert _beside_each(trio, judged, exactly=True), judged
+    assert figure < BOUND, f"POST /v1/device/work-start beside a private-only device: slowest {figure * 1000:.1f} ms"
+
+
+@pytest.fixture
+def placed_task(keys: Keys, trio_estate: Trio) -> tuple[Trio, str]:
+    """One task of `_on_source`, built in the fixture's setup; all three devices online."""
+    with statement_budget.fixture_setup("placed_task"):
+        [(task, _session)] = _on_source(keys, trio_estate, 1)
+    return trio_estate, task
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_placement_forms_of_the_private_organization_beside_a_private_only_device_are_measured(
+    keys: Keys, placed_task: tuple[Trio, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2397: the two forms of the placement of a new session of the private organization, each call timed on its own
+    around the hub's function at the volume bound of 180 candidates, with all three devices online: `load.decide` (its
+    candidates the source, the serving and the private-only device; `load.choose_reaching` judges by the one rule once)
+    and `load.elsewhere` off the source (`load.with_reach` judges the serving and the private-only device). The figures
+    of the routes and jobs this file does not drive (ADR-1907 section 2, the hub-call inventory) rest on them: every
+    caller of `load.decide`, `load.choose_reaching`, `load.elsewhere` or `room.plan` runs one of these two forms."""
+    trio, task = placed_task
+    judged = _judged(monkeypatch)
+    writer, desk = keys.bill.scene.writer.id, keys.bill.meter.desk
+    online = keys.hub.config.device_online_seconds
+    source = load.Source(trio.source.id, "org", desk.org)
+
+    def decided() -> object:
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            return load.decide(connection, desk.wg, keys.hub.clock(), online, owner=writer, task=task)
+
+    def elsewhere() -> object:
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            return load.elsewhere(
+                connection, desk.wg, source, keys.hub.clock(), task_id=task, owner=writer, online_seconds=online
+            )
+
+    figures = {"load.decide": _each(decided)}
+    decide_readings = list(judged)
+    judged.clear()
+    figures["load.elsewhere"] = _each(elsewhere)
+    print(
+        "".join(
+            f"\nE-87 {name} (private organization, a private-only device beside): {max(found) * 1000:.1f} ms (slowest);"
+            f" every call ms {[round(seconds * 1000, 1) for seconds in found]}"
+            for name, found in figures.items()
+        )
+    )
+    assert len(decide_readings) == TRIES, decide_readings
+    assert _beside_each(trio, decide_readings, exactly=False), decide_readings
+    assert len(judged) == TRIES, judged
+    assert _beside_each(trio, judged, exactly=True), judged
+    assert all(seconds < BOUND for found in figures.values() for seconds in found), figures
