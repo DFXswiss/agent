@@ -434,9 +434,12 @@ PR_OUTCOMES_BOOK = "pr_outcomes_book"
 is off) and books the hub's outcome of each covered link of an open task whose kind is not `same`, and `POST
 /v1/device/pr-outcomes` leaves a link the hub booked alone: the device's item for it is counted per day as agreeing or
 differing in `hub.pr_link_outcome_report_day`, never written, until the pass writes that the link left coverage (then
-the device's report takes it again, except over a merge the hub booked). Off, nothing is booked from the hub's state
-and every device report books as before; the bookings kept while it was on stay, and the device's report takes those
-links again."""
+the device's report takes it again, except over a merge the hub booked). The pass books an end once the link's watch
+row shows it.
+On, the assignment of `GET /v1/device/pr-watch` names each covered link `covered` with GitHub's time of its end
+(`agent_hub.contexts.watch._covered`), and a device of ADR-2032 reads nothing of such a link at GitHub. Off, nothing is
+booked from the hub's state, no link is named covered and every device report books and every device reads as before;
+the bookings kept while it was on stay, and the device's report takes those links again."""
 HUB_PULL_FACTS = "hub_pull_facts"
 """The checks around a session's writes read the pull request's facts from the hub instead of GitHub (ADR-2032, pull
 request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
