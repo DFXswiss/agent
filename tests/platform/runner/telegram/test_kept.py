@@ -205,6 +205,41 @@ def test_every_linked_chat_gets_the_reason_with_its_link(store_dsn: str, monkeyp
     run(store_dsn, monkeypatch, body)
 
 
+@pytest.mark.parametrize("again", [False, True], ids=["resumed", "not_running_again"])
+def test_another_chat_gets_only_the_reason_that_holds_now(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, again: bool
+) -> None:
+    """The first message was told an earlier reason. A second linked account that writes now gets the reason of this
+    pass, or only "kept" when the message just waits for the session's resume."""
+
+    async def body(rig: Rig) -> None:
+        accounts = [{"user_id": who, "chat_id": who, "linked_at": LINKED_AT} for who in (USER, SECOND)]
+        await rig.record(bot_body(accounts=accounts))
+        await rig.session()
+        assert await bridge.targets(rig.context) == [ALICE]
+        delivery = guest(rig, monkeypatch)
+        await rig.state(MAIN, "stopped")
+        rig.bot.updates = [message(1, "first", user=USER, chat=USER)]
+        assert await poll(rig) == bridge.IDLE_S
+        expected = [(USER, page(texts.NOT_RUNNING))]
+        if again:
+            await rig.state(MAIN, "idle")
+            await rig.rows("UPDATE runner.orchestrator SET state = 'ended' WHERE session_id = %s RETURNING state", MAIN)
+            assert await poll(rig) == bridge.IDLE_S
+            expected.append((USER, page(texts.NOT_CONNECTED)))
+            await rig.state(MAIN, "stopped")
+        else:
+            await rig.state(MAIN, "suspended")
+        assert rig.bot.sent == expected
+        rig.bot.updates.append(message(2, "second", user=SECOND, chat=SECOND))
+        for _ in range(2):
+            await poll(rig)
+        assert rig.bot.sent == [*expected, (SECOND, page(texts.NOT_RUNNING) if again else texts.KEPT)]
+        assert delivery.env.handed == []
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_paused_session_is_not_woken_for_a_revoked_orchestrator(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -242,6 +277,10 @@ def test_a_pause_for_missing_credit_is_told_with_its_reason_and_link(
         told = [(CHAT, page(texts.NO_CREDIT))]
         assert rig.bot.sent == told
         assert "reason=credit_exhausted" in rig.env.log()
+        rig.bot.updates.append(message(2, "/status"))
+        assert await poll(rig) == bridge.IDLE_S
+        told.append((CHAT, page(texts.NO_CREDIT)))
+        assert rig.bot.sent == told
         credit["exhausted"] = False
         await poll(rig)
         assert delivery.resumed == [MAIN]

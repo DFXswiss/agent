@@ -433,6 +433,7 @@ async def _behind_kept(
     updates, members = kept.updates, kept.members
     full = len(updates) >= UPDATE_LIMIT
     waiting = (updates[0], members)
+    reason = inbound.reason_now(context, owner)
     chats = await inbound.chats_told(context, poll, found, updates[0], kept.row.told)
     index = 1 + len(members)
     if index < len(updates) and _voice(updates[0], found):
@@ -444,7 +445,7 @@ async def _behind_kept(
     while index < len(updates) and pause.remaining() <= 0:
         update, members = updates[index], await inbound.group(context, owner, found, updates, index)
         last = index + len(members)
-        behind = inbound.Behind(told=kept.row.told, chats=chats, last=full and last == len(updates) - 1)
+        behind = inbound.Behind(reason=reason, chats=chats, last=full and last == len(updates) - 1)
         outcome = await inbound.handle(context, poll, found, client, update, members=members, behind=behind)
         if outcome == inbound.LINKED:
             return 0.0

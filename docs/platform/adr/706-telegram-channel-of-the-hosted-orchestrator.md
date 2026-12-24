@@ -424,7 +424,8 @@ The legacy
     A short hold stays silent for `MAX_HOLDS` passes (about five minutes) and is then told "kept" (`texts.KEPT`).
     The messages behind a kept one are told "kept" once each and never overtake it; what the bridge answers itself
     (`/status`, `/help`, a `/start`, a sticker) is answered at the next pass, within 30 seconds.
-    The chat of another linked account gets the reason itself with the first of its messages behind a kept one.
+    The chat of another linked account gets the reason itself, as it is at that pass, with the first of its messages
+    behind a kept one.
     A paused session whose orchestrator the user revoked is not woken for a message.
   - *The bounds:* age - 23 hours after the message's date (`inbound.KEPT_MAX_S`; Telegram drops an unconfirmed update
     after 24), then the chat gets `texts.NOT_KEPT` with the link, or "may not have arrived" after an unknown outcome.
@@ -506,7 +507,9 @@ The legacy
   connection waits for the approval - open that page to approve it (a pairing still open, §4); it has started but waits
   for its first message in the
   web client - write to it there once (a main session
-  waiting in its terminal, §4) - each of these four with the same promise and the link of the page; the message is kept
+  waiting in its terminal, §4) - each of these four with the same promise and the link of the page; it is paused because
+  the credit of the private organization is used up, with the same promise and the link of the page "Billing"
+  (`texts.NO_CREDIT`, also as the answer to `/status` then); the message is kept
   and passed on as soon as possible, also as the last one that gets an answer; it was not passed on within 23 hours,
   with the link (§4, amendment of 2026-12-24); "Your orchestrator is reconnecting after a change of its machine.
   Your message is kept and passed on by itself in a moment."

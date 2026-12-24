@@ -108,11 +108,11 @@ FIRST_MESSAGE = (
 prompt on its way, KONZEPT E-56): its orchestrator cannot be connected before it runs, and only a prompt of the web
 client makes it run (`inbound._first_prompt`)."""
 NO_CREDIT = (
-    "Your orchestrator is paused: your organization's credit is used up. What you write here is kept for up to 23 hours"
-    ' and passed on by itself once credit is added. The page "Billing" shows the credit.'
+    "Your orchestrator is paused: the credit of your private organization is used up. What you write here is kept for"
+    ' up to 23 hours and passed on by itself once credit is added. The page "Billing" shows the credit.'
     "\n\n"
-    "Dein Orchestrator ist pausiert: Das Guthaben deiner Organisation ist aufgebraucht. Was du hier schreibst, wird bis"
-    " zu 23 Stunden aufbewahrt und von selbst weitergegeben, sobald wieder Guthaben da ist. Die Seite"
+    "Dein Orchestrator ist pausiert: Das Guthaben deiner privaten Organisation ist aufgebraucht. Was du hier schreibst,"
+    " wird bis zu 23 Stunden aufbewahrt und von selbst weitergegeben, sobald wieder Guthaben da ist. Die Seite"
     ' "Abrechnung" zeigt das Guthaben.'
 )
 """The orchestrator's session is paused and may not be resumed, because the credit of its organization is used up

@@ -6896,9 +6896,11 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      offered again every `bridge.IDLE_S` (30 s) and handed over as soon as the orchestrator can take it, also by a new
      session of it, in order and with the same event ID.
      The chat is told once per message and reason (`inbound._tell`): the reason's text with the page's link
-     (`texts.VISIT`, `texts.with_page`), `texts.RECONNECTING`, or `texts.KEPT`; logged `kept ... reason=` once per
+     (`texts.LINKS`, `texts.with_page`), `texts.RECONNECTING`, or `texts.KEPT`; logged `kept ... reason=` once per
      reason.
-     The messages behind it are kept as well (`bridge._behind_kept`, `inbound._keep_behind`); what the bridge answers
+     The messages behind it are kept as well (`bridge._behind_kept`, `inbound._keep_behind`); the chat of another linked
+     account gets the reason of that pass itself (`inbound.reason_now`) instead of `texts.KEPT`.
+     What the bridge answers
      itself is answered at the next pass, within `bridge.IDLE_S`.
      Bounds: the message's age (`inbound.KEPT_MAX_S`, 23 h, by its Telegram `date`; then `texts.NOT_KEPT`, or "may not
      have arrived" after an unknown outcome) and `client.UPDATE_LIMIT` (20) messages told at a time (the last one
@@ -6907,8 +6909,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `VOICE_HOLD_MAX_S`).
      In the following, a fixed text "at once" means kept with that text.
    - A text of a linked account, by the state of the served session: ended, stopping or no longer known on this device
-     → the "not running" text; running with its orchestrator revoked (`runner.orchestrator` `ended`) →
-     `texts.NOT_CONNECTED` (the
+     → the "not running" text; paused or running with its orchestrator revoked (`runner.orchestrator` `ended`) →
+     `texts.NOT_CONNECTED`, and a paused one is not resumed (the
      bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`, or `resuming` while the
      resumer counts a failed attempt for it, `Resumer.attempts`: a `retry` of any path after the `resuming` transition;
      after a restart of the daemon that count is gone, and such a text is kept until a prompt delivery resumes the session) → resumed by the existing path (`prompts.resume` under the delivery's
