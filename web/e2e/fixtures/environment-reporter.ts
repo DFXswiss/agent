@@ -2,8 +2,10 @@
 // Every line carries the ID of the run (`run`) and its `type`: `run` (once, the last line), `test`, `step`, `request`,
 // `console` and `error`. Nothing is aggregated, and every address and text is redacted first (`test-environments.ts`).
 // A test without the log of the request guard, or one that never ended, fails the run. What the tests print goes to
-// stderr.
+// stderr, redacted line by line. Nothing else is kept: the notes Playwright writes about a failed test (`error-context.md`
+// with the raw error and the page) are removed as soon as the test ended.
 import { randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import type { FullResult, Reporter, Suite, TestCase, TestError, TestResult, TestStep } from '@playwright/test/reporter';
 import { passOn, Refused, TimedOut } from './environment-client.ts';
 import {
@@ -18,6 +20,9 @@ import { topicsOf, type Topic } from './topics.ts';
 
 const errorText = (error: TestError | undefined): string | null =>
   error ? redactText(error.message ?? error.value ?? 'error') : null;
+
+/** What a test printed, without what a line may hold of a secret. */
+const printed = (chunk: string | Buffer): string => chunk.toString().split('\n').map(redactText).join('\n');
 
 const titleOf = (test: TestCase): string => redactText(test.titlePath().filter(Boolean).join(' > '));
 
@@ -93,6 +98,7 @@ export default class EnvironmentReporter implements Reporter {
   onTestEnd(test: TestCase, result: TestResult): void {
     this.waiting.delete(test);
     this.counts[result.status] = (this.counts[result.status] ?? 0) + 1;
+    for (const { path } of result.attachments) if (path !== undefined) rmSync(path, { force: true });
     const title = titleOf(test);
     this.emit({
       type: 'test',
@@ -115,11 +121,11 @@ export default class EnvironmentReporter implements Reporter {
   }
 
   onStdOut(chunk: string | Buffer): void {
-    process.stderr.write(chunk);
+    process.stderr.write(printed(chunk));
   }
 
   onStdErr(chunk: string | Buffer): void {
-    process.stderr.write(chunk);
+    process.stderr.write(printed(chunk));
   }
 
   onError(error: TestError): void {
@@ -143,7 +149,7 @@ export default class EnvironmentReporter implements Reporter {
       app_version: app,
       api_version: api,
       tests: this.counts,
-      artifacts: this.run.outputDir,
+      artifacts: null,
       problems: this.problems,
     });
     if (status !== 'passed')

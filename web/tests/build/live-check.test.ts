@@ -1,16 +1,22 @@
 // The shared browser tests and their run against the running systems (07-testing.md section 6.1), without a browser and
-// without a network: the versioned files are correct, every shared test has its topic, the lint rules keep a shared spec
+// with a loopback server only: the versioned files are correct, every shared test has its topic, the lint rules keep a shared spec
 // to reads, and the log holds no secret. `e2e/environment-run.spec.ts` proves the run itself.
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type RequestListener } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Suite, TestCase, TestResult } from '@playwright/test/reporter';
 import { ESLint } from 'eslint';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { passOn, Refused, TimedOut, USER_AGENT } from '../../e2e/fixtures/environment-client.ts';
+import EnvironmentReporter from '../../e2e/fixtures/environment-reporter.ts';
 import {
   allowedListErrors,
   checkTestEnvironments,
   E2E_DIR,
+  ENVIRONMENT_LOG,
   entryLine,
   loadAllowedRequests,
   loadRunTestEnvironments,
@@ -21,6 +27,7 @@ import {
   requestRecord,
   resolveEnvironmentRun,
   sharedSpecs,
+  unroutedFields,
 } from '../../e2e/fixtures/test-environments.ts';
 import { catalogueErrors, LABEL_LIMIT, loadCatalogue, topic, topicsOf } from '../../e2e/fixtures/topics.ts';
 import { WEB_DIR } from '../helpers';
@@ -130,6 +137,126 @@ describe('the run', () => {
   });
 });
 
+describe('the client of the request guard', () => {
+  /** What one read of `/a` gives when a server answers it with `listener`. */
+  async function ask(listener: RequestListener, method = 'GET', headers = {}) {
+    const server = createServer(listener);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const allowed = (['GET', 'HEAD'] as const).map((name) => ({ method: name, path: '/a', why: 'a check' }));
+    const run = { name: 'x', origin, allowed, specsDir: '', specs: [], outputDir: '', timeoutMs: 200 };
+    try {
+      return await passOn(run, method, `${origin}/a`, headers).catch((error: Error) => error);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+
+  it('measures an answer and names the browser when the request does not', async () => {
+    const seen: unknown[] = [];
+    const answer: RequestListener = (request, response) => {
+      seen.push(request.headers['user-agent']);
+      response.end('body');
+    };
+    expect(await ask(answer)).toMatchObject({ status: 200, size: 4, wait: expect.any(Number) });
+    expect(await ask(answer, 'HEAD', { 'user-agent': 'own' })).toMatchObject({ status: 200, size: 0 });
+    expect(seen).toEqual([USER_AGENT, 'own']);
+  });
+
+  it('says what went wrong', async () => {
+    const silent = await ask(() => undefined);
+    expect(silent).toBeInstanceOf(TimedOut);
+    expect((silent as Error).message).toBe('no answer within 200 ms');
+    expect(await ask((request) => request.socket.destroy())).toMatchObject({ code: 'ECONNRESET' });
+    const cut: RequestListener = (request, response) => {
+      response.writeHead(200, { 'content-length': '9' }).write('half');
+      setTimeout(() => request.socket.destroy(), 50);
+    };
+    expect(await ask(cut)).toMatchObject({ code: 'ECONNRESET' });
+    const broken: RequestListener = (_request, response) =>
+      void response.writeHead(200, { 'content-encoding': 'gzip' }).end('no gzip');
+    expect(await ask(broken)).toMatchObject({ code: 'Z_DATA_ERROR' });
+    expect(await ask(() => undefined, 'POST')).toBeInstanceOf(Refused);
+  });
+
+  it('takes a request no route saw as aborted only when it is on the list', () => {
+    const run = { name: 'x', origin: 'https://a.test', allowed: loadAllowedRequests() };
+    expect(unroutedFields(run, 'GET', 'https://a.test/v1/config').outcome).toBe('aborted');
+    expect(unroutedFields(run, 'POST', 'https://a.test/v1/config').outcome).toBe('unchecked');
+    expect(unroutedFields(run, 'GET', 'https://b.test/').outcome).toBe('unchecked');
+  });
+});
+
+describe('the reporter', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  /** A reporter of a run on an address nobody answers, with what it prints. */
+  function reporter() {
+    for (const [name, value] of Object.entries(testOnly({ ...LOCAL, specs: [] }))) vi.stubEnv(name, value);
+    const [out, err]: [string[], string[]] = [[], []];
+    vi.spyOn(process.stdout, 'write').mockImplementation((text) => out.push(String(text)) > 0);
+    vi.spyOn(process.stderr, 'write').mockImplementation((text) => err.push(String(text)) > 0);
+    const lines = () => out.map((line) => JSON.parse(line) as { type: string } & Record<string, unknown>);
+    return { subject: new EnvironmentReporter(), lines, err };
+  }
+  const testCase = (title: string) =>
+    ({
+      title,
+      titlePath: () => ['', 'a.spec.ts', title],
+      location: { file: 'a.spec.ts' },
+      annotations: [],
+    }) as unknown as TestCase;
+  const result = (attachments: object[], status = 'passed') =>
+    ({ status, startTime: new Date(0), duration: 1, attachments }) as unknown as TestResult;
+  const guardLog = { name: ENVIRONMENT_LOG, body: Buffer.from('{"records":[],"violations":[]}') };
+  const passed = { status: 'passed', startTime: new Date(0), duration: 1 } as const;
+
+  it('fails a run without its versions, with a test without a log and with one that never ended', async () => {
+    const { subject, lines, err } = reporter();
+    const [logged, bare, skipped, lost] = ['logged', 'bare', 'skipped', 'lost'].map(testCase) as [
+      TestCase,
+      TestCase,
+      TestCase,
+      TestCase,
+    ];
+    subject.onBegin({}, { allTests: () => [logged, bare, skipped, lost] } as unknown as Suite);
+    subject.onTestEnd(logged, result([guardLog]));
+    subject.onTestEnd(bare, result([]));
+    subject.onTestEnd(skipped, result([], 'skipped'));
+    subject.onError({ message: 'stopped, token=hidden-value' });
+    expect(await subject.onEnd(passed)).toEqual({ status: 'failed' });
+    const run = lines().at(-1)!;
+    expect(run).toMatchObject({ type: 'run', result: 'failed', app_version: null, api_version: null, artifacts: null });
+    expect(run.problems).toEqual([
+      '"a.spec.ts > bare" has no log of the request guard',
+      'stopped, token=[removed]',
+      expect.stringMatching(/^no (app|API) version: /),
+      expect.stringMatching(/^no (app|API) version: /),
+      '1 tests never ended',
+    ]);
+    expect(lines().filter(({ type }) => type === 'request')).toEqual([
+      expect.objectContaining({ source: 'reporter', outcome: 'failed' }),
+      expect.objectContaining({ source: 'reporter', outcome: 'failed' }),
+    ]);
+    expect(err.join('')).toContain('1 tests never ended');
+  });
+
+  it('keeps no file of a failed test and no secret a test printed', () => {
+    const { subject, err } = reporter();
+    const path = join(dir, 'error-context.md');
+    writeFileSync(path, 'token=hidden-value');
+    subject.onTestEnd(testCase('failed'), result([guardLog, { name: 'error-context', path }], 'failed'));
+    expect(existsSync(path)).toBe(false);
+    subject.onStdOut('first token=hidden-value\nsecond\n');
+    subject.onStdErr(Buffer.from('Bearer hidden-value\n'));
+    expect(err).toEqual(['first token=[removed]\nsecond\n', 'Bearer [removed]\n']);
+  });
+});
+
 describe('the log', () => {
   it('holds no secret', () => {
     expect(redactUrl('https://u:p@a.test/x?q=1&api_key=abc#frag')).toBe('https://a.test/x?q=1&api_key=%5Bremoved%5D');
@@ -148,6 +275,12 @@ describe('the log', () => {
       'sent to [removed], then wss://a.test/x?key=[removed]',
     );
     expect(redactText('open wss://u:p@a.test/x now')).toBe('open wss://a.test/x now');
+  });
+
+  it('reads a long text in a time that grows with its length only', () => {
+    // with the square of the length this takes half a minute, far above the limit of a test
+    const long = 'w'.repeat(200_000);
+    expect(redactText(`${long} a.b@c.test ${long}`)).toBe(`${long} [removed] ${long}`);
   });
 
   it('has every key in every request line, and null for a time nobody measured', () => {
@@ -250,6 +383,9 @@ describe('the lint rules of a shared spec', () => {
       ["export const a = (() => {}).constructor('return 1');", 'no-restricted-syntax'],
       ["new SharedWorker('/w.js');", 'no-restricted-globals'],
       ['global.fetch();', 'no-restricted-globals'],
+      ["Reflect.get({}, 'x');", 'no-restricted-globals'],
+      ["export const a = (page) => page[`route`]('**', () => {});", 'no-restricted-syntax'],
+      ['export const a = ({ [`browser`]: b }) => String(b);', 'no-restricted-syntax'],
     ] as const)
       expect(await lint(code), code).toEqual([rule]);
   });

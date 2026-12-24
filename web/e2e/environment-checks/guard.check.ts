@@ -15,6 +15,7 @@ test('reads and follows a listed redirect', async ({ page, request }) => {
 
 test('another host', async ({ page }) => {
   await page.goto('/page');
+  console.log('printed by a test: token=hidden-value');
   await attempt(page, 'https://example.org/?token=hidden-value');
 });
 
@@ -79,6 +80,47 @@ test('a WebSocket of a worker', async ({ page, baseURL }) => {
   await inWorker(page, 'Worker', `new WebSocket('${baseURL!.replace('http', 'ws')}/live').onclose = done;`);
 });
 
+for (const name of ['RTCPeerConnection', 'WebTransport'] as const)
+  test(`a page that opens a ${name}`, async ({ page }) => {
+    await page.goto('/page');
+    const opened = await page.evaluate((kind) => {
+      try {
+        return String(new (window[kind] as new (url?: string) => object)());
+      } catch (error) {
+        return (error as Error).name;
+      }
+    }, name);
+    expect(opened).toBe('NotAllowedError');
+  });
+
+test('a redirect without an end', async ({ page }) => {
+  await page.goto('/page');
+  await attempt(page, '/loop');
+});
+
+test('an answer without an end', async ({ request }) => {
+  void request.get('/drip').catch(() => undefined);
+});
+
+test('an error of the page', async ({ page }) => {
+  await page.goto('/page');
+  const thrown = page.waitForEvent('pageerror');
+  await page.evaluate(() => void setTimeout(() => Promise.reject(new Error('thrown on the page'))));
+  await thrown;
+});
+
+test('a read that fails', async ({ page, request }) => {
+  await page.goto('/page');
+  await attempt(page, '/broken');
+  await request.get('/broken').catch(() => undefined);
+});
+
+test('a failure with a secret on the page', async ({ page }) => {
+  await page.goto('/page');
+  await page.evaluate(() => (document.body.textContent = 'token=hidden-value'));
+  await expect(page.locator('body')).toHaveText('something else', { timeout: 100 });
+});
+
 test('reads still open at the end', async ({ page }) => {
   await page.goto('/page');
   await page.evaluate(() => {
@@ -92,6 +134,14 @@ test('routing of its own', async ({ page }) => {
 
 test('a browser of its own', async ({ page }) => {
   await page.context().browser()!.browserType().launch();
+});
+
+test('a stored session', async ({ browser }) => {
+  await browser.newContext({ storageState: { cookies: [], origins: [] } });
+});
+
+test('a proxy of its own', async ({ browser }) => {
+  await browser.newContext({ proxy: { server: 'http://127.0.0.1:1' } });
 });
 
 test('a request with options', async ({ request }) => {

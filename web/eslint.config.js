@@ -12,7 +12,7 @@ const GUARDED_NAMES = [
   ...['route', 'unroute', 'unrouteAll', 'routeFromHAR', 'routeWebSocket'],
   ...['newCDPSession', 'browser', 'browserType', 'playwright', 'storageState', 'serviceWorkers'],
   ...['launch', 'launchPersistentContext', 'launchServer', 'connect', 'connectOverCDP', 'launchOptions', 'proxy'],
-  ...['constructor', 'getBuiltinModule', 'staySignedIn', 'startNetFree'],
+  ...['constructor', 'getBuiltinModule', 'tracing', 'staySignedIn', 'startNetFree'],
 ];
 
 export default tseslint.config(
@@ -90,12 +90,16 @@ export default tseslint.config(
       ],
       'no-restricted-globals': [
         'error',
-        ...['fetch', 'globalThis', 'global', 'process', 'require', 'eval', 'Function'],
+        ...['fetch', 'globalThis', 'global', 'process', 'require', 'eval', 'Function', 'Reflect'],
         ...['EventSource', 'WebSocket', 'Worker', 'SharedWorker'],
       ],
       'no-restricted-syntax': [
         'error',
         { selector: 'ImportExpression', message: 'A shared spec loads nothing at run time.' },
+        {
+          selector: 'MemberExpression[computed=true] > TemplateLiteral, Property[computed=true] > TemplateLiteral.key',
+          message: 'A shared spec writes the name of a member as it is, so that the rule below can read it.',
+        },
         // each name as `a.name`, `{ name }` and `a['name']`
         ...['name', 'value'].map((attribute) => ({
           selector: `:matches(MemberExpression > .property, Property > .key)[${attribute}=/^(${GUARDED_NAMES.join('|')})$/]`,
