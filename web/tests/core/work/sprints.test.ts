@@ -308,7 +308,7 @@ describe('planning and story points', () => {
     const t = await taskWorld();
     const row = taskRow(t, { task_id: A });
     const path = `PUT /v1/tasks/${A}/fields`;
-    t.client.on(path, () => ({ ...row, sprint_id: SPRINT_1 }));
+    t.client.on(path, () => ({ task: { ...row, sprint_id: SPRINT_1 } }));
     await planTask(t.context, row, SPRINT_1);
     await planTask(t.context, row, null);
     expect(t.client.of(path).map((call) => (call.body as Record<string, unknown>).sprint_id)).toEqual([SPRINT_1, null]);

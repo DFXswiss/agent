@@ -309,12 +309,19 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # organization's page and its full list, the page of a rule and the full list of its runs, and a topic's view
     # "Automation" with its full list, routes of work management as well; and the sub-page of every start of checks of a
     # pull request in one workgroup (its section "Heavy checks"); and the status board of a topic, a view of the topic
-    # shell, with the full list of one of its columns and the list of its lanes (WM-20), routes of work management too
-    assert len(SPA_ROUTES) == 129
+    # shell, with the full list of one of its columns and the list of its lanes (WM-20), routes of work management too;
+    # and the backlog of a topic, a view of the topic shell, with the full lists of one sprint and of the backlog proper
+    # (WM-21), routes of work management too
+    assert len(SPA_ROUTES) == 132
     assert {
         "/o/{org}/topics/{topic}/board",
         "/o/{org}/topics/{topic}/board/columns/{column}",
         "/o/{org}/topics/{topic}/board/lanes",
+    } <= set(SPA_ROUTES)
+    assert {
+        "/o/{org}/topics/{topic}/backlog",
+        "/o/{org}/topics/{topic}/backlog/sprints/{sprint}",
+        "/o/{org}/topics/{topic}/backlog/tasks",
     } <= set(SPA_ROUTES)
     assert {
         "/o/{org}/settings/automation",

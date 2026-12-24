@@ -381,6 +381,8 @@ describe('the detail column', () => {
       'time',
       // WM-22: the start and the due date
       'dates',
+      // WM-21: the sprint and the story points
+      'sprint',
     ]);
     const { t, row } = await world({ assignee_id: null, urgency: 'urgent' });
     putSealed(t.store, t.org, [sealed(t.org, 240, 'topic.profile', TOPIC, { name: 'Payments' })]);

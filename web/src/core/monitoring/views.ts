@@ -145,6 +145,9 @@ export const VIEW_PATTERNS = {
     // the full list of a column of a topic's status board and the list of its lanes (WM-20)
     '/o/:org/topics/:topic/board/columns/:column',
     '/o/:org/topics/:topic/board/lanes',
+    // the full lists of a sprint and of the backlog proper of a topic's board (WM-21)
+    '/o/:org/topics/:topic/backlog/sprints/:sprint',
+    '/o/:org/topics/:topic/backlog/tasks',
     // the full list of the types a topic offers (WM-19b)
     '/o/:org/topics/:topic/settings/types',
     // the organization's configuration of work management (WM-19a): the issue types and the resolutions
