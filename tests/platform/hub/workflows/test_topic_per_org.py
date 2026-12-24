@@ -5,11 +5,11 @@ may take, the types it offers, its keys and its boards - is neither read nor cha
 the hub refuses neither organization the ref (that would tell one organization that another uses it) - with the one
 exception of the first stage: a ref keeps one row of `hub.topic_workflow` until the later stage, so a change of the
 workflow of a topic whose ref another organization's row holds is `409 conflict` `in_use` (ADR-906 section 1, "A
-topic's identity")."""
+topic's identity"). A board's figures count the tasks of its own organization's topic only."""
 
 from __future__ import annotations
 
-from tests.platform.hub.boards.support import board_of, get, ok
+from tests.platform.hub.boards.support import board_of, column, get, ok
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import Flow, assign, capture, fields, refusal, status, stored, topic
@@ -63,6 +63,27 @@ def test_the_workflow_of_a_topic_is_neither_read_nor_changed_through_another_org
     assert assign(other, subject, None).status_code == 200
     assert _work(desk, subject)["workflow_id"] == ours.id
     assert _work(other, subject)["workflow_id"] is None
+
+
+def test_a_board_counts_the_tasks_of_its_own_organization_s_topic_only(desk: Desk) -> None:
+    """The WIP count of a column is over every task of the board's topic (ADR-906 section 12, invariant 2, the
+    exception of a bound) - of its own organization: tasks of another organization's topic with the same ref in the
+    same category neither count nor mark the column over its limit."""
+    subject = topic(desk)
+    board, _found = board_of(desk, subject, column(new_id(), "todo", wip_max=2), column(new_id(), "inProgress"))
+    ours = [_in_topic(desk, subject) for _ in range(2)]
+    other = _other(desk)
+    _same_topic(other, subject)
+    for _ in range(3):
+        _in_topic(other, subject)
+    view = ok(get(desk, f"/boards/{board}/view"))
+    first = view["columns"][0]
+    assert (first["count"], first["wip_count"], first["over_limit"]) == (2, 2, False)
+    assert sorted(card["task_id"] for card in first["cards"]) == sorted(ours)
+    assert view["summary"]["by_category"]["todo"] == 2
+    # their computed board counts their three tasks, none of ours
+    theirs = ok(get(other, f"/boards/default-{subject}/view"))
+    assert [(entry["count"], entry["wip_count"]) for entry in theirs["columns"]][0] == (3, 3)
 
 
 def test_a_task_of_another_organization_takes_no_status_of_our_topic_s_workflow(desk: Desk) -> None:
