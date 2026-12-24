@@ -10013,6 +10013,12 @@
           "minimum": 0,
           "maximum": 104,
           "description": "the hub's number of the types it hides"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "description": "the version of the topic's list (hub.topic_type_list), counted up by every change of the list; 0: no list stored yet. A PUT of the list may name it as expected_version"
         }
       },
       "required": [
@@ -10020,7 +10026,8 @@
         "listed",
         "types",
         "offered",
-        "hidden"
+        "hidden",
+        "version"
       ],
       "additionalProperties": false
     },

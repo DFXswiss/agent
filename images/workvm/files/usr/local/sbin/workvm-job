@@ -12,6 +12,7 @@ The runner runs every command of a session through this helper as root over Lima
   workvm-job version                  prints HELPER_VERSION (the runner compares it with its own, HOT-60)
   workvm-job apply ROOT               stdin: a push tar; applied below /workspace/ROOT; prints {files, bytes, deleted}
   workvm-job pack ROOT                stdout: a pack tar of /workspace/ROOT (`workvm_sync from_vm`)
+  workvm-job collect FILES BYTES      stdin: JSON list of paths below /workspace; stdout: a pack tar of exactly those
   workvm-job memory ID                the job's memory timeline as one JSON line (JOB-TIMELINE, below)
   workvm-job crypt SIZE_GIB           stdin: the task's volume key; opens the task volume (`cmd_crypt`), idempotent
   workvm-job agent ID                 the relay of the job's SSH agent socket to the runner (stdin/stdout frames)
@@ -63,6 +64,11 @@ relative to its parent with `O_NOFOLLOW | O_DIRECTORY`, files with `O_NOFOLLOW`.
   is set, HOT-62), then the files (`0755` for those, else `0644`). More than `MAX_ENTRIES` entries or `MAX_BYTES` of
   content stop the helper with exit code 3 (`TOO_LARGE_EXIT`, so the runner tells a directory too large to pack from
   one it cannot pack, ADR-524), every other refusal with exit code 2.
+* `collect FILES BYTES` (helper version 8, ADR-2488): the result files of a run, in the format of `pack`. stdin names
+  files and directories relative to `/workspace`; a directory stands for every file below it. Unlike `pack` it takes
+  git-ignored files too (coverage data and reports usually are ignored). No link is followed: a link, a special file,
+  a protected or `.git` entry and a path that does not exist are in `excluded`, never left out silently. More than
+  FILES files or BYTES of content stop the helper with exit code 3 and no archive.
 
 Memory timeline (JOB-TIMELINE, `workvm-job memory ID`; read by `agent_runner.workvm.jobmemory`). The supervisor of a
 job samples, from the start of the command to its end, every `MEMORY_INTERVAL` seconds: the job's own memory
@@ -155,11 +161,12 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
-HELPER_VERSION = 7
+HELPER_VERSION = 8
 """Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`); 3: the
 exit code `TOO_LARGE_EXIT` of `pack` (ADR-524); 4: `crypt` (ADR-776 section 4); 5: the command `memory`, the job's
 memory and CPU timeline (JOB-TIMELINE); 6: vault items of a job, placed in a tmpfs and masked in its output (ADR-904
-stage S1c); 7: `agent`, the relay of a job's SSH agent socket to the runner (ADR-904 stage S1d)."""
+stage S1c); 7: `agent`, the relay of a job's SSH agent socket to the runner (ADR-904 stage S1d); 8: `collect`, the
+result files of a run (ADR-2488)."""
 VAULT_ROOT = "/run/workvm-vault"
 """Where `start` places the vault items of a job (module docstring "Vault items"): a tmpfs."""
 SSH_ROOT = "/run/workvm-ssh"
@@ -1296,7 +1303,7 @@ class SyncError(Exception):
 
 
 class TooLarge(SyncError):
-    """A pack beyond `MAX_ENTRIES` or `MAX_BYTES`: `pack` stops with exit code `TOO_LARGE_EXIT`."""
+    """A pack beyond `MAX_ENTRIES` or `MAX_BYTES`, or the limits of `collect`: exit code `TOO_LARGE_EXIT`."""
 
 
 class CappedInfo(tarfile.TarInfo):
@@ -1526,15 +1533,24 @@ def git_ignored(directory: str, nested: bool) -> set[str]:
 
 
 class Packing:
-    def __init__(self, archive: tarfile.TarFile) -> None:
+    def __init__(
+        self,
+        archive: tarfile.TarFile,
+        max_bytes: int | None = None,
+        max_files: int | None = None,
+        ignored: bool = False,
+    ) -> None:
         self.archive = archive
+        self.max_bytes = MAX_BYTES if max_bytes is None else max_bytes
+        self.max_files = MAX_ENTRIES if max_files is None else max_files
+        self.take_ignored = ignored
         self.files: list[str] = []
         self.excluded: list[str] = []
         self.executable: list[str] = []
         self.bytes = 0
 
     def counted(self) -> None:
-        if len(self.files) + len(self.excluded) > MAX_ENTRIES:
+        if len(self.files) > self.max_files or len(self.files) + len(self.excluded) > MAX_ENTRIES:
             raise TooLarge("too many entries")
 
     def exclude(self, path: str) -> None:
@@ -1553,7 +1569,7 @@ class Packing:
                 self.exclude(path)
                 return
             with tempfile.SpooledTemporaryFile(max_size=CHUNK) as spool:
-                budget = MAX_BYTES - self.bytes
+                budget = self.max_bytes - self.bytes
                 while chunk := handle.read(min(CHUNK, budget + 1 - spool.tell())):
                     spool.write(chunk)
                     if spool.tell() > budget:
@@ -1575,7 +1591,7 @@ class Packing:
 
     def walk(self, descriptor: int, rel: str, directory: str, ignored: set[str], depth: int) -> None:
         names = sorted(os.listdir(descriptor))
-        if rel and ".git" in names:
+        if rel and not self.take_ignored and ".git" in names:
             ignored = ignored | {rel + item for item in git_ignored(directory, True)}
         for name in names:
             if not name_ok(name):
@@ -1620,18 +1636,68 @@ def pack(root: str, out) -> dict:
                 packing.walk(base, "", directory, git_ignored(directory, False), 0)
         finally:
             os.close(base)
-        listing = {"files": packing.files, "excluded": packing.excluded, "executable": packing.executable}
-        data = json.dumps(listing, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        head = tarfile.TarInfo(PACK_MANIFEST)
-        head.size, head.mode, head.mtime = len(data), 0o644, 0
-        head.uid = head.gid = 0
-        head.uname = head.gname = ""
-        out.write(head.tobuf(tarfile.PAX_FORMAT, "utf-8", "surrogateescape"))
-        out.write(data + b"\0" * (-len(data) % tarfile.BLOCKSIZE))
-        body.seek(0)
-        shutil.copyfileobj(body, out, CHUNK)
+        return write_packed(packing, body, out)
+
+
+def write_packed(packing: Packing, body, out) -> dict:
+    """Write the listing of `packing` as the first member and then the members in `body`; the listing."""
+    listing = {"files": packing.files, "excluded": packing.excluded, "executable": packing.executable}
+    data = json.dumps(listing, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    head = tarfile.TarInfo(PACK_MANIFEST)
+    head.size, head.mode, head.mtime = len(data), 0o644, 0
+    head.uid = head.gid = 0
+    head.uname = head.gname = ""
+    out.write(head.tobuf(tarfile.PAX_FORMAT, "utf-8", "surrogateescape"))
+    out.write(data + b"\0" * (-len(data) % tarfile.BLOCKSIZE))
+    body.seek(0)
+    shutil.copyfileobj(body, out, CHUNK)
     out.flush()
     return listing
+
+
+def collect_one(packing: Packing, workspace: int, path: str) -> None:
+    """Take the file or every file of the directory `path` below the descriptor `workspace`; what is not there, or is
+    neither, is excluded."""
+    parts = path.split("/")
+    if any(part.casefold() in PROTECTED for part in parts):
+        packing.exclude(path)
+        return
+    try:
+        parent = walk_dirs(workspace, parts[:-1], False)
+    except (SyncError, OSError):
+        packing.exclude(path)
+        return
+    try:
+        try:
+            child = os.open(parts[-1], DIR_FLAGS, dir_fd=parent)
+        except OSError:  # no directory: a regular file, or excluded by `add`
+            packing.add(parent, parts[-1], path)
+            return
+        try:
+            packing.walk(child, path + "/", os.path.join(WORKSPACE, path), set(), len(parts))
+        finally:
+            os.close(child)
+    finally:
+        os.close(parent)
+
+
+def collect(paths: object, max_files: int, max_bytes: int, out) -> dict:
+    """Write the pack tar of the files and directories `paths` of `/workspace` to `out` (module docstring)."""
+    if not isinstance(paths, list) or not all(isinstance(path, str) and path_ok(path) for path in paths):
+        raise SyncError("invalid paths")
+    asked = set(paths)
+    workspace = os.open(WORKSPACE, DIR_FLAGS)
+    try:
+        with tempfile.TemporaryFile() as body:
+            with tarfile.open(fileobj=body, mode="w", format=tarfile.PAX_FORMAT) as archive:
+                packing = Packing(archive, min(max_bytes, MAX_BYTES), min(max_files, MAX_ENTRIES), ignored=True)
+                for path in sorted(asked):
+                    parts = path.split("/")
+                    if not any("/".join(parts[:index]) in asked for index in range(1, len(parts))):
+                        collect_one(packing, workspace, path)  # once: a directory named too holds it already
+            return write_packed(packing, body, out)
+    finally:
+        os.close(workspace)
 
 
 def packfile(path: str, name: str, out) -> dict:
@@ -1683,6 +1749,16 @@ def cmd_pack(root: str) -> None:
         sys.exit(TOO_LARGE_EXIT)
     except (SyncError, OSError) as error:
         die(f"pack: {error}")
+
+
+def cmd_collect(max_files: str, max_bytes: str) -> None:
+    try:
+        collect(json.loads(sys.stdin.buffer.read(MAX_LIST_BYTES)), int(max_files), int(max_bytes), sys.stdout.buffer)
+    except TooLarge as error:
+        sys.stderr.write(f"workvm-job: collect: {error}\n")
+        sys.exit(TOO_LARGE_EXIT)
+    except (SyncError, OSError, ValueError) as error:
+        die(f"collect: {error}")
 
 
 # -- the task volume (ADR-776 section 4) -------------------------------------------------------------------------
@@ -1895,12 +1971,13 @@ def main(argv: list[str]) -> None:
         "apply": (cmd_apply, 1),
         "pack": (cmd_pack, 1),
         "packfile": (cmd_packfile, 2),
+        "collect": (cmd_collect, 2),
         "memory": (cmd_memory, 1),
         "crypt": (cmd_crypt, 1),
         "agent": (cmd_agent, 1),
     }
     if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
-        die("usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile|memory|crypt|agent ...")
+        die("usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile|collect|memory|crypt|agent ...")
     function, _count = commands[argv[0]]
     function(*argv[1:])
 

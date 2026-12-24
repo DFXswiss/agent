@@ -499,6 +499,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'resolution.unarchive',
   'rule.archive',
   'rule.put',
+  'rule.switch',
   'run_stream.close',
   'run_stream.connect',
   'runner.alert',
