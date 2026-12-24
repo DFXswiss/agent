@@ -19,6 +19,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.contexts.watch import BOUND_S
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import PR_OUTCOMES_BOOK, PR_OUTCOMES_COMPARE, Switches
 from agent_hub.pulls.device_pull import FRESH_S
@@ -153,6 +154,39 @@ def test_an_end_is_booked_only_once_the_devices_watch_reported_it(
     done = hub_outcomes.sweep(context)
     assert done is not None
     assert (done.booked, link_of(checkpoints)[:2]) == (1, (state, at))
+
+
+@without_auto_fix
+@pytest.mark.parametrize("watch", ["unopened", "silent"])
+def test_an_end_no_devices_watch_can_report_is_booked_by_the_hub_alone(
+    checkpoints: Checkpoints, core_org: CoreOrg, watch: str
+) -> None:
+    """The task changed its device: the device its assignment names reports that it cannot open the link (`unopened`),
+    or no device reports the link for more than `BOUND_S` (`silent`). The hub booked the reopen of the link's booked
+    close, so the device's report is held (`completion._HELD`); the pass books the merge from the current reader's row
+    alone, and the device's report of the same merge is counted, never written. Red before: the pass waited for a
+    watch report no device could make, and the device's report stayed held without bound."""
+    bound(checkpoints, core_org)
+    _task, session = task_of(checkpoints)
+    clock, context = checkpoints.outbox.hub.clock, context_of(checkpoints)
+    booked(checkpoints, "closed", CLOSED_AT)
+    github(checkpoints, "open", None)  # reopened: the hub books the reopen, which waits for no report
+    reopened = hub_outcomes.sweep(context)
+    assert reopened is not None
+    assert (reopened.booked, link_of(checkpoints)[0], len(booking_of(checkpoints))) == (1, None, 1)
+    if watch == "unopened":
+        checkpoints.outbox.desk.execute(
+            "UPDATE hub.pr_link_watch SET reason = 'unopened', polled_at = %s WHERE tag = %s", clock(), TAG
+        )
+    else:
+        clock.advance(BOUND_S + 1)
+    github(checkpoints, "merged", MERGED_AT)  # the reader's row is current (`hub_outcomes.current`)
+    done = hub_outcomes.sweep(context)
+    assert done is not None
+    assert (done.booked, link_of(checkpoints)[:2]) == (1, ("merged", MERGED_AT))
+    device_report(checkpoints, session, "merged", MERGED_AT)
+    assert reports_counted(checkpoints) == {"agrees": 1}
+    assert [audit[0] for audit in outcome_audits(checkpoints)] == ["hub", "hub"]
 
 
 @without_auto_fix
