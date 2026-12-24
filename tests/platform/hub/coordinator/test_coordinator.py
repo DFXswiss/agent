@@ -2144,6 +2144,24 @@ def test_the_hub_s_light_checks_are_those_of_the_operation_s_contract() -> None:
     assert not light.takes_base("DFXswiss/agent", "platform-pr-check.yml")
 
 
+def test_the_light_runs_are_named_as_github_names_the_light_workflows_runs() -> None:
+    """`light.RUNS` names the runs of `light.LIGHT` as the reader keeps them (`hub.core_check.workflow`): the same
+    repositories, one name per workflow, and for this repository the `name:` of each light workflow file, which GitHub
+    gives its runs; the canceller's workflow is none of them."""
+    assert set(light.RUNS) == set(light.LIGHT)
+    assert all(len(light.RUNS[repo]) == len(light.LIGHT[repo]) for repo in light.LIGHT)
+    workflows = CONTRACTS.parent / ".github" / "workflows"
+    named: list[str] = []
+    for file in (*light.LIGHT["dfxswiss/agent"], "ci-cancel.yml"):
+        found = re.search(r"^name: (.+)$", (workflows / file).read_text(encoding="utf-8"), re.MULTILINE)
+        assert found is not None, file
+        named.append(found.group(1).strip())
+    assert (tuple(named[:-1]), named[-1]) == (light.RUNS["dfxswiss/agent"], "ci cancel")
+    assert light.runs_of("DFXswiss/Agent") == ("platform-pr-check", "platform-static")
+    assert light.runs_of("DFXswiss/App") == ("PR CI",)
+    assert light.runs_of("invented-org/other") == ()
+
+
 def test_a_coordinated_pull_request_names_its_branch(ops: Ops) -> None:
     now = _now(ops)
     task, _session = _on(ops)

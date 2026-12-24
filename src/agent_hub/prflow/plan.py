@@ -174,8 +174,9 @@ class Done:
     `dispatched_at` is its time; a recorded recovery that was not carried out yet leaves it False, and its key in
     `keys` keeps the planner from recording it again."""
     light_seen: bool = False
-    """A light check run of the head exists (any state). The planner does not read it for the recovery: the
-    assessment's `light` decides, and a run that was seen and is gone is recovered like one that never came."""
+    """A run of a light check of the head exists: a check run of a light workflow that was not skipped, in any other
+    state (`store.read_pull`; a skipped run of the canceller is none). The planner does not read it for the recovery:
+    the assessment's `light` decides, and a run that was seen and is gone is recovered like one that never came."""
     rerun_at: datetime | None = None
     """When the executor carried out the `ci_rerun` of the view's head; None while it was not carried out."""
     transitions: int = 0
@@ -302,8 +303,9 @@ def record_dispatch(
 
     It plans a dispatch only when all of this holds: the view is open, untied, of exactly `head_sha` and without a
     conflict; the head is the repository's own (a fork's or an unknown head is not: its workflow files would run with
-    this repository's secrets); its route is ordinary and its branch is no long-lived branch of the chain; no check run
-    of the head was seen (`light_seen`: the light checks run already); there is an assessment of exactly that head
+    this repository's secrets); its route is ordinary and its branch is no long-lived branch of the chain; no run of a
+    light check of the head was seen (`light_seen`: the light checks run already; a skipped run or one of another
+    workflow, such as the canceller's, is none, `store.read_pull`); there is an assessment of exactly that head
     (without one the planner plans nothing either); and the planner's transitions want the dispatch - nothing while the
     assessment holds the pull request or its light checks are anything but `missing`. Otherwise None."""
     if view.tied or view.state != "open" or view.conflict or view.head_sha != head_sha or view.fork or light_seen:
