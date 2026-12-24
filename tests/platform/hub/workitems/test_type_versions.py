@@ -103,6 +103,67 @@ def test_a_writer_that_knows_no_version_moves_it_too(desk: Desk) -> None:
     assert _codes(_read(desk, subject)) == [("story", False), ("bug", True)]
 
 
+def _same_topic(other: Desk, ref: str) -> None:
+    """The writer of `other` writes a topic with the ref of a topic of another organization: a topic ref is unique only
+    within its organization (ADR-906 section 1)."""
+    writer = other.scene.writer
+    response = other.scene.post(writer, other.scene.org_event(writer, "topic.profile", ref=ref))
+    assert response.status_code == 200, response.text
+
+
+def _versions(desk: Desk, subject: str) -> dict[str, int]:
+    found = desk.rows("SELECT org_id::text, version FROM hub.topic_type_list WHERE topic_id = %s", subject)
+    return {org: int(version) for org, version in found}
+
+
+def test_each_organization_counts_its_own_version_of_a_shared_topic_ref(desk: Desk) -> None:
+    """Two organizations whose topics have the same ref hold two lists with two versions: a write of one organization's
+    list never moves the other's version, and a write in one organization is never accepted with the other's version.
+    The entries of each list are their own organization's types (the index of `hub.topic_type` by topic alone, which
+    #2332 keys by organization, would refuse the same built-in code twice)."""
+    subject = topic(desk)
+    other = Desk.build(desk.scene.world)
+    _same_topic(other, subject)
+    ours, more, theirs = own_type(desk), own_type(desk), own_type(other)
+    assert _put(desk, subject, [{"issue_type": "custom", "type_id": ours}], 0).json()["topic"]["version"] == 1
+    mine = [{"issue_type": "custom", "type_id": ours}, {"issue_type": "custom", "type_id": more}]
+    assert _put(desk, subject, mine, 1).json()["topic"]["version"] == 2
+    # the other organization's list, stored by a writer of its own organization; until #2332 the hub's write reads the
+    # stored entries by topic alone, so this stands for its first save
+    other.execute(
+        "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position, hidden_at)"
+        " VALUES (%s, %s, %s, 'custom', %s, 0, NULL)",
+        uuid7(),
+        subject,
+        other.org,
+        theirs,
+    )
+    assert _versions(desk, subject) == {desk.org: 2, other.org: 1}
+    found = _read(desk, subject)
+    assert ([item["type_id"] for item in found["types"]], found["version"]) == ([ours, more], 2)
+    read = other.scene.reader.browser.get(f"/v1/orgs/{other.org}/topics/{subject}/types")
+    assert read.status_code == 200, read.text
+    theirs_found = read.json()["topic"]
+    assert ([item["type_id"] for item in theirs_found["types"]], theirs_found["version"]) == ([theirs], 1)
+    # a write in the other organization with our version: refused with its own stored version, nothing written
+    body = {"types": [{"issue_type": "custom", "type_id": theirs}], "expected_version": 2}
+    stale = other.scene.admin.browser.put(f"/v1/orgs/{other.org}/topics/{subject}/types", json=body)
+    assert refusal(stale) == (409, "version_conflict", {"expected": 1})
+    # a write in the other organization with its own version (refused `400` until #2332 keys the stored entries by
+    # organization, written after it) never moves our version or our entries
+    body = {"types": [{"issue_type": "custom", "type_id": theirs, "hidden": False}], "expected_version": 1}
+    own = other.scene.admin.browser.put(f"/v1/orgs/{other.org}/topics/{subject}/types", json=body)
+    assert own.status_code in {200, 400}, own.text
+    held = _versions(desk, subject)
+    assert held[desk.org] == 2
+    # a writer that knows no version changes the other organization's list: only its version moves
+    other.execute("UPDATE hub.topic_type SET position = 3 WHERE topic_id = %s AND org_id = %s", subject, other.org)
+    assert _versions(desk, subject) == {desk.org: 2, other.org: held[other.org] + 1}
+    found = _read(desk, subject)
+    assert ([item["type_id"] for item in found["types"]], found["version"]) == ([ours, more], 2)
+    assert len(audited(desk, "topic.types")) == 2
+
+
 def test_a_list_at_the_highest_version(desk: Desk) -> None:
     """A list at the highest version (2,147,483,647, the CHECK of `hub.topic_type_list` and the contract's bound of
     `expected_version`) is changed no more by this hub: a PUT that would change it is `409 conflict` with the reason
@@ -265,6 +326,39 @@ def test_the_migration_counts_the_lists_stored_before_it(hub_db: HubDatabase, tm
         writer.execute(insert, (uuid7(), none, org, "bug", 0))
         found = dict(writer.execute("SELECT topic_id, version FROM hub.topic_type_list").fetchall())
     assert found == {one: 2, two: 1, none: 1}
+
+
+def test_the_migration_counts_each_organization_s_list_of_a_shared_topic_ref(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    """Two organizations whose topics have the same ref stored their lists before the migration: each gets its own
+    version row, and a later write of one moves only its own."""
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.stem < NAME]
+    for path in files:
+        shutil.copy(path, previous / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
+    first, second, shared = uuid7(), uuid7(), uuid7()
+    insert = (
+        "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position, hidden_at)"
+        " VALUES (%s, %s, %s, %s, NULL, %s, NULL)"
+    )
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        # different codes: the index of `hub.topic_type` by topic alone (keyed by organization in #2332) holds a code
+        # once per ref
+        for org, codes in ((first, ("bug", "story")), (second, ("epic",))):
+            for position, code in enumerate(codes):
+                writer.execute(insert, (uuid7(), shared, org, code, position))
+
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        counted = writer.execute("SELECT org_id, topic_id, version FROM hub.topic_type_list").fetchall()
+        assert sorted(counted) == sorted([(first, shared, 1), (second, shared, 1)])
+        writer.execute("UPDATE hub.topic_type SET position = position + 10 WHERE org_id = %s", (second,))
+        found = dict(writer.execute("SELECT org_id, version FROM hub.topic_type_list").fetchall())
+    assert found == {first: 1, second: 2}
 
 
 def test_the_migration_counts_a_list_the_previous_writer_stores_meanwhile(hub_db: HubDatabase, tmp_path: Path) -> None:
