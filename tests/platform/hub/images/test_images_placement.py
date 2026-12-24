@@ -799,22 +799,34 @@ PAUSED = (
 """Close a device for new sessions, as a platform operator does (`PUT /v1/platform/devices/{id}/pause`)."""
 DECERTIFIED = "UPDATE hub.device SET state = 'decertified' WHERE id = %s RETURNING id"
 """A device that is no longer active (`load.ASSIGNED`: `d.state = 'active'`)."""
+UNASSIGNED = (
+    "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE wg_id = %s AND device_id = %s"
+    " RETURNING device_id"
+)
+"""A device unassigned from the workgroup (`load.current_sql`: `a.unassigned_seq IS NULL`)."""
+DISCONNECTED = "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s RETURNING device_id"
+"""A device whose connection ended (`load.current_sql`: `p.disconnected_at IS NULL`)."""
 
 
 def _closed(placing: Placing, device: Actor, how: str) -> None:
-    """Take `device` out of the workgroup's online candidates by `how`: `paused` or `decertified`."""
+    """Take `device` out of the workgroup's online candidates by `how`: `paused`, `decertified`, `unassigned` or
+    `disconnected`."""
     if how == "paused":
         placing.world.rows(PAUSED, placing.hub.clock(), str(uuid7()), device.id)
-    else:
+    elif how == "decertified":
         placing.world.rows(DECERTIFIED, device.id)
+    elif how == "unassigned":
+        placing.world.rows(UNASSIGNED, placing.desk.wg, device.id)
+    else:
+        placing.world.rows(DISCONNECTED, placing.hub.clock(), device.id)
 
 
-@pytest.mark.parametrize("how", ["paused", "decertified"])
+@pytest.mark.parametrize("how", ["paused", "decertified", "unassigned", "disconnected"])
 def test_a_device_closed_between_plan_and_lock_takes_no_build(
     placing: Placing, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
-    """The plan names both devices; a device paused by an operator, or no longer active, between the plan and the lock
-    - another connection, committed - is left out after the lock (`load.current` in `ranked_device` with `found`), as a
+    """The plan names both devices; a device paused by an operator, no longer active, unassigned from the workgroup or
+    disconnected between the plan and the lock - another connection, committed - is left out after the lock (`load.current` in `ranked_device` with `found`), as a
     read of the candidates now would leave it out: the build goes to the other device, and once both are closed the
     next build waits, marked tried."""
     first, second = placing.devices

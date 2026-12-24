@@ -298,10 +298,10 @@ The order (the owner's decisions of 2026-12-22 on E-78 and E-71, D-2020-14 and D
 ML-21, ML-19 and ML-17 need no other package and may go side by side; ML-18 is the first placement package of a VM with new code, and its brief follows the packages; ML-22 changes the order of every placement, those of ML-17, ML-18 and ML-19 included, so it follows them.
 ML-14 is a priority 1 bug fix ([E-87](KONZEPT.md#e-87)) that changes no placement, and ML-02 (#2031) waited for no placement package; neither holds a placement package back.
 No package introduces or keeps a start that is possible only on the caller's own device.
-State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be630f; #1894, #2160 and #2167 at `develop` f75018a; ML-16, #2234, #2579 and #2651 at `develop` 1f1aa14), the order unchanged:
+State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be630f; #1894, #2160 and #2167 at `develop` f75018a; ML-16, #2234 and #2651 at `develop` 1f1aa14; #2579 at `develop` 003f945), the order unchanged:
 - Merged: ML-01, ML-02, ML-03, ML-04, ML-14, ML-16, ML-17, ML-19, ML-20, ML-21, ML-22, the first part of ML-05 and of ML-06, defect b of ML-15 and the first three parts of ML-18; ML-03, ML-05, ML-06, ML-17, ML-18, ML-19, ML-20 and ML-22 are behind switches, each named in its package.
 - Open in the placement step: the acceptance of ML-17, the rest of ML-18 (the runner's wiring, its end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
-- In work, each an open draft of the task of ADR-2020: #2579 for ML-05, and #2651 with the follow-ups of the reviews of ML-15 and ML-16 (and of the state of this inventory, #2234, `develop` 4106dea).
+- In work, an open draft of the task of ADR-2020: #2651 with the follow-ups of the reviews of ML-15 and ML-16 (and of the state of this inventory, #2234, `develop` 4106dea).
 - Switches: #2588 (merged, `develop` 80a273b) changed the environments of `vm_launcher`, `central_images`, `guest_hub_link`, `child_anywhere`, `ci_check_anywhere` and `placement_free_figure` in `src/agent_hub/features.json`, not those of `work_vm_anywhere` and `placed_test_runs`.
   - Of the conditions #2588 names as not met, those of `central_images` and `child_anywhere` are open points of ML-05 and ML-17.
 - Not started, no pull request: the second part of ML-05, the rest of ML-06, defect a of ML-15 and ML-07 to ML-13.
@@ -337,7 +337,7 @@ State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be6
   - Owner: no; the language is D-2020-1
 - Package: ML-05
   - Title: Images are built in a build VM the hub orders and fetched by their digest (`vm/golden.py`, `workvm/image.py` leave the device)
-  - State: the first part, the hub's side, merged (#2231, `develop` 7e9a1ad), behind the switch `central_images` (its environments in `src/agent_hub/features.json`); open draft #2579 (open on 2026-12-24) shortens the audit-lock span of its place pass (ADR-1191)
+  - State: the first part, the hub's side, merged (#2231, `develop` 7e9a1ad), behind the switch `central_images` (its environments in `src/agent_hub/features.json`); #2579 (merged, `develop` f0ca32c) shortens the audit-lock span of its place pass (ADR-1191, [F-PR2579](hub-call-inventory/F-PR2579.md))
   - Left, second part: the runner that carries out `vm.image_build`, the central executor that keeps the images (`central.images`) and the release step ([contracts/changes/ML-05.md](../../contracts/changes/ML-05.md)); not started
   - Open: #2588 changed the environments of `central_images` and names as not met that the timing scenes of the twelve request paths that count the occupancy have not run, so the 100 ms bound of ADR-1191 is not measured with the switch on
   - Depends on: ML-03; with ADR-538 section 4c and WP-02
@@ -561,9 +561,9 @@ Tests:
 
 The packages above take up this work instead of repeating it.
 
-State of the pull requests read on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a, #1894, #1963, #2160, #2167, #2232, #2233 and #2579 at `develop` f75018a, #2233, #2234, #2579 and #2651 at `develop` 1f1aa14; a pull request named merged has its merge commit on develop, and the owner of an open one is the task whose session its title names.
+State of the pull requests read on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a, #1894, #1963, #2160, #2167, #2232, #2233 and #2579 at `develop` f75018a, #2233, #2234 and #2651 at `develop` 1f1aa14, #2579 at `develop` 003f945; a pull request named merged has its merge commit on develop, and the owner of an open one is the task whose session its title names.
 
-- The packages of this inventory merged since 2026-12-22: #2019 (ML-01), #2031 (ML-02), #2109 (ML-03), #2230, #2470 and #2564 (ML-04), #2231 (ML-05), #2235 and #2336 (ML-06), #2058 (ML-14), #2232 (ML-15), #2233 (ML-16), #2046 and #2466 (ML-17), #2097, #2142, #2172 and #2236 (ML-18), #1776 (ML-19), #2098 and #2171 (ML-20), #2059 (ML-21) and #2139 (ML-22); their packages name the commits.
+- The packages of this inventory merged since 2026-12-22: #2019 (ML-01), #2031 (ML-02), #2109 (ML-03), #2230, #2470 and #2564 (ML-04), #2231 and #2579 (ML-05), #2235 and #2336 (ML-06), #2058 (ML-14), #2232 (ML-15), #2233 (ML-16), #2046 and #2466 (ML-17), #2097, #2142, #2172 and #2236 (ML-18), #1776 (ML-19), #2098 and #2171 (ML-20), #2059 (ML-21) and #2139 (ML-22); their packages name the commits.
 - ADR-1932 section 2 and section 3: the gates RG-01 to RG-04 leave the runner (WP-29); #1938 (WP-29a), #1939 (WP-29b) and #1967 (WP-29c) are merged; the minimum rises for VM operation only, which is all the launcher does.
 - runner-coordination-inventory.md P1 to P12: P3 (#1968, with its follow-up #2084), P9a (#1965) and P9b (#1970) are merged; P11a and P11b take the CI controller off the device, and #2009, which changed the controller meanwhile, is merged.
 - runner-logic-inventory.md WP-00 to WP-34: WP-00 (#1966) is merged.
