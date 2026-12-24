@@ -16,7 +16,7 @@ import {
   readTaskTodos,
   todoErrorReason,
 } from '../../../src/core/records/api';
-import { blockersFirst, type Finding, HEAD_RECORDS, isTodo, leftBy } from '../../../src/core/records/model';
+import { blockersFirst, type Finding, HEAD_RECORDS, isTodo, leftBy, PAGE } from '../../../src/core/records/model';
 import { OPERATION_PARAMS, TASK_TODO, TEXT_PAGES, todoValid } from '../../../src/core/records/sealed';
 import { dropEvents, type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { type TaskWorld, taskWorld } from '../tasks/world';
@@ -574,6 +574,23 @@ describe('the to-dos of a task', () => {
       }));
       expect(await rejects(readTaskTodos(t.context, t.org, t.wg, TASK, null))).toBe('unavailable');
     }
+  });
+
+  it('takes review_runs of at most a page of records and refuses one more (maxProperties)', async () => {
+    const t = await taskWorld();
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    const records = Array.from(
+      { length: PAGE + 1 },
+      (_, i) => `0000000${i % 10}-0000-7000-8000-${String(i).padStart(12, '0')}`,
+    );
+    const runs = (count: number): Record<string, 1 | 2> =>
+      Object.fromEntries(records.slice(0, count).map((record, i): [string, 1 | 2] => [record, i % 2 === 0 ? 1 : 2]));
+    const answer = (count: number) => ({ ...todosAnswer([reviewTodo(TODO1, 1)], 1), review_runs: runs(count) });
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => answer(PAGE));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows).toHaveLength(1);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => answer(PAGE + 1));
+    expect(Object.keys(runs(PAGE + 1))).toHaveLength(PAGE + 1);
+    expect(await rejects(readTaskTodos(t.context, t.org, t.wg, TASK, null))).toBe('unavailable');
   });
 
   it('reads a page by position with the texts of the workgroup events and pages with after and next_after', async () => {

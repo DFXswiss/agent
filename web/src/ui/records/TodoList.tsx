@@ -6,7 +6,8 @@
 //   it (a text that does not open says so in words), its origin, its state in words and when it changed. On the page of
 //   a pull request the to-dos that pull request left are marked ("Left by this pull request"). A review's to-do has no
 //   text: it names its finding - the review run the hub names (`review_runs`), the finding's position and its class -
-//   with the link to the page of its pull request (#2413).
+//   with the link to the page of its pull request, the row's one link there: its origin then names the pull request
+//   without a link (#2413).
 // - The list here is the compact overview (calm pages C3): the first page of the hub, at most ten rows of it, then
 //   "Show all {n}" - or "Show all to-dos" while the hub has a further page - to the task's full list, the sub-page
 //   `/o/:org/t/:task/todos` (`TodosScreen`, calm pages C4: the shared `FullListPage` with search, orders, the windowed
@@ -129,8 +130,12 @@ async function withReason<T>(write: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Whether a row shows a review's finding in place of a text (#2413). */
+const showsFinding = (row: TodoRow): boolean => row.text === null && row.todo.origin === 'review';
+
 /** A review's to-do in place of a text (#2413): its finding in words and, when the hub names the repository, the link
- *  to the page of its pull request, where the record shows the finding. */
+ *  to the page of its pull request, where the record shows the finding - the row's one link there (the origin cell then
+ *  names the pull request without a link). */
 function FindingText({ row }: { readonly row: TodoRow }) {
   const { t } = useI18n();
   const pull = row.todo.pull;
@@ -159,7 +164,7 @@ function useColumns(): readonly Column<Item>[] {
       kind: 'title',
       cell: ({ row, left }) => (
         <span className="flex min-w-0 flex-col gap-1">
-          {row.text === null && row.todo.origin === 'review' ? (
+          {showsFinding(row) ? (
             <FindingText row={row} />
           ) : row.text === null ? (
             <span className="text-gray-600" data-testid="todos.sealed">
@@ -183,7 +188,12 @@ function useColumns(): readonly Column<Item>[] {
         return (
           <span className="flex min-w-0 flex-col" data-testid="todos.origin" data-origin={row.todo.origin}>
             <span>{t(`records.origin.${row.todo.origin}`)}</span>
-            {pull !== null && pull.repo !== null && (
+            {pull !== null && pull.repo !== null && showsFinding(row) && (
+              <span className="[overflow-wrap:anywhere]" data-testid="todos.origin.name">
+                {pullLabel({ repo: pull.repo, number: pull.number })}
+              </span>
+            )}
+            {pull !== null && pull.repo !== null && !showsFinding(row) && (
               <Link
                 className={LINK}
                 to={deepLinkPath({ repo: pull.repo, number: pull.number })}

@@ -519,6 +519,7 @@ What the web client decides for the page and for the list of a task (behind `pul
   An `operation_id` of the verdict in the record's answer would close this; the contract of the records does not carry it yet.
 - A finding is shown by its position, class, harm and to-do, because the sealed parameters hold no words of a finding.
 - A to-do of a review has no text of its own: the list names its finding instead, by the review run, the finding's position and its class (always a task to-do), with a link to the page of its pull request, where the record shows the finding; it never says that a text cannot be opened.
+  That link is the row's only link to the page of that pull request: the origin then names the pull request without a link.
   The run comes from the hub's answer of the task's list (`review_runs`, by record); without it, from an older hub, the finding is named without the run.
 - The text of a to-do is read as "How the to-do list is built" names it: a person's to-do the event `task.todo` of the task's workgroup whose `ref` is the to-do, a session's the `operation.params` of its `task.todo_add`.
   Only the writer that created the to-do counts: the author of the `task.todo` is the to-do's `created_by`, the `task.todo_add` is one of the to-do's session; of that writer's events the earliest counts, and when they carry different words the to-do has no text.

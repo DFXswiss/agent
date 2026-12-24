@@ -131,6 +131,22 @@ describe('the list', () => {
     expect(within(rows[1]!).getByTestId('todos.finding')).toHaveTextContent('Review finding 5 · Task to-do');
   });
 
+  it("links a review's to-do to its pull request's page exactly once, from its finding (#2413)", async () => {
+    const t = await taskWorld();
+    t.client.on(TODOS, () => ({ ...todosAnswer([reviewTodo(TODO1, 1)], 1), review_runs: { [R1]: 1 } }));
+    feature(t, true);
+    show(t);
+    const row = await screen.findByTestId('todos.row');
+    const href = `/github/${REPO}/pull/${NUMBER}`;
+    const links = within(row).getAllByRole('link');
+    expect(links.filter((link) => link.getAttribute('href') === href)).toEqual([
+      within(row).getByTestId('todos.finding.pull'),
+    ]);
+    // the origin still names the pull request, without a second link
+    expect(within(row).queryByTestId('todos.origin.pull')).toBeNull();
+    expect(within(row).getByTestId('todos.origin.name')).toHaveTextContent(`${REPO}#${NUMBER}`);
+  });
+
   it("names a review's to-do in German, and without a link when the hub names no repository", async () => {
     const t = await taskWorld();
     const outside = reviewTodo(TODO1, 1, { pull: { repo: null, number: 7 } });
