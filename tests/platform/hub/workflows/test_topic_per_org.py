@@ -2,11 +2,14 @@
 browser creates a topic's ref, and a member of another organization may write a `topic.profile` with the same ref in
 their own organization; what the hub holds about the topic of one organization - its workflow, the statuses its tasks
 may take, the types it offers, its keys and its boards - is neither read nor changed through the other's topic, and
-the hub refuses neither organization the ref (that would tell one organization that another uses it)."""
+the hub refuses neither organization the ref (that would tell one organization that another uses it) - with the one
+exception of the first stage: a ref keeps one row of `hub.topic_workflow` until the later stage, so a change of the
+workflow of a topic whose ref another organization's row holds is `409 conflict` `in_use` (ADR-906 section 1, "A
+topic's identity"). A board's figures count the tasks of its own organization's topic only."""
 
 from __future__ import annotations
 
-from tests.platform.hub.boards.support import board_of, get, ok
+from tests.platform.hub.boards.support import board_of, column, get, ok
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import Flow, assign, capture, fields, refusal, status, stored, topic
@@ -47,22 +50,40 @@ def test_the_workflow_of_a_topic_is_neither_read_nor_changed_through_another_org
     # the other organization reads its own topic: no workflow of its own yet
     assert _work(other, subject)["workflow_id"] is None
     theirs = Flow(other).saved()
-    answer = assign(other, subject, theirs.id)
-    assert answer.status_code == 200, answer.text
-    assert answer.json() == {"topic": {"topic_id": subject, "workflow_id": theirs.id}}
-    # each organization keeps its own row
+    # the first stage keeps one row of `hub.topic_workflow` per ref: theirs is refused and changes nothing
+    assert refusal(assign(other, subject, theirs.id)) == (409, "conflict", {"reason": "in_use"})
     assert _work(desk, subject)["workflow_id"] == ours.id
-    assert _work(other, subject)["workflow_id"] == theirs.id
+    assert _work(other, subject)["workflow_id"] is None
     rows = desk.rows("SELECT org_id::text, workflow_id::text FROM hub.topic_workflow WHERE topic_id = %s", subject)
-    assert sorted(rows) == sorted([(desk.org, ours.id), (other.org, theirs.id)])
-    for scene, flow in ((desk, ours), (other, theirs)):
-        listed = scene.scene.reader.browser.get(f"/v1/orgs/{scene.org}/topics/work").json()
-        assert listed == {"topics": [{"topic_id": subject, "workflow_id": flow.id}], "total": 1}
-        assert flow.read()["topics"] == 1
-    # back to the built-in default workflow in the other organization leaves ours as it is
+    assert rows == [(desk.org, ours.id)]
+    listed = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/work").json()
+    assert listed == {"topics": [{"topic_id": subject, "workflow_id": ours.id}], "total": 1}
+    assert ours.read()["topics"] == 1
+    # the built-in default workflow, which their topic uses, is no change and no refusal
     assert assign(other, subject, None).status_code == 200
     assert _work(desk, subject)["workflow_id"] == ours.id
     assert _work(other, subject)["workflow_id"] is None
+
+
+def test_a_board_counts_the_tasks_of_its_own_organization_s_topic_only(desk: Desk) -> None:
+    """The WIP count of a column is over every task of the board's topic (ADR-906 section 12, invariant 2, the
+    exception of a bound) - of its own organization: tasks of another organization's topic with the same ref in the
+    same category neither count nor mark the column over its limit."""
+    subject = topic(desk)
+    board, _found = board_of(desk, subject, column(new_id(), "todo", wip_max=2), column(new_id(), "inProgress"))
+    ours = [_in_topic(desk, subject) for _ in range(2)]
+    other = _other(desk)
+    _same_topic(other, subject)
+    for _ in range(3):
+        _in_topic(other, subject)
+    view = ok(get(desk, f"/boards/{board}/view"))
+    first = view["columns"][0]
+    assert (first["count"], first["wip_count"], first["over_limit"]) == (2, 2, False)
+    assert sorted(card["task_id"] for card in first["cards"]) == sorted(ours)
+    assert view["summary"]["by_category"]["todo"] == 2
+    # their computed board counts their three tasks, none of ours
+    theirs = ok(get(other, f"/boards/default-{subject}/view"))
+    assert [(entry["count"], entry["wip_count"]) for entry in theirs["columns"]][0] == (3, 3)
 
 
 def test_a_task_of_another_organization_takes_no_status_of_our_topic_s_workflow(desk: Desk) -> None:
@@ -121,6 +142,36 @@ def test_the_keys_of_a_topic_stay_with_its_organization(desk: Desk) -> None:
         "started_at": _work(desk, subject)["keys"]["started_at"],  # type: ignore[index]
         "adopted": 0,
     }
+
+
+def test_a_start_of_keys_gives_no_number_a_kept_key_holds(desk: Desk) -> None:
+    """The repair of migration `20261223193552_topic_per_org` ends a key the other organization's task was numbered with
+    from our counter and keeps it as that organization's row (`test_topic_per_org_migration.py`), here inserted as the
+    repair leaves it. The other organization's start of its topic's keys gives none of those numbers again: naming one
+    is `400` at the item's number, and the tasks it numbers follow after the highest of them."""
+    subject = topic(desk)
+    other = _other(desk)
+    _same_topic(other, subject)
+    tasks = [_in_topic(other, subject) for _ in range(3)]
+    for task, number in ((tasks[0], 1), (tasks[1], 4)):
+        other.execute(
+            "INSERT INTO hub.task_key (topic_id, number, task_id, org_id, assigned_at, ended_at)"
+            " VALUES (%s, %s, %s, %s, now() - interval '1 day', now() - interval '1 day')",
+            subject,
+            number,
+            task,
+            other.org,
+        )
+    named = start(other, subject, [{"task_id": tasks[2], "number": 4}])
+    assert refusal(named) == (400, "request_invalid", {"pointers": ["/items/0/number"]})
+    answer = start(other, subject, [{"task_id": tasks[2], "number": 2}])
+    assert answer.status_code == 200, answer.text
+    assert [keys(other, task) for task in tasks] == [
+        [(subject, 1, False), (subject, 5, True)],
+        [(subject, 4, False), (subject, 6, True)],
+        [(subject, 2, True)],
+    ]
+    assert keys(other, _in_topic(other, subject)) == [(subject, 7, True)]
 
 
 def test_the_boards_of_a_topic_stay_with_their_organization(desk: Desk) -> None:

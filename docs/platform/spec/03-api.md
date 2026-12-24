@@ -2132,6 +2132,7 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
   - Right: org:admin
   - Body / response: `{workflow_id:uuid|null, mapping?:{<status of the old workflow>: <status of the new one>}}` → `{topic}`: the topic uses a live workflow of the organization (`400` at `/workflow_id` otherwise) or, with null, the built-in default workflow.
     A `mapping` entry leads to a live status of the same category of the new workflow (`400` at `/mapping` otherwise)
+  - `409 conflict` `in_use` while another organization's topic with the same ref holds the ref's one row of the topic's workflow: the first stage of a topic's identity (ADR-906 section 1), until the later stage; a request that leaves the topic as it is answers as before
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/workflow/move`
   - Right: org:member
   - Body / response: → `{topic_id, move}`: `move {state, requested_at, finished_at|null, attempts, reason|null, moved, pending, pending_more}|null`, the move of the topic's tasks a change of its workflow or an archive left to the job (below; `null` when the topic never had one, `404` for an unknown topic).
@@ -2420,6 +2421,7 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
   - Right: org:admin
   - Body / response: `{items?:[{task_id, number}]}` (at most 2000) → `{keys: {topic_id, started_by, started_at, adopted}}`: starts the topic's keys once (`409 conflict`, `detail.reason` `started`, for a second start);
     every task of the topic, in every workgroup, gets a number - first the named ones with theirs (each a task of the topic the admin reads, each task and number once, else `400` at the item and nothing is written), then the others by creation from the highest named number on.
+    A number an ended key of the topic in the organization holds already (a key the repair of hub migration `20261223193552_topic_per_org` ended) is never given again: naming it is `400` at the item's number, and the others are numbered after the highest such number as well.
     A number is 1 to 999999999 (`task_key_number`; above it `400` at the item); a start whose numbers would pass 999999999 - the highest named number plus the topic's other tasks - is `409 conflict` with `detail.reason` `keys_exhausted` and writes nothing.
     It names no last number
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`

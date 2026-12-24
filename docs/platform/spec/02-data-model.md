@@ -995,6 +995,27 @@ has `SELECT`, `INSERT`, `UPDATE` on the four tables, and every overwritten value
   - Columns: (`topic_id`, `number`) PK, `number` bigint NOT NULL CHECK 1 to 999999999 (the highest key number, `KEY_NUMBER_MAX`), `task_id` uuid NOT NULL FK `task`, `org_id` uuid NOT NULL, `assigned_at` timestamptz NOT NULL, `ended_at` timestamptz NULL; unique index `task_key_open` (`task_id`) WHERE `ended_at` IS NULL; index `task_key_task` (`task_id`, `assigned_at`)
   - Notes: every key number a task was given in a topic; a number is never given twice; a task that leaves the topic ends its key, which keeps resolving to it
 
+Migration `20261223193552_topic_per_org` (`-- requires: 20261214072649_boards`; ADR-906 §1, "A topic's identity",
+first stage): a topic ref is unique only within its organization, so a topic's rows are keyed by organization and
+topic.
+`topic_key_counter` gets the primary key (`org_id`, `topic_id`), `task_key` (`org_id`, `topic_id`, `number`), and
+the unique index `topic_type_one` becomes (`org_id`, `topic_id`, `issue_type`, COALESCE(`type_id`, the nil UUID)).
+`topic_workflow` gets the unique index `topic_workflow_org_topic` (`org_id`, `topic_id`) and keeps its primary key
+`topic_id` for the previous release's upsert until a later migration makes (`org_id`, `topic_id`) its key.
+`board` gets the index `board_org_topic` (`org_id`, `topic_id`, `position`, `id`).
+The triggers `topic_workflow_own` (BEFORE INSERT OR UPDATE on `topic_workflow`: a row names a workflow of its own
+organization only; an update that would name another one's keeps the row as it was, an insert holds the built-in
+default workflow) and `board_column_status_own` (BEFORE INSERT on `board_column_status`: a row naming another
+organization's status ends at its `added_at`) keep every writer's rows within their organization; `task_workflow_status`,
+`task_key_assign` and `board_status_key` read the topic's row of the task's or status's own organization.
+The function `hub.topic_org_repair()` repairs what was written across organizations (§2.10 keeps every overwritten
+value); the migration runs it once, and the job `workflows.topic_repair` once more after the transactions that were
+open at the migration ended.
+
+- Table: `topic_org_handover`
+  - Columns: `id` smallint PK CHECK = 1, `waiting` text[] NULL (the virtual transaction IDs the job noted), `noted_at` timestamptz NULL, `repaired_at` timestamptz NULL, `repaired` bigint NOT NULL DEFAULT 0 CHECK ≥ 0 (the rows the job's repair changed); CHECK `topic_org_handover_noted` (`waiting` and `noted_at` set together), CHECK `topic_org_handover_order` (`repaired_at` only after `noted_at`)
+  - Notes: one row, inserted by the migration; the writer role has `SELECT` and `UPDATE`; the state of the job `workflows.topic_repair`, which is done once `repaired_at` is set; replaced only by the job's own steps, class `3c` (§2.10), not exported
+
 `task` gains four columns: `issue_type` text NOT NULL DEFAULT `'task'` CHECK in the six codes (every existing task is
 a Task, by the column's default, without a rewrite of its row), `type_id` uuid NULL FK `issue_type` (CHECK
 `task_type_custom`: set exactly for `custom`; index `task_type_id` WHERE NOT NULL), `parent_id` uuid NULL FK `task`

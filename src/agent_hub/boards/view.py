@@ -205,12 +205,13 @@ def _cards(board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: As
     the sprint it shows."""
     columns, keys = _keys(board)
     lane = LANE_SQL.get(board["swimlane"], "NULL::text")
-    clauses = ["t.topic_id = %s", "t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
+    clauses = ["t.org_id = %s", "t.topic_id = %s", "t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
     params: list[Any] = [
         board["topic_id"],
         org,
         columns,
         keys,
+        org,
         board["topic_id"],
         list(readable),
         *asked.where[1],
@@ -259,7 +260,8 @@ number of lanes, WIP counts per column, estimates per column)` of a view."""
 def _view_figures(
     connection: Connection, board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: Asked
 ) -> ViewFigures:
-    """Every figure of the view from one read of the topic's tasks (E-87): the tasks of the board's topic - of a Scrum
+    """Every figure of the view from one read of the topic's tasks (E-87): the tasks of the board's topic in the board's
+    organization (a topic ref is unique only within it, ADR-906 section 1) - of a Scrum
     board those of the sprint it shows (WM-07) - with their column, lane and category, and `shown` - in a workgroup the
     caller reads, under the request's query and lane (the cards of `_cards`). The WIP count of a column is over all of
     them - every workgroup, without the request's filters, the same for every reader of the board, the exception of a
@@ -298,7 +300,8 @@ def _view_figures(
         f" g AS (SELECT col, category, lane, shown, count(*) AS n, {sprints.UNIT_SQL[board['estimate_unit']]} AS e"
         f" FROM (SELECT CASE {STATUS_KEY} {numbered} END AS col, t.status AS category, {lane} AS lane,"
         f" {shown_sql} AS shown, t.points, t.remaining_seconds, t.estimate_seconds"
-        f" FROM hub.task t LEFT JOIN m ON m.status_id = t.status_id{joined} WHERE t.topic_id = %s{sprint}) t"
+        f" FROM hub.task t LEFT JOIN m ON m.status_id = t.status_id{joined}"
+        f" WHERE t.org_id = %s AND t.topic_id = %s{sprint}) t"
         " WHERE col IS NOT NULL GROUP BY 1, 2, 3, 4),"
         " l AS (SELECT lane, sum(n)::bigint AS n FROM g WHERE shown GROUP BY lane)"
         " SELECT (SELECT COALESCE(jsonb_object_agg((%s::text[])[col + 1], n), '{}')"
@@ -307,7 +310,7 @@ def _view_figures(
         # index that stops at the limit, for the columns that have a card
         " (SELECT COALESCE(jsonb_agg(jsonb_build_array(f.column_id, f.id) ORDER BY f.column_id, f.rank), '[]')"
         " FROM (SELECT DISTINCT col, (%s::text[])[col + 1] AS column_id FROM g WHERE shown) live CROSS JOIN LATERAL"
-        f" (SELECT live.column_id, t.id, t.rank FROM hub.task t{joined} WHERE t.topic_id = %s{sprint}"
+        f" (SELECT live.column_id, t.id, t.rank FROM hub.task t{joined} WHERE t.org_id = %s AND t.topic_id = %s{sprint}"
         f" AND {shown_sql} AND CASE {STATUS_KEY_ROW} {numbered} END = live.col ORDER BY t.rank LIMIT %s) f),"
         " (SELECT COALESCE(jsonb_object_agg(category, n), '{}')"
         " FROM (SELECT category, sum(n)::bigint AS n FROM g WHERE shown GROUP BY category) x),"
@@ -323,10 +326,12 @@ def _view_figures(
             org,
             *place,
             *shown_params,
+            org,
             board["topic_id"],
             *sprint_params,
             live,
             live,
+            org,
             board["topic_id"],
             *sprint_params,
             *shown_params,

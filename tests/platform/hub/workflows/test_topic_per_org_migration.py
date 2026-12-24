@@ -10,10 +10,15 @@ from __future__ import annotations
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import UUID
+
+import psycopg
+import pytest
 
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.workflows import topic_repair
 from tests.platform.hub.conftest import HubDatabase, uuid7
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
@@ -113,12 +118,16 @@ def test_it_repairs_the_rows_written_across_organizations(hub_db: HubDatabase, t
             ).fetchall()
         )
         assert set(kept) == {"topic_workflow", "task", "board_column_status", "task_key"}
-        # the tables are keyed by organization and topic: the other organization's rows of the same ref fit
-        writer.execute(
-            "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
-            " VALUES (%s, %s, %s, %s, %s)",
-            (shared, theirs, their_flow, user, AT),
-        )
+        # the tables are keyed by organization and topic: the other organization's rows of the same ref fit - but for
+        # the one row of `hub.topic_workflow` a ref keeps until the later stage (the previous release's upsert names
+        # the key by `topic_id`)
+        with pytest.raises(psycopg.errors.UniqueViolation) as refused:
+            writer.execute(
+                "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (shared, theirs, their_flow, user, AT),
+            )
+        assert refused.value.diag.constraint_name == "topic_workflow_pkey"
         writer.execute(
             "INSERT INTO hub.topic_key_counter (topic_id, org_id, started_by, started_at) VALUES (%s, %s, %s, %s)",
             (shared, theirs, user, AT),
@@ -136,6 +145,79 @@ def test_it_repairs_the_rows_written_across_organizations(hub_db: HubDatabase, t
         writer.execute("UPDATE hub.task SET status_id = %s WHERE id = %s", (review, their_task))
         assert writer.execute("SELECT status_id FROM hub.task WHERE id = %s", (their_task,)).fetchone() == (None,)
         assert _key_of(writer, shared, review, "inProgress") == str(review)
+
+
+def _step(hub_db: HubDatabase) -> int | None:
+    """One pass of the job `workflows.topic_repair` in its own transaction."""
+    with hub_db.connect(hub_db.writer_role) as connection, connection.transaction():
+        return topic_repair.step(connection, AT)
+
+
+def _handover(hub_db: HubDatabase) -> tuple[bool, bool, int] | None:
+    """`(noted, repaired, rows)` of the job's row."""
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as reader:
+        found = reader.execute(
+            "SELECT waiting IS NOT NULL, repaired_at IS NOT NULL, repaired FROM hub.topic_org_handover"
+        ).fetchone()
+    return None if found is None else (bool(found[0]), bool(found[1]), int(found[2]))
+
+
+def _kept(writer: psycopg.Connection[Any]) -> int:
+    """The rows of `hub.row_history` of the task table."""
+    found = writer.execute("SELECT count(*) FROM hub.row_history WHERE table_name = 'task'").fetchone()
+    return 0 if found is None else int(found[0])
+
+
+def test_a_write_of_the_previous_code_that_commits_after_the_migration_s_repair_is_repaired_by_the_job(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    """A transaction of the previous hub code that ran the replaced trigger before the migration and commits after it:
+    the migration's repair cannot see its write, the job waits for it without a lock and repairs it once it ended."""
+    _previous(hub_db, tmp_path)
+    ours, theirs, other_wg, user = (uuid7() for _ in range(4))
+    shared, our_flow, review, their_task = uuid7(), uuid7(), uuid7(), uuid7()
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        writer.execute(
+            "INSERT INTO hub.workflow (id, org_id, created_by, created_at) VALUES (%s, %s, %s, %s)",
+            (our_flow, ours, user, AT),
+        )
+        writer.execute(
+            "INSERT INTO hub.workflow_status (id, workflow_id, org_id, category, position) VALUES (%s, %s, %s, %s, 0)",
+            (review, our_flow, ours, "inProgress"),
+        )
+        writer.execute(
+            "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
+            " VALUES (%s, %s, %s, %s, %s)",
+            (shared, ours, our_flow, user, AT),
+        )
+        writer.execute(TASK, (their_task, theirs, other_wg, user, AT, AT, AT, shared, None))
+    with hub_db.connect(hub_db.writer_role) as old:
+        # the previous code puts the other organization's task into our status; the replaced trigger keeps it
+        old.execute("UPDATE hub.task SET status_id = %s WHERE id = %s", (review, their_task))
+        assert old.execute("SELECT status_id FROM hub.task WHERE id = %s", (their_task,)).fetchone() == (review,)
+        # the migration runs and commits meanwhile, without waiting for the open transaction
+        assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+        assert _handover(hub_db) == (False, False, 0)
+        # the job notes the open transaction (it holds a lock on `hub.topic_workflow`) and waits for it
+        assert _step(hub_db) is None
+        assert _step(hub_db) is None
+        assert _handover(hub_db) == (True, False, 0)
+        old.commit()
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        # the write committed after the migration's repair: the task holds our status
+        assert writer.execute("SELECT status_id FROM hub.task WHERE id = %s", (their_task,)).fetchone() == (review,)
+        before = _kept(writer)
+    assert _step(hub_db) == 1
+    assert _handover(hub_db) == (True, True, 1)
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        assert writer.execute("SELECT status_id FROM hub.task WHERE id = %s", (their_task,)).fetchone() == (None,)
+        # the overwritten status is kept
+        assert _kept(writer) == before + 1
+        # from now on every writer runs the new trigger: nothing is left for a repair
+        writer.execute("UPDATE hub.task SET status_id = %s WHERE id = %s", (review, their_task))
+        assert writer.execute("SELECT status_id FROM hub.task WHERE id = %s", (their_task,)).fetchone() == (None,)
+    assert _step(hub_db) == 0
+    assert _handover(hub_db) == (True, True, 1)
 
 
 def _key_of(writer: object, topic: UUID, status: UUID, category: str) -> str:
