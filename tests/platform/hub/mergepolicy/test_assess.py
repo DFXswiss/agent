@@ -277,13 +277,20 @@ def test_a_review_2_that_follows_the_merge_is_not_applicable_and_never_passed(re
     after = Conditions(self_merge=True, review2_after=True)
     found = assess(_inputs(facts=feature_facts(APP, review2=review2), conditions=after, records=True, open_blockers=1))
     assert found.verdict == "merge"
-    assert (found.rule("review2").outcome, found.rule("merge_blockers").outcome) == ("not_applicable", "pass")
+    assert (_outcome(found, "review2"), _outcome(found, "merge_blockers")) == ("not_applicable", "pass")
     clean = assess(_inputs(conditions=after, records=True, open_blockers=0))
-    assert clean.rule("review2").outcome == "pass"
+    assert _outcome(clean, "review2") == "pass"
     first = assess(_inputs(facts=feature_facts(APP, review1="defects", review2=review2), conditions=after, records=True,
                            open_blockers=1))  # fmt: skip
     assert first.verdict == "blocked"
-    assert first.rule("merge_blockers").outcome == "fail"
+    assert _outcome(first, "merge_blockers") == "fail"
+
+
+def _outcome(found: Assessment, code: str) -> str:
+    """The outcome of the rule `code`, which the assessment must hold."""
+    rule = found.rule(code)
+    assert rule is not None, code
+    return rule.outcome
 
 
 def test_a_missing_fact_is_unknown_never_pass() -> None:

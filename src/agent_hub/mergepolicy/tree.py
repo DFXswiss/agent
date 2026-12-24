@@ -490,9 +490,9 @@ class Tree:
         kind, link = f"review{run}_blockers", self.record(run)
         if run == 2 and self.rules.get("review2", ("", None))[0] == "not_applicable":
             # Review 2 follows the merge: what it names is repaired afterwards and holds nothing
-            named = sum(review.blockers for review in self.source.reviews if review.run == run)
-            found = "blockers_after" if named else "review_follows"
-            return Node(kind, NOT_NEEDED, found, values={"count": named}, read_at=self.source.facts_at, link=link)
+            after = sum(review.blockers for review in self.source.reviews if review.run == run)
+            found = "blockers_after" if after else "review_follows"
+            return Node(kind, NOT_NEEDED, found, values={"count": after}, read_at=self.source.facts_at, link=link)
         state = self.rule("merge_blockers", "no_blockers", "blockers", kind=kind, link=link)
         record = next((review for review in self.source.reviews if review.run == run), None)
         if state.state in (MET, UNKNOWN) and (record is None or record.blockers == 0):
