@@ -29,12 +29,12 @@
 // new head or a new stored decision) does not move the page but shows one line that offers to show it. With only
 // `task_todos` on, the section is named for the to-dos of the linked tasks alone.
 //
-// Bounded as a calm page (C3): at most ten blockers of the decision, each in words (the vocabulary of the merge
-// requests, `merge.reason.<code>`, the code on request), the rest folded on request; at most ten tasks, the rest on the
+// Bounded as a calm page (C3): at most ten blockers of the decision as a plain list, each in words of its own
+// (`records.decision.blocker.<code>`, `DECISION_BLOCKERS`; not the merge requests' `merge.reason.<code>`, which name
+// other codes; an unknown code is named), the rest folded on request; at most ten tasks, the rest on the
 // sub-page of every link of the pull request (`…/all`, the shared full list of `PullDeepLinkScreen`), each task with the
 // compact to-do list whose whole list is the task's own sub-page (`TodoList`).
 import '../../core/i18n/lazy/records';
-import '../../core/i18n/lazy/merge';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
@@ -50,6 +50,7 @@ import {
 } from '../../core/records/api';
 import {
   blockersFirst,
+  blockerWords,
   type Decision,
   type Finding,
   FINDING_CLASSES,
@@ -70,7 +71,6 @@ import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import { Reason } from '../merges/MergeRequestSection';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
@@ -309,29 +309,37 @@ function OrgRecords({
   );
 }
 
-/** A blocker of the decision by its place (a code may stand more than once in the stored order). */
-interface BlockerItem {
-  readonly code: string;
-  readonly place: number;
+/** Blockers of the decision, one line each in words of their own (a code may stand more than once in the stored
+ *  order). */
+function Blockers({ codes, testId }: { readonly codes: readonly string[]; readonly testId: string }) {
+  const { t } = useI18n();
+  return (
+    <ul
+      aria-label={t('records.decision.blockers')}
+      className="m-0 flex min-w-0 flex-col gap-2 text-sm text-gray-900"
+      data-calm-list=""
+      data-testid={testId}
+    >
+      {codes.map((code, place) => (
+        <li
+          key={`${place} ${code}`}
+          className="min-w-0 [overflow-wrap:anywhere]"
+          data-calm-item=""
+          data-testid="records.decision.blocker"
+          data-reason={code}
+        >
+          {t(blockerWords(code), { code })}
+        </li>
+      ))}
+    </ul>
+  );
 }
-
-const blockerKey = (item: BlockerItem): string => `${item.place} ${item.code}`;
 
 /** The stored decision (module comment, point 1). */
 function DecisionView({ decision }: { readonly decision: Decision }) {
   const { t, locale } = useI18n();
-  const blockers = decision.blockers.map((code, place) => ({ code, place }));
-  const first = blockers.slice(0, OVERVIEW_LIMIT);
-  const rest = blockers.slice(first.length);
-  // each blocker in the words of the merge requests (`merge.reason.<code>`; another code is "another reason"), its
-  // code on request (calm pages C8, C11)
-  const columns: readonly Column<BlockerItem>[] = [
-    {
-      id: 'code',
-      header: t('records.decision.blocker'),
-      cell: ({ code }) => <Reason code={code} testId="records.decision.blocker" />,
-    },
-  ];
+  const first = decision.blockers.slice(0, OVERVIEW_LIMIT);
+  const rest = decision.blockers.slice(first.length);
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="records.decision" data-verdict={decision.verdict}>
       <h3 className="m-0 text-sm font-semibold text-gray-900">{t('records.decision.title')}</h3>
@@ -347,31 +355,17 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
         <TimeLabel at={Date.parse(decision.assessed_at)} testId="records.decision.assessed" />
       </p>
       {first.length > 0 && (
-        <div className="-mx-4 border-y border-gray-200">
-          <ResponsiveTable<BlockerItem>
-            label={t('records.decision.blockers')}
-            columns={columns}
-            rows={first}
-            getKey={blockerKey}
-            testId="records.decision.blockers"
-          />
-        </div>
+        <>
+          <h4 className="m-0 text-sm font-medium text-gray-900">{t('records.decision.blockers')}</h4>
+          <Blockers codes={first} testId="records.decision.blockers" />
+        </>
       )}
       {rest.length > 0 && (
         <Disclosure
           summary={t('records.decision.blockers.rest', { count: formatNumber(rest.length, locale) })}
           testId="records.decision.blockers.rest"
         >
-          <div className="-mx-4 border-y border-gray-200">
-            <ResponsiveTable<BlockerItem>
-              label={t('records.decision.blockers')}
-              columns={columns}
-              rows={rest}
-              limit={rest.length}
-              getKey={blockerKey}
-              testId="records.decision.blockers.more"
-            />
-          </div>
+          <Blockers codes={rest} testId="records.decision.blockers.more" />
         </Disclosure>
       )}
       <p className="m-0 text-xs text-gray-500" data-testid="records.decision.note">

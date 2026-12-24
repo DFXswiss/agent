@@ -1,4 +1,7 @@
-"""Daemon task `inbox` (05-runner.md section 2.3): pulls every 30 s and on request (`events` hint).
+"""Daemon task `inbox` (05-runner.md section 2.3): pulls every 30 s and on request - the `events` hint, a stored key
+(`pull.keys_stored`), a scope the verified logs add (`pull.scopes_added`), a workgroup given during a pull - and after a
+failed or blocked pull, of any caller, on the retry series (`pull.Inbox.loop`; the list is the module docstring of
+`agent_runner.inbox.pull`, "The pull does not wait for a hint").
 
 The task ends at once on a device that is not enrolled.
 """

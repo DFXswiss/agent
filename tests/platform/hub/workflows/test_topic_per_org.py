@@ -2,14 +2,12 @@
 browser creates a topic's ref, and a member of another organization may write a `topic.profile` with the same ref in
 their own organization; what the hub holds about the topic of one organization - its workflow, the statuses its tasks
 may take, the types it offers, its keys and its boards - is neither read nor changed through the other's topic, and
-the hub refuses neither organization the ref (that would tell one organization that another uses it) - with the one
-exception of the first stage: a ref keeps one row of `hub.topic_workflow` until the later stage, so a change of the
-workflow of a topic whose ref another organization's row holds is `409 conflict` `in_use` (ADR-906 section 1, "A
-topic's identity"). A board's figures count the tasks of its own organization's topic only."""
+the hub refuses neither organization the ref (that would tell one organization that another uses it): each
+organization's topic has its own row of `hub.topic_workflow`, keyed by `(org_id, topic_id)`, and a change of its
+workflow is answered as for a ref no other organization uses. A board's figures count the tasks of its own
+organization's topic only."""
 
 from __future__ import annotations
-
-from datetime import timedelta
 
 from tests.platform.hub.boards.support import board_of, column, get, ok
 from tests.platform.hub.orgs.support import new_id
@@ -52,16 +50,22 @@ def test_the_workflow_of_a_topic_is_neither_read_nor_changed_through_another_org
     # the other organization reads its own topic: no workflow of its own yet
     assert _work(other, subject)["workflow_id"] is None
     theirs = Flow(other).saved()
-    # the first stage keeps one row of `hub.topic_workflow` per ref: theirs is refused and changes nothing
-    assert refusal(assign(other, subject, theirs.id)) == (409, "conflict", {"reason": "in_use"})
+    # their topic is their own: its change is answered as for a ref no other organization uses, never `409 in_use`,
+    # which would tell them that another organization's topic holds the ref (invariant 2)
+    answer = assign(other, subject, theirs.id)
+    assert answer.status_code == 200, answer.text
+    assert "in_use" not in answer.text
     assert _work(desk, subject)["workflow_id"] == ours.id
-    assert _work(other, subject)["workflow_id"] is None
-    rows = desk.rows("SELECT org_id::text, workflow_id::text FROM hub.topic_workflow WHERE topic_id = %s", subject)
-    assert rows == [(desk.org, ours.id)]
+    assert _work(other, subject)["workflow_id"] == theirs.id
+    rows = desk.rows(
+        "SELECT org_id::text, workflow_id::text FROM hub.topic_workflow WHERE topic_id = %s ORDER BY org_id", subject
+    )
+    assert rows == sorted([(desk.org, ours.id), (other.org, theirs.id)])
     listed = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/work").json()
     assert listed == {"topics": [{"topic_id": subject, "workflow_id": ours.id}], "total": 1}
     assert ours.read()["topics"] == 1
-    # the built-in default workflow, which their topic uses, is no change and no refusal
+    assert theirs.read()["topics"] == 1
+    # their topic goes back to the built-in default workflow; ours keeps its own
     assert assign(other, subject, None).status_code == 200
     assert _work(desk, subject)["workflow_id"] == ours.id
     assert _work(other, subject)["workflow_id"] is None
@@ -144,40 +148,6 @@ def test_the_keys_of_a_topic_stay_with_its_organization(desk: Desk) -> None:
         "started_at": _work(desk, subject)["keys"]["started_at"],  # type: ignore[index]
         "adopted": 0,
     }
-
-
-def test_a_start_of_keys_gives_no_number_a_kept_key_holds(desk: Desk) -> None:
-    """The repair of migration `20261223193552_topic_per_org` ends a key the other organization's task was numbered with
-    from our counter and keeps it as that organization's row (`test_topic_per_org_migration.py`), here inserted as the
-    repair leaves it. The other organization's start of its topic's keys gives none of those numbers again: naming one
-    is `400` at the item's number, and the tasks it numbers follow after the highest of them."""
-    subject = topic(desk)
-    other = _other(desk)
-    _same_topic(other, subject)
-    tasks = [_in_topic(other, subject) for _ in range(3)]
-    # a day before the hub's clock, which gives the keys of the start below their time
-    before = other.hub.clock() - timedelta(days=1)
-    for task, number in ((tasks[0], 1), (tasks[1], 4)):
-        other.execute(
-            "INSERT INTO hub.task_key (topic_id, number, task_id, org_id, assigned_at, ended_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s)",
-            subject,
-            number,
-            task,
-            other.org,
-            before,
-            before,
-        )
-    named = start(other, subject, [{"task_id": tasks[2], "number": 4}])
-    assert refusal(named) == (400, "request_invalid", {"pointers": ["/items/0/number"]})
-    answer = start(other, subject, [{"task_id": tasks[2], "number": 2}])
-    assert answer.status_code == 200, answer.text
-    assert [keys(other, task) for task in tasks] == [
-        [(subject, 1, False), (subject, 5, True)],
-        [(subject, 4, False), (subject, 6, True)],
-        [(subject, 2, True)],
-    ]
-    assert keys(other, _in_topic(other, subject)) == [(subject, 7, True)]
 
 
 def test_the_boards_of_a_topic_stay_with_their_organization(desk: Desk) -> None:

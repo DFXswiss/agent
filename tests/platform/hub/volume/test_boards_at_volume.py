@@ -15,7 +15,7 @@ it prepares one: a statement whose generic plan is slow fails here.
 
 Heavy (it builds hundreds of thousands of rows): it runs only where `-m volume` names it, by hand with the other volume
 tests (`make platform-volume`; `tests/platform/conftest.py`, `deselect_volume`). Its figures are in
-`docs/platform/hub-call-inventory/M-PR2190.md` (carried from pull request 2332)."""
+`docs/platform/hub-call-inventory/M-PR2332.md`."""
 
 from __future__ import annotations
 

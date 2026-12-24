@@ -3657,7 +3657,9 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The records of the platform ([pull request records](../pull-request-records.md) "The page", `ui/records/PullRecords.tsx`): below the links, one card per organization that links the pull request, only while the hub has `pull_records` or `task_todos` on; with both off nothing of it is rendered or read and the page is as before.
   With `pull_records` on it reads `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` and shows its parts in this order.
   First the stored decision, only when the answer carries one with `on_head` true, with when it was assessed (`assessed_at`, the shared time label) and its blockers; a stored `merge` reads "The pull request's own rules pass", never "can merge".
-  Each blocker is said in the words of the merge requests (§5.6, `merge.reason.<code>`; a code without words of its own reads "another reason"), its code on request; the first ten stand on the page, the others folded ("The other {n} blockers").
+  The blockers stand under "Still missing" as a plain list, one line each in words of its own (`records.decision.blocker.<code>` for every code of `DECISION_BLOCKERS`, `core/records/model.ts`), not in the words of the merge requests (§5.6), whose reasons are other codes.
+  `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
+  The first ten blockers stand on the page, the others folded ("The other {n} reasons").
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
   Then the tasks, then the other records of the head.
   Last "Earlier heads", folded, which reads `…/records` newest first, a page of 50 at a time ("Load more" hands the answer's `next` back as `before`) up to 200 records, and shows the records of every head but the current one by their clear facts.

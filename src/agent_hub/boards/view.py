@@ -211,8 +211,8 @@ CARD_STATUSES = (
 )
 """The statuses the tasks of the board's topic in the board's organization hold, each with the live column it stands in
 (`hit`): the topic's distinct status IDs from a skip scan of `task_org_topic_status` (one probe per status, not one row
-per task), each placed by `hub.board_status_key` once - the status of the task's own workflow, of another workflow of
-the organization (its topic's mapping) and, until `workflows.topic_repair` has run, of another organization alike. A
+per task), each placed by `hub.board_status_key` once - the status of the task's own workflow and of another workflow
+of the organization (its topic's mapping) alike. A
 status the function answers no key for stands where the task's category stands (`category`: the column of each
 category key), as `STATUS_KEY` answers `t.status` then. `k` are the live columns' `(column_id, key)` pairs."""
 
@@ -284,7 +284,7 @@ PREPARED = False
 them with the request's organization, topic and columns each time and never switches to a generic plan. psycopg
 prepares a statement at its fifth execution on a connection, and the generic plan guesses one task per topic: over a
 topic of 100,000 tasks the view's one read then took 726 ms instead of 45 ms and the count of a column's cards 2,466 ms
-instead of 76 ms (M-PR2190 of the hub call inventory)."""
+instead of 76 ms (M-PR2332 of the hub call inventory)."""
 
 
 def roomy(connection: Connection) -> None:
