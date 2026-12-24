@@ -20,12 +20,13 @@ import pytest
 
 from agent_hub import vm_size
 from agent_hub.capacity import disk, starts
+from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH
 from tests.platform.hub.capacity.test_work_start_disk import GIB, ROOMY, _settled, m6, sized, ticket
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.orgs.support import World
+from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import Desk
 
 NEED_MIB = vm_size.memory_mib(1, "M6")
@@ -43,6 +44,15 @@ ONE_DISK = {**TWO, disk.CONTAINER_FREE: NEED_DISK + 5 * GIB}
 """Measured disk for one of them only."""
 ONE_RAM = {**TWO, "vm_memory_budget_mib": 4 * NEED_MIB, "memory_free_mib": NEED_MIB + NEED_MIB // 2}
 """The disk for both, the free RAM for one of them only (the capacity warning off: a tenth of the budget is free)."""
+BUILD_MIB = NEED_MIB // 2
+"""The RAM a build of a VM image placed on the device was admitted with (`hub.vm_image_build.memory_mib`)."""
+IMAGE_BUILD = (
+    "INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state,"
+    " device_id, executor_id, placements, created_at, placed_at, ordinal, memory_mib)"
+    " VALUES (%s, 'golden', %s, %s, 1, 3600, 17179869184, 'placed', %s, %s, 1, %s, %s, 1, %s)"
+)
+"""A build of a VM image placed on a device whose VM has not started, so its report does not show the build's RAM
+(ADR-2020 D-2020-8, ML-05, `agent_hub.images.store.place_pass`; `diskroom.IMAGE_RESERVED_SQL`)."""
 
 
 @pytest.fixture
@@ -138,3 +148,37 @@ def test_a_device_without_its_measured_disk_holds_one_grant_at_a_time(scene: Mov
     assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
     assert client.post(PATH, json=sized(second, 2, 1)).json() == {"state": "waiting"}
     assert ticket(scene, second)[0][:2] == (None, "busy")
+
+
+@pytest.mark.parametrize(
+    ("free_mib", "counting", "answer"),
+    [
+        (2 * NEED_MIB + BUILD_MIB, True, "grant"),
+        (2 * NEED_MIB + BUILD_MIB - 1, True, "waiting"),
+        (2 * NEED_MIB + BUILD_MIB - 1, False, "grant"),
+    ],
+    ids=["room_for_all_three", "no_room_for_the_build_too", "images_off"],
+)
+def test_a_further_grant_counts_the_ram_of_an_image_build_placed_beside_it(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, free_mib: int, *, counting: bool, answer: str
+) -> None:
+    """ML-05 beside ML-15: a build of a VM image placed on the device that its report does not show yet holds its RAM
+    (`Reserved.image_memory_mib`), which every admission of RAM counts (`room.covers`, `room.has_room`). A further start
+    beside an open grant and such a build is granted only where the reported RAM covers all three, else it waits with
+    the reason `busy`; with the switch `central_images` off the hub counts no image build, and the judgement is the one
+    before."""
+    monkeypatch.setitem(occupancy._bound, "central_images", counting)
+    first, second = (scene.task(state="working")[1] for _ in range(2))
+    figures = {**TWO, "vm_memory_budget_mib": 8 * NEED_MIB, "memory_free_mib": free_mib}
+    _measured(scene, figures, first, second)
+    now = scene.now()
+    scene.desk.execute(IMAGE_BUILD, new_id(), "d" * 40, new_id(), scene.short.id, new_id(), now, now, BUILD_MIB)
+    with scene.desk.hub.pool.connection() as connection:
+        reserved = diskroom.reservations(connection, [str(scene.short.id)], scene.now())[str(scene.short.id)]
+    assert reserved.image_memory_mib == (BUILD_MIB if counting else 0)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}  # the first: its runner decides
+    assert client.post(PATH, json=sized(second, 2, 1)).json() == {"state": answer}
+    if answer == "waiting":
+        assert ticket(scene, second)[0][:2] == (None, "busy")
+    assert len(_open_grants(scene)) == (2 if answer == "grant" else 1)
