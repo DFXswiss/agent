@@ -304,6 +304,7 @@ def test_a_run_of_one_suite_holds_the_jobs_of_that_suite() -> None:
 def test_jobs_that_are_not_all_of_one_run_on_develop_give_no_pass(
     root: Path,
     capsys: pytest.CaptureFixture[str],
+    *,
     total: int | None,
     names: tuple[str, ...],
     every: dict[str, object],
