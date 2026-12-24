@@ -224,7 +224,8 @@ def test_the_decision_over_201_program_records_answers_within_100_ms(keys: Keys,
     figures["access.decide (201 records, all used up)"] = _slowest(again)
     waiting = _current(keys, session)
     assert waiting[1:3] == ("subscription", "shared")
-    assert waiting[4] is not None and waiting[4]["until"] is not None
+    assert waiting[4] is not None
+    assert waiting[4]["until"] is not None
     _report(figures)
 
 
