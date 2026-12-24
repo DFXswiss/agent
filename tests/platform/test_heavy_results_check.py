@@ -1053,8 +1053,8 @@ WITHOUT_A_ROW = {
     "platform-web-e2e.yml": {"vitest", "shard", "merge", "cancelled"},
 }
 """Jobs of the heavy suites that need no row: their tests are in runs, they only prepare others (`plan`) or post a
-status (`cancelled`), or they judge the data of the whole suite, which no single run has (`pytest`, `combine`, `merge`, and
-`vitest` of platform-web-e2e: the coverage gates)."""
+status (`cancelled`), or they judge the data of the whole suite, which no single run has (`pytest`, `combine`, `merge`,
+and `vitest` of platform-web-e2e: the coverage gates)."""
 
 
 def test_every_job_of_a_heavy_suite_has_a_row_or_needs_none(committed: Any) -> None:

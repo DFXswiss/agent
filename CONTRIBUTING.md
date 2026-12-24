@@ -556,7 +556,7 @@ For these tests:
 ### The coverage floor
 
 CI measures line and branch coverage of `src/agent_cli` with `coverage` on every manual run of `.github/workflows/test.yml` (ADR-863: the suite runs only on an explicit manual start; settings under `[tool.coverage]` in `pyproject.toml`).
-The workflow `heavy-results.yml`, which a person starts, also runs it with the same coverage gate, and both releases need its result ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+The workflow `heavy-results.yml`, which a person starts, also runs it with the same coverage gate; what a release needs says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
 A pull request that changes a file of the legacy side has the suite run by hand before it is merged when it can change the coverage; a pull request that changes only platform areas of ADR-001 leaves the legacy code and its coverage as they are.
 Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal.
 `fail_under` holds that floor value.

@@ -5,8 +5,8 @@
 
 `tests/platform/heavy-suites.json` names the runs and their tests (`scripts/heavy_tests.py`). Each call writes exactly
 one row per run of it: a run that is new gets an empty row, and the row of a run that is gone is dropped. A row holds
-the name of the run, the start of its last run in UTC, the seconds of all of its tests together, the cores of the machine
-(`--cores`) and the result. A run that never ran has the start 0, the duration 0 and no result.
+the name of the run, the start of its last run in UTC, the seconds of all of its tests together, the cores of the
+machine (`--cores`) and the result. A run that never ran has the start 0, the duration 0 and no result.
 
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
 
@@ -39,8 +39,8 @@ name of a report that only a template of the same file fits is a case of that te
 Some runs are a job of a workflow (`job` of their kind). GitHub names the job of a called workflow `<caller> / <job>`,
 and the calling job has the name of the suite it calls. What binds such a result to its run: the jobs come from one run
 (`run_id`) of this repository (`run_url` and `html_url`; `--repository` names another one) at one commit (`head_sha`),
-on the branch develop (`head_branch`), of the workflow `heavy-results` (`workflow_name`), so a run of one suite by itself
-gives no result; with `--commit <sha>` the run stood on that commit; no job of the definition is missing and
+on the branch develop (`head_branch`), of the workflow `heavy-results` (`workflow_name`), so a run of one suite by
+itself gives no result; with `--commit <sha>` the run stood on that commit; no job of the definition is missing and
 `total_count`, where given, is the number of jobs, so no page is; and of a job in several attempts within one list the
 last one counts (`run_attempt`). A list that breaks one of these is refused. A job names neither the event, the file of
 its workflow nor the repository of its branch, so nothing here checks them: only `--commit` tells a run of develop from
