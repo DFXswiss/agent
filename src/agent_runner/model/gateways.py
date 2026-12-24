@@ -1264,18 +1264,20 @@ def subscribe(context: Any) -> None:
     found.subscribed = True
 
 
-async def hand_over(context: Any, record_id: str, version: int, token: str) -> None:
+async def hand_over(context: Any, record_id: str, version: int, token: str, expires_at: str | None = None) -> None:
     """A renewal of this device (`quota.renewal`, module docstring): the new token of the shared subscription
-    `sub-<record_id>` becomes the pool's entry with the identity of the record version that will hold it, and the
-    sessions bound to it are provisioned at once. Without a pool, without that entry, with a token the pool would not
-    take, or without the session area nothing happens: the pool reads the record once the hub has it."""
+    `sub-<record_id>` becomes the pool's entry with the identity of the record version that will hold it and its end
+    (`expires_at`), and the sessions bound to it are provisioned at once. Without a pool, without that entry, with a
+    token the pool would not take, or without the session area nothing happens: the pool reads the record once the hub
+    has it. A token that expires within the margin is published to nobody (`operator.renewed`): the end it brings
+    stays, so the former token of the entry is not handed out either, and the verified use of the record stays."""
     pool = operator.pool_for(context)
     service = running_service(context)
     name = operator.SHARED_PREFIX + record_id
     if pool is None or service is None or name not in pool.shared or operator.parse_token(token.encode()) is None:
         return
-    pool.shared[name] = operator.Entry((0, 0, version, 0), token, None)
-    pool.expires.pop(name, None)  # the former token's expiry; the record that holds the new one brings its own
+    if not operator.renewed(pool, name, operator.Entry((0, 0, version, 0), token, None), expires_at):
+        return
     env = service.env
     for session in await live_sessions(env, set(service.tasks), RENEWED):
         if pool.bindings.get(session.id) == name:

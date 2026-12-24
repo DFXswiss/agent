@@ -728,6 +728,16 @@ def _published(pool: Pool, name: str, entry: Entry, use: Use, expiry: float | No
     return True
 
 
+def renewed(pool: Pool, name: str, entry: Entry, expires_at: str | None) -> bool:
+    """The token a renewal of this device hands over (`model.gateways.hand_over`) under the rule of an opened record
+    (`_published`): it enters the pool with its end (`expires_at` of the renewal) only when it has not expired, and the
+    verified sealed use of its record stays whatever the token is - so a renewed token that expires within
+    `EXPIRY_MARGIN_S` is never handed out (`Pool.current`; Review 2 of #2371 at 016dd173, finding 1). False without a
+    verified use of the record."""
+    use = pool.uses.get(name)
+    return use is not None and _published(pool, name, entry, use, _expiry(expires_at))
+
+
 def _expired(pool: Pool, name: str) -> bool:
     """The entry's token expired and the hub had nothing newer: no entry (logged once per expiry), but the record was
     verified, so its sealed use stays (`Pool.lapsed`)."""

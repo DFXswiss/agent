@@ -1262,6 +1262,42 @@ def test_a_full_login_serves_its_access_token_and_a_renewal_replaces_it(
     run(store_dsn, body)
 
 
+def test_a_token_a_renewal_hands_over_within_the_margin_is_never_handed_out(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2371 at 016dd173, finding 1, through the real records, the real `refresh_shared` and the real
+    store: the pool holds version 1 of the shared entry `A` with its verified use, read from the device's copy. A
+    renewal of this device hands over a token whose `expires_in` was 30 seconds, inside `operator.EXPIRY_MARGIN_S`
+    (`gateways.hand_over` with its `expires_at`), and the hub has no newer version yet. Neither the hand-over nor the
+    refresh after it hands out a token (`Pool.current` None), and the verified use of `A` stays, so its release is not
+    ended. Red before: the hand-over dropped the expiry and published the token, which the refresh then kept."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        now = time.time()
+        full = {
+            **subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}),
+            "kind": "oauth_login",
+            "refresh_token": "refresh-token-never-for-a-guest-0123456789",
+            "expires_at": time_text(now + 3600),
+        }
+        record = hub.add(full, owner=ALICE)
+        listing(monkeypatch, [(record, ALICE)])
+        pool = await operator.refreshed(context)
+        assert pool is not None
+        name = "sub-" + record
+        assert pool.current(name) == (VALID, (0, 0, 1, 0))
+        pool.wall = lambda: now
+        await gateways.hand_over(context, record, 2, token(8), time_text(now + 30))
+        assert pool.current(name) is None
+        assert pool.uses[name].version == 1
+        await operator.refresh_shared(context, pool)
+        assert pool.current(name) is None
+        assert (name in pool.uses, name in pool.lapsed, pool.ended(name, ORG)) == (True, True, False)
+
+    run(store_dsn, body)
+
+
 def test_an_expired_token_is_never_handed_out_from_the_device_copy(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
