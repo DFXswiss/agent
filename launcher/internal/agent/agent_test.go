@@ -367,8 +367,9 @@ func TestTheFaultsOfTheContract(t *testing.T) {
 	if faultOf(w.result(t, first)) != "" || faultOf(w.result(t, second)) != "exists" {
 		t.Fatal("a second start of a VM must fail exists")
 	}
-	// a held file whose bytes are not the image's is removed, and no order of this revision names an address to fetch
-	// the image from (#2231 adds one), so the start fails image_fetch, as one of an image the launcher does not hold
+	// a held file whose bytes are not the image's is replaced only by a checked fetch, and no order of this revision
+	// names an address to fetch the image from (#2231 adds one), so the file stays and the start fails image_fetch, as
+	// one of an image the launcher does not hold
 	wrong := strings.Repeat("1", 64)
 	write(t, w.agent.Images.Path(wrong), "other bytes")
 	wrongHeld := w.order(t, "start", map[string]any{
@@ -385,8 +386,8 @@ func TestTheFaultsOfTheContract(t *testing.T) {
 			t.Fatalf("%s gave %+v", name, got)
 		}
 	}
-	if _, err := os.Lstat(w.agent.Images.Path(wrong)); err == nil {
-		t.Fatal("a held file that is not the image stayed")
+	if raw, err := os.ReadFile(w.agent.Images.Path(wrong)); err != nil || string(raw) != "other bytes" {
+		t.Fatal("a held file that is not the image was removed without a checked fetch to replace it")
 	}
 	unsigned, _ := json.Marshal(map[string]any{"schema": orders.SchemaOrder, "id": "0193002d-0000-7000-8000-000000000999"})
 	w.hub.orders = append(w.hub.orders, unsigned)

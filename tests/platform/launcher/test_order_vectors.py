@@ -15,7 +15,9 @@ period, the grace for a result, the time an order is handed out, the queue bound
 closed faults in their order; the sizes of a start, its reserve, the boot data, the tail of a result and the bounds of
 an evidence snapshot (`agent_hub.launcher`, `contracts/`); and the longest pause a Retry-After of the hub asks for
 (`agent_runner.sync.http`). The reserve of a start is the hub's one value (`orders.RESERVE_GIB`) in every start it
-serves, never a producer's.
+serves, never a producer's. The runner's hub origin and busy share (`agent_runner.sync.http.hub_origin`,
+`agent_runner.vm.hostload.busy_pct` and `percent`) are written as vector files the Go tests read and compared here
+with the runner's functions byte for byte; the script writes them anew as well.
 """
 
 from __future__ import annotations
@@ -40,7 +42,8 @@ from agent_hub.errors import ERROR_STATUSES
 from agent_hub.launcher import models, orders
 from agent_hub.launcher.models import PARAMS
 from agent_runner import identity as runner_identity
-from agent_runner.sync.http import RETRY_AFTER_MAX_S
+from agent_runner.sync.http import RETRY_AFTER_MAX_S, hub_origin
+from agent_runner.vm.hostload import MACH_WRAP, CpuTicks, busy_pct, percent
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "contracts" / "launcher" / "objects.json"
@@ -117,6 +120,94 @@ def text() -> str:
 
 def test_the_committed_vectors_are_the_hubs_signed_orders() -> None:
     assert json.loads(VECTORS.read_text(encoding="utf-8")) == vectors()
+
+
+ORIGINS = ROOT / "launcher" / "internal" / "config" / "testdata" / "origins.json"
+LOAD = ROOT / "launcher" / "internal" / "host" / "testdata" / "load.json"
+ORIGIN_URLS = (
+    "https://hub.example",
+    "https://Hub.Example/",
+    "HTTPS://hub.example",
+    "https://hub.example:443",
+    "https://hub.example:443/",
+    "https://hub.example:8443",
+    "http://127.0.0.1:8080",
+    "http://localhost:80",
+    "http://[::1]:8000",
+    "https://user@hub.example",
+    "https://hub.example/v1",
+    "https://hub.example?x=1",
+    "https://hub.example#top",
+    "https://hub.example/?",
+    "ftp://hub.example",
+)
+"""The hub URLs of launcher/internal/config's Origin vectors: the default port left out, the host in lower case, an
+IPv6 address in brackets, a loopback test hub over HTTP, and URLs the runner refuses."""
+BUSY: tuple[tuple[CpuTicks, CpuTicks], ...] = (
+    (CpuTicks(100, 200), CpuTicks(150, 300)),
+    (CpuTicks(0, 0), CpuTicks(1, 8)),
+    (CpuTicks(0, 0), CpuTicks(2, 3)),
+    (CpuTicks(0, 0), CpuTicks(10, 10)),
+    (CpuTicks(0, 0), CpuTicks(0, 10)),
+    (CpuTicks(5, 10), CpuTicks(5, 10)),
+    (CpuTicks(5, 10), CpuTicks(4, 12)),
+    (CpuTicks(5, 10), CpuTicks(6, 9)),
+    (CpuTicks(0, 0), CpuTicks(10, 5)),
+    (CpuTicks(4294967200, 4294967000, MACH_WRAP), CpuTicks(40, 400, MACH_WRAP)),
+    (CpuTicks(7, 9, MACH_WRAP), CpuTicks(7, 9, MACH_WRAP)),
+    (CpuTicks(0, 4294967290, MACH_WRAP), CpuTicks(10, 2, MACH_WRAP)),
+)
+"""The readings of launcher/internal/host's BusyPct vectors: counters that grow, stand still, go back or move less in
+total than in idle, and Mach counters that wrap at 2^32."""
+PERCENTS = ((0, 1), (1, 2), (1, 200), (1, 201), (2, 3), (3, 8), (397, 400), (199, 200), (16384, 16384), (5, 4))
+"""The parts and wholes of launcher/internal/host's Percent vectors: the rounding half up and the bound of 100."""
+
+
+def dumped(data: dict[str, Any]) -> str:
+    """A vector file's text: the form of the committed files, compared byte for byte."""
+    return json.dumps(data, indent=1, sort_keys=True) + "\n"
+
+
+def origin_vectors() -> dict[str, Any]:
+    """The origins `agent_runner.sync.http.hub_origin` gives (null: it refuses the URL)."""
+    found: list[dict[str, Any]] = []
+    for url in ORIGIN_URLS:
+        try:
+            origin = hub_origin(url)
+        except ValueError:
+            found.append({"url": url, "origin": None, "host": None})
+            continue
+        found.append({"url": url, "origin": origin.base_url, "host": origin.host})
+    return {
+        "comment": "the origins agent_runner.sync.http.hub_origin gives (base_url and host; null: it refuses the URL) "
+        "(tests/platform/launcher/test_order_vectors.py)",
+        "origins": found,
+    }
+
+
+def _reading(ticks: CpuTicks) -> dict[str, Any]:
+    return {"idle": ticks.idle, "total": ticks.total, "wrap": ticks.wrap}
+
+
+def load_vectors() -> dict[str, Any]:
+    """What `busy_pct` and `percent` of `agent_runner.vm.hostload` give (busy_pct null: no measurement)."""
+    return {
+        "comment": "busy_pct and percent of agent_runner.vm.hostload (busy_pct null: no measurement) "
+        "(tests/platform/launcher/test_order_vectors.py)",
+        "busy": [
+            {"before": _reading(before), "now": _reading(now), "busy_pct": busy_pct(before, now)}
+            for before, now in BUSY
+        ],
+        "percent": [{"part": part, "whole": whole, "percent": percent(part, whole)} for part, whole in PERCENTS],
+    }
+
+
+def test_the_committed_origins_and_loads_are_the_runners() -> None:
+    """launcher/internal/config's Origin and launcher/internal/host's BusyPct and Percent are copies of the runner's
+    `hub_origin`, `busy_pct` and `percent`: their Go tests read these files, and the files are what the runner's
+    functions give, byte for byte."""
+    assert ORIGINS.read_text(encoding="utf-8") == dumped(origin_vectors())
+    assert LOAD.read_text(encoding="utf-8") == dumped(load_vectors())
 
 
 def _checked(kind: str, spec: dict[str, Any], boot: bytes | None) -> dict[str, Any]:
@@ -406,7 +497,7 @@ def test_the_reports_figures_and_the_hubs_answers_keep_their_contracts() -> None
     assert bound == open_orders["properties"]["open_orders"]["maximum"] == listed["properties"]["orders"]["maxItems"]
     assert bound == orders.QUEUE_MAX
     assert open_orders["properties"]["open_orders"]["minimum"] == 0
-    assert "*answer.OpenOrders >= 0 && *answer.OpenOrders <= OpenOrdersMax" in agent
+    assert "*open < 0 || *open > OpenOrdersMax" in agent
     assert "len(*answer.Orders) > OpenOrdersMax" in agent
     states = result["properties"]["state"]["enum"]
     assert _go_strings(agent, "ResultStates") == states == [orders.DONE, orders.FAILED, orders.EXPIRED]
@@ -580,14 +671,15 @@ def test_the_launchers_calls_of_the_hub_are_the_hubs() -> None:
     index = json.loads((ROOT / "contracts/api/INDEX.json").read_text(encoding="utf-8"))["endpoints"]
     routes = {(row["method"], row["path"]) for row in index if row["path"].startswith("/v1/device/launcher/")}
     assert _go_routes(agent) == routes
+    # the answer of a report and of a result is read with hub.Fields (exactly its one member), the orders by their tags
     answers = (
-        ("device-launcher-report.response", "open_orders"),
-        ("device-launcher-orders.response", "orders"),
-        ("device-launcher-orders.response", "report_s"),
-        ("device-launcher-result.response", "state"),
+        ("device-launcher-report.response", "open_orders", 'hub.Fields(answer, "open_orders")'),
+        ("device-launcher-orders.response", "orders", 'json:"orders"'),
+        ("device-launcher-orders.response", "report_s", 'json:"report_s"'),
+        ("device-launcher-result.response", "state", 'hub.Fields(answer, "state")'),
     )
-    for schema, field in answers:
-        assert f'json:"{field}"' in agent, field
+    for schema, field, read in answers:
+        assert read in agent, field
         api = json.loads((ROOT / "contracts/api" / f"{schema}.json").read_text(encoding="utf-8"))
         assert field in api["properties"], (schema, field)
     sent = re.findall(r'request\.Header\.Set\("(Agent-[\w-]+)"', client)
@@ -617,9 +709,11 @@ def test_the_launchers_calls_of_the_hub_are_the_hubs() -> None:
     assert canonical, "canonical.go names no maxSafe"
     assert (1 << int(canonical.group(1))) - 1 == MAX_SAFE_INTEGER
     common = json.loads((ROOT / "contracts/common.json").read_text(encoding="utf-8"))["$defs"]
-    unknown = re.search(r'refused\.Error = "(\w+)"', client)
-    assert unknown, "client.go names no code for an unreadable error"
-    assert re.fullmatch(common["error_code"]["pattern"], unknown.group(1))
+    refusal_code = re.search(r"^func refusalCode\(.*?^\}", client, re.M | re.S)
+    assert refusal_code, "client.go reads no code of a refusal"
+    unknown = set(re.findall(r'return "(\w+)"', refusal_code.group(0)))
+    assert len(unknown) == 1, "client.go names no one code for an unreadable error"
+    assert re.fullmatch(common["error_code"]["pattern"], unknown.pop())
     main = (ROOT / "launcher/cmd/agent-launcher/main.go").read_text(encoding="utf-8")
     version = re.search(r'^var version = "([^"]+)"$', main, re.M)
     report = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["report"]["properties"]
@@ -709,4 +803,6 @@ def test_the_vectors_cover_every_kind_and_one_kind_the_launcher_refuses() -> Non
 if __name__ == "__main__":
     VECTORS.parent.mkdir(parents=True, exist_ok=True)
     VECTORS.write_text(text(), encoding="utf-8")
+    ORIGINS.write_text(dumped(origin_vectors()), encoding="utf-8")
+    LOAD.write_text(dumped(load_vectors()), encoding="utf-8")
     sys.exit(0)

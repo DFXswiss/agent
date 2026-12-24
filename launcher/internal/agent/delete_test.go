@@ -244,10 +244,14 @@ func TestOversizedKernelReadingsAreGivenAtTheContractsBoundAndDelivered(t *testi
 	}
 }
 
-// A signed answer outside the report's contract - no open_orders, or one beyond OpenOrdersMax - shows no acceptance:
-// the snapshot stays pending, also across a restart, until an answer of the contract comes.
+// A signed answer outside the report's contract - no open_orders, one beyond OpenOrdersMax, or not exactly the object
+// with the one member `open_orders` (another member beside it, the name in another case, the member twice, an array)
+// - shows no acceptance: the snapshot stays pending, also across a restart, until an answer of the contract comes.
 func TestASnapshotStaysPendingAfterAnAnswerOutsideTheContract(t *testing.T) {
-	for _, answer := range []string{`{}`, `{"open_orders":33}`, `{"open_orders":-1}`, `{"open_orders":null}`} {
+	for _, answer := range []string{
+		`{}`, `{"open_orders":33}`, `{"open_orders":-1}`, `{"open_orders":null}`, `{"open_orders":0,"extra":1}`,
+		`{"Open_Orders":0}`, `{"open_orders":0,"open_orders":0}`, `[0]`,
+	} {
 		w := newWorld(t)
 		w.withLog(t)
 		taker := watchdog.NewTaker(w.agent.Log)

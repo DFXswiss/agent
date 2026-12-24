@@ -1,0 +1,80 @@
+{
+ "comment": "the origins agent_runner.sync.http.hub_origin gives (base_url and host; null: it refuses the URL) (tests/platform/launcher/test_order_vectors.py)",
+ "origins": [
+  {
+   "host": "hub.example",
+   "origin": "https://hub.example",
+   "url": "https://hub.example"
+  },
+  {
+   "host": "hub.example",
+   "origin": "https://hub.example",
+   "url": "https://Hub.Example/"
+  },
+  {
+   "host": "hub.example",
+   "origin": "https://hub.example",
+   "url": "HTTPS://hub.example"
+  },
+  {
+   "host": "hub.example",
+   "origin": "https://hub.example",
+   "url": "https://hub.example:443"
+  },
+  {
+   "host": "hub.example",
+   "origin": "https://hub.example",
+   "url": "https://hub.example:443/"
+  },
+  {
+   "host": "hub.example:8443",
+   "origin": "https://hub.example:8443",
+   "url": "https://hub.example:8443"
+  },
+  {
+   "host": "127.0.0.1:8080",
+   "origin": "http://127.0.0.1:8080",
+   "url": "http://127.0.0.1:8080"
+  },
+  {
+   "host": "localhost",
+   "origin": "http://localhost",
+   "url": "http://localhost:80"
+  },
+  {
+   "host": "[::1]:8000",
+   "origin": "http://[::1]:8000",
+   "url": "http://[::1]:8000"
+  },
+  {
+   "host": null,
+   "origin": null,
+   "url": "https://user@hub.example"
+  },
+  {
+   "host": null,
+   "origin": null,
+   "url": "https://hub.example/v1"
+  },
+  {
+   "host": null,
+   "origin": null,
+   "url": "https://hub.example?x=1"
+  },
+  {
+   "host": null,
+   "origin": null,
+   "url": "https://hub.example#top"
+  },
+  {
+   "host": null,
+   "origin": null,
+   "url": "https://hub.example/?"
+  },
+  {
+   "host": null,
+   "origin": null,
+   "url": "ftp://hub.example"
+  }
+ ]
+}

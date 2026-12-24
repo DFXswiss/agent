@@ -202,6 +202,39 @@ func TestTheOutstandingSnapshotsAreBounded(t *testing.T) {
 	}
 }
 
+// Nine snapshots drop the first from the queue; the acknowledgement of the second then makes room, and a restart must
+// not bring the dropped first one back: the log is replayed with the queue's eviction before its acknowledgements.
+func TestASnapshotTheQueueDroppedNeverReturnsAfterARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "launcher.log")
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	current := taker(t, path, &now, storm(2))
+	var times []string
+	for i := 0; i < MaxPending+1; i++ {
+		now = now.Add(Every)
+		if !current.Take("deadline") {
+			t.Fatalf("snapshot %d was not taken", i+1)
+		}
+		times = append(times, now.UTC().Format(timeLayout))
+	}
+	if current.Pending().TakenAt != times[1] {
+		t.Fatalf("the oldest waiting snapshot is %s, not the second", current.Pending().TakenAt)
+	}
+	current.Acknowledge(current.Pending())
+	if current.Outstanding() != MaxPending-1 || current.Pending().TakenAt != times[2] {
+		t.Fatalf("%d wait, the first taken at %s", current.Outstanding(), current.Pending().TakenAt)
+	}
+	current.Log.Close()
+	again := restarted(t, path, &now)
+	if again.Outstanding() != MaxPending-1 || again.Pending().TakenAt != times[2] {
+		t.Fatalf("after a restart %d wait, the first taken at %s", again.Outstanding(), again.Pending().TakenAt)
+	}
+	for _, waiting := range again.pending {
+		if waiting.TakenAt == times[0] || waiting.TakenAt == times[1] {
+			t.Fatalf("the snapshot taken at %s returned after the restart", waiting.TakenAt)
+		}
+	}
+}
+
 func TestTheSnapshotMatchesTheContract(t *testing.T) {
 	now := time.Date(2026, 12, 22, 23, 22, 38, 123e6, time.UTC)
 	evidence := Build(storm(3), host.Kernel{FilesOpen: 1, FilesCeiling: 2, ProcsCeiling: 3, ProcsCeilingPerUID: 4}, "watchdog", now)

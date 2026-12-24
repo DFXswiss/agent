@@ -17,22 +17,55 @@
 #                         files of the UID fails or finds one. A failed deletion of the account or its group ends the
 #                         script with the error of dscl.
 #
+# Any other argument, or more than one, ends it with exit 2 before it ends or removes anything. Before the program and
+# its files go, the launcher's job must be gone from launchd: a job that launchd does not know (`launchctl print` ends
+# with 113, "could not find service") was not loaded; a loaded one is booted out, and launchctl print is asked again
+# once a second, at most UNLOAD_TRIES times, until it ends with 113. A job still loaded then, or an inspection that
+# ends with anything but 0 or 113, ends the script with exit 1 before anything is removed. The 113 and the time an
+# unload takes are not yet observed on a device: runbooks/launcher.md section 5 names what to confirm there first.
+#
 # LAUNCHER_TEST_ROOT (tests only, tests/platform/launcher/test_script_scenarios.py) puts every removed path below a
 # scratch directory.
 set -eu
 [ "$(id -u)" = 0 ] || { echo "uninstall.sh: run as root" >&2; exit 2; }
+# the arguments before anything is ended or removed: none, or --vms alone
+usage() {
+	echo "uninstall.sh: $*; usage: uninstall.sh [--vms]; nothing was ended or removed" >&2
+	exit 2
+}
+case $# in
+0) vms=0 ;;
+1)
+	[ "$1" = --vms ] || usage "the one argument is --vms, not $1"
+	vms=1
+	;;
+*) usage "at most one argument" ;;
+esac
 uid=470
 gid=470
 name=_agentlauncher
 root=${LAUNCHER_TEST_ROOT:-}
 home=$root/var/db/dfx-agent-launcher
 plist=$root/Library/LaunchDaemons/swiss.dfx.agent-launcher.plist
-vms=0
-[ "${1:-}" != --vms ] || vms=1
+label=system/swiss.dfx.agent-launcher
+# the answer of launchctl print for a service launchd does not know, and how often it is asked after the bootout
+absent=113
+UNLOAD_TRIES=10
 
 refuse() {
 	echo "uninstall.sh: $*; the account stays" >&2
 	exit 1
+}
+# kept: the job could not be shown gone, so nothing is removed
+kept() {
+	echo "uninstall.sh: $*; nothing was removed" >&2
+	exit 1
+}
+# loaded: launchctl print's exit for the job (0 loaded, 113 absent, anything else a failed inspection)
+loaded() {
+	answer=0
+	launchctl print "$label" > /dev/null 2>&1 || answer=$?
+	echo "$answer"
 }
 
 # the names that hold an ID, and the IDs that a name holds (one line each)
@@ -70,7 +103,30 @@ if [ "$vms" = 1 ]; then
 		refuse "the group $name has GID $(echo $group_gid), not $gid; nothing was ended"
 fi
 
-launchctl bootout system "$plist" 2>/dev/null || true
+# the job goes first, and only a job launchd shows gone lets the program and its files go
+state=$(loaded)
+case $state in
+"$absent") echo "uninstall.sh: the job $label was not loaded" ;;
+0)
+	booted=0
+	launchctl bootout system "$plist" || booted=$?
+	tries=0
+	while :; do
+		state=$(loaded)
+		case $state in
+		"$absent") break ;;
+		0) ;;
+		*) kept "launchctl print $label ended with $state after the bootout" ;;
+		esac
+		tries=$((tries + 1))
+		[ "$tries" -lt "$UNLOAD_TRIES" ] ||
+			kept "the job $label is still loaded after its bootout (bootout ended with $booted; asked $tries times)"
+		sleep 1
+	done
+	echo "uninstall.sh: the job $label was booted out"
+	;;
+*) kept "launchctl print $label ended with $state: whether the job is loaded is unknown" ;;
+esac
 rm -f "$plist"
 rm -rf "$root/opt/dfx-agent-launcher" "$root/Library/Application Support/DFXAgentLauncher"
 if [ "$vms" = 0 ]; then

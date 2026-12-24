@@ -114,6 +114,56 @@ func TestAnAnswerTheLauncherMustNotBelieveIsAnError(t *testing.T) {
 	}
 }
 
+// A signed 404 names its code only with the hub's one error body: `error` with a code and at most `detail` with an
+// object, each once, in that case, and nothing after it. Any other body is the code `unknown`, so no such refusal is
+// taken for the final not_found of a result.
+func TestARefusalNamesItsCodeOnlyWithTheHubsErrorBody(t *testing.T) {
+	client, double, _ := answeringClient(t)
+	for _, c := range []struct{ body, want string }{
+		{`{"error":"not_found"}`, "not_found"},
+		{`{"error":"not_found","detail":{"order":"x"}}`, "not_found"},
+		{` {"detail":{},"error":"not_found"} `, "not_found"},
+		{`{"error":"not_found","extra":1}`, "unknown"},
+		{`{"Error":"not_found"}`, "unknown"},
+		{`{"ERROR":"not_found"}`, "unknown"},
+		{`{"error":"not_found","error":"not_found"}`, "unknown"},
+		{`{"error":"not_found"}{}`, "unknown"},
+		{`{"error":"not_found"} x`, "unknown"},
+		{`{"error":"not_found","detail":"x"}`, "unknown"},
+		{`{"error":"not_found","detail":{},"detail":{}}`, "unknown"},
+		{`{"error":null}`, "unknown"},
+		{`{"error":1}`, "unknown"},
+		{`["not_found"]`, "unknown"},
+		{`{}`, "unknown"},
+		{``, "unknown"},
+		{`{"error":"not_found"`, "unknown"},
+		{`{"error":"not_found","detail":{"a":1},"x":null}`, "unknown"},
+	} {
+		double.next = answer{status: 404, body: c.body}
+		err := client.Call(context.Background(), "POST", "/v1/device/launcher/orders/x/result", map[string]any{}, nil)
+		var refusal *Refusal
+		if !errors.As(err, &refusal) || refusal.Status != 404 || refusal.Code != c.want {
+			t.Errorf("%q gave %v, want the code %s", c.body, err, c.want)
+		}
+	}
+}
+
+// Fields reads exactly one object of the listed names, each once and in their case, with nothing after it.
+func TestFieldsTakeOnlyTheExactShape(t *testing.T) {
+	if fields, ok := Fields([]byte(`{"state":"done"}`), "state"); !ok || string(fields["state"]) != `"done"` {
+		t.Fatalf("%v %v", fields, ok)
+	}
+	if fields, ok := Fields([]byte(`{}`), "state"); !ok || len(fields) != 0 {
+		t.Fatalf("an empty object gave %v %v", fields, ok)
+	}
+	for _, body := range []string{`{"state":"done","other":1}`, `{"State":"done"}`, `{"state":"done","state":"done"}`,
+		`{"state":"done"} {}`, `{"state":"done"}]`, `"done"`, `null`, ``, `{"state":}`} {
+		if _, ok := Fields([]byte(body), "state"); ok {
+			t.Errorf("%q was taken", body)
+		}
+	}
+}
+
 func TestARequestThatCannotBeBuiltOrSentIsAnError(t *testing.T) {
 	client, double, server := answeringClient(t)
 	double.next = answer{status: 200, body: `{}`}

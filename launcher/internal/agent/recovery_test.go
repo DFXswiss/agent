@@ -20,6 +20,7 @@ import (
 	"github.com/DFXswiss/agent/launcher/internal/orders"
 	"github.com/DFXswiss/agent/launcher/internal/state"
 	"github.com/DFXswiss/agent/launcher/internal/watchdog"
+	"github.com/DFXswiss/agent/launcher/internal/whole"
 )
 
 const (
@@ -139,6 +140,34 @@ func TestTheStartRemovesTheTemplatesAndTheOldMarkersAndKeepsTheYoungOnes(t *test
 	}
 	if strings.Join(names, " ") != "notes vm-0000000a.order vm-0000000c.delete" {
 		t.Fatalf("left %v", names)
+	}
+}
+
+// A launcher that ended while it replaced a file of its own (writeWhole) left only the temporary file beside it: the
+// file itself is the previous complete one, and the next start removes the temporary files beside an instance and in
+// the run directory, so the order's ID beside the VM is the one it was.
+func TestAnInterruptedReplacementLeavesThePreviousFile(t *testing.T) {
+	w := newWorld(t)
+	w.withLog(t)
+	vm := "vm-0000abce"
+	id := w.start(t, vm)
+	w.settle(t)
+	dir := filepath.Join(w.agent.Config.LimaHome(), vm)
+	left := []string{
+		filepath.Join(dir, whole.TempPrefix+state.OrderFile+"-4711"),
+		filepath.Join(w.agent.Config.Run(), whole.TempPrefix+vm+deleteSuffix+"-4712"),
+	}
+	for _, path := range left {
+		write(t, path, "0193002d-00")
+	}
+	w.again(t)
+	for _, path := range left {
+		if _, err := os.Lstat(path); err == nil {
+			t.Fatalf("%s stayed", path)
+		}
+	}
+	if got := state.ReadInstance(dir, vm).Order; got != id {
+		t.Fatalf("the instance names the order %q", got)
 	}
 }
 

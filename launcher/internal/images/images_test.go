@@ -230,10 +230,20 @@ func TestAFetchItsDeadlineCutShortIsTheDeadline(t *testing.T) {
 	}
 }
 
-// Two overlapping starts of one image: the first holds the checked file for its create, the second's check fails - it
-// declares another size, or the read of the disk fails. The second never removes or replaces the file while the first
-// holds it: it waits within its deadline and fails ErrDeadline, the file stays as it is; once the first let go, the
-// second proceeds.
+// otherBytes is a reading of a file whose bytes are not the image's (a held file that changed on the disk).
+func otherBytes(_ context.Context, _ string) (string, int64, error) {
+	return sum([]byte("other bytes")), int64(len("the image")), nil
+}
+
+// failingRead is a reading of the disk that failed for another reason than the deadline.
+func failingRead(context.Context, string) (string, int64, error) {
+	return "", 0, errors.New("read: input/output error")
+}
+
+// Two overlapping starts of one image: the first holds the checked file for its create. A second whose check proves
+// nothing against the file - a read that fails, or the order's SHA-256 with another size - fails at once and leaves the
+// file as it is. A second whose check finds other bytes never replaces the file while the first holds it: it waits
+// within its deadline and fails ErrDeadline; once the first let go, it replaces the file with a checked fetch.
 func TestAStartWhoseCheckFailedNeverRemovesAnImageAnotherStartHolds(t *testing.T) {
 	body := []byte("the image")
 	s, fetches := store(t, body, 1<<40)
@@ -241,20 +251,20 @@ func TestAStartWhoseCheckFailedNeverRemovesAnImageAnotherStartHolds(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	failing := func(context.Context, string, string, int64) (bool, error) {
-		return false, errors.New("read: input/output error")
-	}
 	for _, c := range []struct {
-		name  string
-		size  int64
-		check func(ctx context.Context, path, sha string, size int64) (bool, error)
+		name    string
+		size    int64
+		measure func(ctx context.Context, path string) (string, int64, error)
+		timeout time.Duration
+		want    error
 	}{
-		{"another size", int64(len(body)) + 1, nil},
-		{"a failed read", int64(len(body)), failing},
+		{"another size", int64(len(body)) + 1, nil, time.Minute, ErrDigest},
+		{"a failed read", int64(len(body)), failingRead, time.Minute, ErrFetch},
+		{"other bytes", int64(len(body)), otherBytes, 150 * time.Millisecond, ErrDeadline},
 	} {
-		s.check = c.check
-		_, _, err := s.Ensure(context.Background(), sum(body), c.size, orderReserve, address, 150*time.Millisecond)
-		if !errors.Is(err, ErrDeadline) {
+		s.measure = c.measure
+		_, _, err := s.Ensure(context.Background(), sum(body), c.size, orderReserve, address, c.timeout)
+		if !errors.Is(err, c.want) || (c.want != ErrDeadline && errors.Is(err, ErrDeadline)) {
 			t.Fatalf("%s: the second start gave %v", c.name, err)
 		}
 		data, readErr := os.ReadFile(path)
@@ -262,13 +272,13 @@ func TestAStartWhoseCheckFailedNeverRemovesAnImageAnotherStartHolds(t *testing.T
 			t.Fatalf("%s: the held image was removed or replaced: %v, %d fetches", c.name, readErr, fetches.Load())
 		}
 	}
-	// the next read of the held file fails once; the reads of the fetch after it succeed
+	// the next reading of the held file finds other bytes once; the readings of the fetch after it are the disk's
 	var reads atomic.Int32
-	s.check = func(ctx context.Context, path, sha string, size int64) (bool, error) {
+	s.measure = func(ctx context.Context, path string) (string, int64, error) {
 		if reads.Add(1) == 1 {
-			return failing(ctx, path, sha, size)
+			return otherBytes(ctx, path)
 		}
-		return matches(ctx, path, sha, size)
+		return digestOf(ctx, path)
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -281,12 +291,44 @@ func TestAStartWhoseCheckFailedNeverRemovesAnImageAnotherStartHolds(t *testing.T
 	case <-time.After(100 * time.Millisecond):
 	}
 	release()
-	// the first let go: the second removes the file it could not read and fetches it anew
+	// the first let go: the second fetches the image and renames the checked bytes over the file
 	if err := <-done; err != nil {
 		t.Fatalf("the second start after the first let go: %v", err)
 	}
 	if fetches.Load() != 2 {
 		t.Fatalf("%d fetches", fetches.Load())
+	}
+}
+
+// A read of a held image that fails for another reason than the deadline while no start holds it: the image may well
+// be valid, so it stays, nothing is fetched and the start fails ErrFetch at once. A held image with the order's SHA-256
+// and another size stays as well: the order is inconsistent, and the start fails ErrDigest.
+func TestAnInconclusiveCheckKeepsTheHeldImage(t *testing.T) {
+	body := []byte("the image")
+	s, fetches := store(t, body, 1<<40)
+	if _, err := ensure(s, sum(body), int64(len(body)), address, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		size    int64
+		measure func(ctx context.Context, path string) (string, int64, error)
+		want    error
+	}{
+		{"a failed read", int64(len(body)), failingRead, ErrFetch},
+		{"another size", int64(len(body)) + 7, nil, ErrDigest},
+	} {
+		s.measure = c.measure
+		if _, err := ensure(s, sum(body), c.size, address, time.Minute); !errors.Is(err, c.want) || errors.Is(err, ErrDeadline) {
+			t.Fatalf("%s gave %v", c.name, err)
+		}
+		data, err := os.ReadFile(s.Path(sum(body)))
+		if err != nil || sum(data) != sum(body) || fetches.Load() != 1 {
+			t.Fatalf("%s removed or replaced the held image: %v, %d fetches", c.name, err, fetches.Load())
+		}
+	}
+	if s.Tracked() != 0 || s.Reserved() != 0 {
+		t.Fatalf("%d digests tracked, %d bytes reserved", s.Tracked(), s.Reserved())
 	}
 }
 
@@ -484,10 +526,10 @@ func TestAnInterruptedHashRemovesNothing(t *testing.T) {
 	}
 	parent, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s.check = func(ctx context.Context, path, sha string, size int64) (bool, error) {
+	s.measure = func(ctx context.Context, _ string) (string, int64, error) {
 		cancel()
 		<-ctx.Done()
-		return false, ctx.Err()
+		return "", 0, ctx.Err()
 	}
 	if _, _, err := s.Ensure(parent, sum(body), int64(len(body)), orderReserve, address, time.Minute); !errors.Is(err, ErrFetch) {
 		t.Fatalf("an interrupted check gave %v", err)
@@ -500,14 +542,14 @@ func TestAnInterruptedHashRemovesNothing(t *testing.T) {
 	checks := 0
 	stop, end := context.WithCancel(context.Background())
 	defer end()
-	other.check = func(ctx context.Context, path, sha string, size int64) (bool, error) {
+	other.measure = func(ctx context.Context, path string) (string, int64, error) {
 		checks++
 		if checks == 1 {
-			return matches(ctx, path, sha, size)
+			return digestOf(ctx, path)
 		}
 		end()
 		<-ctx.Done()
-		return false, ctx.Err()
+		return "", 0, ctx.Err()
 	}
 	if _, _, err := other.Ensure(stop, sum(body), int64(len(body)), orderReserve, address, time.Minute); !errors.Is(err, ErrFetch) {
 		t.Fatalf("%v", err)

@@ -1,0 +1,213 @@
+{
+ "busy": [
+  {
+   "before": {
+    "idle": 100,
+    "total": 200,
+    "wrap": null
+   },
+   "busy_pct": 50,
+   "now": {
+    "idle": 150,
+    "total": 300,
+    "wrap": null
+   }
+  },
+  {
+   "before": {
+    "idle": 0,
+    "total": 0,
+    "wrap": null
+   },
+   "busy_pct": 88,
+   "now": {
+    "idle": 1,
+    "total": 8,
+    "wrap": null
+   }
+  },
+  {
+   "before": {
+    "idle": 0,
+    "total": 0,
+    "wrap": null
+   },
+   "busy_pct": 33,
+   "now": {
+    "idle": 2,
+    "total": 3,
+    "wrap": null
+   }
+  },
+  {
+   "before": {
+    "idle": 0,
+    "total": 0,
+    "wrap": null
+   },
+   "busy_pct": 0,
+   "now": {
+    "idle": 10,
+    "total": 10,
+    "wrap": null
+   }
+  },
+  {
+   "before": {
+    "idle": 0,
+    "total": 0,
+    "wrap": null
+   },
+   "busy_pct": 100,
+   "now": {
+    "idle": 0,
+    "total": 10,
+    "wrap": null
+   }
+  },
+  {
+   "before": {
+    "idle": 5,
+    "total": 10,
+    "wrap": null
+   },
+   "busy_pct": null,
+   "now": {
+    "idle": 5,
+    "total": 10,
+    "wrap": null
+   }
+  },
+  {
+   "before": {
+    "idle": 5,
+    "total": 10,
+    "wrap": null
+   },
+   "busy_pct": null,
+   "now": {
+    "idle": 4,
+    "total": 12,
+    "wrap": null
+   }
+  },
+  {
+   "before": {
+    "idle": 5,
+    "total": 10,
+    "wrap": null
+   },
+   "busy_pct": null,
+   "now": {
+    "idle": 6,
+    "total": 9,
+    "wrap": null
+   }
+  },
+  {
+   "before": {
+    "idle": 0,
+    "total": 0,
+    "wrap": null
+   },
+   "busy_pct": null,
+   "now": {
+    "idle": 10,
+    "total": 5,
+    "wrap": null
+   }
+  },
+  {
+   "before": {
+    "idle": 4294967200,
+    "total": 4294967000,
+    "wrap": 4294967296
+   },
+   "busy_pct": 80,
+   "now": {
+    "idle": 40,
+    "total": 400,
+    "wrap": 4294967296
+   }
+  },
+  {
+   "before": {
+    "idle": 7,
+    "total": 9,
+    "wrap": 4294967296
+   },
+   "busy_pct": null,
+   "now": {
+    "idle": 7,
+    "total": 9,
+    "wrap": 4294967296
+   }
+  },
+  {
+   "before": {
+    "idle": 0,
+    "total": 4294967290,
+    "wrap": 4294967296
+   },
+   "busy_pct": null,
+   "now": {
+    "idle": 10,
+    "total": 2,
+    "wrap": 4294967296
+   }
+  }
+ ],
+ "comment": "busy_pct and percent of agent_runner.vm.hostload (busy_pct null: no measurement) (tests/platform/launcher/test_order_vectors.py)",
+ "percent": [
+  {
+   "part": 0,
+   "percent": 0,
+   "whole": 1
+  },
+  {
+   "part": 1,
+   "percent": 50,
+   "whole": 2
+  },
+  {
+   "part": 1,
+   "percent": 1,
+   "whole": 200
+  },
+  {
+   "part": 1,
+   "percent": 0,
+   "whole": 201
+  },
+  {
+   "part": 2,
+   "percent": 67,
+   "whole": 3
+  },
+  {
+   "part": 3,
+   "percent": 38,
+   "whole": 8
+  },
+  {
+   "part": 397,
+   "percent": 99,
+   "whole": 400
+  },
+  {
+   "part": 199,
+   "percent": 100,
+   "whole": 200
+  },
+  {
+   "part": 16384,
+   "percent": 100,
+   "whole": 16384
+  },
+  {
+   "part": 5,
+   "percent": 100,
+   "whole": 4
+  }
+ ]
+}

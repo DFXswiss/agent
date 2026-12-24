@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -159,6 +160,8 @@ func TestALeaderThatEndsLeavesNoMemberOfItsGroup(t *testing.T) {
 	path, pids := double(t)
 	r, _ := runner(path)
 	r.Records = t.TempDir()
+	// the settle that cannot confirm the group's end below waits this bound
+	replace(t, &endLimit, 300*time.Millisecond)
 	if text, err := r.Run(context.Background(), time.Minute, "--tty=false", "leave"); err != nil || text != "left" {
 		t.Fatalf("%q %v", text, err)
 	}
@@ -211,6 +214,108 @@ func TestACallWhoseKillFailsEndsWithinItsBound(t *testing.T) {
 		running, _, _ := r.Budget.Counts()
 		return running == 0
 	})
+}
+
+// leaderOf is the leader the double wrote (the first ID of its file), the ID of the call's group.
+func leaderOf(t *testing.T, pids string) int {
+	t.Helper()
+	raw, _ := os.ReadFile(pids)
+	fields := strings.Fields(string(raw))
+	if len(fields) != 2 {
+		t.Fatalf("the double wrote %q", raw)
+	}
+	leader, _ := strconv.Atoi(fields[0])
+	return leader
+}
+
+// The inspection of the leader for the call's record stalls past the call's deadline: the call ends at its deadline as
+// a deadline failure, its group is killed then and not only once the inspection returns, and the call's place of the
+// budget is given back only after the inspection returned and the group was settled.
+func TestAStalledInspectionEndsTheCallAtItsDeadline(t *testing.T) {
+	path, pids := double(t)
+	r, deadlines := runner(path)
+	r.Records = t.TempDir()
+	stall := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(stall) })
+	replace(t, &startTime, func(int) (string, error) {
+		<-stall
+		return "", errors.New("sysctl stalled")
+	})
+	// the stalled inspection is let go also when the test fails before it does so
+	t.Cleanup(resume)
+	start := time.Now()
+	_, err := r.Run(context.Background(), 300*time.Millisecond, "--tty=false", "hang")
+	if !errors.Is(err, ErrDeadline) || !errors.Is(err, errStalled) || deadlines.Load() != 1 || r.Deadlines() != 1 {
+		t.Fatalf("a call whose inspection stalled gave %v, %d deadlines", err, deadlines.Load())
+	}
+	if elapsed := time.Since(start); elapsed > 300*time.Millisecond+time.Second {
+		t.Fatalf("the call whose inspection stalled took %v", elapsed)
+	}
+	if child := member(t, pids); !gone(child) {
+		t.Fatalf("the child %d of the stalled call lives on", child)
+	}
+	if running, _, _ := r.Budget.Counts(); running != 1 {
+		t.Fatalf("%d places taken before the stalled inspection returned", running)
+	}
+	resume()
+	waitFor(t, "the place of the settled call", func() bool {
+		running, _, _ := r.Budget.Counts()
+		return running == 0
+	})
+	if leader := leaderOf(t, pids); !gone(leader) {
+		t.Fatalf("the leader %d of the stalled call lives on", leader)
+	}
+	if left := records(t, r.Records); len(left) != 0 {
+		t.Fatalf("records left: %v", left)
+	}
+}
+
+// After its leader ended, a member of the call's group lives on past the bound (the kill is lost: the signal double
+// sends no SIGKILL, the probe is the kernel's): the call still ends within the bound, the group's record stays for the
+// next launcher, and the call's place of the budget comes back only after the settle, not when the leader ended. Once
+// the member is gone, a settle confirms it and removes the record.
+func TestAGroupNotGoneAtTheBoundKeepsItsRecord(t *testing.T) {
+	path, pids := double(t)
+	r, _ := runner(path)
+	r.Records = t.TempDir()
+	replace(t, &endLimit, 300*time.Millisecond)
+	replace(t, &signal, func(pid int, sig syscall.Signal) error {
+		if sig == syscall.SIGKILL {
+			return nil
+		}
+		return syscall.Kill(pid, sig)
+	})
+	start := time.Now()
+	text, err := r.Run(context.Background(), time.Minute, "--tty=false", "leave")
+	elapsed := time.Since(start)
+	child := member(t, pids)
+	// the test ends its own child in every case; the runner's init reaps it
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	if err != nil || text != "left" {
+		t.Fatalf("%q %v", text, err)
+	}
+	if elapsed < endLimit || elapsed > endLimit+2*time.Second {
+		t.Fatalf("the settle of a group that lives on took %v", elapsed)
+	}
+	if syscall.Kill(child, 0) != nil {
+		t.Fatal("the member of the group ended although no kill was sent")
+	}
+	left := records(t, r.Records)
+	if len(left) != 1 {
+		t.Fatalf("the record of a group that lives on went: %v", left)
+	}
+	if running, _, _ := r.Budget.Counts(); running != 0 {
+		t.Fatalf("%d places taken after the settle ended", running)
+	}
+	if err := syscall.Kill(child, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(child) {
+		t.Fatalf("the member %d was not reaped", child)
+	}
+	if !settle(leaderOf(t, pids), left[0]) || len(records(t, r.Records)) != 0 {
+		t.Fatal("the settle of a group that is gone did not remove its record")
+	}
 }
 
 // A call whose context ended before it starts nothing: no process, no kill, no place of the budget, no refusal.

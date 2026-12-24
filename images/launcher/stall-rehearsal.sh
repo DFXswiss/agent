@@ -24,8 +24,10 @@
 # whole observation bounded by that deadline; no 30 s without a report over the whole freeze, the measurement and the
 # restarts included; the scratch order begun as a stop or delete of a scratch VM that existed at the freeze (a stop: one
 # that ran) and, when the pinned limactl answers, ended `done` with that VM stopped or gone, or, when it looks up its
-# user, ended by its `deadline` with an evidence snapshot; and launchd's state of the launcher read at the end with an
-# exit code other than 78. A missing record or a failed inspection fails. A `pkill -STOP` that fails in any other way
+# user, ended by its `deadline` with an evidence snapshot of a deadline; the host agent and the driver alive under the
+# same process IDs after each restart, during the freeze and at its end; and launchd's state of the launcher read at the
+# end with an exit code other than 78 or the signal of the rehearsal's own kill -9. A missing record or a failed
+# inspection (one that ends with an error, whatever it printed) fails. A `pkill -STOP` that fails in any other way
 # than finding no opendirectoryd keeps the resume armed, since the signal may have been sent.
 #
 # Before the freeze it checks what the launcher's group end after a finished limactl call (lima/run.go of launcher/)
@@ -88,9 +90,11 @@ fresh() {
 	} END { print count + 0 }'
 }
 # the launcher's process ID from launchd (`pid = <n>` of `launchctl print`), never by its account: `pgrep -U` resolves
-# the user and hangs while opendirectoryd is frozen; the call is bounded by its argument, 20 s without one
+# the user and hangs while opendirectoryd is frozen; the call is bounded by its argument, 20 s without one. Empty when
+# launchctl print fails or runs into its bound, whatever it printed, or names no positive process ID
 launcher_pid() {
-	bounded "${1:-20}" launchctl print "$label" | sed -n 's/^[[:space:]]*pid = \([1-9][0-9]*\)$/\1/p' | head -n 1
+	printed=$(bounded "${1:-20}" launchctl print "$label") || return 0
+	printf '%s\n' "$printed" | sed -n 's/^[[:space:]]*pid = \([1-9][0-9]*\)$/\1/p' | head -n 1
 }
 # reports_of PID SINCE: how many reports the launcher of process ID PID wrote after its own `start` record (written at
 # or after SINCE, with that `pid`); a report of the process before it, also one of the same second, never counts
@@ -136,15 +140,31 @@ report_gap() {
 # would test the script's own group
 agent_pid() { sed -n '1{/^[1-9][0-9]*$/p;}' "$home/lima/${1:-$vm}/ha.pid" 2>/dev/null; }
 host_agent_alive() { [ "$(agent_pid)" = "$agent" ] && kill -0 "$agent" 2>/dev/null; }
-# the driver's process ID of the rehearsal's VM: vz.pid (the host agent's own under vz) or qemu.pid, as Lima documents
-# its instance directory; only a positive number
+# the driver's process ID of the rehearsal's VM, as Lima documents its instance directory: vz.pid, which under vz names
+# the host agent's own process, or qemu.pid, a process of its own; only a positive number. Empty for a contradictory or
+# stale pair: both files, vz.pid naming another process than ha.pid, or qemu.pid naming the host agent
 driver_pid() {
-	for file in vz.pid qemu.pid; do
-		sed -n '1{/^[1-9][0-9]*$/p;}' "$home/lima/$vm/$file" 2>/dev/null
-	done | head -n 1
+	files=$home/lima/$vm
+	if [ -e "$files/vz.pid" ] && [ -e "$files/qemu.pid" ]; then
+		return 0
+	fi
+	vz=$(sed -n '1{/^[1-9][0-9]*$/p;}' "$files/vz.pid" 2>/dev/null)
+	qemu=$(sed -n '1{/^[1-9][0-9]*$/p;}' "$files/qemu.pid" 2>/dev/null)
+	ha=$(agent_pid)
+	if [ -n "$vz" ] && [ "$vz" = "$ha" ]; then
+		echo "$vz"
+	elif [ -n "$qemu" ] && [ -n "$ha" ] && [ "$qemu" != "$ha" ]; then
+		echo "$qemu"
+	fi
 }
-# group_of PID: the process group ID of PID, empty when it cannot be read
-group_of() { bounded 20 ps -o pgid= -p "$1" | tr -d ' '; }
+# the driver read before the freeze still lives under the same process ID (none to check when none was found)
+driver_alive() { [ -z "$driver" ] || { [ "$(driver_pid)" = "$driver" ] && kill -0 "$driver" 2>/dev/null; }; }
+# group_of PID: the process group ID of PID; empty when ps fails or runs into its bound, whatever it printed, or
+# answers no positive number
+group_of() {
+	listed=$(bounded 20 ps -o pgid= -p "$1") || return 0
+	printf '%s\n' "$listed" | tr -d ' ' | sed -n '/^[1-9][0-9]*$/p' | head -n 1
+}
 # scratch_begun: `<kind> <target>` of the scratch order's `order_begun` record written since the freeze, empty without
 scratch_begun() {
 	grep -a -- "\"event\":\"order_begun\".*\"order_id\":\"$order\"" "$log" 2>/dev/null | awk -v since="$start" '{
@@ -159,8 +179,9 @@ scratch_begun() {
 	} END { print found }'
 }
 # scratch_ran: the positive evidence that the scratch order made a limactl call: the launcher began a stop or delete of
-# a scratch VM that existed at the freeze; without a lookup the order ended `done` and the VM is gone or stopped (a stop
-# only of a VM that ran then), with a lookup it ended by its deadline and an evidence snapshot was taken
+# a scratch VM that existed at the freeze (a stop only of a VM that ran then), whichever way it ended; without a lookup
+# the order ended `done` and the VM is gone or stopped, with a lookup it ended by its deadline and an evidence snapshot
+# of a deadline (trigger `deadline`) was taken
 scratch_ran() {
 	begun=$(scratch_begun)
 	kind=${begun%% *}
@@ -170,10 +191,27 @@ scratch_ran() {
 		fail "no stop or delete of a scratch VM that existed at the freeze began for the order $order"
 		return
 	fi
+	case $kind in
+	delete) ;;
+	stop)
+		case " $running_vms " in
+		*" $target "*) ;;
+		*)
+			fail "the scratch VM $target did not run at the freeze: its stop proves no limactl call"
+			return
+			;;
+		esac
+		;;
+	*)
+		fail "the scratch order $order is no stop or delete"
+		return
+		;;
+	esac
 	if [ "$looks_up" = 1 ]; then
 		deadline="\"event\":\"order_ended\",\"fault\":\"deadline\",\"order_id\":\"$order\""
 		[ "$(fresh "$start" "$deadline")" -gt 0 ] || fail "the scratch order $order did not end by its deadline"
-		[ "$(fresh "$start" '"event":"evidence",')" -gt 0 ] || fail "no evidence snapshot since the freeze"
+		[ "$(fresh "$start" '"event":"evidence",.*"trigger":"deadline"')" -gt 0 ] ||
+			fail "no evidence snapshot of a deadline since the freeze"
 		return
 	fi
 	ended_done="\"event\":\"order_ended\",\"order_id\":\"$order\",\"outcome\":\"done\""
@@ -184,14 +222,9 @@ scratch_ran() {
 	case $kind in
 	delete) [ ! -e "$home/lima/$target" ] || fail "the scratch VM $target was not deleted" ;;
 	stop)
-		case " $running_vms " in
-		*" $target "*) ;;
-		*) fail "the scratch VM $target did not run at the freeze: its stop proves no limactl call" ;;
-		esac
 		left_pid=$(agent_pid "$target")
 		[ -z "$left_pid" ] || ! kill -0 "$left_pid" 2>/dev/null || fail "the scratch VM $target still runs"
 		;;
-	*) fail "the scratch order $order is no stop or delete" ;;
 	esac
 }
 
@@ -226,14 +259,23 @@ resume() {
 	ok=1
 	bounded 20 pkill -CONT -x opendirectoryd || ok=0
 	# every inspection must succeed: a pgrep or ps that fails or answers nothing proves nothing about a stopped daemon
-	# (pgrep's 1 is none running, which launchd then starts again; the lookup below shows it answers)
+	# (pgrep's 1 is none running and lists none, which launchd then starts again; the lookup below shows it answers);
+	# a 0 must list process IDs, and only positive numbers
 	daemons=$(bounded 20 pgrep -x opendirectoryd)
-	case $? in 0 | 1) ;; *) ok=0 ;; esac
+	listed=$?
+	case $listed in
+	0) [ -n "$daemons" ] || ok=0 ;;
+	1) [ -z "$daemons" ] || ok=0 ;;
+	*) ok=0 ;;
+	esac
 	for daemon in $daemons; do
+		case $daemon in 0* | *[!0-9]*) ok=0; continue ;; esac
 		daemon_state=$(bounded 20 ps -o stat= -p "$daemon") || ok=0
 		case $daemon_state in "" | T*) ok=0 ;; esac
 	done
-	[ "$(bounded 20 id -u root)" = 0 ] || ok=0
+	# the lookup counts only when id ends with 0 and names root's ID
+	root_id=$(bounded 20 id -u root) || ok=0
+	[ "$root_id" = 0 ] || ok=0
 	if [ "$ok" = 1 ]; then
 		say "opendirectoryd resumed, lookups answer again"
 		return 0
@@ -261,8 +303,11 @@ else
 	fail "the host agent $agent of $vm is in the process group ${agent_group:-unknown}, not its own"
 fi
 driver=$(driver_pid)
-if [ -z "$driver" ] || ! kill -0 "$driver" 2>/dev/null; then
-	fail "$vm has no living driver (vz.pid or qemu.pid of its instance directory)"
+if [ -z "$driver" ]; then
+	fail "$vm has no living driver: vz.pid must name the host agent, qemu.pid another process, and not both"
+elif ! kill -0 "$driver" 2>/dev/null; then
+	fail "$vm has no living driver: the driver $driver of its instance directory does not live"
+	driver=
 else
 	driver_group=$(group_of "$driver")
 	case $driver_group in
@@ -271,7 +316,10 @@ else
 	esac
 fi
 first=$(launcher_pid)
-[ -n "$first" ] || { echo "stall-rehearsal: the launcher does not run" >&2; exit 2; }
+[ -n "$first" ] || {
+	echo "stall-rehearsal: the launcher does not run (launchctl print failed or named no process ID)" >&2
+	exit 2
+}
 # the scratch VMs before the freeze (every instance but the rehearsal's) and those of them whose host agent lives: the
 # scratch order must stop or delete one of them, so its result shows that a limactl call ran
 scratch_vms=
@@ -325,23 +373,27 @@ began=$(date +%s)
 bounded 20 launchctl kickstart -k "$label" || fail "kickstart did not return within 20 s"
 restarted "$first" "$since" "kickstart" "$began"
 host_agent_alive || fail "the host agent of $vm ended with the restart"
+driver_alive || fail "the driver $driver of $vm ended with the restart"
 
 say "kill -9 of the launcher: KeepAlive starts it again"
 second=$(launcher_pid)
 since=$(now)
 began=$(date +%s)
-if [ -n "$second" ]; then
-	kill -9 "$second"
-	restarted "$second" "$since" "kill -9" "$began"
-else
+if [ -z "$second" ]; then
 	fail "the launcher does not run before the kill"
+elif ! kill -9 "$second"; then
+	fail "the kill -9 of the launcher $second failed"
+else
+	restarted "$second" "$since" "kill -9" "$began"
 fi
 host_agent_alive || fail "the host agent of $vm ended with the kill"
+driver_alive || fail "the driver $driver of $vm ended with the kill"
 
 end=$(( $(date +%s) + minutes * 60 ))
 while [ "$(date +%s)" -lt "$end" ]; do
 	sleep 30
 	host_agent_alive || fail "the host agent of $vm ended"
+	driver_alive || fail "the driver $driver of $vm ended"
 done
 # a report within every 30 s of the whole freeze, the measurement and both restarts included
 finish=$(now)
@@ -355,16 +407,28 @@ if [ "$(fresh "$start" "$ended")" -eq 0 ]; then
 else
 	scratch_ran
 fi
-# launchd's state of the launcher must be read: an inspection that fails or names no exit code proves nothing
+# launchd's state of the launcher must be read: an inspection that fails proves nothing. Its last end is named either
+# by an exit code (never 78, xpcproxy's) or, after the rehearsal's own kill -9, by the signal (`last terminating signal
+# = Killed: 9`, strsignal's text; the wording is to be confirmed on a device, runbooks/launcher.md section 7); a state
+# that names neither, or another signal, fails
 printed=$(bounded 20 launchctl print "$label")
 inspected=$?
 last=$(printf '%s\n' "$printed" | sed -n 's/.*last exit code = \([0-9][0-9]*\).*/\1/p' | head -n 1)
-if [ "$inspected" != 0 ] || [ -z "$last" ]; then
+signalled=$(printf '%s\n' "$printed" | sed -n 's/^[[:space:]]*last terminating signal = \(.*\)$/\1/p' | head -n 1)
+if [ "$inspected" != 0 ]; then
 	fail "launchd's state of the launcher could not be read (launchctl print ended with $inspected)"
-elif [ "$last" = 78 ]; then
-	fail "xpcproxy ended the launcher with exit 78"
+elif [ -n "$last" ]; then
+	[ "$last" != 78 ] || fail "xpcproxy ended the launcher with exit 78"
+elif [ -n "$signalled" ]; then
+	case $signalled in
+	"Killed: 9") say "launchd names the rehearsal's kill -9 as the launcher's last end ($signalled)" ;;
+	*) fail "launchd names another last end of the launcher than the rehearsal's kill -9: $signalled" ;;
+	esac
+else
+	fail "launchd's state of the launcher could not be read: it names neither a last exit code nor a signal"
 fi
 host_agent_alive || fail "the host agent of $vm does not live to the end"
+driver_alive || fail "the driver $driver of $vm does not live to the end"
 
 resume || failures=$((failures + 1))
 if [ "$failures" = 0 ]; then

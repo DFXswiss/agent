@@ -10,10 +10,10 @@
 # (UID and GID), and nothing else: no sudo rule, no wrapper, no slot account. The directory service is asked here, at
 # the installation, never at run time. The way back is uninstall.sh.
 #
-# It fails closed before it changes anything: an argument the launcher's configuration would refuse (a hub origin other
-# than https://host[:port], a limactl path that is no clean absolute path of an executable file, a count of VMs outside
-# 1 to 64, another network, a character the configuration's JSON would have to escape) or a release without one of its
-# files ends it with exit 2; a missing /Library/LaunchDaemons, a directory that cannot be read or answers no usable
+# It fails closed before it changes anything: another count of arguments than five, an argument the launcher's
+# configuration would refuse (a hub origin other than https://host[:port] with a port of 1 to 65535, a limactl path
+# that is no clean absolute path of an executable file, a count of VMs outside 1 to 64, another network, a character
+# the configuration's JSON would have to escape) or a release without one of its files ends it with exit 2; a missing /Library/LaunchDaemons, a directory that cannot be read or answers no usable
 # listing (none holding ID 0), a UID or GID held by another account or group (also as an account's primary group
 # without a group record), or an account or group `_agentlauncher` with other IDs refuse the installation (exit 3).
 # Every holder of an ID is examined, not only the first. LAUNCHER_TEST_ROOT (tests only,
@@ -21,7 +21,6 @@
 # configuration still names the device's paths.
 set -eu
 
-release=$1 hub=$2 limactl=$3 max_vms=$4 network=$5
 uid=470
 gid=470
 name=_agentlauncher
@@ -45,12 +44,24 @@ invalid() {
 }
 
 [ "$(id -u)" = 0 ] || { echo "install.sh: run as root" >&2; exit 2; }
+# exactly the five arguments, before any of them is read
+[ "$#" -eq 5 ] ||
+	invalid "it takes exactly five arguments, not $#: <release dir> <hub origin> <limactl path> <max VMs> <network>"
+release=$1 hub=$2 limactl=$3 max_vms=$4 network=$5
 # the whole input against the rules launcher/internal/config/config.go enforces, before the first change; the strings
 # go into the configuration's JSON unescaped, so only characters that need no escape pass
 case "$network" in user | vznat) ;; *) invalid "network is user or vznat" ;; esac
 case "$hub" in *[!A-Za-z0-9.:/-]*) invalid "the hub origin holds a character outside https://host[:port]" ;; esac
 printf '%s\n' "$hub" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$' ||
 	invalid "the hub origin is no https://host[:port] without a path"
+# a port is a TCP port, 1 to 65535, written without a leading zero (the hub's host line names it so)
+case "$hub" in
+https://*:*)
+	port=${hub##*:}
+	case "$port" in 0* | *[!0-9]*) invalid "the port of the hub origin is a whole number from 1 to 65535" ;; esac
+	[ "$port" -le 65535 ] || invalid "the port of the hub origin is a whole number from 1 to 65535"
+	;;
+esac
 case "$limactl" in
 /*) ;;
 *) invalid "the limactl path is not absolute" ;;

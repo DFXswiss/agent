@@ -11,8 +11,8 @@
 // change on the disk can pass as the image. A checked image stays in use until the start's limactl create has read it
 // (Ensure's release): a delete of it, and a start whose check of it failed and that would remove or replace it, wait for
 // every such use within their deadline and never remove a file a start is using, while starts of one image hold it side
-// by side. An Ensure its deadline cut short is ErrDeadline (the fault deadline). A check that ended only because its
-// deadline passed proves nothing and removes nothing, and a fetch is admitted only with room for itself, every fetch in
+// by side. An Ensure its deadline cut short is ErrDeadline (the fault deadline). A check whose read failed, for any
+// reason, proves nothing and removes nothing, and a fetch is admitted only with room for itself, every fetch in
 // flight and the reserve its start order names (reserve_gib, the hub's value; the store has none of its own).
 package images
 
@@ -60,11 +60,11 @@ type Store struct {
 	// Free is the free space of the volume (host.Volume; tests replace it).
 	Free func(path string) (uint64, error)
 
-	// rename, syncFile and check are os.Rename, (*os.File).Sync and matches; the tests replace them to reach their
+	// rename, syncFile and measure are os.Rename, (*os.File).Sync and digestOf; the tests replace them to reach their
 	// failures.
 	rename   func(from, to string) error
 	syncFile func(*os.File) error
-	check    func(ctx context.Context, path, sha string, size int64) (bool, error)
+	measure  func(ctx context.Context, path string) (string, int64, error)
 
 	mu       sync.Mutex
 	digests  map[string]*digest
@@ -96,11 +96,21 @@ func (s *Store) sync(file *os.File) error {
 	return file.Sync()
 }
 
-func (s *Store) matches(ctx context.Context, path, sha string, size int64) (bool, error) {
-	if s.check != nil {
-		return s.check(ctx, path, sha, size)
+// digestOf is the SHA-256 and the size of the file at path, read from the disk.
+func (s *Store) digestOf(ctx context.Context, path string) (string, int64, error) {
+	if s.measure != nil {
+		return s.measure(ctx, path)
 	}
-	return matches(ctx, path, sha, size)
+	return digestOf(ctx, path)
+}
+
+// matches is whether the file at path has the size and SHA-256 of the image.
+func (s *Store) matches(ctx context.Context, path, sha string, size int64) (bool, error) {
+	found, length, err := s.digestOf(ctx, path)
+	if err != nil {
+		return false, err
+	}
+	return found == sha && length == size, nil
 }
 
 // Path is the file of an image.
@@ -234,18 +244,6 @@ func digestOf(ctx context.Context, path string) (string, int64, error) {
 	}
 }
 
-// matches is whether the file at path has the size and SHA-256 of the image.
-func matches(ctx context.Context, path, sha string, size int64) (bool, error) {
-	found, length, err := digestOf(ctx, path)
-	if err != nil {
-		return false, err
-	}
-	return found == sha && length == size, nil
-}
-
-// inconclusive is a check that ended because the deadline passed: it proved nothing about the file.
-func inconclusive(ctx context.Context, err error) bool { return err != nil && ctx.Err() != nil }
-
 // cut marks err of an Ensure that its deadline cut short as ErrDeadline, keeping err's identity (errors.Is finds both);
 // a digest that does not match and a volume without room stay what they are.
 func cut(ctx context.Context, err error) error {
@@ -259,8 +257,10 @@ func cut(ctx context.Context, err error) error {
 // Ensure makes the image of sha (size bytes) present and checked, fetching it from address within timeout when it is
 // missing and the volume keeps keep bytes free after it (the reserve of the start order), and returns its path with its
 // release: the image stays in use until release is called (after limactl create read it), and a delete waits until
-// then. A held file whose bytes do not match is removed and fetched again, but only once no start holds it (as Delete
-// waits); a check that ran out of time removes nothing. An Ensure its deadline cut short is ErrDeadline.
+// then. A held file is never removed by Ensure: one that cannot be read (also a read that ran out of time) stays and the
+// start fails ErrFetch; one with the order's SHA-256 and another size stays and the start fails ErrDigest (the order is
+// inconsistent); one whose bytes are not the image's is replaced only by a fetch whose checked bytes are renamed over
+// it, once no start holds it (as Delete waits). An Ensure its deadline cut short is ErrDeadline.
 func (s *Store) Ensure(ctx context.Context, sha string, size int64, keep uint64, address string, timeout time.Duration) (string, func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -278,24 +278,24 @@ func (s *Store) ensure(ctx context.Context, sha string, size int64, keep uint64,
 	}
 	defer release()
 	path := s.Path(sha)
-	held := false
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
-		held = true
-		ok, err := s.matches(ctx, path, sha, size)
-		if err == nil && ok {
-			return path, s.use(sha, state), nil
-		}
-		if inconclusive(ctx, err) {
+		found, length, err := s.digestOf(ctx, path)
+		switch {
+		case err != nil:
+			// a read that failed or ran out of time proves nothing about the file: it stays as it is
 			return "", nil, fmt.Errorf("%w: the check of the held image ended: %w", ErrFetch, err)
+		case found == sha && length == size:
+			return path, s.use(sha, state), nil
+		case found == sha:
+			// the bytes have the order's SHA-256 and another size: the order is inconsistent, not the file
+			return "", nil, fmt.Errorf("%w: the held image has the order's SHA-256 and %d bytes, the order names %d",
+				ErrDigest, length, size)
 		}
 	}
-	// what follows removes or replaces the file at path: never while a start holds it for its create
+	// a held file whose bytes are not the image's is replaced only by a fetch whose bytes were checked, renamed over it
+	// (fetch), and never while a start holds it for its create
 	if err := s.idle(ctx, state); err != nil {
 		return "", nil, fmt.Errorf("%w: a start holds the image: %w", ErrFetch, err)
-	}
-	if held {
-		// a held file that cannot be read or does not match is fetched anew
-		_ = os.Remove(path)
 	}
 	if address == "" {
 		return "", nil, fmt.Errorf("%w: the order names no address of an image the launcher does not hold", ErrFetch)
@@ -368,12 +368,13 @@ func (s *Store) fetch(ctx context.Context, sha string, size int64, address, path
 		return fmt.Errorf("%w: %w", ErrFetch, err)
 	}
 	syncDir(s.Dir)
-	// and the file under its name once more, right before it is used; a check that ran out of time keeps the file
+	// and the file under its name once more, right before it is used; a read that failed or ran out of time proves
+	// nothing and keeps the file
 	ok, err = s.matches(ctx, path, sha, size)
-	if inconclusive(ctx, err) {
+	if err != nil {
 		return fmt.Errorf("%w: the check of the fetched image ended: %w", ErrFetch, err)
 	}
-	if err != nil || !ok {
+	if !ok {
 		_ = os.Remove(path)
 		return ErrDigest
 	}

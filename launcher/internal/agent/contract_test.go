@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DFXswiss/agent/launcher/internal/whole"
 )
 
 // counted answers like answering and counts the fetches of the orders.
@@ -117,21 +119,26 @@ func TestMoreOrdersThanTheQueueHoldsAreNotTaken(t *testing.T) {
 	}
 }
 
-// A result whose answer lacks the state, names null or a state outside the contract stays waiting and the log names the
-// answer; an answer with a state of the contract ends it.
+// A result whose answer lacks the state, names null or a state outside the contract, or is not exactly the object with
+// the one member `state` - another member beside it, the name in another case, the member twice, an array - stays
+// waiting and the log names the answer; an answer with a state of the contract ends it.
 func TestAResultAnsweredOutsideTheContractStaysWaiting(t *testing.T) {
 	id := "0193002d-0000-7000-8000-000000000901"
 	for _, c := range []struct {
-		answer, value string
-		waits         bool
+		answer, field, value string
+		waits                bool
 	}{
-		{`{}`, `null`, true},
-		{`{"state":null}`, `null`, true},
-		{`{"state":"queued"}`, `"queued"`, true},
-		{`{"state":"Done"}`, `"Done"`, true},
-		{`{"state":"done"}`, ``, false},
-		{`{"state":"failed"}`, ``, false},
-		{`{"state":"expired"}`, ``, false},
+		{`{}`, "state", `null`, true},
+		{`{"state":null}`, "state", `null`, true},
+		{`{"state":"queued"}`, "state", `"queued"`, true},
+		{`{"state":"Done"}`, "state", `"Done"`, true},
+		{`{"state":"done","extra":1}`, "answer", `null`, true},
+		{`{"State":"done"}`, "answer", `null`, true},
+		{`{"state":"done","state":"done"}`, "answer", `null`, true},
+		{`["done"]`, "answer", `null`, true},
+		{`{"state":"done"}`, "state", ``, false},
+		{`{"state":"failed"}`, "state", ``, false},
+		{`{"state":"expired"}`, "state", ``, false},
 	} {
 		w := newWorld(t)
 		w.withLog(t)
@@ -142,7 +149,7 @@ func TestAResultAnsweredOutsideTheContractStaysWaiting(t *testing.T) {
 		w.agent.mu.Lock()
 		_, waits := w.agent.outbox[id]
 		w.agent.mu.Unlock()
-		noted := logged(t, w, `"event":"answer_invalid"`, `"field":"state"`,
+		noted := logged(t, w, `"event":"answer_invalid"`, `"field":"`+c.field+`"`,
 			`"target":"/v1/device/launcher/orders/`+id+`/result"`, `"value":`+c.value)
 		sent := logged(t, w, `"event":"result_sent"`)
 		if waits != c.waits || noted != c.waits || sent == c.waits {
@@ -155,20 +162,20 @@ func TestAResultAnsweredOutsideTheContractStaysWaiting(t *testing.T) {
 // neither the partial template with the boot data nor the start's marker is left.
 func TestATemplateWhoseWriteFailedIsRemoved(t *testing.T) {
 	w := newWorld(t)
-	t.Cleanup(func() { writeFile = os.WriteFile })
+	t.Cleanup(func() { writeWhole = whole.Write })
 	templates := make(chan string, 1)
-	writeFile = func(path string, data []byte, mode os.FileMode) error {
+	writeWhole = func(path string, data []byte) error {
 		if strings.HasSuffix(path, ".yaml") {
 			select {
 			case templates <- path:
 			default:
 			}
-			if err := os.WriteFile(path, data[:len(data)/2], mode); err != nil {
+			if err := os.WriteFile(path, data[:len(data)/2], 0o600); err != nil {
 				return err
 			}
 			return errors.New("write: no space left on device")
 		}
-		return os.WriteFile(path, data, mode)
+		return whole.Write(path, data)
 	}
 	before := calls(t, w)
 	id := w.start(t, "vm-0000abcf")

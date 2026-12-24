@@ -1,9 +1,11 @@
 """L4 of ADR-2020: no process start and no network call of the launcher without a deadline.
 
-The source holds exactly one process start (lima/run.go), whose deadline begins before the start and which kills its
-process group at that deadline and waits for its end within a bound, and none after its context ended; every HTTP
-request is built with a context that carries a timeout in the same function; the HTTP client has a dialer with a
-timeout and Go's own resolver; there is no package-level HTTP helper, no raw socket and no DNS call outside the dialer.
+The source holds exactly one process start (lima/run.go), whose deadline begins before its admission and holds through
+its start and its record, which kills its process group at that deadline and waits for its end within a bound,
+which confirms the group gone within a bound before its place of the budget is given back, and none after its
+context ended; every HTTP request is built with a context that carries a timeout in the same function; the HTTP
+client has a dialer with a timeout and Go's own resolver; there is no package-level HTTP helper, no raw socket and no
+DNS call outside the dialer.
 """
 
 from __future__ import annotations
@@ -50,43 +52,91 @@ DELEGATE = re.compile(r"^func [^{]*\{\s*return c\.(\w+)\(ctx, [^\n]*\)\s*\}\s*$"
 START = re.compile(r"\b(?:exec\.Command(?:Context)?|os\.StartProcess|syscall\.(?:ForkExec|StartProcess|Exec))\(")
 """Every way of Go's standard library to start a program."""
 DEADLINE = "ctx, cancel := context.WithTimeout(ctx, timeout)"
-"""The call's deadline, which must begin before its start."""
+"""The call's deadline, which must begin before its admission and its start."""
+ADMISSION = "release, err := r.Budget.Wait(ctx)"
+"""The admission of the call by the spawn budget, within the call's deadline."""
+LAUNCHED = "go r.launch(ctx, command, release, started, recorded, done)"
+"""The call's way beside Run - its start, its record, the wait for its leader and the settle of its group."""
+LAUNCH = re.compile(
+    r"\tif err := command\.Start\(\); err != nil \{\n"
+    r"\t\trelease\(\)\n"
+    r"\t\tstarted <- begun\{err: err\}\n"
+    r"\t\treturn\n"
+    r"\t\}\n"
+    r"\tgroup := command\.Process\.Pid\n"
+    r"\tstarted <- begun\{group: group\}\n"
+    r"(?:[ \t]*\n)*"
+    r"\trecord, recordErr := r\.record\(group\)\n"
+    r"\trecorded <- recordErr\n"
+    r"\tif recordErr != nil \|\| ctx\.Err\(\) != nil \{\n"
+    r"\t\t_ = endGroup\(group\)\n"
+    r"\t\}\n"
+    r"\terr := command\.Wait\(\)\n"
+    r"\tgone := settle\(group, record\)\n"
+    r"\trelease\(\)\n"
+    r"\tdone <- finished\{err: err, gone: gone\}\n"
+)
+"""launch hands the start over before it reads the deadline, ends the group itself when the record failed or the
+deadline passed by then, and gives the place of the budget back only after the group was settled. The comments of the
+source are gone, their lines stay empty."""
+STALLED = (
+    re.compile(r"\tcase !known:\n(?:[ \t]*\n)*\t\tr\.expired\(\)\n\t\treturn output\.String\(\), errStalled\n"),
+    re.compile(
+        r"\tcase <-ctx\.Done\(\):\n(?:[ \t]*\n)*\t\t_ = endGroup\(group\)\n\t\tr\.expired\(\)\n"
+        r"\t\treturn output\.String\(\), errStalled\n"
+    ),
+)
+"""A start or a record that outlasts the deadline fails the call at it: a start Run gave up on is ended by launch, and
+the group of a record that stalls is killed at once."""
 DEADLINE_BRANCH = re.compile(
     r"\tselect \{\n"
-    r"\tcase err := <-done:\n"
+    r"\tcase end := <-done:\n"
+    r"\t\tif ctx\.Err\(\) == nil \{\n"
     r"(?:[ \t]*\n)*"
-    r"\t\tsettle\(group, record\)\n"
-    r"\t\treturn r\.ended\(err, output\)\n"
+    r"\t\t\treturn r\.ended\(end\.err, output\)\n"
+    r"\t\t\}\n"
+    r"(?:[ \t]*\n)*"
+    r"\t\tr\.expired\(\)\n"
+    r"\t\treturn output\.String\(\), deadlineError\(end, true\)\n"
     r"\tcase <-ctx\.Done\(\):\n"
     r"\t\}\n"
     r"(?:[ \t]*\n)*"
-    r"\tended := stop\(group, record, done\)\n"
-)
-"""The deadline of a call: when its context (its own deadline within its order's) ends first, the statement after the
-wait ends the whole group through stop; a leader that ended leaves nothing of its group (settle). The comments of the
-source are gone, their lines stay empty."""
-STOP = re.compile(
     r"\t_ = endGroup\(group\)\n"
-    r"\ttimer := time\.NewTimer\(endLimit\)\n"
-    r"\tdefer timer\.Stop\(\)\n"
-    r"\tselect \{\n"
-    r"\tcase <-done:\n"
-    r"\t\tsettle\(group, record\)\n"
-    r"\t\treturn true\n"
-    r"\tcase <-timer\.C:\n"
-    r"\t\treturn false\n"
-    r"\t\}\n"
+    r"\tr\.expired\(\)\n"
+    r"\tend, ended := awaitEnd\(done\)\n"
+    r"\treturn output\.String\(\), deadlineError\(end, ended\)\n"
 )
-"""stop kills the group first and then waits for its leader at most endLimit."""
+"""The deadline of a call: a leader that ended within it is the call's result, one that ended after it is a deadline
+failure, and when the context (the call's own deadline within its order's) ends first, the whole group is killed and
+its end awaited within a bound (awaitEnd)."""
 RUN = "internal/lima/run.go"
 
 
+def bound_divergences(bodies: dict[str, str]) -> list[str]:
+    """Every bounded wait of lima/run.go that lost its bound or its kill: awaitStart, awaitEnd, settle's probe of the
+    group and endGroup's kill."""
+    found: list[str] = []
+    if "timer := time.NewTimer(endLimit)" not in bodies.get("awaitStart", ""):
+        found.append("awaitStart waits for a start without a bound")
+    if "timer := time.NewTimer(2 * endLimit)" not in bodies.get("awaitEnd", ""):
+        found.append("awaitEnd waits for the end without a bound")
+    settle = bodies.get("settle", "")
+    for needed in ("_ = endGroup(group)", "errors.Is(signal(-group, 0), syscall.ESRCH)", "time.Now().Before(limit)"):
+        if needed not in settle:
+            found.append(f"settle lacks {needed}")
+    if "signal(-group, syscall.SIGKILL)" not in bodies.get("endGroup", ""):
+        found.append("endGroup does not kill the group")
+    return found
+
+
 def start_divergences(files: dict[str, str]) -> list[str]:
-    """Every way the Go sources (by path, without comments) leave L4's one process start: a start anywhere but once in
-    `Run` of lima/run.go, a start of that call without its own process group, the bound wait of its pipes or the
-    command it names, a deadline that begins after the start, a call admitted after its context ended, a deadline branch
-    that does not end the group through stop, a wait for the call's end without a bound, and a stop that does not kill
-    the group before its bounded wait."""
+    """Every way the Go sources (by path, without comments) leave L4's one process start: a start anywhere but in
+    `launch` of the command `Run` of lima/run.go builds once, a start of that call without its own process group, the
+    bound wait of its pipes or the command it names, a deadline that begins after the admission or the launch, a call
+    admitted after its context ended, a launch that reads the deadline before it handed the start over or gives the
+    budget's place back before the settle, a stalled start or record that does not fail the call, a deadline branch
+    that does not kill the group or waits without a bound, a late leader taken for a result, and a bounded wait that
+    lost its bound."""
     found: list[str] = []
     sites = [(path, match.start()) for path, text in files.items() for match in START.finditer(text)]
     if len(sites) != 1 or sites[0][0] != RUN:
@@ -94,48 +144,79 @@ def start_divergences(files: dict[str, str]) -> list[str]:
     bodies = functions(files.get(RUN, ""))
     run = bodies.get("Run", "")
     if len(START.findall(run)) != 1 or "command := exec.Command(r.Limactl, args...)" not in run:
-        found.append("Run does not start limactl exactly once by exec.Command")
+        found.append("Run does not build the limactl command exactly once by exec.Command")
     for needed in ("Setpgid: true", "command.WaitDelay = WaitDelay", "case errors.Is(err, spawn.ErrEnded):"):
         if needed not in run:
             found.append(f"Run lacks {needed}")
-    if not 0 <= run.find(DEADLINE) < run.find("command.Start()"):
-        found.append("the call's deadline does not begin before its start")
+    if not 0 <= run.find(DEADLINE) < run.find(ADMISSION) < run.find(LAUNCHED):
+        found.append("the call's deadline does not begin before its admission and its launch")
+    launch = bodies.get("launch", "")
+    if not LAUNCH.search(launch) or launch.count("command.Start()") != 1:
+        found.append("launch does not hand the start over, end a group past its deadline and settle before release")
+    if not all(branch.search(run) for branch in STALLED):
+        found.append("a start or a record that outlasts the deadline does not fail the call")
     if not DEADLINE_BRANCH.search(run) or run.count("<-done") != 1:
-        found.append("the deadline branch of Run does not end the group through stop, or waits without a bound")
-    if not STOP.search(bodies.get("stop", "")) or "signal(-group, syscall.SIGKILL)" not in bodies.get("endGroup", ""):
-        found.append("stop does not kill the group before its bounded wait")
-    return found
+        found.append("the deadline branch of Run does not kill the group, or waits without a bound")
+    return found + bound_divergences(bodies)
 
 
 def test_the_one_process_start_kills_its_group_at_its_deadline() -> None:
     assert start_divergences(go_files()) == []
 
 
+ALTERATIONS = {
+    "a second start in Run": (
+        "\tcommand := exec.Command(r.Limactl, args...)\n",
+        "\tcommand := exec.Command(r.Limactl, args...)\n\t_ = exec.Command(r.Limactl).Run()\n",
+    ),
+    "a deadline without its kill": (
+        "\t_ = endGroup(group)\n\tr.expired()\n\tend, ended := awaitEnd(done)\n",
+        "\tr.expired()\n\tend, ended := awaitEnd(done)\n",
+    ),
+    "a wait without a bound": ("\tend, ended := awaitEnd(done)\n", "\t<-done\n\tend, ended := awaitEnd(done)\n"),
+    "a deadline after the admission": (
+        "\t" + DEADLINE + "\n\tdefer cancel()\n\t" + ADMISSION + "\n",
+        "\t" + ADMISSION + "\n\t" + DEADLINE + "\n\tdefer cancel()\n",
+    ),
+    "a call after its context ended": ("\tcase errors.Is(err, spawn.ErrEnded):\n", "\tcase false:\n"),
+    "a start without its group": ("Setpgid: true", "Setpgid: false"),
+    "a stalled record without its kill": (
+        "\t\t_ = endGroup(group)\n\t\tr.expired()\n\t\treturn output.String(), errStalled\n",
+        "\t\tr.expired()\n\t\treturn output.String(), errStalled\n",
+    ),
+    "a stalled start taken for a failed one": ("\tcase !known:\n", "\tcase false:\n"),
+    "a launch that does not end a group past its deadline": (
+        "if recordErr != nil || ctx.Err() != nil {",
+        "if recordErr != nil {",
+    ),
+    "a place given back before the settle": (
+        "\tgone := settle(group, record)\n\trelease()\n",
+        "\trelease()\n\tgone := settle(group, record)\n",
+    ),
+    "a late leader taken for a result": (
+        "\t\tr.expired()\n\t\treturn output.String(), deadlineError(end, true)\n",
+        "\t\treturn r.ended(end.err, output)\n",
+    ),
+    "a settle without its probe": ("errors.Is(signal(-group, 0), syscall.ESRCH)", "true"),
+    "an end awaited without a bound": ("time.NewTimer(2 * endLimit)", "time.NewTimer(1 << 62)"),
+    "a start awaited without a bound": ("timer := time.NewTimer(endLimit)", "timer := time.NewTimer(1 << 62)"),
+    "a group that is never killed": ("signal(-group, syscall.SIGKILL); err != nil", "error(nil); err != nil"),
+}
+"""Each alteration of lima/run.go the start guard must find: the text it replaces, found once, and its replacement."""
+
+
 def test_the_start_guard_finds_each_divergence() -> None:
-    """The guard is a function of the source text: a second start elsewhere in run.go or in Run itself, a start in
-    another file, a stop without its kill, a wait without a bound, a deadline that begins after the start and a call
-    admitted after its context ended each fail it - the stop without its kill although endGroup still holds the kill."""
+    """The guard is a function of the source text: a further start in run.go, in Run or in another file, and each
+    alteration of ALTERATIONS fail it."""
     files = go_files()
     run = files[RUN]
-    start = "\tcommand := exec.Command(r.Limactl, args...)\n"
-    kill = "\t_ = endGroup(group)\n\ttimer := time.NewTimer(endLimit)\n"
-    stop = "\tended := stop(group, record, done)\n"
-    deadline = "\t" + DEADLINE + "\n"
-    ended = "\tcase errors.Is(err, spawn.ErrEnded):\n"
-    leader = "\tgroup := command.Process.Pid\n"
-    for part in (start, kill, stop, deadline, ended, leader):
-        assert run.count(part) == 1, part
     altered = {
         "one more in run.go": {**files, RUN: run + '\nfunc other() {\n\t_ = exec.Command("x").Run()\n}\n'},
-        "a second start in Run": {**files, RUN: run.replace(start, start + "\t_ = exec.Command(r.Limactl).Run()\n")},
         "a start in another file": {**files, "internal/host/other.go": "func x() { os.StartProcess(p, nil, nil) }\n"},
-        "a stop without its kill": {**files, RUN: run.replace(kill, "\ttimer := time.NewTimer(endLimit)\n")},
-        "a wait without a bound": {**files, RUN: run.replace(stop, "\t<-done\n" + stop)},
-        "a deadline after the start": {**files, RUN: run.replace(deadline, "").replace(leader, leader + deadline)},
-        "a call after its context ended": {**files, RUN: run.replace(ended, "\tcase false:\n")},
-        "a start without its group": {**files, RUN: run.replace("Setpgid: true", "Setpgid: false")},
     }
-    assert "signal(-group, syscall.SIGKILL)" in altered["a stop without its kill"][RUN]
+    for name, (part, replacement) in ALTERATIONS.items():
+        assert run.count(part) == 1, (name, part)
+        altered[name] = {**files, RUN: run.replace(part, replacement)}
     for name, sources in altered.items():
         assert start_divergences(sources), name
 

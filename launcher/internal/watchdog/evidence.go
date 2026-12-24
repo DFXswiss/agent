@@ -9,9 +9,9 @@ package watchdog
 // A snapshot stays pending until a report that carried it was accepted (Acknowledge, which notes `evidence_sent` in the
 // log): the outstanding snapshots wait oldest first, a report carries the oldest, and each is acknowledged on its own,
 // so a later snapshot never replaces an earlier one that no accepted report carried. At most MaxPending wait; beyond
-// them the oldest outstanding one leaves the queue and stays only in the log. After a restart the newest MaxPending
-// snapshots of the log that no `evidence_sent` names are pending again, oldest first - also the one the watchdog wrote
-// right before it ended the process.
+// them the oldest outstanding one leaves the queue and stays only in the log. After a restart the queue is replayed
+// from the log in its order with the same eviction and acknowledgement (Restore), so the same snapshots are pending
+// again, oldest first - also the one the watchdog wrote right before it ended the process - and a dropped one never.
 
 import (
 	"bytes"
@@ -114,21 +114,24 @@ func LastSnapshot(log *logs.Ring) time.Time {
 	return newest
 }
 
-// Restore reads the snapshots of the log: the time of the newest (zero without one) and the newest MaxPending that no
-// `evidence_sent` record names, oldest first (nil for none); without a log, neither.
+// Restore reads the snapshots of the log: the time of the newest (zero without one) and the pending queue as the
+// running process left it (nil for none); without a log, neither. It replays the log in its order with the queue's
+// own rules: a snapshot record enters the queue behind the others and, beyond MaxPending, the oldest leaves it for good
+// (Take); an `evidence_sent` record ends the snapshot it names if it is still queued (Acknowledge). So a snapshot the
+// queue dropped never returns, also when a later acknowledgement made room.
 func Restore(log *logs.Ring) (time.Time, []*Evidence) {
 	var newest time.Time
 	if log == nil {
 		return newest, nil
 	}
-	delivered := map[string]bool{}
-	var taken []*Evidence
+	var queue []*Evidence
+	seen := map[string]bool{}
 	records, _ := log.Records()
 	for _, line := range records {
 		if bytes.HasPrefix(line, []byte(`{"event":"`+SentEvent+`",`)) {
 			var found sent
 			if json.Unmarshal(line, &found) == nil {
-				delivered[found.TakenAt] = true
+				queue = without(queue, found.TakenAt)
 			}
 			continue
 		}
@@ -146,22 +149,30 @@ func Restore(log *logs.Ring) (time.Time, []*Evidence) {
 		if at.After(newest) {
 			newest = at
 		}
-		taken = append(taken, found.Evidence)
-	}
-	var unsent []*Evidence
-	seen := map[string]bool{}
-	for _, evidence := range taken {
-		if !delivered[evidence.TakenAt] && !seen[evidence.TakenAt] {
-			seen[evidence.TakenAt] = true
-			unsent = append(unsent, evidence)
+		if seen[found.Evidence.TakenAt] {
+			continue
+		}
+		seen[found.Evidence.TakenAt] = true
+		queue = append(queue, found.Evidence)
+		if len(queue) > MaxPending {
+			queue = queue[len(queue)-MaxPending:]
 		}
 	}
-	// oldest first by the time each was taken (the layout sorts as text), the newest MaxPending of them
-	sort.SliceStable(unsent, func(i, j int) bool { return unsent[i].TakenAt < unsent[j].TakenAt })
-	if len(unsent) > MaxPending {
-		unsent = unsent[len(unsent)-MaxPending:]
+	if len(queue) == 0 {
+		return newest, nil
 	}
-	return newest, unsent
+	return newest, queue
+}
+
+// without is queue without the snapshot taken at takenAt, in the same order.
+func without(queue []*Evidence, takenAt string) []*Evidence {
+	kept := make([]*Evidence, 0, len(queue))
+	for _, waiting := range queue {
+		if waiting.TakenAt != takenAt {
+			kept = append(kept, waiting)
+		}
+	}
+	return kept
 }
 
 func groups(counts map[uint64]int) []Group {

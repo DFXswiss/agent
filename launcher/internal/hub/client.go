@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -251,14 +252,7 @@ func (c *Client) Call(ctx context.Context, method, target string, body any, into
 		return err
 	}
 	if response.StatusCode >= 400 {
-		var refused struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(answer, &refused)
-		if !codePattern.MatchString(refused.Error) {
-			refused.Error = "unknown"
-		}
-		return &Refusal{Status: response.StatusCode, Code: refused.Error, RetryAfter: retryAfter(response.Header)}
+		return &Refusal{Status: response.StatusCode, Code: refusalCode(answer), RetryAfter: retryAfter(response.Header)}
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return fmt.Errorf("hub: status %d", response.StatusCode)
@@ -267,6 +261,57 @@ func (c *Client) Call(ctx context.Context, method, target string, body any, into
 		return nil
 	}
 	return json.Unmarshal(answer, into)
+}
+
+// Fields reads body as exactly one JSON object with nothing after it whose member names are each one of names,
+// compared exactly (no other case), and each at most once; it returns the raw value of every member, and false for any
+// other body. json.Unmarshal would take a member of no listed name, a name of another case and a repeated name, so
+// every answer that ends a result or a snapshot, and every refusal's code, is read with Fields; which names are
+// required is the caller's.
+func Fields(body []byte, names ...string) (map[string]json.RawMessage, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, false
+	}
+	values := map[string]json.RawMessage{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, isName := token.(string)
+		if err != nil || !isName || !slices.Contains(names, name) {
+			return nil, false
+		}
+		if _, repeated := values[name]; repeated {
+			return nil, false
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, false
+		}
+		values[name] = value
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, false
+	}
+	return values, true
+}
+
+// refusalCode is the code of a signed error body of the hub's one shape (agent_hub.errors.error_body): exactly the
+// member `error` with a code and at most the member `detail` with an object; "unknown" for any other body, so no
+// refusal with another body is taken for one of agent.ResultFinal.
+func refusalCode(body []byte) string {
+	fields, ok := Fields(body, "error", "detail")
+	raw, named := fields["error"]
+	var code string
+	if !ok || !named || json.Unmarshal(raw, &code) != nil || !codePattern.MatchString(code) {
+		return "unknown"
+	}
+	if detail, given := fields["detail"]; given && !bytes.HasPrefix(bytes.TrimSpace(detail), []byte("{")) {
+		return "unknown"
+	}
+	return code
 }
 
 // Fetch writes the body of a GET of an image address to out, at most limit bytes, within timeout (ADR-2020 section 3

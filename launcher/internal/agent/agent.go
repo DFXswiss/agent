@@ -31,6 +31,7 @@ import (
 	"github.com/DFXswiss/agent/launcher/internal/report"
 	"github.com/DFXswiss/agent/launcher/internal/state"
 	"github.com/DFXswiss/agent/launcher/internal/watchdog"
+	"github.com/DFXswiss/agent/launcher/internal/whole"
 )
 
 const (
@@ -52,7 +53,9 @@ const (
 	MaxRunning = 4
 	// OpenOrdersMax is the bound of the hub's queue of a device: the largest `open_orders` of a report answer and the
 	// most orders one orders answer holds (contracts/api device-launcher-report.response.json and
-	// device-launcher-orders.response.json, the hub's QUEUE_MAX). An answer beyond it is out of its contract.
+	// device-launcher-orders.response.json, the hub's QUEUE_MAX). An answer beyond it is out of its contract. It also
+	// bounds the outstanding results, those that wait for the hub and those of the orders that run: an order beyond
+	// it is not taken, stays queued at the hub and is noted (order_held), so no result is ever dropped for room.
 	OpenOrdersMax = 32
 	// Remembered is how many recent results are kept in memory to answer a repeated order with the recorded result.
 	Remembered = 256
@@ -100,18 +103,11 @@ var ResultFinal = []string{"not_found"}
 // ResultFinalStatus is the status of the codes of ResultFinal (agent_hub.errors.ERROR_STATUSES).
 const ResultFinalStatus = 404
 
-// writeFile is os.WriteFile; the tests replace it to reach a write that created its file and then failed.
-var writeFile = os.WriteFile
-
-// writeWhole writes a file of the run directory whole or not at all: a write that fails removes what it created, so no
-// partial marker or template (with a VM's boot data, D-2020-9) is left behind.
-func writeWhole(path string, data []byte) error {
-	if err := writeFile(path, data, 0o600); err != nil {
-		_ = os.Remove(path)
-		return err
-	}
-	return nil
-}
+// writeWhole is whole.Write: a file of the launcher's own - a marker, the order ID beside an instance, a template with
+// a VM's boot data (D-2020-9) - is replaced whole through a temporary file beside it or not at all, so a crash or a
+// failed write never leaves a partial one and keeps the previous complete one; the tests replace it to reach a write
+// that failed.
+var writeWhole = whole.Write
 
 // Caller is the signed connection to the hub (hub.Client).
 type Caller interface {
@@ -164,6 +160,9 @@ type Agent struct {
 	period  time.Duration
 	kick    chan struct{}
 
+	// queue keeps the log's records of the outbox in the order of its changes: every change of the outbox is made with
+	// its record under queue, which is taken before mu, so a restart replays the outbox as it was (Restore)
+	queue    sync.Mutex
 	mu       sync.Mutex
 	running  map[string]string // order ID -> target
 	busy     map[string]bool   // target -> an order runs on it
@@ -210,20 +209,48 @@ func (a *Agent) enqueue(id string, result Result) {
 	a.outbox[id] = queued{result: result, place: a.queuedAt}
 }
 
-// Restore reads the results of the newest orders back from the log (L9, the only state of the launcher's own besides
-// its key and configuration, L5): after a restart a re-delivered order answers its recorded result - also a delete,
-// whose instance directory is gone - instead of being carried out again, and a result that ended but was not yet sent
-// (an `order_ended` without a later `result_sent` of its ID) waits in the outbox again, since the hub hands out no
-// order whose expires_at has passed and would end it `expired` otherwise. Starts and stops find what they did in the
-// instance directories as well (Execute). It returns the results it restored.
+// The records of the outbox in the log, each written with its change under a.queue: `order_ended` (an order ended;
+// its result enters the outbox), `result_queued` (a repeated order's recorded result enters it again),
+// `result_requeued` (a waiting result goes behind the others) and `result_sent` (the hub holds the result, or never
+// will). The first three carry the whole result.
+const (
+	endedEvent    = "order_ended"
+	queuedEvent   = "result_queued"
+	requeuedEvent = "result_requeued"
+	sentEvent     = "result_sent"
+)
+
+// resultFields are the fields of a record that carries the result of id: its outcome, fault and tail, so a restart
+// sends the same result (Restore).
+func resultFields(id string, result Result) map[string]any {
+	fields := map[string]any{"order_id": id, "outcome": result.Outcome}
+	if result.Fault != nil {
+		fields["fault"] = string(*result.Fault)
+	}
+	if result.Tail != nil {
+		fields["tail"] = *result.Tail
+	}
+	return fields
+}
+
+// Restore reads the outbox and the recent results back from the log (L9, the only state of the launcher's own besides
+// its key and configuration, L5). It replays the records of the outbox in the log's order, which is the order of the
+// outbox's changes (a.queue): `order_ended` and `result_queued` put the result behind the waiting ones (one that waits
+// keeps its place), `result_requeued` puts it behind the others - also when the log no longer holds how it entered, as
+// each of these records carries the whole result - and `result_sent` ends its wait. So every result that waited waits
+// again in the same order, none is dropped, and the bound of OpenOrdersMax holds on (take admits no order beyond it);
+// the hub hands out no order whose expires_at has passed and would end it `expired` otherwise. A re-delivered order
+// answers its recorded result - also a delete, whose instance directory is gone - instead of being carried out again;
+// starts and stops find what they did in the instance directories as well (Execute). It returns the results of the
+// `order_ended` records it restored.
 func (a *Agent) Restore() int {
 	if a.Log == nil {
 		return 0
 	}
 	records, _ := a.Log.Records()
 	restored := 0
-	unsent := map[string]Result{}
-	var sequence []string
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	for _, line := range records {
 		var record struct {
 			Event   string  `json:"event"`
@@ -235,34 +262,25 @@ func (a *Agent) Restore() int {
 		if json.Unmarshal(line, &record) != nil || !orders.ValidID(record.OrderID) {
 			continue
 		}
-		switch record.Event {
-		case "result_sent":
-			delete(unsent, record.OrderID)
-		case "order_ended":
-			result, ok := restoredResult(record.Outcome, record.Fault, record.Tail)
-			if !ok {
-				continue
-			}
-			a.remember(record.OrderID, result)
-			unsent[record.OrderID] = result
-			sequence = append(sequence, record.OrderID)
+		if record.Event == sentEvent {
+			delete(a.outbox, record.OrderID)
+			continue
+		}
+		if record.Event != endedEvent && record.Event != queuedEvent && record.Event != requeuedEvent {
+			continue
+		}
+		result, ok := restoredResult(record.Outcome, record.Fault, record.Tail)
+		if !ok {
+			continue
+		}
+		a.keep(record.OrderID, result)
+		if record.Event == requeuedEvent {
+			delete(a.outbox, record.OrderID)
+		}
+		a.enqueue(record.OrderID, result)
+		if record.Event == endedEvent {
 			restored++
 		}
-	}
-	// the newest Remembered unsent results, queued in the order they ended
-	var newest []string
-	picked := map[string]bool{}
-	for index := len(sequence) - 1; index >= 0 && len(newest) < Remembered; index-- {
-		id := sequence[index]
-		if _, ok := unsent[id]; ok && !picked[id] {
-			picked[id] = true
-			newest = append(newest, id)
-		}
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for index := len(newest) - 1; index >= 0; index-- {
-		a.enqueue(newest[index], unsent[newest[index]])
 	}
 	return restored
 }
@@ -302,10 +320,18 @@ func knownFault(fault *orders.Fault) bool {
 // CleanRun clears the run directory at the start, before Restore and the first round: every template of a create
 // (`<vm>.yaml`, which holds a VM's boot data and its enrollment code, D-2020-9) that a launcher ended during its create
 // left goes, and so does every marker of a start or a delete older than MarkerAge, by when the hub hands that order out
-// no more; a younger marker stays for the restart path of its order. It returns the files it removed.
+// no more; a younger marker stays for the restart path of its order. The temporary files of a replacement a launcher
+// ended during (writeWhole) go as well, in the run directory and beside every instance, where the previous complete
+// file stays. It returns the files it removed.
 func (a *Agent) CleanRun() int {
+	removed := whole.Clean(a.Config.Run())
+	instances, _ := os.ReadDir(a.Config.LimaHome())
+	for _, instance := range instances {
+		if instance.IsDir() {
+			removed += whole.Clean(filepath.Join(a.Config.LimaHome(), instance.Name()))
+		}
+	}
 	entries, _ := os.ReadDir(a.Config.Run())
-	removed := 0
 	for _, entry := range entries {
 		path := filepath.Join(a.Config.Run(), entry.Name())
 		info, err := entry.Info()
@@ -467,13 +493,11 @@ func (a *Agent) startRound(ctx context.Context) bool {
 // Round sends the report first, then at most MaxResultsPerRound waiting results and, when the hub has orders, fetches
 // and begins them; a call that fails for the connection ends the round (the next one tries again), so a stalling hub
 // costs one call's deadline per round and never more than RoundLimit. A refusal with a Retry-After pauses the rounds
-// (pace). An answer without open_orders, or with one outside its contract (0 to OpenOrdersMax), is noted
+// (pace). An answer other than exactly {"open_orders": n} with n of 0 to OpenOrdersMax (openOrders) is noted
 // (answer_invalid), decides nothing - the pending snapshot stays pending - and the orders are fetched, so the orders
 // route decides.
 func (a *Agent) Round(ctx context.Context) {
-	var answer struct {
-		OpenOrders *int64 `json:"open_orders"`
-	}
+	var answer json.RawMessage
 	rep := a.Report()
 	if err := a.Hub.Call(ctx, "POST", ReportTarget, rep, &answer); err != nil {
 		// the snapshot of the report stays pending for the next one
@@ -481,25 +505,64 @@ func (a *Agent) Round(ctx context.Context) {
 		a.pace(err, ReportTarget)
 		return
 	}
-	valid := answer.OpenOrders != nil && *answer.OpenOrders >= 0 && *answer.OpenOrders <= OpenOrdersMax
-	if valid && a.Evidence != nil {
+	open, valid := a.openOrders(answer)
+	if valid {
 		// only an answer of its contract shows that the hub accepted the report: the snapshot stays pending otherwise
-		a.Evidence.Acknowledge(rep.Evidence)
-	}
-	switch {
-	case answer.OpenOrders == nil:
-		a.answerInvalid(ReportTarget, "open_orders", nil)
-	case !valid:
-		a.answerInvalid(ReportTarget, "open_orders", *answer.OpenOrders)
-	default:
-		a.Note("reported", map[string]any{"open_orders": *answer.OpenOrders})
+		if a.Evidence != nil {
+			a.Evidence.Acknowledge(rep.Evidence)
+		}
+		a.Note("reported", map[string]any{"open_orders": open})
 	}
 	if !a.postResults(ctx) {
 		return
 	}
-	if !valid || *answer.OpenOrders > 0 {
+	if !valid || open > 0 {
 		a.fetch(ctx)
 	}
+}
+
+// openOrders reads the answer to a report: exactly one object with the one member `open_orders`, a whole number of 0
+// to OpenOrdersMax, and nothing after it (hub.Fields). Any other answer is noted (answer_invalid: the field `answer`
+// for another shape, `open_orders` for a missing or other value) and is false.
+func (a *Agent) openOrders(answer json.RawMessage) (int64, bool) {
+	fields, ok := hub.Fields(answer, "open_orders")
+	if !ok {
+		a.answerInvalid(ReportTarget, "answer", nil)
+		return 0, false
+	}
+	value, given := fields["open_orders"]
+	var open *int64
+	switch {
+	case !given:
+		a.answerInvalid(ReportTarget, "open_orders", nil)
+	case json.Unmarshal(value, &open) != nil || open == nil || *open < 0 || *open > OpenOrdersMax:
+		a.answerInvalid(ReportTarget, "open_orders", value)
+	default:
+		return *open, true
+	}
+	return 0, false
+}
+
+// resultState reads the answer to a result: exactly one object with the one member `state`, one of ResultStates, and
+// nothing after it (hub.Fields). Any other answer does not show that the hub holds the result: it is noted
+// (answer_invalid: the field `answer` for another shape, `state` for a missing or other value) and is false.
+func (a *Agent) resultState(target string, answer json.RawMessage) (string, bool) {
+	fields, ok := hub.Fields(answer, "state")
+	if !ok {
+		a.answerInvalid(target, "answer", nil)
+		return "", false
+	}
+	value, given := fields["state"]
+	var state *string
+	switch {
+	case !given:
+		a.answerInvalid(target, "state", nil)
+	case json.Unmarshal(value, &state) != nil || state == nil || !slices.Contains(ResultStates, *state):
+		a.answerInvalid(target, "state", value)
+	default:
+		return *state, true
+	}
+	return "", false
 }
 
 // Report is the report now.
@@ -538,28 +601,23 @@ func (a *Agent) postResults(ctx context.Context) bool {
 	}
 	a.mu.Unlock()
 	for _, id := range ids {
-		var answer struct {
-			State *string `json:"state"`
-		}
+		var answer json.RawMessage
 		target := OrdersTarget + "/" + id + "/result"
 		err := a.Hub.Call(ctx, "POST", target, waiting[id], &answer)
 		var refusal *hub.Refusal
 		switch {
-		case err == nil && !resultState(answer.State):
-			// an answer outside its contract does not show that the hub holds the result: it stays waiting
-			var state any
-			if answer.State != nil {
-				state = *answer.State
-			}
-			a.answerInvalid(target, "state", state)
 		case err == nil:
-			a.sent(id, map[string]any{"order_id": id, "state": *answer.State})
+			if state, ok := a.resultState(target, answer); ok {
+				a.sent(id, map[string]any{"order_id": id, "state": state})
+			} else {
+				// an answer outside its contract does not show that the hub holds the result: it waits behind the others
+				a.requeue(id, "answer_invalid")
+			}
 		case errors.As(err, &refusal) && finalRefusal(refusal):
 			a.sent(id, map[string]any{"order_id": id, "state": nil, "refused": err.Error()})
 		case errors.As(err, &refusal) && refusal.Refused():
 			// a refusal of this request that shows nothing about the result: it waits behind the others
-			a.Note("result_unsent", map[string]any{"order_id": id, "error": err.Error()})
-			a.requeue(id)
+			a.requeue(id, err.Error())
 		default:
 			// the connection, a 429 or a 5xx: the hub took nothing, so the result waits and is sent after the pause
 			a.Note("result_unsent", map[string]any{"order_id": id, "error": err.Error()})
@@ -575,28 +633,36 @@ func finalRefusal(refusal *hub.Refusal) bool {
 	return refusal.Status == ResultFinalStatus && slices.Contains(ResultFinal, refusal.Code)
 }
 
-// sent ends the wait of the result of id once the hub holds it or never will, and notes it.
+// sent ends the wait of the result of id once the hub holds it or never will, with its record (result_sent).
 func (a *Agent) sent(id string, fields map[string]any) {
+	a.queue.Lock()
+	defer a.queue.Unlock()
+	a.Note(sentEvent, fields)
 	a.mu.Lock()
 	delete(a.outbox, id)
 	a.mu.Unlock()
-	a.Note("result_sent", fields)
 }
 
-// requeue puts the waiting result of id behind the other waiting results.
-func (a *Agent) requeue(id string) {
+// requeue puts the waiting result of id behind the other waiting results, with its record (result_requeued, the whole
+// result and the reason), so a restart restores the same order and the result itself, also once the log no longer holds
+// the record the result entered with.
+func (a *Agent) requeue(id, reason string) {
+	a.queue.Lock()
+	defer a.queue.Unlock()
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if waiting, ok := a.outbox[id]; ok {
-		a.queuedAt++
-		waiting.place = a.queuedAt
-		a.outbox[id] = waiting
+	waiting, ok := a.outbox[id]
+	a.mu.Unlock()
+	if !ok {
+		return
 	}
-}
-
-// resultState is whether state is one of ResultStates.
-func resultState(state *string) bool {
-	return state != nil && slices.Contains(ResultStates, *state)
+	fields := resultFields(id, waiting.result)
+	fields["error"] = reason
+	a.Note(requeuedEvent, fields)
+	a.mu.Lock()
+	a.queuedAt++
+	waiting.place = a.queuedAt
+	a.outbox[id] = waiting
+	a.mu.Unlock()
 }
 
 func (a *Agent) fetch(ctx context.Context) {
@@ -649,21 +715,15 @@ func reportPeriod(seconds int64) (time.Duration, bool) {
 // hub and asks for a round at once (once per ended order).
 func (a *Agent) record(id string, result Result) { a.end(id, "", result) }
 
-// end notes `order_ended` with the result of an order, removes the order's delete marker only once that record is in
-// the log (a record that could not be written keeps the marker, so a restart answers the re-delivered delete `done`,
-// not `not_found`), and then keeps the result, queues it for the hub and, for an order that ran on target, retires it
-// from the running orders - these three under one hold of a.mu, so a re-delivery of the order (take) finds it running
-// or finds its result, never neither, and is never carried out twice. Then it asks for a round at once.
+// end notes `order_ended` with the whole result of an order (so a restart before the hub holds it sends the same,
+// Restore), removes the order's delete marker only once that record is in the log (a record that could not be written
+// keeps the marker, so a restart answers the re-delivered delete `done`, not `not_found`), and then keeps the result,
+// queues it for the hub and, for an order that ran on target, retires it from the running orders - these three under
+// one hold of a.mu, so a re-delivery of the order (take) finds it running or finds its result, never neither, and is
+// never carried out twice; the record and the change of the outbox under a.queue. Then it asks for a round at once.
 func (a *Agent) end(id, target string, result Result) {
-	fields := map[string]any{"order_id": id, "outcome": result.Outcome}
-	if result.Fault != nil {
-		fields["fault"] = string(*result.Fault)
-	}
-	if result.Tail != nil {
-		// the whole bounded result, so a restart before the hub holds it sends the same (Restore)
-		fields["tail"] = *result.Tail
-	}
-	if err := a.Note("order_ended", fields); err == nil && target != "" {
+	a.queue.Lock()
+	if err := a.Note(endedEvent, resultFields(id, result)); err == nil && target != "" {
 		a.unmarkDelete(id, target)
 	}
 	a.mu.Lock()
@@ -674,10 +734,14 @@ func (a *Agent) end(id, target string, result Result) {
 		delete(a.busy, target)
 	}
 	a.mu.Unlock()
+	a.queue.Unlock()
 	a.Kick()
 }
 
-// take checks one order and begins it when it may run now.
+// take checks one order and begins it when it may run now. An order that runs, or whose result waits for the hub, is
+// neither begun nor answered again - also one the memory of results (Remembered) no longer holds. While the
+// outstanding results - waiting and running - are as many as the hub's queue holds orders (OpenOrdersMax), no order is
+// taken: it stays queued at the hub, comes again with a later fetch and is noted (order_held).
 func (a *Agent) take(ctx context.Context, raw json.RawMessage) {
 	id := orders.ID(raw)
 	if id == "" {
@@ -686,18 +750,22 @@ func (a *Agent) take(ctx context.Context, raw json.RawMessage) {
 	}
 	a.mu.Lock()
 	_, runs := a.running[id]
+	_, waits := a.outbox[id]
 	previous, known := a.recorded[id]
+	// only take adds to the outstanding results, one order at a time: the count can only fall until it does
+	outstanding := len(a.running) + len(a.outbox)
 	a.mu.Unlock()
-	if runs {
+	switch {
+	case runs || waits:
 		return
-	}
-	if known {
+	case outstanding >= OpenOrdersMax:
+		a.Note("order_held", map[string]any{"order_id": id, "outstanding": outstanding})
+		return
+	case known:
 		// a repeated order returns the recorded result (section 4): the hub lacks it, so it waits for the next round
 		// behind the results waiting already; no order ended, so it asks for no round at once (a hub that hands the
 		// order out again and again never makes the loop spin)
-		a.mu.Lock()
-		a.enqueue(id, previous)
-		a.mu.Unlock()
+		a.queueAgain(id, previous)
 		return
 	}
 	order, fault := orders.Parse(raw, a.DeviceID, a.HubKey, a.Now())
@@ -723,6 +791,16 @@ func (a *Agent) take(ctx context.Context, raw json.RawMessage) {
 		}
 		a.end(id, order.Target(), result)
 	}()
+}
+
+// queueAgain puts the recorded result of a repeated order behind the waiting results, with its record (result_queued).
+func (a *Agent) queueAgain(id string, result Result) {
+	a.queue.Lock()
+	defer a.queue.Unlock()
+	a.Note(queuedEvent, resultFields(id, result))
+	a.mu.Lock()
+	a.enqueue(id, result)
+	a.mu.Unlock()
 }
 
 // putBack returns an order that did not begin (notBegun) without a result: its delete marker goes and it leaves the

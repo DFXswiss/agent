@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -172,11 +174,25 @@ func TestAResultARefusalShowsNothingAboutWaitsAcrossARestart(t *testing.T) {
 	}
 }
 
+// waitingOrder is the IDs of the waiting results of a, in the order they are sent.
+func waitingOrder(a *Agent) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ids := make([]string, 0, len(a.outbox))
+	for id := range a.outbox {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return a.outbox[ids[i]].place < a.outbox[ids[j]].place })
+	return ids
+}
+
 // A refusal that shows nothing about a result puts it behind the other waiting results, so it never holds them back:
 // with one result more than a round posts, every posted one is refused and goes behind, in its order, the one the
-// round did not reach, which comes first in the next round.
+// round did not reach, which comes first in the next round. An answer outside its contract does the same, round after
+// round, and every restart between them finds the results in the order they had; the hub then gets each one once.
 func TestAResultARefusalShowsNothingAboutGoesBehindTheOthers(t *testing.T) {
 	w := newWorld(t)
+	w.withLog(t)
 	ids := make([]string, MaxResultsPerRound+1)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("0193002d-0000-7000-8000-%012d", 804+i)
@@ -198,6 +214,158 @@ func TestAResultARefusalShowsNothingAboutGoesBehindTheOthers(t *testing.T) {
 		if i > 0 && places[i] <= places[i-1] {
 			t.Fatalf("the refused results changed their order among themselves: %v", places)
 		}
+	}
+	want := waitingOrder(w.agent)
+	next := w.again(t)
+	if got := waitingOrder(next); !slices.Equal(got, want) {
+		t.Fatalf("a restart changed the order of the waiting results: %v, before %v", got, want)
+	}
+	listed := answering{report: `{"open_orders":0}`, orders: `{"orders":[],"report_s":15}`}
+	for _, answer := range []string{`{"state":"done","extra":1}`, `{"state":"queued"}`, `{"state":"done","extra":1}`} {
+		next.Hub = stating{answering: listed, result: answer}
+		before := waitingOrder(next)
+		next.Round(context.Background())
+		after := waitingOrder(next)
+		behind := append(slices.Clone(before[MaxResultsPerRound:]), before[:MaxResultsPerRound]...)
+		if !slices.Equal(after, behind) {
+			t.Fatalf("%s: the results answered outside the contract did not go behind: %v, before %v", answer, after,
+				before)
+		}
+		next = w.again(t)
+		if got := waitingOrder(next); !slices.Equal(got, after) {
+			t.Fatalf("%s: a restart changed the order of the waiting results: %v, before %v", answer, got, after)
+		}
+	}
+	next.Hub = w.hub
+	next.Round(context.Background())
+	next.Round(context.Background())
+	for _, id := range ids {
+		if got := w.results(id); len(got) != 1 || got[0].Outcome != "done" {
+			t.Fatalf("%s: the hub got %+v", id, got)
+		}
+	}
+	if waiting := waitingOrder(next); len(waiting) != 0 {
+		t.Fatalf("%v still wait", waiting)
+	}
+}
+
+// withholding answers the report and the orders route like the hub double and refuses every result with a refusal
+// that shows nothing about it, so the results the launcher holds for the hub never end.
+type withholding struct{ *fakeHub }
+
+func (h withholding) Call(ctx context.Context, method, target string, body any, into any) error {
+	if strings.HasSuffix(target, "/result") {
+		return &hub.Refusal{Status: 401, Code: "nonce_replayed"}
+	}
+	return h.fakeHub.Call(ctx, method, target, body, into)
+}
+
+// outstandingOf is the results of a that wait for the hub and the orders that run.
+func outstandingOf(a *Agent) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.running) + len(a.outbox)
+}
+
+// While the hub refuses every result, the hub hands out more orders than the memory of results holds (Remembered):
+// the launcher takes orders only while fewer than OpenOrdersMax results wait or run, the others stay at the hub and the
+// log names them (order_held); no waiting result is dropped, also not by a restart, and once the hub takes the results
+// it gets each one once and the orders held come again and are taken.
+func TestOrdersBeyondTheOutstandingBoundStayAtTheHub(t *testing.T) {
+	w := newWorld(t)
+	w.withLog(t)
+	w.agent.Hub = withholding{w.hub}
+	var first []string
+	for batch := 0; batch*OpenOrdersMax <= Remembered; batch++ {
+		w.hub.mu.Lock()
+		w.hub.orders = nil
+		w.hub.mu.Unlock()
+		for i := range OpenOrdersMax {
+			id := w.order(t, "stop", map[string]any{"vm_id": fmt.Sprintf("vm-%08x", batch*OpenOrdersMax+i)})
+			if batch == 0 {
+				first = append(first, id)
+			}
+		}
+		for range OpenOrdersMax/MaxRunning + 1 {
+			w.agent.Round(context.Background())
+			w.idle(t)
+			if count := outstandingOf(w.agent); count > OpenOrdersMax {
+				t.Fatalf("%d results outstanding", count)
+			}
+		}
+	}
+	if w.serial <= Remembered {
+		t.Fatalf("only %d orders were handed out", w.serial)
+	}
+	if !logged(t, w, `"event":"order_held"`, `"outstanding":32`) {
+		t.Fatal("no order held at the bound was noted")
+	}
+	next := w.again(t)
+	waiting := waitingOrder(next)
+	slices.Sort(waiting)
+	if !slices.Equal(waiting, first) {
+		t.Fatalf("after a restart %d results wait, not the %d of the first orders", len(waiting), len(first))
+	}
+	next.Hub = w.hub
+	w.hub.mu.Lock()
+	w.hub.firstEnds = true
+	held := slices.Clone(w.hub.orders)
+	w.hub.mu.Unlock()
+	w.settle(t)
+	for _, id := range first {
+		if got := w.results(id); len(got) != 1 || faultOf(got[0]) != "not_found" {
+			t.Fatalf("%s: the hub got %+v", id, got)
+		}
+	}
+	for _, raw := range held {
+		if got := w.results(orders.ID(raw)); len(got) != 1 {
+			t.Fatalf("the held order %s: the hub got %+v", orders.ID(raw), got)
+		}
+	}
+}
+
+// A result that waits for the hub answers its order when the hub hands it out again, also once the memory of results
+// (Remembered) no longer holds it and after a restart: the order is neither carried out again nor queued a second
+// time, and the result keeps its place.
+func TestAWaitingResultWhoseOrderLeftTheMemoryIsNotRunAgain(t *testing.T) {
+	w := newWorld(t)
+	w.withLog(t)
+	w.agent.Hub = withholding{w.hub}
+	id := w.order(t, "stop", map[string]any{"vm_id": "vm-0000fe01"})
+	raw := w.last(t)
+	w.agent.take(context.Background(), raw)
+	w.idle(t)
+	for i := range Remembered {
+		w.agent.remember(fmt.Sprintf("0193002d-0000-7000-8000-%012d", 900000+i), done())
+	}
+	w.agent.mu.Lock()
+	_, known := w.agent.recorded[id]
+	place := w.agent.outbox[id].place
+	w.agent.mu.Unlock()
+	if known || place == 0 {
+		t.Fatalf("known %v, place %d", known, place)
+	}
+	w.agent.take(context.Background(), raw)
+	w.idle(t)
+	next := w.again(t)
+	next.take(context.Background(), raw)
+	w.idle(t)
+	begun, queued := 0, 0
+	records, _ := next.Log.Records()
+	for _, record := range records {
+		line := string(record)
+		if strings.Contains(line, id) && strings.Contains(line, `"event":"order_begun"`) {
+			begun++
+		}
+		if strings.Contains(line, id) && strings.Contains(line, `"event":"result_queued"`) {
+			queued++
+		}
+	}
+	if begun != 1 || queued != 0 {
+		t.Fatalf("the order began %d times and its result was queued again %d times", begun, queued)
+	}
+	if waiting := waitingOrder(next); !slices.Equal(waiting, []string{id}) {
+		t.Fatalf("%v wait", waiting)
 	}
 }
 
