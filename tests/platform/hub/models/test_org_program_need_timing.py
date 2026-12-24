@@ -80,6 +80,18 @@ def free(keys: Keys, migrated_db: HubDatabase) -> Iterator[str]:
     binding.unbind()
 
 
+class Each(timing.Timings):
+    """The hub's figures with every request's duration in seconds, in the order they ended."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.requests: list[float] = []
+
+    def request(self, method: str, route: str, kind: str, seconds: float) -> None:
+        super().request(method, route, kind, seconds)
+        self.requests.append(seconds)
+
+
 class Measured:
     """The figures of the hub itself: per name the slowest of `TRIES` requests (each counts, no percentile) and the
     slowest statement of their route, in seconds."""
@@ -89,9 +101,10 @@ class Measured:
         self.found: list[tuple[str, float, float]] = []
 
     def requests(self, name: str, method: str, route: str, call: Callable[[int], object]) -> None:
-        figures = timing.Timings()
+        figures = Each()
         with self.monkeypatch.context() as patched:
             patched.setattr(timing, "TIMINGS", figures)
+            patched.setattr(timing, "SLOW_SECONDS", BOUND)  # a request over the bound says where its time went
             for number in range(TRIES):
                 call(number)
             # the hub counts a request once it is over, which may be just after its answer arrived
@@ -101,15 +114,20 @@ class Measured:
             kept = figures.snapshot()
         [request] = kept.routes
         assert (request.method, request.route, request.count) == (method, route, TRIES)
-        statement = max(item.largest for item in kept.statements if item.owner.startswith(f"{method} {route}"))
-        self.found.append((f"{method} {route} ({name})", request.largest, statement))
+        owned = [item for item in kept.statements if item.owner.startswith(f"{method} {route}")]
+        owned.sort(key=lambda item: -item.largest)
+        label, statement = f"{method} {route} ({name})", owned[0].largest
+        self.found.append((label, request.largest, statement))
+        print(f"\nE-87 {label}: slowest request {request.largest * 1000:.1f} ms, statement {statement * 1000:.1f} ms")
+        print(f"E-87 every request, ms: {[round(seconds * 1000, 1) for seconds in figures.requests]}")
+        for item in owned[:3]:
+            mean = item.seconds / item.count * 1000
+            print(
+                f"E-87 statement {item.largest * 1000:.1f} ms, mean {mean:.1f}, x{item.count}: {item.shape.text[:150]}"
+            )
 
     def hold(self) -> None:
-        """Print every figure and hold each to the bound."""
-        for name, request, statement in self.found:
-            print(
-                f"\nE-87 {name}: slowest request {request * 1000:.1f} ms, slowest statement {statement * 1000:.1f} ms"
-            )
+        """Hold every figure to the bound."""
         assert all(request < BOUND and statement < BOUND for _name, request, statement in self.found), self.found
 
 
