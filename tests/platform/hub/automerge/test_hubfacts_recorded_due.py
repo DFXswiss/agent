@@ -12,8 +12,9 @@ from __future__ import annotations
 from typing import Any
 
 import psycopg
+import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_decision import setting
@@ -51,7 +52,10 @@ def _record(scene: Scene, head: str, run: int) -> None:
     )
 
 
-def test_a_review_record_of_the_current_head_makes_a_pull_request_no_link_names_due(scene: Scene) -> None:
+def test_a_review_record_of_the_current_head_makes_a_pull_request_no_link_names_due(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(review_columns, "_BOUND", [True])  # the switch `records_decide`
     assert _due(scene) == [support.NUMBER]  # the link is a candidate
     status, body = setting(scene.checkpoints, "off")
     assert status == 200, body
@@ -62,6 +66,8 @@ def test_a_review_record_of_the_current_head_makes_a_pull_request_no_link_names_
     assert _due(scene) == [support.NUMBER]
     _record(scene, HEAD, 2)
     assert _due(scene) == [support.NUMBER]  # one build for both records of the head
+    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    assert _due(scene) == []  # with the switch off nothing reads the records (`test_record_readers`)
 
 
 def test_the_record_s_probe_reads_its_unique_index(scene: Scene, owner: psycopg.Connection[Any]) -> None:
