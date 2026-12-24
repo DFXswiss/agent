@@ -9,7 +9,7 @@ calls GitHub and decides nothing (KONZEPT E-58).
   `agent_platform.todos` asks for its feature): while it is not true the command ends as `hub_refused` with `reason`
   `ci_start_action_off`, before any other request, and the comment `/agent-ci run <head sha> [<check> ...]` is the only
   way.
-- **The start.** `pr ci-start <owner>/<name>#<n> --head <sha> [--check <name> ...]` asks the hub to start the named
+- **The start.** `pr ci-start <owner>/<name>#<n> --head <sha> [--check <check> ...]` asks the hub to start the named
   checks of exactly that head, light or heavy (without `--check`: every heavy check of the base's `.agent/ci.json`), as
   the comment does (`POST /v1/workgroups/{wg}/ci-starts`). The hub stores it `open`; the CI controller takes it on its
   next poll. `pr ci-starts <owner>/<name>#<n> [--before <start>]` shows one page of the starts, newest first, with their
@@ -138,7 +138,7 @@ def register(tree: Tree) -> None:
         " the hub checks write rights, the head, the open pull request and its Review 1 (only while ci_start_action is"
         " on)",
         writes=True,
-        example="agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <name>",
+        example="agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>",
         words=WORDS,
         then="agent-platform pr ci-starts <owner>/<name>#<n>",
     )

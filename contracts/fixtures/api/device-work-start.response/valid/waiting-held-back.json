@@ -1,0 +1,22 @@
+{
+  "state": "waiting",
+  "held_back": {
+    "reason": "disk",
+    "short": [
+      "disk"
+    ],
+    "disk": {
+      "need_mib": 15360,
+      "free_mib": 4096
+    },
+    "memory": {
+      "need_mib": 4096,
+      "free_mib": 12288
+    },
+    "cores": {
+      "need": 1,
+      "device": 8
+    },
+    "message": "Waiting for central VM assignment: the disk of this device does not hold the VM now. This device has 4.0 GiB of disk free for 15.0 GiB needed, 12.0 GiB of memory free for 4.0 GiB needed, and 8 cores for 1 asked."
+  }
+}

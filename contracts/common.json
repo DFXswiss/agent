@@ -5605,12 +5605,13 @@
     },
     "mode_way": {
       "type": "string",
-      "description": "how a working mode was chosen (ADR-098 section 3): web (a person in the browser), tool (a person's agent outside the platform), sentence (task.mode with a quote of the person's instruction), inherited (passed on by a session of a task that has the mode)",
+      "description": "how a working mode was chosen (ADR-098 section 3): web (a person in the browser), tool (a person's agent outside the platform), sentence (task.mode with a quote of the person's instruction), inherited (passed on by a session of a task that has the mode), hub (the hub itself, only for coordinator while hub_leads_pulls is on; a device reads inherited)",
       "enum": [
         "web",
         "tool",
         "sentence",
-        "inherited"
+        "inherited",
+        "hub"
       ]
     },
     "task_mode": {

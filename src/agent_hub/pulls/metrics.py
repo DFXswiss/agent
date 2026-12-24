@@ -128,6 +128,7 @@ FACTS_WAITING = "agent_hub_pull_facts_waiting"
 FACTS_WAIT = "agent_hub_pull_facts_wait_seconds"
 FACTS_LAG = "agent_hub_pull_facts_lag_seconds"
 FACTS_LATE = "agent_hub_pull_facts_late_total"
+FACTS_FAILING = "agent_hub_pull_facts_failing"
 LAG_BUCKETS = (5.0, 15.0, 30.0, 60.0, 120.0, 300.0, 900.0, 3600.0)
 """Upper bounds in seconds of the lag of a build after its change; 120 is the bound of `hubfacts.LATE_S`."""
 
@@ -136,23 +137,26 @@ class Facts:
     """The lag of the hub's facts of auto-merge after a change of their head (`agent_hub.automerge.hubfacts`, incident
     of 2026-12-24): the gauges `agent_hub_pull_facts_waiting` (open heads whose kept facts are older than their newest
     change) and `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits), as the reader last measured
-    them (`hubfacts.look`, every `hubfacts.WAITING_EVERY_S`); the histogram `agent_hub_pull_facts_lag_seconds` of the
-    lag of each build of a change when it was taken, and the counter `agent_hub_pull_facts_late_total` of those taken
-    later than `hubfacts.LATE_S`. Cumulative since the start of the hub process where it counts, written by the job
-    `storage.textfile`. Thread-safe."""
+    them (`hubfacts.look`, every `hubfacts.WAITING_EVERY_S`), and `agent_hub_pull_facts_failing` (open heads whose
+    last build failed with nothing changed since, which wait for no change and are measured apart, Reviews 1 and 2 of
+    #2576); the histogram `agent_hub_pull_facts_lag_seconds` of the lag of each build of a change when it was taken, and
+    the counter `agent_hub_pull_facts_late_total` of those taken later than `hubfacts.LATE_S`. Cumulative since the
+    start of the hub process where it counts, written by the job `storage.textfile`; the alert rule
+    `agent-hub-pull-facts-late` fires on the wait. Thread-safe."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._waiting = 0
         self._wait = 0.0
+        self._failing = 0
         self._counts = [0] * (len(LAG_BUCKETS) + 1)
         self._sum = 0.0
         self._late = 0
 
-    def waiting(self, count: int, oldest_s: float) -> None:
-        """The reader's last measurement of what waits."""
+    def waiting(self, count: int, oldest_s: float, *, failing: int = 0) -> None:
+        """The reader's last measurement of what waits, and of the failing builds."""
         with self._lock:
-            self._waiting, self._wait = max(0, count), max(0.0, oldest_s)
+            self._waiting, self._wait, self._failing = max(0, count), max(0.0, oldest_s), max(0, failing)
 
     def taken(self, lag_s: float, *, late: bool) -> None:
         """One build of a change taken `lag_s` after the change."""
@@ -166,6 +170,7 @@ class Facts:
         """The gauges, the histogram and the counter in the Prometheus text format."""
         with self._lock:
             waiting, wait, counts, total, late = self._waiting, self._wait, list(self._counts), self._sum, self._late
+            failing = self._failing
         lines = [
             f"# HELP {FACTS_WAITING} Open heads whose facts of auto-merge are older than their newest change.",
             f"# TYPE {FACTS_WAITING} gauge",
@@ -173,6 +178,9 @@ class Facts:
             f"# HELP {FACTS_WAIT} Seconds the oldest change of an open head waits for its facts of auto-merge.",
             f"# TYPE {FACTS_WAIT} gauge",
             f"{FACTS_WAIT} {round(wait, 3)}",
+            f"# HELP {FACTS_FAILING} Open heads whose last facts build failed, unchanged since.",
+            f"# TYPE {FACTS_FAILING} gauge",
+            f"{FACTS_FAILING} {failing}",
             f"# HELP {FACTS_LAG} Seconds from a change of an open head to the build of its facts of auto-merge.",
             f"# TYPE {FACTS_LAG} histogram",
         ]

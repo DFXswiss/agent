@@ -21,7 +21,7 @@ import { setModes } from '../store/slices/modes';
 import { putTasks, type TaskRow } from '../store/slices/tasks';
 
 export const MODE_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/;
-export const MODE_WAYS = ['web', 'tool', 'sentence', 'inherited'] as const;
+export const MODE_WAYS = ['web', 'tool', 'sentence', 'inherited', 'hub'] as const;
 export type ModeWay = (typeof MODE_WAYS)[number];
 
 /** A title or summary per language. */

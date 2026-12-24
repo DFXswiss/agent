@@ -14,8 +14,10 @@ repositories"; contracts/changes/PULL-RECORDS-OUTSIDE-HUB.md), check H3e through
 - a pull request without a row and one of a repository listed for the overview stay `not_coordinated`, as do one
   while the process has no installation, one of another organization than the installation's and one in a repository
   the installation does not reach (`outside_ready.reached`), and the row is not marked;
+- a later Ready never replaces one the writer has not settled (`outside_ready.IN_FLIGHT`): at the same head it is
+  accepted with the row as it was, at another head refused `facts_unavailable`; a settled one it replaces;
 - the reader's pass writes a row it does not read here (outside the installation, or listed) as `out_of_scope` and
-  takes it again only at a new head (`outside_read.DUE`);
+  takes it again at a new head or after the quiet time (`outside_read.DUE`);
 - with `pull_records_outside_hub` or `pull_records_all_repositories` off the answer is `not_coordinated` exactly as
   before, also for a pull request with a row and a fresh read, and the row is not marked."""
 
@@ -345,6 +347,27 @@ def test_the_writer_waits_for_a_fresh_read_and_a_writer_and_drops_what_changed(o
     assert marks(ops) == [(HEAD, OWN, "stale", True)]
 
 
+@pytest.mark.parametrize("outcome", outside_ready.IN_FLIGHT)
+def test_a_later_ready_never_replaces_one_the_writer_has_not_settled(ops: Ops, outcome: str) -> None:
+    session = accepted(ops)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET ready_outcome = %s", outcome)
+    [(first,)] = ops.desk.rows("SELECT ready_operation FROM hub.pull_record_pull")
+    # at the same head the Ready in flight carries this one out: accepted, and the row keeps it
+    assert asked(ops, session, target()) == {"state": "accepted", "ready_target": {"accepted": True}}
+    assert ops.desk.rows("SELECT ready_operation, ready_outcome FROM hub.pull_record_pull") == [(first, outcome)]
+    # one of an earlier head waits for the writer: refused until it is settled, and the row keeps it
+    ops.desk.execute("UPDATE hub.pull_record_pull SET ready_head = %s", NEWER)
+    assert asked(ops, session, target()) == refusal("facts_unavailable")
+    assert ops.desk.rows("SELECT ready_operation, ready_outcome FROM hub.pull_record_pull") == [(first, outcome)]
+
+
+def test_a_later_ready_replaces_a_settled_one(ops: Ops) -> None:
+    session = accepted(ops)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET ready_outcome = 'unwritten'")
+    assert asked(ops, session, target())["state"] == "accepted"
+    assert marks(ops) == [(HEAD, OWN, None, True)]
+
+
 def test_an_old_ready_expires(ops: Ops) -> None:
     accepted(ops)
     lifecycle = Lifecycle()
@@ -430,7 +453,7 @@ def test_the_readers_pass_reads_the_row_and_a_ready_follows(ops: Ops) -> None:
 
 
 @pytest.mark.parametrize(("reached", "listed"), [(False, False), (True, True)], ids=["not-reached", "listed"])
-def test_a_row_the_hub_does_not_read_here_is_due_again_only_at_a_new_head(
+def test_a_row_the_hub_does_not_read_here_is_due_again_at_a_new_head_or_after_the_quiet_time(
     ops: Ops, reached: bool, listed: bool
 ) -> None:
     kept(ops)
@@ -439,10 +462,15 @@ def test_a_row_the_hub_does_not_read_here_is_due_again_only_at_a_new_head(
     assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 1
     assert reader.asked == []
     assert ops.desk.rows("SELECT state, facts FROM hub.pull_record_pull") == [(outside_read.OUT_OF_SCOPE, None)]
-    # no longer due, however long ago its read was
+    # not due every minute, though its state changed: such a row is never busy
     ops.hub.clock.advance(10 * outside_read.READ_SECONDS)
     assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 0
-    # a registration moves the row to a new head: due again, and read once the installation reaches it
+    # after the quiet time it is looked at again (the review findings of #2549), with no request to GitHub
+    ops.hub.clock.advance(outside_read.QUIET_SECONDS)
+    assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 1
+    assert reader.asked == []
+    # a registration after that read moves the row to a new head: due again, and read once the installation reaches it
+    ops.hub.clock.advance(1)
     ops.desk.execute("UPDATE hub.pull_record_pull SET head_at = %s", ops.hub.clock())
     ops.hub.clock.advance(2 * outside_read.READ_SECONDS)
     assert asyncio.run(outside_read.read_due(context(ops, on), reader, Installation(ops.desk.org))) == 1
@@ -475,7 +503,11 @@ def test_with_a_switch_off_it_stays_not_coordinated(ops: Ops) -> None:
         HEAD,
         task,
     )
-    read(ops)
+    read(ops, {**CLEAN, "checks": "pending"})
+    later = ops.hub.clock() + timedelta(minutes=20)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET read_due_at = %s", later)
     assert asked(ops, session, target()) == refusal("not_coordinated")
     assert marks(ops) == [(None, None, None, False)]
     assert intents(ops) == []
+    # the refusal makes no row due either (`outside_ready.DUE_NOW` runs only while the hub acts outside)
+    assert ops.desk.rows("SELECT read_due_at FROM hub.pull_record_pull") == [(later,)]

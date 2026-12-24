@@ -58,11 +58,12 @@
         },
         "rule_switches": {
           "type": "array",
-          "description": "the hub's switches of the review records that are on (docs/platform/pull-request-records.md; guests with the change RECORDS-RULES): the guest renders the rules file with the blocks of these switches (agent_guest.harness.switched); absent: every switch is off and the session reads the rules as before the records; pull_records_all_repositories only to guests with the change RECORDS-ALL-RULES",
+          "description": "the hub's switches of the review records that are on (docs/platform/pull-request-records.md; guests with the change RECORDS-RULES): the guest renders the rules file with the blocks of these switches (agent_guest.harness.switched); absent: every switch is off and the session reads the rules as before the records; pull_records_all_repositories only to guests with the change RECORDS-ALL-RULES; hub_self_merge (the hub merges by itself, docs/pull-request-lifecycle.md) only to guests with the change SELF-MERGE-RULES",
           "items": {
             "type": "string",
             "enum": [
               "finding_classes",
+              "hub_self_merge",
               "pull_records",
               "pull_records_all_repositories",
               "records_decide",

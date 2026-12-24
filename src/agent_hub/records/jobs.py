@@ -10,16 +10,21 @@ repositories"), while the switch `pull_records_outside_hub` acts; off, it reads 
 
 `records.outside_light` starts the light checks of those pull requests whose clean Review 1 record marked them
 (`agent_hub.records.outside_light`), behind the same switch; off, it reads and writes nothing.
+
+`records.outside_merge` asks the one merge executor for the merge of those pull requests whose facts the hub built and
+whose assessment passes (`agent_hub.records.outside_merge`), behind the same switch and only while the merge executor
+runs; off, it reads and writes nothing.
 """
 
 from __future__ import annotations
 
 from agent_hub.jobs import Job
-from agent_hub.records import outside_light, outside_write
+from agent_hub.records import outside_light, outside_merge, outside_write
 from agent_hub.records.contained import PASS_SECONDS, count
 
 JOBS = (
     Job("records.contained", PASS_SECONDS, count, initial_delay_seconds=PASS_SECONDS),
     *outside_write.JOBS,
     *outside_light.JOBS,
+    *outside_merge.JOBS,
 )

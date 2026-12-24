@@ -15,6 +15,11 @@
     ["received_at", "timestamp with time zone"]
   ],
   "primary_key": ["target_id", "seq"],
+  "indexes": [
+    "(not_after) WHERE (kind = 'proposal'::text)",
+    "(target_id, seq) WHERE (kind = 'proposal'::text)",
+    "(target_id, deployed, seq) WHERE (kind = 'status'::text)"
+  ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
   "append_only_sample": {
@@ -34,6 +39,10 @@
     ],
     "primary_key": [
       "ADR-849 section 3.4: seq counts per target"
+    ],
+    "indexes": [
+      "ADR-849 section 7 (20261221150000_deploy_attention): the open proposals, a target's newest proposal and the",
+      "status that names it"
     ],
     "append_only_sample": [
       "one entry of a deploy target's sealed mailbox (ADR-849, migration 20261219165955_deploy_mailbox)"

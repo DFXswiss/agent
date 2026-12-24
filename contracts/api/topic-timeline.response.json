@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/topic-timeline.response.json",
   "title": "GET /v1/orgs/{org}/topics/{topic}/timeline response",
-  "description": "The timeline the hub computes (ADR-906 section 5; contracts/changes/WM-09.md): the epics of the topic the caller reads by rank, or the children of one epic, each with its span; readers beside the rows in their order; the blocks links between two rows of the page; the summary over the epics of the topic the caller reads and their children; the window; the cursor of the next page and the number of all rows.",
+  "description": "The timeline the hub computes (ADR-906 section 5; contracts/changes/WM-09.md): the epics of the topic the caller reads by rank, or the children of one epic, each with its span; readers beside the rows in their order; the blocks links between two rows of the page; the summary over the epics of the topic the caller reads and their children; the window; the cursor of the next page and the number of all rows. Each task row carries its attention record (`task_row.attention`, null without one).",
   "type": "object",
   "properties": {
     "rows": {

@@ -36,6 +36,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
       `pull_records_all_repositories` is on.
     - The hub's own Ready outside the core reads and marks that row by `records/outside_ready.py`, only while
       `pull_records_outside_hub` is on (`tests/platform/hub/contexts/test_ready_outside_hub.py`).
+    - The hub's own merge outside the core builds and asks for the merge of that row by `records/outside_merge.py`,
+      only while `pull_records_outside_hub` and `merge_executor` are on
+      (`tests/platform/hub/contexts/test_merge_outside_hub.py`).
     - The hub's closing and notice records (`records/hub_records.py`) write only while `pull_records` and the switch of
       their kind are on (`tests/platform/hub/records/test_hub_records.py`).
     - The review records of a head are read through `pulls/store.py` (`HEAD_REVIEWS`, `RECORD_COUNTS`) by the device
@@ -55,7 +58,10 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
       `_STARTED`) only while `records_decide` is on (`tests/platform/hub/prflow/test_record_start.py`).
     - The tree of the merge conditions reads the review records of the head and the harms of their merge blockers
       (`merging/conditions.py`, `REVIEWS`) only while `records_decide` is on
-      (`tests/platform/hub/merging/test_merge_conditions.py`)."""
+      (`tests/platform/hub/merging/test_merge_conditions.py`).
+    - The operator's evidence report `agent-hub evaluation self-merge` reads the stored decisions and the review
+      records in one read-only snapshot (`evaluation/cli.py`, `evaluation/replay.py`, `RECORDS`): a command a person
+      runs by hand, under no switch, that writes nothing (`tests/platform/hub/evaluation/test_replay.py`)."""
     root = Path(agent_hub.__file__).parent
     found = sorted(
         str(path.relative_to(root))
@@ -66,6 +72,8 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "automerge/review_columns.py",
         "coordinator/carry.py",
         "coordinator/scope.py",
+        "evaluation/cli.py",
+        "evaluation/replay.py",
         "mergepolicy/assess.py",
         "mergepolicy/engine.py",
         "merging/conditions.py",
@@ -77,6 +85,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "records/hub_records.py",
         "records/operations.py",
         "records/outside.py",
+        "records/outside_merge.py",
         "records/outside_ready.py",
         "records/review.py",
         "records/routes.py",

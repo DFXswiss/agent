@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-burnup.response.json",
+  "title": "GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup response",
+  "description": "The burnup of the sprint.",
+  "type": "object",
+  "properties": {
+    "report": {
+      "description": "The burnup of the sprint over the tasks of the workgroups the caller reads; days, from and to are empty and null for a sprint without days.",
+      "type": "object",
+      "properties": {
+        "sprint_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/sprint_state"
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "points",
+            "time",
+            "tasks"
+          ],
+          "description": "the unit of the sprint's board"
+        },
+        "days": {
+          "type": "array",
+          "maxItems": 92,
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "$ref": "../common.json#/$defs/work_day"
+              },
+              "scope": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the estimate of all tasks of the sprint"
+              },
+              "completed": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the estimate of its done tasks"
+              },
+              "logged": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "only in the unit time: the seconds logged on its tasks"
+              }
+            },
+            "required": [
+              "day",
+              "scope",
+              "completed"
+            ],
+            "additionalProperties": false
+          },
+          "description": "the days of the page in order; a value is the state at the end of the day, null for a day that has not begun"
+        },
+        "figures": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "scope": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "completed": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "logged": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "only in the unit time"
+                }
+              },
+              "required": [
+                "scope",
+                "completed"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while rebuilding"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/work_day"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/work_day"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_from": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/work_day"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the first day of the next page, null at the sprint's last day"
+        },
+        "projected_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the time of the job's last step; null before the job first stood at the head of the audit chain and after agent-hub reports-reset until it stands there again"
+        },
+        "current": {
+          "type": "boolean",
+          "description": "whether the oldest audit row the job has not applied is younger than 60 seconds (true when there is none); false while the job catches up (after the switch went on again, after agent-hub reports-reset, after a stop of the hub): the figures are incomplete then. The same for every reader"
+        },
+        "rebuilding": {
+          "type": "boolean",
+          "description": "true while the hub's projection of the audit is being built - before its job first stood at the head of the audit chain, and from agent-hub reports-reset until it stands there again: the answer then reads none of the projection's tables and holds no figures (no days or sprints, figures and average null, no page), projected_at null and current false, the same for every reader; false in every other answer"
+        }
+      },
+      "required": [
+        "sprint_id",
+        "state",
+        "unit",
+        "days",
+        "figures",
+        "from",
+        "to",
+        "next_from",
+        "projected_at",
+        "current",
+        "rebuilding"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "report"
+  ],
+  "additionalProperties": false
+}

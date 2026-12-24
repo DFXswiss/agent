@@ -164,11 +164,16 @@ class Reader:
                 self.scope.refresh(connection)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
+        from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
+
         if self.app is None or self.app.guard.paused_until(now.timestamp()) is not None:
             self.was_held = self.app is not None
+            if self.app is not None:
+                # what waits for its facts while the guard holds the builds: the gauges stay current and a wait the
+                # hold causes is logged as late too (`hubfacts.watch`, Review 2 of #2576)
+                hubfacts.watch(context, [repo.id for repo in repos if self._permitted(repo)])
             return changed
         readable = [repo for repo in repos if self._permitted(repo)]
-        from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
 
         try:
             # the facts of a pull request that may be finished first, before the reconciliation and the queued reads,
@@ -190,9 +195,11 @@ class Reader:
             await scope.judge_due(context, self.app)
             # last the pull requests outside the core repositories, while the hub acts for them (switch
             # `pull_records_outside_hub`, `agent_hub.records.outside_read`); off, it reads nothing
-            from agent_hub.records import outside_read  # noqa: PLC0415 - it imports auto-merge's rules
+            from agent_hub.records import outside_merge, outside_read  # noqa: PLC0415 - they import auto-merge's rules
 
             await outside_read.read_due(context, self._outside(context), self.scope)
+            # and the facts of auto-merge of those ready for the hub's merge (`agent_hub.records.outside_merge`)
+            await outside_merge.build_due(context, self._outside(context), self.scope)
         except Held:
             self.was_held = True
             self.reconciling.clear()  # a pass ended by a hold marks no reconciliation complete
@@ -207,13 +214,14 @@ class Reader:
         """The client of the read outside the core repositories (`github_access.client_for` with `outside`), made on
         the first pass that needs it while the hub acts for them; None while it is off or without a client. It shares
         the reader's rate guard (`GitHubApp.guard`): both read with the one installation and its one budget, so a hold
-        of either holds both and the reader's state names it."""
+        of either holds both and the reader's state names it. The guard is tied on every pass, so a client made before
+        the reader's own still takes its guard once that exists (a hint of Review 2 of #2549)."""
         from agent_hub.records import outside_read  # noqa: PLC0415 - it imports auto-merge's rules
 
         if self.outside is None and outside_read.acting_in(context):
             self.outside = github_access.client_for(context.config, outside=True)
-            if self.outside is not None and self.app is not None:
-                self.outside.guard = self.app.guard
+        if self.outside is not None and self.app is not None:
+            self.outside.guard = self.app.guard
         return self.outside
 
     def _permitted(self, repo: store.Repo) -> bool:

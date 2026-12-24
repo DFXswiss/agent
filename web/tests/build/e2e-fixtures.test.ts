@@ -79,6 +79,11 @@ function get(path: string) {
   return result;
 }
 
+/** The titles of the tests and groups of a Playwright file, in whatever form and quotes its calls spell them. */
+function titlesOf(source: string): string[] {
+  return [...source.matchAll(/^ *test(?:\.\w+)*\(\s*(['"`])(.+?)\1/gm)].map(([, , title]) => title!);
+}
+
 describe('e2e environment', () => {
   it('uses WP_PORT_BASE+2, else WEB_E2E_PORT, else 8790', () => {
     expect(e2ePort({ WP_PORT_BASE: '20260' })).toBe(20262);
@@ -189,12 +194,18 @@ describe('e2e environment', () => {
     const left = readdirSync(join(WEB_DIR, 'e2e', 'volume'))
       .filter((file) => file.endsWith('.spec.ts'))
       .flatMap((file) =>
-        [...readFileSync(join(WEB_DIR, 'e2e', 'volume', file), 'utf8').matchAll(/^ *test\(\s*(['`])(.+?)\1/gm)]
+        titlesOf(readFileSync(join(WEB_DIR, 'e2e', 'volume', file), 'utf8'))
           // Playwright matches the project, the file and the title, joined by spaces
-          .filter(([, , title]) => phone.test(`volume-mobile volume/${file} ${title}`))
-          .map(([, , title]) => title),
+          .filter((title) => phone.test(`volume-mobile volume/${file} ${title}`)),
       );
     expect(left).toEqual(['scale:chat.1000', 'scale:chat']);
+  });
+
+  it('reads the titles of the volume specs in every form of a test', () => {
+    const calls = ["('scale:a', f)", '("scale:b", f)', '(`scale:c`, f)', ".only('scale:d', f)", '.fixme("scale:e", f)'];
+    const groups = [".describe('scale:f', f)", '.describe.serial(\n  "scale:g", f)', ".skip(phone, 'no title')"];
+    const source = [...calls, ...groups].map((call) => `  test${call};\n`).join('');
+    expect(titlesOf(source)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => `scale:${name}`));
   });
 
   it('picks the Python of the hub', () => {

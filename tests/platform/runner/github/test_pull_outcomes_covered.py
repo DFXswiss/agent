@@ -5,7 +5,7 @@ request whose link the hub covers (`agent_runner.contexts.outcomes`, "Covered"; 
 
 Red on the state before the close rule (Review 1 of #2495): an outdated covered close was reported as ended.
 
-Red on the old state: the round read every covered close, every covered state without a current row and every link
+Red on the old state: the round read every covered close, every covered state without a current row and every merge
 that left the watch's assignment at GitHub (`GET /repos/{r}/pulls/{n}`, 273 of the measured hour of the outcome
 rounds), and a reopen after a reported close was never taken back.
 """
@@ -14,16 +14,18 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_runner.contexts import outcomes
+from agent_runner.contexts import obligations, outcomes
 from agent_runner.github import watch
 
 from ..operations.kit import WG
 from .run10_kit import R10, run10
 from .test_merge_base import world
+from .test_pull_obligations import UNREAD, ObligedHub, handed, policy, sent_item
 from .test_pull_outcomes import TAG, Hub, contexts, merge, opened, reads, rows, session_state
 
 ENDED = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
@@ -42,6 +44,21 @@ def covered(r: R10, state: str, ended: datetime | None = None, *, left_s: float 
 
 def requests(github: Any) -> int:
     return len(github.paths())
+
+
+async def aged(r: R10) -> None:
+    """The round's clock past `RECHECK` since every check of the work."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.pr_outcome SET checked_at = checked_at - interval '16 minutes'")
+
+
+async def unasked(_deliverer: Any) -> None:
+    """`watch.assignment` while the hub cannot be asked (a device that woke before its watch reached the hub)."""
+    return None
+
+
+def unread_lines(r: R10) -> list[str]:
+    return [entry for entry in r.ok.lines if "pr_outcome_un" in entry]
 
 
 @pytest.mark.parametrize(("state", "left_s"), [("merged", None), ("closed", 60.0)])
@@ -209,5 +226,129 @@ def test_a_link_the_hub_does_not_cover_is_read_as_before(store_dsn: str, start_g
         assert reads(github) == 1
         assert hub.sent[0]["items"][0]["at"] == "2027-01-15T08:01:40.000Z"  # GitHub's answer
         assert watch.memory(r.ok.kit.session_env.context).covered == {}
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("cause", ["silent", "unopened"])
+def test_a_covered_open_link_the_hub_booked_alone_is_read_once_the_assignment_drops_it(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    """The flow of #2594 at the device: the hub booked the merge alone (`agent_hub.tasks.hub_outcomes.unwatched`), so
+    the link left the watch's assignment, while this device holds a covered open entry of it. `silent`: the device
+    slept for more than the hub's `BOUND_S`; its entry's `served_until` passed and no assignment arrived meanwhile, so
+    its first round after waking - which may run before the watch asked the hub, and a hub that cannot be asked ends no
+    coverage - reads nothing, reports nothing and logs `hub_not_current`. `unopened`: the task's newest main session
+    moved to another device and back while the hub's stored reason was `unopened`; the entry is still current, so the
+    round takes the open state. From the first current assignment on, which no longer names the link, both are the
+    same path at the device (only the hub's cause differs): the coverage ends (`hub_not_assigned`), the round logs
+    `pr_outcome_uncovered` once, reads the pull request at GitHub once its check is `RECHECK` old, reports the merge
+    and reads and sends the review facts the hub asks for, so the task can complete; no second line and no second
+    read of its state after the merge is stored.
+
+    Red on the state of #2495: the entry stayed, so the round read nothing and reported no merge."""
+    policy(tmp_path, monkeypatch)
+    github = start_github(world=world())
+    merge(github)
+    handed(monkeypatch, [])
+    hub = ObligedHub()
+    monkeypatch.setattr(watch, "assignment", unasked)
+    state_reads: list[str] = []
+    read_state = outcomes._read
+
+    async def counted(env: Any, pull: outcomes.Pull) -> tuple[str, datetime | None]:
+        """The round's read of the pull request's state (`outcomes._read`); the review facts read it apart."""
+        state_reads.append(pull.operation_id)
+        return await read_state(env, pull)
+
+    monkeypatch.setattr(outcomes, "_read", counted)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        op_id = await opened(r, sid)
+        covered(r, "clean", left_s=-60.0 if cause == "silent" else 60.0)
+        env = contexts(r, hub, tmp_path)
+        assert await watch.run_once(SimpleNamespace(env=r.ok.kit.session_env)) == 0  # the hub cannot be asked yet
+        assert await outcomes.round(env) == 0
+        assert (reads(github), hub.sent) == (0, [])
+        not_current = f"runner.contexts pr_outcome_unread operation_id={op_id} reason=hub_not_current"
+        before = [not_current] if cause == "silent" else []
+        assert unread_lines(r) == before
+        assert [row[0] for row in await rows(r)] == [None if cause == "silent" else "open"]
+        watch._keep_covered(watch.memory(r.ok.kit.session_env.context), [])  # the assignment names the link no more
+        assert await outcomes.round(env) == 0  # checked this `RECHECK` already: no read yet
+        uncovered = f"runner.contexts pr_outcome_uncovered operation_id={op_id} reason=hub_not_assigned"
+        assert (reads(github), unread_lines(r)) == (0, [*before, uncovered])
+        assert "octo-org" not in uncovered
+        await aged(r)
+        assert await outcomes.round(env) == 1
+        assert (state_reads, sent_item(hub)["outcome"]) == ([op_id], "merged")
+        assert sent_item(hub)["reviews"] == UNREAD
+        assert obligations.kept(env).facts[op_id] == {"review1": "missing", "review2": "missing"}
+        assert await outcomes.round(env) == 1
+        assert sent_item(hub)["reviews"] == {"review1": "missing", "review2": "missing"}
+        assert (state_reads, unread_lines(r)) == ([op_id], [*before, uncovered])
+        assert [row[0] for row in await rows(r)] == ["merged"]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_covered_link_left_out_by_the_assignments_bound_is_read_at_most_once_per_recheck(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """A link the assignment leaves out only for its bound (`agent_hub.contexts.watch.ASSIGNED_MAX`) ends its coverage
+    like any other: the round reads it at GitHub at most once per `RECHECK` and stores GitHub's open state; once the hub
+    names it covered again the round takes the hub's state with no read, and nothing else is stored or reported."""
+    github = start_github(world=world())
+    hub = Hub(state="open")
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        op_id = await opened(r, sid)
+        covered(r, "clean")
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 0
+        watch._keep_covered(watch.memory(r.ok.kit.session_env.context), [])
+        assert await outcomes.round(env) == 0
+        assert reads(github) == 0
+        await aged(r)
+        for _turn in range(2):
+            assert await outcomes.round(env) == 0
+            assert reads(github) == 1
+        covered(r, "clean")  # a later assignment names it covered again
+        await aged(r)
+        assert await outcomes.round(env) == 0
+        assert (reads(github), hub.sent) == (1, [])
+        assert await rows(r) == [("open", None, None, None, None, True)]
+        line = f"runner.contexts pr_outcome_uncovered operation_id={op_id} reason=hub_not_assigned"
+        assert unread_lines(r) == [line]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_covered_link_whose_task_closed_is_neither_read_nor_logged(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """A link that left the assignment because its task closed: the hub's answer closed the task's reports, so the
+    round's work no longer holds it - no read and no line."""
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub(state="open")
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        covered(r, "clean")
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 0
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.pr_outcome SET task_state = 'closed'")
+        watch._keep_covered(watch.memory(r.ok.kit.session_env.context), [])
+        await aged(r)
+        assert await outcomes.round(env) == 0
+        assert (reads(github), hub.sent, unread_lines(r)) == (0, [], [])
 
     run10(store_dsn, github, tmp_path, body)
