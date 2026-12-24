@@ -686,7 +686,9 @@ def _audits(rows: Sequence[_Prepared], stored: Sequence[StoredEvent]) -> list[Au
 
 def _recheck(connection: Connection, checked: Mapping[int, _Checked]) -> dict[int, StoredEvent]:
     """E9 again under the scope-head lock, for every event of the call in one read: a concurrent call that stored the
-    same `id` has committed by now; such an event is a replay (`event_conflict` for other content)."""
+    same `id` has committed by now; such an event is a replay when its content is the same byte for byte, and other
+    content under that `id` is refused here by `check_replay` itself (`event_conflict`, raised before any row of the
+    call is written)."""
     ids = [UUID(cast(str, item.header["id"])) for item in checked.values()]
     found: dict[UUID, tuple[dict[str, Any], str, int]] = {}
     for event_id, header_text, ct, sig, scope_id, scope_seq in connection.execute(STORED_EVENTS, (ids,)):

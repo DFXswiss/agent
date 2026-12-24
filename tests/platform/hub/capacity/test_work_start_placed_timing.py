@@ -24,7 +24,10 @@ Measured, `TRIES` calls each, at the hub (`HubTime`), every figure asserted belo
   `cancel, repeat in its window` (the same cancel again, which answers the ended state) and `close` (the source's close
   of a ticket that waits behind the placement's grant);
 - `orders` (`store.orders`, the section `work_placements` of `GET /v1/device/state`), the statement alone over every
-  live placement of the target; the whole device state is printed beside it (violation V1 of the hub call inventory).
+  live placement of the target; the whole device state is printed beside it (violation V1 of the hub call inventory);
+- `calls stream end opened (admitted)` (`ADMITTED`): the check the device socket runs when the source's end of a running
+  placement's calls stream opens (`agent_hub.workplace.stream.admitted`, one statement over the primary key), called
+  directly after `report started` of each unlocked sequence.
 
 The admission that places a work VM takes the placement lock and waits for it while another writer holds it: it is
 measured only without a held lock, and the wait stays open in V23 of the hub call inventory.
@@ -52,8 +55,10 @@ import pytest
 
 from agent_hub.audit import readwait
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
+from agent_hub.runplace.stream import CALLS
 from agent_hub.scheduler import occupancy
 from agent_hub.workplace import store
+from agent_hub.workplace import stream as workstream
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded, body
 from tests.platform.hub.conftest import HubDatabase
@@ -68,6 +73,8 @@ REPORT = "/v1/device/work-placements/report"
 CANCEL = "/v1/device/work-placements/cancel"
 PLACEMENTS = 200_000
 """Ended placements: months of work VMs of the whole fleet."""
+ADMITTED = "calls stream end opened (admitted)"
+"""The check of an end of a placement's calls stream (`_admitted`), once per placement while it runs."""
 HELD = ", audit lock held"
 """The suffix of a path measured while another connection holds the global audit lock."""
 _ANNOUNCED = (
@@ -229,6 +236,8 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
         if suffix != HELD:
             for name, call, expected in steps:
                 measured(name, call, expected)
+                if name == "report started":  # the placement runs: its calls stream may open
+                    _admitted(hub, figures, client, answers, placement=placement, source=scene.device.id)
             return
         before = _waiting(hub)
         with hub.pool.connection() as holder, holder.transaction():
@@ -249,8 +258,35 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
     assert {name for name in figures if name.endswith(HELD)} == {name + HELD for name in LOCK_FREE}
     counts = {name: len(found) for name, found in figures.items()}
     assert all(counts[name] == counts[name + HELD] == TRIES for name in LOCK_FREE), counts
+    assert counts[ADMITTED] == TRIES
+    assert set(answers[ADMITTED]) == {scene.other_device.id}
     assert all(max(found) < BOUND for found in figures.values()), figures
     central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
+
+
+def _admitted(
+    hub: Any,
+    figures: dict[str, list[float]],
+    client: dict[str, list[float]],
+    answers: dict[str, list[str]],
+    *,
+    placement: str,
+    source: str,
+) -> None:
+    """`ADMITTED`: the check the device socket runs when the source's end of the placement's calls stream opens
+    (`agent_hub.workplace.stream.admitted`, its one statement `ADMIT_SQL` over the primary key of `hub.work_placement`
+    with the `PLACEMENTS` ended rows), in a transaction of its own, timed from its start to its end (as `stream end
+    opened (admitted)` of `test_run_placement_timing.py`); there is no request, so the figure at the hub and at the
+    client is the same."""
+    started = time.perf_counter()
+    with hub.pool.connection() as connection, connection.transaction():
+        target = workstream.admitted(
+            connection, UUID(source), UUID(placement), phase=CALLS, role="source", now=hub.clock()
+        )
+    seconds = time.perf_counter() - started
+    figures.setdefault(ADMITTED, []).append(seconds)
+    client.setdefault(ADMITTED, []).append(seconds)
+    answers.setdefault(ADMITTED, []).append(str(target))
 
 
 def _orders(hub: Any, device: str, target: Any) -> None:

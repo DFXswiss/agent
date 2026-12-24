@@ -181,6 +181,22 @@ describe('e2e environment', () => {
       expect(isAfterSuite(project.name!), project.name).toBe((project.dependencies ?? []).length > 0);
   });
 
+  it('leaves exactly the scaling checks of the volume specs to the desktop', async () => {
+    const { default: config } = await import('../../playwright.config.ts');
+    const inverted = (name: string) => (config.projects ?? []).find((project) => project.name === name)!.grepInvert;
+    expect(inverted('volume')).toBeUndefined();
+    const phone = inverted('volume-mobile') as RegExp;
+    const left = readdirSync(join(WEB_DIR, 'e2e', 'volume'))
+      .filter((file) => file.endsWith('.spec.ts'))
+      .flatMap((file) =>
+        [...readFileSync(join(WEB_DIR, 'e2e', 'volume', file), 'utf8').matchAll(/^ *test\(\s*(['`])(.+?)\1/gm)]
+          // Playwright matches the project, the file and the title, joined by spaces
+          .filter(([, , title]) => phone.test(`volume-mobile volume/${file} ${title}`))
+          .map(([, , title]) => title),
+      );
+    expect(left).toEqual(['scale:chat.1000', 'scale:chat']);
+  });
+
   it('picks the Python of the hub', () => {
     expect(hubPython({ WEB_E2E_PYTHON: '/opt/py' })).toBe('/opt/py');
     expect(hubPython({}, join(WEB_DIR, 'package.json'))).toBe(join(WEB_DIR, 'package.json'));
