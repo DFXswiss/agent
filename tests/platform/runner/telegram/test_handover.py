@@ -140,8 +140,8 @@ def test_a_kept_message_moves_to_the_device_that_serves_next(store_dsn: str, mon
         rig.hub.status_refusals = [FORBIDDEN]
         assert await poll(rig) == bridge.IDLE_S
         assert (rig.bot.offsets, delivery.env.handed) == ([0], [])
-        await another_device(rig)
         await rig.state(MAIN, "idle")  # the session that runs on device B
+        await another_device(rig)
         assert await poll(rig) == 0.0
         assert delivery.env.handed == [(MAIN, "for the next device")]
         assert rig.bot.updates == []

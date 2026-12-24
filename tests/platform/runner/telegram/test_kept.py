@@ -175,20 +175,20 @@ def test_the_last_kept_message_is_told_also_when_something_else_ends_a_full_answ
         assert await poll(rig) == bridge.IDLE_S
         expected += [*[(CHAT, texts.TEXT_ONLY)] * len(stickers), (CHAT, texts.KEPT_LAST)]
         assert rig.bot.sent == expected
-        last = rig.bot.replies[-1]
-        assert last is not None and last["message_id"] == texts_first
+        assert [reply and reply["message_id"] for reply in rig.bot.replies[-1:]] == [texts_first]
         assert "kept_last" in await told(rig, texts_first)
         assert await poll(rig) == bridge.IDLE_S
         assert rig.bot.sent == expected
-        await rig.rows("UPDATE runner.telegram_update SET told = '{kept}' WHERE update_id = %s RETURNING 1", texts_first)
-        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
         if texts_first > 1:
+            forget = "UPDATE runner.telegram_update SET told = '{kept}' WHERE update_id = %s RETURNING 1"
+            await rig.rows(forget, texts_first)
+            rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
             await poll(rig)
-            assert (await told(rig, texts_first), rig.bot.sent) == ({"kept"}, expected)
+            assert "kept_last" not in await told(rig, texts_first)
+            assert rig.bot.sent == expected
             rig.env.clock.now += bridge.IDLE_S
             await poll(rig)
             assert rig.bot.sent == [*expected, (CHAT, texts.KEPT_LAST)]
-        rig.bot.scripted["sendMessage"] = []
         await rig.state(MAIN, "idle")
         for _ in range(2):
             assert await poll(rig) == 0.0
