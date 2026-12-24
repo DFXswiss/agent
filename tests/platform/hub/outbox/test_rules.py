@@ -260,7 +260,7 @@ def test_a_server_side_refusal_fails_the_whole_push(outbox: Outbox, monkeypatch:
         assert _error(outbox.push(outbox.output(1, session)))[0] == 503
     # a handler's server-side refusal
     with monkeypatch.context() as patch:
-        patch.setattr("agent_hub.usage.outbox.session_on_device", unavailable)
+        patch.setattr("agent_hub.usage.outbox.session_facts", unavailable)
         assert _error(outbox.push(outbox.usage(1, session)))[0] == 503
     assert outbox.position() == 0
     assert outbox.statuses(outbox.usage(1, session)) == [(1, "ok", None)]
@@ -348,7 +348,7 @@ def test_a_content_refusal_of_the_item_is_a_poison_item(
         raise refusal
 
     with monkeypatch.context() as patch:
-        patch.setattr("agent_hub.usage.outbox.session_on_device", refused)
+        patch.setattr("agent_hub.usage.outbox.session_facts", refused)
         assert outbox.statuses(outbox.usage(1, session), outbox.output(2, session)) == [
             (1, "rejected", "request_invalid"),
             (2, "ok", None),
@@ -387,7 +387,7 @@ def test_a_value_error_of_the_hubs_own_state_fails_the_push_and_writes_nothing(
         raise failure
 
     with monkeypatch.context() as patch:  # a handler
-        patch.setattr("agent_hub.usage.outbox.session_on_device", broken)
+        patch.setattr("agent_hub.usage.outbox.session_facts", broken)
         assert _error(outbox.push(outbox.usage(1, session), outbox.usage(2, session)))[0] >= 500
     with monkeypatch.context() as patch:  # the event phase
         patch.setattr("agent_hub.outbox.process.append_events", broken)

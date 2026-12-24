@@ -541,6 +541,17 @@ def usage_json(connection: Connection, session_id: UUID | str) -> dict[str, Any]
     return None if row is None else _zip(USAGE_FIELDS, row)
 
 
+USAGE_OF = f"SELECT session_id, {', '.join(USAGE_FIELDS)} FROM hub.usage_counter WHERE session_id = ANY(%s::uuid[])"
+"""The statement of `usage_jsons`."""
+
+
+def usage_jsons(connection: Connection, session_ids: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
+    """The usage counters of several sessions by ID in one query (`usage_json` of each; a session before its first
+    usage report is missing)."""
+    found = connection.execute(USAGE_OF, (list(session_ids),)).fetchall()
+    return {UUID(str(row[0])): _zip(USAGE_FIELDS, row[1:]) for row in found}
+
+
 def vm_json(connection: Connection, vm_id: str | None) -> dict[str, Any] | None:
     """The VM row of a session, None without a VM."""
     if vm_id is None:
