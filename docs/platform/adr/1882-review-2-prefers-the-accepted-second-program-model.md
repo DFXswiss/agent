@@ -507,7 +507,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 3. **The upgrade stops no session.**
    The primary record, its stamp and the holder in the session's row (`owner:<organization>:<record>`) are read and written exactly as before, and its row is not moved.
    So a running session keeps its holder, nothing is withdrawn and nobody logs in again; a rollback finds the same row as well.
-4. **The pending renewals** (runner migration `20261224160514_program_renewal`).
+4. **The pending renewals** (runner migration `20261224224035_program_renewal`).
    `runner.program_renewal` holds one row per further record, by its ID, so two renewals of one organization never overwrite each other, and each rotated refresh token keeps its only copy until the hub confirmed it.
    The pending renewal of a primary record, an organization's or a person's, stays in `runner.credential_renewal`, the table the release before reads.
    So a rollback of the runner keeps a pending renewal of the primary record: the older runner finds it and writes it to the hub, and a renewal the older one leaves pending is found by the newer one.

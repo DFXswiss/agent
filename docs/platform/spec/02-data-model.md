@@ -3060,7 +3060,7 @@ wipe never changes the identity (legacy rule).
 - Table: `subscription_renewal` (KOR-71, runner migration 0033)
   - Columns: renewals of further subscriptions not yet confirmed by the hub: the sealed next record version and the sealed record it replaces (ciphertext only)
   - Notes: the device that measures an owner stores the provider's new tokens before it writes them (ADR-092 §2)
-- Table: `program_renewal` (ADR-1882 as amended on 2026-12-24, runner migration `20261224160514_program_renewal`)
+- Table: `program_renewal` (ADR-1882 as amended on 2026-12-24, runner migration `20261224224035_program_renewal`)
   - Columns: `id` uuid PK (the record), `owner_id`, `base_version`, `base_record` jsonb, `record` jsonb, `created_at`
   - Notes: the same for an organization's further logins of the second program, one row per record, so two renewals of one organization never overwrite each other (ciphertext only).
     The pending renewal of a primary record stays in `credential_renewal` (runner migration `20261214101500_credential_renewal`, one row per owner and kind), so a rollback of the runner finds it.

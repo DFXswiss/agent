@@ -1,4 +1,4 @@
--- 20261224160514_program_renewal: Renewals of an organization's further subscription logins of the second agent program not yet confirmed by the hub, by record ID (ADR-1882 as amended on 2026-12-24)
+-- 20261224224035_program_renewal: Renewals of an organization's further subscription logins of the second agent program not yet confirmed by the hub, by record ID (ADR-1882 as amended on 2026-12-24)
 -- requires: 20261214101500_credential_renewal
 --
 -- An organization holds several `openai_subscription` records (ADR-1882 as amended on 2026-12-24).

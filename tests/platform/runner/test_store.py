@@ -702,7 +702,7 @@ TABLES = {
     "credential_renewal": ["owner_id", "kind", "base_version", "base_record", "record", "created_at"],
     # 20261224130100_test_run_files: the named result files of a test run kept for later runs of its task
     "test_run_files": ["run_id", "task_id", "bytes", "kept_at", "kept_until"],
-    # 20261224160514_program_renewal: the same for an organization's further records, one row per record (ADR-1882)
+    # 20261224224035_program_renewal: the same for an organization's further records, one row per record (ADR-1882)
     "program_renewal": ["id", "owner_id", "base_version", "base_record", "record", "created_at"],
     # 20261216230556_central_kept (ADR-538 section 4b point 3): a central executor's sealed copies and pre-check items
     "central_kept_copy": [
