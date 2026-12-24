@@ -29,7 +29,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     connection, device, now = request.connection, request.device_id, request.now
     elected = dfx.issuer(connection, now, request.config.device_online_seconds)
     keys = dfx.issuer_state(connection, now, request.config.dfx_key_headroom_usd) if elected == device else OMIT
-    held = OMIT if dfx.platform_device(connection, device) else dfx.held(connection, device)
+    # the device's kind from the request's one read of its row (`StateRequest.device`, as `dfx.platform_device`)
+    found = request.device()
+    held = OMIT if found is not None and found.kind == dfx.PLATFORM else dfx.held(connection, device)
     return {"model_fallback": {"api": API}, "dfx_keys": keys, "dfx_key_held": held}
 
 

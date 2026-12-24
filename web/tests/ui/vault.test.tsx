@@ -114,6 +114,9 @@ describe('VaultSection', () => {
     expect(screen.getByTestId('vault.items-loading')).toBeVisible();
     expect(await screen.findByTestId('vault.empty')).toBeVisible();
     expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('sealed under your own key');
+    // a writer's two cards stand side by side from `lg` (#2269)
+    expect(screen.getByTestId('vault.add.card')).toBeVisible();
+    expect(screen.getByTestId('vault.section')).toHaveClass('lg:grid', 'lg:grid-cols-2');
     // the form stands inline in the card "Add an item"; "Cancel" empties it
     fireEvent.change(screen.getByTestId('vault.form.name'), { target: { value: 'draft' } });
     fireEvent.click(screen.getByTestId('vault.form.cancel'));
@@ -610,6 +613,10 @@ describe('VaultSection', () => {
     const card = await screen.findByTestId(`vault.item.${ITEM}`);
     expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('only its writers');
     expect(screen.queryByTestId('vault.form')).toBeNull();
+    // without the card "Add an item" the items take the whole width: no grid of two columns (#2269)
+    expect(screen.queryByTestId('vault.add.card')).toBeNull();
+    expect(screen.getByTestId('vault.section')).not.toHaveClass('lg:grid');
+    expect(screen.getByTestId('vault.section')).not.toHaveClass('lg:grid-cols-2');
     // the row menu holds only "Details" for a reader: nothing to change, nothing to revoke
     fireEvent.click(within(card).getByTestId(`vault.actions.${ITEM}.more`));
     const menu = within(card).getByTestId(`vault.actions.${ITEM}.menu`);

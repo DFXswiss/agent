@@ -586,6 +586,28 @@ describe('row variants', () => {
     expect(shown(A)).toEqual(['open', 'clean', 'platform']);
   });
 
+  it('takes the pr_watch frame of a closed task’s link with the cause of the hub’s failed read', async () => {
+    // ADR-1316 D-2, Review 1 of 55cfb275: the hub frames the cause of a failed read of a closed task's named pull
+    // request (`untold` reason `reader` with `read`) as it appears, changes and goes away; the open page takes it live
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, state: 'closed' }) as TaskRow]);
+    const row = await sealedRow(t, { task: TASK, ref: A });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [row], next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
+    await waitFor(() => expect(item(A)).toBeInTheDocument());
+    const id = `${t.wg} ${row.epoch} ${row.tag}`;
+    const link = () => t.store.getState().pulls.links[id];
+    const frame = { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch: null };
+    for (const code of ['failed', 'rate_limited']) {
+      const read = { source: 'hub', code, at: ENDED_AT, ...(code === 'rate_limited' ? { reset_at: ENDED_AT } : {}) };
+      const untold = { since: ENDED_AT, basis: 'linked', reason: 'reader', read };
+      act(() => void applyFrame(t.store, 'pr_watch', { ...frame, untold }, 0));
+      expect(link()?.untold).toMatchObject({ reason: 'reader', read: { source: 'hub', code } });
+    }
+    act(() => void applyFrame(t.store, 'pr_watch', { ...frame, untold: null }, 0)); // a read answered
+    expect(link()?.untold).toBeUndefined();
+  });
+
   it('updates a row live when the hub sends the new kept state of its link (pr_watch)', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
@@ -693,7 +715,7 @@ describe('row variants', () => {
   });
 
   it.each([
-    ['not_kept', 'The hub does not keep this repository yet: so far it reads only the core repositories'],
+    ['not_kept', 'The hub keeps no state row of this repository: that row exists only for the core repositories'],
     ['no_row', 'The hub keeps this repository but holds no pull request of this number yet.'],
     ['no_row_throttled', "The hub holds no pull request of this number yet: GitHub's budget of its reader is used up"],
     ['no_row_not_configured', 'The hub holds no pull request of this number: it has no GitHub App to read with'],

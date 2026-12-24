@@ -39,6 +39,10 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
 - `admission of a subagent, no grant, room elsewhere weighed`: the same for a new ticket of a subagent on the caller
   (`pinned`): the judgement of its own device, then the workgroup's candidates read for the record alone (without a
   turn of the scheduler) and the same `starts.WEIGHED` bookings.
+- `admission, grant beside an open grant` (ML-15, "Several grants per device" of `starts`): the caller reports its
+  measured disk and its free RAM (`_SEVERAL`) and holds the open grant of another session; a new ticket judged in full
+  is granted beside it, after one probe of the open grant and the caller's bookings (`starts._beside`). Before ML-15
+  the same call waited `busy` behind the device's one grant.
 - `disk reservations`: the disk the hub granted since each device last measured (`diskroom.reservations`, #1855) over
   every device of the estate at once, as the session placement asks it (`scheduler.load.candidates`); the work start
   asks it for its caller. Every closed ticket holds its old grant time, `RECENT_GRANTS` grants and `LIVE_VMS` new live
@@ -86,9 +90,10 @@ GRANT = frozenset({"grant"})
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
-MAINS = 8 * TRIES + 1
-"""The idle main sessions on the caller: one for the renewal and the waiting poll, one per admission of the eight
-admission paths of main sessions (the subagents of the ninth are children of the eighth's)."""
+MAINS = 9 * TRIES + 1
+"""The idle main sessions on the caller: one for the renewal and the waiting poll (and the open grant beside which the
+tenth path is granted), one per admission of the nine admission paths of main sessions (the subagents of the ninth
+are children of the eighth's)."""
 _DISK = (
     "UPDATE hub.device SET capacity = capacity || jsonb_build_object('workvm_disk_room_mib', 8192,"
     " 'workvm_disk_pool_mib', %s, 'workvm_disk_max_mib', CASE WHEN id = %%(caller)s THEN %s ELSE %s END)"
@@ -113,6 +118,17 @@ _DISK_RESTORED = (
 )
 """The disk and the features of the estate before the paths of ML-18 (the pool's disk path, every device with
 `capacity.move`), for the due poll after them."""
+_SEVERAL = (
+    "UPDATE hub.device SET features = array_remove(features, 'capacity.move'), capacity = capacity ||"
+    " jsonb_build_object('disk_container_free_mib', 10485760, 'disk_container_growth_mib', 0) WHERE id = %(caller)s"
+)
+"""ML-15: the caller reports its measured disk (10 TiB free, nothing growing) beside its free RAM, so it may hold
+several grants (`starts.several`), and takes part in no move: every start of the path stays on it."""
+_ONE_AT_A_TIME = (
+    "UPDATE hub.device SET features = array_append(array_remove(features, 'capacity.move'), 'capacity.move'),"
+    " capacity = capacity - 'disk_container_free_mib' - 'disk_container_growth_mib' WHERE id = %(caller)s"
+)
+"""The caller as before `_SEVERAL`, for the due poll after it."""
 CLOSED = 1_000_000
 """Closed tickets: the hub keeps every ticket (E-66); a million is months of starts of the whole fleet."""
 WAITING = 200
@@ -429,6 +445,15 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
             (mains[1 + 7 * TRIES : 1 + 8 * TRIES] + subagents, scene.device.id),
         ).fetchone()
     assert recorded == (2 * TRIES, 2 * TRIES), recorded  # every judgement recorded, false: all booked full
+    # ML-15: the caller may hold several grants; each try is judged in full and granted beside the open grant of the
+    # first session's ticket 5, which stays open for the whole path
+    with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
+        connection.execute(_SEVERAL, {"caller": scene.device.id})
+    assert post(first, 5) == "grant"
+    admissions("admission, grant beside an open grant", 9, GRANT, sessions=mains[1 + 8 * TRIES : 1 + 9 * TRIES])
+    post(first, 5, "close")
+    with seeding(hub.pool) as connection:
+        connection.execute(_ONE_AT_A_TIME, {"caller": scene.device.id})
     with hub.pool.connection() as connection:
         started = time.perf_counter()
         waits = starts.waiting(connection, [scene.device.id], hub.clock())
