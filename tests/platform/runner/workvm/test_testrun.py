@@ -875,7 +875,11 @@ OTHER_TASK = "0193000a-0000-7000-8000-0000000000f9"
         # light checks and single measurements
         ({"o/r"}, {"kind": "lint", "command": "cd repos/o/r && ruff check ."}, True),
         ({"o/r"}, {"kind": "format", "command": "cd repos/o/r && ruff format --check ."}, True),
-        ({"o/r"}, {"kind": "custom", "command": "cd repos/o/r && python scripts/measure.py /v1/tasks"}, True),
+        ({"o/r"}, {"kind": "custom", "command": "cd repos/o/r && python scripts/measure_time.py /v1/tasks"}, True),
+        ({"o/r"}, {"kind": "custom", "command": "cd repos/o/r && node scripts/times/measure.js /v1/tasks"}, True),
+        # a suite started by a script that names no test program
+        ({"o/r"}, {"kind": "custom", "command": "cd repos/o/r && python3 scripts/due_tests.py run ci"}, False),
+        ({"o/r"}, {"kind": "custom", "command": "cd repos/o/r && make platform"}, False),
         (None, SUITE, True),
     ],
 )
@@ -910,6 +914,43 @@ def test_a_second_heavy_run_of_a_pull_request_is_refused(
     assert (found.code, found.retryable) == ("limit_exceeded", False)
     assert found.message == testrun.second_heavy("tr-0000000000a1")
     assert vm_rows(world) == []
+
+
+def test_a_heavy_run_that_really_goes_holds_the_next_one_until_its_end(world: World) -> None:
+    second = {"kind": "unit", "command": "cd repos/o/r && pytest -x"}
+    for command in (SUITE["command"], second["command"]):
+        world.scripts[command] = (b"ok\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], str, OperationFailed, dict[str, Any]]:
+        runs = runs_for(vms)
+        gate = asyncio.Event()
+        original = vms.deps.shell_for
+
+        def shell_for(vm: WorkVm) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
+                if argv[3] == "start":
+                    await gate.wait()
+                return await call(argv, **kwargs)
+
+            return wrapped
+
+        vms.deps.shell_for = shell_for
+        first = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, **SUITE})))
+        while not runs.active:
+            await asyncio.sleep(0)
+        (going,) = runs.active
+        try:
+            with pytest.raises(OperationFailed) as refused:
+                await runs.execute(ctx({"cpus": 4, **second}, OP_B))
+        finally:
+            gate.set()
+        return await first, going, refused.value, await runs.execute(ctx({"cpus": 4, **second}, OP_B))
+
+    done, going, refused, after = world.run(body)
+    assert (done["run_id"], done["state"], after["state"]) == (going, "passed", "passed")
+    assert (refused.code, refused.message) == ("limit_exceeded", testrun.second_heavy(going))
 
 
 def test_heavy_runs_of_other_tasks_go_side_by_side_and_the_next_one_after_the_end(world: World) -> None:

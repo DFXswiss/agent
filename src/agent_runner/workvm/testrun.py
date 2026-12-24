@@ -172,8 +172,11 @@ RESULT_OUTPUT = frozenset({"tail", "files", "files_from"})
 """The keys of a run's result that carry its output (the last lines it printed, the names and hashes of its result
 files): never stored in `runner.test_run`
 (`TestRuns._end`); `summary` holds counts only and `log` the size of the output and where it is kept."""
-LIGHT_KINDS = frozenset({"lint", "format", "custom"})
-"""The kinds of a light check or a single measurement, while its command names no test program."""
+LIGHT_KINDS = frozenset({"lint", "format"})
+"""The kinds of a light check, while its command names no test program."""
+MEASUREMENT = re.compile(r"\bmeasure[\w-]*\.(?:py|js|mjs|ts|sh)\b")
+"""The script of a single measurement of an endpoint or a page, light as a run of the kind `custom`. Every other
+`custom` run is heavy: `scripts/due_tests.py run` or `make platform` start a suite and name no test program."""
 NOWHERE = "nowhere"
 """`kept` of a log reference whose complete output nobody keeps (`log_reference`)."""
 
@@ -477,10 +480,10 @@ class TestRuns:
 
     def _repositories(self, params: Mapping[str, Any]) -> frozenset[str] | None:
         """The repositories a heavy run names in its command and `cwd` (empty: it names none); None for a light check
-        or a single measurement: a kind of `LIGHT_KINDS` whose command names no test program of the hub's rule
-        (`test_rule`; a rule this device cannot read exempts nothing)."""
-        command = str(params["command"])
-        if str(params["kind"]) in LIGHT_KINDS:
+        or a single measurement: a kind of `LIGHT_KINDS`, or `custom` with a `MEASUREMENT`, whose command names no
+        test program of the hub's rule (`test_rule`; a rule this device cannot read exempts nothing)."""
+        command, kind = str(params["command"]), str(params["kind"])
+        if kind in LIGHT_KINDS or (kind == "custom" and MEASUREMENT.search(command)):
             try:
                 rule = self.workvms.deps.test_rule()
             except test_rule.RuleMissing:

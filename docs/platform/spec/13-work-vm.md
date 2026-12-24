@@ -1410,7 +1410,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   test, mocha, ESLint/ruff problems; else null), `log` (`log_ref` or null without output), `tail` (last ≤ 8192
   characters), `reason` (`credit_exhausted`, `restart`, `start_failed`, `transfer_failed`, `vm_lost`, `cancelled`,
   `vault_helper`, `vault_refused` (ADR-904 stage S1c, below), or null), `files` and `files_from` (§12.2c).
-- The operation fails only when nothing ran: `credit_exhausted`, `limit_exceeded` (size cap only: no fixed number of
+- The operation fails only when nothing ran: `credit_exhausted`, `limit_exceeded` (the size cap, or a second heavy run of the same pull request, below: no fixed number of
   run VMs, ADR-075 addendum 2), `workvm_unavailable`, `timeout` of the
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable).
   Once the command started the
@@ -1430,9 +1430,11 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   Until then it is the runner's.
 - At most one heavy run at a time per pull request (harness rules, "What a pull request tests and measures"): a run that is no light check is refused `limit_exceeded` before any VM while another one of the same task and repository is queued, starting or running on the device.
   The sentence names the run it waits for (`testrun.second_heavy`); nothing is retried, and the session asks again when that run has ended.
-  Light are the kinds `lint`, `format` and `custom` while the command names no test program of `test_rule` (§12.1a); every other run is heavy.
+  Light are the kinds `lint` and `format`, and `custom` with the script of a single measurement (`testrun.MEASUREMENT`, for example `measure_response_time.py`), while the command names no test program of `test_rule` (§12.1a); every other run is heavy.
   The device does not know the pull request of a run, so the task and the repositories the command and `cwd` name stand for it; a command that names none counts for every repository of the task.
-  Limits: runs of subagents on other devices and of two tasks on one pull request are not seen, because the hub cannot read the sealed command (E-62); there the rule alone holds.
+  Limits: runs of subagents on other devices and of two tasks on one pull request are not seen, because the hub cannot read the sealed command (E-62).
+  A heavy `test.run`, a heavy check of the CI controller ([16](16-ci-runners.md)) and a suite on GitHub Actions do not see each other either: each of the three keeps to one run by itself.
+  There the rule alone holds.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `cpus`,
   `timeout_seconds`, `vault`, `files`, `files_from` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
