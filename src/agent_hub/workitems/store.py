@@ -359,11 +359,13 @@ def level_of(connection: Connection, org: UUID, issue_type: str, type_id: UUID |
 # --- the types of a topic ---
 
 
-def _topic_rows(connection: Connection, topic: UUID, lock: str = "") -> list[tuple[Any, ...]]:
+def _topic_rows(connection: Connection, org: UUID, topic: UUID, lock: str = "") -> list[tuple[Any, ...]]:
+    """The list of the types of a topic of the organization (a topic ref is unique only within its organization,
+    ADR-906 section 1)."""
     return connection.execute(
-        f"SELECT id, issue_type, type_id, position, hidden_at FROM hub.topic_type WHERE topic_id = %s"
+        f"SELECT id, issue_type, type_id, position, hidden_at FROM hub.topic_type WHERE org_id = %s AND topic_id = %s"
         f" ORDER BY position, id LIMIT %s{lock}",
-        (topic, TOPIC_TYPES_MAX),
+        (org, topic, TOPIC_TYPES_MAX),
     ).fetchall()
 
 
@@ -372,7 +374,7 @@ def offered(connection: Connection, topic: UUID | None, org: UUID) -> set[tuple[
     only while it is live; without a list (or without a topic) the five built-in types and the live own types. A list
     whose every offered entry is an own type that was archived since offers like no list (ADR-906 section 2): a list
     is written with at least one entry not hidden, and archiving a type never leaves a topic offering nothing."""
-    rows = [] if topic is None else _topic_rows(connection, topic)
+    rows = [] if topic is None else _topic_rows(connection, org, topic)
     live = {
         row[0]
         for row in connection.execute(
@@ -509,7 +511,7 @@ def put_topic_types(
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
     _lock_config(connection, org)
-    rows = _topic_rows(connection, topic, " FOR UPDATE")
+    rows = _topic_rows(connection, org, topic, " FOR UPDATE")
     version = _checked_version(connection, org, topic, expected_version)
     stored = {
         (issue_type, type_id): (row_id, position, hidden_at)
@@ -628,10 +630,12 @@ def lock_keys(connection: Connection, org: UUID) -> None:
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (KEY_LOCK, str(org)))
 
 
-def topic_keys(connection: Connection, topic: UUID) -> dict[str, Any] | None:
-    """Whether and when the keys of a topic were started (`keys` of a topic's configuration), None before."""
+def topic_keys(connection: Connection, org: UUID, topic: UUID) -> dict[str, Any] | None:
+    """Whether and when the keys of a topic of the organization were started (`keys` of a topic's configuration),
+    None before."""
     found = connection.execute(
-        "SELECT started_by, started_at, adopted FROM hub.topic_key_counter WHERE topic_id = %s", (topic,)
+        "SELECT started_by, started_at, adopted FROM hub.topic_key_counter WHERE org_id = %s AND topic_id = %s",
+        (org, topic),
     ).fetchone()
     if found is None:
         return None
@@ -652,7 +656,7 @@ def start_keys(
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
     lock_keys(connection, org)  # step 2 of `LOCK_ORDER`: before every read of tasks and before the audit row
-    if topic_keys(connection, topic) is not None:
+    if topic_keys(connection, org, topic) is not None:
         raise HubError("conflict", detail={"reason": "started"})
     tasks = [task for task, _number in items]
     numbers = [number for _task, number in items]
@@ -703,14 +707,14 @@ def start_keys(
     )
     connection.execute(
         "UPDATE hub.topic_key_counter"
-        " SET last = COALESCE((SELECT max(number) FROM hub.task_key WHERE topic_id = %s), 0)"
-        " WHERE topic_id = %s",
-        (topic, topic),
+        " SET last = COALESCE((SELECT max(number) FROM hub.task_key WHERE org_id = %s AND topic_id = %s), 0)"
+        " WHERE org_id = %s AND topic_id = %s",
+        (org, topic, org, topic),
     )
     _audit(
         connection, user, "topic.keys_start", ("topic", topic), org=org, now=now, adopted=len(items), numbered=others
     )
-    return {"keys": {"topic_id": str(topic), **cast(dict[str, Any], topic_keys(connection, topic))}}
+    return {"keys": {"topic_id": str(topic), **cast(dict[str, Any], topic_keys(connection, org, topic))}}
 
 
 def resolve_key(connection: Connection, user: UUID, org: UUID, topic: UUID, number: int) -> dict[str, Any]:

@@ -1,0 +1,6 @@
+{
+  "summary": "get_context.limits may name the optional subagent_max_task_live and subagent_max_device_waiting, the hub's bounds on a subagent that waits for a device (E-92-V5, ADR-088 section 2).",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

@@ -127,13 +127,16 @@ def test_config(hub: HubHarness) -> None:
     assert body["platform_root_key"] == b64url_encode(raw_public(root_private_key()))
     assert body["hub_key"] == {"id": TEST_HUB_KEY_ID, "public_key": signer.public_key_text}
     assert body["version"] == __version__
-    # the fixed limits and the subagent settings with their defaults (ADR-088 section 2; 0 = no limit)
+    # the fixed limits and the subagent settings with their defaults (ADR-088 section 2; 0 = no limit, except
+    # `subagent_max_task_live` and `subagent_max_device_waiting`, which have no 0)
     assert body["limits"] == {
         **LIMITS,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
         "subagent_max_runtime_seconds": 0,
+        "subagent_max_task_live": 20,  # no 0: the sessions of a task while a first child waits (#2046)
+        "subagent_max_device_waiting": 100,  # no 0: the waiting first children of a device (#2046)
     }
     assert body["defaults"] == {"platform": "deepseek/deepseek-v4.1-flash-1017"}
     assert body["models"]["platform"] == ["deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4-pro"]

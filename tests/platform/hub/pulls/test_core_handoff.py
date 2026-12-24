@@ -733,11 +733,12 @@ def test_a_late_older_push_never_sets_the_branch_head_back(writer: Connection) -
     assert head() == DEVELOP_NEXT
 
 
-# --- the one-review waiver ----------------------------------------------------------------------------------------
+# --- no one-review waiver for merge_ready (ADR-1153) ----------------------------------------------------------------
 
 
 def one_review_ready(writer: Connection, authors: list[str] | None) -> None:
-    """Pull request 12 merge-ready with only its Review 1, as the reader stored it; the repository's waiver list."""
+    """Pull request 12 merge-ready with only its Review 1, as a reader stored it under the waiver of before ADR-1153;
+    the repository's waiver list."""
     opened(writer)
     hand(
         writer,
@@ -753,42 +754,33 @@ def one_review_ready(writer: Connection, authors: list[str] | None) -> None:
     writer.execute("UPDATE hub.core_repo SET one_review_authors = %s", (authors,))
 
 
-WAIVER_CASES = [
-    # the author is in the list (GitHub's logins ignore case): the waiver holds, Review 1 is enough
-    (["OctoCat", "other"], "merge_ready", True),
-    # a list without the author: Review 2 is missing
-    (["other"], "waiting", False),
-    # the reader has not read the list yet: the stored decision stays
-    (None, "merge_ready", True),
+WAIVER_LISTS = [
+    # the author is in the list (GitHub's logins ignore case), a list without the author, a list not read yet: no
+    # merge waives Review 2 (ADR-1153), so none of them keeps a row ready to merge with Review 1 alone
+    ["OctoCat", "other"],
+    ["other"],
+    None,
 ]
 
 
-@pytest.mark.parametrize(("authors", "pull_class", "merge_ready"), WAIVER_CASES)
-def test_a_payload_write_decides_the_waiver_by_the_list_or_keeps_the_stored_one(
-    writer: Connection, authors: list[str] | None, pull_class: str, merge_ready: bool
-) -> None:
+@pytest.mark.parametrize("authors", WAIVER_LISTS)
+def test_a_payload_write_waives_no_review_2_whatever_the_list(writer: Connection, authors: list[str] | None) -> None:
     listed(writer)
     one_review_ready(writer, authors)
     hand(writer, "pull_request", gh.pull_request(double(), pull(labels=["ci", "x"]), "labeled", 1100), 3)
     found = row(writer)
-    assert (found["labels"], found["class"], found["merge_ready"]) == (["ci", "x"], pull_class, merge_ready)
-    assert [item[:3] for item in changes(writer) if item[4] == 3] == (
-        [] if merge_ready else [("class", "merge_ready", "waiting")]
-    )
+    assert (found["labels"], found["class"], found["merge_ready"]) == (["ci", "x"], "waiting", False)
+    assert [item[:3] for item in changes(writer) if item[4] == 3] == [("class", "merge_ready", "waiting")]
 
 
-@pytest.mark.parametrize(("authors", "pull_class", "merge_ready"), WAIVER_CASES)
-def test_a_check_write_decides_the_waiver_by_the_list_or_keeps_the_stored_one(
-    writer: Connection, authors: list[str] | None, pull_class: str, merge_ready: bool
-) -> None:
+@pytest.mark.parametrize("authors", WAIVER_LISTS)
+def test_a_check_write_waives_no_review_2_whatever_the_list(writer: Connection, authors: list[str] | None) -> None:
     listed(writer)
     one_review_ready(writer, authors)
     hand(writer, "status", gh.status(double(), CommitStatus(5, HEAD, "agent/migrations", "success"), 1100), 3)
     found = row(writer)
-    assert (found["ci_counts"], found["class"], found["merge_ready"]) == ({"success": 2}, pull_class, merge_ready)
-    assert [item[:3] for item in changes(writer) if item[4] == 3] == (
-        [] if merge_ready else [("class", "merge_ready", "waiting")]
-    )
+    assert (found["ci_counts"], found["class"], found["merge_ready"]) == ({"success": 2}, "waiting", False)
+    assert [item[:3] for item in changes(writer) if item[4] == 3] == [("class", "merge_ready", "waiting")]
 
 
 def test_without_the_list_a_change_the_waiver_does_not_decide_is_written(writer: Connection) -> None:
@@ -806,7 +798,7 @@ def test_without_the_list_a_draft_marked_ready_leaves_its_draft_class(writer: Co
     writer.execute("UPDATE hub.core_pull SET draft = true, class = 'draft', merge_ready = false")
     hand(writer, "pull_request", gh.pull_request(double(), pull(), "ready_for_review", 1100), 3)
     found = row(writer)
-    # the waiver alone would decide merge_ready: the stored false stays, the class is derived again
+    # Review 1 alone: not ready to merge, the class is derived again
     assert (found["draft"], found["class"], found["merge_ready"]) == (False, "waiting", False)
     assert [item[:3] for item in changes(writer) if item[4] == 3] == [
         ("class", "draft", "waiting"),
@@ -823,7 +815,7 @@ def test_without_the_list_a_red_pull_request_turned_green_leaves_its_red_class(w
     passed = CheckRun(1, "test", HEAD, "completed", "success")
     hand(writer, "check_run", gh.check_run(double(), passed, "completed", 1200), 4)
     found = row(writer)
-    # the waiver alone would decide merge_ready: the stored false stays, the class is derived again
+    # Review 1 alone: not ready to merge, the class is derived again
     assert (found["ci"], found["class"], found["merge_ready"]) == ("success", "waiting", False)
     assert [item[:3] for item in changes(writer) if item[4] == 4] == [
         ("ci", "failure", "success"),

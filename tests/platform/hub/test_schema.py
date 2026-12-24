@@ -288,6 +288,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_attention_count_mark",),
             ("task_attention_count_unmark",),
             ("task_count_mark",),
+            # a write of the kept counts' state by other code than this release's job (ADR-108 section 1b part 2,
+            # Review 2 of #2239, migration 20261223162335_task_counts_by)
+            ("task_count_writer",),
             ("task_key_assign",),
             ("task_level",),
             ("task_number",),
@@ -328,10 +331,11 @@ def test_only_the_live_state_of_the_browser_is_unlogged(owner: psycopg.Connectio
 
 @pytest.mark.parametrize(("table", "key"), sorted(PRIMARY_KEYS.items()))
 def test_composite_primary_keys(owner: psycopg.Connection[Any], table: str, key: tuple[str, ...]) -> None:
+    """The key's own columns; the ones a covering key only carries (`INCLUDE`) are named by its index definition."""
     rows = owner.execute(
-        "SELECT a.attname FROM pg_index i"
-        " JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)"
-        " WHERE i.indrelid = %s::regclass AND i.indisprimary ORDER BY array_position(i.indkey, a.attnum)",
+        "SELECT a.attname FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ordinality)"
+        " JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum"
+        " WHERE i.indrelid = %s::regclass AND i.indisprimary AND k.ordinality <= i.indnkeyatts ORDER BY k.ordinality",
         (f"hub.{table}",),
     ).fetchall()
     assert tuple(row[0] for row in rows) == key
@@ -339,7 +343,7 @@ def test_composite_primary_keys(owner: psycopg.Connection[Any], table: str, key:
 
 def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connection[Any]) -> None:
     rows = owner.execute(
-        "SELECT c.relname, i.indnatts FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid"
+        "SELECT c.relname, i.indnkeyatts FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid"
         " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'hub' AND i.indisprimary"
     ).fetchall()
     primary = dict(rows)

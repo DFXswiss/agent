@@ -343,6 +343,36 @@ the contract changes `contracts/changes/WM-02.md`).
   list|save|archive|unarchive`, `topic workflow`, `topic work`, `task transitions`, `task move`
   (`agent_platform.workflows`).
 
+**A topic's identity** (amendment by the repair of pull request 2332).
+A topic ref is unique only within its organization.
+The browser creates a topic's ref, and a member of another organization may write a `topic.profile` with the same ref in their own organization, for example after seeing it in a shared link, a screenshot or a former membership.
+So everything the hub holds about a topic is keyed by its organization and its ref, and every read and write names both.
+That holds for the workflow a topic uses and its mapping (`hub.topic_workflow`, keyed by `(org_id, topic_id)`) and for the types it offers (`hub.topic_type`, once per organization, topic and type).
+It holds for its keys: `hub.topic_key_counter` by `(org_id, topic_id)`, `hub.task_key` by `(org_id, topic_id, number)`, and the trigger `task_key_assign` numbers a task from its own organization's counter only.
+It holds for its boards (`hub.board`, read by organization and topic) and for a board's status key (`hub.board_status_key` reads the row of the status's organization).
+It holds for the status a task may hold: the trigger `task_workflow_status` and `agent_hub.workflows.status.place` read the workflow of the task's topic in the task's own organization.
+The hub does not refuse a ref because another organization uses it: such a refusal would tell one organization that another uses that ref (invariant 2).
+A change of a topic's workflow is answered the same whether or not another organization's topic has the same ref.
+Migration `20261223193552_topic_per_org` keys the four tables `hub.topic_workflow`, `hub.topic_type`, `hub.topic_key_counter` and `hub.task_key` so in one cut, and it changes, moves and deletes no row.
+Before a key changes, it counts the rows that more than one organization shares under the old keys.
+A row is shared when its ref holds rows of more than one organization in those four tables, when a row of `hub.topic_workflow` names a workflow or a status of another organization, or when a row of `hub.topic_type` names an own type of another organization.
+A task or a live row of `hub.board_column_status` that holds a status of another organization's workflow counts as shared as well.
+If the migration finds one, it fails with each such table and its count (`failed migrate: <message>`), and its transaction changes nothing.
+A person then decides about those rows, instead of the migration losing them or giving them to one organization.
+A later table or statement that holds something per topic keys it by organization and topic as well.
+
+*The exception to invariant 6 for this cut.*
+Invariant 6 does not hold for the four tables `hub.topic_workflow`, `hub.topic_type`, `hub.topic_key_counter` and `hub.task_key` during the one transition to the keys by organization and topic of migration `20261223193552_topic_per_org`.
+It holds for every other table and every other transition, and for these four tables again after this one.
+During the rollout of that migration and after a rollback to the hub release before it, the writes of the release before to these tables are not kept valid.
+Its upsert of a topic's workflow `ON CONFLICT (topic_id)` fails, since no key by `topic_id` alone exists any more.
+Its reads and writes of these tables by the ref alone may reach another organization's rows of the same ref.
+Why: to keep those writes valid, `hub.topic_workflow` would have to keep its key by `topic_id` alone, so a ref would have one row there.
+Then the hub would have to refuse one organization's topic its workflow because another organization's topic holds the ref, which tells it that the other uses that ref (invariant 2).
+Guards of the database could repair only part of the release before's writes, since a row does not tell which organization such a write came from.
+What bounds it: the routes of the release before that write or read these tables are those of the feature `work_management` (its switch in `src/agent_hub/features.json`), so where that switch is off when this release arrives, nobody reaches them during the rollout or after a rollback.
+The trigger functions the migration replaces serve every writer of `hub.task`, the release before included, so a task takes a status and a key of its own organization only.
+
 ### 2. Issue types, hierarchy and keys
 
 **Decision.**
@@ -3651,6 +3681,7 @@ one records the exception and its reason in its amendment of this ADR.
    The hub repairs what such a write leaves invalid and never refuses what it
    wrote itself.
    *Why:* a release must not need its predecessor stopped (ADR-758).
+   *Exception:* the four tables of a topic's configuration during the one transition of migration `20261223193552_topic_per_org` to the keys by organization and topic (section 1, "The exception to invariant 6 for this cut").
 7. **Every figure, total, count and state a page shows comes from one hub answer** (`CONTRIBUTING.md`, "The
    frontend shows what the database holds"; E-58).
    The only cases a client forms itself are those that only

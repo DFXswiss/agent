@@ -83,6 +83,7 @@ ALL = frozenset(
         "pulls_age_filter",
         "github_delivery_ledger",
         "placement_free_figure",
+        "child_anywhere",
         "coordinator_default",
         "vm_launcher",
         "placed_test_runs",
@@ -210,6 +211,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "pulls_age_filter",
         "github_delivery_ledger",
         "placement_free_figure",
+        "child_anywhere",
         "coordinator_default",
         "vm_launcher",
         "placed_test_runs",
@@ -474,9 +476,10 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, ci_check_anywhere,"
-            " ci_start_action, coordinator_base_merge, coordinator_check_triage, coordinator_default,"
-            " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
+            "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, child_anywhere,"
+            " ci_check_anywhere, ci_start_action, coordinator_base_merge, coordinator_check_triage,"
+            " coordinator_default, coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry,"
+            " cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " finding_classes,"
             " fleet_device_hardware, github_delivery_ledger, github_delivery_redelivery, github_hook_kinds,"
@@ -677,6 +680,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "pulls_age_filter",
                 "github_delivery_ledger",
                 "placement_free_figure",
+                "child_anywhere",
                 "coordinator_default",
                 "vm_launcher",
                 "placed_test_runs",

@@ -44,6 +44,20 @@ from tests.platform.hub.prflow.test_live import (
 
 APP = "DFXswiss/app"
 AGENT = "DFXswiss/agent"
+BACKEND = "DFXswiss/backend"
+BACKEND_LIGHT = [
+    ".github/workflows/api-pr.yaml",
+    ".github/workflows/api-migration-check.yaml",
+    ".github/workflows/db-change-notice.yaml",
+]
+"""The `lifecycle.light_workflows` of DFXswiss/backend's trusted `.github/pr-guard.json` (develop 9b63591f): the
+workflows `ci_dispatch` sent for #7172 at 07:48:04 UTC on 2026-12-24, whose runs no runner takes."""
+
+
+@pytest.fixture(autouse=True)
+def _fresh_position(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test starts with the oldest pending start (`dispatch.RESUME`), as the hub's first pass does."""
+    monkeypatch.setattr(dispatch, "RESUME", [None])
 
 
 class Client:
@@ -179,6 +193,17 @@ def test_the_hub_holds_what_it_cannot_write_now() -> None:
     assert _dispatcher(Provider(), Coordinating(known=False)).held(ORG) == "scope_unknown"
 
 
+def test_the_dispatcher_answers_its_availability_and_the_light_list() -> None:
+    """The writer `live._one` is given (`Dispatcher.bound`) answers the coordination's availability, and the light list
+    names a repository in any case."""
+    dispatcher = _dispatcher(Provider())
+    assert dispatcher.available()
+    assert dispatcher.bound(()).available()
+    assert not _dispatcher(Provider(), Coordinating(ready=False)).bound(("ci.yml",)).available()
+    assert dispatcher.lists(APP.upper())
+    assert not dispatcher.lists("invented-org/no-light")
+
+
 @pytest.mark.parametrize(
     ("write", "provider", "code"),
     [
@@ -191,12 +216,14 @@ def test_the_hub_holds_what_it_cannot_write_now() -> None:
         (_write(), Provider(refuse=DfxAppError("cross_tenant")), "cross_tenant"),
         (_write("ci_recover", repo=AGENT), Provider(), "manual_retry"),  # its retries are a person's
         (_write(repo="invented-org/no-light"), Provider(), "no_light_workflows"),
+        (_write(repo=BACKEND), Provider(), "platform_ci"),  # the platform runs its light checks: no workflow
+        (_write("ci_recover", repo=BACKEND.upper()), Provider(), "platform_ci"),
     ],
 )
 def test_a_start_the_hub_may_not_send_is_refused_before_any_request(
     write: Write, provider: Provider | None, code: str
 ) -> None:
-    dispatcher = _dispatcher(provider, Coordinating(repos=("invented-org/no-light",)))
+    dispatcher = _dispatcher(provider, Coordinating(repos=("invented-org/no-light", BACKEND)))
     with pytest.raises(WriteRefused, match=f"^{code}$"):
         dispatcher.write(write)
     assert provider is None or provider.calls == []
@@ -337,6 +364,23 @@ def test_a_start_without_any_light_workflows_is_held_not_spent(
     assert (_runs(owner), dispatcher.trusted) == ({started: "done"}, [("ci.yml",)])
 
 
+def test_a_start_of_a_repository_whose_light_checks_the_platform_runs_sends_no_workflow(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """#7172 of DFXswiss/backend: the hub's `ci_dispatch` sent the three light workflows of its trusted file, whose runs
+    no runner takes, while the CI controller started `agent/format`, `agent/checks` and `agent/ci` on the record. A
+    start recorded for such a repository (`light.PLATFORM`) is held without a claim, a record or a write, also with its
+    trusted list kept, and is never carried out."""
+    repo = _seed(owner, name=BACKEND.lower())
+    _kept(owner, repo, HEAD, BACKEND_LIGHT)
+    _start(owner, repo, clock())
+    _start(owner, repo, clock(), kind="ci_recover")
+    dispatcher = Dispatching()
+    for _ in range(2):
+        assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"held:platform_ci": 2}
+    assert (_claims(owner), _runs(owner), dispatcher.writes, dispatcher.trusted) == (set(), {}, [], [])
+
+
 def test_a_held_start_gets_no_record_and_is_tried_again(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
@@ -382,6 +426,163 @@ def test_a_start_takes_the_light_workflows_kept_with_the_facts_of_exactly_its_he
     dispatcher = Dispatching()
     assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
     assert dispatcher.trusted == [("ci.yml",)]
+
+
+def test_an_intent_whose_repository_is_gone_has_no_trusted_workflows(hub_pool: Pool) -> None:
+    assert dispatch.trusted_of(hub_pool, (ORG, UUID(int=1), 7, HEAD)) == ("", ())
+
+
+def test_a_pass_ends_after_its_limit_of_outcomes_or_of_pages(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`run_pass` reads pages of `LIMIT` after the last one it read: a page that brought `LIMIT` outcomes ends the
+    pass and leaves the rest to the next one, held starts are no outcome and let it read on, at most `PAGES` pages."""
+    repo = _seed(owner)
+    starts = [_start(owner, repo, clock() - timedelta(seconds=10 - n)) for n in range(3)]
+    monkeypatch.setattr(dispatch, "LIMIT", 2)
+    dispatcher = Dispatching()
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 2}
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
+    assert set(_runs(owner)) == set(starts)
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {}  # nothing pending
+    for n in range(3):
+        _start(owner, repo, clock() - timedelta(seconds=5 - n))
+    monkeypatch.setattr(dispatch, "LIMIT", 1)
+    monkeypatch.setattr(dispatch, "PAGES", 2)
+    assert dispatch.run_pass(hub_pool, clock(), Dispatching("no_provider"), Assessing()) == {"held:no_provider": 2}
+
+
+class FailingHold(Dispatching):
+    """A dispatcher whose read of the hold fails for the first `failures` starts it is asked about."""
+
+    def __init__(self, failures: int) -> None:
+        super().__init__()
+        self.failures = failures
+
+    def held(self, _org: UUID) -> str | None:
+        if self.failures:
+            self.failures -= 1
+            raise RuntimeError("the hold could not be read")
+        return None
+
+
+def _position() -> object:
+    """Where the next pass goes on (`dispatch.RESUME`), read anew after each pass."""
+    return dispatch.RESUME[0]
+
+
+def _failing_trusted(monkeypatch: pytest.MonkeyPatch, keys: set[str]) -> None:
+    """`dispatch.trusted_of` fails for the starts of `keys` and reads the others."""
+    reading = dispatch.trusted_of
+
+    def trusted_of(pool: Any, row: Any) -> tuple[str, tuple[str, ...]]:
+        if row[5] in keys:
+            raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+        return reading(pool, row)
+
+    monkeypatch.setattr(dispatch, "trusted_of", trusted_of)
+
+
+@pytest.mark.parametrize("read", ["held", "trusted_of"])
+def test_a_failed_read_of_one_start_never_ends_the_pass(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    caplog: pytest.LogCaptureFixture,
+    read: str,
+) -> None:
+    """The order of #2461: a start whose hold or trusted workflows cannot be read is that start's `read_failed`, logged
+    with its reason, without a record, and the pass goes on with the next start in the same pass; with `LIMIT` 1 it
+    is no outcome that ends the pass. A later pass carries the failed start out once its read works."""
+    repo = _seed(owner)
+    failing = _start(owner, repo, clock() - timedelta(seconds=2))  # the oldest, read first
+    good = _start(owner, repo, clock() - timedelta(seconds=1))
+    reading = dispatch.trusted_of
+    monkeypatch.setattr(dispatch, "LIMIT", 1)
+    if read == "held":
+        dispatcher: Dispatching = FailingHold(1)
+    else:
+        dispatcher = Dispatching()
+        _failing_trusted(monkeypatch, {failing})
+    with caplog.at_level("ERROR", logger="agent_hub.prflow"):
+        assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"read_failed": 1, "done": 1}
+    assert f"key={failing}" in caplog.text
+    assert "the read before the claim failed" in caplog.text
+    assert ("could not be read" if read == "held" else "statement timeout") in caplog.text
+    assert _runs(owner) == {good: "done"}
+    assert failing not in _claims(owner)
+    monkeypatch.setattr(dispatch, "trusted_of", reading)  # the read works again
+    # the pass stopped after its one outcome: the next goes on after `good` and reads to the end, then the oldest again
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {}
+    assert _position() is None
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
+    assert _runs(owner) == {good: "done", failing: "done"}
+
+
+def test_held_or_failing_oldest_starts_never_hide_newer_ones(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The order of #2461: starts held or failing at the front fill every page of a pass (`PAGES` 2 of `LIMIT` 2
+    here); the next pass goes on after them (`RESUME`) and reaches the newer start, and a pass that read to the end
+    lets the next one start with the oldest again."""
+    repo = _seed(owner)
+    unlisted = _seed(owner, name="invented-org/no-light-yet")
+    held = [_start(owner, unlisted, clock() - timedelta(seconds=20 - n)) for n in range(2)]
+    failing = [_start(owner, repo, clock() - timedelta(seconds=10 - n)) for n in range(2)]
+    newer = _start(owner, repo, clock())
+    _failing_trusted(monkeypatch, set(failing))
+    monkeypatch.setattr(dispatch, "LIMIT", 2)
+    monkeypatch.setattr(dispatch, "PAGES", 2)
+    dispatcher = Dispatching(listed=frozenset({REPO.lower()}))
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {
+        "held:no_light_workflows": 2,
+        "read_failed": 2,
+    }
+    assert _position() is not None
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
+    assert _position() is None
+    assert _runs(owner) == {newer: "done"}
+    assert set(held + failing).isdisjoint(_claims(owner))
+    # the next pass starts with the oldest again: the held and failing starts are tried again
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {
+        "held:no_light_workflows": 2,
+        "read_failed": 2,
+    }
+
+
+def test_an_error_after_the_claim_still_counts_towards_the_limit(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2461, hint 1: a failure inside `live._one` may follow a committed claim, so the start may have been
+    sent; it stays `error` and counts towards `LIMIT`, so such failures never let a pass send more than `LIMIT`."""
+    repo = _seed(owner)
+    for n in range(2):
+        _start(owner, repo, clock() - timedelta(seconds=2 - n))
+    monkeypatch.setattr(dispatch, "LIMIT", 1)
+    monkeypatch.setattr(live, "_one", lambda *_args: "error")
+    assert dispatch.run_pass(hub_pool, clock(), Dispatching(), Assessing()) == {"error": 1}
+
+
+def test_a_pass_that_stops_after_its_outcomes_goes_on_after_them_next_time(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pass ended by `LIMIT` outcomes leaves its position, so the next pass does not read the held starts before it
+    again first; reaching the end resets it."""
+    repo = _seed(owner)
+    unlisted = _seed(owner, name="invented-org/no-light-yet")
+    _start(owner, unlisted, clock() - timedelta(seconds=9))
+    first = _start(owner, repo, clock() - timedelta(seconds=8))
+    second = _start(owner, repo, clock() - timedelta(seconds=7))
+    monkeypatch.setattr(dispatch, "LIMIT", 1)
+    dispatcher = Dispatching(listed=frozenset({REPO.lower()}))
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"held:no_light_workflows": 1, "done": 1}
+    assert _runs(owner) == {first: "done"}
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}  # after `first`, not the held
+    assert _runs(owner) == {first: "done", second: "done"}
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {}  # the end: the oldest again next time
+    assert _position() is None
 
 
 def test_a_start_is_revalidated_as_prflow_live_revalidates_it(

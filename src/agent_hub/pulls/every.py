@@ -13,14 +13,12 @@ synchronizer stored (`hub.core_pull`, ADR-1137, KONZEPT E-93) and what the hub r
   A38 review comments, `hub.core_pull.changed_at`);
 - `state`, the first of `STATES` that holds, in this order of precedence: `draft` (GitHub's draft), `conflict`
   (GitHub's merge state `conflict`), `red` (the CI of the head failed), `ready` (the stored `merge_ready`: no draft,
-  merge state `clean` and current, CI `success`, Review 1 and Review 2 on the head without defects, or Review 1 alone
-  where the one-review waiver applies), `review` (Review 1 or Review 2 is missing on the head or found defects) and
-  `waiting` (both reviews hold, and the checks of the head or GitHub's merge state are not through yet). The
-  one-review waiver (`WAIVED`): the author is listed in the repository's `hub.core_repo.one_review_authors`, without
-  case (`agent_hub.pulls.rules.one_review`, as `merge_ready` reads it); then Review 1 alone holds for `waiting`;
+  merge state `clean` and current, CI `success`, Review 1 and Review 2 on the head without defects), `review` (Review 1
+  or Review 2 is missing on the head or found defects) and `waiting` (both reviews hold, and the checks of the head or
+  GitHub's merge state are not through yet). No author is waived Review 2 here, as no merge waives it (ADR-1153,
+  `agent_hub.pulls.derive.reviewed`);
 - `blockers`: every stored fact that keeps the pull request from its merge (`BLOCKERS`, in that order), not only the
-  first; a `ready` pull request has none but `release` for a release pull request, which a person merges; under the
-  one-review waiver Review 2 is no blocker;
+  first; a `ready` pull request has none but `release` for a release pull request, which a person merges;
 - the responsible task (`agent_hub.pulls.tasks.responsible_join`, ADR-1137 section 6) and its responsible person (the
   task's person, else its owner, an agent read as its user: the rule of `agent_hub.tasks.people.PERSON_SQL`), only for
   a task in a workgroup the caller reads (`overview.READABLE`); a task of another workgroup is named only as there
@@ -101,11 +99,6 @@ SORTS = ("newest", "oldest", "changed", "state")
 NONE = "none"
 """`person=none`: the open pull requests without a responsible task."""
 
-WAIVED: LiteralString = (
-    "EXISTS (SELECT 1 FROM unnest(r.one_review_authors) w(name) WHERE lower(w.name) = lower(p.author))"
-)
-"""The one-review waiver of `p` in its repository `r`: the author is listed in `hub.core_repo.one_review_authors`,
-without case (`agent_hub.pulls.rules.one_review`); a list the reader has not read yet (NULL) waives nothing."""
 _SHOWN = review_source.SHOWN
 SHOWN_JOIN: LiteralString = review_source.join()
 """The tests of `review_source.SHOWN` once per row of `p` (`review_source.join`, the parameter `%(records)s`)."""
@@ -116,15 +109,13 @@ RANK: LiteralString = (
     + _SHOWN["review1_on_head"]
     + " AND "
     + _SHOWN["review1_result"]
-    + " = 'no_defect' AND ("
-    + WAIVED
-    + " OR ("
+    + " = 'no_defect' AND "
     + _SHOWN["review2_on_head"]
     + " AND "
     + _SHOWN["review2_result"]
-    + " = 'no_defect')) THEN 5 ELSE 4 END"
+    + " = 'no_defect' THEN 5 ELSE 4 END"
 )
-"""The position of the state of `p` (of the repository `r`) in `STATES` (1-based), from the stored columns (module
+"""The position of the state of `p` in `STATES` (1-based), from the stored columns (module
 docstring) as a page shows them (`review_source.SHOWN` over `SHOWN_JOIN`): a run held only by rows of the source the
 switch `records_decide` does not count is no review, and the stored `merge_ready` with it."""
 PERSON: LiteralString = (
@@ -196,16 +187,14 @@ def _statement(
         + mine
         + ", open_rows AS MATERIALIZED (SELECT p.id, p.created_at, coalesce(p.changed_at, p.read_at) AS changed, "
         + RANK
-        + " AS rank, "
-        + WAIVED
-        + " AS waived, h.review1_hidden, h.review2_hidden FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+        + " AS rank, h.review1_hidden, h.review2_hidden FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
         + SHOWN_JOIN
         + " WHERE p.repo_id IN (SELECT e.repo_id FROM entries e WHERE e.current)"
         " AND p.state = 'open' AND p.release = %(release)s"
         + conditions
         + ")"
         + after_rows
-        + ", page AS (SELECT o.id, o.changed, o.rank, o.waived, o.review1_hidden, o.review2_hidden,"
+        + ", page AS (SELECT o.id, o.changed, o.rank, o.review1_hidden, o.review2_hidden,"
         " row_number() OVER (ORDER BY "
         + order
         + ") AS position FROM "
@@ -229,7 +218,7 @@ def _statement(
         + _SHOWN["review2_result"]
         + ", 'review2_on_head', "
         + _SHOWN["review2_on_head"]
-        + ", 'one_review', o.waived, 'task_id', t.id, 'task_number', t.number, 'task_wg', tp.wg_id,"
+        + ", 'task_id', t.id, 'task_number', t.number, 'task_wg', tp.wg_id,"
         " 'person', tp.person) AS j"
         " FROM page o JOIN hub.core_pull p ON p.id = o.id"
         " CROSS JOIN LATERAL (SELECT o.review1_hidden, o.review2_hidden) h JOIN entries e ON e.repo_id = p.repo_id"
@@ -257,8 +246,7 @@ def blockers(item: Mapping[str, Any]) -> list[str]:
         found.append("merge_state")
     found += {"failure": ["checks_red"], "pending": ["checks_running"], "none": ["checks_none"]}.get(item["ci"], [])
     if not item["ready"]:
-        # the one-review waiver of the author (`WAIVED`) needs no Review 2
-        for review in ("review1",) if item.get("one_review") else ("review1", "review2"):
+        for review in ("review1", "review2"):
             if not item[f"{review}_on_head"] or item[f"{review}_result"] is None:
                 found.append(f"{review}_missing")
             elif item[f"{review}_result"] != "no_defect":

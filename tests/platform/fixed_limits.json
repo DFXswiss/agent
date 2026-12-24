@@ -22,6 +22,12 @@
   "src/agent_hub/tasks/hub_outcomes.py": {
    "MAX_PAGES": "page"
   },
+  "src/agent_hub/sessions/pull_repos.py": {
+   "MAX_REPOS": "answer"
+  },
+  "src/agent_runner/sessions/pull_repos.py": {
+   "MAX_REPOS": "answer"
+  },
   "src/agent_guest/moved_target.py": {
    "SENTENCE_MAX": "size",
    "TEXT_MAX": "size"
@@ -549,7 +555,9 @@
    "DEFAULT_LOG_MAX_OBJECT_BYTES": "size",
    "DEFAULT_SUBAGENT_LIMITS": "time",
    "DEFAULT_SUBAGENT_MAX_DEPTH": "time",
+   "DEFAULT_SUBAGENT_MAX_DEVICE_WAITING": "setting",
    "DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS": "time",
+   "DEFAULT_SUBAGENT_MAX_TASK_LIVE": "setting",
    "DEFAULT_SUBAGENT_MAX_TOTAL": "time",
    "GUEST_CHANGES_MAX": "answer",
    "LIMITS": "page",
@@ -565,13 +573,17 @@
    "MAX_LOG_KEEP": "setting",
    "MAX_REFUSAL_HOLD_SECONDS": "time",
    "MAX_SLOW_REQUEST_MS": "setting",
+   "MAX_SUBAGENT_DEVICE_WAITING": "setting",
    "MAX_SUBAGENT_RUNTIME_SECONDS": "time",
    "MAX_SUBAGENT_SETTING": "time",
+   "MAX_SUBAGENT_TASK_LIVE": "setting",
    "MAX_TOKENS": "size",
    "context_max_object_bytes": "size",
    "log_max_object_bytes": "size",
    "max_depth": "setting",
+   "max_device_waiting": "setting",
    "max_runtime_seconds": "setting",
+   "max_task_live": "setting",
    "max_total": "setting",
    "subagent_limits": "setting"
   },
@@ -1798,7 +1810,9 @@
    "OLD_GUEST_MAX_PARALLEL": "compat",
    "OLD_GUEST_MAX_TOTAL": "compat",
    "max_depth": "setting",
+   "max_device_waiting": "setting",
    "max_runtime_seconds": "setting",
+   "max_task_live": "setting",
    "max_total": "setting"
   },
   "src/agent_runner/subagents/remote.py": {
@@ -1973,6 +1987,9 @@
    "max_cpus": "setting",
    "own_ask_max_s": "time",
    "work_max_cpus": "setting"
+  },
+  "src/agent_runner/workvm/service.py": {
+   "GUEST_LINKS_MAX": "answer"
   },
   "src/agent_runner/workvm/records.py": {
    "ENDED_LIMIT": "page"
@@ -2759,8 +2776,12 @@
    "URL_MAX": "size"
   },
   "src/agent_hub/tasks/kept.py": {
+   "MINE_PROBES_MAX": "answer",
+   "PRESENT_MAX": "answer",
    "READ_PENDING_MAX": "answer",
-   "WORKGROUPS_MAX": "answer"
+   "WORKGROUPS_MAX": "answer",
+   "catch_xmax": "integer",
+   "round_xmax": "integer"
   },
   "src/agent_hub/records/device_local_ci.py": {
    "MAX_RUNS": "answer"
@@ -3034,6 +3055,9 @@
    "LIMIT 2": "integer"
   },
   "src/agent_hub/earlystop/store.py": {
+   "LIMIT 2": "integer"
+  },
+  "src/agent_hub/subscriptions/steps.py": {
    "LIMIT 2": "integer"
   }
  },
@@ -3375,6 +3399,7 @@
    "/oneOf/1/properties/session_vm_order/maxProperties": "answer",
    "/oneOf/1/properties/sessions/items/properties/child_prompts/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/overflowed_sessions/maxItems": "answer",
+   "/oneOf/1/properties/sessions/items/properties/pull_repos/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/disabled_tools/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/models_allowed/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/permitted_kinds/maxItems": "answer",
@@ -3640,6 +3665,7 @@
   },
   "contracts/api/objects.json": {
    "/$defs/pull_finding/properties/position/maximum": "integer",
+   "/$defs/task_counts/oneOf/1/maxProperties": "integer",
    "/$defs/pull_record/properties/codes/anyOf/0/maxItems": "answer",
    "/$defs/pull_record/properties/number/maximum": "integer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/models/maxItems": "answer",
@@ -4190,7 +4216,8 @@
    "/$defs/report/properties/instances/maxItems": "answer",
    "/$defs/report/properties/running/maxItems": "rate",
    "/$defs/start_params/properties/disk_gib/maximum": "integer",
-   "/$defs/start_params/properties/memory_mib/maximum": "integer"
+   "/$defs/start_params/properties/memory_mib/maximum": "integer",
+   "/$defs/start_params/properties/reserve_gib/maximum": "integer"
   },
   "contracts/vault/api_key.json": {
    "/properties/tags/maxItems": "answer"
@@ -4501,6 +4528,7 @@
    "/properties/limits/properties/runtime_max_sec/maximum": "integer",
    "/properties/limits/properties/tasks_max/maximum": "integer",
    "/properties/harness/properties/skills/maxItems": "answer",
+   "/properties/pull_repos/maxItems": "answer",
    "/properties/tools/properties/disabled_tools/maxItems": "answer",
    "/properties/tools/properties/permitted_kinds/maxItems": "answer"
   },
