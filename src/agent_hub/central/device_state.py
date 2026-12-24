@@ -259,7 +259,10 @@ def _routed(request: StateRequest) -> list[dict[str, Any]]:
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
-    """The fields `central` and `central_builds` for the device of `request` (module docstring)."""
+    """The fields `central` and `central_builds` for the device of `request` (module docstring). The device's kind and
+    announced features come from the row the device state keeps (`agent_hub.device.row`): the platform check
+    and the features of the image builds (`central.builds`, `ci.central_build`) take no read of their own (ADR-1191:
+    the device state is violation V1)."""
     root = request.config.platform_root_key
     row = device_row.of(request.connection, request.device_id)  # kept for the request (`agent_hub.device.row`)
     platform = row is not None and row.kind == "platform"

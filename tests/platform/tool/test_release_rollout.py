@@ -11,7 +11,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_hub.deploy import mailbox, sshsig
-from agent_platform import release_rollout
+from agent_platform import deploy, release_rollout
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -111,6 +111,20 @@ def test_the_steps_of_the_newest_status_the_device_signed(tool: Tool, hub: HubFa
         (1, "pause", "done"),
         (2, "hub", "running"),
     ]
+
+
+def test_it_names_what_was_read_of_the_mailbox(tool: Tool, hub: HubFake, account: User) -> None:
+    """The three values of the real `deploy._entries`, as `release request` shows them (red before: it unpacked two and
+    raised as soon as a release was ordered)."""
+    gate = Gate(tool, hub, account)
+    order(gate, "open")
+    assert rollout(tool, gate)["device"] is None  # no request is ordered: the mailbox is not read
+    order(gate)
+    assert rollout(tool, gate)["device"] == {"entries": 0, "last_received": None}
+    report(gate, status(record()))
+    device = rollout(tool, gate)["device"]
+    assert (set(device), device["entries"]) == ({"entries", "last_received"}, 1)
+    assert deploy.MS_TIME_RE.fullmatch(device["last_received"])
 
 
 def read(*lines: str | Json) -> tuple[list[Json], int]:
