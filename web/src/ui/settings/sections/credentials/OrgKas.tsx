@@ -778,15 +778,15 @@ function useMoveTargets(): KasMoveTargets {
  *  move opens it with the user's key): one a replaced agent of the user wrote (`author_not_writer`) is signed again first
  *  (`credentials rotate --force`, the error catalog's repair and the tool's `kas_resign_first`) and then moved; any other
  *  moves with the agent tool on a computer where it opens, and only otherwise is it deleted - never deletion as the only
- *  step. Without an organization to move it to, an admin of one moves it. */
-const notice = (opens: boolean, code: string | null, admin: boolean): string =>
-  !opens
-    ? code === 'author_not_writer'
-      ? 'credentials.list.kas.resign-first'
-      : 'credentials.list.kas.unopened'
-    : admin
-      ? 'credentials.list.kas.move-needed'
-      : 'credentials.list.kas.no-admin';
+ *  step. Without an organization to move it to (the user is an admin of none), the user moves nothing, here or with the
+ *  agent tool: an admin stores the login for the organization and the user then deletes the own one - after the
+ *  repair first for `author_not_writer`, the same way for any other record. */
+const notice = (opens: boolean, code: string | null, admin: boolean): string => {
+  const resign = !opens && code === 'author_not_writer';
+  if (!admin) return resign ? 'credentials.list.kas.resign-first-no-admin' : 'credentials.list.kas.no-admin';
+  if (resign) return 'credentials.list.kas.resign-first';
+  return opens ? 'credentials.list.kas.move-needed' : 'credentials.list.kas.unopened';
+};
 
 /** The organization the move goes to, named beside "Move" (with the private mark): also while a search of the choice
  *  hides its radio, so "Move" never goes to an organization the page does not show. */

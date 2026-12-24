@@ -490,6 +490,13 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The KAS login belongs to an organization, and you are in no team organization: name one with `--org "
         "<org_id>` (`agent-platform org list`)."
     ),
+    ("invalid_argument", "kas_not_admin"): (
+        "Only an active admin of the organization moves a KAS login there, and you are none, so nothing was moved. "
+        "Ask an admin to store the organization's KAS login (`agent-platform credentials set-kas --login <login> "
+        "--org <org_id>`, password on stdin), then delete your own with `agent-platform credentials delete --kind "
+        "kas`. If a replaced agent of yours wrote it (`agent-platform credentials list` says so), run `agent-platform "
+        "credentials rotate --force` first."
+    ),
     ("invalid_argument", "kas_org_ambiguous"): (
         "You are in several team organizations and an admin of several of them or of none: name the organization of "
         "the KAS login with `--org <org_id>` (`agent-platform org list`)."

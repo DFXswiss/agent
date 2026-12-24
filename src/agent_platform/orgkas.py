@@ -35,7 +35,9 @@ them is `invalid_argument` `kas_org_ambiguous`.
   `org_kas_exists`: compare the two with `show-kas` and `credentials list`, then remove the own one with
   `credentials delete --kind kas` or the organization's with `delete-kas` and move again); a version written meanwhile
   is read again once; without an own record the answer says so (`moved` false, and the organization's record when it
-  has one), so a repeat after a lost answer is safe.
+  has one), so a repeat after a lost answer is safe. A caller `GET /v1/me` names no admin of the organization is
+  refused before the own record is read (`invalid_argument` `kas_not_admin`): an admin stores the organization's login,
+  then the caller deletes the own one (after `credentials rotate --force` for a record a replaced agent wrote).
 - `credentials delete-kas [--org]`: removes the organization's record the tool read, named by its ID and version
   (`DELETE /v1/orgs/{org}/kas?record_id=…&version=…`), so a login another admin stored meanwhile is never removed
   (`hub_refused` `version_conflict`, nothing deleted: read it with `show-kas` and delete again); while a takeover of
@@ -45,7 +47,9 @@ them is `invalid_argument` `kas_org_ambiguous`.
 - While the switch is on and the caller still holds an own `kas` record, these name it and the command that moves it:
   `credentials list` marks its row `must_move: true` with `next: "agent-platform credentials move-kas"`; the answers of
   `set-kas`, `show-kas` and `subscriptions mailbox --from-kas` (the dry run and a run without a failure) carry
-  `own_kas: {version, next}` with the same command. While the switch is off none of them carries either.
+  `own_kas: {version, next}` with the same command. For a caller who is no admin of the organization the row's `next`
+  is instead an admin's `set-kas` followed by `credentials delete --kind kas` (`store_next`), since only an admin moves
+  a login. While the switch is off none of them carries either.
 
 Never in a session (the owner's order of 2026-12-23): no session reads, stores, reveals, moves or removes the
 organization's KAS login. `agent_platform.relay` refuses `show-kas`, `reveal-kas`, `move-kas` and `delete-kas` in a
@@ -112,6 +116,35 @@ def live(body: dict[str, Any]) -> dict[str, Any] | None:
 def move_next(org: str | None) -> str:
     """The command that moves the caller's own record to `org`; `--org <org_id>` to fill in without one."""
     return f"{MOVE} --org {org if org is not None else '<org_id>'}"
+
+
+NOT_ADMIN = "kas_not_admin"
+"""The refusal of `move-kas` to a caller who is no active admin of the organization (`GET /v1/me`): only an admin moves
+a login there, so the caller's way is an admin storing the organization's login and then deleting the own one."""
+
+
+def store_next(org: str | None) -> str:
+    """The way of a caller who is no admin of `org`: an admin stores the organization's login, then the caller deletes
+    the own one (`--org <org_id>` to fill in without an organization)."""
+    target = org if org is not None else "<org_id>"
+    return (
+        f"agent-platform credentials set-kas --login <login> --org {target} (run by an admin of the organization); "
+        "then agent-platform credentials delete --kind kas"
+    )
+
+
+def _admin_orgs(account: Account) -> set[str]:
+    """The organizations `GET /v1/me` names the caller an admin of."""
+    orgs = account.me().get("orgs", [])
+    return {str(item.get("org_id")) for item in orgs if isinstance(item, dict) and item.get("role") == "admin"}
+
+
+def _team_admin(account: Account) -> bool:
+    """Whether the caller is an admin of one of its team organizations (`resolve_org` takes none of the private one)."""
+    orgs = account.me().get("orgs", [])
+    return any(
+        isinstance(item, dict) and item.get("private") is not True and item.get("role") == "admin" for item in orgs
+    )
 
 
 def org_kas_on(account: Account) -> bool:
@@ -469,6 +502,8 @@ def move(account: Account, args: Any) -> dict[str, Any]:
     require_on(account)
     org = resolve_org(account, getattr(args, "org", None))
     with for_org(org):
+        if org not in _admin_orgs(account):  # before the own record is read: no repair leads to a move then
+            raise PlatformError("invalid_argument", reason=NOT_ADMIN)
         try:
             result = _move_once(account, org)
         except PlatformError as error:
@@ -490,7 +525,9 @@ def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
     """`credentials list`: the user's own `kas` record names the move while the switch is on (module docstring), with
     `--org` of the organization `resolve_org` takes without one, else `--org <org_id>` to fill in. A repair the row
     names already (`next`: `credentials rotate --force` for a record a replaced agent wrote, `resign.Resigner.hint`)
-    stays first, and the move is named as the step after it (`<repair>; then <move>`)."""
+    stays first, and the move is named as the step after it (`<repair>; then <move>`). A caller who is no admin of
+    that organization (or, without one, of any of its team organizations) cannot move it: its step is `store_next`,
+    an admin storing the organization's login and then the caller deleting the own one, after the repair alike."""
     rows = [entry for entry in entries if entry.get("kind") == KIND]
     if not rows:
         return
@@ -503,7 +540,9 @@ def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
             org: str | None = resolve_org(account, None)
         except PlatformError:
             org = None
+        admin = org in _admin_orgs(account) if org is not None else _team_admin(account)
+        own = move_next(org) if admin else store_next(org)
         for entry in rows:
             repair = entry.get("next")
-            step = move_next(org) if not repair else f"{repair}; then {move_next(org)}"
+            step = own if not repair else f"{repair}; then {own}"
             entry.update(must_move=True, next=step)

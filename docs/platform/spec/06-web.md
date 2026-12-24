@@ -4504,6 +4504,8 @@ German addresses the person as "du" and says "Session".
     `resign-first` for `author_not_writer` (the code of the row goes into `KasMove`): an earlier, replaced agent of the user may have written it, so `agent-platform credentials rotate --force` signs it again first and the move follows here.
     That is the error catalog's repair beside it and the tool's `kas_resign_first`; only when no agent of the user wrote it is it deleted and an admin stores the organization's KAS login.
     `unopened` for any other code: it moves with `agent-platform credentials move-kas` on a computer of the user where it opens; only otherwise is it deleted and an admin stores the organization's KAS login.
+    Both only while the user is an active admin of an organization (a move target); without one the user moves nothing, here or with the agent tool.
+    Then `resign-first-no-admin` for `author_not_writer` (the repair first, then the path of `no-admin`) and `no-admin` for any other code.
   - "Move to the organization" moves it without the password being typed again (`moveKasToOrg`).
     The browser opens it with the user's `CK` and seals the same body again under the organization's newest key epoch, with the same record ID and the version + 1 (`POST /v1/orgs/{org}/kas/move`).
   - The targets are the organizations the user is an active admin of (`kasMoveTargets`).
@@ -4538,6 +4540,8 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
   - a record that does not open: "The stored KAS login cannot be opened here ({reason})." with "Replace or delete it.";
   - a record under an epoch above every one this admin holds (`ORG_KEY_MISSING`): "The KAS login could not be loaded:" with the text `credentials.orgkas.key-missing` (below), not "Replace or delete it.";
   - a failed read: "The KAS login could not be loaded: {reason}" with "Reload", which reads the card again; a failed request of the hub after the record was read (its key wraps or the log not answered, or a key answer without its list of wraps, `HubError` `unavailable`) is such a failed read, never a record that does not open, and a store or delete after it sends nothing.
+    So is a context the opening cannot have (`kasTrust`, `kasLogCurrent` of `orgkeys.ts`): no verified log of the organization, a platform device without a verified platform log, a context that changed during the read.
+    And a verified log behind the head of the hub's `GET /v1/me`, read again at every opening since the page's profile can predate a promotion or a rotation: a record of an admin the page's log does not know yet is never deleted or called unreadable.
 - Actions (ADR-796 C13, the menu "More actions for the KAS login"): without a login the primary action "Store KAS login"; with one "Show password" (or "Hide password" while it is shown), "Replace KAS login" in the menu and "Delete" apart in red.
 - "Store KAS login" and "Replace KAS login" open a form of "Login" and "Password", the password never prefilled.
   A malformed entry is `credentials.orgkas.invalid` (the login's characters and length, the password's length).

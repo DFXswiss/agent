@@ -429,6 +429,39 @@ describe('a member who is no admin', () => {
     );
     expect(w.t.client.calls.some((call) => call.target.startsWith(`/v1/orgs/${w.t.org}/kas`))).toBe(false);
   });
+
+  it('is never told to move an own KAS login that does not open: an admin stores it, then the user deletes it', async () => {
+    const w = await kasWorld({ member: true });
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID, key: Secret.random() });
+    show(w);
+    const row = await screen.findByTestId('credentials.item.kas');
+    expect(row).toHaveAttribute('data-status', 'unverifiable');
+    const note = within(row).getByRole('note');
+    expect(note).toHaveAttribute('data-opens', 'false');
+    expect(note).toHaveTextContent(
+      'Only an admin of the organization can move it there: ask an admin to store it for the organization, then delete yours.',
+    );
+    // no step the user cannot take: no move here and none with the agent tool
+    expect(row.textContent).not.toMatch(/move-kas|move it there with|move it to the organization here/);
+    expect(within(row).queryByTestId('credentials.item.kas.move')).toBeNull();
+    expect(within(row).getByTestId('credentials.item.kas.delete')).toBeInTheDocument();
+  });
+
+  it('names the repair first for an own KAS login a replaced agent wrote, then the way of a user who is no admin', async () => {
+    const w = await kasWorld({ member: true });
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID, author: await actor('replaced agent') });
+    show(w);
+    const row = await screen.findByTestId('credentials.item.kas');
+    expect(within(row).getByTestId('credentials.item.kas.code')).toHaveTextContent('author_not_writer');
+    const note = within(row).getByRole('note');
+    expect(note).toHaveTextContent(
+      'First run agent-platform credentials rotate --force, which signs it again under your name. Only an admin of the organization can move it there: ask an admin to store it for the organization, then delete yours.',
+    );
+    const text = row.textContent!;
+    expect(text.indexOf('rotate --force')).toBeLessThan(text.indexOf('then delete yours'));
+    expect(text).not.toMatch(/move-kas|move it to the organization here/);
+    expect(within(row).queryByTestId('credentials.item.kas.move')).toBeNull();
+  });
 });
 
 /** A reveal the hub answers only when the test says so (`answer`, or `refuse` with a code). */

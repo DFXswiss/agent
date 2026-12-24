@@ -1247,6 +1247,48 @@ def test_an_own_record_of_a_replaced_agent_names_the_repair_first_and_then_the_m
     _no_secret(json.dumps(entries), json.dumps(refusal), json.dumps(moved))
 
 
+def test_a_user_who_is_no_admin_is_never_told_to_move_an_own_record(hub: Hub) -> None:
+    """Only an admin moves a login to the organization: for a member who is none the row of `credentials list` names
+    an admin's `set-kas` and then the delete of the own record (after the repair a row names already), and `move-kas`
+    is refused before the own record is read (`kas_not_admin`), its `next` naming steps that user can take."""
+    bob = person(hub, "bob", role="member")
+    own = _own_record(bob)
+    step = (
+        f"agent-platform credentials set-kas --login <login> --org {hub.org} (run by an admin of the organization); "
+        "then agent-platform credentials delete --kind kas"
+    )
+    entries: list[Json] = [{"kind": "kas", "status": "verified"}, {"kind": "kas", "next": resign.REPAIR}]
+    orgkas.mark_own(cast(Any, bob), entries)
+    assert entries[0] == {"kind": "kas", "status": "verified", "must_move": True, "next": step}
+    assert entries[1] == {"kind": "kas", "must_move": True, "next": f"{resign.REPAIR}; then {step}"}
+    assert all("move-kas" not in str(entry["next"]) for entry in entries)
+    hub.calls.clear()
+    with pytest.raises(PlatformError) as refused:
+        orgkas.move(cast(Any, bob), _args())
+    found = refused.value.to_json()
+    assert (found["error"], found["reason"], found["org_id"]) == ("invalid_argument", "kas_not_admin", hub.org)
+    hint = str(found["next"])
+    assert f"credentials set-kas --login <login> --org {hub.org}" in hint
+    assert "agent-platform credentials delete --kind kas" in hint
+    assert "agent-platform credentials rotate --force" in hint
+    assert "move-kas" not in hint
+    assert hub.own[bob.user_id] == own
+    assert hub.org_record is None
+    assert not any("/kas" in str(call) for call in hub.calls)
+    # an admin of another team organization: the move it names goes there, and one to the organization it is only a
+    # member of is refused alike
+    other = Person(hub, "bob", [_team(hub.org, "member"), _team(OTHER_ORG, "admin")])
+    rows: list[Json] = [{"kind": "kas"}]
+    orgkas.mark_own(cast(Any, other), rows)
+    assert rows[0]["next"] == f"agent-platform credentials move-kas --org {OTHER_ORG}"
+    assert _reason(lambda: orgkas.move(cast(Any, other), _args(org=hub.org))) == "kas_not_admin"
+    # several team organizations and an admin of none of them: no move named, the way of a user who is no admin
+    none = Person(hub, "bob", [_team(hub.org, "member"), _team(OTHER_ORG, "member")])
+    rows = [{"kind": "kas"}]
+    orgkas.mark_own(cast(Any, none), rows)
+    assert rows[0]["next"] == step.replace(f"--org {hub.org}", "--org <org_id>")
+
+
 # --- the switch off and an older hub ---
 
 
