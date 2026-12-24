@@ -13,7 +13,9 @@ extension point `<area>/device_state.py:SECTION`).
   state the session rules (`agent_runner.rules.switches.take`, `agent_guest.harness.switched`). While `records_decide`
   is true, and before the device read its first state since its start, a place of the device that waits for a review
   also reads the review facts from the hub (`agent_runner.github.review_records.publish`,
-  `agent_hub.pulls.device_reviews`). A runner that gets no
+  `agent_hub.pulls.device_reviews`). `keeper_event_scope` (ADR-2032) is the hub's switch of that name, with which the
+  device's conflict watch reads in a round an event woke only the repositories the events named
+  (`agent_runner.github.events.publish`). A runner that gets no
   section (an older hub) does no local pre-check and shows the limits as unknown.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
@@ -33,7 +35,14 @@ from typing import Any
 
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.features import FINDING_CLASSES, PULL_PAGE_LINK, PULL_RECORDS, RECORDS_DECIDE, TASK_TODOS
+from agent_hub.features import (
+    FINDING_CLASSES,
+    KEEPER_EVENT_SCOPE,
+    PULL_PAGE_LINK,
+    PULL_RECORDS,
+    RECORDS_DECIDE,
+    TASK_TODOS,
+)
 from agent_hub.operations import releases, remote
 
 API = 12
@@ -81,6 +90,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "pull_records": request.config.features.enabled(PULL_RECORDS),
             "task_todos": request.config.features.enabled(TASK_TODOS),
             "records_decide": request.config.features.enabled(RECORDS_DECIDE),
+            # ADR-2032: the hub's switch of the scope of the conflict watch's early rounds (`events.publish`)
+            "keeper_event_scope": request.config.features.enabled(KEEPER_EVENT_SCOPE),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
         "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,

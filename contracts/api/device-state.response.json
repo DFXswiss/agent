@@ -1511,6 +1511,10 @@
             "records_decide": {
               "type": "boolean",
               "description": "docs/platform/pull-request-records.md (contracts/changes/PULL-RECORDS-DEVICES.md): the hub's switch records_decide; the session rules name the review records in place of the review comments only while it is true, and a place of the device that waits for Review 1 or Review 2 reads the review facts from GET /v1/device/core-reviews/{owner}/{name}/{head} while it is true and, before the device read its first state since its start, as well. Absent (an older hub): off, the rules as before and the comments decide as before"
+            },
+            "keeper_event_scope": {
+              "type": "boolean",
+              "description": "ADR-2032: the hub's switch keeper_event_scope; while it is true, a round of the device's conflict watch that push or pull_request events woke before its full round is due reads only the links of the repositories those events named, and a full round reads every link at most 120 s after the previous full round started (right after it ended when it took longer). Absent (an older hub): off, every round reads every link as before"
             }
           },
           "required": [

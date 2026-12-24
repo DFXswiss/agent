@@ -878,7 +878,8 @@ def test_the_daemon_tick_runs_the_watch(monkeypatch: pytest.MonkeyPatch) -> None
     stopping = asyncio.Event()
     pauses: list[float] = []
 
-    async def watched(_deliverer: object) -> None:
+    async def watched(_deliverer: object, scope: frozenset[str] | None = None) -> None:
+        assert scope is None  # the pause below names no scope: every round is a full one
         order.append("watch")
         if len(order) == 2:
             stopping.set()

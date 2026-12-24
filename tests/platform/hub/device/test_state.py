@@ -64,6 +64,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "pull_records": True,
         "task_todos": True,
         "records_decide": True,
+        "keeper_event_scope": True,  # ADR-2032: the switch of the tests' hub (every feature on)
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -175,6 +176,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "pull_records": True,
         "task_todos": True,
         "records_decide": True,
+        "keeper_event_scope": True,  # ADR-2032: the switch of the tests' hub (every feature on)
     }
 
 
@@ -212,6 +214,22 @@ def test_the_limits_name_the_switch_finding_classes_as_the_hub_runs_it(fleet: Fl
         app_state.hub = original
     assert answer["limits"]["finding_classes"] is False
     assert fleet.client(device).get("/v1/device/state").json()["limits"]["finding_classes"] is True
+
+
+def test_the_limits_name_the_switch_keeper_event_scope_as_the_hub_runs_it(fleet: Fleet) -> None:
+    """ADR-2032: `limits.keeper_event_scope` is the hub's switch, false while it is off, from the config alone."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    off = features.Switches(switches.environment, switches.on - {features.KEEPER_EVENT_SCOPE})
+    app_state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        answer = fleet.client(device).get("/v1/device/state").json()
+    finally:
+        app_state.hub = original
+    assert answer["limits"]["keeper_event_scope"] is False
+    assert fleet.client(device).get("/v1/device/state").json()["limits"]["keeper_event_scope"] is True
 
 
 def test_the_contexts_section_carries_the_object_limits(fleet: Fleet) -> None:

@@ -28,6 +28,7 @@ from agent_cli.pg import create_database, drop_database, ensure_cluster, stop_cl
 from agent_runner import taskkeys
 from agent_runner.contexts import offload
 from agent_runner.encoding import b64u_encode
+from agent_runner.github import events as github_events
 from agent_runner.github import review_records
 from agent_runner.host import Account, Host
 from agent_runner.model import ordered
@@ -56,6 +57,13 @@ def _no_wait_for_the_next_order(monkeypatch: pytest.MonkeyPatch) -> None:
     and with a clock that only moves when the code sleeps it would never end. A test of it sets the times itself."""
     monkeypatch.setattr(ordered, "NEXT_S", 0.0)
     monkeypatch.setattr(ordered, "POLL_S", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def _keeper_scope_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test starts with the hub's switch `keeper_event_scope` off (`github.events.SCOPED`), as a daemon before its
+    first device state: a device state another test fetched from a hub with every feature on never carries over."""
+    monkeypatch.setattr(github_events, "SCOPED", [False])
 
 
 @pytest.fixture(autouse=True)

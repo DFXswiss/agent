@@ -261,6 +261,13 @@ Notes:
     Whether the hub still orders `ready` and `dispatch` in production was not measured.
 15. 2026-12-22 (#2069): `AppGitHub.light_workflows` reads `.github/pr-guard.json` without `ref`, so GitHub answers the file of the default branch; the `GET {r}` that named the default branch before is gone.
     That read changed with every push and was counted on almost every poll; the file's read stays conditional (`304` while unchanged), so B-067 is one request per read instead of two.
+16. The hub's switch `keeper_event_scope` (ADR-2032) narrows the early rounds of B-001 and B-002 to the repositories the waking events named (`events.keeper_pause`, `watch.run_once` step 12).
+    An early round asks `BackgroundPulls` only for the uncovered links of those repositories, and B-002 follows only those answers.
+    A full round, which asks every repository as before, starts at most `TICK_S` after the previous full round started, also while events keep coming, or right after it ended when it took longer.
+    Without the switch every round is full, and a round starts at most `TICK_S` after the previous round ended.
+    B-019 and B-020 follow the pull requests a round reads, and only a full round drops the kept rules of bases it did not ask for, so a scoped round never makes a full round read a rule again.
+    A link whose repository the event names otherwise, after a rename or a push to a fork's branch, waits for the next full round, and so does the work of the links outside the scope that reads nothing at GitHub: their report and the hub's answer to it (tells, orders), relayed notices, handing a notice again and lost notices.
+    The saving is not measured: the share of early rounds among the rounds of the watch is not known.
 
 ## 3. Timers and constants
 
@@ -331,6 +338,7 @@ Takes no delivery at all:
 - `contexts/outcomes.py` and `contexts/obligations.py`.
 - `github/budgets.read_apps`, the central builds and `skills/fetch.py`.
 - The watch uses an event only to start early: the event's content (which pull, which head) is not used to narrow the round.
+- With the hub's switch `keeper_event_scope` on, the event's repository narrows an early round to the links of that repository (note 16); its pull request and head are still not used.
 
 ## 5. Requests per hour
 
@@ -362,6 +370,7 @@ That is why `keeper` was the largest type:
 
 P is the number of pulls in the round, R of repositories, K of cache keys, M of base moves per hour and T of ticks per hour.
 T is 30 at `TICK_S` alone and at most 240 with events.
+With `keeper_event_scope` on, R in an early round counts only the repositories its events named, and full rounds are at least 30 per hour while a round takes less than `TICK_S` (note 16).
 
 | Rows | Formula per hour |
 |---|---|

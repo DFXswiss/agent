@@ -185,6 +185,15 @@ every watching session in every live state itself, and computes nothing of a con
    once that time passed or the hub serves the link's open state no more. A close costs one read as before (a pull
    request may be reopened), and so does every link without it - an older hub, the switch off, a link the hub does not
    cover or whose reader's row is not current.
+12. **Rounds woken by an event** (ADR-2032, the hub's switch `keeper_event_scope`, `events.keeper_pause`): while the
+   switch is on, a round that `push` or `pull_request` events woke before the full round is due reads only the links of
+   the repositories those events named (`in_scope`, names compared in lower case); a full round reads every link. Every
+   round fetches the whole assignment, keeps its maps for every assigned link and reports the links it could not open;
+   only a full round asks anew for every base it keeps a rule of and drops the others (`Memory.rules_asked`,
+   `_prune_rules`). A link outside the scope - also one whose repository the events name otherwise, after a rename or
+   a push to a fork's branch - is read, told and handed its relayed notice by the next full round, which starts at
+   most `TICK_S` after the previous full round started, or right after it ended when it took longer. Off, every round
+   is a full round, as before.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -210,6 +219,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.github import (
     automerge,
+    events,
     merge_base,
     ops,
     pull_text,
@@ -1857,8 +1867,17 @@ def served_outcome(context: Any, link: tuple[str, int, str], now: datetime) -> t
     return ("open", None)
 
 
-async def run_once(deliverer: Any) -> int:
-    """One round (module docstring); the number of items reported."""
+def in_scope(links: list[Link], scope: frozenset[str] | None) -> list[Link]:
+    """The links a round reads (step 12): every one for a full round (`scope` None), else those whose repository, in
+    the form of `events.repo_path` (lower case), is in `scope`."""
+    if scope is None:
+        return links
+    return [link for link in links if events.repo_path(link.repo) in scope]
+
+
+async def run_once(deliverer: Any, scope: frozenset[str] | None = None) -> int:
+    """One round (module docstring); the number of items reported. `scope` (`events.keeper_pause`, step 12): the
+    repositories whose events asked for this round, whose links alone it reads; None for a full round."""
     env: SessionEnv = deliverer.env
     kept = memory(env.context)
     found = await assignment(deliverer)
@@ -1890,15 +1909,18 @@ async def run_once(deliverer: Any) -> int:
                 deliverer, link, None if link.local_only else relayable.get((link.wg_id, link.epoch, link.tag))
             )
 
+    read = in_scope(links, scope)
     batch = pullbatch.Batch()  # one GraphQL query per repository and key for the round's reads (ADR-809 section 3)
-    for link in links:
+    for link in read:
         # the hub decides the state of a covered link: the round reads none of it (step 2)
         if _reads_github(link, kept.core_repos):
             batch.want(link.repo, link.number)
-    kept.rules_asked = set()
+    if scope is None:
+        kept.rules_asked = set()  # only a full round asks for every base it keeps a rule of (step 12)
     with pullbatch.running(batch):
-        items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
-    _prune_rules(kept)
+        items = [item for item in await asyncio.gather(*(bounded(link) for link in read)) if item is not None]
+    if scope is None:
+        _prune_rules(kept)
     items += [entry for item in unopened if (entry := await _unopened(env, item)) is not None]
     if items:
         await answered(env, links, items, await report(deliverer, items), deliverer)

@@ -48,6 +48,18 @@ changed it; the single runs' details may lag by up to the window. `push` and `pu
 next tick of the conflict watch early (`keeper_pause`: `KEEPER_MIN_S` after the event; the names are the former
 branch keeper's, whose tick this was).
 
+**The scope of an early round** (ADR-2032, the hub's switch `keeper_event_scope`, published in the device state's
+`limits.keeper_event_scope` and taken with every fetch of it, `publish`): `route` adds the repository of every event
+that wakes the keeper to `Feed.scope` (lower case, `repo_path`). While the switch is on, `keeper_pause` waits at most
+until `TICK_S` after the start of the last full round (`Feed.full_at`, the daemon's clock `context.host.clock`), also
+while events keep coming; an event before that ends the wait, `KEEPER_MIN_S` later the scope is taken and cleared
+together with `Feed.keeper`, and the round reads only the links of those repositories (`watch.run_once`, step 12).
+Once that time has passed - and for the first round with the switch on - the round is a full round and its start the
+new `full_at`. So a full round starts at most `TICK_S` after the previous full round started, or right after it ended
+when it took longer; without the switch a round starts at most `TICK_S` after the previous round ended, and every
+round is full. Off - also before the first device state and against a hub that names no switch -, every round is a
+full round, as before. An event that names no repository wakes nothing, as before.
+
 **Waiting for checks** (`wait`): `github.get_checks` with `wait_seconds` (`merge.get_checks`) waits on `Waiters` for an
 event of its commit, at most until its fallback time (`fallback_s`: `quota.FRESH_LIVE_S` while live, else
 `quota.FRESH_CHECKS_S`) and at most `DRAIN_CHECK_S` at a time, so a planned restart's drain never waits for it
@@ -96,6 +108,11 @@ SETTINGS_EVENTS = frozenset(
 )
 """GitHub's events that may change the repository's own answer (its settings, name, visibility, default branch, the
 rights of its accounts and teams, an installation's repositories, its forks): each ends that answer (`apply`)."""
+SCOPE_SWITCH = "keeper_event_scope"
+"""The hub's switch of the scope of an early round (module docstring), as the device state's `limits` names it."""
+SCOPED = [False]
+"""Whether the hub's switch `keeper_event_scope` is on, as its last device state published it (`publish`); False until a
+device state named it true."""
 
 
 @dataclass
@@ -142,6 +159,19 @@ class Feed:
     """Set by the hint: the daemon task pulls at once."""
     keys: dict[int, bytes] = field(default_factory=dict)
     """The opened platform keys by epoch this daemon has used for the sealed fields (`platform_key`)."""
+    scope: set[str] = field(default_factory=set)
+    """The repositories (`repo_path`) of the events that set `keeper` since the conflict watch last took them
+    (`keeper_pause`)."""
+    full_at: float | None = None
+    """The daemon's clock (`context.host.clock`) when the conflict watch's last full round started while the switch
+    `keeper_event_scope` was on; None before the first (`keeper_pause`)."""
+
+
+def publish(desired: Mapping[str, Any] | None) -> None:
+    """Take the hub's switch `keeper_event_scope` from its device state (`limits.keeper_event_scope`): on only when the
+    hub names it true; an older hub names none, and its absence is off (`reconcile.state.fetch_state`)."""
+    found = None if desired is None else desired.get("limits")
+    SCOPED[0] = isinstance(found, Mapping) and found.get(SCOPE_SWITCH) is True
 
 
 def feed_for(context: Any) -> Feed:
@@ -253,7 +283,8 @@ async def route(
             routable = False
             continue
         _, keeper = apply(settings.cache, feed.waiters, found)
-        if keeper:
+        if keeper:  # only an event that names its repository wakes the keeper (`apply`)
+            feed.scope.add(repo_path(str(found["repo"])))
             feed.keeper.set()
         approval_gate.wake(context, found)
         if isinstance(found.get("repo"), str):
@@ -338,13 +369,44 @@ async def run(context: Any) -> None:
         feed.wake.clear()
 
 
-async def keeper_pause(context: Any, seconds: float) -> None:
+async def keeper_pause(context: Any, seconds: float) -> frozenset[str] | None:
     """The conflict watch's pause between two ticks: `seconds`, or until a `push` or `pull_request` event asked for a
-    round - then `KEEPER_MIN_S` more, so a burst of events never runs rounds back to back (module docstring)."""
+    round - then `KEEPER_MIN_S` more, so a burst of events never runs rounds back to back (module docstring). The
+    repositories whose events asked for the round while the switch `keeper_event_scope` is on and the full round is not
+    due yet (module docstring, "The scope of an early round"); None for a full round."""
     feed = feed_for(context)
-    if await until(context, feed.keeper, seconds):
-        feed.keeper.clear()
-        await context.host.sleep(min(KEEPER_MIN_S, seconds))
+    if not SCOPED[0]:
+        feed.full_at = None  # switched on again later, the first round waits as without the switch
+        if await until(context, feed.keeper, seconds):
+            feed.keeper.clear()
+            feed.scope.clear()
+            await context.host.sleep(min(KEEPER_MIN_S, seconds))
+        return None
+    clock = context.host.clock
+    if feed.full_at is None:  # the first round with the switch on waits as without it and is a full round
+        if await until(context, feed.keeper, seconds):
+            await context.host.sleep(min(KEEPER_MIN_S, seconds))
+        _full(context, feed)
+        return None
+    due = feed.full_at + seconds
+    left = due - clock()
+    if left > 0 and await until(context, feed.keeper, left):
+        await context.host.sleep(min(KEEPER_MIN_S, left))
+        if clock() < due:
+            scope = frozenset(feed.scope)  # taken and cleared with `keeper` in one step: no event between is lost
+            feed.keeper.clear()
+            feed.scope.clear()
+            return scope
+    _full(context, feed)
+    return None
+
+
+def _full(context: Any, feed: Feed) -> None:
+    """A full round of the conflict watch with the switch `keeper_event_scope` on: the events so far are in it, and its
+    start is the new `Feed.full_at`."""
+    feed.keeper.clear()
+    feed.scope.clear()
+    feed.full_at = context.host.clock()
 
 
 def fallback_s(context: Any, repo: str) -> float:

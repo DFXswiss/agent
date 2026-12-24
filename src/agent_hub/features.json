@@ -569,6 +569,14 @@
         "local": true
       }
     },
+    "keeper_event_scope": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "guest_hub_link": {
       "environments": {
         "dev": true,

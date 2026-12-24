@@ -104,6 +104,7 @@ ALL = frozenset(
         "github_mirror_checks_model",
         "ci_start_action",
         "github_owner_map",
+        "keeper_event_scope",
         "guest_hub_link",
     }
 )
@@ -226,6 +227,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "github_mirror_checks_model",
         "ci_start_action",
         "github_owner_map",
+        "keeper_event_scope",
         "guest_hub_link",
     )
     assert features.GITHUB_OWNER_MAP == "github_owner_map"
@@ -235,6 +237,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.HUB_PULL_FACTS not in features.KIND_FEATURES.values()
     assert features.WORK_THROUGH == "work_through"
     assert features.WORK_THROUGH not in features.KIND_FEATURES.values()
+    assert features.KEEPER_EVENT_SCOPE == "keeper_event_scope"
+    assert features.KEEPER_EVENT_SCOPE not in features.KIND_FEATURES.values()
     assert features.GUEST_HUB_LINK == "guest_hub_link"
     assert features.GUEST_HUB_LINK not in features.KIND_FEATURES.values()
     assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
@@ -453,7 +457,7 @@ def test_switches_of_an_environment() -> None:
             " github_mirror, github_mirror_checks_model, github_owner_map, github_write_echo,"
             " guest_hub_link, head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
-            " hub_pr_orchestration, hub_pull_facts, mac_booking,"
+            " hub_pr_orchestration, hub_pull_facts, keeper_event_scope, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
             " pull_decision_read, pull_page_link, pull_records, pull_records_all_repositories,"
@@ -667,6 +671,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "github_mirror_checks_model",
                 "ci_start_action",
                 "github_owner_map",
+                "keeper_event_scope",
                 "guest_hub_link",
             }
         ),
