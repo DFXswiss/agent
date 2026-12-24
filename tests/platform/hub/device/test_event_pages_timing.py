@@ -181,7 +181,7 @@ PULLS: dict[str, dict[str, Any]] = {
 
 
 def _judged(
-    name: str, walk: Any, client: Any, scope: str, queries: list[dict[str, Any]], caplog: pytest.LogCaptureFixture
+    name: str, walk: Any, client: Any, scope: str, queries: list[dict[str, Any]], *, caplog: pytest.LogCaptureFixture
 ) -> list[float]:
     """Reads each of `queries` with `walk` and prints the figures of its requests at the hub; those over the bound."""
     caplog.clear()
@@ -210,7 +210,7 @@ def test_every_page_holds_the_bound_at_volume(scene: Scene, fleet: Fleet, caplog
     over: dict[str, list[float]] = {}
     for walk, client, cases in ((_walk, browser, READS), (_pull, device, PULLS)):
         for name, query in cases.items():
-            over[name] = _judged(name, walk, client, scene.wg, [query] * RUNS, caplog)
+            over[name] = _judged(name, walk, client, scene.wg, [query] * RUNS, caplog=caplog)
     assert not {name: found for name, found in over.items() if found}
 
 
@@ -279,5 +279,6 @@ def test_rows_no_vacuum_has_seen_hold_the_bound(
             starts = [base + run % (FRESH_ROWS // PERIOD - 1) * PERIOD + query[way] for run in range(RUNS)]
             if way == "before":
                 starts = [start + PERIOD for start in starts]  # a whole period lies below
-            over[name] = _judged(name, walk, client, scene.wg, [{**query, way: start} for start in starts], caplog)
+            queries = [{**query, way: start} for start in starts]
+            over[name] = _judged(name, walk, client, scene.wg, queries, caplog=caplog)
     assert not {name: found for name, found in over.items() if found}

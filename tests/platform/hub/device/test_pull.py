@@ -10,6 +10,7 @@ import pytest
 
 from agent_hub.device import pull, routes
 from agent_hub.errors import HubError
+from agent_hub.events import read
 from agent_hub.events import store as event_store
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -231,7 +232,7 @@ def test_a_pull_reads_on_behind_a_stretch_of_other_events(
     layout(owner, scene.wg, STRETCHES[name])
     client = fleet.client(scene.device)
     expected = [n for n, kind in enumerate(STRETCHES[name], 1) if kind in pull.WG_KINDS]
-    for seconds, limit in ((pull.PAGE_SECONDS, 200), (-1.0, 200), (-1.0, 50)):
+    for seconds, limit in ((read.PAGE_SECONDS, 200), (-1.0, 200), (-1.0, 50)):
         monkeypatch.setattr(pull, "PAGE_SECONDS", seconds)
         held, more = [0], True
         while more:
