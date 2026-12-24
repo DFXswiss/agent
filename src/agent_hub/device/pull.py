@@ -50,6 +50,14 @@ fetches exactly the events a session start or a read names (a routed prompt, the
 `operation.result` of an operation, the chat of one task) without walking the scope. None of the three changes what an
 event is returned for: the epochs, the kinds of the scope and the byte bound apply as above.
 
+Nothing new (ADR-1191): most pulls of a device find no event after their cursors. `pull_page` therefore reads the
+present `scope_seq` of every requested scope first, in one statement (`hub.scope_head`, the statement `heads=true`
+answers from), and reads nothing further for a scope whose cursor is at or after its head: every stored event of a
+scope has a `scope_seq` of at most its head (`agent_hub.events.store` raises the head in the transaction that stores
+the event, and a restore verifies it), so such a scope has no event to return and is drained, exactly as its reads
+would have found. A pull that finds nothing new in any scope so costs that one statement beyond the device's view,
+however many scopes the device reads; a scope with events after its cursor is read as below.
+
 `pull_page` also names the scopes of the request that are drained: no matching event is left after the returned ones.
 A scope that left events behind is not drained. A scope after the one that ended the page is probed for one event: it
 is drained when it has none left, and the first one that has an event ends the probing, so it and every scope after it
@@ -256,9 +264,12 @@ def pull_page(
     more = False
     size = 0
     scoped = scope_cursors(view, cursors)
+    # one statement for the heads of every requested scope (module docstring, "Nothing new"): a scope whose cursor
+    # reached its head has no event left and is read no further
+    present = read_heads(connection, [cursor.scope_id for cursor, _scope in scoped]) if scoped else {}
     for cursor, scope in scoped:
         selected = allowed_kinds(scope, kinds)
-        if not selected:
+        if not selected or cursor.after >= present[cursor.scope_id]:
             drained.append(str(cursor.scope_id))
             continue
         # a scope that left events behind (the count or the byte bound) ends the page: later scopes are only probed
@@ -286,9 +297,8 @@ def pull_page(
             drained.append(str(cursor.scope_id))
         more = more or page.next_after is not None
     answer: dict[str, Any] = {"events": events, "more": more}
-    if heads:  # one statement for every requested scope
-        found = read_heads(connection, [cursor.scope_id for cursor, _scope in scoped])
-        answer["heads"] = {str(scope_id): seq for scope_id, seq in found.items()}
+    if heads:  # the heads read above, in the same snapshot as the page
+        answer["heads"] = {str(scope_id): seq for scope_id, seq in present.items()}
     return PullPage(answer, tuple(drained))
 
 
