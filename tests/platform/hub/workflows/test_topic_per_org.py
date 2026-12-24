@@ -83,7 +83,7 @@ def test_a_board_counts_the_tasks_of_its_own_organization_s_topic_only(desk: Des
     assert view["summary"]["by_category"]["todo"] == 2
     # their computed board counts their three tasks, none of ours
     theirs = ok(get(other, f"/boards/default-{subject}/view"))
-    assert [(entry["count"], entry["wip_count"]) for entry in theirs["columns"]][0] == (3, 3)
+    assert next((entry["count"], entry["wip_count"]) for entry in theirs["columns"]) == (3, 3)
 
 
 def test_a_task_of_another_organization_takes_no_status_of_our_topic_s_workflow(desk: Desk) -> None:

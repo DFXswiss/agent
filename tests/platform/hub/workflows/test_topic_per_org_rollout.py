@@ -167,9 +167,9 @@ def test_a_previous_release_write_across_organizations_is_repaired_never_refused
         # the other organization's `PUT` through its topic with our ref lands on our row by the ref alone: the row
         # would name their workflow, so it stays ours as it was
         writer.execute(PUT_TOPIC_WORKFLOW, (ref, theirs, their_flow, Jsonb({str(our_status): None}), user, AT))
-        assert writer.execute(
-            "SELECT org_id, workflow_id, mapping FROM hub.topic_workflow"
-        ).fetchall() == [(ours, our_flow, {})]
+        assert writer.execute("SELECT org_id, workflow_id, mapping FROM hub.topic_workflow").fetchall() == [
+            (ours, our_flow, {})
+        ]
         # its types and its counter are its own rows of the ref
         writer.execute(TYPE_INSERT, (uuid7(), ref, theirs, "bug", None, 0, None))
         writer.execute(TYPE_INSERT, (uuid7(), ref, ours, "bug", None, 0, None))

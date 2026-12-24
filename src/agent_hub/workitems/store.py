@@ -21,8 +21,8 @@ recommendation). Nothing is deleted: an own type is archived, a type a topic off
   then every other task of the topic by creation from the highest named number on. A number a key of the topic in the
   organization already holds - an ended key the repair of migration `20261223193552_topic_per_org` kept - is never
   given again: naming it is `400` at the item's number, and the others are numbered after it too. From then on the
-  trigger `task_key_assign` numbers every task that enters the topic. The start takes the organization's lock of its keys
-  (`KEY_LOCK`), which that trigger takes before it reads the counter, so a start and an insert or a move run one
+  trigger `task_key_assign` numbers every task that enters the topic. The start takes the organization's lock of its
+  keys (`KEY_LOCK`), which that trigger takes before it reads the counter, so a start and an insert or a move run one
   wholly before the other and no task of the topic is left without a key. The answer names the number of adopted
   items, never a last number (invariant 2 allows a key to tell how far its topic's numbering has run, not more).
 - **The resolution of a key** (`resolve_key`): the task a key names - by its current key or one the task had before
