@@ -44,8 +44,8 @@ hub/contexts: pull request watch,0,0,,
 hub/coordinator,0,0,,
 hub/core,0,0,,
 hub/credentials,0,0,,
-hub/credentials: device login occupancy,0,0,,
-hub/credentials: own login occupancy,0,0,,
+hub/credentials: device login occupancy,2026-12-24T20:39:10Z,66.374,4,fail
+hub/credentials: own login occupancy,2026-12-24T20:42:05Z,69.031,4,fail
 hub/credentials: program login,0,0,,
 hub/crypto and db,0,0,,
 hub/dates and events,0,0,,
