@@ -26,7 +26,7 @@ import pytest
 from agent_hub import features
 from agent_hub.features import Switches
 from agent_hub.operations import review_records
-from agent_hub.records import lists, review, store
+from agent_hub.records import lists, outside, review, store
 from agent_hub.records.store import Finding
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
@@ -40,6 +40,8 @@ SESSION = UUID("0193002d-0000-7000-8000-000000000005")
 RESPONSIBLE = UUID("0193002d-0000-7000-8000-000000000006")
 DONE_TODO = UUID("0193002d-0000-7000-8000-000000000007")
 OTHER_TODO = UUID("0193002d-0000-7000-8000-000000000008")
+OUTSIDE_PULL = UUID("0193002d-0000-7000-8000-000000000009")
+"""The row of `hub.pull_record_pull` of a pull request outside the core repositories."""
 HEAD = "a" * 40
 ON = Switches("dev", frozenset({features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES}))
 OFF = Switches("dev", frozenset({features.PULL_RECORDS, features.TASK_TODOS}))
@@ -241,6 +243,13 @@ def test_the_facts_read_the_held_task_and_count_the_done_todos() -> None:
     assert plain.sent == [review.OPEN_TODOS]
 
 
+def test_the_facts_name_no_task_when_the_held_task_is_not_found() -> None:
+    connection = Connection()
+    found = review.todo_facts(connection, [Finding("task_todo")], org=ORG, responsible=RESPONSIBLE)
+    assert found == review.NO_TASK
+    assert connection.sent == [review.OPEN_TODOS]
+
+
 def decide(
     connection: Connection, record: review_records.RecordFacts, *, todos: bool, held: UUID | None = RESPONSIBLE
 ) -> review_records.Decision:
@@ -311,6 +320,19 @@ def test_a_pull_request_without_a_responsible_task_keeps_its_todo_findings() -> 
     assert decided.record.findings == (Finding("task_todo"), Finding("hint"))
 
 
+@pytest.mark.parametrize(("todos", "reason"), [(True, "finding"), (False, None)])
+def test_outside_the_core_repositories_a_todo_to_open_again_is_refused_while_findings_open_todos(
+    todos: bool, reason: str | None
+) -> None:
+    connection = Connection({outside.HELD: (OUTSIDE_PULL, HEAD, TASK)})
+    decided = review_records._decide_outside(
+        cast(Any, connection), facts(REOPEN), org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW, todos=todos
+    )
+    assert decided.reason == reason
+    assert (decided.record is None) is todos
+    assert connection.sent == [outside.LISTED, outside.HELD, store.REVIEW_RECORDED_OUTSIDE]
+
+
 # ----------------------------------------------------------------------------------- what the record hands over
 
 
@@ -349,8 +371,14 @@ def test_the_record_stores_a_review_record_through_store_review(monkeypatch: pyt
 
 
 def test_store_review_gives_no_task_with_the_switch_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    given: list[Any] = []
-    monkeypatch.setattr(store, "insert_record", lambda connection, new, *, todo_task=None: given.append(todo_task))
+    given: list[tuple[UUID | None, bool]] = []
+
+    def insert_record(
+        connection: Any, new: store.NewRecord, *, todo_task: UUID | None = None, count_contained: bool = False
+    ) -> None:
+        given.append((todo_task, count_contained))
+
+    monkeypatch.setattr(store, "insert_record", insert_record)
     new = facts(TODO).new_record(org=ORG, wg=WG, repo=REPO, session=SESSION, task=TASK, at=NOW)
     connection = Connection({review.RESPONSIBLE: (RESPONSIBLE,)})
     review.store_review(connection, new, switches=OFF, todo_task=RESPONSIBLE)
@@ -359,4 +387,5 @@ def test_store_review_gives_no_task_with_the_switch_off(monkeypatch: pytest.Monk
     assert connection.sent == []  # the decided task is never read again
     review.store_review(connection, new, switches=ON)
     assert connection.sent == [review.RESPONSIBLE]
-    assert given == [None, None, RESPONSIBLE, RESPONSIBLE]
+    # off, no task and no count of the releases; on, the count whenever `task_todos` is on (`contained.on`)
+    assert given == [(None, False), (None, True), (RESPONSIBLE, True), (RESPONSIBLE, True)]
