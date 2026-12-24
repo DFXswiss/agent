@@ -226,7 +226,7 @@ def test_a_release_the_approvals_ordered_passes_only_into_main() -> None:
     assert (found.passes, found.method) == (True, "merge")
     held = assessor(row(stored(facts, "pending"), origin="release", head_ref="staging")).assess(request("main"))
     assert (held.passes, held.reasons) == (False, ("release_gate",))
-    feature = assessor(row(stored(UNREAD_FACTS), origin="release")).assess(request())
+    feature = assessor(row(stored(feature_facts(APP, change_class="none")), origin="release")).assess(request())
     assert (feature.passes, feature.reasons) == (False, ("person",))
 
 

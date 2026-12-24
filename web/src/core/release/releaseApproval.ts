@@ -282,8 +282,6 @@ export interface Signed {
   readonly signature: string;
   readonly entry: Entry;
   readonly stored: number | null;
-  /** The sealed GitHub approval (`releaseReview.sealReview`) once sealed, null when no device can give it. */
-  readonly review?: Envelope | null;
 }
 
 /** The person's gesture over exactly the shown text with exactly `input.key`, wrapped and sealed (module comment).
@@ -328,7 +326,8 @@ export const UNDELIVERED = 'signature_undelivered';
  *  the same signature to the hub (`POST release-approvals`). Answers the hub's request; any failure rejects with
  *  `SendFailed` carrying what was stored - after `signature_undelivered` the entry counts as not stored, so the next
  *  send posts the same entry again (the mailbox answers a repeat with its `seq`). `seal` seals the GitHub approval of
- *  the same act once, after the gesture; a retry hands the same envelope in again. */
+ *  the same act (`releaseReview.sealReview`, null when no device can give it), anew on every try: a sealed request is
+ *  valid for minutes only, and the hub releases one for the approval that orders the merge, never a second one. */
 export async function send(
   context: Context,
   signed: Signed,
@@ -337,8 +336,8 @@ export async function send(
   let current = signed;
   try {
     if (current.stored === null) current = { ...current, stored: await postSignature(context, current.entry) };
-    if (current.review === undefined) current = { ...current, review: await seal(current) };
-    const { proposal, key, signature, review } = current;
+    const review = await seal(current);
+    const { proposal, key, signature } = current;
     const answer = await context.client.request('POST', approvalsPath(current.wg), {
       body: {
         target: proposal.target.id,

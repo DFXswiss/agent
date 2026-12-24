@@ -27,6 +27,8 @@ describe('the devices of a purpose', () => {
     // the second program's login: by its own announcement only, apart from the first program's login program
     expect(capabilities(['github.ways', 'login.program'])).toEqual(['program_login']);
     expect(capabilities([...logins, 'login.cli_missing', 'login.program'])).toEqual(['program_login']);
+    // the GitHub approval of a release (ADR-1821 section 7)
+    expect(capabilities(['github.ways', 'github.release_review'])).toEqual(['release_review']);
   });
 
   it('are read in the hub order with its preferred device', async () => {

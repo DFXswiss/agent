@@ -23,6 +23,8 @@ export function capabilities(features: readonly unknown[]): string[] {
     ['subscription_screen', logins && announced.has('subscriptions.parallel') && announced.has('vnc')],
     // the second program's login: by its own announcement only (`login.program`)
     ['program_login', announced.has('login.program')],
+    // the GitHub approval of a release (ADR-1821 section 7): by its own announcement only
+    ['release_review', announced.has('github.release_review')],
   ];
   return served.filter(([, yes]) => yes).map(([name]) => name);
 }

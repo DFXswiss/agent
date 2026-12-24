@@ -70,9 +70,10 @@ class Passkey:
         )
 
 
-def body_of(text: str, key: Passkey | None = None, **changes: Any) -> Json:
-    key = key or Passkey()
-    return {"text": text, "signature": key.sign(text), "key": b64u_encode(key.point), **changes}
+def body_of(text: str, passkey: Passkey | None = None, changes: Json | None = None) -> Json:
+    passkey = passkey or Passkey()
+    signed = {"text": text, "signature": passkey.sign(text), "key": b64u_encode(passkey.point)}
+    return {**signed, **(changes or {})}
 
 
 class GitHub:
@@ -146,7 +147,7 @@ async def process(env: Env, body: Json, **request: Any) -> tuple[Json, str | Non
         posted.append(sent.get("outcome"))
         return inner(request_id, sent)
 
-    env.hub.response = response  # type: ignore[method-assign]
+    env.hub.response = response  # type: ignore[method-assign, assignment]
     service = service_for(env.context)
     assert service is not None
     request_id = env.hub.add_request(seal_request(KIND, body, **request))
@@ -204,17 +205,17 @@ def test_an_agent_of_the_person_is_refused(store_dsn: str) -> None:
 
 def _foreign_text() -> Json:
     key = Passkey()
-    return body_of(release(), key, signature=key.sign(release(nonce="f" * 32)))
+    return body_of(release(), key, {"signature": key.sign(release(nonce="f" * 32))})
 
 
 def _foreign_key() -> Json:
-    return body_of(release(), Passkey(), key=b64u_encode(Passkey().point))
+    return body_of(release(), changes={"key": b64u_encode(Passkey().point)})
 
 
 def _other_site(**site: str) -> Callable[[], Json]:
     def made() -> Json:
         key = Passkey()
-        return body_of(release(), key, signature=key.sign(release(), **site))
+        return body_of(release(), key, {"signature": key.sign(release(), **site)})
 
     return made
 
@@ -233,11 +234,11 @@ def _other_site(**site: str) -> Callable[[], Json]:
         pytest.param(lambda: body_of(release().replace("DFXswiss/agent", "DFXswiss/app")), id="another repository"),
         pytest.param(lambda: body_of(release().replace("branch main", "branch develop", 1)), id="another branch"),
         pytest.param(lambda: body_of(release() + "x 1\n"), id="a further line"),
-        pytest.param(lambda: body_of(release(), signature="not armored"), id="no signature"),
-        pytest.param(lambda: body_of(release(), key="AAAA"), id="no key"),
-        pytest.param(lambda: body_of(release(), head=HEAD), id="a further field"),
+        pytest.param(lambda: body_of(release(), changes={"signature": "not armored"}), id="no signature"),
+        pytest.param(lambda: body_of(release(), changes={"key": "AAAA"}), id="no key"),
+        pytest.param(lambda: body_of(release(), changes={"head": HEAD}), id="a further field"),
         pytest.param(lambda: {"text": release()}, id="fields missing"),
-        pytest.param(lambda: body_of(release(), text=7), id="a text that is none"),
+        pytest.param(lambda: body_of(release(), changes={"text": 7}), id="a text that is none"),
     ],
 )
 def test_what_does_not_verify_never_reaches_github(store_dsn: str, body: Callable[[], Json]) -> None:

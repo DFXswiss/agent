@@ -13,12 +13,13 @@ import { b64uDecode, b64uEncode } from '../../src/core/encoding/b64u';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
+import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { ReleaseSections } from '../../src/ui/release/ReleaseSection';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { TargetsHub } from '../core/deploy/targets-hub';
 import { approvalAuthenticator, device, NOW, proposal, releaseText, requestIdOf } from '../core/deploy/world';
-import { T0 } from '../core/log/world';
+import { actor, T0 } from '../core/log/world';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 
@@ -89,6 +90,7 @@ async function setup(options: { keys?: number } = {}) {
   pull();
   const propose = async (text = releaseText()) =>
     hub.append(target.id, await proposal(by, target.readerKem, text, { target: target.id }));
+  t.client.on('GET /v1/me/devices', () => ({ devices: [] })); // no device gives GitHub approvals
   setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig);
   return { t, hub, by, target, auth, keys, keyList, pull, propose };
 }
@@ -194,6 +196,61 @@ describe('the release action', () => {
     await waitFor(() =>
       expect(screen.getByTestId('release.approve.merge')).toHaveTextContent('Merge: the hub is starting it.'),
     );
+  });
+
+  it('hands the sealed GitHub approval in with the approval and shows its state', async () => {
+    const made = await setup({ keys: 2 });
+    const giver = await actor('dev-own');
+    await made.t.world.admitDevice(made.t.me, giver, [made.t.wg]);
+    setLog(made.t.store, made.t.org, made.t.world.log!);
+    const row = { device_id: giver.id, kind: 'own', org_id: made.t.org, wg_ids: [made.t.wg], online: true };
+    made.t.client.on('GET /v1/me/devices', () => ({
+      devices: [{ ...row, last_seen_at: null, features: ['github.release_review'] }],
+    }));
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const print = { fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id };
+    const other = { ...print, fingerprint: `SHA256:${'B'.repeat(43)}` };
+    const ordered = (github: unknown, merge: unknown = null) => ({
+      ...answer(requestId, [print, other], 'ordered', merge),
+      github_approval: github,
+    });
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      return ordered({ state: 'waiting', reason: null, at: null });
+    };
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    expect(screen.queryByTestId('release.approve.github')).toBeNull();
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    const github = () => screen.getByTestId('release.approve.github');
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'waiting'));
+    expect((bodies[0]!.review as { header: unknown }).header).toMatchObject({
+      kind: 'github.release_review',
+      device: giver.id,
+    });
+    expect(screen.queryByTestId('release.approve.github.open')).toBeNull();
+    // the device gave it, with the time
+    const at = '2026-12-19T10:01:00.000Z';
+    made.hub.approvals.push(ordered({ state: 'given', reason: null, at }));
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'given'));
+    expect(screen.getByTestId('release.approve.github.at')).toBeVisible();
+    // refused: one sentence says what the person does once
+    made.hub.approvals[0] = ordered({ state: 'refused', reason: 'review_not_connected', at });
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'refused'));
+    expect(screen.getByTestId('release.approve.github.reason')).toHaveTextContent('Connect your own GitHub account');
+    expect(screen.getByTestId('release.approve.github.open')).toHaveAttribute(
+      'href',
+      'https://github.com/DFXswiss/agent/pull/2274',
+    );
+    // no device could take it: the person approves at GitHub
+    made.hub.approvals[0] = ordered(null);
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'none'));
+    expect(screen.getByTestId('release.approve.github.open')).toBeVisible();
   });
 
   it('shows a request the hub voided in the background with its reason, and the next proposal at 0/2', async () => {

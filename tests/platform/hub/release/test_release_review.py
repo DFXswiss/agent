@@ -1,5 +1,5 @@
 """U-HUB-release (ADR-1821 section 7, amendment of 2026-12-24): the approval that orders a release merge releases, in
-same transaction, exactly one sealed device request `github.release_review`; a refused approval and one that orders
+the same transaction, exactly one sealed device request `github.release_review`; a refused approval and one that orders
 nothing release none, and no other route takes the kind. The merge executor waits for GitHub's approval for a bounded
 time and ends a definite failure of the device with its reason.
 
@@ -222,6 +222,8 @@ def test_the_executor_waits_for_the_review_and_merges_once_it_counts(checkpoints
     for _ in range(3):  # no answer yet: looked at, never assessed again
         assert release.run(engine, writer, after=STEP) == ("queued", policy.REVIEW_PENDING, 0)
     assert len(engine.assessed) == 1
+    old = release.hub.clock() - timedelta(minutes=5)
+    release.desk.execute("UPDATE hub.core_pull SET changed_at = %s, read_at = %s WHERE number = 1830", old, old)
     assert release.answer(envelope, "given") == (200, {})
     changed = release.desk.rows("SELECT changed_at FROM hub.core_pull WHERE number = 1830")
     assert changed == [(release.hub.clock(),)]  # the reader builds the facts anew

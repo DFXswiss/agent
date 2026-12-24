@@ -199,7 +199,8 @@ is a **required check from one App**:
   definition reserves the check name `approval` (`definition.RESERVED`), and the controller's client refuses the
   context `agent/approval` as status and as check run - a check of the pull request's code can never satisfy the
   required check;
-- one exception since 2026-12-24 (the owner's decision, [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7): a device submits an approving review as the act of the person who clicked, after their verified passkey approval of a release of DFXswiss/agent, through that person's own GitHub account and for exactly the released commit; an agent, a session, an App and the hub still submit none;
+- one exception since 2026-12-24 (the owner's decision, [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7): a device submits an approving review as the act of the person who clicked.
+  It does so only after that person's verified passkey approval of a release of DFXswiss/agent, through their own GitHub account and for exactly the released commit; an agent, a session, an App and the hub still submit none;
 - the review requirements stay as they are (`required_approving_review_count` unchanged): a person's approval keeps
   its meaning, and where a ruleset asks for one, a merge needs both the person's approval and `agent/approval`;
 - one bypass actor in those rulesets, the organization's admin role in "pull requests only" mode: what the gate leaves

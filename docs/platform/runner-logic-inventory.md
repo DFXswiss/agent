@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 89 | 205 |
 | total | 424 | 69 | 107 | 600 |
 
-600 items in 991 modules; 490 modules decide nothing (their line in the module table names why).
+600 items in 995 modules; 494 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -101,6 +101,7 @@ They were counted again on 2026-12-23 by #2265, which removed GA-10 and WV-38 wi
 On 2026-12-24 #2347 (pull request records) added eight module lines: the two legacy modules the runner now calls (`a38_visual`, `local_ci_gate`) and six modules of `src/agent_runner/operations/` (`local_ci_record`, `notice_record`, `release_record`, `record_fields`, `record_kinds`, `review_record`), of which seven name no item.
 It adds no item: while the hub's local CI records decide, `local_ci_gate` writes them as the report comments their runs would have posted, and the guard's own selection and report gate (EB-01) judge them.
 They were counted again on 2026-12-24 by #2399 from the summary and the module table at its head, which no count above included in full: 600 items, 991 module lines, of which 490 name no item.
+On 2026-12-24 the GitHub approval of a release (ADR-1821 section 7) added four module lines (`release_review.py` and `release_text.py` of `github/`, `__init__.py` and `sshsig.py` of `crypto/deploysig/`), none of which names an item: 600 items, 995 module lines, of which 494 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -5351,6 +5352,10 @@ covers that.
   - Items: none - format (`KINDS` list)
 - Module: `src/agent_runner/crypto/dedupe.py`
   - Items: CR-58
+- Module: `src/agent_runner/crypto/deploysig/__init__.py`
+  - Items: none - docstring only
+- Module: `src/agent_runner/crypto/deploysig/sshsig.py`
+  - Items: none - copy of the hub's SSHSIG format and WebAuthn check of a deployment approval (crypto, format)
 - Module: `src/agent_runner/crypto/directmessage.py`
   - Items: none - copy of the hub's direct message format (crypto, format)
 - Module: `src/agent_runner/crypto/directmessages/__init__.py`
@@ -5651,6 +5656,10 @@ covers that.
   - Items: GB-34, GB-35
 - Module: `src/agent_runner/github/repos.py`
   - Items: GB-17, GB-36
+- Module: `src/agent_runner/github/release_review.py`
+  - Items: none - carries out the GitHub approval of a release the hub released (ADR-1821 section 7); its checks of the sender, the release text and the passkey signature protect the person's account from a dishonest hub, and the outcomes are facts for the hub, which decides the merge
+- Module: `src/agent_runner/github/release_text.py`
+  - Items: none - copy of the hub's strict parser of the release text (format)
 - Module: `src/agent_runner/github/requests.py`
   - Items: none - handler registry only
 - Module: `src/agent_runner/github/review2_decision.py`

@@ -494,7 +494,11 @@ function GithubLine({
         {state === 'given' && <TimeLabel at={Date.parse(found!.at!)} testId="release.approve.github.at" />}
       </p>
       {byHand && found !== null && found.reason !== shown && (
-        <p className="m-0 text-sm text-amber-900" data-testid="release.approve.github.reason" data-reason={found.reason}>
+        <p
+          className="m-0 text-sm text-amber-900"
+          data-testid="release.approve.github.reason"
+          data-reason={found.reason}
+        >
           <ReasonWords code={found.reason!} />
         </p>
       )}
