@@ -1055,11 +1055,57 @@ SWITCHED = {
         "While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository needs"
         " no such request:",
     ],
+    "pull_records_outside_hub": [
+        "The hub acts for such a pull request itself (its switch `pull_records_outside_hub`): once the Review 1 record"
+        " of the head holds without a merge blocker, it starts the light workflows the repository's trusted"
+        " `.github/pr-guard.json` names;",
+        "The hub decides its Ready from the records and its own read of the head:",
+        "it dispatches nothing for a head branch in a fork, in a repository whose file names none or in one whose"
+        " light checks the platform runs itself, where the checks run on their own triggers",
+        "request `github.update_pull_request` with `draft` false, and the hub marks it ready itself.",
+        "after `guard_sets_ready` ask no more, the repository's A38 guard sets Ready itself;",
+        "after `hub_writer_unavailable` ask a person with `human.question` and the reason `missing_access`.",
+        "Request no `github.merge` there: the hub may ask its merge executor for the merge itself, but only while that"
+        " executor runs, only into a base the trusted `.github/pr-guard.json` lists in `auto_merge.bases` (`develop`"
+        " where it lists none or the repository has no such file), never into a release base - a base `main`,"
+        ' `master` or `staging` always stays with a person -, and only for a head the rules of section "Working mode:'
+        ' auto_merge" let it merge without a person.',
+        "A repository with a trusted `.github/pr-guard.json` waits for its guard's status as a core pull request does.",
+        "In a repository without that file the review records stand in for the guard, so the hub merges there into"
+        " `develop`; a file that exists but cannot be read or judged holds the head for a person.",
+        "Unless the hub merges by itself (its switch `hub_self_merge`), it holds every head in no class for a person: a"
+        " head is in a class without a person only where a `tests` or `markdown` class of the `.github/auto-merge.json`"
+        " of the default branch takes every changed path, and a declared class (`bugfix`, `feature_off`) is never"
+        " confirmed outside the core repositories.",
+        "Ready does not wait for any of this: a pull request into a release base is still marked ready, and its merge"
+        " stays a person's.",
+        "No answer tells a session that the hub holds a merge, so name the merge as an open point for a person when the"
+        " base is not such a base, or when `github.get_pull_request` still reads the pull request open an hour after it"
+        " is ready with green checks and both records of its head without a merge blocker (the hub builds the facts of"
+        " at most 30 such pull requests an hour);",
+        "A person marks it ready only where Ready is refused with `ready_rule=not_coordinated` (the hub's installation"
+        " does not reach the repository), `ready_rule=no_checks` (the head has no check at all) or"
+        " `ready_rule=draft_hold` (a person set it back to draft, and only a person's Ready ends that hold):",
+        "after `not_coordinated` or `no_checks` that person merges it as well, so name the merge as an open point for a"
+        " person.",
+    ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
-TOGETHER = dict.fromkeys(SWITCHED["pull_records_all_repositories"], ("pull_records", "pull_records_all_repositories"))
+OUTSIDE = ("pull_records", "pull_records_all_repositories")
+OUTSIDE_HUB = (*OUTSIDE, "pull_records_outside_hub")
+TOGETHER = {
+    **dict.fromkeys(SWITCHED["pull_records_all_repositories"], OUTSIDE),
+    **dict.fromkeys(SWITCHED["pull_records_outside_hub"], OUTSIDE_HUB),
+}
 """Sentences that hold only while every one of their switches is on: the records outside the core repositories
-(`agent_hub.records.outside.on`) need `pull_records` as well."""
+(`agent_hub.records.outside.on`) need `pull_records` as well, and the hub's own work there
+(`agent_hub.records.outside_read.acting`) both of them."""
+OUTSIDE_BY_A_PERSON = (
+    "The repository's workflows run on their own triggers, as before: no review comment and no record starts them.",
+    "Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`",
+    "Its merge is a person's as well: `github.merge` is refused there, so request none",
+)
+"""Sentences outside the core repositories that `pull_records_outside_hub` replaces: a person's Ready and merge."""
 CASES = {
     "a": "Case (a), a pull request of a listed, coordinated core repository: its reviews are records only, and no"
     " review comment is asked for, posted or needed.",
@@ -1117,6 +1163,7 @@ REPLACED = {
 BOTH = {
     "has not read yet), and the review of that pull request stays a comment.": ("pull_records", "records_decide"),
     "Until records decide, the review comment stays the review that counts": ("pull_records", "records_decide"),
+    **dict.fromkeys(OUTSIDE_BY_A_PERSON, ("pull_records_all_repositories", "pull_records_outside_hub")),
 }
 """Sentences that hold only while their first switch is on and their second is off."""
 
@@ -1130,9 +1177,9 @@ def flat_of(switches: frozenset[str]) -> str:
 
 
 def test_the_rules_name_exactly_the_switches_the_guest_knows() -> None:
-    """Every switch of the rules is one of the four of the concept, `pull_records_all_repositories` or `hub_self_merge`
-    (the hub merges by itself), the guest takes them in `harness.rule_switches`, and every one of them states
-    something."""
+    """Every switch of the rules is one of the four of the concept, `pull_records_all_repositories`, `hub_self_merge`
+    (the hub merges by itself) or `pull_records_outside_hub` (the hub's own work outside the core repositories), the
+    guest takes them in `harness.rule_switches`, and every one of them states something."""
     names = {
         "pull_records",
         "finding_classes",
@@ -1140,6 +1187,7 @@ def test_the_rules_name_exactly_the_switches_the_guest_knows() -> None:
         "records_decide",
         "pull_records_all_repositories",
         "hub_self_merge",
+        "pull_records_outside_hub",
     }
     assert names == harness.RULE_SWITCHES == set(SWITCHED)
     schema = json.loads((REPO_ROOT / "contracts" / "guest" / "sessions-create.request.json").read_text("utf-8"))
@@ -1396,8 +1444,9 @@ def test_the_records_outside_the_core_repositories_need_both_switches(switches: 
     triggers."""
     flat = flat_of(switches)
     on = {"pull_records", "pull_records_all_repositories"} <= switches
-    for sentence in TOGETHER:
-        assert (sentence in flat) is on, sentence
+    for sentence, needed in TOGETHER.items():
+        replaced = sentence in BOTH and BOTH[sentence][1] in switches
+        assert (sentence in flat) is (set(needed) <= switches and not replaced), sentence
     asked = "ask a person with `human.question` and the reason `reserved_approval` once both records of the head exist"
     assert (asked in flat) is on
     assert "reserved_approval" in REASONS
@@ -1405,9 +1454,102 @@ def test_the_records_outside_the_core_repositories_need_both_switches(switches: 
 
 def test_outside_the_core_repositories_no_verdict_waits_for_a_row() -> None:
     """#2434, D1 and D2: outside the core repositories the platform answers `not_core` for a pull request without a row
-    and for a session of another task, so the block names no `not_kept` and no `not_reviewer` there."""
-    block = next(
-        body for condition, body in blocks_of(raw()) if condition == "pull_records pull_records_all_repositories"
-    )
-    assert "not_kept" not in block
-    assert "not_reviewer" not in block
+    and for a session of another task, so no block of it names `not_kept` or `not_reviewer` there."""
+    blocks = [body for condition, body in blocks_of(raw()) if "pull_records_all_repositories" in condition.split(" ")]
+    assert len(blocks) == 4
+    for block in blocks:
+        assert "not_kept" not in block
+        assert "not_reviewer" not in block
+
+
+HUB = "pull_records_outside_hub"
+OUTSIDE_BEFORE_HUB = (
+    "- A pull request of a repository its organization does not list at all (outside the core repositories)"
+    " that a session\n"
+    "  of its task created, pushed to or rebased through the platform: its reviews are records only, and no review"
+    " comment\n"
+    "  is asked for, posted or needed for it; this holds before every sentence of these rules that keeps the review\n"
+    "  comments of pull requests outside the core repositories.\n"
+    "  Give each review as `review.verdict` with `record` at exactly the head the platform keeps for it.\n"
+    "  Only the task whose session created, pushed to or rebased the pull request last gives its records: a verdict"
+    " the\n"
+    "  platform answers with `review_record` `not_core` stored no record - it keeps no row of that pull request, or"
+    " your\n"
+    "  session's task is not the task of its row - and that review stays a comment, posted as these rules say for"
+    " review\n"
+    "  comments.\n"
+    "  A verdict refused with `review_record=stale_head` names another head than the one the platform keeps: wait a"
+    " few\n"
+    "  minutes, check that your review is of the pull request's current head, and give it once more; give it at most"
+    " twice\n"
+    "  in all, and after the second refusal, as for a head pushed outside the platform, that review stays a comment.\n"
+    "  The repository's workflows run on their own triggers, as before: no review comment and no record starts them.\n"
+    "  Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`,"
+    " so ask\n"
+    "  a person with `human.question` and the reason `reserved_approval` once both records of the head exist without"
+    " a\n"
+    "  merge blocker.\n"
+    "  Its merge is a person's as well: `github.merge` is refused there, so request none and name the merge as an"
+    " open\n"
+    "  point for a person.\n"
+    "- A repository its organization lists for the overview only keeps its review comments: the platform answers\n"
+    "  `review_record` `not_core` there, and the review of that pull request stays a comment.\n"
+)
+"""The block of `pull_records pull_records_all_repositories` as the rules held it before `pull_records_outside_hub`,
+copied from develop: with that switch off a session reads exactly these lines."""
+
+
+def without_hub(text: str) -> str:
+    """`text` without the switch `pull_records_outside_hub`: every block that needs it on goes, and a block that needs
+    it off keeps its lines under the rest of its condition - the rules file as it was before the switch."""
+    kept: list[str] = []
+    skipping = False
+    for line in text.split("\n"):
+        opened = harness.SWITCH_LINE.fullmatch(line)
+        if skipping:
+            skipping = line != harness.SWITCH_END
+            continue
+        if opened is None:
+            kept.append(line)
+            continue
+        terms = opened.group(1).split(" ")
+        skipping = HUB in terms
+        if not skipping:
+            kept.append(f"<!-- switch: {' '.join(term for term in terms if term != '!' + HUB)} -->")
+    return "\n".join(kept)
+
+
+OTHERS = sorted(harness.RULE_SWITCHES - {HUB})
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [frozenset(on) for count in range(len(OTHERS) + 1) for on in itertools.combinations(OTHERS, count)],
+    ids=lambda on: "+".join(sorted(on)) or "off",
+)
+def test_with_the_hub_s_switch_off_every_state_reads_the_rules_before_it(switches: frozenset[str]) -> None:
+    """Switch `pull_records_outside_hub` off: in every combination of the other switches a session reads the rules
+    byte for byte as before the switch, and outside the core repositories exactly the block of develop before it."""
+    rules = harness.switched(raw(), switches)
+    assert rules == harness.switched(without_hub(raw()), switches)
+    assert (OUTSIDE_BEFORE_HUB in rules) is (set(OUTSIDE) <= switches)
+    assert "pull_records_outside_hub" not in rules
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [frozenset(on) for count in range(len(OUTSIDE_HUB) + 1) for on in itertools.combinations(OUTSIDE_HUB, count)],
+    ids=lambda on: "+".join(sorted(on)) or "off",
+)
+def test_the_hub_s_own_ready_and_merge_outside_are_read_only_with_all_three_switches(switches: frozenset[str]) -> None:
+    """Switch `pull_records_outside_hub`, which acts only with `pull_records` and `pull_records_all_repositories`
+    (`agent_hub.records.outside_read.acting`): with all three on the rules name the hub's own light checks, Ready and
+    merge outside the core repositories and no person's Ready there except after `not_coordinated`, `no_checks` or
+    `draft_hold`, and a person's merge only where the hub holds it; with any of them off a session reads none of it."""
+    flat = flat_of(switches)
+    hub = set(OUTSIDE_HUB) <= switches
+    for sentence in SWITCHED[HUB]:
+        assert (sentence in flat) is hub, sentence
+    for sentence in OUTSIDE_BY_A_PERSON:
+        assert (sentence in flat) is (set(OUTSIDE) <= switches and not hub), sentence
+    assert (OUTSIDE_BEFORE_HUB in harness.switched(raw(), switches)) is (set(OUTSIDE) <= switches and not hub)
