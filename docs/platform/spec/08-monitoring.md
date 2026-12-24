@@ -1227,7 +1227,13 @@ read in the audit, `read.platform.fleet`):
 
 The values of a device in this overview are those of its physical host only (§1.2); a VM's guest values and lifecycle events stay with the VM.
 
-Operational data only: no name, no task, no title, no text.
+Assignments (contracts/changes/FLEET-ASSIGNMENT.md): per work, CI and test VM the ID of its session's task and what it carries and does now (role, work image, `starting`, `executing`, `idle` or `unknown`, the check of a CI VM, the core cap where it holds).
+Its runner reports that in its work VM samples while the device state carries `report_vm_assignment` (`hub.workvm_assignment`).
+Per device the overview names the starts waiting on it for a VM with their reasons (its VM start queue, §4.2), and over the listed rows the queued, waiting and executing work, a test VM never counted as work.
+A report, sample or queue older than 60 s is shown as not known, never as idle or zero.
+The head and pull request of a CI check reach only a reader who is an active member of its organization (`ci_pulls`), from the hub's own record of that organization's pull requests (E-93); nothing is read from a device or GitHub within the request.
+
+Operational data only: no name, no title, no text, and a task only by its ID.
 Names of orgs, workgroups and members are end-to-end
 encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6).
 The screen reads the

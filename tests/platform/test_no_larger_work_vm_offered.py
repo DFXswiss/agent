@@ -4,8 +4,9 @@ The owner's decision of 2026-12-22, in the owner's words: "es sollen nur 1 core 
 arbeits vm dürfen gar nicht angeboten werden". This test reads what a session, a person and a repository see of the
 work VMs - every tool description and input schema of the guest, the harness rules, the guide and the help of the agent
 tool, the operation contracts and every refusal sentence of a work VM size on the guest, the runner and the hub - and
-fails on any that names a work VM above 1 core as something one can get. The session VM of a workgroup and the VM of a
-CI check are no work VMs: this rule does not touch them, and a CI VM keeps its cores, which the last tests keep.
+fails on any that names a work VM above 1 core as something one can get. The session VM of a workgroup, the VM of a CI
+check and the test VM of `test.run` are no work VMs: this rule does not touch them, which the last tests keep. The test
+VM was counted in by a wrong reading of the owner's words, corrected on 2026-12-24 (#2481).
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from agent_runner.workvm.session_request import harness_line
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = REPO_ROOT / "contracts"
-WORK = re.compile(r"work VM|workvm|test\.run|test run|test VM", re.IGNORECASE)
+WORK = re.compile(r"work VM|workvm", re.IGNORECASE)
 """A sentence about a work VM."""
 OFFER = re.compile(
     r"\b1, 2, 4, 8\b|\bcpus=(?:[2-9]|1[0-9])\b|\"cpus\": ?(?:[2-9]|1[0-9])\b|\bcpus (?:[2-9]|1[0-9])\b(?! asks)"
@@ -85,14 +86,12 @@ def test_no_guest_tool_offers_a_larger_work_vm(schemas: SchemaSet) -> None:
             assert schemas.errors(tools[name].input_schema, {**base, "cpus": cpus}), (name, cpus)
 
 
-@pytest.mark.parametrize("operation", ["workvm.request", "test.run"])
-def test_the_operation_contracts_take_one_core_only(schemas: SchemaSet, operation: str) -> None:
-    params = {"kind": "unit", "command": "make"} if operation == "test.run" else {}
-    rel = f"ops/{operation}.params.json"
-    assert schemas.errors(rel, {**params, "cpus": 1}) == []
-    assert schemas.errors(rel, params) == []
+def test_the_operation_contract_of_a_work_vm_takes_one_core_only(schemas: SchemaSet) -> None:
+    rel = "ops/workvm.request.params.json"
+    assert schemas.errors(rel, {"cpus": 1}) == []
+    assert schemas.errors(rel, {}) == []
     for cpus in LARGER:
-        assert schemas.errors(rel, {**params, "cpus": cpus}), cpus
+        assert schemas.errors(rel, {"cpus": cpus}), cpus
     common = json.loads((CONTRACTS / "common.json").read_text(encoding="utf-8"))["$defs"]
     assert common["work_vm_cpus"]["enum"] == [1]
 
@@ -131,7 +130,6 @@ def test_no_refusal_of_a_work_vm_size_offers_a_larger_one() -> None:
         work_cap.refusal(1, "cpus 4 asks for 4"),
         work_cap.drain(1, "wvm-0123abcd", 4),
         harness_line(1),
-        harness_line(1, run=True),
         hub_work_cap.start_refused(4, 1)["message"],
         str(resources.DeclarationError("ci.sh", 2, "cores not offered: 3", code=runner_vm_size.CODE)),
         hub_vm_size.WORK_SENTENCE,
@@ -152,16 +150,17 @@ def test_no_refusal_of_a_work_vm_size_offers_a_larger_one() -> None:
 def test_the_scan_finds_an_offer() -> None:
     """The scan itself: it finds the texts the owner's decision removed, and leaves a session VM sentence alone."""
     assert offers("A VM is N packages, N one of 1, 2, 4, 8 or 12, for a work VM.")
-    assert offers("test.run keeps its sizes for tests that need more cores.")
+    assert offers("A work VM keeps its sizes for tests that need more cores.")
     assert offers("A script for a work VM states agent-resources: cpus=8 in its header.")
-    assert offers('{"type": "test.run", "params": {"kind": "unit", "cpus": 4}}')
+    assert offers('{"type": "workvm.request", "params": {"cpus": 4}}')
+    assert offers('{"type": "test.run", "params": {"kind": "unit", "cpus": 4}}') == []
     assert offers("The session VM of a workgroup has one of 1, 2, 4, 8 or 12 cores.") == []
     assert offers("A work VM has exactly 1 CPU core; cpus 4 asks for 4.") == []
     assert offers("A work VM waits above the host's reserve of about 1\N{EN DASH}2 cores.") == []
     assert offers("The work VM pool starts clones of 4 cores.")
 
 
-# -- the rule does not touch the session VM and the CI checks ---------------------------------------------------------
+# -- the rule does not touch the session VM, the CI checks and the test VM ---------------------------------------------
 
 
 def test_the_session_vm_and_ci_keep_their_sizes() -> None:
@@ -182,6 +181,15 @@ def test_the_session_vm_and_ci_keep_their_sizes() -> None:
         {"work_max_cpus": hub_work_cap.work_max_cpus(every), "work_cap_scopes": hub_work_cap.work_cap_scopes(every)}
     )
     assert cap is not None
-    assert cap.holds("run")
+    assert not cap.holds("run")
     assert not cap.holds("ci")
     assert "1, 2, 4, 8, 12" in cli.SESSION_VM_CPUS_HELP
+
+
+def test_a_test_run_takes_the_sizes_of_the_class_tables(schemas: SchemaSet) -> None:
+    """#2481: the test VM of `test.run` is no work VM; without `cpus` it gets the hub's default of 1 core."""
+    params = {"kind": "unit", "command": "make"}
+    for given in ({}, *({"cpus": cpus} for cpus in (1, *LARGER))):
+        assert schemas.errors("ops/test.run.params.json", {**params, **given}) == [], given
+    for cpus in (0, 3, 17):
+        assert schemas.errors("ops/test.run.params.json", {**params, "cpus": cpus}), cpus

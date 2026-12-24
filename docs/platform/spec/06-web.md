@@ -4096,6 +4096,12 @@ all still shown, in these places:
   A figure an older hub does not send (active sessions) reads "–", never zero.
   A line above the tiles says that the page is read again every 15 s ("Live: updated every 15 s").
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
+  The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14).
+  Below active sessions: "work executing: n · queued: n · waiting for a VM - work: n, CI: n, sessions: n" (work VMs executing, central starts queued at the hub, and the hub's counts of the starts waiting on a device for a VM per kind; the page adds nothing up).
+  While the hub names listed devices without a fresh queue (`queues_unknown`), the line adds "VM queue not known on n devices", so the counts never read as complete or as zero.
+  Below VMs: "warm pool ready: n", the hub's `hardware_total.pool_ready` of the online devices with a fresh report.
+  Below test VMs: "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
+  A line the hub does not send (an older hub) is absent, never zero.
   Beside online or offline a row says "Paused" for a device with a `pause`.
   Beside them a row says "Outdated" / "Veraltet" in red for a device whose `runner_version` the hub judged `below_minimum_version` (KONZEPT E-89, ADR-1299), also while it is online, followed by the running and the minimum version: "Runner 4, minimum version 5 – gets no new work" / "Runner 4, Mindestversion 5 – bekommt keine neuen Aufträge".
   A runner that reported no valid version reads "Runner version unknown, minimum version 5 – gets no new work" / "Runner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge".
@@ -4158,6 +4164,9 @@ all still shown, in these places:
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's values nor its badge.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
+  Its queue has one place, "VMs waiting (reserved)" of the room for VMs: the queued VMs and their memory, and below them the hub's fresh `vm_queue` as "waiting for a VM - work: n, CI: n, sessions: n" with "reasons - memory: n, …" while any is named, then "oldest waiting since" and "queue reported" with their times; a queue older than 60 s is no line.
+  A work, CI or test VM shows what it does now beside its state (executing, idle, starting or not known, the hub's `assignment.activity`) and the check of a CI VM ("Check light", with "dfxswiss/agent #1888" only where the hub names the pull request for the reader's own organization).
+  Among its values it shows its role, work image, core limit, the time of the report they come from ("Reported") and task (an ID with its copy control); a value the hub did not send reads "Not known".
   An outdated device shows the badge "Outdated" with its running and minimum version beside its states as on the landing page, and the two numbers stand only there (§12.3b).
   Every other device shows the value "Runner version" among its values as the hub judged it: "Runs 6, minimum version 5", or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`.
   The values are those of the host (`08-monitoring.md` §1.2), and a sentence above them says so: values of the physical host, measured by its runner, while the VMs below have their own.
@@ -5674,8 +5683,10 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   The hub keeps no version of the list, so a write landing between that read and the page's write is still lost; only
   a version on the hub route closes that window (a hub follow-up).
   A type is not hidden when no offered entry the hub counts would remain: a built-in type or a live own type.
-  The change of the workflow and the start of the numbers are not offered: the hub answers both over 100 ms
-  (hub-call inventory `V-PR2182`, `V-PR2182-b`), so they stay the agent tool's until its repair.
+  The change of the workflow and the start of the numbers are not offered and stay the agent tool's: the change of the
+  workflow moves no task in its request since #2190 (hub-call inventory `V-PR2190-b`, which replaced `V-PR2182`, until
+  a run of CI measures it within 100 ms) and is offered by the later work package WM-19c; the start of the numbers is
+  over 100 ms (`V-PR2182-b`) until its repair.
   A member reads the view and is told that only an admin changes a topic's settings.
 - **The writes.**
   The prefix is the sealed `topic.key` of the topic (`{key, former_keys}`) through the reader's client: the topic's newest
@@ -5697,6 +5708,43 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   Off, and on a hub from before it, the view is not offered, its address and the full list are the not-found page and
   nothing of them is read; a reader whose verified log gives no right on the organization's scope is told that the
   configuration is open to members only, and nothing is read.
+
+### 12.1f The boards of a topic in its settings (WM-19d; [ADR-906](../adr/906-work-management.md) §§3, 4, 10)
+
+The section "Boards" of the view "Settings" of a topic (§12.1e), below its types, with no address of its own.
+Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads and writes `web/src/core/work/boards.ts`, which also holds the form of a board and of its sealed profile for every part of the web client that reads a board.
+
+- **What it shows.**
+  The topic's live boards in the hub's order, each by its name with its mode, the unit it counts in and its swimlanes.
+  While the topic has no live board of its own it shows the computed default board, named "Default board" by the client, with a sentence that a board of its own replaces it; otherwise the hub's numbers of live and archived boards.
+  A board's name is the newest `board.profile` body in its contract; a board whose name cannot be opened here and one without a profile are each said in words of their own.
+  A status is named by its category in the client's words for a default status, else by the sealed name of its workflow.
+  The section counts nothing of its own: no tasks per column, no figure the hub does not answer.
+- **What an admin does.**
+  "Add a board" (while the topic has fewer than ten live boards) opens a dialog with the name, the mode (Scrum or Kanban), the swimlanes (none, by assignee, by epic, by urgency) and the unit (points, time, tasks).
+  The new board starts with one column per status the topic's boards show, the first ten, and takes an ID the client chose once, so a save repeated after a lost answer is the same board.
+  A board's row menu offers "Name and mode", "Columns" and "Quick filters".
+  "Columns" edits the live columns in their order - name, limit (empty or 1 to 9999), up, down, remove - adds a column (at most ten live) and sets the column each live status stands in, or none.
+  A removed column is archived and stays named in the body, as the hub requires; it is never restored.
+  "Quick filters" edits at most ten filters, each a name, a query of the query language and "Pinned"; a query the client's parser cannot read is said with its place, and one with an order is refused, because the board takes none.
+  Column names and quick filters are kept with the board's name, so a board without a profile is named first, and a board whose profile cannot be opened here keeps its name, column names and filters unchanged.
+  Not offered, and said in the section: the archive and restore of a board and the change of a Scrum board to Kanban, which settles its planned sprints inside the request (hub-call inventory `V31`, `V40`); they stay the agent tool's (`board archive`, `board unarchive`, `board save --mode`).
+  The change of a Kanban board to Scrum is offered.
+- **The writes.**
+  A new board is named first: its sealed `board.profile` (`{name, columns, quick_filters}`) goes before its row (`PUT /v1/orgs/{org}/boards/{board}` with `expected_version` 0), so no reader ever sees the stored board without its name; a reader sees nothing of the board until its row is stored, and a name whose row never comes names no board anyone is shown.
+  A repeat after a lost answer sends the same board under the same ID; the hub's `409 version_conflict` then means the first `PUT` arrived (no other writer knows the ID), and the name is not sealed twice.
+  When the settings of that repeat differ from those of an unanswered `PUT`, the hub may hold the board with the earlier ones, which version 0 cannot change: the dialog says that the board is stored and may not hold the settings chosen now, with "Reload", never that it is added.
+  Every other write is the hub's row first (the whole configuration with every stored column), then the sealed profile over the newest profile read first, as the agent tool's `board save` writes them.
+  A change sends the version the section read (`expected_version`); the hub raises a board's version with every change of its row, its columns, their limits and its map (also by another writer, by a status that goes and by the board's archive).
+  The hub refuses a stale version with `409 version_conflict`, and a write at an archived board's own version with `409 conflict` (`archived`), said in words of its own.
+  The dialog says calmly that nothing was saved, with "Reload", which closes it and reads the section again; nothing is overwritten.
+  A change repeated after its first `PUT` got no answer is refused for its version as well; the dialog then says that the earlier save may have arrived or the board was changed meanwhile, with "Reload", never that nothing was saved.
+  When the row is stored and the names fail, the line says that the columns (or the board's settings) are saved and their names (or its name) are not, and the dialog closes, so no later save of it sends the version it read before.
+  While a save of "Name and mode" runs, its name, mode, swimlanes and unit take no change.
+- **The reads.**
+  The topic's boards (`GET /v1/orgs/{org}/topics/{topic}/boards`, one request) and every `board.profile` of the organization read to the start, at every visit once the view's own read answered and after every write, with a read of their own: a failed read is said in the section with "Reload" and the rest of the view stays; nothing is read after the view is left.
+- **The switch** (invariants 10 and 11).
+  The section is part of the view of §12.1e: with `work_management` off (`src/agent_hub/features.json`) it is not offered and nothing of it is read; a reader without the organization's scope reads nothing (invariant 16).
 
 ### 12.1g The automation rules (WM-15a; [ADR-906](../adr/906-work-management.md) §§8, 10)
 

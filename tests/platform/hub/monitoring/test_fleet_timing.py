@@ -139,6 +139,45 @@ ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts, device_id =
   session_id = EXCLUDED.session_id, state = EXCLUDED.state WHERE hub.metric_latest.ts < EXCLUDED.ts
 """
 """The newest sample of every entity of the estate, as the outbox handler keeps it (`handlers_metrics.LATEST`)."""
+_ASSIGNMENTS = """
+INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, image, executing, check_id, check_name,
+  head_sha)
+SELECT l.entity_id, l.session_id, l.device_id, l.ts, CASE WHEN c THEN 'ci' ELSE 'task' END, 'work-2026.12.20', true,
+  CASE WHEN c THEN 'ck-' || lpad(right(l.entity_id, 8), 12, '0') END, CASE WHEN c THEN 'light' END,
+  CASE WHEN c THEN lpad(right(l.entity_id, 8), 40, '0') END
+FROM hub.metric_latest l, LATERAL (SELECT l.entity_id >= %(ci_low)s AND l.entity_id < %(ci_high)s AS c) k
+WHERE l.entity_kind = 'workvm'
+"""
+"""The assignment of every work and CI VM of the estate, the ended ones too (rows that stay, E-66), as the outbox
+handler keeps it (`handlers_metrics.ASSIGNMENT`); each CI VM carries a check of its own head."""
+_REPO = """
+INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds)
+SELECT gen_random_uuid(), w.org_id, 'dfxswiss/repo-' || i, 1000 + i, %(now)s, 'ok', 60
+FROM hub.wg w, generate_series(1, 3) i WHERE w.id = %(wg)s
+"""
+_PULLS = """
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
+  updated_at, class, counted, merge_ready, release, read_at, written_by)
+SELECT gen_random_uuid(), r.org_id, r.id, i, 'A change', 'someone', true, CASE WHEN i %% 4 = 0 THEN 'merged' ELSE 'open'
+  END, 'develop', 'feature/x', lpad(to_hex(CASE WHEN i <= %(ci)s THEN %(ci_first)s + i - 1 ELSE i END), 40, '0'),
+  %(now)s, %(now)s, 'conflict', true, false, false, %(now)s, 'reconcile'
+FROM (SELECT id, org_id, row_number() OVER (ORDER BY id) AS n FROM hub.core_repo) r, generate_series(1, %(count)s) i
+WHERE i %% 3 = r.n - 1
+"""
+"""Open and merged pull requests of three core repositories of the estate's organization, the heads of the CI VMs among
+them (`hub.core_pull`, index `core_pull_head_sha`)."""
+_QUEUES = """
+INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries)
+SELECT d.id, %(now)s - interval '5 seconds', '{"session": 1, "work": 50, "ci": 49}'::jsonb,
+  (SELECT jsonb_agg(jsonb_build_object('kind', CASE WHEN k %% 2 = 0 THEN 'work' ELSE 'ci' END, 'task_id', null,
+    'memory_mib', 4096, 'cpus', 2,
+    'since', to_char(%(now)s - make_interval(secs => k), 'YYYY-MM-DD"T"HH24:MI:SS.000"Z"'),
+    'reason', (ARRAY['cpu', 'memory', 'disk', 'turn'])[1 + k %% 4], 'hold', false))
+   FROM generate_series(1, 100) k)
+FROM hub.device d
+"""
+"""A full queue (100 entries, the bound of VM-QUEUE) on every device."""
+PULLS = 20_000
 LOAD_FACTOR = 4
 """The mutation phase replays the runners' metrics at this multiple of their real rate: each device's runner sends one
 `metrics` item every `STEP` seconds with the samples of the device and of every VM on it, which the outbox handler
@@ -169,6 +208,10 @@ FLEET_TABLES = (
     "hub.metric_latest",
     "hub.ci_vm",
     "hub.reservation_counter",
+    "hub.workvm_assignment",
+    "hub.core_repo",
+    "hub.core_pull",
+    "hub.device_vm_queue",
     "hub.central_certificate",
 )
 
@@ -217,6 +260,11 @@ def _fleet(owner: psycopg.Connection[Any], wg: str, now: Any) -> None:
         owner.execute(_OLD_CI, {**values, "count": OLD_CI_VMS})
         owner.execute(_COUNTERS, {**values, "count": COUNTERS})
         owner.execute(_LATEST)
+        # FLEET-ASSIGNMENT: what every work and CI VM carries, the pull requests of the CI heads among many, the queues
+        owner.execute(_ASSIGNMENTS, {"ci_low": _wvm(CI_FIRST), "ci_high": _wvm(CI_FIRST + CI_VMS)})
+        owner.execute(_REPO, values)
+        owner.execute(_PULLS, {**values, "ci": CI_VMS, "ci_first": CI_FIRST, "count": PULLS})
+        owner.execute(_QUEUES, values)
     owner.execute("ANALYZE " + ", ".join(FLEET_TABLES))
 
 
@@ -582,3 +630,15 @@ def _complete(answer: dict[str, Any]) -> None:
     assert (summary["active_vms"], summary["active_test_vms"]["ci"]) == (AGENT_VMS + WORK_VMS, CI_VMS)
     assert summary["active_test_vms"] == {"ci": CI_VMS, "test_run": 0}
     assert summary["active_sessions"] == 2 * AGENT_VMS
+    # FLEET-ASSIGNMENT: every listed work and CI VM names what it carries; the CI checks their open pull requests
+    # (three in four of the heads are open: the merged ones stay unnamed); every device its full queue
+    carried = [vm["assignment"] for vm in answer["vms"] if vm["kind"] in ("work", "ci")]
+    assert len(carried) == WORK_VMS + CI_VMS
+    assert all(given["activity"] == "executing" for given in carried)
+    assert sum(given["ci"] is not None for given in carried) == CI_VMS
+    # the reader is a member of the estate's org: it gets the head of each check, the open pull requests named
+    assert len(answer["ci_pulls"]) == CI_VMS
+    assert 0 < sum(pull["repo"] is not None for pull in answer["ci_pulls"]) < CI_VMS
+    assert answer["work_state"]["vms"]["ci"]["executing"] == CI_VMS
+    assert answer["work_state"]["vms"]["work"]["executing"] == WORK_VMS
+    assert answer["work_state"]["waiting_for_vm"]["work"] == 50 * len(answer["devices"])

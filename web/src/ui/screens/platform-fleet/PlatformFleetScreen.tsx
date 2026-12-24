@@ -69,6 +69,7 @@ import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
+  type CiPull,
   decertifyCommand,
   DEVICE_RETIREMENT,
   FLEET_DEVICE_HARDWARE,
@@ -899,6 +900,13 @@ const TILE =
 const FIELD = 'min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 px-3 text-sm md:min-h-10';
 const FIELD_LABEL = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600';
 
+/** The quiet line of a tile from its parts that are known (null: not sent by the hub), joined like the summary's
+ *  other lines; nothing when none is known. */
+const hints = (...parts: readonly (string | null)[]): string | null => {
+  const known = parts.filter((part): part is string => part !== null);
+  return known.length === 0 ? null : known.join(' · ');
+};
+
 /** A tile of the fleet card: its word, a figure of the hub's `summary` (or, for the devices with low capacity, the
  *  number of listed devices the hub flags) in its tone, and, where given, a quiet line below it with a second figure
  *  of the hub. */
@@ -907,7 +915,8 @@ function Tile(props: {
   readonly label: string;
   /** null: a figure the hub did not send (an older hub), shown as a dash, never a zero it did not count. */
   readonly value: number | null;
-  readonly hint?: string;
+  /** null or absent: no line (FLEET-ASSIGNMENT: `hints` gives null when the hub sent none of its parts). */
+  readonly hint?: string | null;
   readonly tone?: Tone;
 }) {
   const units = useUnits();
@@ -923,7 +932,7 @@ function Tile(props: {
       </span>
       {/* the quiet second figure on a line of its own across the tile below `md`, so a long hint never squeezes the
           label's track to nothing; below the figure from `md` on */}
-      {props.hint !== undefined && (
+      {props.hint != null && (
         <span
           className="col-span-2 min-w-0 text-right text-xs text-gray-600 md:col-span-1 md:-mt-1 md:text-left"
           data-testid={`platform-fleet.tile.${props.id}.hint`}
@@ -1021,6 +1030,9 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
     return [...kept].sort((a, b) => turn * compare(a.device, b.device));
   }, [items, presence, kind, attention, search, sort, locale]);
   const counts = fleetCounts(fleet);
+  // FLEET-ASSIGNMENT: what the work and test VMs do now and the starts that wait, shown as lines of the summary's
+  // tiles (C14: the summary keeps its six figures); null from an older hub
+  const work = fleet.work_state;
   // a phone shows the first `PHONE_ROWS` of the rows in their order: each is a card there; "Show all" reaches the rest
   const onPhone = useMemo(() => new Set(rows.slice(0, PHONE_ROWS).map(deviceKey)), [rows]);
   const landingAttributes = (item: DeviceItem) => {
@@ -1220,18 +1232,44 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             id="active"
             label={t('platform-fleet.figure.active')}
             value={counts.activeSessions}
-            {...(counts.activeVms !== null && {
-              hint:
-                counts.activeVms === 1
+            hint={hints(
+              counts.activeVms === null
+                ? null
+                : counts.activeVms === 1
                   ? t('platform-fleet.active.vms.one')
                   : t('platform-fleet.active.vms.many', { count: units.number(counts.activeVms) }),
-            })}
+              // FLEET-ASSIGNMENT: the ordinary work executing now, the starts queued at the hub and those waiting on
+              // a device for a VM (the hub's counts over the listed rows); an older hub sends none
+              work === null
+                ? null
+                : t('platform-fleet.summary.work', {
+                    executing: units.number(work.vms.work.executing),
+                    queued: units.number(work.queued),
+                    // the hub's three counts as it sends them: the page adds nothing up (E-58)
+                    work: units.number(work.waiting_for_vm.work),
+                    ci: units.number(work.waiting_for_vm.ci),
+                    session: units.number(work.waiting_for_vm.session),
+                  }),
+              // the listed devices without a fresh queue: their waiting starts are not in the counts above, so the
+              // line names them instead of reading as a complete count (never shown as zero)
+              work === null || work.queues_unknown === 0
+                ? null
+                : work.queues_unknown === 1
+                  ? t('platform-fleet.summary.queues-unknown.one')
+                  : t('platform-fleet.summary.queues-unknown.many', { count: units.number(work.queues_unknown) }),
+            )}
           />
           <Tile
             id="vms"
             label={t('platform-fleet.figure.vms')}
             value={counts.vms}
-            hint={t('platform-fleet.figure.vms.hint')}
+            hint={hints(
+              t('platform-fleet.figure.vms.hint'),
+              // FLEET-ASSIGNMENT: the ready warm pool VMs of the online devices with a fresh report
+              fleet.hardware_total?.pool_ready == null
+                ? null
+                : t('platform-fleet.summary.pool-ready', { count: units.number(fleet.hardware_total.pool_ready) }),
+            )}
           />
           {/* ADR-1836: the test VMs (part of the inventory above, each once) per kind, apart from the ordinary work;
               an older hub sends none */}
@@ -1240,12 +1278,21 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               id="tests"
               label={t('platform-fleet.figure.tests')}
               value={counts.testVms.ci + counts.testVms.test_run}
-              hint={t('platform-fleet.summary.tests', {
-                ci: units.number(counts.testVms.ci),
-                test_run: units.number(counts.testVms.test_run),
-                active_ci: units.number(counts.activeTestVms?.ci ?? 0),
-                active_test_run: units.number(counts.activeTestVms?.test_run ?? 0),
-              })}
+              hint={hints(
+                t('platform-fleet.summary.tests', {
+                  ci: units.number(counts.testVms.ci),
+                  test_run: units.number(counts.testVms.test_run),
+                  active_ci: units.number(counts.activeTestVms?.ci ?? 0),
+                  active_test_run: units.number(counts.activeTestVms?.test_run ?? 0),
+                }),
+                // FLEET-ASSIGNMENT: the test VMs executing now, never counted as work
+                work === null
+                  ? null
+                  : t('platform-fleet.summary.tests-executing', {
+                      ci: units.number(work.vms.ci.executing),
+                      test_run: units.number(work.vms.test_run.executing),
+                    }),
+              )}
             />
           )}
           {/* no figure of VMs with a memory alarm: that is VM monitoring, shown at the VM on the device's page
@@ -1834,6 +1881,7 @@ function VmRow({ item }: RowProps<VmItem>) {
       />
       <MemoryBadge sample={latest} prefix="platform-fleet.vm" />
       <Age item={vm} testId="platform-fleet.vm.age" />
+      <Assignment vm={vm} pull={fleet.ci_pulls.get(vm.vm_id) ?? null} />
       {vm.broken && (
         <span className="text-sm text-red-800" data-testid="platform-fleet.vm.broken">
           {t('platform-fleet.broken.note')}
@@ -1889,9 +1937,68 @@ function VmRow({ item }: RowProps<VmItem>) {
             </Metric>
           )}
           <Network item={vm} testId="platform-fleet.vm.network" />
+          {vm.assignment !== null && (
+            <>
+              <Metric label={t('platform-fleet.vm.role')} testId="platform-fleet.vm.role">
+                {vm.assignment.role === null
+                  ? t('platform-fleet.vm.unknown')
+                  : t(`platform-fleet.vm.role.${vm.assignment.role}`)}
+              </Metric>
+              <Metric label={t('platform-fleet.vm.image')} testId="platform-fleet.vm.image">
+                {vm.assignment.image ?? t('platform-fleet.vm.unknown')}
+              </Metric>
+              <Metric label={t('platform-fleet.vm.cpus-max')} testId="platform-fleet.vm.cpus-max">
+                {orNone(vm.assignment.cpus_max, units.number)}
+              </Metric>
+              {/* the time of the report the values above come from (the VM's newest sample when the hub sent none) */}
+              <Metric label={t('platform-fleet.vm.reported')} testId="platform-fleet.vm.reported">
+                {vm.assignment.reported_at === null ? (
+                  t('platform-fleet.vm.unknown')
+                ) : (
+                  <TimeLabel at={Date.parse(vm.assignment.reported_at)} testId="platform-fleet.vm.reported.time" />
+                )}
+              </Metric>
+            </>
+          )}
+          {vm.task_id !== null && (
+            <Metric label={t('platform-fleet.vm.task')} testId="platform-fleet.vm.task">
+              <NameWithId name={t('platform-fleet.vm.task.one')} id={vm.task_id} testId="platform-fleet.vm.task.id" />
+            </Metric>
+          )}
         </dl>
       </Disclosure>
     </div>
+  );
+}
+
+const ACTIVITY_TONE: Readonly<Record<string, Tone>> = { executing: 'busy', idle: 'good', starting: 'warn' };
+
+/** What a work, CI or test VM does now and, for a CI VM, the check it carries (the hub's `assignment`; the repository
+ *  and pull request only as the hub names them). Nothing for an agent or pool VM or from an older hub. */
+function Assignment({ vm, pull }: { readonly vm: FleetVm; readonly pull: CiPull | null }) {
+  const { t } = useI18n();
+  const given = vm.assignment;
+  if (given === null) return null;
+  const check = given.ci;
+  // the pull request only where the hub named it for the reader's own organization
+  const repo = pull?.repo ?? null;
+  const number = pull?.number ?? null;
+  return (
+    <>
+      <StateLabel
+        label={t(`platform-fleet.vm.activity.${given.activity}`)}
+        tone={ACTIVITY_TONE[given.activity] ?? 'neutral'}
+        code={given.activity}
+        testId="platform-fleet.vm.activity"
+      />
+      {check !== null && (
+        <span className="text-sm" data-testid="platform-fleet.vm.check">
+          {repo !== null && number !== null
+            ? t('platform-fleet.vm.check.pull', { repo, number, check: check.check })
+            : t('platform-fleet.vm.check.only', { check: check.check })}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -2016,7 +2123,18 @@ function VmRoom({ device }: { readonly device: FleetDevice }) {
   const headingId = useId();
   const figures = memoryFigures(device.capacity);
   const { measuredFree, roomFree } = figures;
-  if (measuredFree === null && roomFree === null && figures.promised === null && figures.queued === null) return null;
+  // FLEET-ASSIGNMENT: the device's fresh VM start queue, per kind and reason, beside its queued VMs (one place)
+  const queue = device.vm_queue;
+  if (
+    measuredFree === null &&
+    roomFree === null &&
+    figures.promised === null &&
+    figures.queued === null &&
+    queue === null
+  ) {
+    return null;
+  }
+  const reasons = queue === null ? [] : Object.entries(queue.reasons);
   return (
     <section
       className="flex min-w-0 flex-col gap-2"
@@ -2054,14 +2172,49 @@ function VmRoom({ device }: { readonly device: FleetDevice }) {
             </span>
           </Metric>
         )}
-        {figures.queued !== null && (
+        {(figures.queued !== null || queue !== null) && (
           <Metric label={t('platform-fleet.room.queued')} testId="platform-fleet.device.room.queued">
-            <span data-kind="reserved">
-              {t('platform-fleet.room.queued.value', {
-                count: units.number(figures.queued.vms),
-                memory: units.bytes(mibBytes(figures.queued.memory)),
-              })}
-            </span>
+            {figures.queued !== null && (
+              <span data-kind="reserved">
+                {t('platform-fleet.room.queued.value', {
+                  count: units.number(figures.queued.vms),
+                  memory: units.bytes(mibBytes(figures.queued.memory)),
+                })}
+              </span>
+            )}
+            {/* FLEET-ASSIGNMENT: the starts waiting on the device for a VM per kind and why, from its fresh queue;
+                absent while it reported none (never shown as zero) */}
+            {queue !== null && (
+              <span className="block text-xs text-gray-600" data-testid="platform-fleet.device.room.queued.kinds">
+                {t('platform-fleet.room.queued.kinds', {
+                  work: units.number(queue.waiting.work),
+                  ci: units.number(queue.waiting.ci),
+                  session: units.number(queue.waiting.session),
+                })}
+                {reasons.length > 0 &&
+                  ` · ${t('platform-fleet.room.queued.reasons', {
+                    reasons: reasons
+                      .map(([reason, found]) => `${t(`platform-fleet.queue.reason.${reason}`)}: ${units.number(found)}`)
+                      .join(', '),
+                  })}`}
+              </span>
+            )}
+            {/* the queue's two times as the hub sends them: since when its oldest start waits, and its report */}
+            {queue !== null && queue.oldest_since !== null && (
+              <span className="block text-xs text-gray-600" data-testid="platform-fleet.device.room.queued.oldest">
+                {t('platform-fleet.room.queued.oldest')}{' '}
+                <TimeLabel at={Date.parse(queue.oldest_since)} testId="platform-fleet.device.room.queued.oldest.time" />
+              </span>
+            )}
+            {queue !== null && (
+              <span className="block text-xs text-gray-600" data-testid="platform-fleet.device.room.queued.reported">
+                {t('platform-fleet.room.queued.reported')}{' '}
+                <TimeLabel
+                  at={Date.parse(queue.reported_at)}
+                  testId="platform-fleet.device.room.queued.reported.time"
+                />
+              </span>
+            )}
           </Metric>
         )}
       </dl>
