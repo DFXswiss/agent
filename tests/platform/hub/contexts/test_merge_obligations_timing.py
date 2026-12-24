@@ -537,7 +537,10 @@ def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
     longest = max(statements, key=lambda kept: kept.largest)
     if live:
         texts = [kept.shape.text for kept in statements]
-        for start in ("SELECT t.id::text FROM hub.task t", "SELECT DISTINCT ct.repo_id, ct.number"):
+        # the live reads as #2595 shaped them (ADR-1882: each row names the organization and whether it holds a further
+        # record): `review2_fallback.NO_ACCESS_OF_TASKS` and `NO_ACCESS_OF_PULLS`
+        starts = ("SELECT t.id::text, t.org_id::text, EXISTS", "SELECT DISTINCT ct.repo_id, ct.number, t.org_id")
+        for start in starts:
             assert any(text.startswith(start) for text in texts), (start, texts)
     print(
         f"reports of tasks that fell back ({'live' if live else 'recorded'}), ms: client first {first},"

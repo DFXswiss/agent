@@ -22,7 +22,7 @@ import re
 import time
 import traceback
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -921,3 +921,61 @@ def test_an_insert_that_names_a_held_task_never_waits(ops: Ops) -> None:
                 (row[0], "A" * 43, task, session, "A" * 379),  # the forms the checks of `tag` and `sealed` ask for
             )
             raise psycopg.Rollback()  # the row was inserted beside the writer; nothing of it stays
+
+
+def _answered_while_the_audit_lock_is_held(ops: Ops, request: Any) -> Any:
+    """`request` in a thread of its own while another transaction holds the global audit lock: its result once it
+    answered within 10 s, a failure when it waited for the lock. A regression never hangs the test: the holder lets the
+    lock go before the thread is waited for.
+
+    `request` is sent once before, without the holder: an unchanged write leaves the write log's row `request.write`
+    (`agent_hub.http.writelog`, ADR-063 section 1), whose first row of a key is appended in a transaction of its own
+    after the route's and waits for the audit lock; the repeats of the key in its window are only counted
+    (`agent_hub.http.readlog`). So the held lock meets only the route's own transaction."""
+    first = request()
+    assert first.status_code == 200, first.text
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with ops.hub.pool.connection() as holder, holder.transaction():
+            holder.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+            answer = worker.submit(request)
+            done, _pending = wait([answer], timeout=10)
+        assert done, "the request waited for the global audit lock"
+        return answer.result()
+
+
+def test_a_repeated_watch_takes_no_audit_lock(ops: Ops) -> None:
+    """Review 2 of #2562: a repeated `PUT /v1/tasks/{task}/watch` (and `DELETE` of a watch that is not there) changes
+    nothing and is answered from its read before the global audit lock and the task's row
+    (`agent_hub.watchers.routes._own`), so it answers while another transaction holds that lock."""
+    task, _session = ops.session()
+    browser = ops.scene.writer.browser
+    assert browser.put(f"/v1/tasks/{task}/watch", json={}).status_code == 200  # a change: watched from now on
+    response = _answered_while_the_audit_lock_is_held(ops, lambda: browser.put(f"/v1/tasks/{task}/watch", json={}))
+    assert (response.status_code, response.json()) == (200, {"task_id": task, "watching": True})
+    assert browser.delete(f"/v1/tasks/{task}/watch").status_code == 200  # a change: not watched any more
+    response = _answered_while_the_audit_lock_is_held(ops, lambda: browser.delete(f"/v1/tasks/{task}/watch"))
+    assert (response.status_code, response.json()) == (200, {"task_id": task, "watching": False})
+
+
+def test_deleting_a_mode_that_is_off_takes_no_audit_lock(ops: Ops) -> None:
+    """Review 2 of #2562: `DELETE /v1/tasks/{task}/modes/{mode}` of a mode that is off changes nothing and is answered
+    before the global audit lock and the task's row (`agent_hub.modes.routes.delete_task_mode`), so it answers while
+    another transaction holds that lock."""
+    task, _session = ops.session()
+    browser = ops.scene.writer.browser
+    response = _answered_while_the_audit_lock_is_held(ops, lambda: browser.delete(f"/v1/tasks/{task}/modes/test"))
+    assert (response.status_code, response.json()) == (200, {})
+    assert ops.desk.rows("SELECT count(*) FROM hub.task_mode WHERE task_id = %s", task) == [(0,)]
+
+
+def test_a_supervision_step_with_nothing_to_decide_takes_no_lock(ops: Ops) -> None:
+    """Review 1 of #2562, B2: `supervision.store.step` decides first without a lock (`_decision`); a task with nothing
+    to decide takes neither the global audit lock nor its row, so another writer takes the row at once."""
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+    from agent_hub.supervision import store as supervision  # noqa: PLC0415
+
+    task, _session = ops.session()
+    with ops.hub.pool.connection() as job, job.transaction():
+        assert supervision.step(job, UUID(task), ops.hub.clock(), Effects()) is None
+        assert Steps({job.info.backend_pid}).locks(ops) == (0, 0)  # no audit lock held, none waited for
+        assert _probe(ops, f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", task)  # the row is free
