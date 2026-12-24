@@ -904,6 +904,7 @@ refused address-independently; private ranges are in the table.
 - Rehearsal: `images/workvm/host-rehearsal.sh` (root, a test device with the client) runs plan, install of one slot,
   the checks, a disconnect/reconnect and a restart of the client's service, and the uninstall, compares the state
   with the state before, and uninstalls by itself after a deadline when the operator's session breaks.
+  Before the install it loads a scratch anchor no ruleset refers to while it lists it, and checks that `pfctl` names every listing the load cut off with its `DIOCGET…: … busy` error (`cut_listing`; no cut provoked is a failure, because nothing is proven then).
 - The work VMs resolve through Cloudflare's public resolvers (`.dns` of the clone), through the same tunnel; the host
   resolver is off (it would ask the site's resolver when the client is down).
 - `images/workvm/egress-check.sh --account <slot> --site-ip <site address> [--vm NAME] [--disconnect-test]` (root,
