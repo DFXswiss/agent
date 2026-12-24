@@ -7,6 +7,10 @@ is the hub's hint for a session just placed on this device (03-api.md section 4.
 `GET /v1/device/state` at once, whose desired sessions the session service starts; without it a session of a
 workgroup whose log did not change waited for the next periodic run. A `decertified` hint is also logged; the
 device stops acting once the verified platform log shows the `device_decertify` (or the hub refuses it).
+
+The hub sends `reconcile {}` also when hints of the device were lost (a full hint buffer, a gap on the live bus): one of
+them may have been an `events` hint of a kind a device consumes, which a runner of `wait.self_pull` does not get again
+(ADR-1191), so `reconcile` also wakes the inbox's pull (`agent_runner.inbox.pull.hints_lost`).
 """
 
 from __future__ import annotations
@@ -33,6 +37,15 @@ async def wraps(context: Any, hint: Mapping[str, object]) -> None:
     await wake(context, hint)
 
 
+async def reconcile(context: Any, hint: Mapping[str, object]) -> None:
+    """`reconcile {}`: as `wraps` (the engine runs, the inbox asks for a missing slot's wraps again), and the inbox
+    pulls what a lost hint may have announced (module docstring)."""
+    from agent_runner.inbox.pull import hints_lost  # noqa: PLC0415 - the inbox imports the reconcile steps
+
+    await wraps(context, hint)
+    hints_lost(context)
+
+
 async def decertified(context: Any, hint: Mapping[str, object]) -> None:
     context.log.write("runner.reconcile hint=decertified\n")
     context.log.flush()
@@ -40,7 +53,7 @@ async def decertified(context: Any, hint: Mapping[str, object]) -> None:
 
 
 HANDLERS: dict[str, Callable[..., Any]] = {
-    "reconcile": wraps,
+    "reconcile": reconcile,
     "log": wake,
     "wraps": wraps,
     "session.start": wake,

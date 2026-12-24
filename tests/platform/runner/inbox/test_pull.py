@@ -19,6 +19,7 @@ from agent_runner.reconcile import wire
 from agent_runner.reconcile import wraps as reconcile_wraps
 from agent_runner.reconcile.engine import Engine
 from agent_runner.reconcile.reconcile import STEPS
+from agent_runner.sync.http import HubRefusal
 
 from ..reconcile.rig import DEVICE, Env, OrgSpec, Rig, World, pid, prompt, seal, standard_world, wrap_for
 
@@ -440,7 +441,8 @@ def test_task_hint_and_connect_hook(rig: Rig) -> None:
 
             env.clock.on_sleep = tick
             await tasks.run_inbox(env.context)
-            assert env.clock.sleeps == [PERIOD_S, PERIOD_S]
+            # the failed pull is tried again after `RETRY_FIRST_S`; the next one succeeds, so the period follows
+            assert env.clock.sleeps == [pull.RETRY_FIRST_S, PERIOD_S]
             assert "runner.inbox pull_failed error=HubRefusal code=unavailable" in env.log()
             assert [spec.name for spec in tasks.TASKS] == ["inbox"]
 
@@ -569,6 +571,180 @@ def test_an_entitled_epoch_key_is_waited_for(rig: Rig) -> None:
             assert await inbox.pull_all() == 2
             assert [e.scope_seq for e in recorder.seen if e.kind == "prompt"] == [1, 2]
             assert env.log().count(f"runner.inbox key_waiting_ended scope={spec.default_wg} repeated=3") == 1
+
+    asyncio.run(body())
+
+
+def test_a_key_a_wraps_run_stores_wakes_the_inbox(rig: Rig) -> None:
+    """ADR-1191: the hub hints only consumed kinds to a runner of `wait.self_pull`, so a scope held for its key never
+    waits for a hint of another kind: the reconcile run that stores the key wakes the inbox (`pull.keys_stored`), and
+    the pull it starts hands the held events over."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        spec.log.add("rotate", "alice", scope="wg", scope_id=spec.default_wg, epoch=2)
+        world.add_event(spec.default_wg, 1, prompt(spec, label="new", epoch=2))
+        async with rig.env(world) as env:
+            recorder = Recorder()
+            inbox = await ready(env, recorder)
+            assert await inbox.pull_all() == 0  # held for the key of epoch 2
+            assert not inbox.failing  # a held scope is no failure: the stored key wakes it
+            world.wraps.append(wrap_for("alice", "wg", spec.default_wg, 2))
+            inbox.trigger.clear()
+            run = await env.context.reconcile_engine.run_once()
+            assert run is not None
+            assert run.halted is None
+            assert inbox.trigger.is_set()  # the loop's wait ends at once
+            assert await inbox.pull_all() == 1
+            assert [e.scope_seq for e in recorder.seen] == [1]
+            inbox.trigger.clear()
+            await env.context.reconcile_engine.run_once()  # nothing stored, no new scope: no wake
+            assert not inbox.trigger.is_set()
+            pull.keys_stored(object())  # a daemon without an inbox: nothing to wake
+
+    asyncio.run(body())
+
+
+def test_a_blocked_scope_is_pulled_again_after_a_doubling_wait_until_a_pull_drains(rig: Rig) -> None:
+    """ADR-1191: a scope blocked by a failing consumer is tried again after `RETRY_FIRST_S`, then after twice the wait
+    before, without a hint; the pull that hands the event over ends the series, and the loop waits `PERIOD_S` again."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        world.add_event(spec.default_wg, 1, prompt(spec, label="p1"))
+        async with rig.env(world) as env:
+            recorder = Recorder(fail=3)
+            inbox = await ready(env, recorder)
+
+            def tick(_seconds: float) -> None:
+                if recorder.seen:
+                    env.context.stopping.set()
+
+            env.clock.on_sleep = tick
+            await tasks.run_inbox(env.context)
+            first = pull.RETRY_FIRST_S
+            assert env.clock.sleeps == [first, 2 * first, 4 * first, PERIOD_S]
+            assert [e.scope_seq for e in recorder.seen] == [1]
+            assert (inbox.failing, inbox.retry.failures) == (False, 0)
+            assert env.log().count("runner.inbox consumer_failed scope=") == 3
+
+    asyncio.run(body())
+
+
+def test_a_lasting_failure_is_asked_ever_more_rarely_up_to_the_period(rig: Rig) -> None:
+    """ADR-1191: a pull that keeps failing (the hub answers 500) never becomes a tight loop: the waits double from
+    `RETRY_FIRST_S` and stay at `PERIOD_S`; none is shorter than the first, which is longer than the 0.6 to 0.75 s the
+    `events` hints of a busy workgroup gave before."""
+
+    async def body() -> None:
+        world, _spec = one_org()
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            await inbox.pull_all()  # the workgroup begun: every later pull is one request
+            env.hub.scripted = [(500, {"error": "unavailable"}, {})] * 20
+
+            def tick(_seconds: float) -> None:
+                if len(env.clock.sleeps) == 8:
+                    env.context.stopping.set()
+
+            env.clock.on_sleep = tick
+            await tasks.run_inbox(env.context)
+            assert env.clock.sleeps == [1.0, 2.0, 4.0, 8.0, 16.0, PERIOD_S, PERIOD_S, PERIOD_S]
+            assert min(env.clock.sleeps) == pull.RETRY_FIRST_S > 0.75
+            assert inbox.failing
+
+    asyncio.run(body())
+
+
+def test_a_failed_pull_of_another_caller_shortens_the_loops_wait_to_the_retry(rig: Rig) -> None:
+    """ADR-1191: the retry series holds for every pull, not only the loop's own: while the loop waits `PERIOD_S`, a
+    pull of the connect hook that leaves a scope blocked by a failing consumer ends that wait, and the loop waits
+    `RETRY_FIRST_S` from there; one that raises (the hub refuses) goes on with twice that; the loop's next pull then
+    hands the event over and the period follows."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        async with rig.env(world) as env:
+            recorder = Recorder(fail=1)
+            inbox = await ready(env, recorder)
+            sleeps: list[float] = []
+            gates: list[asyncio.Future[None]] = []
+
+            async def sleep(seconds: float) -> None:  # each wait lasts until the test ends it
+                sleeps.append(seconds)
+                gate = asyncio.get_running_loop().create_future()
+                gates.append(gate)
+                await gate
+
+            async def until(condition: Any) -> None:
+                for _ in range(500):
+                    if condition():
+                        return
+                    await asyncio.sleep(0.01)
+                raise AssertionError("the loop did not get there")
+
+            env.context.host.sleep = sleep
+            looping = asyncio.ensure_future(tasks.run_inbox(env.context))
+            await until(lambda: sleeps == [PERIOD_S])  # the loop's first pull begun the workgroup
+            world.add_event(spec.default_wg, 1, prompt(spec, label="p1"))
+            await connect.pull_now(env.context)  # the consumer fails: the scope stays blocked
+            assert recorder.seen == []
+            await until(lambda: sleeps == [PERIOD_S, pull.RETRY_FIRST_S])
+            env.hub.scripted = [(500, {"error": "unavailable"}, {})]
+            with pytest.raises(HubRefusal):
+                await connect.pull_now(env.context)
+            await until(lambda: sleeps == [PERIOD_S, pull.RETRY_FIRST_S, 2 * pull.RETRY_FIRST_S])
+            gates[-1].set_result(None)  # the retry's wait ends: the loop pulls
+            await until(lambda: len(sleeps) == 4)
+            assert [e.scope_seq for e in recorder.seen] == [1]
+            assert sleeps[-1] == PERIOD_S
+            assert (inbox.failing, inbox.retry.failures) == (False, 0)
+            env.context.stopping.set()
+            await asyncio.wait_for(looping, 5)
+
+    asyncio.run(body())
+
+
+def test_a_scope_the_verified_logs_add_wakes_the_inbox(rig: Rig) -> None:
+    """ADR-1191: a reconcile run whose verified logs give the device a scope its newest pull did not cover wakes the
+    inbox (`pull.scopes_added`), so the scope is begun without waiting for a hint or `PERIOD_S`."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            await inbox.pull_all()
+            assert inbox.pulled == frozenset(env.context.org_book.pull_scopes())
+            inbox.trigger.clear()
+            pull.scopes_added(env.context, env.context.org_book)
+            assert not inbox.trigger.is_set()
+            inbox.pulled = frozenset({spec.org})  # the workgroup came after the newest pull
+            pull.scopes_added(env.context, env.context.org_book)
+            assert inbox.trigger.is_set()
+            pull.scopes_added(object(), env.context.org_book)  # a daemon without an inbox
+
+    asyncio.run(body())
+
+
+def test_a_scope_a_raising_pull_set_out_to_cover_waits_for_the_retry(rig: Rig) -> None:
+    """ADR-1191: a pull that raises counts the scopes it set out to cover as pulled (`Inbox.pulled`), so while pulls
+    keep raising a reconcile run does not start a pull at once for each of them (`pull.scopes_added`); the retry series
+    asks for them again."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            await inbox.pull_all()
+            inbox.pulled = frozenset({spec.org})  # the workgroup came after the newest pull that ended
+            env.hub.scripted = [(500, {"error": "unavailable"}, {})]
+            with pytest.raises(HubRefusal):
+                await inbox.pull_all()
+            assert inbox.pulled == frozenset(env.context.org_book.pull_scopes())
+            assert inbox.failing
+            inbox.trigger.clear()
+            pull.scopes_added(env.context, env.context.org_book)
+            assert not inbox.trigger.is_set()
 
     asyncio.run(body())
 
@@ -1102,6 +1278,34 @@ def test_only_a_scope_the_hub_has_nothing_left_of_counts_as_drained(rig: Rig, mo
             assert (inbox.started, inbox.drained) == (1, {})  # the hub still had an event: `more`
             monkeypatch.setattr(pull, "MAX_ROUNDS", 10)
             await inbox.pull_all()
+            assert inbox.drained.get(spec.default_wg) == 2
+
+    asyncio.run(body())
+
+
+def test_a_pull_that_ends_at_the_round_limit_with_more_left_asks_for_the_next(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191: a pull that ends at `MAX_ROUNDS` while the hub still answers `more` and every round moved wakes the
+    inbox at once (`Inbox.trigger`), so the rest - and the drain `subagents.remote` waits for - does not wait for a
+    consumed hint or `PERIOD_S`; the pull that drains the scope wakes nothing."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        for seq in range(1, 4):
+            world.add_event(spec.default_wg, seq, prompt(spec, label=f"p{seq}"))
+        world.pull_page = 1
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            monkeypatch.setattr(pull, "MAX_ROUNDS", 2)
+            inbox.trigger.clear()
+            assert await inbox.pull_all() == 2
+            assert inbox.trigger.is_set()
+            assert inbox.drained == {}
+            monkeypatch.setattr(pull, "MAX_ROUNDS", 10)
+            inbox.trigger.clear()
+            assert await inbox.pull_all() == 1
+            assert not inbox.trigger.is_set()
             assert inbox.drained.get(spec.default_wg) == 2
 
     asyncio.run(body())
