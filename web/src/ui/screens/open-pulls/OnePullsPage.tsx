@@ -6,8 +6,9 @@
 // 2. the page's one filter "Responsible person" at the very top (the owner's order of 2026-12-21, "Nach
 //    verantwortlicher Person muss ganz oben sein"; `PersonBar`, the address key `person`): its choices with the hub's
 //    numbers of the chosen workgroup (`PersonCounts`, `#people`: per person open and older than 24 hours, "should be
-//    0" in the bad tone; `open_people` and `stale_people` of the workgroup's whole open list, read for every person
-//    whoever is chosen, `loadFigures`) and one sentence what it filters - the chart, the figures, the repositories,
+//    0" in the bad tone; `open_people` and `stale_people` of the workgroup's whole open list, `loadFigures`), shown
+//    and read only while no person is chosen (the owner's order of 2026-12-24: the comparison of all persons makes no
+//    sense beside the figures of one), and one sentence what it filters - the chart, the figures, the repositories,
 //    the list and the merged ones, not the lookup, the link and the release;
 // 3. the chart of the open pull requests over time with its range switch (`OpenPullHistory`);
 // 4. the pull requests of the chosen workgroup (the address key `wg`, the default workgroup without it; the
@@ -87,10 +88,10 @@ import { AgeFilter, useAgeChoice } from './age';
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
 const CHIP =
-  // a 44 px target also for a short word ("All") below `md`
+  // a 44 px target also for a short name below `md`
   'inline-flex min-h-11 min-w-11 flex-wrap items-center justify-center gap-x-2 rounded-full border border-gray-300 bg-white px-3 ' +
   'text-sm text-gray-900 hover:border-gray-400 focus-visible:outline focus-visible:outline-2 ' +
-  'focus-visible:outline-blue-700 aria-[current=true]:border-blue-700 aria-[current=true]:bg-blue-50 md:min-h-8';
+  'focus-visible:outline-blue-700 md:min-h-8';
 const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-4';
 const FIGURE_BUTTON =
   'text-left after:absolute after:inset-0 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
@@ -170,8 +171,9 @@ export function OnePullsPage() {
         hint={t(aged ? 'pulls.one.filters.hint' : 'pulls.one.person.hint')}
         {...(aged && { aside: <AgeFilter /> })}
       >
-        {found.kind === 'ready' ? (
-          <PersonCounts key={found.scope.wg} scope={found.scope} choice={choice} person={person} age={age} />
+        {/* the comparison of all persons only while none is chosen (the owner's order of 2026-12-24) */}
+        {found.kind === 'ready' && choice === '' ? (
+          <PersonCounts key={found.scope.wg} scope={found.scope} age={age} />
         ) : null}
       </PersonBar>
       <OpenPullHistory org={org} />
@@ -331,19 +333,16 @@ function Workgroup({
 }
 
 /** The choices of the filter "Responsible person" with the hub's numbers of the chosen workgroup (module comment, part
- *  2): "All", then every person with open pull requests in the hub's order, each with its open ones and those older
- *  than 24 hours ("should be 0" in the bad tone while there are any), the chosen one marked. The numbers are the hub's
- *  `open_people` and `stale_people` of the workgroup's whole open list (`loadFigures`), read for every person whoever
- *  is chosen; the client counts nothing. The choices are a shared list (`pulls.people`), all of them shown. */
+ *  2), on the page only while no person is chosen: every person with open pull requests in the hub's order, each with
+ *  its open ones and those older than 24 hours ("should be 0" in the bad tone while there are any); a person's name
+ *  chooses that person for the whole page, and the filter above resets the choice. The numbers are the hub's
+ *  `open_people` and `stale_people` of the workgroup's whole open list (`loadFigures`); the client counts nothing. The
+ *  choices are a shared list (`pulls.people`), all of them shown. */
 function PersonCounts({
   scope,
-  choice,
-  person,
   age,
 }: {
   readonly scope: PullsScope;
-  readonly choice: string;
-  readonly person: string | null;
   /** The chosen age (ADR-1516 section 11): the numbers per person are those of the pull requests older than it. */
   readonly age: string | null;
 }) {
@@ -362,7 +361,7 @@ function PersonCounts({
     if (!locked) void loadFigures(app.tasks, org, wg, age);
   }, [app, org, wg, locked, age]);
   const to = useCallback(
-    (chosen: string | null) => {
+    (chosen: string) => {
       const next = withAddress(location, { [PERSON_KEY]: chosen });
       return `${location.pathname}${next.search}${next.hash}`;
     },
@@ -380,7 +379,6 @@ function PersonCounts({
         <Link
           className={CHIP}
           to={to(entry.person)}
-          aria-current={person === entry.person ? 'true' : undefined}
           data-testid="pulls.one.person"
           data-person={entry.person}
         >
@@ -420,17 +418,7 @@ function PersonCounts({
   const columns = aged ? all.filter((column) => column.id !== 'stale') : all;
   return (
     <div id="people" className="flex min-w-0 scroll-mt-4 flex-col gap-2" data-testid="pulls.one.people">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="text-xs text-gray-600">{t('pulls.one.people.label', { wg: scope.wgName(wg) })}</span>
-        <Link
-          className={CHIP}
-          to={to(null)}
-          aria-current={choice === '' ? 'true' : undefined}
-          data-testid="pulls.one.person.all"
-        >
-          {t('pulls.one.people.all')}
-        </Link>
-      </div>
+      <span className="text-xs text-gray-600">{t('pulls.one.people.label', { wg: scope.wgName(wg) })}</span>
       {open.length === 0 ? (
         <p className="text-sm text-gray-600" data-testid="pulls.people.empty">
           {t('pulls.one.people.none')}

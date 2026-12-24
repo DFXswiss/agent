@@ -114,12 +114,10 @@ describe('the one page "Pull Requests" (switch on)', () => {
     expect(within(choice).getByTestId('pulls.one.person.open')).toHaveTextContent('open 2');
     expect(within(choice).getByTestId('pulls.one.person.stale')).toHaveTextContent('older than 24 h 1 · should be 0');
     expect(within(choice).getByTestId('pulls.one.person.stale')).toHaveAttribute('data-tone', 'bad');
-    expect(screen.getByTestId('pulls.one.person.all')).toHaveAttribute('aria-current', 'true');
-    // "All" is a 44 px target below `md` also as a short word (`devices/pulls.spec.ts`), its word in the middle; jsdom
-    // has no layout, so its classes
-    const all = screen.getByTestId('pulls.one.person.all');
-    for (const name of ['min-h-11', 'min-w-11', 'justify-center']) expect(all.classList).toContain(name);
-    expect(all.classList).not.toContain('min-w-0');
+    // a choice is a 44 px target below `md` also for a short name (`devices/pulls.spec.ts`), its name in the middle;
+    // jsdom has no layout, so its classes
+    for (const name of ['min-h-11', 'min-w-11', 'justify-center']) expect(chip.classList).toContain(name);
+    expect(chip.classList).not.toContain('min-w-0');
     expect(screen.getByTestId('open-pulls.person.hint')).toHaveTextContent('filters everything this page shows');
     expect(screen.queryByTestId('pulls.stale.people.table')).toBeNull();
     // the whole list; the merged ones with reviews or fixes pending; the lookup, the release and the link
@@ -180,11 +178,27 @@ describe('the one page "Pull Requests" (switch on)', () => {
     const other = '0190f000-0000-7000-8000-0000000000e1';
     await act(() => router.navigate(`/o/${t.org}/pulls?person=${other}`));
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('0'));
-    // the choices keep the numbers of every person of the workgroup, whoever is chosen
-    expect(screen.getByTestId('pulls.one.person')).toHaveAttribute('data-person', t.me.id);
-    expect(screen.getByTestId('pulls.one.person')).not.toHaveAttribute('aria-current');
+    // the numbers of every person are gone while one is chosen, and stand again without a choice
+    expect(screen.queryByTestId('pulls.one.people')).toBeNull();
+    expect(screen.getByTestId('open-pulls.person.hint')).toBeInTheDocument();
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    expect(await screen.findByTestId('pulls.one.person')).toHaveAttribute('data-person', t.me.id);
     expect(t.store.getState().pulls.lists[figuresKey(t.wg)]?.openPeople).toEqual([{ person: t.me.id, count: 2 }]);
   });
+
+  it.each(['mine', '0190f000-0000-7000-8000-0000000000e1'])(
+    'neither shows nor reads the numbers of every person on an address with the person %s',
+    async (chosen) => {
+      const t = await taskWorld();
+      await scene(t);
+      switches(t, true);
+      mount(t, ROUTES, `/o/${t.org}/pulls?person=${chosen}`);
+      await waitFor(() => expect(linkReads(t).length).toBeGreaterThanOrEqual(2));
+      await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent(/[02]/));
+      expect(screen.queryByTestId('pulls.one.people')).toBeNull();
+      expect(linkReads(t).every((call) => call.target.includes('person='))).toBe(true);
+    },
+  );
 
   it('leads every former workgroup page to its section of the one page, query kept', async () => {
     const t = await taskWorld();
