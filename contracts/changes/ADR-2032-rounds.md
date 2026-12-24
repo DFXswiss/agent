@@ -16,7 +16,8 @@ While the switch `pr_outcomes_book` is on, the hub names both fields as well, by
 Two more optional fields of an item's `pull`, present together and only while the switch `pr_outcomes_book` is on, whatever the age of the reader's row.
 `covered` is always true: the hub covers the outcome of the link and books it itself (`agent_hub.tasks.hub_booking`).
 `covered_ended_at` is GitHub's time of the merge of a merged and of the close of a closed pull request (`hub.core_pull.merged_at`, `closed_at`), null while open or without such a time.
-A runner of this change reads nothing of a covered link at GitHub: it takes a merge or a close with its time, the open state until `served_until`, and otherwise logs that nothing is current and asks again next round; it keeps the link covered after the link leaves the assignment, and reads it as before once the assignment names it without `pull` (its reader's state no longer served), unless the hub named its merge.
+A runner of this change reads nothing of a covered link at GitHub: it takes a merge or a close with its time, the open state until `served_until`, and otherwise logs that nothing is current and asks again next round.
+It keeps the link covered after the link leaves the assignment, and reads it as before once the assignment names it without `pull` (its reader's state no longer served), unless the hub named its merge.
 A reopen reaches it as the open state of the same link.
 A runner before this change ignores both fields.
 
