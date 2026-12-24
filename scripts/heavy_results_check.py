@@ -13,7 +13,7 @@ It passes only when every heavy test of the source has a row with the result `pa
 `max_age_hours`, and when no row is left over. Anything it cannot tell for certain does not pass (`REASONS`). A job the
 definition names under `jobs` (a build, a lint, a coverage gate) counts like a test. A test the definition lists under
 `skipped` with a reason passes only without a result, because one that ran is no skip any more, and every report names
-it.
+it. Of the row of a test under `outside`, which no workflow runs, only a failure counts.
 
 The verdict has to hold when the change is merged, not only now: a run that gets too old within `margin_minutes` from
 now is too old already, and `valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever
@@ -57,7 +57,7 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 GIT_SECONDS = 40
 """How long one call of Git may take: the release gate has a minute for everything."""
 TIME = "%Y-%m-%dT%H:%M:%SZ"
-TIME_FORM = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+TIME_FORM = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 
 RUN = "run its suite on develop and enter the reports with `scripts/last_test_results.py`"
 PRUNE = "write the tests with `--list <file>`, then run `scripts/last_test_results.py --prune <file>`"
@@ -133,6 +133,13 @@ def reason_of_skip(run: Any) -> str | None:
     return {"fail": "failed", "pass": "skip_ran"}.get(run.result, "unreadable")
 
 
+def reason_of_leftover(suite: str | None, run: Any) -> str | None:
+    """Why a row without a test of the source does not pass, None when it may stay."""
+    if suite == heavy.OUTSIDE:
+        return "failed" if run.result == "fail" else None
+    return {None: "unclaimed", heavy.LIGHT: None}.get(suite, "no_test")
+
+
 def time_of(text: str) -> datetime | None:
     try:
         return datetime.strptime(text, TIME).replace(tzinfo=UTC) if TIME_FORM.fullmatch(text) else None
@@ -173,7 +180,7 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
     owned, left = rows_by_test(list(rows), inventory)
     for name, own in owned.items():
         suite = definition.suite_of(name)
-        if suite is None:
+        if suite in (None, heavy.OUTSIDE):
             problems["unclaimed"].add(name)
         elif suite != heavy.LIGHT:
             listed = name in definition.skipped
@@ -193,9 +200,8 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
                 elif last := time_of(rows[row].last_run):
                     last_runs.append(last)
     for row in left:
-        suite = definition.suite_of(row)
-        if suite != heavy.LIGHT:
-            problems["unclaimed" if suite is None else "no_test"].add(row)
+        if reason := reason_of_leftover(definition.suite_of(row), rows[row]):
+            problems[reason].add(row)
     problems["source"].update(inventory.unreadable)
     problems["no_skip"].update(definition.skipped.keys() - owned.keys())
     problems["empty_suite"].update(counts.keys() - tested)
@@ -261,7 +267,7 @@ def summary(verdict: Verdict, definition: Any, inventory: Any) -> str:
                 lines.append(f"- `{suite.name}` (`{suite.workflow}`{with_it})")
     lines += ["", f"## {len(verdict.skipped)} listed skips, not judged", ""]
     lines += [f"- `{name}`: {reason}" for name, reason in verdict.skipped.items()]
-    lines += ["", "## Tests outside of the result file", ""]
+    lines += ["", "## Tests no workflow runs, not judged", ""]
     lines += [f"- `{path}`: {reason}" for path, reason in definition.outside.items()]
     return "\n".join(lines) + "\n"
 
@@ -291,11 +297,12 @@ def document(verdict: Verdict) -> dict[str, Any]:
 
 def current(rows: Mapping[str, Any], definition: Any, inventory: Any) -> dict[str, Any]:
     """The tests of the source as rows without a run: `last_test_results.py --prune` keeps exactly these. The rows of a
-    computed title stay as they are; a light row stays, because the source of the light Go tests is not read."""
+    computed title stay as they are; so does a light row and one of a test no workflow runs, because the source of the
+    light Go tests and of the tests under `outside` is not read."""
     owned, left = rows_by_test(list(rows), inventory)
     names = {test.name for test in inventory.tests if test.pattern is None}
     names.update(row for own in owned.values() for row in own)
-    names.update(row for row in left if definition.suite_of(row) == heavy.LIGHT)
+    names.update(row for row in left if definition.suite_of(row) in (heavy.LIGHT, heavy.OUTSIDE))
     return dict.fromkeys(names, results.NEVER)
 
 

@@ -6,7 +6,8 @@
 
 A row of `docs/platform/test-results.csv` belongs to the light tests (`light`: path prefixes, and the tests of
 `tests/platform/light-consistency.json`) or to the heavy suite with the longest path of `rows` that fits. A path that
-ends with `/` is a directory, any other one is exactly that file.
+ends with `/` is a directory, any other one is exactly that file. The tests below the paths of `outside` are in no
+suite, because no workflow runs them: a person may enter their results, and only a failure of them counts.
 
 `tests_of` finds the tests in the source without running or importing anything, so it needs no dependency:
 
@@ -42,6 +43,8 @@ JOB = "job::"
 """What the row of a job starts with."""
 LIGHT = "light"
 """What `Definition.suite_of` answers for a light test."""
+OUTSIDE = "outside"
+"""What it answers for a test that no workflow runs."""
 
 
 class DefinitionError(ValueError):
@@ -81,12 +84,12 @@ class Definition(NamedTuple):
     light_tests: frozenset[str]
     """Files and pytest node IDs of `tests/platform/light-consistency.json`, relative to the repository."""
     outside: Mapping[str, str]
-    """Directories with tests that have no row, each with its reason."""
+    """Directories with tests that no workflow runs, each with its reason."""
     skipped: Mapping[str, str]
     """Tests no suite can run, each with its reason."""
 
     def suite_of(self, row: str) -> str | None:
-        """The heavy suite of a row, `LIGHT` for a light one, None for a row nothing claims."""
+        """The heavy suite of a row, `LIGHT` or `OUTSIDE` for one in no suite, None for a row nothing claims."""
         if row.startswith(JOB):
             name = row.removeprefix(JOB).partition("/")[0]
             return name if name in {suite.name for suite in self.suites} else None
@@ -94,7 +97,9 @@ class Definition(NamedTuple):
         if fitting(file, self.light_rows) or any(name in self.light_tests for name in names_of(row)):
             return LIGHT
         claims = [(length, suite.name) for suite in self.suites if (length := fitting(file, suite.rows))]
-        return max(claims)[1] if claims else None
+        if claims:
+            return max(claims)[1]
+        return OUTSIDE if fitting(file, self.outside) else None
 
     def job_rows(self) -> list[str]:
         return [f"{JOB}{suite.name}/{job}" for suite in self.suites for job in suite.jobs]
@@ -174,7 +179,7 @@ def load(root: Path) -> Definition:
     if not 0 <= definition.margin_minutes < definition.max_age_hours * 60:
         raise DefinitionError(f"{DEFINITION}: margin_minutes does not lie within max_age_hours")
     names = {suite.name for suite in definition.suites}
-    if not names or len(names) != len(definition.suites) or LIGHT in names:
+    if not names or len(names) != len(definition.suites) or names & {LIGHT, OUTSIDE}:
         raise DefinitionError(f"{DEFINITION}: the suites have no names of their own")
     for suite in definition.suites:
         if suite.discovery not in FINDERS.keys() & definition.discovery.keys():
@@ -198,7 +203,7 @@ class Inventory(NamedTuple):
 
 def tests_of(root: Path, definition: Definition) -> Inventory:
     """Every test of the source and every job with a row, and why a file is not readable. An `OSError` is no fact about
-    a file and goes to the caller."""
+    a file and goes to the caller; so does a source this module cannot follow to its end."""
     tests = [Found(row) for row in definition.job_rows()]
     unreadable: dict[str, str] = {}
     for kind, (top, patterns) in definition.discovery.items():
@@ -208,6 +213,9 @@ def tests_of(root: Path, definition: Definition) -> Inventory:
                 tests.extend(FINDERS[kind](path.read_text(encoding="utf-8"), file))
             except (SourceError, SyntaxError, UnicodeDecodeError) as error:
                 unreadable[file] = f"{type(error).__name__}: {error}"
+            except RecursionError as error:
+                why = "a class that inherits one of its own name, or too deep a nesting"
+                raise SourceError(f"{file}: {why}") from error
     return Inventory(tests, unreadable)
 
 

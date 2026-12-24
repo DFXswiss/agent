@@ -406,7 +406,9 @@ def piece(path: str, data: bytes, *, mode: str | None) -> Piece:
     return Piece(path, FileEntry(len(data), hashlib.sha256(data).hexdigest(), mode), data)
 
 
-def write_export(out_path: Path | str, pieces: Sequence[Piece], *, skipped: Sequence[Mapping[str, str]] = ()) -> None:
+def write_export(
+    out_path: Path | str, pieces: Sequence[Piece], *, skipped: Sequence[Mapping[str, str]] = (), excluded: int = 0
+) -> None:
     """Write `pieces` as a tar in the form `read_export` checks; a piece whose bytes are not those of its entry is
     `content_mismatch`, more than `MAX_BYTES` or `MAX_ENTRIES` is refused (`TOO_LARGE`) before anything is written."""
     if len(pieces) > MAX_ENTRIES or sum(item.entry.size for item in pieces) > MAX_BYTES:
@@ -416,7 +418,8 @@ def write_export(out_path: Path | str, pieces: Sequence[Piece], *, skipped: Sequ
         | ({} if item.entry.mode is None else {"mode": item.entry.mode})
         for item in pieces
     ]
-    manifest = _json_bytes({"files": files, "skipped": [dict(item) for item in skipped]})
+    counted = {"excluded": excluded} if excluded else {}
+    manifest = _json_bytes({"files": files, "skipped": [dict(item) for item in skipped], **counted})
     with contextlib.ExitStack() as opened:
         sources: dict[Path, BinaryIO] = {}
         for item in pieces:

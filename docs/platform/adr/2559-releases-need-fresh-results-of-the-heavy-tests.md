@@ -42,6 +42,7 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
    So a new, renamed or removed test never passes unseen.
 6. A test no suite can run is listed in the definition with its reason, and the report of the check shows it every time.
    Every other skipped test counts as not passed.
+   A test that no workflow runs is listed there under `outside` with its reason; of its row only a failure counts, and the report names it too.
 7. Results enter the file only through `scripts/heavy_tests.py`, from the reports of a real run.
    A failed test is entered as failed, and a test without a report without a result, never with an older pass.
    The result pull request changes only that file and names the tested commit and the run; a person merges it.

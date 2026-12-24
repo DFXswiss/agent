@@ -486,6 +486,10 @@
         "pr_outcomes_book": {
           "type": "boolean",
           "description": "ADR-1316 P8, second slice: the comparison's pass books the hub's own outcome of each covered link of an open task whose kind differs, and the device's report of a link the hub booked is counted per day as agreeing or differing instead of written while the link stays covered, and taken again once it left coverage, except over a merge the hub booked; off, every device report books as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "central_images": {
+          "type": "boolean",
+          "description": "ML-05 of docs/platform/runner-host-inventory.md (ADR-2020 D-2020-8, contracts/changes/ML-05.md): the images of the VMs are built once by the hub's order in a build VM on an eligible runner device, kept by a central executor and fetched by every device by their address and SHA-256 (GET /v1/device/images, POST /v1/device/image-builds/{id}/report, POST /v1/platform/image-builds, GET /v1/platform/images); off, none of these routes exists and every device builds its images as before; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

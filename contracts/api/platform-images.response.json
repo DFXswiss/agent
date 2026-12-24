@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-images.response.json",
+  "title": "GET /v1/platform/images response",
+  "description": "ML-05: the newest builds and the newest images for the operator, each newest first and at most 50",
+  "type": "object",
+  "properties": {
+    "builds": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/build"
+      },
+      "maxItems": 50
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/image"
+      },
+      "maxItems": 50
+    }
+  },
+  "required": [
+    "builds",
+    "images"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "build": {
+      "type": "object",
+      "description": "a build of an image the operator ordered, with its state (contracts/changes/ML-05.md)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "golden",
+            "work"
+          ]
+        },
+        "source_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus"
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 21600
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 1048576,
+          "maximum": 68719476736
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "waiting",
+            "placed",
+            "started",
+            "built",
+            "published",
+            "failed",
+            "superseded"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "executor_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placements": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/sha256_hex"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 68719476736
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "placed_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "source_commit",
+        "task_id",
+        "cpus",
+        "timeout_seconds",
+        "max_bytes",
+        "state",
+        "reason",
+        "device_id",
+        "executor_id",
+        "placements",
+        "sha256",
+        "size_bytes",
+        "created_at",
+        "placed_at",
+        "ended_at"
+      ],
+      "additionalProperties": false
+    },
+    "image": {
+      "type": "object",
+      "description": "an image of the VMs by its digest (ADR-2020 D-2020-8): current (the newest of its kind, what a new VM of the kind starts from), previous (the one before, still fetchable) or retired (a device deletes it; no address)",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "golden",
+            "work"
+          ]
+        },
+        "sha256": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 68719476736
+        },
+        "source_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "current",
+            "previous",
+            "retired"
+          ]
+        },
+        "address": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^https://[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]{1,2040}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "published_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "kind",
+        "sha256",
+        "size_bytes",
+        "source_commit",
+        "state",
+        "address",
+        "published_at"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

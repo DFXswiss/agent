@@ -7,6 +7,7 @@ the heavy suites."""
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import re
@@ -20,6 +21,8 @@ from typing import Any
 
 import pytest
 import yaml
+
+from tests.platform import ci_workflows, dispatch_status
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "heavy_results_check.py"
@@ -180,6 +183,8 @@ RUN = "1.000,4,pass"
         (f"2026-12-24 09:00:00,{RUN}", "unreadable", "1 unreadable"),
         (f"2026-13-24T09:00:00Z,{RUN}", "unreadable", "1 unreadable"),
         (f",{RUN}", "unreadable", "1 unreadable"),
+        # digits of another script, which `int` reads as well
+        ("\u0662\u0660\u0662\u0666-12-24T09:00:00Z," + RUN, "unreadable", "1 unreadable"),
         (f"{FRESH},1.000,4,passed", "unreadable", "1 unreadable"),
     ],
 )
@@ -289,6 +294,23 @@ def test_a_job_is_no_test_of_its_suite(repository: Repository) -> None:
     assert repository.verdict(1)["message"] == "Heavy tests: 1 suites without a test: platform-web-e2e"
 
 
+def test_a_row_of_a_test_no_workflow_runs_is_kept_and_only_its_failure_counts(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    row, listed = "other/a.spec.ts > opens", repository.root / "tests.csv"
+    for run in (f"2026-12-01T09:00:00Z,{RUN}", ",,,", f"{FRESH},1.000,4,"):
+        repository.rows[row] = run
+        verdict = repository.verdict(0)
+        assert verdict["message"] == "All 5 heavy tests passed within 72 h; valid until 2026-12-25T09:00:00Z"
+    assert "## Tests no workflow runs, not judged\n\n- `other/`: of another repository" in capsys.readouterr().out
+    assert repository.check("--list", str(listed)) == 0
+    assert row in results.table(listed.read_text(encoding="utf-8"))
+    repository.rows[row] = f"{FRESH},1.000,4,fail"
+    verdict = repository.verdict(1)
+    assert verdict["message"] == "Heavy tests: 1 failed: opens"
+    assert verdict["suites_to_run"] == []
+
+
 def test_a_skip_that_is_not_listed_is_red(repository: Repository) -> None:
     repository.definition["skipped"] = []
     assert repository.verdict(1)["message"] == "Heavy tests: 1 never ran: test_device"
@@ -317,6 +339,9 @@ def test_what_no_suite_claims_is_red(repository: Repository) -> None:
     verdict = repository.verdict(1)
     assert verdict["reasons"]["unclaimed"]["first"] == ["elsewhere/x::y", B, SKIPPED, A]
     assert verdict["heavy_tests"]["unit"] == 1
+    # a test of the source is never put aside without a suite
+    repository.definition["outside"][0]["rows"] = ["tests/test_a.py"]
+    assert repository.verdict(1)["reasons"]["unclaimed"]["first"] == ["elsewhere/x::y", B, SKIPPED, A]
 
 
 def test_a_source_that_cannot_be_read_is_red_and_says_why(
@@ -401,6 +426,17 @@ def test_a_test_file_that_cannot_be_opened_is_not_judged(
     assert capsys.readouterr().out == f"{verdict['message']}\n"
 
 
+def test_a_class_that_inherits_one_of_its_own_name_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = "from shared import TestGroup\nclass TestGroup(TestGroup):\n    def test_two(self): ...\n"
+    repository.write("tests/test_a.py", source)
+    verdict = repository.verdict(2)
+    assert (verdict["verdict"], verdict["valid_until"]) == ("error", None)
+    assert verdict["message"].startswith("Not judged: tests/test_a.py: a class that inherits one of its own name")
+    assert capsys.readouterr().out == f"{verdict['message']}\n"
+
+
 def test_the_message_fits_a_commit_status_and_the_summary_names_the_first_tests(
     repository: Repository, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -439,7 +475,8 @@ def test_the_summary_names_the_suite_that_runs_another_one(
     [
         (f"test,result\n{A},pass\n", "the first line is not"),
         (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN}\n{A},{FRESH},{RUN}\n", "a row twice"),
-        (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN},more\n", "Run"),
+        (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN},more\n", "line 2: 6 columns instead of 5"),
+        (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN}\n\n", "line 3: a blank line"),
     ],
 )
 def test_a_result_file_out_of_its_form_is_not_judged(
@@ -552,6 +589,7 @@ Change = Callable[[dict[str, Any]], object]
         (lambda data: data.update(suites=[]), "no names of their own"),
         (lambda data: data["suites"].append(data["suites"][0]), "no names of their own"),
         (lambda data: data["suites"][0].update(name="light"), "no names of their own"),
+        (lambda data: data["suites"][0].update(name="outside"), "no names of their own"),
         (lambda data: data["discovery"].pop("pytest"), "unit: no discovery 'pytest'"),
         (lambda data: data["suites"][0].update(discovery="go"), "unit: no discovery 'go'"),
     ],
@@ -579,6 +617,7 @@ def test_a_row_belongs_to_the_longest_path_and_a_light_test_to_none(repository: 
         "launcher/internal/a::TestA": "light",
         "job::unit/any": "unit",
         "job::other/any": None,
+        "other/a.spec.ts > a": "outside",
     }
     assert {row: loaded.suite_of(row) for row in rows} == rows
 
@@ -771,6 +810,17 @@ def workflow(name: str) -> dict[Any, Any]:
     return loaded
 
 
+WITHOUT_A_STATUS = {"platform-hub-volume.yml"}
+"""Heavy suites whose dispatched run posts no commit status (ADR-2111) and that no newer commit cancels."""
+
+
+def literal(text: str, name: str) -> Any:
+    """The value of the constant `name` in Python source."""
+    found = re.search(rf"^{name} = (?:frozenset\()?([({{].*?[)}}])", text, re.DOTALL | re.MULTILINE)
+    assert found is not None, name
+    return ast.literal_eval(found.group(1))
+
+
 def test_the_workflows_of_the_definition(committed: Any) -> None:
     names = {suite.name: suite.workflow for suite in committed.suites}
     for entry in committed.suites:
@@ -805,6 +855,25 @@ def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
     started = {suite.workflow for suite in committed.suites if not suite.called_by}
     calls = [job["uses"] for job in workflow("heavy-results.yml")["jobs"].values() if "uses" in job]
     assert sorted(calls) == sorted(f"./.github/workflows/{file}" for file in started)
+    files = {suite.workflow for suite in committed.suites}
+    tests = ROOT / "tests" / "platform"
+    rule, hold, parity = (
+        (tests / f"test_{name}.py").read_text(encoding="utf-8")
+        for name in ("ci_start_rule", "review_hold", "staging_ci_parity")
+    )
+    assert literal(rule, "HEAVY_SUITES") == started - WITHOUT_A_STATUS
+    assert set(literal(hold, "HEAVY")) == started - WITHOUT_A_STATUS
+    by_hand = re.search(r'"name",\s*(\[[^\]]*\]),?\s*\)\ndef test_the_heavy_suites_start_by_hand_only', parity)
+    assert by_hand is not None
+    assert files <= set(ast.literal_eval(by_hand.group(1)))
+    assert dispatch_status.HEAVY_STEPS.keys() == files - WITHOUT_A_STATUS
+    for file in files:
+        cells = ci_workflows.WORKFLOWS[file]
+        assert {cells[branch] for branch in ci_workflows.BRANCHES} == {ci_workflows.NONE}, file
+    triggers = (ROOT / "src" / "agent_hub" / "prflow" / "triggers.py").read_text(encoding="utf-8")
+    dispatched = re.search(r'"event:workflow_dispatch",.*?for name in (\(.*?\))', triggers, re.DOTALL)
+    assert dispatched is not None
+    assert files <= set(ast.literal_eval(dispatched.group(1)))
     checks = json.loads((ROOT / ".agent" / "ci.json").read_text(encoding="utf-8"))["checks"]
     named = {entry["name"] for entry in checks if entry.get("kind", "heavy") == "heavy"}
     assert named == {suite.check for suite in committed.suites if suite.check}
