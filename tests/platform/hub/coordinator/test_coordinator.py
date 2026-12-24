@@ -585,6 +585,32 @@ def test_a_review_run_whose_subagent_ended_without_a_result_is_ordered_again(ops
     assert str(state.order.id) != job["id"]
 
 
+def test_a_review_run_with_an_operation_that_has_not_ended_is_not_ordered_again(ops: Ops) -> None:
+    """Review 2 of DFXswiss/agent#2414 (`store.operating`): a review subagent whose turn ended while an operation of the
+    task is still pending - the full suite of the run's step 0b, longer than `REVIEW_IDLE` - is not ended; once the
+    operation ended, the quiet task's run is ordered again."""
+    task, session, _repo, now, job = _first_job(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    helper = _helper(ops, session, now)
+    _ended(ops, helper, "idle", now + timedelta(minutes=1))
+    operation = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'test.run', 'executing', %s"
+        " FROM hub.session WHERE id = %s",
+        operation,
+        now,
+        session,  # an operation of the task (`store.operating` reads the task, not the session)
+    )
+    assert _sweep(ops, now + machine.REVIEW_IDLE * 3) == 0  # the run's test run has not ended
+    ops.desk.execute("UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE id = %s", now, operation)
+    assert _sweep(ops, now + machine.REVIEW_IDLE * 3) == 1
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.order.kind, state.tries) == ("review_1", 2)
+
+
 def test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_records(ops: Ops) -> None:
     """`records_decide` and `pull_records_closing` on (the test hub's state): the review rows of the head come from
     review records and name no comment (`comment_id` NULL); the closing job names no closing comment and no comment

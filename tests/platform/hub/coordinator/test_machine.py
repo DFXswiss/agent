@@ -1920,6 +1920,9 @@ def test_a_review_run_that_ended_without_a_result_is_started_again() -> None:
     # a subagent of the task runs (the review): the machine waits for it
     running = replace(quiet, helper_busy_since=NOW, helper_quiet_since=NOW + timedelta(minutes=1))
     assert step(running, ordered, machine.REVIEW_IDLE * 3) == ordered
+    # Review 2 of #2414: an operation of the task has not ended (the full suite of step 0b): the run is not ended
+    operating = replace(quiet, operating=True)
+    assert step(operating, ordered, machine.REVIEW_IDLE * 3) == ordered
     # its turn ended without an answer at +20 minutes: started again `REVIEW_IDLE` after that
     ended = replace(quiet, helper_quiet_since=NOW + timedelta(minutes=20))
     assert step(ended, ordered, timedelta(minutes=20) + machine.REVIEW_IDLE) == ordered
@@ -2015,7 +2018,8 @@ def test_an_interrupted_job_is_offered_again_to_the_next_session() -> None:
     again = step(red, ordered, timedelta(minutes=12))
     assert again.order is not None
     # ADR-1478: the light checks were dispatched on this head with the first job; the job offered again names none
-    assert (again.order.light, again.order.branch, again.order.base, again.lit) == ((), None, None, True)
+    assert (again.order.light, again.lit) == ((), True)
+    assert (again.order.branch, again.order.base) == (ordered.order.branch, ordered.order.base)
     assert (again.step, again.order.kind, again.order.run, again.tries, again.rounds) == (
         ordered.step,
         "review_1",
@@ -2038,6 +2042,17 @@ def test_an_interrupted_job_is_offered_again_to_the_next_session() -> None:
     assert moved.order.kind == "review_2"  # the head carries the result: the next job
     closing = replace(ordered, step=machine.CLOSING, order=replace(ordered.order, kind=machine.CLOSING))
     assert machine._interrupted(waits, closing, NOW, make_id) == closing
+    # Review 2 of #2414: a `review_2` job offered again keeps its base, so it names the same model and prompt
+    second_run = delivered(step(facts(review1=clean(1), base="develop"), State()))
+    assert second_run.order is not None
+    assert (second_run.order.kind, second_run.order.base) == ("review_2", "develop")
+    offered = step(facts(gone=True, review1=clean(1), base="develop"), second_run, timedelta(minutes=12))
+    assert offered.order is not None
+    assert (offered.order.kind, offered.order.base, offered.order.reoffered) == ("review_2", "develop", 1)
+    first_text = texts.text(second_run.order, "DFXswiss/agent", 7)
+    assert texts.text(offered.order, "DFXswiss/agent", 7) == first_text.replace(
+        str(second_run.order.id), str(offered.order.id)
+    )
 
 
 def test_a_fix_checks_job_compares_with_the_base_first() -> None:

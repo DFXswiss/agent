@@ -453,6 +453,10 @@ class Facts:
     """The task's newest main session ended at least ADR-1517's `GUARD_AFTER` ago, or the task has none
     (`store.gone`): a job delivered to a session that ended is offered again (module docstring, "An interrupted
     job")."""
+    operating: bool = False
+    """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - the
+    full suite of a `review_2` job's step 0b, for example - although no session runs, so a review run is not judged
+    ended (`_run_ended`)."""
 
     @property
     def labelled(self) -> bool:
@@ -933,9 +937,7 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
         woken=None,
         overdue=False,
         reoffered=order.reoffered + 1,
-        light=(),
-        branch=None,
-        base=None,
+        light=(),  # the light step reads only this; the base names a review's prompt and Review 2's model
     )
     return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())
 
@@ -1114,8 +1116,9 @@ def _run_ended(facts: Facts, began: datetime, now: datetime) -> bool:
     hub read the task's subagents, none of them runs, and `REVIEW_IDLE` passed since the job's delivery and since the
     newest state change of the task's main session or of a subagent - a subagent whose turn ended without an answer
     (the GitHub quota), or none started at all (a failed start). The session's turn has ended too: the machine decides
-    only then (`decide`)."""
-    if not facts.helpers_read or facts.helper_busy_since is not None:
+    only then (`decide`). An operation of the task that has not ended keeps the run open (`Facts.operating`): the
+    platform wakes the session when it ends, and `REVIEW_WAIT` still bounds the wait."""
+    if not facts.helpers_read or facts.helper_busy_since is not None or facts.operating:
         return False
     quiet = began if facts.helper_quiet_since is None else max(began, facts.helper_quiet_since)
     return now - quiet > REVIEW_IDLE

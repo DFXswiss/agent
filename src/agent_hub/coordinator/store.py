@@ -366,6 +366,20 @@ def helpers_of(connection: Connection, task_id: UUID) -> tuple[datetime | None, 
     return cast(datetime | None, row[0]), cast(datetime | None, row[1])
 
 
+_OPERATING = "SELECT EXISTS (SELECT 1 FROM hub.operation WHERE task_id = %s AND state = ANY(%s))"
+"""An operation of the task has not ended: the pending states of ADR-1517's guard (`openpulls.store._BUSY`)."""
+
+
+def operating(connection: Connection, task_id: UUID) -> bool:
+    """Whether an operation of the task is `accepted` or `executing` (`openpulls.store.PENDING_OPERATIONS`): the
+    session works on its job although no session runs, for example the full suite of a `review_2` job's step 0b, and
+    the platform wakes it when the operation ends (`machine.Facts.operating`, Review 2 of #2414)."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+
+    row = connection.execute(_OPERATING, (task_id, list(openpulls.PENDING_OPERATIONS))).fetchone()
+    return bool(row is not None and row[0])
+
+
 @dataclass(frozen=True)
 class Stepped:
     """One decision: the new step, and the device to tell of a new job (None: no new job, or no session runs)."""
@@ -512,6 +526,7 @@ def _facts_of(
         helpers_read=True,
         helper_busy_since=busy_since,
         helper_quiet_since=quiet_since,
+        operating=operating(connection, task_id),
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
         carriable=carriable,
         carry_on=carry_on,
