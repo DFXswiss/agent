@@ -23,27 +23,29 @@ in ascending `scope_seq` after a cursor, with the optional filters `kinds`, `tas
   `first_older_seq` the first older one of `any_epoch_kinds` through `event_kind_ref (kind, ref)`, so a pull that
   starts at the smaller of the two never walks the other events of older epochs.
 
-Segments (ADR-1191): a page is read in statements of at most `SEGMENT_EVENTS` events and about `SEGMENT_BYTES` each
-(`_segment`), so no statement reads more than a bounded number of rows, also when none of them is in memory. Before,
-one statement read the whole page: up to 1001 events that lie all over the table (the titles of a workgroup), and the
-rows of other kinds between them.
+Segments (ADR-1191): a page is read in statements that each read a bounded number of rows, also when none of them is
+in memory. Before, one statement read the whole page: up to 1001 events that lie all over the table (the titles of a
+workgroup), and the rows of other kinds between them.
 
-A segment first finds the positions of its events (`_Finder`), then reads exactly those rows:
+- By kind (`_by_kind`): at most `SEGMENT_EVENTS` events. Per kind the next positions come through an index that holds
+  the kind before the position, so it reads no event of another kind however rare the kind is, and then exactly those
+  rows are read: `event_scope_kind (scope_id, kind, scope_seq)` and `event_task_kind (task_id, scope_id, kind,
+  scope_seq)` (both with the epoch, migration 20261224191918_event_kind_order), `event_session_kind (session_id, kind,
+  scope_seq)` and, for the few events of a `ref`, `event_kind_ref (kind, ref)`. The first three answer from their
+  entries alone and in order. That is what keeps the plan: a search that also needs the table is planned by how many
+  events a scope, a task or a session has on average, and for a long one PostgreSQL then read and sorted all of them
+  before the first (1,344 ms for one task of 97,000 events).
+- By window (`_window`), for a read of a scope that names no kinds or all of `MASS_KINDS` (the device pull): the at most
+  `WINDOW_EVENTS` matching events among the next `WINDOW` positions of the scope, by its primary key; asking for each of
+  some 60 kinds would read a page of the index for each. A position holds one event at most, so whatever the plan, no
+  more rows than those are read. It may hold none (the event cleanups, `hub.event_pruned`, remove rows) or one the
+  read does not serve, so the end of a window says nothing about what follows: while the scope goes on behind it, the
+  page reads on, and behind a window without any match by kind, which jumps over a stretch of any length.
 
-- By kind (`_by_kind`): per kind the next positions through an index that holds the kind before the position, so it
-  reads no event of another kind however rare the kind is: `event_scope_kind (scope_id, kind, scope_seq)` and
-  `event_task_kind (task_id, scope_id, kind, scope_seq)` (both with the epoch, migration
-  20261224191918_event_kind_order), `event_session_kind (session_id, kind, scope_seq)` and, for the few events of a
-  `ref`, `event_kind_ref (kind, ref)`. The first three answer from their entries alone and in order. That is what keeps
-  the plan: a search that also needs the table is planned by how many events a scope, a task or a session has on
-  average, and for a long one PostgreSQL then read and sorted all of them before the first (1,344 ms for one task of
-  97,000 events).
-- In a window (`_in_window`), for a read of a scope that names no kinds or all of `MASS_KINDS` (the device pull): the
-  next `WINDOW` positions of the scope by its primary key. The positions of a scope have no gaps, so whatever the
-  plan, no more rows than those are read, and they lie side by side; asking for each of some 60 kinds would read a page
-  of the index for each. A window without a matching event ends this way of reading: the rest of the page is found by
-  kind, and at once, so a page is empty only when no event is left (but for a session's events of another scope or
-  task).
+A page ends only when it is certain whether a further matching event exists: a segment saw one, or the search by kind
+found none. So a cursor is None only at the end, and a page is empty only when nothing is left - but for a session's
+events: their index names neither scope nor task, so a page may pass only events of another scope or task and then
+answers empty, `short`, with the cursor it goes on from.
 
 The byte bound is a running sum over the segment (from the stored `size` of `ct` and the length of the header text, so
 no `ct` is loaded for the sum): only the events that begin within the bound leave the database, and always the first.
@@ -79,10 +81,12 @@ PAGE_SECONDS = 0.03
 page from memory never gets there; one whose rows come from the disk ends after fewer events instead of taking longer
 than the 100 ms of its call (ADR-1191 section 4: a smaller page)."""
 SEGMENT_EVENTS = 50
+"""The events one statement by kind reads at most: they lie apart, each a read of its own."""
+WINDOW_EVENTS = 100
+WINDOW = 2 * WINDOW_EVENTS
+"""The events one statement of a window reads at most, and the positions it looks through (module docstring)."""
 SEGMENT_BYTES = 256 * 1024
-"""The events and the stored event bytes one statement reads at most (beyond the segment's first event)."""
-WINDOW = 4 * SEGMENT_EVENTS
-"""The positions one statement looks through when it reads a scope in a window (module docstring, "Segments")."""
+"""The stored event bytes one statement reads at most (beyond the segment's first event)."""
 KINDS = frozenset(rule.kind for rule in KIND_RULES)
 """What a read without `kinds` looks for, less the watched ones. Stored events of a removed kind
 (`subscription.address`, ADR-1892 section 6c) are not served: no client reads them, and a read that names such a kind is
@@ -184,37 +188,38 @@ def read_events(
     window = search.dense()
     # newest first the window lies below the head, whatever `before` names above it
     present = head(connection, scope_id) if with_head or (window and backwards) else 0
-    find = _in_window(search) if window else _by_kind(search)
+    find = _by_kind(search)
     taken: list[tuple[Any, ...]] = []
-    used, more = 0, True
+    used, full = 0, False
     position = after if before is None else min(before, present + 1) if window else before
-    due = True  # whatever the time: a page without an event must mean that none is left (the device pull relies on it)
-    while more and len(taken) < limit and (due or (used < max_bytes and clock() < until)):
-        rows = _segment(
-            connection,
-            find,
-            position,
-            count=limit - len(taken),
-            max_bytes=min(max_bytes - used, SEGMENT_BYTES),
-        )
-        more = False
+    # `more`: a matching event may lie beyond `position`; `certain`: that is known, and only then the page may end
+    more, certain = True, False
+    while more:
+        room = not full and len(taken) < limit and used < max_bytes and clock() < until
+        if certain and not room:
+            break
+        window = window and (room or not taken)  # a page that only asks what follows asks by kind
+        count, bound = max(limit - len(taken), 1), max(min(max_bytes - used, SEGMENT_BYTES), 0)
+        begun, goes_on = position, False
+        if window:
+            rows, goes_on = _window(connection, search, position, count=count, max_bytes=bound)
+        else:
+            rows = _segment(connection, find, position, count=count, max_bytes=bound)
+        more, certain = False, True
         for row in rows:
             seq, size, followed = row[0], row[5], row[6]
-            if size is not None:  # else a position without a matching event (`_segment`): passed over
-                if taken and used + size > max_bytes:
-                    more = True
+            if size is not None:  # else a position whose event does not match (`_segment`): passed over
+                if taken and (len(taken) >= limit or used + size > max_bytes):
+                    more = full = True
                     break
                 taken.append(row[:5])
                 used += size
             more, position = followed, seq
-        else:
-            due = window and not taken
-            if due:
-                window, find = False, _by_kind(search)
-            continue
-        break
+        if goes_on and not more:  # the window is read to its end, the scope is not
+            position = begun - WINDOW if backwards else begun + WINDOW
+            more, certain, window = True, False, bool(rows)
     page = [stored_json(row) for row in taken]
-    last = position if more else None
+    last = None if not more else int(taken[-1][0]) if taken else position
     short = more and len(page) < limit
     if before is not None:
         return EventPage(page, None, present, next_before=last, backwards=True, short=short, size=used)
@@ -278,15 +283,19 @@ class _Search:
             "any_epoch_kinds": sorted(self.any_epoch_kinds),
         }
 
-    def epochs(self) -> list[str]:
-        """The condition of the epoch, none when every epoch matches (each is at least 1, `hub.event` CHECK). `+ 0`: a
-        filter, not a range of `event_scope_epoch`; that index would read every later event of the held epochs and sort
-        them, while the filter passes almost every row after `first_seq` (module docstring)."""
+    def epochs(self, of: str = "") -> list[str]:
+        """The condition of the epoch (of the columns of the row `of`), none when every epoch matches (each is at least
+        1, `hub.event` CHECK). `+ 0`: a filter, not a range of `event_scope_epoch`; that index would read every later
+        event of the held epochs and sort them, while the filter passes almost every row after `first_seq` (module
+        docstring)."""
         if self.min_epoch <= 1:
             return []
         if self.any_epoch_kinds:
-            return ["(epoch + 0 >= %(min_epoch)s OR kind = ANY(%(any_epoch_kinds)s))"]
-        return ["epoch + 0 >= %(min_epoch)s"]
+            return [f"({of}epoch + 0 >= %(min_epoch)s OR {of}kind = ANY(%(any_epoch_kinds)s))"]
+        return [f"{of}epoch + 0 >= %(min_epoch)s"]
+
+    def order(self) -> str:
+        return "scope_seq DESC" if self.backwards else "scope_seq"
 
 
 @dataclass(frozen=True)
@@ -298,11 +307,6 @@ class _Finder:
     params: dict[str, Any]
     order: str
     joined: str
-
-
-def _finder(search: _Search, sql: str, joined: list[str]) -> _Finder:
-    order = "scope_seq DESC" if search.backwards else "scope_seq"
-    return _Finder(sql, search.params(), order, "".join(f" AND {clause}" for clause in joined))
 
 
 def _by_kind(search: _Search) -> _Finder:
@@ -317,9 +321,10 @@ def _by_kind(search: _Search) -> _Finder:
         if search.session is not None:
             clauses.append("session_id IS NOT DISTINCT FROM %(session)s")
     elif search.session is not None:
-        # `event_session_kind` holds neither the scope nor the task: the event of each position is checked for them
+        # `event_session_kind` holds neither the scope nor the task: a position may be one of the session's events in
+        # another scope, where this scope has any other event, so that event is checked for everything asked
         clauses = ["session_id = %(session)s"]
-        joined = ["e.session_id = %(session)s"]
+        joined = ["e.session_id = %(session)s", "e.kind = ANY(%(kinds)s)", *search.epochs("e.")]
         if search.task is not None:
             joined.append("e.task_id = %(task)s")
     elif search.task is not None:
@@ -327,32 +332,45 @@ def _by_kind(search: _Search) -> _Finder:
     else:
         clauses = ["scope_id = %(scope)s"]
     clauses += [*search.epochs(), "scope_seq < %(at)s" if search.backwards else "scope_seq > %(at)s"]
-    order = "scope_seq DESC" if search.backwards else "scope_seq"
+    order = search.order()
     sql = (
         "SELECT DISTINCT of_kind.scope_seq FROM unnest(%(kinds)s::text[]) AS wanted(kind) CROSS JOIN LATERAL ("
         f"SELECT scope_seq FROM hub.event WHERE kind = wanted.kind AND {' AND '.join(clauses)}"
         f" ORDER BY {order} LIMIT {SEGMENT_EVENTS + 1}) AS of_kind ORDER BY of_kind.{order} LIMIT {SEGMENT_EVENTS + 1}"
     )
-    return _finder(search, sql, joined)
+    return _Finder(sql, search.params(), order, " AND ".join(joined) or "TRUE")
 
 
-def _in_window(search: _Search) -> _Finder:
-    """The matching positions among the next `WINDOW` of the scope, and the last of the window while the scope goes on
-    behind it: where the next statement begins, passed over by `_segment` when its event does not match."""
-    own = ["kind = ANY(%(kinds)s)", *search.epochs()]
+def _window(
+    connection: Connection, search: _Search, position: int, *, count: int, max_bytes: int
+) -> tuple[list[tuple[Any, ...]], bool]:
+    """The rows (as `_segment`, every one a match) among the `WINDOW` positions beyond `position`: at most `count` and
+    `WINDOW_EVENTS` of them, those that begin within `max_bytes` and always the first; and whether the scope goes on
+    behind the window. One row always comes back, without an event when none matches."""
+    order = search.order()
     if search.backwards:
-        order, end = "scope_seq DESC", f"%(at)s::bigint - {WINDOW}"
-        inside, further = f"scope_seq < %(at)s AND scope_seq >= {end}", f"{end} > 1"
+        inside, goes_on = "scope_seq < %(at)s AND scope_seq >= %(end)s", "%(end)s::bigint > 1"
     else:
-        order, end = "scope_seq", f"%(at)s::bigint + {WINDOW}"
-        inside = f"scope_seq > %(at)s AND scope_seq <= {end}"
-        further = f"{end} < (SELECT seq FROM hub.scope_head WHERE scope_id = %(scope)s)"
-    sql = (
-        f"(SELECT scope_seq FROM hub.event WHERE scope_id = %(scope)s AND {inside} AND {' AND '.join(own)}"
-        f" ORDER BY {order} LIMIT {SEGMENT_EVENTS + 1}) UNION SELECT {end} WHERE {further}"
-        f" ORDER BY {order} LIMIT {SEGMENT_EVENTS + 1}"
-    )
-    return _finder(search, sql, own)
+        inside = "scope_seq > %(at)s AND scope_seq <= %(end)s"
+        goes_on = "coalesce((SELECT seq FROM hub.scope_head WHERE scope_id = %(scope)s), 0) > %(end)s::bigint"
+    where = " AND ".join(["scope_id = %(scope)s", inside, "kind = ANY(%(kinds)s)", *search.epochs()])
+    rows = connection.execute(
+        "SELECT scope_seq, received_at, header_text, ct, sig, bytes, followed, goes_on"
+        f" FROM (SELECT {goes_on} AS goes_on) AS scope LEFT JOIN ("
+        "SELECT found.*, row_number() OVER w AS n, lead(scope_seq) OVER w IS NOT NULL AS followed,"
+        f" sum(bytes) OVER (ORDER BY {order} ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS before"
+        f" FROM (SELECT scope_seq, received_at, header_text, ct, sig, {_SIZE} AS bytes FROM hub.event WHERE {where}"
+        f" ORDER BY {order} LIMIT %(count)s + 1) AS found WINDOW w AS (ORDER BY {order})"
+        f") AS candidate ON coalesce(before, 0) <= %(max_bytes)s AND n <= %(count)s ORDER BY {order}",
+        {
+            **search.params(),
+            "at": position,
+            "end": position - WINDOW if search.backwards else position + WINDOW,
+            "max_bytes": max_bytes,
+            "count": min(count, WINDOW_EVENTS),
+        },
+    ).fetchall()
+    return [row for row in rows if row[0] is not None], bool(rows[0][7])
 
 
 def _segment(
@@ -360,16 +378,20 @@ def _segment(
 ) -> list[tuple[Any, ...]]:
     """The next rows `(scope_seq, received_at, header_text, ct, sig, bytes, followed)` of a page beyond `position`: at
     most `count` and `SEGMENT_EVENTS` of them, those that begin within `max_bytes` and always the first; `followed`
-    tells whether a further position was found behind the row. A position whose event does not match (the end of a
-    window, a session named in two scopes) comes with NULL as `bytes`: the page passes it by and loses nothing."""
+    tells whether a further position was found behind the row. A position whose event does not match (a session's in
+    another scope or task) comes with NULL as `bytes`: the page passes it by and loses nothing. `OFFSET 0` keeps what
+    the event must have as well out of its lookup: it is found by its position alone, never by a search through every
+    event of its session or kind."""
     order = f"found.{find.order}"
     return connection.execute(
         "SELECT scope_seq, received_at, header_text, ct, sig, bytes, followed FROM ("
         f"SELECT found.scope_seq, received_at, header_text, ct, sig, {_SIZE} AS bytes,"
         f" sum({_SIZE}) OVER (ORDER BY {order} ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS before,"
         " row_number() OVER w AS n, lead(found.scope_seq) OVER w IS NOT NULL AS followed"
-        f" FROM ({find.sql}) AS found LEFT JOIN hub.event e"
-        f" ON e.scope_id = %(scope)s AND e.scope_seq = found.scope_seq{find.joined} WINDOW w AS (ORDER BY {order})"
+        f" FROM ({find.sql}) AS found LEFT JOIN LATERAL ("
+        "SELECT kind, epoch, task_id, session_id, received_at, header_text, ct, sig, size FROM hub.event"
+        f" WHERE scope_id = %(scope)s AND scope_seq = found.scope_seq OFFSET 0) AS e ON {find.joined}"
+        f" WINDOW w AS (ORDER BY {order})"
         f") AS candidate WHERE coalesce(before, 0) <= %(max_bytes)s AND n <= %(count)s ORDER BY {find.order}",
         {**find.params, "at": position, "max_bytes": max_bytes, "count": min(count, SEGMENT_EVENTS)},
     ).fetchall()

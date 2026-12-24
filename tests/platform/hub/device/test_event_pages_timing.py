@@ -2,10 +2,11 @@
 every single request within 100 ms at the hub, and so every statement behind it.
 
 The volume (`SEED`): `ROWS` events of one workgroup scope beyond the scene's own, copies of one stored event with their
-own position, kind, task, session, `ref` and content. One task and one session hold a fifth of them, the others are
-spread over many; most events are of the kinds a running session writes, and one in a hundred is a title, an
-operation's parameters or a whiteboard entry, so the kinds a view asks for lie far apart; one in fifty has a content of
-`LARGE` bytes.
+own position, kind, task, session, `ref` and content. `FOREIGN` other scopes receive as many at the same time, so the
+rows of a scope lie between those of others, as in production, and never side by side. One task and one session hold a
+fifth of the scope's events, the others are spread over many; most events are of the kinds a running session writes, and
+one in a hundred is a title, an operation's parameters or a whiteboard entry, so the kinds a view asks for lie far
+apart; one in fifty has a content of `LARGE` bytes.
 
 Measured by the hub's own timer (`agent_hub.http.timing`, the line `hub.request ... ms=`, section 2): each case is read
 page by page as its reader does until `limit` events are held or the scope ends, `RUNS` times, so the connections of the
@@ -34,7 +35,8 @@ from tests.platform.hub.quiet import quiet
 
 pytestmark = pytest.mark.timing
 
-ROWS = 500_000
+ROWS = 200_000
+FOREIGN = 2
 LARGE = 60_000
 RUNS = 20
 BOUND_MS = 100.0
@@ -47,9 +49,11 @@ HUB_LINE = re.compile(
 SEED = """
 INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id, author_kind,
   kind, ref, epoch, ts, lh, header_text, ct, sig, size, origin_device_id, origin_seq, received_at)
-SELECT t.scope_id, h.seq + g, gen_random_uuid(), t.scope, t.org_id, t.wg_id,
-  CASE WHEN g %% 5 = 0 THEN %(task)s::uuid ELSE md5('t' || g / 200)::uuid END,
-  CASE WHEN g %% 5 = 0 THEN %(session)s::uuid ELSE md5('s' || g / 100)::uuid END,
+SELECT p.scope_id, h.seq + g, gen_random_uuid(), t.scope, t.org_id, p.scope_id,
+  CASE WHEN g %% 5 = 0 AND p.scope_id = h.scope_id THEN %(task)s::uuid
+    ELSE md5(p.scope_id || 't' || g / 200)::uuid END,
+  CASE WHEN g %% 5 = 0 AND p.scope_id = h.scope_id THEN %(session)s::uuid
+    ELSE md5(p.scope_id || 's' || g / 100)::uuid END,
   t.author_id, t.author_kind,
   CASE WHEN g %% 100 = 0 THEN (ARRAY['task.meta', 'operation.params', 'whiteboard.entry'])[1 + (g / 100) %% 3]
     ELSE (ARRAY['session.tool', 'session.hook', 'session.output', 'session.file', 'workvm.run', 'prompt'])[1 + g %% 6]
@@ -58,7 +62,8 @@ SELECT t.scope_id, h.seq + g, gen_random_uuid(), t.scope, t.org_id, t.wg_id,
   t.epoch, t.ts, t.lh, t.header_text, c.ct, t.sig, octet_length(c.ct), NULL, NULL, t.received_at
 FROM hub.scope_head h
   JOIN LATERAL (SELECT * FROM hub.event e WHERE e.scope_id = h.scope_id ORDER BY e.scope_seq DESC LIMIT 1) t ON true
-  CROSS JOIN generate_series(1, %(rows)s) g
+  CROSS JOIN (SELECT n AS g, s.scope_id FROM generate_series(1, %(rows)s) AS n
+    CROSS JOIN unnest(%(scope)s || %(foreign)s::uuid[]) AS s(scope_id) ORDER BY n) p
   CROSS JOIN LATERAL (SELECT decode(repeat(md5(g::text),
     CASE WHEN g %% 50 = 5 THEN %(large)s / 16 ELSE 10 + g %% 60 END), 'hex') AS ct) c
 WHERE h.scope_id = %(scope)s
@@ -72,7 +77,9 @@ def scene(world: World, migrated_db: HubDatabase) -> Scene:
     (`tests/platform/hub/statement_budget.py`): the test's own SQL, not hub work."""
     found = org_device_scene(world)
     assert found.post(found.writer, found.wg_event(found.writer)).status_code == 200
-    given = {"rows": ROWS, "large": LARGE, "scope": UUID(found.wg), "task": TASK, "session": SESSION}
+    foreign = [uuid4() for _ in range(FOREIGN)]
+    given: dict[str, Any] = {"rows": ROWS, "large": LARGE, "scope": UUID(found.wg), "foreign": foreign}
+    given |= {"task": TASK, "session": SESSION}
     with statement_budget.fixture_setup("scene"), world.hub.pool.connection() as connection, connection.transaction():
         connection.execute(SEED, given)
         connection.execute(HEAD, given)
@@ -123,6 +130,7 @@ READS: dict[str, dict[str, Any]] = {
     "every kind, backwards": {"before": NEWEST, "limit": 1000},
 }
 PULLS: dict[str, dict[str, Any]] = {
+    "the runner's pull, 20 new events": {"after": ROWS - 20, "limit": 200},
     "the runner's pull, far behind": {"after": 100, "limit": 200},
     "the runner's pull, large pages": {"after": ROWS // 2, "limit": 1000},
     "the begin's kinds": {"after": 0, "kinds": "task.meta,whiteboard.entry", "limit": 1000},

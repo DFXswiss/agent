@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.device import pull, routes
@@ -14,6 +15,7 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.events.test_page_bytes import sized
+from tests.platform.hub.events.test_read_segments import STRETCHES, layout
 from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.orgs.support import World, new_id
 
@@ -217,6 +219,28 @@ def test_a_pull_ends_when_its_time_is_over(world: World, fleet: Fleet, monkeypat
         heads.update(dict(found))
     assert [{scope for scope, _ in found} for found in answers] == [{scene.wg}, {scene.org}]
     assert [item for found in answers for item in found] == whole
+
+
+@pytest.mark.parametrize("name", STRETCHES)
+def test_a_pull_reads_on_behind_a_stretch_of_other_events(
+    world: World, fleet: Fleet, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A stretch of the workgroup's scope without an event a device reads (other kinds, removed rows) ends no scope: the
+    pull says `more` until the device holds every event behind it, also once its time is over."""
+    scene = org_device_scene(world)
+    layout(owner, scene.wg, STRETCHES[name])
+    client = fleet.client(scene.device)
+    expected = [n for n, kind in enumerate(STRETCHES[name], 1) if kind in pull.WG_KINDS]
+    for seconds, limit in ((pull.PAGE_SECONDS, 200), (-1.0, 200), (-1.0, 50)):
+        monkeypatch.setattr(pull, "PAGE_SECONDS", seconds)
+        held, more = [0], True
+        while more:
+            params = {"cursor": f"{scene.wg}:{held[-1]}", "limit": str(limit)}
+            answer = client.get("/v1/device/pull", params=params, extensions={"contract": False}).json()
+            found, more = [item["scope_seq"] for item in answer["events"]], answer["more"]
+            assert found
+            held += found
+        assert held[1:] == expected
 
 
 def test_pull_a_kind_with_an_underscore(world: World, fleet: Fleet) -> None:
