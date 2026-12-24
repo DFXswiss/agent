@@ -9,14 +9,14 @@ extension point `<area>/device_state.py:SECTION`).
   (PR-2279) is the hub's switch of that name, which the device's rule of pull request texts takes
   (`agent_runner.github.pull_page.publish`); `finding_classes` (ADR-2294) is the hub's switch of that name, with
   which the guard's code on the device reads the review comments (`agent_runner.github.review_once.take`);
-  `pull_records`, `task_todos`, `records_decide` and `pull_records_all_repositories` are the hub's switches of those
-  names, which with `finding_classes` state the session rules (`agent_runner.rules.switches.take`,
-  `agent_guest.harness.switched`). Beside them the flags
+  `pull_records`, `task_todos` and `records_decide` are the hub's switches of those names, which with `finding_classes`
+  state the session rules (`agent_runner.rules.switches.take`, `agent_guest.harness.switched`). Beside them the flags
   of the kinds of record built behind a switch of their own (`agent_hub.records.kinds`): `local_ci_record` and
   `release_record` (`kinds.stored`: the hub stores records of the kind) and `local_ci_decides` (`kinds.decides`: the
   record alone counts); the runner sends the kind's facts and reads its records only while they are true
   (`agent_runner.operations.record_kinds`), so with a switch off a device sends what it sent before. A runner that gets
   no section (an older hub) does no local pre-check and shows the limits as unknown.
+  `pull_records_all_repositories` is the hub's switch of that name, which states the session rules as well.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed
@@ -33,16 +33,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_hub import features as hub_features
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.features import (
-    FINDING_CLASSES,
-    PULL_PAGE_LINK,
-    PULL_RECORDS,
-    PULL_RECORDS_ALL_REPOSITORIES,
-    RECORDS_DECIDE,
-    TASK_TODOS,
-)
+from agent_hub.features import FINDING_CLASSES, PULL_PAGE_LINK, PULL_RECORDS, RECORDS_DECIDE, TASK_TODOS
 from agent_hub.operations import releases, remote
 from agent_hub.records import kinds
 
@@ -105,7 +99,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "local_ci_decides": kinds.decides(request.config.features, "local_ci"),
             "release_record": kinds.stored(request.config.features, "release"),
             # the records of the pull requests outside the core repositories (`agent_hub.records.outside`)
-            "pull_records_all_repositories": request.config.features.enabled(PULL_RECORDS_ALL_REPOSITORIES),
+            "pull_records_all_repositories": request.config.features.enabled(
+                hub_features.PULL_RECORDS_ALL_REPOSITORIES
+            ),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
         "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,
