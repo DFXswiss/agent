@@ -19,12 +19,15 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from agent_runner import sealfile
 from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, stream, target
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import Target
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.workvm import resultfiles
 from tests.platform.runner.runplace.test_source_bounds import End as Socket
 
 SESSION, TASK, OPERATION, PLACEMENT, SOURCE, OWN, ORG, WG = (
@@ -706,3 +709,49 @@ def test_the_lease_is_reported_while_the_vm_starts_and_stops_with_a_refusal(tmp_
     assert hub.events[0] == "alive"
     assert hub.events[-1] == "refused"
     assert all(event == "alive" for event in hub.events[:-1])
+
+
+def test_the_kept_files_follow_the_result_until_taken_and_go_with_it(tmp_path: Path) -> None:
+    """ADR-2488: the sealed parts are offered after the result, again on every offer, and dropped once taken."""
+    root = resultfiles.directory(tmp_path / "tmp")
+    root.mkdir()
+    parts = root / f"{PLACEMENT}.{TASK}.parts"
+    parts.write_bytes(b"x" * seal.PART_CT_BYTES + b"rest")
+    broken, taken = Socket([]), Socket([stream.TAKEN])
+    made, _logs = make(tmp_path, Hub([{}]), connect=streams(broken, taken))
+    made.scratch = tmp_path / "tmp"
+    made.kept.add(PLACEMENT)
+    until = {"state": "ended", "go": False, "keep_until": (NOW + timedelta(minutes=3)).isoformat()}
+    asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer=until))
+    for socket in (broken, taken):
+        assert [bytes(record)[:1] for record in socket.sent] == [  # type: ignore[arg-type]
+            stream.RESULT,
+            stream.PART,
+            stream.PART,
+            stream.DONE,
+        ]
+    assert not parts.exists()
+
+
+def test_a_start_removes_the_files_of_results_it_no_longer_keeps(tmp_path: Path) -> None:
+    kept, gone = (tmp_path / f"{placement}.{TASK}.parts" for placement in (PLACEMENT, OPERATION))
+    for path in (kept, gone):
+        path.write_bytes(b"x")
+    target._remove_parts(tmp_path, None, {PLACEMENT})
+    assert (kept.exists(), gone.exists()) == (True, False)
+
+
+def test_an_archive_that_does_not_open_leaves_no_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    archive = tmp_path / "files.tar"
+    with sealfile.open_write(archive) as out:
+        out.write(b"archive")
+
+    def broken(*_args: Any) -> bytes:
+        raise CryptoError("size_exceeded")
+
+    monkeypatch.setattr(seal, "seal_part", broken)
+    made, logs = make(tmp_path, Hub([{}]))
+    made.scratch = tmp_path / "tmp"
+    assert asyncio.run(made._seal_files(ORDER, archive)) is None
+    assert logs == [f"runner.runplace files_failed placement_id={PLACEMENT} error=CryptoError"]
+    assert list(resultfiles.directory(made.scratch).iterdir()) == []

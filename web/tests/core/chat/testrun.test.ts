@@ -129,6 +129,31 @@ describe('the lifetime of a run (ADR-1849)', () => {
   });
 });
 
+describe('the result files of a run (ADR-2488)', () => {
+  const files = { count: 2, bytes: 10, missing_count: 1, reason: null, kept_until: '2026-12-25T09:30:00.000Z' };
+  const from = { run_id: 'tr-0123456789ab', present: false, count: 0, missing_count: 0, reason: null };
+
+  it('accepts a result with its files and the earlier runs', () => {
+    const whole = result({ files, files_from: [from, { ...from, present: true, reason: 'limit' }] });
+    expect(parseTestRunResult(whole)).toEqual(whole);
+    expect(parseTestRunResult(result({ files: { ...files, reason: 'not_kept', kept_until: null } }))).not.toBeNull();
+  });
+
+  it.each([
+    ['a path', { files: { ...files, entries: [] } }],
+    ['an unknown reason', { files: { ...files, reason: 'other' } }],
+    ['no list of runs', { files_from: from }],
+    ['a run of another form', { files_from: [{ ...from, run_id: 'j-0123456789ab' }] }],
+    ['too many runs', { files_from: Array.from({ length: 33 }, () => from) }],
+  ])('refuses a result with %s', (_, value) => {
+    expect(parseTestRunResult(result(value))).toBeNull();
+  });
+
+  it('refuses an event body with files: the event test.run carries none', () => {
+    expect(parseTestRun({ ...body(), files })).toBeNull();
+  });
+});
+
 describe('shownRun', () => {
   const failed = { state: 'failed', error_code: 'device_failed' };
   const running = body({ state: 'running', reason: null });

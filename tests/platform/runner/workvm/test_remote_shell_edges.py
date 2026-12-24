@@ -97,6 +97,7 @@ def argv_of(kind: str) -> list[str]:
         "memory": ["sudo", "-n", HELPER, "memory", JOBS[0]],
         "crypt": ["sudo", "-n", HELPER, "crypt", "3"],
         "packfile": ["sudo", "-n", HELPER, "packfile", "/workspace/out", "result.json"],
+        "collect": jobs.collect_argv(20, 1024),
         "browser.call": ["sudo", "-n", browser_helper.HELPER, "call"],
         "browser.selftest": ["sudo", "-n", browser_helper.HELPER, "selftest"],
     }[kind]
@@ -237,7 +238,7 @@ def test_an_opener_that_fails_drops_no_stream_of_another_call(tmp_path: Path) ->
             await shell.close()
 
     version, listed = asyncio.run(scene())
-    assert jobs.helper_version(version) == 7
+    assert jobs.helper_version(version) == jobs.HELPER_VERSION
     assert jobs.parse_list(listed) == []
     assert opens[0] == 2
     assert hub.streams == 1

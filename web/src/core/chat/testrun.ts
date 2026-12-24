@@ -64,6 +64,10 @@ export interface TestSummary {
   readonly errors: number | null;
 }
 
+/** Why no result file of a run is kept (`test_run_files_reason`, ADR-2488). */
+export const FILES_REASONS = ['limit', 'task_limit', 'not_collected', 'not_kept'] as const;
+export type FilesReason = (typeof FILES_REASONS)[number];
+
 /** `result_test_run`: the result of the operation. */
 export interface TestRunResult {
   readonly run_id: string;
@@ -81,6 +85,28 @@ export interface TestRunResult {
   readonly resources?: WorkvmResources;
   /** The hard lifetime of the run's VM while the hub names one (optional, ADR-1849). */
   readonly lifetime?: TestRunLifetime;
+  /** The result files the run handed over (optional, ADR-2488). */
+  readonly files?: TestRunFiles;
+  /** The earlier runs whose files it got, one entry per named run (optional, ADR-2488). */
+  readonly files_from?: readonly TestRunFrom[];
+}
+
+/** `stored_test_run_files` (ADR-2488): the counts; the hub stores no path and no hash. */
+export interface TestRunFiles {
+  readonly count: number;
+  readonly bytes: number;
+  readonly missing_count: number;
+  readonly reason: FilesReason | null;
+  readonly kept_until: string | null;
+}
+
+/** One entry of `test_run_files_from`; `present` false: the device keeps no files of that run for this task. */
+export interface TestRunFrom {
+  readonly run_id: string;
+  readonly present: boolean;
+  readonly count: number;
+  readonly missing_count: number;
+  readonly reason: FilesReason | null;
 }
 
 /** `test_run_lifetime` (ADR-1849): the bound from the VM's allocation, its deadline, whether it ended the run and
@@ -94,7 +120,7 @@ export interface TestRunLifetime {
 
 /** `body_test_run`: the result fields plus the run's parameters and times; `command` is the program name only since
  * 2026-12-12, with the whole command's measures (`CommandMeasures`). */
-export interface TestRun extends Omit<TestRunResult, 'lifetime'>, CommandMeasures {
+export interface TestRun extends Omit<TestRunResult, 'lifetime' | 'files' | 'files_from'>, CommandMeasures {
   readonly operation_id: string;
   readonly kind: TestKind;
   readonly command: string;
@@ -125,8 +151,31 @@ const LIFETIME_SHAPE: Readonly<Record<keyof TestRunLifetime, Check>> = {
 
 const lifetime: Check = (value) => matches(value, LIFETIME_SHAPE);
 
-const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources' | 'tail' | 'lifetime'>, Check>> = {
-  run_id: pattern(/^tr-[0-9a-f]{12}$/),
+const RUN_ID = pattern(/^tr-[0-9a-f]{12}$/);
+const filesReason = nullable(oneOf(...FILES_REASONS));
+
+const FILES_SHAPE: Readonly<Record<keyof TestRunFiles, Check>> = {
+  count,
+  bytes: count,
+  missing_count: count,
+  reason: filesReason,
+  kept_until: nullable(time),
+};
+
+const FROM_SHAPE: Readonly<Record<keyof TestRunFrom, Check>> = {
+  run_id: RUN_ID,
+  present: flag,
+  count,
+  missing_count: count,
+  reason: filesReason,
+};
+
+const files: Check = (value) => matches(value, FILES_SHAPE);
+const filesFrom: Check = (value) =>
+  Array.isArray(value) && value.length <= 32 && value.every((item) => matches(item, FROM_SHAPE));
+
+const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources' | 'tail' | 'lifetime' | 'files' | 'files_from'>, Check>> = {
+  run_id: RUN_ID,
   state: oneOf(...TEST_STATES),
   exit_code: nullable(integer(0, 255)),
   duration_ms: count,
@@ -137,8 +186,9 @@ const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources' | '
 };
 
 const OPTIONAL = { resources, tail: text(8192) };
-/** The optional fields of the operation's result: the event `test.run` carries no `lifetime` (`body_test_run`). */
-const RESULT_OPTIONAL = { ...OPTIONAL, lifetime };
+/** The optional fields of the operation's result: the event `test.run` carries neither `lifetime` nor the files
+ * (`body_test_run`). */
+const RESULT_OPTIONAL = { ...OPTIONAL, lifetime, files, files_from: filesFrom };
 
 const PACKAGE_FIELDS = ['cpus', 'memory_mib', 'disk_gib'] as const;
 const RUN_OPTIONAL = {

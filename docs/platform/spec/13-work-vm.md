@@ -567,6 +567,9 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
   A refusal ends with exit
   code 2; `pack` beyond its entries or bytes with exit code 3 (`jobs.PACK_TOO_LARGE`, helper version 3, ADR-524).
+- `collect FILES BYTES` (helper version 8, ADR-2488; a JSON list of paths relative to `/workspace` on stdin): the pack tar of exactly the named files and folders, also git-ignored ones.
+  No link is followed, neither at the end nor on the way of a path; a link, a special file and a protected name are in `excluded`, a path with nothing there as well.
+  Beyond `FILES` files or `BYTES` bytes it ends with exit code 3 like `pack`.
 - `memory ID` (helper version 5) (JOB-TIMELINE, ADR-059 addendum 8): `_run` starts a sampler beside the command that writes, every
   `MEMORY_INTERVAL` = 5 s from the start of the command to its end, one JSON line to `/var/lib/workvm/jobs/ID/
   memory.jsonl`: the job's cgroup `memory.current` and `cpu.stat usage_usec`, the VM's `MemAvailable` and its memory
@@ -1368,7 +1371,8 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - Params: `kind` (`lint`, `format`, `unit`, `integration`, `security`, `custom`), `command` (1–65536 characters, run
   as `bash -lc` as root like `workvm_exec`), `cwd` (absolute, default `/workspace`), `timeout_seconds` (1–86400,
   default 3600), `cpus` (optional and, when named, 1 (`work_vm_cpus`): the run VM is a work VM of 1 core, 2 GiB RAM and 15 GiB disk, §2 and §12.0b; any other value and a `size` are `vm_size_invalid` with the sentence `work_vm.message`; with neither it nor a declaration of `command` the run gets 1 core, §2), `vault` (ADR-904
-  stage S1c: vault items as in §3, `workvm_exec`; tool `test_env` for an environment variable, `vm_file` for a file).
+  stage S1c: vault items as in §3, `workvm_exec`; tool `test_env` for an environment variable, `vm_file` for a file),
+  `files` and `files_from` (optional: result files, §12.2c).
 - Vault items (`vault`, [ADR-101](../adr/101-agent-vault.md) section S1c): asked from the hub before the run VM is
   obtained, without opening any (`vault.vm.precheck`), so a refusal (`rights_denied`, `not_found`, `params_invalid`;
   `hub_unreachable` retryable) fails the operation with its reason and no VM is used.
@@ -1386,7 +1390,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   failed, skipped, errors}` from the last recognised summary line of the tail: pytest, vitest/jest, go test, cargo
   test, mocha, ESLint/ruff problems; else null), `log` (`log_ref` or null without output), `tail` (last ≤ 8192
   characters), `reason` (`credit_exhausted`, `restart`, `start_failed`, `transfer_failed`, `vm_lost`, `cancelled`,
-  `vault_helper`, `vault_refused` (ADR-904 stage S1c, below), or null).
+  `vault_helper`, `vault_refused` (ADR-904 stage S1c, below), or null), `files` and `files_from` (§12.2c).
 - The operation fails only when nothing ran: `credit_exhausted`, `limit_exceeded` (size cap only: no fixed number of
   run VMs, ADR-075 addendum 2), `workvm_unavailable`, `timeout` of the
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable).
@@ -1406,7 +1410,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   the runner the refusal code; the runner no longer reads the command or `cwd`.
   Until then it is the runner's.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `cpus`,
-  `timeout_seconds`, `vault` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
+  `timeout_seconds`, `vault`, `files`, `files_from` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
   `run_id` and result).
   A finished run is never joined.
@@ -1589,6 +1593,42 @@ it runs on the device whose controller holds its head archive.
   applies; the operation's answer is the only way a session reads it (no route of its own).
 - After a restart the runs still `running` end `error` (`restart`) and their VMs go as before (§12.2); while the
   volume of the slot homes is away that reconciliation is held (HOT-25) and the VM stays until it is back.
+
+### 12.2c Result files of a run (ADR-2488)
+- The hub names the policy in the device state (`test_run_files`, `agent_hub.sessions.run_files`) while the switch `test_run_files` is on (`src/agent_hub/features.json`): `max_files` (2000) and `max_bytes` (256 MiB) of one run, `task_bytes` (2 GiB) of one task on a device and `keep_seconds` (24 h); else null.
+  Without it a run that names `files` or `files_from` is refused `params_invalid`.
+  A value the runner cannot read refuses it `workvm_unavailable` (`decision_missing test_run_files`); both before any VM is used.
+- `files`: 1 to 50 files or folders, relative to `/workspace` whatever `cwd` says.
+  An absolute path, `..` and `.git` are refused `params_invalid`.
+- After the command - passed, failed, timed out or ended by the lifetime of §12.2b - and after the tail, the runner takes them out of the VM (`workvm-job collect`, §5) and only then deletes the VM.
+  With a lifetime this shares the window `finalize_seconds` with the tail; what does not fit into it is `not_collected`.
+  A cancelled run and a run whose command never started hand nothing over.
+- The VM's answer is untrusted: the runner refuses a file nobody named, counts again and hashes every file itself.
+- All or none: beyond a limit no file is kept and `reason` says so.
+  The run's state never depends on its files.
+- The result's `files`: `count`, `bytes`, the first 100 `entries` (`path`, `bytes`, `sha256`), the first 100 `missing` paths with `missing_count`, `reason` (`limit`, `task_limit`, `not_collected`, `not_kept` or null) and `kept_until`.
+  A named path with nothing there is always in `missing`.
+  The hub stores the counts only (03-api.md §10 "Stored forms"): no path, no hash and no copy of a file.
+- Kept: one archive per run on the device of the run's session, `<runner home>/run-files/<task>.<run>.tar`, sealed with the task's key; `runner.test_run_files` holds its size and times.
+  It goes at `kept_until` (the round of the daemon task `workvm`) and with the task's wipe.
+- `files_from`: 1 to 32 earlier runs of the same task.
+  Their files are put into the exported workspace before it goes to the VM: `/workspace/.test-runs/<run_id>/<path>`.
+  What the workspace itself holds in `.test-runs` is left out.
+- `/workspace/.test-runs/runs.json` is `{"runs": [...]}` with every named run in its order: `run_id`, `present` and, when present, `state`, `exit_code`, `reason`, `asked`, `files` and `missing`.
+  `present` is false for a run whose files this device does not keep for the task: unknown, without `files`, past its time, of another task, or of a session on another device.
+  The result's `files_from` names the same runs with `present`, `count`, `missing_count` and `reason`.
+- A placed run (§12.2a) gives the same: its target sends the archive after the result, in sealed parts on the same stream, and drops its copy when the source took both.
+  So parts that ran on several devices are together on the device of their session.
+- Limit: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent.
+- The module `agent_runner.workvm.resultfiles` knows nothing of test runs, so a CI check can use it as it is.
+
+Example, two parts and their combination:
+
+```json
+{"type": "test.run", "params": {"kind": "unit", "command": "coverage run --data-file=parts/.coverage.a -m pytest tests/a", "files": ["parts"]}}
+{"type": "test.run", "params": {"kind": "unit", "command": "coverage run --data-file=parts/.coverage.b -m pytest tests/b", "files": ["parts"]}}
+{"type": "test.run", "params": {"kind": "unit", "command": "coverage combine .test-runs/*/parts/.coverage.* && coverage report --fail-under=100", "files_from": ["tr-0123456789ab", "tr-0123456789ac"]}}
+```
 
 ### 12.3 Logs
 - The hub stores no full log (ADR-080, addendum of 2026-12-12): the complete output of a run, a work VM job, a job on a Mac or a CI check often holds file contents, a copy of code in the sense of the owner's decision.

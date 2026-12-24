@@ -206,6 +206,7 @@ COVERED = [
     "session_question_rule",  # ADR-2194: what a main session's start handed its guest of the question rule
     "session_turn",  # #2310: the number of prompts a main session's guest accepted
     "session_question_attempt",  # #2335: a start of a main session prepared and not acknowledged, with its rule
+    "test_run_files",  # ADR-2488: the size and times of a run's kept result files
     "placed_result",  # ADR-1776: the sealed result of a run placed on this device, kept until its source took it
 ]
 """Every table the artefacts of `store_task` fill."""

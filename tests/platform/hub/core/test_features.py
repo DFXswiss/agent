@@ -72,6 +72,7 @@ ALL = frozenset(
         "merge_criteria_hub",
         "step_confirmation",
         "run_vm_lifetime",
+        "test_run_files",
         "warm_vm_pool",
         "org_subscriptions",
         "fleet_device_hardware",
@@ -200,6 +201,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "merge_criteria_hub",
         "step_confirmation",
         "run_vm_lifetime",
+        "test_run_files",
         "warm_vm_pool",
         "org_subscriptions",
         "fleet_device_hardware",
@@ -291,6 +293,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.WORK_VM_ONE_CORE_ALL not in features.KIND_FEATURES.values()
     assert features.RUN_VM_LIFETIME == "run_vm_lifetime"
     assert features.RUN_VM_LIFETIME not in features.KIND_FEATURES.values()
+    assert features.TEST_RUN_FILES == "test_run_files"
+    assert features.TEST_RUN_FILES not in features.KIND_FEATURES.values()
     assert (features.MERGE_REQUESTS, features.MERGE_EXECUTOR) == ("merge_requests", "merge_executor")
     assert features.MERGE_EXECUTOR not in features.KIND_FEATURES.values()
     assert features.HUB_PR_ORCHESTRATION == "hub_pr_orchestration"
@@ -495,7 +499,7 @@ def test_switches_of_an_environment() -> None:
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
             " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, task_todos,"
-            " tests_in_run_vm,"
+            " test_run_files, tests_in_run_vm,"
             " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_through,"
             " work_vm_anywhere, work_vm_one_core,"
             " work_vm_one_core_all, workspace_usage",
@@ -669,6 +673,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "merge_criteria_hub",
                 "step_confirmation",
                 "run_vm_lifetime",
+                "test_run_files",
                 "warm_vm_pool",
                 "org_subscriptions",
                 "fleet_device_hardware",

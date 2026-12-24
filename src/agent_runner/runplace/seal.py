@@ -18,6 +18,9 @@ verify (`signature_invalid`).
 - **The result** (`seal_result`, `open_result`): the HPKE seal of `{"result": {...}}` to the source's certified
   X25519 device key, `info = P || "run-result\\0" || canonical(F)`, signed by the target,
   `Ed25519_target(P || "run-result-sig\\0" || canonical(F + {"sha256"}))`.
+- **The result files** of a run that names some (ADR-2488): the run's archive travels after the result as parts of the same
+  form, sealed with a data key of its own; the key and the descriptor (`TRANSFER_KEYS`, `check_transfer`) are in the
+  sealed result (`files_transfer`), so only the source opens them.
 
 The keys are the devices' own, read from each runner's verified logs (`wiring._peer_keys`: the platform log, or the
 membership log of the run's organization for an own device); the hub hands neither keys nor plaintext. A malformed or
@@ -75,6 +78,9 @@ DESCRIPTOR_KEYS = frozenset({"bytes", "parts", "sha256"})
 ORDER_KEYS = frozenset(
     {"command", "cpus", "cwd", "digest", "key", "kind", "task_id", "timeout_seconds", "vault", "workspace"}
 )
+FILES_KEYS = frozenset({"paths", "max_files", "max_bytes"})
+"""The optional `files` of an order: the result files the run hands over (ADR-2488)."""
+TRANSFER_KEYS = frozenset({"key", "archive"})
 RESULT_KEYS = frozenset({"result"})
 
 
@@ -139,7 +145,14 @@ def _order_info(placement: Mapping[str, object]) -> bytes:
 
 def check_order(value: object) -> dict[str, object]:
     """The order's body as `seal_order` writes it (`header_invalid` for any other form)."""
-    found = require_keys(value, ORDER_KEYS)
+    files = value.get("files") if isinstance(value, dict) else None  # absent for a run without result files
+    found = require_keys(value, ORDER_KEYS if files is None else ORDER_KEYS | {"files"})
+    if files is not None:
+        asked = require_keys(files, FILES_KEYS)
+        if not isinstance(asked["paths"], list) or not all(isinstance(path, str) for path in asked["paths"]):
+            fail("header_invalid")
+        require_int(asked["max_files"], 1, WORKSPACE_BYTES)
+        require_int(asked["max_bytes"], 1, WORKSPACE_BYTES)
     for name in ("command", "cwd", "kind", "digest"):
         if not isinstance(found[name], str) or not found[name]:
             fail("header_invalid")
@@ -280,6 +293,12 @@ def open_result(source_key: X25519PrivateKey, placement: Mapping[str, object], s
     if not isinstance(found, dict):
         fail("header_invalid")
     return cast(dict[str, object], found)
+
+
+def check_transfer(value: object) -> tuple[bytes, dict[str, object]]:
+    """The data key and the descriptor of the result files' transfer (`header_invalid`)."""
+    found = require_keys(value, TRANSFER_KEYS)
+    return require_bytes(b64u_decode(found["key"]), DATA_KEY_BYTES), descriptor(found["archive"])
 
 
 def sign_result(target_key: Ed25519PrivateKey, placement: Mapping[str, object], sealed: bytes) -> str:

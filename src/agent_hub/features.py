@@ -258,6 +258,11 @@ device state names `run_vm_lifetime` (the bound of 5400 s and its windows),
 and the runner ends the setup and the job of a `test.run` or a CI
 check by then on the host's clock, bounds the collection of its output and deletes its VM at once. Off, the device state
 names it null and the runner works as before. No route is behind it."""
+TEST_RUN_FILES = "test_run_files"
+"""A `test.run` hands over named result files and takes those of earlier runs of its task (ADR-2488,
+`agent_hub.sessions.run_files`): the device state names `test_run_files` (the limits and the time they are kept) and
+the runner takes the files out of the run's VM before it deletes it. Off, the device state names it null and a run
+that names files is refused. No route is behind it."""
 WARM_VM_POOL = "warm_vm_pool"
 """The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
 addendum) and its warm work VMs (`decisions.pool.workvm`) ready before any demand, as before; off, the device state
@@ -595,6 +600,7 @@ FEATURES = (
     MERGE_CRITERIA_HUB,
     STEP_CONFIRMATION,
     RUN_VM_LIFETIME,
+    TEST_RUN_FILES,
     WARM_VM_POOL,
     ORG_SUBSCRIPTIONS,
     FLEET_DEVICE_HARDWARE,
