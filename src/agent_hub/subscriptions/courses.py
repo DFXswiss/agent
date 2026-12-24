@@ -34,7 +34,9 @@ computed by (`RULE`): a change of the rule computes every series again the same 
 each row's parts from its series - a record named like a token file its granted organizations list now (`names` of the
 request) takes the file's part in a step in which the record has no sample of its own, as `summary.sources` does - and
 per line the mean of its rows' figures in the order of the rows, as the request computed it before. A step the series
-does not hold yet has no sample, and a record named like a token file takes the file's part there neither.
+does not hold yet has no sample, and a record named like a token file takes the file's part there neither, nor in the
+step that held the preparation of its own series while the file's series is of another pass (`summary.fold_steps`: that
+step was evaluated at the record's preparation, the file's part at a later time).
 `prepared_at` of the answer is the oldest preparation of the series it used: steps after it are those of then; a
 course that used no series (none of its rows had a sample) has the time of the last pass that prepared every series
 with samples (`filled`). Before the first such pass (`filled` None, right after the release)
