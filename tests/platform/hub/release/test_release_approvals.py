@@ -83,7 +83,7 @@ def test_two_distinct_keys_of_one_person_order_exactly_one_merge(checkpoints: Ch
     listed = error(
         checkpoints.scene.reader.browser.get(path(checkpoints), params={"repo": "DFXswiss/agent", "number": NUMBER})
     )
-    assert listed == (200, {"requests": [two]})
+    assert (listed[0], listed[1]["requests"]) == (200, [two])
     events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, approvals.AUDIT)]
     assert events == ["approved", "approved", "ordered"]
     for row in audit_rows(checkpoints.outbox.desk, approvals.AUDIT):  # never the text, a signature or a key
@@ -281,7 +281,7 @@ def test_another_workgroup_sees_and_approves_nothing(checkpoints: Checkpoints) -
     status, refused = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed, wg=other)
     assert (status, refused["detail"]) == (409, {"reason": "target_untrusted"})  # not the bound target there
     listed = error(writer.browser.get(path(checkpoints, other), params={"repo": "DFXswiss/agent", "number": NUMBER}))
-    assert listed == (200, {"requests": []})
+    assert (listed[0], listed[1]["requests"]) == (200, [])
     assert _merge_requests(checkpoints) == []
 
 
@@ -386,9 +386,7 @@ def test_an_unknown_or_retired_target_never_authorizes(checkpoints: Checkpoints)
 def test_the_list_needs_wg_read_and_names_only_this_repository(checkpoints: Checkpoints) -> None:
     scene_release(checkpoints)
     reader = checkpoints.scene.reader.browser
-    assert error(reader.get(path(checkpoints), params={"repo": "DFXswiss/agent", "number": NUMBER})) == (
-        200,
-        {"requests": []},
-    )
+    status, body = error(reader.get(path(checkpoints), params={"repo": "DFXswiss/agent", "number": NUMBER}))
+    assert (status, body["requests"]) == (200, [])
     status, body = error(reader.get(path(checkpoints), params={"repo": "DFXswiss/app", "number": NUMBER}))
     assert (status, body["error"]) == (400, "request_invalid")
