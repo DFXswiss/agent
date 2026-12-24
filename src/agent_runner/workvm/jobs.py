@@ -23,6 +23,11 @@ from agent_runner.errors import RunnerError
 HELPER = "/usr/local/sbin/workvm-job"
 GUEST_LINK = "/usr/local/sbin/workvm-guestlink"
 """The guest's own link to the hub in the work VM (ML-06, `images/workvm/files/usr/local/sbin/workvm-guestlink`)."""
+NO_GUEST_LINK = 127
+"""The exit code of `link_argv` on a work image without `GUEST_LINK` (the shell's code for a missing command): the
+program is checked before it is run, and neither the job helper nor the program answers it."""
+LINK_SCRIPT = f'test -x "$1" || exit {NO_GUEST_LINK}; exec sudo -n "$1" link'
+"""The script of `link_argv`: the program's path is its one argument, so nothing of it is quoted into the script."""
 HELPER_VERSION = 7
 """The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`); the
 work image's smoke step checks it (HOT-60). Whether the image in use is the one of the runner's sources decides its
@@ -258,8 +263,9 @@ def list_argv() -> list[str]:
 def link_argv() -> list[str]:
     """`workvm-guestlink link` (ML-06): stdin `{"hub": <origin>, "code": <b64u>}`, the hub's single-use code, which the
     guest signs in with once before it starts its reports; it then answers like `list_argv` (the job helper's exit
-    code). An image without the program fails the one ask, which counts like any unanswered ask."""
-    return ["sudo", "-n", GUEST_LINK, "link"]
+    code). An image without the program answers `NO_GUEST_LINK` before anything runs, so the device tells it from a
+    failed ask (Review 2 of #2336 at 96e306d8)."""
+    return ["/bin/sh", "-c", LINK_SCRIPT, "sh", GUEST_LINK]
 
 
 def parse_list(result: ShellResult) -> list[dict[str, Any]]:
