@@ -166,11 +166,11 @@ MAX_SHARDS = 192
 """The most shards a run gets, also the whole suite (`.github/workflows/platform-runner.yml`, a manual run): three
 quarters of the 256 jobs GitHub allows in one matrix, and about ten rounds of the organization's 20 concurrent GitHub
 jobs; the rest wait for a runner, which no job's time limit counts (ADR-552). It was 128 while a shard ran four workers;
-with two (`SHARD_WORKERS`) the whole suite of develop 4ef743ad needs 127 shards instead of 64. No constant names the
-count of the whole suite: `plan` computes it from the committed table on every run (`shard_count`), so a new test file
-raises it by itself. A pinned count goes stale as test files are added: on 14 December the table renewed from 10
-December lacked 388 test files, which put each of twenty-eight shards at up to 672 worker-seconds, and every shard of
-the manual run 49248094058 on develop ran out of its 9 minutes."""
+with two (`SHARD_WORKERS`) the whole suite needs about twice as many (develop 5d985088: 133 instead of 67). No
+constant names the count of the whole suite: `plan` computes it from the committed table on every run
+(`shard_count`), so a new test file raises it by itself. A pinned count goes stale as test files are added: on 14
+December the table renewed from 10 December lacked 388 test files, which put each of twenty-eight shards at up to 672
+worker-seconds, and every shard of the manual run 49248094058 on develop ran out of its 9 minutes."""
 SPLIT_TOLERANCE = 1e-9
 """The relative rounding a shard of pieces may exceed its limit by (`fits` with `split`): the pieces of a file are its
 seconds divided, and their sums may land a few units of the last place above the limit. `shard_count` starts at the

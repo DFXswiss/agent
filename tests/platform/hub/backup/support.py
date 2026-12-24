@@ -523,6 +523,11 @@ class Estate:
                 (core_repo, org, now, now),
             ),
             (
+                # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
+                "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",
+                (org, ["dfxswiss/agent", "dfxswiss/other"], now),
+            ),
+            (
                 "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts)"
                 " VALUES (%s, %s, %s, 'develop', %s, %s, 'success', '{\"success\": 2}')",
                 (new_id(), org, core_repo, now, "a" * 40),
@@ -588,13 +593,20 @@ class Estate:
             (
                 # a pull request outside the core repositories a session of the task pushed to and its review record
                 # (docs/platform/pull-request-records.md, last step), with the hub's own read of it and a Ready it
-                # accepted and wrote, every column filled (migration 20261224101011_pull_record_pull_hub)
+                # accepted and wrote, the start of its light checks and the build and ask of its merge, every column
+                # filled (migrations 20261224101011_pull_record_pull_hub, 20261224111500_pull_record_pull_light and
+                # 20261224121328_pull_record_pull_merge)
                 "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
                 " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
-                " ready_operation, ready_actor, ready_at, ready_outcome)"
-                " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open', '{\"draft\": false}',"
-                " %s, %s, %s, 7, %s, 'done')",
-                (outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
+                " ready_operation, ready_actor, ready_at, ready_outcome, light_head, light_at, light_outcome,"
+                " read_due_at, merge_head, merge_base, merge_facts, merge_failure, merge_built_at, merge_asked)"
+                " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open',"
+                " '{\"draft\": false}', %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s, %s, 'develop',"
+                " '{\"open\": true}', 'held:review2', %s, %s)",
+                (
+                    *(outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
+                    *("d" * 40, now, now, "d" * 40, now, "d" * 40),
+                ),
             ),
             (
                 "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id,"
@@ -1211,6 +1223,11 @@ class Estate:
                 "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at)"
                 " VALUES (%s, %s, 'github', %s)",
                 (device.id, writer.id, now),
+            ),
+            (
+                # the open mark of a model credential write that left tasks for after its answer (ADR-2431)
+                "INSERT INTO hub.model_retry_due (owner_id, written_at, writes) VALUES (%s, %s, 1)",
+                (writer.id, now),
             ),
             (
                 "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at)"
@@ -1942,6 +1959,13 @@ class Estate:
                 "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
                 " VALUES (%s, 1, 'tag', %s, %s, %s)",
                 (wg, self.task, self.session, now),
+            ),
+            # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2)
+            (
+                "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at,"
+                " state, github_at, read_at, tried_at) VALUES (%s, 1, %s, %s, 'example-org/repo', 5, 'device', %s, %s,"
+                " 'merged', %s, %s, %s)",
+                (wg, "T" * 42 + "Q", org, self.session, now, now, now, now),
             ),
             # its merge state and a conflict notice that waits for a session (ADR-608)
             (

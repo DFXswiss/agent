@@ -12,6 +12,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
@@ -38,13 +39,16 @@ def _credential(desk: Desk, owner: str, kind: str, at: datetime) -> None:
 
 
 def _store(desk: Desk, owner: str, kind: str) -> int:
-    """What `PUT /v1/me/credentials/{kind}` does after storing the record: the continuation, then the effects."""
+    """What `PUT /v1/me/credentials/{kind}` does after storing the record: the continuation, then the effects, whose
+    signal has the scheduler's worker place the attempts right after the answer (ADR-2431), waited for here."""
     now = desk.hub.clock.advance(1)
     _credential(desk, owner, kind, now)
     effects = Effects()
     with desk.hub.pool.connection() as connection, connection.transaction():
         started = model_retry.after_credential(connection, UUID(owner), kind, now, effects)
+    scheduler_signals.bind(desk.hub.app.state.hub)
     effects.flush()
+    scheduler_signals.wait()
     return started
 
 

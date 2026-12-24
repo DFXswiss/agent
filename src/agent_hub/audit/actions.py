@@ -422,6 +422,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.linked",
         "pr.outcome",
         "pr.involved",
+        "pr.named",
         "pr.same",
         "pr.unlinked",
         "prompt.withdraw",

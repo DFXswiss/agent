@@ -237,8 +237,8 @@ def test_the_hubs_repositories_and_the_line_that_names_the_state() -> None:
     outside = pullstate.answer("Other/Repo", 5, None, None)
     assert (outside["status_error"], outside["hub"], outside["state_source"]) == ("not_kept", None, "hub")
     assert outside["state_line"] == (
-        "state_source: hub, the hub does not keep Other/Repo yet: it reads only the core repositories of this"
-        " organization until decision D-2 (ADR-1316: every repository its Apps are installed on) is built"
+        "state_source: hub, the hub keeps no state row of Other/Repo: that row exists only for the core repositories"
+        " of this organization; of a closed task's link of another repository it reads only whether it ended"
     )
     assert set(pullstate.STATUS_ERRORS) >= {"not_kept", "no_row", "throttled", "not_configured", *pullstate.READ_ERRORS}
 
@@ -786,7 +786,7 @@ def test_what_the_hub_could_not_read_is_named(tool: Tool, hub: HubFake, account:
     """ADR-1316: a read failure is loud. A reader that is `throttled` (the GitHub quota of the hub's App used up) or
     `not_configured` keeps the row as the hub last read it and names the reader's state and its reset time; a
     repository GitHub does not let the hub read names GitHub's error; a repository the hub keeps without that pull
-    request says so; one the hub does not keep yet (only core repositories until D-2 is built) says that the hub does
+    request says so; one the hub keeps no state row of (only core repositories have one) says that the hub does
     not keep it - and no device reads any of them instead."""
     org, wg, _device, task = setup(tool, hub, account)
     for number, repo in ((1, "Octo/Held"), (2, "Octo/Off"), (3, "Octo/Refused"), (4, "Octo/Empty"), (5, "Else/Where")):
@@ -813,7 +813,7 @@ def test_what_the_hub_could_not_read_is_named(tool: Tool, hub: HubFake, account:
     assert found[4]["state_line"].endswith(
         "the hub holds no row of Octo/Empty#4 (no such pull request, or not read yet)"
     )
-    assert "the hub does not keep Else/Where" in found[5]["state_line"]
+    assert "the hub keeps no state row of Else/Where" in found[5]["state_line"]
     shown = tool.run("pr", "show", "Octo/Held#1")[1]
     assert (shown["merge_state"], shown["status_error"], shown["fixable"]) == ("conflict", "throttled", True)
     shown = tool.run("pr", "show", "Else/Where#5")[1]
@@ -1028,7 +1028,7 @@ def test_fix_conflicts_needs_a_conflict(tool: Tool, hub: HubFake, account: User)
     index(hub).core[org].clear()
     outside = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
     assert (outside["error"], outside["reason"]) == ("pr_state_unavailable", "not_kept")
-    assert "the hub does not keep Octo/Repo" in outside["state_line"]
+    assert "the hub keeps no state row of Octo/Repo" in outside["state_line"]
     # --anyway sends it without a read
     before = len(core_paths(hub))
     anyway = tool.run("pr", "fix-conflicts", "Octo/Repo#5", "--anyway", "--wg", wg)[1]
