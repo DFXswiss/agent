@@ -395,10 +395,11 @@ def start_parts(
     stand_ins: dict[str, str] | None = None,
 ) -> tuple[subprocess.Popen[bytes], Path]:
     """Starts the parts step as GitHub runs a step without `shell:` (`bash -e` and the script's file) for `event`
-    on `ref`, with stand-ins for `python3`, `npm` and `make` first in `PATH` (`STAND_IN`) and a `git` that fails, so a dispatch
-    takes the release build checks. `run` is the script to run instead of the committed one, `env` sets `FAIL`,
-    `BLOCK` and `BLOCKED`, `stand_ins` adds commands. Returns the process, the leader of a process group of its own
-    (`end_parts` ends the group), and the file that takes its output and that of its parts' last lines."""
+    on `ref`, with stand-ins for `python3`, `npm` and `make` first in `PATH` (`STAND_IN`) and a `git` that fails,
+    so a dispatch takes the release build checks. `run` is the script to run instead of the committed one, `env`
+    sets `FAIL`, `BLOCK` and `BLOCKED`, `stand_ins` adds commands. Returns the process, the leader of a process
+    group of its own (`end_parts` ends the group), and the file that takes its output and that of its parts' last
+    lines."""
     work = tmp_path / "work"
     (work / "web").mkdir(parents=True)
     (tmp_path / "temp").mkdir()
@@ -697,21 +698,22 @@ def test_any_other_dispatch_and_the_merge_queue_run_every_part(tmp_path: Path, e
 
 
 @pytest.mark.parametrize(
-    ("old", "new", "event", "ref", "alone"),
+    ("old", "new", "on", "alone"),
     [
         # the staging rule gone: a dispatch on staging runs every part again
-        ('[ "$GITHUB_REF" = refs/heads/staging ]', "false", "workflow_dispatch", STAGING, False),
+        ('[ "$GITHUB_REF" = refs/heads/staging ]', "false", ("workflow_dispatch", STAGING), False),
         # the rule for every ref: the dispatch of a feature pull request loses every part but the tests
-        ('[ "$GITHUB_REF" = refs/heads/staging ]', "true", "workflow_dispatch", "refs/heads/feature", True),
+        ('[ "$GITHUB_REF" = refs/heads/staging ]', "true", ("workflow_dispatch", "refs/heads/feature"), True),
         # the rule for every event: a run of the merge queue on a ref named so loses them as well
-        ('[ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && ', "", "merge_group", STAGING, True),
+        ('[ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && ', "", ("merge_group", STAGING), True),
     ],
 )
 def test_the_staging_tests_see_a_rule_that_is_gone_or_wider(
-    tmp_path: Path, old: str, new: str, event: str, ref: str, alone: bool
+    tmp_path: Path, old: str, new: str, on: tuple[str, str], alone: bool
 ) -> None:
-    """Mutation: each change of the one line that names the dispatch on staging makes a run take the other way,
-    which the two tests above refuse."""
+    """Mutation: each change of the one line that names the dispatch on staging makes a run (`on`: its event and
+    its ref) take the other way, which the two tests above refuse."""
+    event, ref = on
     run = parts_run()
     assert run.count(old) == 1
     done = run_parts(tmp_path, event=event, ref=ref, run=run.replace(old, new))
