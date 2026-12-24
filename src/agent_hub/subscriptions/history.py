@@ -51,12 +51,13 @@ sample stored before holds `usable` there. Its figure is 0 % free under both sta
   those the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`, the scope of `shared` in `GET
   /v1/me/subscriptions`). `operator_rows`, grouped per label by `operator_grouped`: the token files of
   an organization's active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label,
-  the newest read of its devices per step (a file never read only without a read one, as the page keeps the newest
-  read), only for the files of the devices' current snapshots (the files the page lists: a removed file counts in no
-  point); labels by name. A token file's sample is its entry of `GET /v1/orgs/{org}/quotas` (`operator_entry`) at its
-  time and, as that entry is computed at the time of the request (its fullest window and the release for Fable change
-  when a window resets), `later`: the entry from each later reset of its windows on. These samples never leave the hub
-  (the summary sends figures only), so a user with up to `MAX_SUBSCRIPTIONS` (200) records needs no paging of them:
+  the newest read of its devices per step and before the span (a file never read only without a read one, as the page
+  keeps the newest read; before the span the newest read sample of any age, `OPERATOR_BEFORE`), only for the files
+  of the devices' current snapshots (the files the page lists: a removed file counts in no point); labels by name.
+  A token file's sample is its entry of `GET /v1/orgs/{org}/quotas` (`operator_entry`) at its time and, as that
+  entry is computed at the time of the request (its fullest window and the release for Fable change when a window
+  resets), `later`: the entry from each later reset of its windows on. These samples never leave the hub (the summary
+  sends figures only), so a user with up to `MAX_SUBSCRIPTIONS` (200) records needs no paging of them:
   the `cursor` pages of the removed raw route (2026-12-04) went with it.
 """
 
@@ -248,14 +249,6 @@ PIECE_EVERY_BEFORE = RECORD_BEFORE.replace("{records}", "SELECT DISTINCT unnest(
 """`SHARED_SAMPLES` and the newest sample before the span of the records `ids`, whoever stored them: the pieces of a
 shared record's series of every sample (`record_rows` with `every`); one probe of one row per record and step along
 the primary key (`credential_id`, `bucket`), as `PIECE_SAMPLES` along the owner index."""
-OPERATOR_BEFORE = (
-    f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
-    " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
-    " AND o.label = f.label AND o.bucket <= %(since)s AND o.at < %(since)s ORDER BY o.bucket DESC LIMIT 1) b"
-    f" ORDER BY f.label, {UNREAD.format(table='b')}, b.at DESC"
-)
-"""Per token file of the devices' current snapshots its newest sample before the span (through the primary key, one
-lookup per device and file), the newest read of the devices per label."""
 LABEL_KEYS = (
     "SELECT f.label, g.i AS step, o.bucket, o.at, o.entry FROM f CROSS JOIN g CROSS JOIN LATERAL ("
     "SELECT p.device_id, p.label, p.bucket, p.at, p.entry FROM hub.operator_sample p"
@@ -305,21 +298,23 @@ def _replaced(text: str, old: str, new: str) -> str:
 
 
 _PIECE_STEPS = f" g AS MATERIALIZED ({PIECE_STEPS}),"
-_BEFORE_STEP = " g AS MATERIALIZED (SELECT 0 AS i, %(origin)s::timestamptz AS start, %(since)s::timestamptz AS stop),"
+_BEFORE_STEP = " g AS MATERIALIZED (SELECT 0 AS i, '-infinity'::timestamptz AS start, %(since)s::timestamptz AS stop),"
 LABEL_BEFORE = _replaced(LABEL_SAMPLES, _PIECE_STEPS, _BEFORE_STEP)
-"""Per token file of `labels` the sample of the whole span before a piece (`operator_label_rows`): `LABEL_SAMPLES` of
-one step from `origin` (the start of the whole span, the prepared window) to the piece's start, so the newest read
-sample of that part of the span of any device that lists the file now, else its newest sample. Over the whole span
-`LABEL_SAMPLES` chooses per step the newest read sample, else the newest, and `summary.FileSeries.before` takes the
-newest read one of those before a time, else the newest: the newest read sample between `origin` and the piece is the
-choice of its step, so the piece's steps see the sample the whole span's steps see; what lies before `origin` is
-`LABEL_ORIGIN`'s, as `OPERATOR_BEFORE` gives it to the whole span. The same two probes of one row per device
-(`operator_sample_read`, the primary key), whatever autovacuum has marked all-visible. `OPERATOR_BEFORE` at the
-piece's start took per device its newest sample, read or not, and a read one of those across devices: a device's read
-sample followed by unread ones (the runner reports `fetched_at` null after a restart until its next read) gave an
-unread sample before the piece where the whole span took the read one (V11). A step without a start (Review 1 of #2028
-at eb831da8) took the newest read sample also from before the whole span, which the whole span never sees when a
-device's newest sample before it is unread."""
+"""Per token file of `labels` its sample before a piece (`operator_label_rows`): `LABEL_SAMPLES` of one step that ends
+at the piece's start and has no start, so the newest read sample before the piece of any device that lists the file
+now, else, when none of them ever read it, the newest sample - the one rule of a token file before a time
+(`OPERATOR_BEFORE`, the decided change of Review 1 of #2028 at faa8b03b): inside a span `LABEL_SAMPLES` chooses per
+step the newest read sample, else the newest, and `summary.FileSeries.before` takes the newest read one of those before
+a time, else the newest, so the newest read sample before any time is the one the course takes there, wherever the
+span or the piece starts. The same two probes of one row per device (`operator_sample_read`, the primary key),
+whatever autovacuum has marked all-visible."""
+OPERATOR_BEFORE = _replaced(LABEL_BEFORE, " c WHERE c.label = ANY(%(labels)s)),", " c),")
+"""Per token file of the devices' current snapshots its sample before the span (`operator_rows`): `LABEL_BEFORE` of
+every file, the newest read sample of any device that lists the file now, else the newest sample. Until Review 1 of
+#2028 at faa8b03b it took per device its newest sample, read or not, and a read one of those across devices, while a
+step inside the span prefers a read sample: a device's read sample followed by an unread one (the runner reports
+`fetched_at` null after a restart until its next read) counted when the pair lay inside the span and not when it lay
+just before it, so a value depended on where the span started (V11). Two probes of one row per device and file."""
 
 
 _OF_DEVICES = " AND c.device_id = ANY(%(devices)s::uuid[])"
@@ -346,28 +341,6 @@ parts as `LABEL_SAMPLES` chooses across all devices)."""
 LABEL_BEFORE_PART = _replaced(LABEL_SAMPLES_PART, _PIECE_STEPS, _BEFORE_STEP)
 """`LABEL_BEFORE` of a part of the devices, with the keys of its choice (`operator_label_rows` merges the parts as
 `LABEL_SAMPLES_PART`'s, `_merged_samples`: its one step)."""
-_ORIGIN_STEP = " g AS MATERIALIZED (SELECT 0 AS i, '-infinity'::timestamptz AS start, %(origin)s::timestamptz AS stop),"
-LABEL_ORIGIN = (
-    f"WITH f AS MATERIALIZED (SELECT c.device_id, c.label FROM ({CURRENT_FILES}) c WHERE c.label = ANY(%(labels)s)),"
-    f"{_ORIGIN_STEP} a AS ("
-    + LABEL_KEYS.format(read="", first="p.device_id", second="p.label", first_of="f.device_id", second_of="f.label")
-    + ") SELECT DISTINCT ON (a.label) a.label, a.at, a.entry FROM a"
-    f" ORDER BY a.label, {UNREAD.format(table='a')}, a.at DESC"
-)
-"""Per token file of `labels` the sample before the whole span (`origin`, the start of the prepared window) that
-`OPERATOR_BEFORE` gives the whole span (`operator_label_rows`): per device that lists the file now its newest sample
-before `origin`, read or not, and across devices the newest read one of those, else the newest. One probe of one row
-per device along the primary key (`origin` on the grid of the buckets, so `bucket < origin` is `at < origin`);
-`OPERATOR_BEFORE`'s `at < since` beside the bucket could read a second row."""
-LABEL_ORIGIN_PART = _replaced(
-    _replaced(LABEL_ORIGIN, "WHERE c.label = ANY(%(labels)s)),", f"WHERE c.label = ANY(%(labels)s){_OF_DEVICES}),"),
-    " SELECT DISTINCT ON (a.label) a.label, a.at, a.entry FROM a",
-    f" SELECT DISTINCT ON (a.label) a.label, a.step, a.bucket, a.at, a.entry, NOT {UNREAD.format(table='a')} AS is_read"
-    " FROM a",
-)
-"""`LABEL_ORIGIN` of a part of the devices, with the keys of its choice (merged by `_merged_samples`: the newest read
-sample of the parts, else the newest; a bucket holds the time of its sample, so the newest bucket and then the later
-`at` is the later `at`)."""
 
 
 def _merged_samples(rows: Iterable[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
@@ -572,37 +545,27 @@ def operator_label_rows(
     labels: list[str],
     query: Query,
     parts: Sequence[Sequence[str]] | None = None,
-    *,
-    origin: datetime | None = None,
 ) -> list[tuple[Any, ...]]:
-    """The rows of `operator_rows` of the token files `labels` only over the span from `origin` (the start of the
-    prepared window; default the piece's start), of which `query` is a piece: the read of one piece of the job that
-    prepares the course (`agent_hub.subscriptions.prepared`), a few files of an organization at a time, never of a
-    request. Before the piece the sample `OPERATOR_BEFORE` gives that span (`LABEL_ORIGIN`) and, for a piece after
-    `origin`, the choice of the span's steps before the piece (`LABEL_BEFORE`), then the piece's steps
-    (`LABEL_SAMPLES`): so every piece split gives the course of the span read at once. With `parts` (the devices that
-    list the files, in parts) one statement per part (`LABEL_ORIGIN_PART`, `LABEL_BEFORE_PART`, `LABEL_SAMPLES_PART`),
-    merged as the one statement chooses across devices: so a statement reads the rows of a part's devices only, also
-    for a file more devices list than one statement may read (`prepared.file_sizes`)."""
-    origin = query.since if origin is None else origin
+    """The rows of `operator_rows` of the token files `labels` only: the read of one piece of the job that prepares the
+    course (`agent_hub.subscriptions.prepared`), a few files of an organization at a time, never of a request. Before
+    the piece its sample by the one rule of a token file before a time (`LABEL_BEFORE`, as `OPERATOR_BEFORE`), then the
+    piece's steps (`LABEL_SAMPLES`): so every piece split, and every start of a span, gives the course of the samples
+    read at once. With `parts` (the devices that list the files, in parts) one statement per part
+    (`LABEL_BEFORE_PART`, `LABEL_SAMPLES_PART`), merged as the one statement chooses across devices: so a statement
+    reads the rows of a part's devices only, also for a file more devices list than one statement may read
+    (`prepared.file_sizes`)."""
     # the samples are placed by their buckets (`LABEL_SAMPLES`): a piece on the grid of the buckets
-    assert all(moment.timestamp() % SAMPLE_SECONDS == 0 for moment in (origin, query.since, query.until)), query
-    assert origin <= query.since, (origin, query)
-    params = _params(query, org=org, labels=labels, steps=steps_of(query), origin=origin)
-    later = origin < query.since
+    assert all(moment.timestamp() % SAMPLE_SECONDS == 0 for moment in (query.since, query.until)), query
+    params = _params(query, org=org, labels=labels, steps=steps_of(query))
     if parts is None:
-        statements = (LABEL_ORIGIN, LABEL_BEFORE, LABEL_SAMPLES) if later else (LABEL_ORIGIN, LABEL_SAMPLES)
-        return [row for statement in statements for row in connection.execute(statement, params)]
-    first: list[tuple[Any, ...]] = []
+        return [row for statement in (LABEL_BEFORE, LABEL_SAMPLES) for row in connection.execute(statement, params)]
     before: list[tuple[Any, ...]] = []
     samples: list[tuple[Any, ...]] = []
     for part in parts:
         values = {**params, "devices": [UUID(str(device)) for device in part]}
-        first.extend(connection.execute(LABEL_ORIGIN_PART, values).fetchall())
-        if later:
-            before.extend(connection.execute(LABEL_BEFORE_PART, values).fetchall())
+        before.extend(connection.execute(LABEL_BEFORE_PART, values).fetchall())
         samples.extend(connection.execute(LABEL_SAMPLES_PART, values).fetchall())
-    return [*_merged_samples(first), *_merged_samples(before), *_merged_samples(samples)]
+    return [*_merged_samples(before), *_merged_samples(samples)]
 
 
 def record_rows(
