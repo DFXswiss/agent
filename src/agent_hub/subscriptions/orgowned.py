@@ -6,10 +6,13 @@ no admin more than another; a member that is no admin, a former admin and anybod
 another user's record.
 
 - `admin_orgs(connection, user)`: the organizations the user is an active admin of, sorted.
-- `manageable(connection, record_id, user, enabled=...)`: the record the caller may manage - its own, or one of an
-  organization it is an active admin of while the switch is on - else `404 not_found`. Who is an admin is the existing
-  right `rights.ORG_ADMIN` (`rights.can`, `rights.require`), used by every route of this module.
-- `org_records(connection, org)`: the organization's subscription records, newest change first.
+- `manageable(connection, record_id, user, enabled=..., programs=...)`: the record the caller may manage - its own, or
+  one of an organization it is an active admin of while the switch is on - else `404 not_found`. An organization's
+  subscriptions of the second program (`PROGRAM_KINDS`, the primary one and the further ones, ADR-1882 amendment of
+  2026-12-24) are managed here by the same right; a person's own one is not (`/v1/me/credentials`). Who is an admin is
+  the existing right `rights.ORG_ADMIN` (`rights.can`, `rights.require`), used by every route of this module.
+- `org_records(connection, org)`: the organization's subscription records of either program, the primary one first, then
+  newest change first; `program_rows` the rows of its subscriptions of the second program.
 - Transfer (section 4): `start_transfer`, `put_item`, `transfer_view`, `transfers_of`. A job moves the caller's own
   further subscriptions to the organization (`to_org`) or, as the rollback, the organization's subscriptions the caller
   moved there back to the caller (`to_user`). The hub moves no key: the caller's client seals each record again under
@@ -65,13 +68,6 @@ moves their rows with the record. The rows of the past stay as they are, keyed b
 time, so a transfer writes a bounded number of rows (ADR-1191)."""
 
 
-def _held(connection: Connection, owner: UUID) -> int:
-    row = connection.execute(
-        "SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s", (owner, KIND)
-    ).fetchone()
-    return int(cast(tuple[int], row)[0])
-
-
 _ADMIN_ORGS = (
     "SELECT org_id FROM hub.org_member WHERE principal_id = %s AND role = 'admin' AND removed_seq IS NULL"
     " ORDER BY org_id"
@@ -83,10 +79,13 @@ def admin_orgs(connection: Connection, user: UUID) -> list[UUID]:
     return [UUID(str(row[0])) for row in connection.execute(_ADMIN_ORGS, (user,))]
 
 
-def manageable(connection: Connection, record_id: UUID, user: UUID, *, enabled: bool) -> records.Identity:
-    """The subscription record the caller manages (module docstring), `404 not_found` otherwise."""
-    identity = records.load_identity(connection, record_id, KIND)
-    if identity is None:
+def manageable(
+    connection: Connection, record_id: UUID, user: UUID, *, enabled: bool, programs: bool
+) -> records.Identity:
+    """The subscription record the caller manages (module docstring), `404 not_found` otherwise; `programs` False (the
+    feature `multi_agent` off): the second program's records are unknown."""
+    identity = records.load_subscription(connection, record_id)
+    if identity is None or (identity.kind != KIND and (not programs or identity.owner.kind != records.ORG)):
         raise HubError("not_found")
     if identity.owner.kind == records.USER and identity.owner.id == user:
         return identity
@@ -100,13 +99,33 @@ def manageable(connection: Connection, record_id: UUID, user: UUID, *, enabled: 
 
 
 def org_records(connection: Connection, org: UUID) -> list[records.Identity]:
-    """The organization's subscription records, newest change first (then ID descending)."""
+    """The organization's subscription records of both programs in one statement: the primary one of the second program
+    first, then newest change first (then ID descending)."""
     rows = connection.execute(
         f"SELECT {records.IDENTITY_COLUMNS} FROM hub.credential WHERE owner_id = %s AND owner_kind = 'org'"
-        " AND kind = %s ORDER BY updated_at DESC, id DESC",
-        (org, KIND),
+        " AND kind = ANY(%s::text[]) ORDER BY is_primary DESC, updated_at DESC, id DESC",
+        (org, sorted(records.SUBSCRIPTION_KINDS)),
     ).fetchall()
     return [records.identity_of(row) for row in rows]
+
+
+def program_rows(
+    found: Sequence[records.Identity], rows: Sequence[Mapping[str, Any]]
+) -> tuple[list[Mapping[str, Any]], list[dict[str, Any]]]:
+    """The rows of `store.rows_for` of the records `found` (`org_records`) apart: those of the first program as they
+    are, and those of the second program as `program_records` lists them - `{kind, record}` with the sealed record,
+    which a client from before reads alone, and the same metadata, reading, state and need as a first-program row. The
+    two fields that judge a first-program account (`fable_state`, `duplicate`) are left out."""
+    first: list[Mapping[str, Any]] = []
+    second: list[dict[str, Any]] = []
+    for identity, row in zip(found, rows, strict=True):
+        if identity.kind == KIND:
+            first.append(row)
+            continue
+        shown = {name: value for name, value in row.items() if name not in ("fable_state", "duplicate")}
+        sealed = records.record_json(identity.header_text, identity.ct, identity.sig)
+        second.append({"kind": identity.kind, "record": sealed, **shown})
+    return first, second
 
 
 SEALED = (
@@ -118,8 +137,8 @@ SEALED = (
 
 
 def org_sealed(connection: Connection, org: UUID) -> list[dict[str, Any]]:
-    """The organization's subscription records as `{id, record}` by ID (`GET /v1/orgs/{org}/subscriptions` with
-    `records=sealed`, ADR-1892 section 6c): an admin's client opens them with the organization's key in one request
+    """The organization's first-program subscription records as `{id, record}` by ID (`GET /v1/orgs/{org}/subscriptions`
+    with `records=sealed`, ADR-1892 section 6c): an admin's client opens them with the organization's key in one request
     to seal their addresses for the members."""
     rows = connection.execute(SEALED, (org, KIND)).fetchall()
     return [
@@ -383,7 +402,7 @@ def start_transfer(
     further = sum(1 for item in owners if item.kind == KIND)
     if further:
         pending = connection.execute(_PENDING_FURTHER, (target,)).fetchone()
-        if _held(connection, target) + int(cast(tuple[int], pending)[0]) + further > MAX_ITEMS:
+        if records.held_subscriptions(connection, target) + int(cast(tuple[int], pending)[0]) + further > MAX_ITEMS:
             raise HubError("size_exceeded")
     inserted = connection.execute(
         "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, created_at,"
@@ -557,7 +576,7 @@ def put_item(
         return records.Change(version=stored.version, devices=(), stored=False)
     if state != "pending" or stored is None or stored.owner.id != source:
         raise HubError("conflict", detail={"reason": "transfer_item_moved"})
-    if kind == KIND and _held(connection, target) >= MAX_ITEMS:
+    if kind == KIND and records.held_subscriptions(connection, target) >= MAX_ITEMS:
         raise HubError("size_exceeded")
     if kind in PROGRAM_KINDS and connection.execute(_PRIMARY_HELD, (target, [kind])).fetchone() is not None:
         raise HubError("conflict", detail={"reason": "exists"})

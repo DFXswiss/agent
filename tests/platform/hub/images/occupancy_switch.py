@@ -18,8 +18,9 @@ fixture (its `__all__`), so a scene takes it as a parameter and imports only `Sw
 reach `occupancy.counts` and the scenes that take the fixture, each asserting every call within 100 ms off and on:
 
 - `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: `tests/platform/hub/scheduler/test_placement_routes_timing.py`;
-- `POST /v1/device/work-start`: `test_work_start_timing.py`, `test_run_placement_timing.py` (the calls of placed runs)
-  and `test_work_start_placed_timing.py` (the paths of a placed work VM) of `tests/platform/hub/capacity`;
+- `POST /v1/device/work-start`: `test_work_start_timing.py`, `test_run_placement_timing.py` (the calls of placed runs),
+  `test_work_start_placed_timing.py` (the paths of a placed work VM) and `test_work_start_beside_timing.py` (the wait
+  beside an open grant) of `tests/platform/hub/capacity`;
 - `POST /v1/device/ci-placements/room`: `tests/platform/hub/ciplace/test_routes_timing.py` (also the job's steps);
 - `POST /v1/device/operations` with a `subagent.request`: `tests/platform/hub/models/test_review_child_timing.py`;
 - `POST /v1/device/outbox` with a `session_transition`: `tests/platform/hub/models/test_review2_fallback_timing.py`;

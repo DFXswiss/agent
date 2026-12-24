@@ -341,6 +341,30 @@ def test_a_change_written_after_the_build_gives_no_order_until_the_facts_are_bui
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "changes_requested", None)
 
 
+def test_a_build_moves_the_time_of_a_merge_commit_check_only_when_the_check_changed(scene: Scene) -> None:
+    """A second build with the same checks of GitHub's merge commit leaves their rows as they are; one whose check
+    changed moves that row alone (red on the old state: every build wrote every row's `read_at` anew, so the merge
+    conditions took an unchanged red check for one that changed after the decision)."""
+
+    def build(*conclusions: str) -> dict[str, Any]:
+        runs: list[dict[str, Any]] = [
+            {"name": name, "status": "completed", "conclusion": conclusion, "id": ident}
+            for ident, (name, conclusion) in enumerate(zip(("e2e", "unit"), conclusions, strict=True), start=5)
+        ]
+        scene.run(built(merge=(MERGE, runs, [])))
+        return dict(scene.desk.rows("SELECT name, read_at FROM hub.core_check WHERE head_sha = %s", MERGE))
+
+    assert build("failure", "success") == {"e2e": FIXED_NOW, "unit": FIXED_NOW}
+    earlier = FIXED_NOW - timedelta(hours=1)
+    scene.desk.execute("UPDATE hub.core_check SET read_at = %s WHERE head_sha = %s", earlier, MERGE)
+    again = "UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s"
+    scene.later(again)
+    assert build("failure", "success") == {"e2e": earlier, "unit": earlier}
+    scene.later(again)
+    assert build("success", "success") == {"e2e": FIXED_NOW, "unit": earlier}
+    assert len(scene.built) == 3
+
+
 def test_a_reconciliation_that_changes_nothing_keeps_the_facts_fresh(scene: Scene) -> None:
     """The reader's time of the row moves with every reconciliation (`read_at`); only a change makes the facts
     stale - a rewrite of the same values orders the merge as before and builds nothing."""

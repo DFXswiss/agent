@@ -551,6 +551,11 @@ Operation types and parameter examples:
   Where records decide (section "Where records decide", case (a)), Review 1 and Review 2 name the current head by
   their records, and a clean Review 2 is a record without an open merge blocker.
 <!-- switch end -->
+<!-- switch: hub_self_merge -->
+  While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository needs no such
+  request: the hub merges it once its conditions hold (section "Working mode: auto_merge"), and a request changes
+  nothing for it; a release pull request, one from a fork and one that changes the merge rules keep their own route.
+<!-- switch end -->
   Your task's instructions stay binding: an instruction that says draft only, no merge or Ready only (the hand-off of
   `pr ready`) asks for no merge, and a person's hold or opt-out keeps it as well.
   A refusal names its reason: `no_grant` (a merge manager grants it; never try to grant it yourself), `release_pull`
@@ -835,11 +840,13 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
 - Checks that fail are fixed in the change; checks that stay `pending` because the repository holds the runs of a pull
   request from a fork wait for the repository's approval.
   A heavy suite of
-  DFXswiss/agent that did not run is no failure of the change (section "The full test suite runs only after Review 1").
+  DFXswiss/agent that did not run is no failure of the change (section "No CI before Review 1").
 - Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure).
   Never ask a person for logs.
   In DFXswiss/agent never retry CI automatically (the ten-minute budget in CONTRIBUTING.md).
   Fix the cause or report an unrelated failure and leave the retry to a person.
+  While the switch `hub_leads_pulls` is on, the hub itself starts a light run that only its time limit ended once more;
+  you still start none.
   In other repositories re-run a run of your pull request with `github.rerun` when the change did not cause the
   failure and the repository permits a retry.
   Never re-run a run held for Review 1:
@@ -853,11 +860,7 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
   does.
   That holds on the newest head of `staging` as well: no release needs a heavy run on its head (ADR-2559 of
   DFXswiss/agent).
-  Its releases need results of the heavy tests that are younger than 72 hours: a person orders the workflow
-  `heavy-results.yml`, which runs them on a commit of `develop` and opens the pull request with the results.
-  Never write a result value in `docs/platform/test-results.csv` by hand or estimate one, also when your change adds,
-  renames or removes a heavy test; single rows enter it only with `scripts/last_test_results.py` from the reports of
-  a real run.
+  What its releases need instead says the section "What a pull request tests and measures".
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
 <!-- switch: records_decide -->
@@ -904,31 +907,54 @@ judged.
 When a word of that kind cannot be left out of a text (a path, a branch name), do not
 look for a way around the refusal: report the case to the person.
 
-## The full test suite runs only after Review 1
+## What a pull request tests and measures
 
-The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports no
-defect (`docs/a38.md` of DFXswiss/agent, "Full suite after Review 1").
-Before that, run only targeted tests: the tests
-of the changed files, named by file or test ID.
-A new head needs a new Review 1 comment before its next full run.
+This section is the whole rule for every repository that works this way.
+Every other text only links to it and adds what exists there alone: the paths of the two lists, the commands, the name
+of the check.
+Never run a whole suite: not in a test VM, not on GitHub, not once at the end, in no repository.
+A text, a job of the platform or a check that still asks for one does not change that, and where no check judges this
+rule yet, it holds all the same.
 
-- The order: quick checks and targeted tests; Review 1 until it finds no defect, then its comment for the final head
-  (`github.comment` with `"a38_review": true`); only then the full suite and the local CI report of that head.
-  Review 2
-  may run in parallel to the full suite or after it.
-- The full suite is `agent a38 run`, `agent a38 job`, the command of a job of the A38 manifest, a CI script that runs
-  them under any file name, and the CI checks of the pull request.
-  A whole test directory is no targeted test.
-- The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) until a
-  Review 1 comment of the head the task fetched with `github.bundle` was posted through `github.comment`.
-  Its own CI
-  checks of a pull request head, light and heavy, are released by that comment, or by a defect-free first-run Review 1
-  comment of the pull request's author on exactly that head that the A38 guard counts, whichever device posted it.
-  The
-  A38 guard refuses a local CI report whose run started before that comment.
-  Only the release pull request of a
-  repository's release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run
-  without that hold, because each of its commits was reviewed in its own pull request.
+- **The two lists.**
+  A repository keeps one row per test run (`test,last_run,duration_seconds,cpu_cores,result`) and one per endpoint
+  (`endpoint,duration_ms,measured_at`), times in UTC.
+  A time of 0, or none, means never run or never measured, and such a row is due.
+  Values come only from a real run and only through the repository's script, never by hand or estimated.
+  A red run is entered red, a value over 100 ms is entered and named in the pull request, and what did not run keeps its
+  row.
+  A repository without such a list names each run, its result and its time in the pull request's text.
+- **A pull request into `develop`.**
+  It runs every test run it touches, measures every endpoint it touches, and renews their rows itself.
+  It is not finished while such a row is not renewed or such a run is red; what it does not touch is not its concern,
+  also when that is old, missing or red.
+- **What it touches.**
+  An endpoint, when it changes the endpoint's handler or code that handler calls directly; further levels do not count.
+  A test run, when it changes one of its test files or code of the topic the run belongs to by its definition; an import
+  across topics does not count.
+  A central file (configuration, shared helpers, dependencies, the database layer) touches no row by itself: a check
+  names it as a hint and turns nothing red.
+- **How to run.**
+  On the finished state of your change and before Review 1: run, enter the rows, push, so that no entry makes a new head
+  after the review.
+  In a test VM with `test.run`, never on a GitHub runner, one run at a time.
+  Each run is complete in itself: it names its tests by file or test ID and needs no other run.
+  A whole test directory that is no run of the list, `agent a38 run`, `agent a38 job`, the command of a job of the A38
+  manifest and a CI script that runs them, under any file name, are a whole suite.
+- **The release `staging` -> `main`.**
+  It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green.
+  It starts nothing itself: rows no pull request renewed are run and measured one by one.
+- **When a check still demands the report of a whole suite.**
+  Do not run the suite and look for no way around the check: when no waiver applies, name the missing report as a
+  remaining point of your last answer.
+  The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) before
+  Review 1 of the head, and the A38 guard refuses a local CI report whose run started before it; neither asks you to run
+  them afterwards.
+- **What stays automatic.**
+  The light checks of a pull request, together at most 10 minutes per push (section "No CI before Review 1").
+
+## No CI before Review 1
+
 - No CI before Review 1 (DFXswiss/agent ADR-902, for its GitHub workflows and the platform checks of agent.dfx.swiss):
   on a pull request no run that takes a runner starts before a Review 1 comment names its current head - no light
   check, no signal or guard job, no platform check; the label `ci` does not lift that, and a new commit voids it until a
@@ -964,9 +990,13 @@ A new head needs a new Review 1 comment before its next full run.
   defect either.
   Never merge or ask for the merge of a pull request whose light checks did not pass on its head.
   Never
-  set a label to start a heavy suite, and never start one yourself: start it by hand, or post the platform command,
-  only when a person asks you to.
-- A pull request that changes only markdown files runs no suite at all.
+  set a label to start a heavy suite, and never start one yourself: the runs your pull request touches go through
+  `test.run` (section "What a pull request tests and measures").
+- The platform's own CI checks of a pull request head, light and heavy, are released by a Review 1 comment of that head
+  posted through `github.comment`, or by a defect-free first-run Review 1 comment of the pull request's author on exactly
+  that head that the A38 guard counts, whichever device posted it.
+  Only the release pull request of a repository's release rule (for example `develop` -> `main` from the repository's own
+  branch) has them run without that hold, because each of its commits was reviewed in its own pull request.
 - A later head that only merged the base or only changed Markdown since the last reviewed head gets one reduced review,
   not two full runs (`docs/a38.md` of DFXswiss/agent, "Reduced review of a later head").
   In a clone of the head from `github.bundle` (with the base and the last reviewed head), run `agent a38 review-scope
@@ -979,8 +1009,8 @@ A new head needs a new Review 1 comment before its next full run.
   Review 2 that names the head itself.
 <!-- switch: records_decide -->
 - Where records decide (section "Where records decide", case (a)), the Review 1 record of a head stored without a
-  merge blocker takes the place of its Review 1 comment in this section: it releases the full suite of that head,
-  `agent a38 run` and `agent a38 job` and the platform's own CI checks of that head.
+  merge blocker takes the place of its Review 1 comment in this section: it releases the platform's own CI checks
+  of that head.
   There the platform starts the light checks (format, lint, types, build, unit tests without services) of a head
   itself once it stored that record, on a draft as well, and the label `ci` starts nothing: never set it to start a
   check.
@@ -1070,7 +1100,7 @@ Records decide only together with the switch `pull_records`, which the activatio
 - Case (a), a pull request of a listed, coordinated core repository: its reviews are records only, and no review
   comment is asked for, posted or needed.
   Wherever these rules name the Review 1 or Review 2 comment of a head, its record at that head takes its place:
-  Ready, `github.merge`, the full suite and the light checks of that head wait for the records instead of the
+  Ready, `github.merge` and the checks of that head wait for the records instead of the
   comments.
 - Case (b), a pull request of every other repository: it keeps its review comments, and every rule of these rules on
   them holds as written - `github.comment` with `"a38_review": true`, the titles and lane lines that may name the
@@ -1084,6 +1114,10 @@ Records decide only together with the switch `pull_records`, which the activatio
 - A record counts only for exactly its head: in case (a) a later head, also one that only merged the base or only
   changed Markdown, gets its own Review 1 and Review 2 records before Ready and the merge.
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
+<!-- switch end -->
+<!-- switch: hub_self_merge records_decide -->
+- Into `develop` of DFXswiss/agent the Review 2 record of a later head follows Ready and the merge as well: its Review
+  1 record decides them (section "Working mode: auto_merge").
 <!-- switch end -->
 <!-- switch: finding_classes -->
 
@@ -1119,6 +1153,10 @@ Every finding of a review has exactly one class.
 - Review 1 runs until it finds no merge blocker; the limit of five complete passes stays.
 - Where a review is still a comment, `defects` of that comment counts the merge blockers only, and a Review 2 block
   names that count as `merge_blockers` in place of `blocks_merge`.
+<!-- switch end -->
+<!-- switch: finding_classes hub_self_merge -->
+- Into `develop` of DFXswiss/agent the hub's Ready needs Review 1 alone without an open merge blocker, and where
+  records decide its merge as well; Review 2 of the same head follows (section "Working mode: auto_merge").
 <!-- switch end -->
 <!-- switch: task_todos -->
 
@@ -1229,7 +1267,8 @@ with this rule.
 In the working mode `coordinator` such a turn is counted and shown but not answered: the hub's next job continues your
 work (section "Working mode: coordinator").
 After a job `hand_back`, while the hub drives no other pull request of your task, such a turn is answered as without the
-mode (section "Working mode: coordinator", point 4), and so is one while the hub drives no pull request with a change.
+mode (section "Working mode: coordinator", point 4); so it is while the hub drives no open pull request with a change for
+your task (point 2 there).
 
 ## Migrations and references in parallel branches
 
@@ -1439,7 +1478,7 @@ The instruction comes as your next prompt; it may change or stop your work.
 
 A task may have working modes: ways of working a person chose for it (for example "halte dich an A38", "nutze den
 Orchestrator", "mit Merge-Spur").
-None is on unless a person chose it; without a mode you work as these rules say.
+None is on unless a person chose it, or the hub switched on `coordinator` as said below; without a mode you work as these rules say.
 While the switch `coordinator_default` is on (`src/agent_hub/features.json`), a new task may start with `coordinator` preselected for the person who creates it, who may decline it: what that person sends is that person's choice.
 While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` on for a task with an open pull request in a core repository; a person may switch it off.
 The context
@@ -1486,7 +1525,7 @@ A pull request a person's merge order covers (ADR-1433) needs no class: the plat
 <!-- switch: hub_self_merge -->
 Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class: the hub merges every finished one by itself and at once, nothing waits `not_eligible`, and nobody asks it to.
 The hub also takes a finished draft out of draft once both reviews are recorded at its head and no session of a task works on it any more, so end your turn when your work is done; a new commit starts the conditions anew.
-Into `develop` of DFXswiss/agent the hub merges on a clean Review 1 and green checks alone, also while your session still works: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
+Into `develop` of DFXswiss/agent the hub takes a draft out of draft on a clean Review 1 and green checks alone, also while your session still works, and where records decide it merges on a clean Review 1 record and green checks alone as well: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
 When such a pull request must stay open, ask a person with `human.question` and the reason `missing_access` to set its auto-merge to `off` (`agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`, or on the task's page): no operation of a session does it.
 <!-- switch end -->
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
@@ -1497,8 +1536,10 @@ The platform judges no kind of change: Review 1 and Review 2 of the head each co
 The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with `automerge_class` in their record in section "Where records decide", case (a); a wrong class is a review defect, and the platform checks only mechanical facts.
 A pull request that keeps its review comments confirms the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block.
 <!-- switch end -->
+<!-- switch: !hub_self_merge -->
 A pull request in no class, or whose declared class does not hold, shows "Auto-merge: waiting - not_eligible: <reason>"; the platform does not merge it by itself and does not tell your session of it.
 When your finished pull request waits `not_eligible`, ask the hub to merge it with `github.merge` (ADR-1905), unless an instruction of the task says draft only, no merge or Ready only; only when that answers `no_grant` tell the person in one sentence who provides the grant.
+<!-- switch end -->
 The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request in a class cannot be merged; act on that notice.
 It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
@@ -1506,10 +1547,20 @@ say.
 <!-- switch: records_decide -->
 Where records decide (section "Where records decide", case (a)), the reviews are records in place of the review comments.
 <!-- switch end -->
+<!-- switch: !hub_self_merge -->
 The platform - not you and not a model - merges a pull request of this task into an allowed base (`develop`) once
 every condition holds on exactly its current head: the guard's status `success` (in a repository without the guard,
 the approval gate's `agent/approval`), Review 1 and a Review 2 without any
 defect, every required check green, no conflict, no protected path changed.
+<!-- switch end -->
+<!-- switch: hub_self_merge -->
+The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every condition holds
+on exactly its current head: the guard's status `success` (in a repository without the guard, the approval gate's
+`agent/approval`), Review 1 and a Review 2 without any defect (into `develop` of DFXswiss/agent, where records
+decide, a Review 1 record without a merge blocker alone, as above), every required check green, no conflict, no
+protected path changed.
+While the hub merges by itself, every finished pull request into `develop` of a listed, coordinated core repository is one the platform merges by itself, except those that stay with a person below.
+<!-- switch end -->
 For a pull request the platform merges by itself (one in a class or one a person's merge order covers) request no
 `github.merge` and never ask a person to merge it,
 and never switch auto-merge on for another task or pull request (only the hosted orchestrator does so for its user,
@@ -1570,15 +1621,16 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    amended on 2026-12-24).
    Only while the switch `coordinator_light_on_push` is on may a Review 1 job name them to start at once with
    `github.workflow_dispatch`: start exactly those then, only on that job - the platform refuses them otherwise, and
-   the section "The full test suite runs only after Review 1" holds for everything else.
+   the section "No CI before Review 1" holds for everything else.
    Do exactly that job on the same pull request and its branch (a stacked pull request: section "A task that changes a
    repository"), then end your turn: the hub reads the result itself.
    No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of
    `subagent.stop`, `workvm.release`, `browser.close` or `mac.release` nor the end of a subagent you stopped wakes you;
    you see them with your next prompt.
    After a job `hand_back` (point 4), while the hub drives no other pull request of this task, the platform answers
-   your turn ends and wakes you on those ends again, as for a task without this mode; the same holds while the task has
-   no open pull request with a change.
+   your turn ends and wakes you on those ends again, as for a task without this mode.
+   It does the same while this task has no open pull request with a change - no job comes before your first push - or
+   only ones driven for another task: the hub gives the jobs of a pull request to one task alone.
    Finish the instruction before you end your turn: until the first job after it, a turn that stops early is continued
    as in section "Work your task through to the end".
 3. Never close or replace the pull request, never open a second one for the same change, and request no

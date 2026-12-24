@@ -157,6 +157,23 @@ _TASK_LINK = (
 )
 """A link `ct` of the task by which the machine drives its pull request (ADR-1417 section 2): `created` or by the title,
 in a listed, coordinated repository `r` (`_PULLS`, `drives_open`)."""
+SOLE = (
+    " AND (p.state <> 'open' OR NOT EXISTS (SELECT 1 FROM hub.core_pull_task ot JOIN hub.task o ON o.id = ot.task_id"
+    " JOIN hub.task_mode om ON om.task_id = ot.task_id WHERE ot.repo_id = ct.repo_id AND ot.number = ct.number"
+    " AND ot.task_id <> ct.task_id AND (ot.role = 'created' OR ot.source = 'title') AND o.state <> 'closed'"
+    f" AND om.mode = '{MODE}' AND om.state = 'on' AND (ot.task_id = p.responsible_task"
+    " OR (p.responsible_task IS DISTINCT FROM ct.task_id AND ot.task_id > ct.task_id)) AND NOT "
+    + handed_back(task="ot.task_id", repo="r.full_name", repo_id="ot.repo_id", number="ot.number")
+    + "))"
+)
+"""One task alone drives the open pull request `p` of the link `ct`: of the tasks in the mode with a link of
+`_TASK_LINK` that did not hand it back, the responsible one (`hub.core_pull.responsible_task`, by which auto-fix and
+`enrol` choose too), else the newest. A closed pull request stays with every task that drove it (its carried runs)."""
+
+
+_OWN = " AND (p.id IS NULL OR (true" + SOLE + "))"
+"""`SOLE` where the hub may keep no row `p` of the pull request yet (`start_reason_of`): one another task drives gives
+the task no reason of a read, it is not the task's (`not_tied`)."""
 
 
 def _unchanged(pull: str) -> str:
@@ -183,13 +200,13 @@ def left_to_task(*, task: str, repo: str, repo_id: str, number: str) -> str:
 
 def drives_open(task: str, *, changed: bool = False) -> str:
     """The SQL condition that the machine drives an open pull request of the task `task` (an SQL expression of the outer
-    query): a link of `_TASK_LINK` to an open pull request the hub keeps that the task did not hand back - the rows
-    `_OPEN` reads; with `changed` only one whose head is not known to add nothing to its base (`UNCHANGED`). Not a
-    format string."""
+    query): a link of `_TASK_LINK` to an open pull request the hub keeps that the task did not hand back and drives
+    alone (`SOLE`) - the rows `_OPEN` reads; with `changed` only one whose head is not known to add nothing to its base
+    (`UNCHANGED`). Not a format string."""
     return (
         "EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
         f" AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id WHERE ct.task_id = {task} AND {_TASK_LINK}"
-        f"{UNHANDED} AND p.state = 'open'{f' AND NOT {UNCHANGED}' if changed else ''})"
+        f"{UNHANDED} AND p.state = 'open'{SOLE}{f' AND NOT {UNCHANGED}' if changed else ''})"
     )
 
 
@@ -197,9 +214,9 @@ def normal_turns(task: str) -> str:
     """The SQL condition that the hub gives the task `task` in the mode the turn rules of a task without the mode
     (`turns.of`, the addenda "The hand-back" and "An early stop no job continues"): the machine drives no open pull
     request with a change for it (`drives_open`) - the task has no pull request, handed its pull requests back, has
-    only closed ones, or its draft has no change yet -, so no job of the hub continues the task and an early turn end
-    must be answered as for every task. While the machine drives one with a change, its next job continues the task and
-    the mode's rules stay. Not a format string."""
+    only closed ones or ones another task drives (`SOLE`), or its draft has no change yet -, so no job of the hub
+    continues the task and an early turn end must be answered as for every task. While the machine drives one with a
+    change, its next job continues the task and the mode's rules stay. Not a format string."""
     return f"NOT {drives_open(task, changed=True)}"
 
 
@@ -213,10 +230,14 @@ _PULLS = (
     " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
-    " WHERE ct.task_id = %s AND " + _TASK_LINK + _UNHANDED + "{open} ORDER BY p.number DESC, p.read_at DESC"
+    " WHERE ct.task_id = %s AND "
+    + _TASK_LINK
+    + _UNHANDED
+    + _braced(SOLE)
+    + "{open} ORDER BY p.number DESC, p.read_at DESC"
 )
 """The pull requests of the task the hub keeps, the newest first (`_PULL`, `_OPEN`), but those it handed back
-(`_UNHANDED`)."""
+(`_UNHANDED`) and those another task drives (`SOLE`)."""
 _PULL = _PULLS.format(open="") + " LIMIT 1"
 """The task's pull request: the newest it opened or names (ADR-1417 section 2), the driver state's own."""
 _OPEN = _PULLS.format(open=" AND p.state = 'open'")
@@ -435,30 +456,36 @@ def leads(switches: Switches | None) -> bool:
 
 
 _LEADING = (
-    "SELECT tm.driver_state, r.full_name, p.number, p.head_sha FROM hub.task_mode tm"
+    f"SELECT tm.driver_state, r.full_name, p.number, p.head_sha, {UNCHANGED} OR EXISTS (SELECT 1"
+    " FROM unnest(p.labels) l WHERE lower(l) LIKE 'waits-for:%%' AND btrim(substr(l, 11)) <> '')"
+    " FROM hub.task_mode tm"
     " JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     f" WHERE tm.task_id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND p.id = %s AND {_TASK_LINK}{UNHANDED}"
-    f" AND NOT {UNCHANGED} AND NOT EXISTS (SELECT 1 FROM unnest(p.labels) l WHERE lower(l) LIKE 'waits-for:%%'"
-    " AND btrim(substr(l, 11)) <> '') LIMIT 1"
+    f"{SOLE} LIMIT 1"
 )
-"""The task is in the mode and the machine drives exactly this pull request for it, whose head has a change and which
-waits for no person by its label: the machine gives neither of those a conflict job (`leading`)."""
+"""The task is in the mode and the machine drives exactly this pull request for it: the driver state, the pull
+request's name and head, and whether the machine gives it no conflict job now - its head has no change, or it waits for
+a person by its label (`leading`)."""
 
 
 def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
-    """Whether the machine orders the conflict of the pull request (`hub.core_pull.id`) for the task (`_LEADING`):
-    auto-fix then leaves it to the machine while the hub leads (`agent_hub.autofix.store`). A head on which the machine
-    asked the person for a reason a conflict does not end (`machine.asks_on`) gets no job, so auto-fix keeps it."""
+    """Whether auto-fix leaves the conflict of the pull request (`hub.core_pull.id`) to the machine while the hub leads
+    (`_LEADING`, `agent_hub.autofix.store`): the machine orders it for the task, or it was ordered on this head already
+    (`machine.conflict_ordered`) - never a second time, whatever the label or the machine's question say since. A head
+    the machine gives no job - held by its label, without a change, or asked about for a reason a conflict does not end
+    (`machine.asks_on`) - stays auto-fix's."""
     row = connection.execute(_LEADING, (task_id, pull_id)).fetchone()
     if row is None:
         return False
-    stored, repo, number, head = row
+    stored, repo, number, head, idle = row
     states = [stored or {}, ((stored or {}).get(OTHERS) or {}).get(key_of(repo, number)) or {}]
-    return not any(
-        (state.get("repo"), state.get("number"), state.get("head")) == (repo, number, head) and machine.asks_on(state)
-        for state in states
-    )
+    kept = [
+        state for state in states if (state.get("repo"), state.get("number"), state.get("head")) == (repo, number, head)
+    ]
+    if any(machine.conflict_ordered(state) for state in kept):
+        return True
+    return not idle and not any(machine.asks_on(state) for state in kept)
 
 
 _OPERATED = "SELECT max(finished_at) FROM hub.operation WHERE task_id = %s"
@@ -662,17 +689,19 @@ def _facts_of(
         unchanged=pull[24] == 0 and pull[25] == head,
         change_read=pull[25] == head,
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
-        **(_led(connection, task_id, pull, kept if ci == "failure" else None) if leads(switches) else {}),
+        **(_led(connection, task_id, pull, kept if ci == "failure" else None, merge) if leads(switches) else {}),
     )
     return found, device
 
 
-def _led(connection: Connection, task_id: UUID, pull: Any, red: dict[str, Any] | None) -> dict[str, Any]:
-    """What only a hub that leads reads of a pull request (a row of `_PULLS`; `machine.Facts.leads` and the three
-    fields after it); `red` the usable facts of a red head."""
+def _led(connection: Connection, task_id: UUID, pull: Any, red: dict[str, Any] | None, merge: str) -> dict[str, Any]:
+    """What only a hub that leads reads of a pull request (a row of `_PULLS`; `machine.Facts.leads` and the four
+    fields after it); `red` the usable facts of a red head, `merge` its merge state (`machine.Facts.mergeable`)."""
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
 
+    conflict = merge == "conflict"
     return {
+        "fix_open": merge != "clean" and autofix.repairing(connection, pull[0], str(pull[4]), conflict=conflict),
         "leads": True,
         "operated_at": operated_at(connection, task_id),
         "held": openpulls.person_wait(tuple(pull[6])) is not None,
@@ -710,7 +739,7 @@ def start_reason_of(connection: Connection, task_id: UUID, pull: tuple[UUID, int
     from the hub's own records (code, status, time, remaining points, reset time; only those the hub holds). With
     `pull` (its repository's row and number) the reason of exactly that pull request of the task."""
     if pull is None:
-        row = connection.execute(_WHY.format(pull=""), (task_id,)).fetchone()
+        row = connection.execute(_WHY.format(pull=_OWN), (task_id,)).fetchone()
     else:
         query = _WHY.format(pull=" AND ct.repo_id = %s AND ct.number = %s")
         row = connection.execute(query, (task_id, *pull)).fetchone()
@@ -785,10 +814,11 @@ _INVOLVED = (
 """The open pull requests the task takes part in (`involved`): its involvement rows in a working role by the index
 `pr_involvement_task`, one place `(epoch, tag)` each, whose link (if any) has no outcome and whose pull request, where
 the hub keeps it, is open."""
-_DRIVEN = "SELECT p.repo_id, p.number" + _PULLS[_PULLS.index(" FROM hub.core_pull_task") :].format(
-    open=" AND p.state = 'open'"
-)
-"""The open pull requests the machine drives for the task: every one of `_OPEN`, by repository and number."""
+_DRIVEN = "SELECT p.repo_id, p.number" + _PULLS[_PULLS.index(" FROM hub.core_pull_task") :].replace(
+    _braced(SOLE), ""
+).format(open=" AND p.state = 'open'")
+"""The open pull requests of the task's links the machine drives, by repository and number: every one of `_OPEN`, and
+those it drives for another task (`SOLE`), which this task is never told to run itself."""
 
 
 def hand_key(epoch: int, tag: str) -> str:
@@ -833,16 +863,16 @@ def hand_backs(
 ) -> list[Decision]:
     """The hand-back (the addendum "The hand-back" of ADR-1417): once the task's newest main session has ended its turn
     (`TURN_ENDED`) or is `gone`, every open pull request the task takes part in (`involved`) that the machine does not
-    drive for it (`_DRIVEN`) gets exactly one job `hand_back` naming why: the machine's start reason of that pull
-    request (`start_reason_of`) where a row of it names it in the clear, else `not_named` - the hub cannot name it. A
-    place no row names waits while the machine drives an open pull request of the task that no place of the task names
-    (its title link has no involvement row, so the place may be that pull request), until a row names the place or no
-    such pull request is left. A reason of the reader (not one of `LASTING`) counts only `HAND_BACK_AFTER` after the
-    task's newest working row of it, so a pull request the machine is about to drive is not handed back. A hand-back is
-    kept under its
-    key (`hand_key`) and never given again; it stays handed back while its pull request is open - the machine gives it
-    no job (`_UNHANDED`), also once the reader reads it or a title link names it - and drops out once its link has an
-    outcome or the hub keeps it closed (`_held_backs` keeps one whose job may still run).
+    drive, for it or for another task its link shares it with (`_DRIVEN`), gets exactly one job `hand_back` naming why:
+    the machine's start reason of that pull request (`start_reason_of`) where a row of it names it in the clear, else
+    `not_named` - the hub cannot name it. A place no row names waits while the machine drives an open pull request of
+    the task that no place of the task names (its title link has no involvement row, so the place may be that pull
+    request), until a row names the place or no such pull request is left. A reason of the reader (not one of `LASTING`)
+    counts only `HAND_BACK_AFTER` after the task's newest working row of it, so a pull request the machine is about to
+    drive is not handed back. A hand-back is kept under its key (`hand_key`) and never given again; it stays handed back
+    while its pull request is open - the machine gives it no job (`_UNHANDED`), also once the reader reads it or a title
+    link names it - and drops out once its link has an outcome or the hub keeps it closed (`_held_backs` keeps one whose
+    job may still run).
 
     One pull request gets one job, whatever the order its places come in (the task's rows of it may lie under several
     key epochs, each its own place), decided in three steps from one view of the pass:
@@ -1284,8 +1314,8 @@ def _behind(item: Decision) -> machine.State:
     """The state of a pull request whose new job waits for another one's (`_one_job`): as it was, with the reason
     `other_job` while the hub leads."""
     order = item.after.order
-    if order is None or not order.leads:
-        return item.before
+    if order is None or not order.leads or item.before.waiting:
+        return item.before  # a job of its own that still waits for its delivery is the reason itself
     return replace(item.before, wait_reason=machine.OTHER_JOB, wait_code=None, wait_read=(), silent_since=None)
 
 

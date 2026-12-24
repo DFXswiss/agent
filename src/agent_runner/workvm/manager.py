@@ -556,7 +556,7 @@ class Waiter:
     (`_hub_held`, ML-16); None while nothing did."""
     hub_message: str | None = None
     """The sentence of the hub's last `held_back` for its ticket (`_hub_held`), shown to the session while it waits;
-    None while the hub named none (a hub before ML-16)."""
+    None while the hub named none (a hub before ML-16), and again from its first answer that is no wait."""
     grant: dict[str, Any] | None = None
     yield_pool: bool = False
     """The hub's grant ordered the ready agent pool VMs to give their disk to this start (`GRANT_YIELD`, WORK-DISK.md);
@@ -621,17 +621,21 @@ def _hub_held(waiter: Waiter, answer: str | Mapping[str, Any]) -> str:
     its `held_back`, ML-16), with the hub's reason and sentence kept on `waiter`: the device passes on what the hub
     says and judges nothing (rule E-76). An answer without `held_back` - a hub before ML-16, a poll before the
     ticket's retry time - keeps what the hub said last. The hub's `refused` keeps the reason this device's own check
-    gave (`_held_back`): that check is what the hub names."""
-    if isinstance(answer, str):
-        return answer
-    held = answer.get("held_back")
+    gave (`_held_back`): that check is what the hub names. Every other answer than a wait (a move, a grant, an end)
+    drops the sentence, which named the figures of a wait that is over; a poll the hub did not answer (`NO_ANSWER`)
+    keeps it. The reason stays: it is what held the start back last, which its `start_phases` line names."""
+    state = answer if isinstance(answer, str) else str(answer.get("state"))
+    if state not in ("waiting", NO_ANSWER):
+        waiter.hub_message = None
+        return state
+    held = None if isinstance(answer, str) else answer.get("held_back")
     if isinstance(held, Mapping):
         reason, message = held.get("reason"), held.get("message")
         if isinstance(reason, str) and HUB_REASON.match(reason) and not (reason == HUB_REFUSED and waiter.reason):
             waiter.reason = reason
         if isinstance(message, str) and message.strip():
             waiter.hub_message = message.strip()[:HUB_MESSAGE_MAX]
-    return str(answer.get("state"))
+    return state
 
 
 def _held_back(*, fits: bool, disk: bool, admit: Ticket | None) -> str:

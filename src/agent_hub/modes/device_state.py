@@ -6,10 +6,10 @@ for every task with a session placed on the device that has not ended, in a work
 with the driver state last reported (`driver`, null before the first report, and always null for a mode without a
 device driver, whose state the hub keeps for itself, `catalog.driven`) and the turn rules of a mode whose next turn the
 hub gives (`turns`, `agent_hub.coordinator.turns`; null for every other mode, and for a task in the mode
-`coordinator` for which the machine drives no open pull request with a change, ADR-1417 addenda "The hand-back" and
-"An early stop no job continues"). The runner gives the session the brief of each mode and runs its drivers; a device
-that takes a task over goes on from the reported state (ADR-087). A task without a mode is not listed.
-The section's presence tells a runner that this hub knows modes.
+`coordinator` while no job of the hub continues it: the machine drives no open pull request with a change for it,
+`store.normal_turns`). The runner gives the session the brief of each mode and runs its drivers; a device that takes a
+task over goes on from the reported state (ADR-087). A task without a mode is not listed. The section's presence tells
+a runner that this hub knows modes.
 """
 
 from __future__ import annotations

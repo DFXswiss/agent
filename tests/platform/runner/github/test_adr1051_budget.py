@@ -520,7 +520,8 @@ def test_a_streamed_download_counts_in_the_window_its_own_answer_names(github: G
     async def body() -> None:
         gate = RateGate()
         earlier = github.clock() + 600.0  # the window of the last word before the download
-        gate.budgets["core"] = quota.Budget(limit=LIMIT, remaining=4000, reset=earlier)
+        # nothing used in it: the double's answer shows more used, so its window binds and is the one kept (#2538)
+        gate.budgets["core"] = quota.Budget(limit=LIMIT, remaining=LIMIT, reset=earlier)
         client, _ = make(github, gate=gate)
         token = quota.CALLER.set(("github.get_checks", "s"))
         try:

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/program.login.request.json",
   "title": "device request body program.login",
-  "description": "Plaintext body of the device request kind program.login inside the HPKE ciphertext (04-crypto.md section 4.5). The owner decision of 2026-12-14 (ADR-1027 section 3, amendment): the subscription login of the second agent program, routed like claude.login - to the device the client chose for a subscription login (the central executor where one exists, else a runner device); the device runs the program's device-code login and stores the result as the owner's openai_subscription record under CK. A request kind of its own so that the hub sees in the signed header which login it routes; model.login stays the held family's login. owner (ADR-1882 as amended on 2026-12-21, ADR-1892): the organization whose subscription of the second program is logged in; the device stores it as the organization's openai_subscription record under the organization's credential key.",
+  "description": "Plaintext body of the device request kind program.login inside the HPKE ciphertext (04-crypto.md section 4.5). The owner decision of 2026-12-14 (ADR-1027 section 3, amendment): the subscription login of the second agent program, routed like claude.login - to the device the client chose for a subscription login (the central executor where one exists, else a runner device); the device runs the program's device-code login and stores the result as the owner's openai_subscription record under CK. A request kind of its own so that the hub sees in the signed header which login it routes; model.login stays the held family's login. owner (ADR-1882 as amended on 2026-12-21, ADR-1892): the organization whose subscription of the second program is logged in; the device stores it as the organization's openai_subscription record under the organization's credential key. subscription_id (ADR-1882, amendment of 2026-12-24): the record to fill, sent only to a device that announced model.program_records; name and note: taken for a new record, for an existing one only when given.",
   "type": "object",
   "properties": {
     "kind": {
@@ -12,6 +12,24 @@
     "owner": {
       "$ref": "../common.json#/$defs/uuid",
       "description": "the organization that holds the subscription (ADR-1882 as amended, ADR-1892): the sender is an active admin of it, the device holds its credential key"
+    },
+    "subscription_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the subscription of the organization the login fills (ADR-1882, amendment of 2026-12-24): a stored one, or a new ID that creates a further one; the same ID as the slot of the request (POST /v1/device-requests); absent: the owner's primary record"
+    },
+    "name": {
+      "type": "string",
+      "description": "the owner's label of the subscription (no control character)",
+      "pattern": "^[^\u0000-\u001f]+$",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "note": {
+      "type": "string",
+      "description": "the owner's remark: what the subscription is for (no line break)",
+      "pattern": "^[^\u0000-\u001f]+$",
+      "minLength": 1,
+      "maxLength": 500
     }
   },
   "required": [

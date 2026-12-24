@@ -119,15 +119,19 @@ TASK_PULL = (
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = tm.task_id AND r.org_id = t.org_id"
     " AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
-    " AND r.unlisted_at IS NULL AND r.coordinated" + store.UNHANDED + " ORDER BY p.number DESC, p.read_at DESC"
+    " AND r.unlisted_at IS NULL AND r.coordinated"
+    + store.UNHANDED
+    + store.SOLE
+    + " ORDER BY p.number DESC, p.read_at DESC"
     " LIMIT 1) x ON true"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open'"
     " AND tm.driver_state->>'head' = x.head_sha AND tm.task_id > %s"
 )
 """The tasks with the mode on whose driver state is at the open pull request's current head (the pull request of
 `store.facts`, of a repository the task's own organization lists: never a core pull request of another organization,
-ADR-1778, and never one the task handed back, `store.UNHANDED`), with the task's organization, after the task `%s`;
-the caller adds its own conditions and the order by the task's ID (`agent_hub.coordinator.scope` too)."""
+ADR-1778, never one the task handed back, `store.UNHANDED`, and never one another task drives, `store.SOLE`), with the
+task's organization, after the task `%s`; the caller adds its own conditions and the order by the task's ID
+(`agent_hub.coordinator.scope` too)."""
 _DUE = (
     TASK_PULL + " AND NOT x.private AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
     " AND jsonb_array_length(coalesce(tm.driver_state->'carry', '[]'::jsonb)) < 2"
