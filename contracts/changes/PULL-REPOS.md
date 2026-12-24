@@ -9,10 +9,11 @@ The hub now names the repositories of the task's open pull requests it knows wit
 
 Producer: the hub; consumer: the runner.
 
-- `api/device-state.response.json` session entry: the new optional `pull_repos`, only on a main session and only when there is one.
+- `api/device-state.response.json` session entry: the new optional `pull_repos`, only when there is one and only on a main session the runner starts or resumes with this answer.
+- Those are a session still to start (`requested`, `vm_assigning`, `vm_ready`), one `resuming` and one with a prompt in `pending_prompts`, for which the runner resumes a resting session (`agent_hub.sessions.pull_repos.starting`).
 - It lists the repositories, `owner/name` in lower case, of the open core pull requests whose responsible task is the session's task (`agent_hub.sessions.pull_repos`, ADR-1137 section 6), sorted, at most 100.
 - A pull request of another task, a merged or closed one and one of a repository outside the core list name nothing.
-- An older runner ignores the field; no runner raise is needed, since such a runner's guests only keep the former behaviour.
+- An older runner reads past the field, so its new VMs' guests still tell such a session to open a pull request its task has: runner raise `PR-2444` (rule E-89).
 - Fixture: `fixtures/api/device-state.response/valid/pull-repos.json`, `invalid/pull-repos-empty.json`.
 
 ## Guest sessions

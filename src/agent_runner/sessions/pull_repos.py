@@ -15,7 +15,9 @@ another VM (`prompts.resume`), like the limits of `sessions.lifetime`.
   never gets it (logged as `pull_repos_unsupported`) and keeps what its own VM learned.
 - A list out of the contract's form (`contracts/api/device-state.response.json`, `pull_repos`) is sent to no guest, so
   a defect of the hub never fails a start; the runner logs it (`pull_repos_unusable`).
-- No entry, no list or an older hub: nothing is sent, as before.
+- No entry, no list or an older hub: nothing is sent, as before. The hub names the list only for a session it starts
+  or resumes with that device state (`agent_hub.sessions.pull_repos.starting`: still to start, `resuming`, or with a
+  prompt of the answer), so a resume without a prompt (`model.retry`, the conflict watch) sends none either.
 """
 
 from __future__ import annotations

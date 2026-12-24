@@ -26,6 +26,11 @@ Measured: the device state of the device at the hub (`HubTime`, ADR-1191 section
 statement shape of the route: this scene's runs and runs over 100 ms; the slowest is the process's, so a figure per
 scene comes from a run of that scene alone).
 
+On top of that as well (`_pulls`, contracts/changes/PULL-REPOS.md): every listed task holds `PULLS_PER_TASK` open core
+pull requests it created, and `STARTING` listed resting main sessions are still to start. The device state names the
+repositories (`pull_repos`) only for the main sessions the runner starts or resumes with it, in one statement; the test
+asserts that it ran and named them.
+
 A third scene, `restarts` (V1, the cold first request after #2162): `original` with tasks that were started again
 and again. The other sessions of each listed task started three hours before the listed main session (`_EARLIER`),
 and after the newest of them the task had `RESTARTS` more main sessions, each worked and stopped (`_RESTARTS`); the
@@ -190,6 +195,44 @@ asserts that it ran, in place of the statement of the fallbacks alone."""
 SEPARATE_READ = "SELECT t.id::text FROM hub.task t WHERE t.id = ANY"
 """The start of `review2_fallback.NO_ACCESS_OF_TASKS`, which the route never runs (no statement more, ADR-1191)."""
 
+REPOS = 50
+PULLS_PER_TASK = 2
+STARTING = 30
+"""`pull_repos` (contracts/changes/PULL-REPOS.md, `_pulls`): every listed task has `PULLS_PER_TASK` open core pull
+requests it created, spread over `REPOS` repositories of the organization, and `STARTING` listed resting main sessions
+are still to start (`requested`), the sessions the device state names their repositories for."""
+_CORE_REPOS = f"""
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at)
+SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s FROM generate_series(1, {REPOS}) r
+"""
+_PULL_LINKS = f"""
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, r.a[1 + (l.n * {PULLS_PER_TASK} + k) %% cardinality(r.a)], l.n * {PULLS_PER_TASK} + k, l.task_id,
+  {V7}, 'created', 'operation', %(now)s
+FROM (SELECT d.task_id, row_number() OVER (ORDER BY d.task_id) AS n FROM (SELECT DISTINCT task_id FROM hub.session
+    WHERE device_id = %(device)s AND depth = 0 AND state NOT IN ('stopped', 'failed')) d) l,
+  (SELECT array_agg(id ORDER BY id) AS a FROM hub.core_repo WHERE org_id = %(org)s) r,
+  generate_series(1, {PULLS_PER_TASK}) k
+"""
+"""The `created` link of each pull request to its listed task, written before the pull requests: each pull request's
+insert then takes its responsible task from its link (the trigger of `20261222190503_core_pull_responsible_task`)."""
+_CORE_PULLS = f"""
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
+  updated_at, class, counted, merge_ready, release, read_at, written_by)
+SELECT {V7}, x.org_id, x.repo_id, x.number, 'Pull ' || x.number, 'author', true, 'open', 'develop',
+  'feature-' || x.number, repeat('b', 40), %(now)s, %(now)s, 'draft', false, false, false, %(now)s, 'reconcile'
+FROM hub.core_pull_task x WHERE x.org_id = %(org)s
+"""
+_STARTING = """
+UPDATE hub.session s SET state = 'requested', vm_id = NULL
+FROM (SELECT id FROM hub.session WHERE device_id = %(device)s AND depth = 0 AND state = 'idle' ORDER BY id
+  LIMIT %(count)s) l
+WHERE s.id = l.id
+"""
+PULL_TABLES = ("hub.core_repo", "hub.core_pull_task", "hub.core_pull", "hub.session")
+PULL_READ = "SELECT DISTINCT p.responsible_task::text, r.full_name"
+"""The start of `agent_hub.sessions.pull_repos.OPEN_PULL_REPOS`: the measurement asserts that it ran."""
+
 RESTARTS = 100
 """The ended main sessions each listed task had before the listed one (scene `restarts`)."""
 _EARLIER = """
@@ -244,6 +287,21 @@ def _restarts(owner: psycopg.Connection[Any], desk: Desk) -> int:
         added = owner.execute(_copied(owner, _RESTARTS, "session", _RESTART_VALUES), values).rowcount
     owner.execute("ANALYZE hub.session")
     return added
+
+
+def _pulls(owner: psycopg.Connection[Any], desk: Desk) -> int:
+    """The open core pull requests of the listed tasks and the sessions still to start of `STARTING`; the number of
+    pull requests. The seed runs as a backup restore does (`agent_hub.restoring`): one `created` link per listed task in
+    one transaction would take a lock per task (`max_locks_per_transaction`, the migration's header)."""
+    values = {"now": desk.hub.clock(), "device": desk.scene.device.id, "org": desk.org, "count": STARTING}
+    with owner.transaction():
+        owner.execute("SET LOCAL agent_hub.restoring = 'on'")
+        owner.execute(_CORE_REPOS, values)
+        owner.execute(_PULL_LINKS, values)
+        pulls = owner.execute(_CORE_PULLS, values).rowcount
+        owner.execute(_STARTING, values)
+    owner.execute("ANALYZE " + ", ".join(PULL_TABLES))
+    return pulls
 
 
 def _offers(sessions: list[dict[str, Any]]) -> dict[str, int]:
@@ -306,9 +364,10 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     _vms(owner, desk, elsewhere=scene == "device_600")
     restarts = _restarts(owner, desk) if scene == "restarts" else 0
     _checkpoints(owner, desk)
+    pulls = _pulls(owner, desk)
     owner.execute(_CREDENTIALS, {"count": CREDENTIALS})
     owner.execute("ANALYZE hub.credential")
-    quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES, *CHECKPOINT_TABLES, "hub.credential")))
+    quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES, *CHECKPOINT_TABLES, *PULL_TABLES, "hub.credential")))
     # ADR-1882 second amendment of 2026-12-23: the preferred Review 2 model is in effect, and no task of the estate
     # holds a record of its family, so the device state names the base's model for every listed task
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
@@ -332,6 +391,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     assert len(sessions) == listed
     assert len(response.json()["agent_profiles"]["sessions"]) == listed
     offers = _offers(sessions)
+    named = [item for item in sessions if "pull_repos" in item]
     # this scene's runs and runs over 100 ms of each statement (the hub keeps its figures per process; the slowest is
     # the process's, so the bound is judged on the runs over 100 ms of this scene)
     statements = {
@@ -346,6 +406,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
         f"{scene} statements of the route: {sum(count for count, _, _ in statements.values())} runs in"
         f" {1 + TRIES} requests",
         f"{scene} checkpoint offers of the listed main sessions: {dict(sorted(offers.items()))}",
+        f"{scene} pull_repos: {pulls} open core pull requests of the listed tasks, {len(named)} sessions named them",
     ]
     lines.extend(
         f"{scene} statement: {count} runs, {over} over 100 ms, slowest in the process {largest * 1000:.1f} ms:"
@@ -363,6 +424,10 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     assert any(count and PREFERRED_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
     assert not any(count and SEPARATE_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
     assert response.json()["review2_task_models"], "the preferred model's live read named no task"
+    # `pull_repos`: only the sessions still to start (or handed a prompt) name their repositories, in one statement
+    assert len(named) >= STARTING, "\n".join(lines)
+    assert all(len(item["pull_repos"]) == PULLS_PER_TASK and item["depth"] == 0 for item in named), named[:3]
+    assert any(count and PULL_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
     assert (restarts > 0) == (scene == "restarts"), restarts
     statements_over = sum(over for _, over, _ in statements.values())
     assert (max(hub_time.seconds) <= BOUND, statements_over) == (True, 0), "\n".join(lines)

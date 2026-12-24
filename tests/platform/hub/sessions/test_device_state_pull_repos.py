@@ -5,7 +5,8 @@ so the guest of a new VM does not tell the session to open a pull request its ta
 The repositories are those of the open core pull requests whose responsible task is the session's task (ADR-1137
 section 6, `hub.core_pull.responsible_task`, kept by the database from the links and the title): a pull request the task
 created, or whose title names it, counts; one of another task does not, also when the task only read or reviewed it; a
-merged or closed one does not; a subagent's entry and a task without one carry no field."""
+merged or closed one does not; a subagent's entry, a task without one and a main session at rest - neither still to
+start, nor resuming, nor handed a prompt by the answer - carry no field."""
 
 from __future__ import annotations
 
@@ -101,6 +102,36 @@ def test_a_closed_pull_request_and_a_subagent_name_nothing(world: World, fleet: 
     pull(desk, web, 3, title=f"{task[:8]} - Another change")
     pull(desk, api, 4, title=f"{task[:8]} - A third change")
     assert entries(fleet, desk)[main]["pull_repos"] == ["example-org/api", "example-org/web"]
+
+
+def test_only_a_session_the_runner_starts_or_resumes_now_names_them(world: World, fleet: Fleet) -> None:
+    """A session at rest needs no start field: the read covers only the sessions still to start, resuming, or handed a
+    prompt, which the runner resumes a resting session for (`pull_repos.starting`)."""
+    desk = org_desk(world)
+    task, main = desk.started()
+    api = repo(desk, "example-org/api")
+    pull(desk, api, 1)
+    link(desk, api, 1, task, "created")
+    assert entries(fleet, desk)[main]["pull_repos"] == ["example-org/api"]  # still to start
+    desk.walk(main, "vm_assigning", "prompt_delivering", "working", "idle")
+    assert "pull_repos" not in entries(fleet, desk)[main]  # at rest on its VM
+    desk.transition(main, "suspended", "device_restart")
+    assert "pull_repos" not in entries(fleet, desk)[main]  # at rest, nothing to start
+    desk.prompt(desk.scene.writer, task)
+    answer = state(fleet, desk.scene.device)
+    assert main in {item["session_id"] for item in answer["pending_prompts"]}
+    found = {item["session_id"]: item for item in answer["sessions"]}
+    assert found[main]["pull_repos"] == ["example-org/api"]  # the runner resumes it for the prompt
+    desk.transition(main, "resuming")
+    assert entries(fleet, desk)[main]["pull_repos"] == ["example-org/api"]
+
+
+def test_the_rule_of_the_sessions_read() -> None:
+    for state_ in ("requested", "vm_assigning", "vm_ready", "resuming"):
+        assert pull_repos.starting(state_, prompted=False)
+    for state_ in ("sandbox_ready", "agent_starting", "prompt_delivering", "working", "idle", "suspended", "stopping"):
+        assert not pull_repos.starting(state_, prompted=False)
+    assert pull_repos.starting("suspended", prompted=True)
 
 
 def test_the_read_is_one_statement_and_none_without_tasks(world: World) -> None:

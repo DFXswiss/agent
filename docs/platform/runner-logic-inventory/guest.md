@@ -42,7 +42,7 @@
 - `src/agent_guest/schema.py` | none - schema validator only
 - `src/agent_guest/screenshots.py` | none - records the path a screenshot tool's answer names as written (observation); which tools' files an export into the hub's storage leaves out is the hub's `contexts.exclude` (ADR-072 addendum 2026-12-12)
 - `src/agent_guest/server.py` | GU-14
-- `src/agent_guest/sessions.py` | GU-15, GU-20, GU-24, GU-25, GU-30, RV-08
+- `src/agent_guest/sessions.py` | GU-15, GU-20, GU-22, GU-24, GU-25, GU-30, RV-08
 - `src/agent_guest/state.py` | none - carries out assignment
 - `src/agent_guest/ticker.py` | none - thread scheduling mechanic
 - `src/agent_guest/tmux.py` | none - tmux mechanics
@@ -446,13 +446,16 @@
 - risk: low
 
 ### GU-22  "Open the draft pull request now" is decided from a per-VM record
-- where: `src/agent_guest/draftpr.py` `observe` (154), `event` (178), `_first` (141), `checkout_repo` (87); `src/agent_guest/hook_addons/draft_pr.py` `written` (39); `src/agent_guest/mcp_tools/request_operation.py` `draft_kind` (127)
-- names: `agent_guest.draftpr:observe`, `agent_guest.draftpr:event`, `agent_guest.draftpr:_first`, `agent_guest.draftpr:checkout_repo`, `agent_guest.draftpr:FLAG_MINUTES`, `agent_guest.draftpr:INSTRUCTION`, `agent_guest.hook_addons.draft_pr:written`, `agent_guest.mcp_tools.request_operation:draft_kind`
+- where: `src/agent_guest/draftpr.py` `observe` (223), `event` (248), `_first` (166), `checkout_repo` (105), `seed` (205), `known` (218); `src/agent_guest/sessions.py` `SessionManager._ready` (1071); `src/agent_guest/hook_addons/draft_pr.py` `written` (39); `src/agent_guest/mcp_tools/request_operation.py` `draft_kind` (127)
+- names: `agent_guest.draftpr:observe`, `agent_guest.draftpr:event`, `agent_guest.draftpr:_first`, `agent_guest.draftpr:checkout_repo`, `agent_guest.draftpr:seed`, `agent_guest.draftpr:known`, `agent_guest.draftpr:FLAG_MINUTES`, `agent_guest.draftpr:INSTRUCTION`,
+  `agent_guest.sessions:SessionManager._ready`, `agent_guest.hook_addons.draft_pr:written`, `agent_guest.mcp_tools.request_operation:draft_kind`
 - kind: measure-decide, local-state
 - decides: whether a write or commit is the first change of a repository without a known pull request of the task, and then tells the session and journals `session.pr_missing`.
-- inputs: the written path, the answers of `github.commit` and `github.create_pull_request` this guest saw, a record per task in `guest_meta` of this VM.
+- inputs: the written path, the answers of `github.commit` and `github.create_pull_request` this guest saw, the repositories the start's `pull_repos` names (the hub's open core pull requests of the task, guest change `PULL-REPOS`, added by `seed` in `_ready`'s journal transaction for a create and a resume alike), a record per task in `guest_meta` of this VM.
 - hub knows today: the hub decides the visible "no PR" mark itself from its pull-request links (`src/agent_hub/sessions/rows.py`, `NO_PR_AFTER`); the guest's record is, by its own docstring, "no copy of the hub's pull-request links", and `FLAG_MINUTES` copies the hub's ten minutes into the notice text.
-- two devices differ: a task that moves to another VM or device, or whose pull request was opened elsewhere, is told again although the hub knows the pull request; if the hub's ten minutes change, the text the session reads is wrong.
+- two devices differ: since `PULL-REPOS` a task that moves to another VM or device knows the open core pull requests the hub named with the start.
+  It is still told again for a pull request opened elsewhere after that start, for one that was merged, for one of a repository outside the hub's core list (the hub's opaque links name no repository), and on a resume without a prompt of the device state (a rate-limit continuation, the conflict watch).
+  If the hub's ten minutes change, the text the session reads is wrong.
 - verdict: moves
 - why: the hub knows the task's pull requests: the guest should only report "repository X was changed"; the hub decides whether the session is told and sends the notice (like a ping), with its own number of minutes.
 - adr538: none (P4 moves the GitHub operations whose answers feed this record)

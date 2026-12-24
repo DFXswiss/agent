@@ -17,9 +17,18 @@ it. A merged or closed pull request names nothing: a further change after the me
 the guest rightly tells the session to open it (the hub's "no PR" mark still counts a merged link,
 `agent_hub.sessions.rows`).
 
-One statement for all tasks of the device (ADR-1191): the partial index `core_pull_open_responsible`
-(`responsible_task, repo_id` of the open pull requests, migration `20261222190503_core_pull_responsible_task`) and the
-primary key of `hub.core_repo`; at most `MAX_REPOS` per task, the bound of the contract.
+Only the main sessions the runner starts or resumes with the answer carry the field (`starting`): the runner hands it to
+the guest's start alone, so a session at rest needs none until it is started again. They are the sessions still to
+start (`requested`, `vm_assigning`, `vm_ready`), a session `resuming`, and a session with a prompt in the answer's
+`pending_prompts` - the runner resumes a `suspended` session for its next prompt, with the device state that names the
+prompt. A resume without a prompt (the continuation after a rate limit, the conflict watch) gets no field and keeps
+what its own VM learned, as before. That bounds the read to a handful of tasks per device whatever it holds at rest
+(ADR-1191: a device with 20,000 resting main sessions of tasks with open pull requests took a median of 62 ms and at
+most 94 ms for the read of every task).
+
+One statement for those tasks: the partial index `core_pull_open_responsible` (`responsible_task, repo_id` of the open
+pull requests, migration `20261222190503_core_pull_responsible_task`) and the primary key of `hub.core_repo`; at most
+`MAX_REPOS` per task, the bound of the contract.
 """
 
 from __future__ import annotations
@@ -38,6 +47,14 @@ OPEN_PULL_REPOS = (
     " WHERE p.responsible_task = ANY(%s::uuid[]) AND p.state = 'open' AND r.full_name IS NOT NULL"
 )
 """The task and repository of each open pull request whose responsible task is one of the tasks (module docstring)."""
+TO_START = frozenset({"requested", "vm_assigning", "vm_ready", "resuming"})
+"""The states of a main session the runner starts or resumes without a prompt of the answer (module docstring)."""
+
+
+def starting(state: str, *, prompted: bool) -> bool:
+    """Whether a main session in `state` gets `pull_repos`: one still to start or resuming, or one the answer hands a
+    prompt (`prompted`), which the runner resumes for it when it rests (module docstring)."""
+    return state in TO_START or prompted
 
 
 def of_tasks(connection: Connection, tasks: Sequence[str]) -> dict[str, list[str]]:

@@ -2304,8 +2304,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, local-state
-  - Where: `src/agent_guest/draftpr.py` `observe` (154), `event` (178), `_first` (141), `checkout_repo` (87); `src/agent_guest/hook_addons/draft_pr.py` `written` (39); `src/agent_guest/mcp_tools/request_operation.py` `draft_kind` (127)
-  - Decides: whether a write or commit is the first change of a repository without a known pull request of the task, and then tells the session and journals `session.pr_missing`.
+  - Where: `src/agent_guest/draftpr.py` `observe` (223), `event` (248), `_first` (166), `checkout_repo` (105), `seed` (205), `known` (218); `src/agent_guest/sessions.py` `SessionManager._ready` (1071); `src/agent_guest/hook_addons/draft_pr.py` `written` (39); `src/agent_guest/mcp_tools/request_operation.py` `draft_kind` (127)
+  - Decides: whether a write or commit is the first change of a repository without a known pull request of the task, and then tells the session and journals `session.pr_missing`; the repositories the start's `pull_repos` names (guest change `PULL-REPOS`) are known from the start.
   - Package: WP-10
 - ID: GU-31
   - Risk: medium
@@ -5089,7 +5089,7 @@ covers that.
 - Module: `src/agent_guest/server.py`
   - Items: GU-14
 - Module: `src/agent_guest/sessions.py`
-  - Items: GU-15, GU-20, GU-24, GU-25, GU-30, RV-08
+  - Items: GU-15, GU-20, GU-22, GU-24, GU-25, GU-30, RV-08
 - Module: `src/agent_guest/skills.py`
   - Items: AD-04
 - Module: `src/agent_guest/state.py`

@@ -94,10 +94,12 @@
     ADR-064 section 1a, `start_failures.overflowed`); the task's sessions that failed so are named in
     `overflowed_sessions` whatever is offered or refused (`start_failures.overflowed_sessions`), and the runner
     restores none of their checkpoints, cached ones included;
-  - `pull_repos`, only when there is one: the repositories (lower-case `owner/name`) in which the task has an open pull
-    request the hub knows (`agent_hub.sessions.pull_repos`: the open pull requests of the core repositories whose
-    responsible task it is), which the runner hands to the guest's start, so a session on a new VM is not told to open
-    a pull request its task has (`agent_guest.draftpr`); an older runner reads past the field.
+  - `pull_repos`, only when there is one and only on a main session the runner starts or resumes with this answer (one
+    still to start, one `resuming`, one with a prompt in `pending_prompts`; `agent_hub.sessions.pull_repos.starting`):
+    the repositories (lower-case `owner/name`) in which the task has an open pull request the hub knows (the open pull
+    requests of the core repositories whose responsible task it is), which the runner hands to the guest's start, so a
+    session on a new VM is not told to open a pull request its task has (`agent_guest.draftpr`); runner raise
+    `PR-2444`.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device and a platform operator's choice, `agent_hub.scheduler.load.task_pin`, rule E-78; a
   subagent has none) and `task_closed: true` while its task is closed (the runner deletes
@@ -242,8 +244,6 @@ class _Mains:
     offers: dict[str, start_failures.Offer]
     """`context` / `context_refused` by session (`start_failures.offered_many`: one read per session and question took
     13,944 statements in 21 requests of a device with 664 main sessions)."""
-    pulls: dict[str, list[str]]
-    """`pull_repos` by task (`pull_repos.of_tasks`)."""
 
 
 def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
@@ -253,7 +253,6 @@ def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
         (uuid_array(session for session, _task in mains), uuid_array(task for _session, task in mains)),
     ).fetchall()
     return _Mains(
-        pulls=pull_repos.of_tasks(request.connection, sorted({task for _s, task in mains})),
         kept=hosted.kept_on_suspend(request.connection, [session for session, _task in mains]),
         resumed={str(row[0]): str(row[1]) for row in resumed if row[2]},
         overflowed=start_failures.overflowed_sessions_of(request.connection, sorted({task for _s, task in mains})),
@@ -403,10 +402,18 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
         overflowed = mains.overflowed.get(item["task_id"], [])
         if overflowed:
             item["overflowed_sessions"] = overflowed  # whatever is offered or refused (ADR-064 section 1a)
-        repos = mains.pulls.get(item["task_id"])
-        if repos:
-            item["pull_repos"] = repos  # the guest of a new VM knows the task's open pull requests (`pull_repos`)
     return item
+
+
+def _pull_repos(request: StateRequest, mains: list[dict[str, Any]], prompted: set[str]) -> None:
+    """`pull_repos` of the main sessions the runner starts or resumes with this answer (module docstring,
+    `pull_repos.starting`): one statement for a handful of tasks, whatever the device holds at rest."""
+    starting = [item for item in mains if pull_repos.starting(item["state"], prompted=item["session_id"] in prompted)]
+    found = pull_repos.of_tasks(request.connection, sorted({item["task_id"] for item in starting}))
+    for item in starting:
+        repos = found.get(item["task_id"])
+        if repos:
+            item["pull_repos"] = repos  # the guest of a new VM knows the task's open pull requests
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -470,6 +477,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             }
             for p in found.pending
         )
+    _pull_repos(request, mains, {item["session_id"] for item in pending})
     ids = [item["event_id"] for item in pending]
     agent, withdrawn = prompts.via_agent(request.connection, ids), prompts.withdrawing(request.connection, ids)
     # the requesting device's row exists: the signature gate admitted it; its class (`vm_size.class_sql`, the stored
