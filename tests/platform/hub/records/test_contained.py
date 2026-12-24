@@ -133,6 +133,13 @@ def due(writer: psycopg.Connection[Any], repo: UUID) -> tuple[Any, Any] | None:
     return None if row is None else (row[0], row[1])
 
 
+def requests(writer: psycopg.Connection[Any], repo: UUID) -> int:
+    """The counter of the requests of the repository's row (migration `20261224090001_release_todos_due_requests`)."""
+    row = writer.execute("SELECT requests FROM hub.release_todos_due WHERE repo_id = %s", (repo,)).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
 @pytest.fixture
 def scene(writer: psycopg.Connection[Any]) -> Scene:
     """`test_store.make_scene`: an open pull request `NUMBER` of a coordinated core repository and a task."""
@@ -183,8 +190,9 @@ def test_the_count_is_the_open_todos_of_the_contained_tasks(
 ) -> None:
     contained.queue_repo(writer, scene.repo, NOW)
     assert due(writer, scene.repo) == (NOW, None)
+    assert requests(writer, scene.repo) == 0  # a new row starts at 0
     with writer.transaction():
-        assert contained.count_one(writer, scene.repo, NOW, NOW + timedelta(seconds=1)) is True
+        assert contained.count_one(writer, scene.repo, 0, NOW + timedelta(seconds=1)) is True
     # develop -> staging: #10, #13 and #14 (tasks a and d, a once); staging -> main: the hotfix #12 and #11, which
     # reached staging (tasks c and b); #10 and #13 are not on staging yet, #15 is in main already
     assert (counted(writer, scene, 100), counted(writer, scene, 101)) == (3, 7)
@@ -220,16 +228,50 @@ def test_a_request_during_the_count_stays_open(
 ) -> None:
     contained.queue_repo(writer, scene.repo, NOW)
     later = NOW + timedelta(seconds=1)
-    contained.queue_repo(writer, scene.repo, later)  # came after the pass read `NOW`
+    contained.queue_repo(writer, scene.repo, later)  # came after the pass read the counter 0
+    assert requests(writer, scene.repo) == 1
     with writer.transaction():
-        assert contained.count_one(writer, scene.repo, NOW, NOW + timedelta(seconds=2)) is False
+        assert contained.count_one(writer, scene.repo, 0, NOW + timedelta(seconds=2)) is False
     assert due(writer, scene.repo) == (later, None)
     with writer.transaction():
-        assert contained.count_one(writer, scene.repo, later, NOW + timedelta(seconds=3)) is True
+        assert contained.count_one(writer, scene.repo, 1, NOW + timedelta(seconds=3)) is True
     assert due(writer, scene.repo) == (later, NOW + timedelta(seconds=3))
     # a counted row is open again with the next request
     contained.queue_repo(writer, scene.repo, NOW + timedelta(seconds=4))
     assert due(writer, scene.repo) == (NOW + timedelta(seconds=4), None)
+    assert requests(writer, scene.repo) == 2
+
+
+def _queue(writer: psycopg.Connection[Any], scene: Scene, how: str) -> None:
+    """One request of the scene's repository by the statement `how`, always at the same clock `NOW`."""
+    if how == "task":
+        contained.queue_task(writer, scene.task, NOW)
+    elif how == "repo":
+        contained.queue_repo(writer, scene.repo, NOW)
+    else:
+        contained.queue_linked(writer, scene.org, ("DFXswiss/agent", 50), NOW)
+
+
+@pytest.mark.parametrize("how", ["task", "repo", "linked"])
+def test_a_second_request_with_the_same_time_during_the_count_stays_open(
+    writer: psycopg.Connection[Any], how: str
+) -> None:
+    """The equal-time race: a request that comes while the count runs, with the same request time as the one the pass
+    read, raises the counter, so the mark leaves the row open for the next pass - for each of the three statements of
+    the queue (`TASK`, `REPO`, `LINKED`). A comparison of request times would have marked it counted and lost it."""
+    scene = make_scene(writer)
+    link(writer, scene, NUMBER, scene.task)  # the task's link: `TASK` queues the repository
+    pull(writer, scene, 50, state="merged", base="develop")  # a merged pull request: `LINKED` queues it
+    _queue(writer, scene, how)
+    read = requests(writer, scene.repo)  # what the pass read with `DUE`
+    _queue(writer, scene, how)  # during the count, on the same clock
+    assert due(writer, scene.repo) == (NOW, None)
+    with writer.transaction():
+        assert contained.count_one(writer, scene.repo, read, NOW) is False
+    assert due(writer, scene.repo) == (NOW, None)  # open: the second request is not lost
+    with writer.transaction():
+        assert contained.count_one(writer, scene.repo, read + 1, NOW) is True
+    assert due(writer, scene.repo) == (NOW, NOW)
 
 
 def test_a_repository_another_process_counts_is_skipped(
@@ -239,7 +281,7 @@ def test_a_repository_another_process_counts_is_skipped(
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other, other.transaction():
         assert other.execute(contained.CLAIM, (scene.repo,)).fetchone() == (True,)
         with writer.transaction():
-            assert contained.count_one(writer, scene.repo, NOW, NOW) is None
+            assert contained.count_one(writer, scene.repo, 0, NOW) is None
     assert due(writer, scene.repo) == (NOW, None)
     assert counted(writer, scene, 100) == 0
 
