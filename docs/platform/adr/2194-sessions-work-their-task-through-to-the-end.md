@@ -185,9 +185,17 @@ the rule's version and the kind, the hub decides from its own state and continue
      This is one of the places where the rule leans to answer-only, because every question would otherwise count as work; another is a work clause after a condition or a preposition or time word (above).
      The third is an imperative of class (2): only "explain", "erklär", "erkläre", "erklärt", "erklären" and "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one.
      A noun or adjective of these stems ("Erklärung", "erklärende Kommentare"), a compound ("Explain-Plan") and the database command "explain analyze" are work, as are "answer", "clarify" and "tell me when", while such an imperative that names a document to write ("explain the flag in the README") is still read as an answer.
+     Inside a request form, too, "erklären" asks for an answer only in its verb forms, those of class (2) and "erklärst", so "Kannst du die Erklärung im README ergänzen?" is work (amendment of #2335, point 19).
    - Outside a question, a clause asks for work unless its opening word is known to ask for none (a question word, an auxiliary, a pronoun, an article, a negation, an imperative of class (2) or (4), or a verb of review, plan or stop), and another sentence that asks for work makes the whole instruction one of work.
    - A wrong continuation of a finished turn costs at most two prompts per instruction of a person, one after a turn that did nothing, each telling the session to say so in one sentence and end its turn, and every case is audited.
    - The scope is lost with a restart of the guest's control process until the next instruction of a person, and a wait the hub does not see (a person asked in plain text outside the platform) can be continued.
+   - Recognition by text patterns is incomplete in principle: every list of wordings leaves out others, so an unrecognised wording is decided by the direction its kind leans.
+     An instruction leans to answer-only for these wordings: a work clause after a condition without punctuation, a work clause that opens with a preposition or a time word, a request for work worded as another kind of question, and an imperative of class (2) that names a document to write.
+     It leans to work for every other wording: a clause whose opening word is not known to ask for none, an answer request that joins two parts with a conjunction, a plan request worded with another word after "plan", and a noun, adjective or compound of an answer verb.
+     A final text leans to no early stop: a question, a step or open work worded otherwise than the three causes is no early stop, and a partial result worded otherwise than the listed forms is read as finished.
+     An instruction read as answer-only, and a final text read as no early stop, leave the early stop of that turn uncontinued: the session stops, and a person has to continue it.
+     An instruction read as work lets an answer that ended early get a continuation within the bound, at most `MAX_CONTINUATIONS` (2) per instruction of a person, each audited.
+     Further single wordings are follow-up work, not defects of this change (the owner's decision of 2026-12-24).
 
 ## Amendment of 2026-12-23 (#2310)
 
@@ -310,8 +318,32 @@ Pull request #2335 fixes the findings of the first and the second review of #231
     A decision took the session's lock with `pg_advisory_xact_lock`, so a second decision of a case of the same session waited for the first one's commit, a hub statement over 100 ms (501 ms in the test run at 1541775).
     Every hub statement stays within 100 ms (ADR-1191), so the decision now tries the lock (`pg_try_advisory_xact_lock`), as the wakes try the task's prompt lock (`agent_hub.autofix.wake`, `agent_hub.openpulls.store`).
     While another decision of the session holds it, the decision reads and writes nothing (`agent_hub.earlystop.store.Decided.locked`), and the job neither counts the case as decided nor as failed.
-    The case stays `found`, and a later pass reads it again, because `store.undecided` starts at the first case once it reached the end; the job keeps no count of tries that could give it up.
+    The case stays `found`, the job notes it, and its next pass decides it first (point 18); the job keeps no count of tries that could give it up.
     Two decisions of one session still never count its continuations at the same time, because only the one that holds the lock reads and writes.
+18. **A skipped case is decided first by the next pass (Review 2 of #2335 at 217e299, point 1).**
+    The scan's cursor moves past every case it read, also one then skipped as locked, and the scan reads only the last two hours (`store.SCAN_WINDOW`).
+    So a skipped case behind a full pass, or near the window's end, could leave the scan undecided, and a repeated report stores no new case.
+    The job therefore notes each skipped case in its memory (`agent_hub.earlystop.jobs._noted`), at most `jobs.NOTED_MAX` (50, a quarter of a pass).
+    Each pass first reads the noted cases that are still undecided by their primary key, whatever their age (`store.noted`, `store._NOTED`), then scans with the rest of its limit.
+    A noted case the scan returns again is tried once in the pass; one decided meanwhile, or no longer stored, leaves the note; one skipped again stays noted.
+    No schema changes, because the note is a position of the process like the cursor, and the hub already keeps the case itself.
+    A limit: when the note is full, a further skipped case is not noted and is left to the scan inside its window, as before this point.
+    A limit: a restart of the hub loses the note; such a case is then found again only by the scan, inside the window.
+19. **Only the verb forms of "erklären" ask for an answer in a request form (Review 2 of #2335 at 217e299, point 3).**
+    The request form read every word of the stem as an answer verb (`rule._DE_ANSWER`), so "Kannst du die Erklärung im README ergänzen?" was answer-only.
+    It now reads only the forms of class (2) (`rule._ERKLAEREN`, the one list `rule._ASK` uses as well) and "erklärst", never a noun, an adjective or a compound of the stem.
+    The English nouns and adjectives "explanation" and "explanatory" do not match "explain" and were work already.
+    The rule stays version 3, because no released hub has sent it (point 4), and nothing pins a digest of its patterns.
+    "Early stop" decision 7 now states that the recognition is incomplete in principle, which way each kind of unrecognised wording leans, and what each direction causes.
+20. **An older attempt never creates the continuation (Review 2 of #2335 at 217e299, point 2).**
+    A first registration whose answer was lost could reach the guest's registry only after the unmarked retry had registered, been refused at the same turn and been settled `held`; it then created the row anew, and an acceptance of it had no binding that reported it.
+    The guest now keeps the newest attempt of each prompt after the row went, until the session is forgotten, and refuses a registration with an older one by one comparison: `409 state_conflict`, nothing created, nothing journaled (`agent_guest.prompts._older`).
+    The order is the time that opens each UUIDv7, which the runner makes ascend: a new attempt is later than the bound one and than every one the daemon's process made (`agent_runner.notices.delivery._attempt`).
+    A UUIDv7 alone is no such order, because random bits order two of one millisecond and the wall clock may go back, also across a restart; the bound attempt and the process carry the order, so no column is added.
+    The same attempt (a registration marked `again`) and a newer one are taken, and a registration without an attempt as before.
+    This is no state of a refusal as point 15 rules out, because a new hand-over carries a newer attempt and is taken.
+    The runner never reads the late `409`: its registrations of one session go one after the other under the delivery lock, so the earlier call had already ended with the lost answer.
+    A limit: a new hand-over after the binding went takes its order from the daemon's process only, so after a restart whose clock went back below an earlier attempt of the same prompt the guest refuses it, and the runner settles it `held`; that continuation is missed, never run without its outcome.
 
 ## Alternatives
 

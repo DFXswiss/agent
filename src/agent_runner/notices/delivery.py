@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.ids import uuid7, uuid7_ms
 from agent_runner.github import events
 from agent_runner.modes import drivers
 from agent_runner.prompts import speaker
@@ -272,7 +273,7 @@ async def hand(context: Any, notice: Notice) -> str:
         answered: int = notice.turn
         if not await at_turn(context, notice.session_id, answered):
             return HELD
-        attempt = str(uuid7())  # this registration's identity, bound before it is sent (`_BIND`, `again`)
+        attempt = _attempt()  # this registration's identity, bound before it is sent (`_BIND`, `again`)
 
         async def still() -> bool:
             return await at_turn(context, notice.session_id, answered)
@@ -298,6 +299,22 @@ async def hand(context: Any, notice: Notice) -> str:
             await unbind(context, notice)
         return HELD
     return REGISTERED if carried else DELIVERED
+
+
+_last_attempt_ms: list[int] = [0]
+"""The time of the newest attempt this process made (`_attempt`): a position of this process only."""
+
+
+def _attempt(bound: str | None = None) -> str:
+    """A new identity of a registration's attempt (`hand`, `again`): a UUIDv7 whose time is later than that of every
+    attempt this process made and than that of the attempt bound with the continuation (`bound`), so the attempts of
+    one continuation ascend in the order the guest compares (`agent_guest.prompts._older`; Review 2 of #2335 at
+    217e299, point 2). A UUIDv7 alone is no such order: random bits order two of one millisecond, and the wall clock
+    may go back, also across a restart of the daemon."""
+    floor = _last_attempt_ms[0] if bound is None else max(_last_attempt_ms[0], uuid7_ms(bound))
+    ms = max(time.time_ns() // 1_000_000, floor + 1)
+    _last_attempt_ms[0] = ms
+    return uuid7(unix_ms=ms)
 
 
 async def again(context: Any, notice: Notice) -> None:
@@ -327,8 +344,9 @@ async def again(context: Any, notice: Notice) -> None:
     in two cases only: a refusal of the guest at the same turn (`delivery_failed`) the runner has not read yet - a
     new hand-over after such a refusal creates it as well, and the guest still accepts it only at its turn -, and
     when it goes to the guest of another VM than the one whose guest took it, whether the runner stored that
-    guest's answer or not. Each retry therefore carries a new identity of its attempt, bound in that transaction
-    before it is sent (`_UNDECIDED`); a registration marked `again` carries the bound one, as it creates nothing. The
+    guest's answer or not. Each retry therefore carries a new identity of its attempt, later than the bound one
+    (`_attempt`), bound in that transaction before it is sent (`_UNDECIDED`); a registration marked `again` carries
+    the bound one, as it creates nothing. The guest refuses an attempt older than the newest it took. The
     guest keeps the identity of the newest registration it took with its row and names it in its refusal, and only a
     refusal that names the bound identity settles the continuation `held` (`credentials.acting.prompt_refused`): the
     refusal of an earlier attempt the runner reads after the retry no longer settles one the guest created anew, and
@@ -347,8 +365,9 @@ async def again(context: Any, notice: Notice) -> None:
     if row is None:
         return  # unbound meanwhile: nothing to register again
     confirmed = bool(row[0])
-    # marked `again` the guest creates nothing, so the bound identity stays; a retry may create the row: a new one
-    attempt = (None if row[1] is None else str(row[1])) if confirmed else str(uuid7())
+    bound = None if row[1] is None else str(row[1])
+    # marked `again` the guest creates nothing, so the bound identity stays; a retry may create the row: a newer one
+    attempt = bound if confirmed else _attempt(bound)
 
     async def still() -> bool:
         return await at_turn(context, notice.session_id, answered)

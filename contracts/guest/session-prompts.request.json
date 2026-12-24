@@ -28,7 +28,7 @@
       "type": "boolean"
     },
     "attempt": {
-      "description": "#2335 (contracts/changes/WORK-THROUGH-HANDOVER.md, Review 2 of #2335 at 25f020d finding 3): the runner's identity of this registration of a continuation, only with turn (else 400 request_invalid); the guest keeps the one of the newest registration the row took and names it as attempt in the prompt_accepted and prompt_refused records of that row. The runner sends a new one with every registration that may create the row and the bound one with again; it lets a refusal settle the continuation only when it names the bound one",
+      "description": "#2335 (contracts/changes/WORK-THROUGH-HANDOVER.md, Review 2 of #2335 at 25f020d finding 3): the runner's identity of this registration of a continuation, only with turn (else 400 request_invalid); the guest keeps the one of the newest registration the row took and names it as attempt in the prompt_accepted and prompt_refused records of that row. The runner sends a new one with every registration that may create the row and the bound one with again; it lets a refusal settle the continuation only when it names the bound one. The runner's attempts of one prompt ascend in the time that opens the UUIDv7; the guest keeps the newest it took after the row went, until the session is forgotten, and answers a registration with an older one 409 state_conflict without creating or journalling anything (Review 2 of #2335 at 217e299, point 2)",
       "$ref": "../common.json#/$defs/uuid"
     }
   },

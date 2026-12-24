@@ -50,7 +50,8 @@
    "DECIDE_LIMIT": "page"
   },
   "src/agent_hub/earlystop/jobs.py": {
-   "DECIDE_LIMIT": "page"
+   "DECIDE_LIMIT": "page",
+   "NOTED_MAX": "page"
   },
   "src/agent_hub/earlystop/store.py": {
    "MAX_CONTINUATIONS": "retry",

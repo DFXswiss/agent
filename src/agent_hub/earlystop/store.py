@@ -63,7 +63,7 @@ index keeps single, with its audit row (ADR-1191). The job decides each case in 
 session's transaction lock (`SESSION_LOCK`), so two deciders of cases of one session count its continuations one after
 the other and the bound holds for decisions at the same time. The lock is tried and never waited for (ADR-2194 point
 17): while another decision of the session holds it, `decide` reads and writes nothing (`Decided.locked`), and the case
-stays undecided for the job's next pass.
+stays undecided: the job notes it and its next pass decides it first (`noted`, ADR-2194 point 18).
 """
 
 from __future__ import annotations
@@ -93,9 +93,11 @@ MAX_CONTINUATIONS = MAX_WAKES
 """Continuations per instruction of a person (step 4): the bound of the supervision's wakes under one input of a
 person, the same job - prompts of the platform that continue a task without a person in between."""
 SCAN_WINDOW = moved.SCAN_WINDOW
-"""How far back a pass reads undecided cases, the moved-target check's window of the same job: a case is decided by the
-first pass that sees it, unless another decision of its session holds the session's lock (`SESSION_LOCK`); then a later
-pass inside the window decides it."""
+"""How far back the scan of a pass reads undecided cases, the moved-target check's window of the same job: a case is
+decided by the first pass that sees it, unless another decision of its session holds the session's lock
+(`SESSION_LOCK`); then the job notes it and its next pass decides it first, whatever its age (`noted`, ADR-2194 point
+18). A case the job could not note - its note full, or a hub restarted since - is decided by a later scan inside the
+window, or not at all once the window has passed it."""
 OPEN_STATES = moved.TEST_OPEN
 """The states of an operation that has not ended (step 3), the moved-target check's states of the same question."""
 OPEN_WINDOW = moved.TEST_WINDOW
@@ -174,14 +176,23 @@ class Report:
 _CASE_COLUMNS = (
     "f.id, f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.cause, f.turn_at, f.at, f.turn_seq, f.device_id"
 )
+_IS_DECIDED = (
+    "EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = f.id AND d.event IN ('final', 'ordered'))"
+)
+"""Whether the case `f` is decided, by the unique index `early_stop_event_decided`."""
 _UNDECIDED = (
-    f"SELECT {_CASE_COLUMNS}, EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = f.id"
-    " AND d.event IN ('final', 'ordered')) FROM (SELECT * FROM hub.early_stop_event c WHERE c.event = 'found'"
+    f"SELECT {_CASE_COLUMNS}, {_IS_DECIDED} FROM (SELECT * FROM hub.early_stop_event c WHERE c.event = 'found'"
     " AND (c.at, c.id) > (%(after_at)s, %(after_id)s) ORDER BY c.at, c.id LIMIT %(page)s) f ORDER BY f.at, f.id"
 )
 """One page of at most `SCAN_PAGE_LIMIT` cases after the cursor `(at, id)`, oldest first, each with whether it is
 decided: the cursor is the only bound of the scan, as in `agent_hub.movedtarget.store._UNDECIDED`, so the partial index
 `early_stop_event_found` is entered exactly there and read for one page."""
+_NOTED = (
+    f"SELECT {_CASE_COLUMNS} FROM hub.early_stop_event f WHERE f.id = ANY(%s::uuid[]) AND f.event = 'found'"
+    f" AND NOT {_IS_DECIDED} ORDER BY f.at, f.id"
+)
+"""The cases the job noted as skipped (`noted`) that are still undecided, oldest first, by the primary key: at most the
+job's bounded note (`agent_hub.earlystop.jobs.NOTED_MAX`), whatever their age (ADR-2194 point 18)."""
 SCAN_PAGE_LIMIT = moved.SCAN_PAGE_LIMIT
 """The cases one page of the scan reads, the moved-target check's page of the same read."""
 _NO_ID = UUID(int=0)
@@ -342,6 +353,14 @@ def undecided(
                 return cases, after
         if len(rows) < SCAN_PAGE_LIMIT:
             return cases, FIRST
+
+
+def noted(connection: Connection, ids: list[UUID]) -> list[Case]:
+    """The cases of `ids` that are still undecided, oldest first, whatever their age (`_NOTED`): a case decided
+    meanwhile, or no longer stored, is not among them. No ID, no statement."""
+    if not ids:
+        return []
+    return [Case(*row) for row in connection.execute(_NOTED, (ids,)).fetchall()]
 
 
 def audit(

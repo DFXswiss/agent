@@ -40,7 +40,7 @@ from psycopg import sql
 
 from agent_hub.coordinator import turns
 from agent_hub.crypto.ids import uuid7
-from agent_hub.earlystop import outbox, store
+from agent_hub.earlystop import jobs, outbox, store
 from agent_hub.notices import early_stop
 from agent_hub.sessions import failover
 from tests.platform.hub.conftest import HubDatabase
@@ -316,6 +316,8 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
             # the cursor at the start of the window, as `store.undecided` moves it there
             {"after_at": now - store.SCAN_WINDOW, "after_id": str(UUID(int=0)), "page": store.SCAN_PAGE_LIMIT},
         ),
+        # the job's note at its bound, the measured case among cases of other sessions (ADR-2194 point 18)
+        "store._NOTED": (store._NOTED, ([str(case), *(uuid7() for _ in range(jobs.NOTED_MAX - 1))],)),
         "store._TURN_END": (
             store._TURN_END,
             {"session": session, "scan": store.TURN_SCAN_LIMIT, "at": now - timedelta(minutes=2)},
@@ -341,6 +343,7 @@ INDEXES = {
     "notices._LISTED": ("early_stop_event_session", "audit_session_action", "urgency_hold_open"),
     "notices._DELIVERED": ("early_stop_event_delivered",),
     "store._UNDECIDED": ("early_stop_event_found",),
+    "store._NOTED": ("early_stop_event_pkey",),
     "store._TURN_END": ("session_transition_idle",),
     "store._ORDERED": ("early_stop_event_session",),
     "store._SESSION": ("urgency_hold_open",),

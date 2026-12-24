@@ -45,6 +45,7 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
   This is one of the places where the rule leans to answer-only, because every question would otherwise count as work; another is a work clause after a condition or a preposition or time word (above).
   The third is an imperative of class (2): only "explain", "erklär", "erkläre", "erklärt", "erklären" and "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one.
   A noun or adjective of these stems ("Erklärung", "erklärende Kommentare"), a compound ("Explain-Plan") and the database command "explain analyze" are work, as are "answer", "clarify" and "tell me when", while such an imperative that names a document to write ("explain the flag in the README") is still read as an answer.
+  Inside a request form, too, "erklären" asks for an answer only in its verb forms (those of class (2) and "erklärst"), so "Kannst du die Erklärung im README ergänzen?" is work (#2335, `EARLY-STOP-RULE-3.md`).
   Outside a question, a clause asks for work unless its opening word is known to ask for none.
   Reading work as answer-only would silently switch the check off for it, while the other error costs at most two audited continuations.
 - The three causes keep their precision and do not chase every phrasing: the detection reads the phrase classes ADR-2194 decision 7 lists, in English and German, not meaning, and another wording is no early stop.
@@ -69,6 +70,8 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
   an instruction of a person to count from - a delivered prompt, or text a person typed into the pane (`typed_prompt`) - (`no_person`); fewer than two continuations since that instruction (`limit`, with the count); after a continuation, an operation the session started since (`no_progress`, with the count).
 - The decisions of one session's cases run one after the other under the session's transaction lock (`agent_hub.earlystop.store.SESSION_LOCK`), so the bound holds also for two decisions at the same time.
   The lock is tried and never waited for (#2335, ADR-2194 point 17): a decision that finds it held reads and writes nothing, and a later pass of the job decides the case.
+  The job notes such a case in its memory, at most `agent_hub.earlystop.jobs.NOTED_MAX` (50), and its next pass decides the noted cases still undecided first, by their IDs and whatever their age (ADR-2194 point 18).
+  Limits: a case skipped while the note is full, or noted before a restart of the hub, is decided only by a scan inside the job's two-hour window.
 - Else `ordered` with the count; the device gets the hint `notice_now`.
 - Audit `session.early_stop {case_id, step, reason, answers}` for every decision (`ordered` names the cause as its reason) and for the delivery.
 

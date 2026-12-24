@@ -53,8 +53,9 @@ SEQ = [0]
 
 @pytest.fixture(autouse=True)
 def _first_pass() -> None:
-    """Every test starts the job at the first case (the cursor is the process's own)."""
+    """Every test starts the job at the first case with an empty note (both are the process's own)."""
     jobs._after[0] = store.FIRST
+    jobs._noted.clear()
 
 
 def _now(ops: Ops) -> datetime:
@@ -759,7 +760,8 @@ def test_a_decision_never_waits_for_the_session_s_lock_and_a_later_pass_decides_
             assert store.decide(connection, case, now) == store.Decided(None, locked=True)
         assert _decide(ops, now) == {}  # neither decided nor failed: the case stays undecided
         assert [row[0] for row in _events(ops, session)] == ["found"]
-    assert jobs._after[0] == store.FIRST  # the next pass reads the case again
+    assert jobs._after[0] == store.FIRST
+    assert list(jobs._noted) == [case.id]  # the next pass reads the case first (ADR-2194 point 18)
     assert _decide(ops, now) == {"ordered": 1}
     assert _decide(ops, now) == {}  # decided exactly once
     assert [row[0] for row in _events(ops, session)] == ["found", "ordered"]
@@ -941,6 +943,109 @@ def test_a_pass_takes_at_most_its_limit_and_the_next_goes_on_after_it(
     assert _decide(ops, now) == {"ordered": 1}
     assert _decide(ops, now) == {}  # every case is decided; the cursor is back at the first case
     assert jobs._after[0] == store.FIRST
+
+
+def _locked(
+    monkeypatch: pytest.MonkeyPatch, sessions: set[str], *, once: bool = False, tried: list[str] | None = None
+) -> set[str]:
+    """`store.decide` answers `Decided.locked` for the cases of `sessions` - as while another decision of the
+    session holds its lock, without holding one, so no hub statement waits (the 100 ms bound) - and decides the
+    others; with `once` a session leaves `sessions` at its first skip, and `tried` collects the session of every
+    case tried. `sessions` is returned: a test empties it to free the lock."""
+    original = store.decide
+
+    def decide(connection: Any, case: store.Case, now: datetime) -> store.Decided:
+        if tried is not None:
+            tried.append(str(case.session_id))
+        if str(case.session_id) not in sessions:
+            return original(connection, case, now)
+        if once:
+            sessions.discard(str(case.session_id))
+        return store.Decided(None, locked=True)
+
+    monkeypatch.setattr(store, "decide", decide)
+    return sessions
+
+
+def _found(ops: Ops, session: str) -> tuple[UUID, datetime]:
+    """The ID and the stored time of the session's case."""
+    [(case, at)] = ops.desk.rows(
+        "SELECT id, at FROM hub.early_stop_event WHERE session_id = %s AND event = 'found'", session
+    )
+    return UUID(str(case)), at
+
+
+def test_a_case_a_full_pass_skipped_is_decided_first_by_the_very_next_pass(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2335 at 217e299, point 1 (ADR-2194 point 18): a pass that reached its limit with newer
+    cases leaves its cursor after its last case, past a case it skipped as locked; the job notes that case, and
+    the very next pass decides it first, before the cases of its scan, within the same limit."""
+    monkeypatch.setattr(jobs, "DECIDE_LIMIT", 2)
+    sessions = [_case(ops)[1] for _ in range(4)]
+    now = _now(ops) + timedelta(minutes=1)
+    _locked(monkeypatch, {sessions[0]}, once=True)
+    assert _decide(ops, now) == {"ordered": 1}  # the first case skipped, the second decided
+    last, last_at = _found(ops, sessions[1])
+    assert jobs._after[0] == (last_at, last)  # a full pass: the scan goes on after its last case
+    assert list(jobs._noted) == [_found(ops, sessions[0])[0]]
+    assert _decide(ops, now) == {"ordered": 2}  # the noted case, then one case of the scan
+    assert [row[0] for row in _events(ops, sessions[0])] == ["found", "ordered"]
+    assert [row[0] for row in _events(ops, sessions[2])] == ["found", "ordered"]
+    assert [row[0] for row in _events(ops, sessions[3])] == ["found"]  # the limit of the pass held
+    assert jobs._noted == {}
+
+
+def test_a_skipped_case_is_decided_by_the_next_pass_also_once_the_window_passed_it(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2335 at 217e299, point 1: a case skipped at the edge of `store.SCAN_WINDOW` is outside the
+    window at the next pass's time, so that pass's scan no longer reads it; the job's note still has it decided,
+    once."""
+    _task, session, _ended = _case(ops)
+    case, at = _found(ops, session)
+    edge = at + store.SCAN_WINDOW - timedelta(seconds=1)
+    _locked(monkeypatch, {session}, once=True)
+    assert _decide(ops, edge) == {}  # inside the window, skipped
+    assert list(jobs._noted) == [case]
+    later = at + store.SCAN_WINDOW + timedelta(minutes=1)
+    with transaction(ops.hub.pool) as connection:
+        assert case not in [found.id for found in store.undecided(connection, later, 100)[0]]  # out of the scan
+    assert sum(_decide(ops, later).values()) == 1
+    assert [row[0] for row in _events(ops, session)].count("found") == 1
+    assert len(_events(ops, session)) == 2  # one decision, `final` or `ordered`
+    assert jobs._noted == {}
+    assert _decide(ops, later) == {}
+
+
+def test_the_note_is_bounded_keeps_a_case_locked_again_and_drops_one_decided_meanwhile(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2335 at 217e299, point 1: the note holds at most `jobs.NOTED_MAX` cases; a case skipped while
+    it is full is left to the scan, a noted case skipped again stays noted, a noted case the scan returns as well
+    is tried once in the pass, and a noted case decided meanwhile leaves the note."""
+    monkeypatch.setattr(jobs, "NOTED_MAX", 1)
+    sessions = [_case(ops)[1] for _ in range(2)]
+    now = _now(ops) + timedelta(minutes=1)
+    tried: list[str] = []
+    locked = _locked(monkeypatch, set(sessions), tried=tried)
+    assert _decide(ops, now) == {}
+    first = _found(ops, sessions[0])[0]
+    assert list(jobs._noted) == [first]  # the second skipped case found the note full
+    assert _decide(ops, now) == {}  # both locked again
+    assert tried == [sessions[0], sessions[1], sessions[0], sessions[1]]  # the noted case first, each once a pass
+    assert list(jobs._noted) == [first]
+    locked.discard(sessions[0])
+    with transaction(ops.hub.pool) as connection:  # another pass of the hub decides the noted case meanwhile
+        [case] = store.noted(connection, [first])
+        assert store.decide(connection, case, now).event == store.ORDERED
+    with transaction(ops.hub.pool) as connection:
+        assert store.noted(connection, [first]) == []
+    locked.clear()
+    assert _decide(ops, now) == {"ordered": 1}  # the second case, by the scan
+    assert jobs._noted == {}
+    assert [row[0] for row in _events(ops, sessions[0])] == ["found", "ordered"]
+    assert [row[0] for row in _events(ops, sessions[1])] == ["found", "ordered"]
 
 
 def test_a_hub_without_switches_decides_nothing(ops: Ops) -> None:

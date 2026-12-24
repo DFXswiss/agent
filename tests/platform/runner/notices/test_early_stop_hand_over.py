@@ -25,6 +25,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent_runner.credentials import acting
 from agent_runner.credentials import session_state as credentials_state
+from agent_runner.crypto.ids import uuid7, uuid7_ms
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnauthorized, GuestUnreachable
 from agent_runner.modes import drivers
@@ -1404,6 +1405,7 @@ def test_the_refusal_of_an_earlier_attempt_never_settles_the_registration_the_gu
         assert first is not None
         assert second is not None
         assert first != second
+        assert uuid7_ms(second) > uuid7_ms(first)  # the retry's attempt is the newer one (`delivery._attempt`)
         assert (env.agains, await _confirmed(pool), await _attempt(pool)) == ([False, False], VM, second)
         await _refused(pool, PROMPT, "delivery_failed", first)  # the guest's first refusal, read only now
         assert (await _refused_at(pool), await delivery.settled(ctx, NOTICE)) == (False, None)
@@ -1440,6 +1442,22 @@ def test_only_a_refusal_that_names_the_bound_attempt_or_none_settles_it_held(
         assert (await _refused_at(pool), settled) == (expected is not None, expected)
 
     _run(store_dsn, body)
+
+
+def test_each_new_attempt_is_later_than_the_bound_one_and_every_one_this_process_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of #2335 at 217e299, point 2 (`delivery._attempt`): the guest refuses a registration whose attempt is
+    older than the newest the prompt took, by the time of the UUIDv7. So a retry's attempt is later than the bound
+    one, also when the bound one is ahead of the clock (a clock that went back), and every attempt is later than every
+    one this process made before, also within one millisecond."""
+    monkeypatch.setattr(delivery, "_last_attempt_ms", [0])
+    ahead = uuid7(unix_ms=uuid7_ms(delivery._attempt()) + 60_000)
+    retry = delivery._attempt(ahead)
+    assert uuid7_ms(retry) == uuid7_ms(ahead) + 1
+    following = [uuid7_ms(delivery._attempt()) for _ in range(3)]
+    assert following == list(range(uuid7_ms(retry) + 1, uuid7_ms(retry) + 4))  # later still, one apart
+    assert uuid7_ms(delivery._attempt(BOUND_ATTEMPT)) == following[-1] + 1  # an older bound one lowers nothing
 
 
 KEY2 = "0193000c-0000-7000-8000-0000000000e4"

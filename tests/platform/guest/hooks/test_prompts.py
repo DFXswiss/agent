@@ -430,8 +430,9 @@ def test_the_records_of_a_continuation_name_the_attempt_of_the_newest_registrati
     registration it took - once more without the mark the new one, marked `again` the bound one - and names it in its
     `prompt_accepted` and in its `prompt_refused` (here the acceptance of a newer turn withdrawing it), so the runner
     tells the refusal of an earlier registration from one of the row it created anew. A row registered without an
-    attempt, and text typed into the pane, name none; an attempt without `turn` is `request_invalid`; no attempt
-    outlives its row."""
+    attempt, and text typed into the pane, name none; an attempt without `turn` is `request_invalid`. The newest
+    attempt of each prompt stays after its row went, until the session is forgotten (Review 2 of #2335 at 217e299,
+    point 2)."""
     with pytest.raises(StateError) as error:
         prompts.register(session_id(), PROMPT_ID, "Go on.", attempt=ATTEMPT)
     assert error.value.code == "request_invalid"
@@ -453,7 +454,48 @@ def test_the_records_of_a_continuation_name_the_attempt_of_the_newest_registrati
     assert (typed["state"], "attempt" in typed) == ("prompt_accepted", False)
     with context.journal.transaction() as db:
         kept = db.execute("SELECT count(*) FROM guest_meta WHERE key LIKE 'turn_attempt:%'").fetchone()
-    assert kept == (0,)
+        prompts_module.forget(db, session_id())
+        forgotten = db.execute("SELECT count(*) FROM guest_meta WHERE key LIKE 'turn_attempt:%'").fetchone()
+    assert (kept, forgotten) == ((2,), (0,))  # the accepted and the withdrawn row's newest attempts, then none
+
+
+OLDER = "01a1ee56-5fff-7003-8f1b-340691d99f18"
+NEWER = "01a1ee56-6000-7003-8f1b-340691d99f19"
+NEWEST = "01a1ee56-6001-7003-8f1b-340691d99f1a"
+"""Three attempts of one continuation in the runner's order: the time of each UUIDv7 is later than the one before
+(`agent_runner.notices.delivery._attempt`)."""
+
+
+def test_a_first_registration_that_arrives_after_a_newer_attempt_was_refused_creates_nothing(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """Review 2 of #2335 at 217e299, point 2, exactly the reverse order: the runner's first registration (`OLDER`)
+    loses its answer before it reaches the guest's transaction; the retry (`NEWER`) registers first and is refused at
+    the same turn, its row removed. The first one then arrives and is `state_conflict`: it creates no row and journals
+    nothing. A higher attempt (`NEWEST`, a new hand-over) registers normally, a registration again with that same
+    attempt is taken, and its acceptance names it; a registration without an attempt is taken as before."""
+    _start(context, 3)
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, attempt=NEWER)
+    with context.journal.transaction() as db:
+        assert prompts_module.withdraw(db, session_id(), PROMPT_ID) is True  # the delivery's refusal
+    journaled = bodies(context, "session.state")
+    with pytest.raises(StateError) as error:
+        prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, attempt=OLDER)
+    assert error.value.code == "state_conflict"
+    with context.journal.transaction() as db:
+        assert db.execute("SELECT count(*) FROM prompt_registry").fetchone() == (0,)
+        assert prompts_module.attempt_of(db, session_id(), PROMPT_ID) == NEWER
+    assert bodies(context, "session.state") == journaled
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, attempt=NEWEST)
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, again=True, attempt=NEWEST)  # the same: taken
+    with pytest.raises(StateError) as error:
+        prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, again=True, attempt=NEWER)
+    assert error.value.code == "state_conflict"
+    prompts.register(session_id(), PROMPT_ID_2, "Again.", None, 3)  # no attempt: as before
+    assert prompts.decide(session_id(), "Go on.") == (True, None)
+    accepted = bodies(context, "session.state")[-2]
+    named = (accepted["state"], accepted["prompt_id"], accepted.get("attempt"))
+    assert named == ("prompt_accepted", PROMPT_ID, NEWEST)
 
 
 def session_id() -> str:
@@ -561,6 +603,24 @@ def test_register_route_keeps_the_attempt_of_a_registration_with_a_turn(
         assert prompts_module.attempt_of(db, session.id, PROMPT_ID) == ATTEMPT
     reply = control_client.request("POST", target, {"prompt_id": PROMPT_ID_2, "text": "Again.", "attempt": ATTEMPT})
     assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
+
+
+def test_register_route_answers_an_older_attempt_409(
+    control_client: ControlClient, session: Session, context: ControlContext, schemas: SchemaSet
+) -> None:
+    """Review 2 of #2335 at 217e299, point 2: a registration whose attempt is older than the newest the prompt took is
+    `409 state_conflict`; the newest stays kept."""
+    with context.journal.transaction() as db:
+        prompts_module.started(db, session.id, 3)
+    target = f"/v1/sessions/{session.id}/prompts"
+    newer = {"prompt_id": PROMPT_ID, "text": "Go on.", "turn": 3, "attempt": NEWER}
+    older = {**newer, "attempt": OLDER}
+    assert schemas.errors("guest/session-prompts.request.json", older) == []
+    assert control_client.request("POST", target, newer).status == 200
+    reply = control_client.request("POST", target, older)
+    assert (reply.status, reply.json()) == (409, {"error": "state_conflict"})
+    with context.journal.transaction() as db:
+        assert prompts_module.attempt_of(db, session.id, PROMPT_ID) == NEWER
 
 
 def test_register_route_needs_the_control_token(control_client: ControlClient, session: Session) -> None:

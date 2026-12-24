@@ -257,12 +257,18 @@ _ANSWER = (
 )
 """A verb that asks for an answer in English (casefolded, any form: "explain", "explaining", "summarize",
 "recommend")."""
+_ERKLAEREN = r"erklär(?:e|t|en)?"
+"""The imperative forms of "erklären" (erklär, erkläre, erklärt, erklären): the one list of class (2) (`_ASK`), which
+the request form reuses (`_DE_ANSWER`)."""
 _DE_ANSWER = (
-    r"(?:(?:erklär|beschreib|sag|zeig|nenn|fass|empfehl|empfiehl|vorschlag|denk|bevorzug)\w*"
+    rf"(?:(?:{_ERKLAEREN}|erklärst)\b(?!-)"
+    r"|(?:beschreib|sag|zeig|nenn|fass|empfehl|empfiehl|vorschlag|denk|bevorzug)\w*"
     r"|(?:prüf|schau)\w*[^.;!?]{0,40}?\bob)"
 )
 """A verb that asks for an answer in German ("erklären", "beschreibe", "sag", "zeig", "nenne", "fasse ... zusammen",
-"empfehlen", "prüfen, ob ...", "schau, ob ...")."""
+"empfehlen", "prüfen, ob ...", "schau, ob ..."). Of "erklären" only its verb forms count - those of `_ERKLAEREN` and
+"erklärst" ("erklärst du mir ...?") -, never a noun, an adjective or a compound of the stem: "Kannst du die Erklärung im
+README ergänzen?" and "Kannst du erklärende Kommentare ergänzen?" are work (Review 2 of #2335 at 217e299, point 3)."""
 _TAG = r",\s(?:ok|okay|alright|please|bitte|ja)\?"
 """A tag that closes an imperative with a question mark without making it a question ("fix the login bug, ok?"): ok,
 okay, alright, please, bitte, ja. "oder" and "right" close statements and questions ("passt das so, oder?", "looks good,
@@ -296,7 +302,7 @@ _DE_PLAN = r"(?:einen|den)\splan\s(?:mach|erstell|schreib|entw(?:[iu]rf|erf)|aus
 """A plan as the object of a German request whose verb comes last, also in the infinitive ("kannst du einen Plan
 machen?", "kannst du einen Plan entwerfen?", "könnt ihr einen Plan ausarbeiten?"): no work."""
 _ASK = (
-    r"(?:explain|erklär(?:e|t|en)?|tell\s(?:me|us),?\s(?:why|which|what|how|whether|if)"
+    rf"(?:explain|{_ERKLAEREN}|tell\s(?:me|us),?\s(?:why|which|what|how|whether|if)"
     r"|sag\w*\s(?:mir|uns),?\s(?:warum|weshalb|welche\w*|was|wie|ob))\b(?!-|\sanaly[sz]e\b)"
 )
 """An imperative that asks for an answer and nothing else ("please explain the failure", "tell me why the build

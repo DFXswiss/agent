@@ -550,6 +550,17 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Erkläre nur den Fehler.", True),
         ("Nur einen Plan.", True),
         ("Just plan the migration.", True),
+        # Review 2 of #2335 at 217e299, point 3: in a request form too, only the verb forms of "erklären" ask for an
+        # answer, never a noun or an adjective of the stem; the English nouns and adjectives were work already
+        ("Kannst du die Erklärung im README ergänzen?", False),
+        ("Kannst du erklärende Kommentare im Parser ergänzen?", False),
+        ("Könntest du die Fehlermeldung erklärbar machen?", False),
+        ("Kannst du mir die Erklärungen im Handbuch aktualisieren?", False),
+        ("Can you add an explanation to the README?", False),
+        ("Could you write explanatory comments in the parser?", False),
+        ("Kannst du mir erklären, warum der Test fehlschlägt?", True),
+        ("Erklärst du mir, warum der Build fehlschlägt?", True),
+        ("Könnt ihr mir den Fehler erklären?", True),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:

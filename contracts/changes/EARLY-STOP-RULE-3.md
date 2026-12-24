@@ -12,6 +12,12 @@ It extends `EARLY-STOP.md` and `EARLY-STOP-TURN.md`; everything they say holds u
 - After Review 1 of #2335 at 5706a02 (finding 2): "only" opens a clause as "just" and "nur" do, so the verb after it decides ("explain the failure and only fix the test" is work, answer-only before).
 - After Review 2 of #2335 (finding 6): before "nur" class (4) reads a German verb only in its imperative forms, and "nur einen Plan" only as a plan that ends there, none of them as the first part of a compound; "Erklärung nur im README ergänzen." and "Nur einen Plan-Validator bauen." are work, "Erkläre nur den Fehler." and "Nur einen Plan." stay answer-only.
   This is still version 3: no released hub has sent version 3, because it comes with this pull request, which is not merged.
+- After Review 2 of #2335 at 217e299 (point 3): in a request form a German answer verb of "erklären" counts only in its verb forms, those of class (2) (`rule._ERKLAEREN`: erklär, erkläre, erklärt, erklären) and "erklärst".
+  "Kannst du die Erklärung im README ergänzen?" and "Kannst du erklärende Kommentare im Parser ergänzen?" are work; they were answer-only before this point, a difference in the direction of work.
+  A noun or adjective of the stem (Erklärung, Erklärungen, erklärbar, erklärend, erklärlich) and a compound of it never ask for an answer there.
+  "Kannst du mir erklären, warum der Test fehlschlägt?" and "Erklärst du mir, warum der Build fehlschlägt?" stay answer-only.
+  The English nouns and adjectives "explanation" and "explanatory" do not match the verb "explain" and were work already.
+  This is still version 3, for the reason above, and nothing pins a digest of the patterns.
 - A work clause that follows a condition without punctuation - "and if needed fix it", "If so merge it", "und falls nötig behebe ihn" - is not recognised; this leans to answer-only.
 - A work clause that opens with a preposition or a time word - "and after that fix it", "and for now revert the commit", "und nach dem Merge behebe es" - is not recognised; this leans to answer-only, as before version 3.
 - Differences from the rule before #2310, in the direction of work: "make a plan validator", "why does the test fail? describe it." and "explain the failure and clarify the error message" were answer-only before #2310 and are work now.

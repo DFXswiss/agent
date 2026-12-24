@@ -13,9 +13,13 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
   The guest registers the prompt only while its count is that turn, else `409 state_conflict`, and holds the turn with the row (`guest_meta` key `turn_hold:<session>:<prompt>`).
 - `POST /v1/sessions/{id}/prompts` takes `again` (optional, boolean, only with `turn`, else `400 request_invalid`): the runner's registration again of a continuation it already handed.
   The guest creates nothing for it: it queues the delivery again only while the unused row of exactly that prompt still holds that turn at its count, else `409 state_conflict`, so a registration again that crossed a refusal, a withdrawal or the acceptance never brings the continuation back.
-  A registration without `again` behaves as before, so a new hand-over of the same prompt after a refusal is registered anew; no state outlives the row (Review 1 of #2335 at 820195a, finding 2).
+  A registration without `again` behaves as before, so a new hand-over of the same prompt after a refusal is registered anew; no turn and no refusal outlive the row (Review 1 of #2335 at 820195a, finding 2), only the newest attempt (below).
 - `POST /v1/sessions/{id}/prompts` takes `attempt` (optional, a UUID, only with `turn`, else `400 request_invalid`): the runner's identity of this registration.
-  The row keeps the one of the newest registration it took (`guest_meta` key `turn_attempt:<session>:<prompt>`, removed with the row's hold).
+  The row keeps the one of the newest registration it took (`guest_meta` key `turn_attempt:<session>:<prompt>`), and the guest keeps it after the row went, until the session is forgotten.
+  The runner's attempts of one prompt ascend in the time that opens their UUIDv7, and a registration whose attempt is older than the kept one is `409 state_conflict`, creates nothing and journals nothing (`agent_guest.prompts._older`, Review 2 of #2335 at 217e299, point 2).
+  The same attempt and a newer one are taken as before, and a registration without an attempt as before this check.
+  So a first registration that reaches the guest only after a newer attempt was registered, refused and settled cannot create the row anew without a binding that reports it.
+  It is no state of a refusal: a new hand-over of the prompt carries a newer attempt and is taken.
   The guest names it as `attempt` in that row's `session.state prompt_accepted` and in every `prompt_refused` of it (`guest/journal/record.json`, Review 2 of #2335 at 25f020d, finding 3).
   A row registered without one names none.
 - A continuation the delivery withdraws for a resume is refused `delivery_failed` like one it could not type, because a resume hands only instructions again (`agent_guest.delivery.Delivery._drop`).
@@ -46,6 +50,8 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
   So a listed notice is never handed again, and every binding is read again within one fetch more than there are full pages.
   A continuation the guest refused for any reason (`prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew it) is settled `held` as well: the runner marks its platform prompt refused (`runner.platform_prompt.refused_at`, runner migration `20261223213040_platform_prompt_refused`, Review 1 of #2335 finding 4).
   Every registration with `turn` carries `attempt`, bound before it is sent (`runner.platform_prompt.notice_attempt`, the same migration): a new one with the hand-over and with a registration once more without the mark, the bound one with a registration marked `again`.
+  A new attempt is a UUIDv7 whose time is later than that of the bound attempt and of every attempt the daemon's process made before (`agent_runner.notices.delivery._attempt`), because random bits order two UUIDv7s of one millisecond and the wall clock may go back; no column is added for it.
+  The daemon's registrations of one session go one after the other under its delivery lock, so a late `409` of an earlier registration never reaches the runner: that call already ended with the lost answer (`agent_runner.modes.drivers.deliver`).
   A refusal marks the platform prompt only when it names the bound attempt or none (`agent_runner.credentials.acting.prompt_refused`, Review 2 of #2335 at 25f020d, finding 3).
   So the refusal of an earlier registration that the runner reads after the guest created the row anew settles nothing; an acceptance counts whatever attempt it names.
 - Every start of a main session is an attempt of its own (`runner.session_question_attempt`, runner migration `20261223203015_session_question_attempt`): a new UUID stored with the reasons that start hands, null for none, and the form of acknowledgement its guest gives (`ack_form`).
@@ -66,6 +72,8 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
   That refusal names an earlier attempt than the one bound, so it settles nothing, and the outcome is the acceptance, the refusal or the newer turn of the row created anew.
   After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there.
   What that first run did outside the VM, for example a push, a comment or an operation, can then happen twice: this is no at-most-once guarantee, a limit the owner accepted for this change on 2026-12-24 and an open point of the activation #2198.
+- A limit of the attempt order: a new hand-over after the binding went takes its order from the daemon's own process only, so after a restart of the daemon whose clock went back below an earlier attempt of the same prompt, the guest refuses it `409` and the runner settles it `held`.
+  That continuation is missed, never run twice or without its outcome.
 - The guest and the pre-check agree about every start the runner recorded an attempt for and the guest acknowledged in the form that attempt expects.
   An acknowledgement that matches no outstanding attempt in that form - also one that names neither field while no attempt of a guest that names neither is the newest outstanding one - changes nothing and is logged.
   The one remaining exception is a guest with `WORK-THROUGH` alone after a retried start that changed the rule, until the next start.
