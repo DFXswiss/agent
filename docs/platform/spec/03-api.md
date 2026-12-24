@@ -6898,9 +6898,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `onto` in the upstream (`not_found`), its tip fixed for every attempt
   - Dedupe fields: –
   - Window: –
-  - Result: `{branch,onto,upstream,old_sha,new_sha,base_sha,commits,up_to_date,url,written?,note?}`: the branch's commits replayed onto the tip of `onto` the check read (`base_sha`; a repeated attempt writes the same commits), each signed (an identity whose commits cannot be signed is refused at the check, FIX-03);
+  - Result: `{branch,onto,upstream,old_sha,new_sha,base_sha,commits,up_to_date,url,written?}`: the branch's commits replayed onto the tip of `onto` the check read (`base_sha`; a repeated attempt writes the same commits), each signed (an identity whose commits cannot be signed is refused at the check, FIX-03);
     `written` when the branch was moved: `[{sha,verification:{verified,reason}}]`, GitHub's verification of each commit written, newest first (FIX-03); a conflict is `conflicts_unresolved` and moves nothing; the ref is moved with force only while still at the head read (lease, `non_fast_forward`) (FIX-02, 05-runner.md section 12.1)
-    `note` when the branch was moved (ADR-2032): the workspace still holds the files from before the rebase and the new head is no state of it, so the next `github.commit` to the branch is `non_fast_forward` until a `github.checkout` of the new head, which the note names as the next step; a guest without the change `ADR-2032-REBASE-NOTE` gets the result without it.
 - Type: `github.list_issues`
   - Params: `{repo,state?,labels?,sort?,direction?,per_page?,page?}`
   - Formal checks (runner): allow-list (when set); `state` `open`(default)/`closed`/`all`; `labels` ≤ 20 names (1–100 chars, no comma, no control character; only issues carrying all of them); `sort` `created`(default)/`updated`/`comments`; `direction` `desc`(default, newest first)/`asc`; `per_page` 1–100 (30); `page` 1–1000 (1)

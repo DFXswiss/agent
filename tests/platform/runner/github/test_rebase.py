@@ -24,7 +24,6 @@ from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks, results
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
 from agent_runner.operations.settings import DEFAULTS, WorkgroupSettings
-from agent_runner.subagents import guest_features
 
 FORK = "example-user/hello"
 UPSTREAM = "example-org/hello"
@@ -300,10 +299,7 @@ def test_the_branch_is_replayed_signed_and_moved_with_the_lease() -> None:
         "up_to_date": False,
         "url": f"https://github.example/{FORK}/tree/feat",
         "written": result["written"],
-        "note": rebase.CHECKOUT_NEXT.format(head=new),
     }
-    # ADR-2032: the workspace still holds the files from before the rebase; the note names the checkout of the new head
-    assert f"github.checkout with ref {new}" in result["note"]
     # FIX-03: GitHub's verification of both commits written, newest first
     valid = {"verified": True, "reason": "valid"}
     assert result["written"] == [
@@ -335,33 +331,6 @@ def test_an_up_to_date_branch_moves_nothing() -> None:
     result = run(git)
     assert (result["up_to_date"], result["new_sha"], result["commits"]) == (True, c["c2"], 0)
     assert git.patches == []
-    assert "note" not in result  # nothing moved: the workspace still holds the branch's head
-
-
-def test_a_guest_without_the_change_receives_no_rebase_note(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`guest_features.without_rebase_note` and `answer_for`: a guest without the change `REBASE_NOTE` (ADR-2032,
-    ADR-491) validates answers against its older contracts - the rebase's `note` is left out, every other `note` and
-    answer stays; a guest with the change gets it."""
-    rebased = {"status": "succeeded", "result": {"onto": "develop", "commits": 2, "note": "Check the head out."}}
-    issue = {"status": "succeeded", "result": {"number": 1, "note": "Ask with a smaller per_page."}}
-    kept = {"status": "succeeded", "result": {"onto": "develop", "commits": 2}}
-    assert guest_features.without_rebase_note(rebased) == kept
-    assert guest_features.without_rebase_note(issue) == issue
-    failed = {"status": "failed", "error": {"code": "not_found"}}
-    assert guest_features.without_rebase_note(failed) == failed
-    assert guest_features.REBASE_NOTE.name == "ADR-2032-REBASE-NOTE"
-    assert (guest_features.REBASE_NOTE, guest_features.without_rebase_note) in guest_features.older_forms()
-    changes: dict[str, list[str]] = {"vm-old": [], "vm-new": ["ADR-2032-REBASE-NOTE"]}
-
-    async def current_guest(_db: Any, vm_id: str | None, version: Any = guest_features.CURRENT) -> bool:
-        return vm_id is None or guest_features.supports(("0.32.0", changes[vm_id]), version)
-
-    monkeypatch.setattr(guest_features, "current_guest", current_guest)
-    nothing: Any = None
-    older = asyncio.run(guest_features.answer_for(nothing, "vm-old", rebased))
-    assert "note" not in older["result"]
-    newer = asyncio.run(guest_features.answer_for(nothing, "vm-new", rebased))
-    assert newer["result"]["note"] == "Check the head out."
 
 
 def test_an_unsigned_attribution_writes_unsigned_commits() -> None:

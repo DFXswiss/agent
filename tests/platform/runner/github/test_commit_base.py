@@ -7,7 +7,7 @@ pipeline against the GitHub double and the real guest file code.
   a new branch (the checkout's commit), a session restored at the tip and a commit after a merge commit of
   `github.merge_base`. A new branch whose tip is newer than the checkout is refused like a moved branch.
 - After `github.rebase` the commit is refused, with and without `paths`, until a checkout of the new head, which the
-  rebase's result names (ADR-2032: an intended new refusal, the workspace lacks what the rebase brought).
+  refusal names (ADR-2032: an intended new refusal, the workspace lacks what the rebase brought).
 - Without a recorded state of the directory the commit goes on as before, with the log line `commit_base_unknown`.
 """
 
@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from agent_runner.contexts import gittree
-from agent_runner.github import commit, gitobj, rebase
+from agent_runner.github import commit, gitobj
 
 from .conftest import REPO
 from .run10_kit import R10, refused, run10, world
@@ -213,10 +213,10 @@ def test_a_commit_after_a_merge_commit_of_merge_base_stands_on_it(
 def test_a_commit_after_a_rebase_is_refused_until_the_new_head_is_checked_out(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """`github.rebase` moves the fork branch without touching the workspace, and its result names the checkout of the
-    new head as the next step. The workspace lacks what the rebase brought from the upstream, so the next commit would
-    remove it: refused with and without `paths`, the branch unchanged. After the checkout of the new head by its SHA
-    the commit passes on top of it, and the upstream's change stays in its tree."""
+    """`github.rebase` moves the fork branch without touching the workspace. The workspace lacks what the rebase brought
+    from the upstream, so the next commit would remove it: refused with and without `paths`, the branch unchanged, the
+    refusal naming the checkout of the new head as the next step. After that checkout by its SHA the commit passes on
+    top of it, and the upstream's change stays in its tree."""
     github = start_github(world=reader_world())
 
     async def body(r: R10) -> None:
@@ -232,8 +232,6 @@ def test_a_commit_after_a_rebase_is_refused_until_the_new_head_is_checked_out(
         assert rebased.state == "succeeded", rebased.answer
         assert rebased.result is not None
         head = rebased.result["new_sha"]
-        assert rebased.result["note"] == rebase.CHECKOUT_NEXT.format(head=head)
-        assert f"github.checkout with ref {head}" in rebased.result["note"]
         (root / "notes.txt").write_text("after the rebase\n")
         said = await moved(r, sid, "work")
         assert await moved(r, sid, "work", paths=["notes.txt"]) == said

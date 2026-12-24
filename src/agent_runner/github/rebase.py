@@ -52,14 +52,12 @@ Executor:
    force: true}`. A refused update is settled like `github.push`: at the new head means an earlier attempt won,
    anything else is `non_fast_forward`. The workspace is not touched: its directory still holds the files from before
    the rebase, and the new head is no state of it (`gittree.stands_on`), so `github.commit` refuses the branch until a
-   `github.checkout` of the new head (ADR-2032).
+   `github.checkout` of the new head, the step its refusal names (ADR-2032).
 
-Result `{branch, onto, upstream, old_sha, new_sha, base_sha, commits, up_to_date, url, written?, note?}` (`commits`: the
-number of commits written again; `written`, when the branch was moved: GitHub's verification `{verified, reason}` of
-each of them, newest first, FIX-03; `note`, when the branch was moved: the checkout of the new head the next commit
-needs, `CHECKOUT_NEXT`; a guest without the change `ADR-2032-REBASE-NOTE` gets the result without it).
-`github.rebase` has no `signing` parameter and its pre-check refuses an identity whose commits could not be signed
-(`commit.commit_identity`), so every commit it writes is signed. The upstream's tip must
+Result `{branch, onto, upstream, old_sha, new_sha, base_sha, commits, up_to_date, url, written?}` (`commits`: the number
+of commits written again; `written`, when the branch was moved: GitHub's verification `{verified, reason}` of each of
+them, newest first, FIX-03). `github.rebase` has no `signing` parameter and its pre-check refuses an identity whose
+commits could not be signed (`commit.commit_identity`), so every commit it writes is signed. The upstream's tip must
 be readable in the fork (forks share their network's objects at GitHub); a compare GitHub cannot answer is
 `not_found`.
 """
@@ -96,12 +94,6 @@ NOT_LINEAR = "The branch holds merge commits or does not continue its merge base
 TOO_MANY = f"The branch holds more than {MAX_COMMITS} commits after its merge base."
 TOO_MANY_BLOBS = "The rebase needs more single file reads than allowed."
 AUTHOR = "A commit of the branch has an author line that cannot be written again."
-CHECKOUT_NEXT = (
-    "The branch is at {head} now, but the workspace directory still holds the files from before the rebase, and"
-    " github.commit refuses a branch head the directory does not hold. Next step before the next commit: check that"
-    " head out (github.checkout with ref {head}); github.checkout replaces the directory."
-)
-"""The result's `note` when the branch was moved (executor step 3): the workspace was not touched."""
 
 
 def _ref(branch: str) -> str:
@@ -453,8 +445,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         await _move(ctx, github, branch=branch, head=head, current=current)
     # FIX-03: GitHub's verification of every commit written, newest first, as `github.push` names it
     checked = [{"sha": sha, "verification": await push.verified(github, repo, sha)} for sha in reversed(written)]
-    moved = {"new_sha": current, "commits": len(written), "up_to_date": False, "written": checked}
-    return {**result, **moved, "note": CHECKOUT_NEXT.format(head=current)}
+    return {**result, "new_sha": current, "commits": len(written), "up_to_date": False, "written": checked}
 
 
 execute = ops.executor(rebase)

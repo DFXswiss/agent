@@ -367,7 +367,7 @@ RESULT_KEYS = {
     ),
     "github.rebase": (
         frozenset({"branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url"}),
-        frozenset({"written", "note"}),
+        frozenset({"written"}),
     ),
     "github.create_pull_request": (frozenset({"number", "url", "id", "draft"}), frozenset({"existing", "fork"})),
     "review.verdict": (

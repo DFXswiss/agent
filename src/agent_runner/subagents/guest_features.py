@@ -90,8 +90,6 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   request and how to see the merge (`OLDER_MERGE`); the hub's executor still carries the request out.
   A guest before `HUB_PULL_STATE` knows no `hub_read_at` in the brief result of `github.get_pull_request` (ADR-1417
   addendum of 2026-12-21): `without_hub_read_at(answer)` leaves it out; the rest of the answer is the same.
-  A guest before `REBASE_NOTE` knows no `note` in the result of `github.rebase` (ADR-2032):
-  `without_rebase_note(answer)` leaves it out.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -233,8 +231,7 @@ async def answer_for(
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_question_codes` without
     `QUESTION_RULE`, `without_app_logins` before
     `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
-    without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`, `without_rebase_note` before
-    `REBASE_NOTE`), in the order of
+    without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`), in the order of
     `older_forms`; `without_outdated_codes` names
     `runner_outdated` by `op_type`."""
     out = dict(answer)
@@ -275,7 +272,6 @@ def older_forms(
         (READABLE, without_body_window),
         (MERGE_REQUESTS, without_merge_request),
         (HUB_PULL_STATE, without_hub_read_at),
-        (REBASE_NOTE, without_rebase_note),
     )
 
 
@@ -580,22 +576,6 @@ def without_hub_read_at(answer: Mapping[str, Any]) -> dict[str, Any]:
     result = out.get("result")
     if isinstance(result, dict) and "hub_read_at" in result:
         out["result"] = {key: value for key, value in result.items() if key != "hub_read_at"}
-    return out
-
-
-REBASE_NOTE = Change("ADR-2032-REBASE-NOTE")
-"""The guest change that knows `note` in the result of `github.rebase`: the `github.checkout` of the new head the next
-`github.commit` needs (ADR-2032, `rebase.CHECKOUT_NEXT`)."""
-
-
-def without_rebase_note(answer: Mapping[str, Any]) -> dict[str, Any]:
-    """An operation answer in the form a guest before `REBASE_NOTE` accepts: a `github.rebase` result (it names
-    `onto`) without `note`; every other answer stays as it is (the `note` of `github.get_issue`, `github.list_issues`
-    and `github.workflow_dispatch` as well)."""
-    out = dict(answer)
-    result = out.get("result")
-    if isinstance(result, dict) and "onto" in result and "note" in result:
-        out["result"] = {key: value for key, value in result.items() if key != "note"}
     return out
 
 
