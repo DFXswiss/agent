@@ -13,7 +13,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.stream.publish import MemoryPublisher
-from agent_hub.workflows import jobs, moves, topic_repair
+from agent_hub.workflows import jobs, moves
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, frames
@@ -60,11 +60,7 @@ def _move(desk: Desk, subject: str) -> tuple[Any, ...]:
 
 
 def test_the_job_is_registered() -> None:
-    # beside the repair after the handover of migration `20261223193552_topic_per_org` (pull request 2332)
-    assert [(job.name, job.interval_seconds, job.run) for job in jobs.JOBS] == [
-        ("workflows.moves", 1.0, moves.run),
-        ("workflows.topic_repair", topic_repair.INTERVAL_SECONDS, topic_repair.run),
-    ]
+    assert [(job.name, job.interval_seconds, job.run) for job in jobs.JOBS] == [("workflows.moves", 1.0, moves.run)]
     assert (moves.BATCH, moves.PASS_STEPS, moves.PROBES_MAX, moves.ATTEMPTS_MAX) == (5, 50, 50, 5)
     assert moves.PENDING_MAX == 100
 

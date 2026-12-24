@@ -2,9 +2,9 @@
 its organization, and the move of a topic's tasks belongs to the organization whose change recorded it. Two
 organizations that name the same topic ref keep their own configuration through every read and write of it, through
 the job that moves the tasks and through the job's reconciliation: neither organization's change, read, move or retry
-reads, changes or moves anything of the other's topic. In the first stage of a topic's identity (migration
-`20261223193552_topic_per_org`) a ref holds one row of `hub.topic_workflow`, so the second organization's change of the
-ref's workflow is `409 in_use` (ADR-906 section 1) and its topic keeps the default workflow."""
+reads, changes or moves anything of the other's topic. Each organization's topic has its own row of
+`hub.topic_workflow` (`(org_id, topic_id)`, migration `20261223193552_topic_per_org`), so the second organization's
+change of the ref's workflow is answered as for a ref no other organization uses."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from typing import Any
 from agent_hub.workflows import moves
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
-from tests.platform.hub.workflows.support import Flow, assign, capture, fields, move, refusal, status, stored, topic
+from tests.platform.hub.workflows.support import Flow, assign, capture, fields, move, status, stored, topic
 
 Json = dict[str, Any]
 
@@ -64,10 +64,10 @@ def _drain(desk: Desk) -> None:
 
 def test_two_organizations_with_one_topic_ref_keep_their_configuration_and_their_moves(desk: Desk) -> None:
     """Organization A gives its topic workflow A1, its tasks take a status of it, and A gives the topic A2 with a
-    mapping: A's move runs. Organization B names the same ref and puts tasks in the topic. In the first stage of a
-    topic's identity (migration `20261223193552_topic_per_org`) the ref holds one row of `hub.topic_workflow`, so B's
-    change of the topic's workflow is `409 in_use` and leaves A's row; B reads neither A's workflow nor A's move, and
-    the job moves A's tasks by A's mapping and none of B's."""
+    mapping: A's move runs. Organization B names the same ref, gives its topic workflow B1, its tasks take a status of
+    it, and B gives the topic B2 with a mapping of its own, answered as for a ref no other organization uses: B's move
+    runs beside A's. Each organization reads only its own workflow and move, and the job moves A's tasks by A's
+    mapping and B's tasks by B's."""
     old, (a1, _a2) = _flow(desk)
     new, (n1, _n2) = _flow(desk)
     subject = topic(desk)
@@ -79,24 +79,23 @@ def test_two_organizations_with_one_topic_ref_keep_their_configuration_and_their
     # B reads its own topic: no workflow and no move of its own
     seen = _work(other, subject)
     assert (seen["workflow_id"], seen["move_state"]) == (None, None)
-    theirs_flow, _theirs = _flow(other)
-    assert refusal(assign(other, subject, theirs_flow.id)) == (409, "conflict", {"reason": "in_use"})
-    theirs = [capture(other) for _ in range(2)]
-    for task in theirs:
-        assert fields(other, task, {"topic_id": subject}).status_code == 200
-    before = [stored(other, task) for task in theirs]
-    assert all(found[1] is None for found in before)
-    # A keeps its row and its move; B has neither
+    their_old, (b1, _b2) = _flow(other)
+    their_new, (m1, _m2) = _flow(other)
+    assert assign(other, subject, their_old.id).status_code == 200
+    theirs = _tasks(other, subject, b1, 2)
+    assert assign(other, subject, their_new.id, {b1: m1}).status_code == 200
+    # each organization holds its own row and its own move of the ref
     rows = desk.rows("SELECT org_id::text, workflow_id::text FROM hub.topic_workflow WHERE topic_id = %s", subject)
-    assert rows == [(desk.org, new.id)]
+    assert sorted(rows) == sorted([(desk.org, new.id), (other.org, their_new.id)])
     moved = desk.rows("SELECT org_id::text, state, statuses::text[] FROM hub.topic_move WHERE topic_id = %s", subject)
-    assert moved == [(desk.org, "running", [a1])]
+    assert sorted(moved) == sorted([(desk.org, "running", [a1]), (other.org, "running", [b1])])
     assert (_work(desk, subject)["workflow_id"], _work(desk, subject)["move_state"]) == (new.id, "running")
-    assert (_work(other, subject)["workflow_id"], _work(other, subject)["move_state"]) == (None, None)
+    assert (_work(other, subject)["workflow_id"], _work(other, subject)["move_state"]) == (their_new.id, "running")
     _drain(desk)
     assert [stored(desk, task)[1] for task in ours] == [n1, n1]
-    assert [stored(other, task) for task in theirs] == before
-    assert desk.rows("SELECT org_id::text FROM hub.topic_move WHERE topic_id = %s", subject) == [(desk.org,)]
+    assert [stored(other, task)[1] for task in theirs] == [m1, m1]
+    found = desk.rows("SELECT org_id::text, state FROM hub.topic_move WHERE topic_id = %s", subject)
+    assert sorted(found) == sorted([(desk.org, "done"), (other.org, "done")])
 
 
 def _unrecorded_archive(desk: Desk, status_id: str, successor: str) -> None:
@@ -119,21 +118,21 @@ def _reconciled(desk: Desk) -> int:
 
 
 def test_the_reconciliation_records_each_organizations_move_by_its_own_configuration(desk: Desk) -> None:
-    """Both organizations name one topic ref; A's topic has its own workflow and a task in a status of it, B's topic
-    uses the default workflow (the ref's one row is A's, first stage of a topic's identity) and has tasks of its own.
-    A's status is archived without a move (the previous code's write): the reconciliation records A's move alone, with
-    A's status and A's admin, and nothing for B; the job moves A's task to the successor of A's archive and none of
-    B's tasks, and the next round records nothing."""
+    """Both organizations name one topic ref, and each topic has its own workflow and tasks in a status of it. A's
+    status is archived without a move (the previous code's write): the reconciliation records A's move alone, with A's
+    status and A's admin, and nothing for B; the job moves A's task to the successor of A's archive and none of B's
+    tasks, and the next round records nothing."""
     flow, (a1, a2) = _flow(desk)
     subject = topic(desk)
     assert assign(desk, subject, flow.id).status_code == 200
     ours = _tasks(desk, subject, a1, 1)
     other = _other(desk)
     _same_topic(other, subject)
-    theirs = [capture(other) for _ in range(2)]
-    for task in theirs:
-        assert fields(other, task, {"topic_id": subject}).status_code == 200
+    their_flow, (b1, _b2) = _flow(other)
+    assert assign(other, subject, their_flow.id).status_code == 200
+    theirs = _tasks(other, subject, b1, 2)
     before = [stored(other, task) for task in theirs]
+    assert all(found[1] == b1 for found in before)
     _unrecorded_archive(desk, a1, a2)
     assert _reconciled(desk) == 1
     moved = desk.rows(

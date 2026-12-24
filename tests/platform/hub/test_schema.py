@@ -301,11 +301,6 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("rank_value",),
             ("task_rank_assign",),
             ("board_status_key",),
-            # a topic's configuration in its own organization (ADR-906 section 1, migration
-            # 20261223193552_topic_per_org: the guards of a topic's workflow row and of a board's map row, the repair)
-            ("board_column_status_own",),
-            ("topic_org_repair",),
-            ("topic_workflow_own",),
             ("task_status",),
             ("task_subtask_topic",),
             ("task_tree",),
