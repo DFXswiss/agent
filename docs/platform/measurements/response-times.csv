@@ -569,7 +569,7 @@ GET /v1/scopes/{scope_id}/removed-events,39.7,2026-12-24T08:57:58.991Z
 POST /v1/session/end,5.6,2026-12-24T21:05:11.965Z
 POST /v1/session/renew,4.8,2026-12-24T21:00:18.864Z
 GET /v1/sessions/{session},6.6,2026-12-24T20:37:33.333Z
-POST /v1/sessions/{session}/control,21.3,2026-12-24T21:05:18.345Z
+POST /v1/sessions/{session}/control,6.4,2026-12-24T22:23:03.908Z
 GET /v1/sessions/{session}/orchestrator,4.1,2026-12-24T20:39:53.944Z
 POST /v1/sessions/{session}/orchestrator,8.8,2026-12-24T21:00:24.869Z
 GET /v1/sessions/{session}/terminal/{request},5.0,2026-12-24T19:16:06.431Z
