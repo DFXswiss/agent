@@ -603,9 +603,9 @@ def _image_address(channel: str, sha256: str) -> str:
 def _authority(url: str) -> bool:
     """Whether `url` names a host to fetch from, as the runner checks an executor's `ARCHIVE_URL`
     (`agent_runner.config._url`): a host name that is not empty, a port that is a number from 1 to 65535 when one is
-    given, and no user information (neither a name nor a password, also an empty one). The standard library splits it
-    (`urlsplit`), which raises `ValueError` for a malformed authority (an unclosed or invalid `[...]` host, a port that
-    is not a number or out of range): such a URL names no host. Nothing is resolved or fetched."""
+    given, and no user information (neither a name nor a password, also an empty one). `urlsplit` raises `ValueError`
+    for an unclosed or invalid `[...]` host, and reading its `port` raises it for a port that is not a number or out
+    of range (both inside the `try`): such a URL names no host. Nothing is resolved or fetched."""
     try:
         parts = urlsplit(url)
         host = parts.hostname
