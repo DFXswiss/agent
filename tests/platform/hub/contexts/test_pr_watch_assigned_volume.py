@@ -28,20 +28,24 @@ their buffers, of the statement of before too.
 
 `test_every_execution_of_the_auto_fix_read_stays_below_100_ms` holds auto-fix's read of the same page (#2497,
 `autofix.store._FIXING`: the orders of the page's watching tasks with their turns, one statement) to the bound on that
-seed with the orders and session turns of `FIXES`.
+seed with the orders and session turns of `FIXES`. The test of the statements counts that read's on the same seed
+(two) and those of the whole assignment with auto-fix on (five).
 """
 
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.autofix import pulls as autofix_pulls
 from agent_hub.autofix import store as autofix_store
 from agent_hub.contexts import watch as hub_watch
+from agent_hub.features import AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB, Switches
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -366,3 +370,54 @@ def test_every_execution_of_the_auto_fix_read_stays_below_100_ms(
     assert not set(found) & branches["ended"]
     assert {task for task, _pull in found} < set(tasks)
     assert not any(over.values()), over
+
+
+class Counting:
+    """A connection that counts the statements sent through it (`execute`), for the reads under test."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        self.connection = connection
+        self.statements: list[str] = []
+
+    def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
+        self.statements.append(str(query)[:60])
+        return self.connection.execute(query, params, **options)
+
+
+class Assigned:
+    """The device view of the measured device for `watch.assigned`: assigned to every workgroup of the seed."""
+
+    def __init__(self, wgs: list[UUID]) -> None:
+        self.wgs = wgs
+
+    def assigned(self) -> list[tuple[str, str]]:
+        return [("org", str(wg)) for wg in self.wgs]
+
+
+def test_the_auto_fix_read_and_the_whole_assignment_run_a_fixed_few_statements(
+    migrated_db: HubDatabase, fixed: tuple[list[UUID], UUID, UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The statements #2497 names, on the seed with `FIXES`: auto-fix's read of a page of `ASSIGNED_MAX` links
+    (`autofix.store.fixing`) is two - the orders with their turns (`_FIXING`) and their pull requests - and the whole
+    assignment of `GET /v1/device/pr-watch` with auto-fix on (`watch.assigned`) is five: the links, their auto-merge
+    state, those two and the notices (a device outside the core organization reads no core repositories)."""
+    wgs, measured, _other = fixed
+    monkeypatch.setitem(autofix_pulls._state, "bound", autofix_pulls._DEFAULT)  # ADR-1137's tables, as the hub binds
+    switches = Switches("test", frozenset({AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB}))
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+        rows = connection.execute(
+            hub_watch._ASSIGNED_ENDS, _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
+        ).fetchall()
+        watched = {(cast(UUID, row[0]), row[1], row[2]): cast(UUID, row[4]) for row in rows}
+        counting = Counting(connection)
+        named = autofix_store.fixing(cast(Any, counting), watched)
+        assert len(counting.statements) == 2, counting.statements
+        assert any(named.values()), "the seed's orders name pull requests of the page"
+        counting = Counting(connection)
+        answer = hub_watch.assigned(
+            cast(Any, counting), cast(Any, Assigned(wgs)), measured, now=datetime.now(UTC), switches=switches
+        )
+        assert len(counting.statements) == 5, counting.statements
+    assert len(answer["items"]) == hub_watch.ASSIGNED_MAX
+    assert all("auto_fix" in item for item in answer["items"])
+    assert answer["core_repos"] == []

@@ -812,8 +812,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the pull requests outside the core repositories (docs/platform/pull-request-records.md, last step,
         # 20261223213000_pull_record_pull): overwritten by the next registration and by a stored review record, never
         # deleted; a change of `updated_at` alone keeps nothing, nor one of the time of the hub's own read
-        # (`read_at`, 20261224101011_pull_record_pull_hub)
-        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at", "read_at")),),
+        # (`read_at`, 20261224101011_pull_record_pull_hub) or of the time it names for the next one (`read_due_at`,
+        # 20261224111500_pull_record_pull_light)
+        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at", "read_at", "read_due_at")),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
@@ -1008,6 +1009,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the open request of the count of a repository's release pull requests, overwritten by every new request"
             " and marked by the job records.contained; the count is a kept column of the release pull request's row"
             " of core_pull, whose changes core_pull keeps (20261224090000_release_todos_due)",
+        ),
+        "model_retry_due": (
+            "3c",
+            "the open mark of a model credential write that left tasks of its owner for after its answer, overwritten"
+            " by every such write and marked done by the scheduler's worker or the job scheduler.reschedule; the"
+            " attempts are in session, its transitions and the audit chain (20261224160512_model_retry_due)",
         ),
         "task_count_job": (
             "3c",

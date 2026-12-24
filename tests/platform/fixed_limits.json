@@ -927,6 +927,10 @@
   "src/agent_hub/sessions/recovery.py": {
    "MAX_ATTEMPTS": "retry"
   },
+  "src/agent_hub/sessions/model_retry.py": {
+   "MAX_RETRIES": "retry",
+   "RAISED_MAX": "page"
+  },
   "src/agent_hub/sessions/starts.py": {
    "SESSIONS_MAX": "page",
    "TASKS_MAX": "page"
@@ -2719,9 +2723,15 @@
    "LIMIT": "page"
   },
   "src/agent_hub/records/outside_read.py": {
-   "EVENTS_MAX": "answer"
+   "EVENTS_MAX": "answer",
+   "HOUR_MAX": "rate",
+   "LIGHT_MAX": "answer",
+   "LIGHT_PATH_MAX": "size"
   },
   "src/agent_hub/records/outside_write.py": {
+   "LIMIT": "page"
+  },
+  "src/agent_hub/records/outside_light.py": {
    "LIMIT": "page"
   },
   "src/agent_hub/prflow/store.py": {
@@ -2908,6 +2918,9 @@
   },
   "src/agent_hub/records/outside_write.py": {
    "f'refused:revert_{refused.code}'[:64]": "size"
+  },
+  "src/agent_hub/records/outside_light.py": {
+   "f'refused:{refused.code}'[:64]": "size"
   },
   "src/agent_runner/ci/central_build.py": {
    "hashlib.sha256(str(order['build_id']).encode()).hexdigest()[:24]": "integer"

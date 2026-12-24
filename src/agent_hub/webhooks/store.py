@@ -426,10 +426,9 @@ FEED = (
 """The feed's one statement (`feed`, ADR-1191): the current end, the newest epoch of the platform key, the page after
 `after` (one probe of `github_delivery_pkey` and at most `limit` rows of it, oldest first) and the active `owner` hooks'
 owners with their last delivery (`FEED_HOOKS`: one row of the index `github_delivery_hook` per hook) - one row, each
-list as an array in `seq` or owner order, so a read of the feed is one round trip at one snapshot. Before, five
-statements in the route's transaction (the device's row, the end, the epoch, the page and the hooks: 7 round trips with
-`BEGIN` and `COMMIT`) held a thread and a connection of the device lane at each of the about five reads a second of the
-platform devices (`agent_hub.http.timing.TimedExecutor`, `agent_hub.db.pool.HubPool`)."""
+list as an array in `seq` or owner order, so a read of the feed is one round trip at one snapshot and holds a thread
+and a connection of the device lane (`agent_hub.http.timing.TimedExecutor`, `agent_hub.db.pool.HubPool`) for that one
+statement and its `COMMIT` at each of the about five reads a second of the platform devices."""
 
 
 def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LIMIT) -> dict[str, Any]:
