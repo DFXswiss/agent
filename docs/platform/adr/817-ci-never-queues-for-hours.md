@@ -268,7 +268,8 @@ on, in this order:
 
 1. The app "agent CI" (spec 16 section 17.9) is installed on `DFXswiss/agent` with its permissions of section 18.4.
 2. The controller of one pool device serves the repository:
-   `agent-ci install --repository repo=DFXswiss/agent,org=<org>,wg=<workgroup>,task=<fixed task>,session=<its session>,statuses=aggregate,release=develop>staging,release=staging>main`
+   `agent-ci install --repository repo=DFXswiss/agent,org=<org>,wg=<workgroup>,task=<fixed task>,session=<its session>,statuses=aggregate,release=develop>staging`
+   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the entry never names the release rule from `staging` into `main`, which since ADR-1929 starts every heavy check by itself.
    (runbook `ci-controller.md` section 9; `statuses` `aggregate` or `both`, so `agent/ci` exists).
    Until #1085 the entry also named `size=xlarge`; since ADR-1085 that option is refused with `vm_size_invalid`, and each check names its own `cpus` in `.agent/ci.json` (the option `build_cpus=` is only for `build=`).
 3. A reviewed one-line change sets `CONFIG.platform_ci = ("<slug>[bot]",)` in `scripts/review_hold.py` with the slug

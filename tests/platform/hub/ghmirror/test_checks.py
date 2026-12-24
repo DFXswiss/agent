@@ -842,6 +842,65 @@ def test_a_replay_after_a_clearing_that_did_not_empty_s4_s_tables_is_not_project
         assert head(writer).state == "success"
 
 
+def approval(review_id: int, minute: int) -> Sent:
+    """A `pull_request_review` `submitted` of pull request 12, whose rows `rebuild` clears before S4's."""
+    item = {
+        "id": review_id,
+        "state": "approved",
+        "submitted_at": at(minute),
+        "commit_id": HEAD,
+        "user": {"login": "dev-one", "id": 5},
+    }
+    payload = {"action": "submitted", "review": item, "pull_request": {"number": 12}, **REPOSITORY}
+    return Sent("pull_request_review", payload)
+
+
+@pytest.mark.parametrize(
+    ("clearing", "emptied"),
+    [([False, False, False, True], True), ([True, True, True, False], False)],
+    ids=["switched_on_amid_the_reviews", "switched_off_amid_the_reviews"],
+)
+def test_a_switch_that_changes_while_the_reviews_are_cleared_records_whether_s4_s_tables_were_emptied(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, clearing: list[bool], emptied: bool
+) -> None:
+    """Review 2 of #2258: the clearing takes the reviews' tables in batches of one row while the switch changes.
+    `checks_cleared` is true only where S4's tables are empty at the end of the clearing, so a replay counts the range
+    from 0 only then; a rebuild of the same deliveries twice ends in the same rows."""
+    monkeypatch.setattr(rebuild, "BATCH", 1)
+    held = (
+        "SELECT checks_cleared, (SELECT count(*) FROM hub.gh_check_run) FROM hub.gh_position WHERE name = 'projector'"
+    )
+    reviews_held = "SELECT id, state, seq FROM hub.gh_review ORDER BY id"
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="failure")), approval(301, 2)])
+        deliver(writer, [approval(302, 3)])
+        before = (mirror(writer), writer.execute(reviews_held).fetchall())
+        cli.request_rebuild(writer, NOW)
+        taken = 0
+        while True:
+            step = projector.project_one(writer, NOW, checks_on=clearing[min(taken, len(clearing) - 1)])
+            taken += 1
+            if step is None or step.name == "cleared":
+                break
+        assert one(writer, held) == (emptied, 0 if emptied else 1)
+        project_all(writer)
+        found = head(writer)
+        if emptied:
+            assert found.state == "failure"
+        else:
+            assert (found.state, found.reasons) == ("unknown", ("not_projected",))
+        for _ in range(2):
+            _rebuild(writer, clearing=[True], replay=True)
+            assert (mirror(writer), writer.execute(reviews_held).fetchall()) == before
+            assert head(writer).state == "failure"
+
+
+def test_s4_s_tables_are_the_last_the_clearing_takes() -> None:
+    """A step with the switch off ends the clearing once it reaches S4's tables (`rebuild.CLEARED`), so no table may
+    follow them that a later step with the switch on would clear without them."""
+    assert set(rebuild.TABLES[-len(rebuild.CHECK_TABLES) :]) == rebuild.CHECK_TABLES
+
+
 def test_two_copies_of_a_status_end_in_the_same_state_in_either_order(writer: Connection) -> None:
     """A status is written once: a copy that arrives more than five minutes before the status's own time is refused
     (`future`) only while the mirror does not hold the status; once held, a copy is nothing whenever it arrived."""

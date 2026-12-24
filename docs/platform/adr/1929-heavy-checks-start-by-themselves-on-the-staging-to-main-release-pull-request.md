@@ -1,6 +1,7 @@
 # ADR-1929: The CI controller starts the heavy checks by itself on the release pull request `staging` -> `main`
 
 Status: Accepted (2026-12-21, the owner's decision of that day); amends [ADR-889](889-one-ci-start-rule.md) rule 4 and [ADR-902](902-no-ci-before-review-1.md) ("heavy suites only by hand") for the checks of the platform CI controller on exactly one kind of head; [ADR-863](863-heavy-suites-only-by-manual-start.md) and the GitHub workflows of this repository stay as they are.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the rule never serves `DFXswiss/agent`; its controller entry does not name `release=staging>main`.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -54,5 +55,7 @@ The owner decided that the controller starts these checks by itself on that one 
   It is a narrow exception of the owner to [KONZEPT E-76](../KONZEPT.md#e-76), by the order of 2026-12-21 to implement it in the controller, recorded in E-76 and [E-59](../KONZEPT.md#e-59); it permits no other rule on a device.
 - It takes effect with the release of the controller that carries it; nothing changes in the configuration.
 - DFXswiss/agent's own GitHub workflows keep ADR-863 and [ADR-1065](1065-a38-test-and-review-protocol.md) section 11: its heavy suites on the staging head still start by hand through `release suites`.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): `release suites` is removed, and no heavy suite runs for a release on the staging head.
 - The rule holds for every repository whose controller entry names `release=staging>main`, DFXswiss/agent included: once a person switches its platform CI on with the entry of runbook [ci-controller.md](../runbooks/ci-controller.md) section 10, its heavy platform checks `platform`, `legacy` and `web` start by themselves on the head of its release pull request `staging` -> `main`, and only there.
   That is the full CI before production the owner decided, so it counts against the CI budget of ADR-1065 section 11 like a person's start of `release suites`; an entry without `release=staging>main` keeps the manual start on every head.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): `DFXswiss/agent` is no longer included; its entry never names `release=staging>main`, and its heavy platform checks start only on a person's command.

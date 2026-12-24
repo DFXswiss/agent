@@ -9,14 +9,18 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub import features
+from agent_hub.autofix import store as autofix
 from agent_hub.coordinator import enrol, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.coordinator.test_coordinator import (
+    HEAD,
     NUMBER,
+    REPO,
     _another,
     _checks,
     _driver,
@@ -150,6 +154,62 @@ def test_the_hub_leads_a_pull_request_once_its_machine_drives_it(ops: Ops) -> No
     assert not leading()
 
 
+def _leading(ops: Ops, task: str, repo: str) -> bool:
+    [(pull_id,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    with transaction(ops.hub.pool) as connection:
+        return store.leading(connection, UUID(task), pull_id)
+
+
+def test_a_draft_without_a_change_is_led_from_its_first_push_on(ops: Ops) -> None:
+    """Review 1 of #2620: the machine has no job for an empty first commit, so its task keeps the rules of a task
+    without the mode; a count of another head says nothing about this one."""
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, changed_files=0)
+    assert _enrol(ops) == 0
+    assert _modes(ops, task) == []
+    _set(ops, repo, head_sha="d" * 40)  # the first push, read with a change
+    assert _enrol(ops) == 1
+
+
+def test_auto_fix_keeps_the_conflicts_the_machine_gives_no_job_for(ops: Ops) -> None:
+    """Both reviews of #2620: a pull request held by its label, and a head on which the machine asked the person for a
+    reason a conflict does not end (`no_push`, `rounds`), as the task's pull request and as one of its others."""
+    task, _session_id = ops.session()
+    repo = _pull(ops, task)
+    _sweep(ops, _now(ops))
+    assert _leading(ops, task, repo)
+    _set(ops, repo, labels=["waits-for:dev-one"])
+    assert not _leading(ops, task, repo)
+    _set(ops, repo, labels=["platform"])
+    kept = {"repo": REPO, "number": NUMBER, "head": HEAD, "step": "asked"}
+    for reason, led in (("no_push", False), ("rounds", False), ("no_verdict", True), ("checks", True)):
+        own = {**kept, "order": {"reason": reason}}
+        for state in (own, {store.OTHERS: {store.key_of(REPO, NUMBER): own}}):
+            ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), task)
+            assert _leading(ops, task, repo) is led, (reason, state)
+    # a question on an earlier head holds nothing
+    earlier = {**kept, "head": "d" * 40, "order": {"reason": "no_push"}}
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(earlier), task)
+    assert _leading(ops, task, repo)
+
+
+def test_a_failed_read_of_the_tasks_to_lead_never_ends_the_pass(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The pass still decides every task that has the mode."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+
+    def failing(_connection: Any) -> list[UUID]:
+        raise RuntimeError("invented failure")
+
+    monkeypatch.setattr(enrol, "wanted", failing)
+    _sweep(ops, _now(ops))
+    assert _state(ops, task).order is not None
+    assert "coordinator.enrol reading the tasks failed" in caplog.text
+
+
 def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> None:
     task, session = ops.session()
     repo = _pull(ops, task)
@@ -174,3 +234,101 @@ def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> No
     ordered = _state(ops, task).order
     assert ordered is not None
     assert ordered.kind == "fix_checks"
+
+
+def test_auto_fix_never_orders_a_conflict_the_machine_ordered(ops: Ops) -> None:
+    """Review 1 of #2659: the label came, or the machine asked, after the conflict was ordered on this head."""
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, mergeable="conflict")
+    _sweep(ops, _now(ops))
+    assert _driver(ops, task)["order"]["kind"] == "conflict"
+    _set(ops, repo, labels=["waits-for:dev-one"])
+    assert _leading(ops, task, repo)
+    asked = {"repo": REPO, "number": NUMBER, "head": HEAD, "step": "asked", "conflict_given": True}
+    kept = {**asked, "order": {"reason": "no_push"}}
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(kept), task)
+    assert _leading(ops, task, repo)
+    _set(ops, repo, head_sha="d" * 40)  # another head: the label holds it, so auto-fix orders its conflict
+    assert not _leading(ops, task, repo)
+
+
+@pytest.mark.parametrize("state", ["ordered", "handed", "taken"])
+def test_the_machine_waits_for_an_order_auto_fix_gave_before(ops: Ops, state: str) -> None:
+    task, session = ops.session()
+    repo = _pull(ops, task, mergeable="conflict")
+    _session(ops, session, "idle")
+    ops.desk.execute(
+        "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, ordered_at)"
+        " SELECT %s, id, org_id, %s, head_sha, %s, 'develop', %s, now() FROM hub.core_pull WHERE repo_id = %s",
+        str(uuid7()),
+        task,
+        "b" * 40,
+        state,
+        repo,
+    )
+    _sweep(ops, _now(ops))
+    waiting = _state(ops, task)
+    assert (waiting.order, waiting.wait_reason) == (None, "auto_fix")
+    ops.desk.execute("UPDATE hub.pr_fix SET state = 'lost', ended_at = now()")
+    _sweep(ops, _now(ops))
+    ordered = _state(ops, task).order
+    assert ordered is not None
+    assert ordered.kind == "conflict"
+
+
+def test_the_machine_leaves_a_conflict_auto_fix_decides_right_now(ops: Ops) -> None:
+    """Auto-fix holds the pull request's lock while it decides, so the machine orders nothing beside it."""
+    task, session = ops.session()
+    repo = _pull(ops, task, mergeable="conflict")
+    _session(ops, session, "idle")
+    [(pull_id,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    with transaction(ops.hub.pool) as connection:
+        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (autofix.PULL_LOCK, str(pull_id)))
+        _sweep(ops, _now(ops))
+        assert _state(ops, task).order is None
+    _sweep(ops, _now(ops))
+    assert _state(ops, task).order is not None
+
+
+def _shared(ops: Ops) -> tuple[str, str, str]:
+    """Two tasks in the mode that both name the same pull request in its title; neither is responsible yet."""
+    first, session = _on(ops)
+    second, other = _on(ops)
+    repo = _pull(ops, first)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
+        " 'title', now())",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        second,
+    )
+    for one in (session, other):
+        _session(ops, one, "idle")
+    return first, second, repo
+
+
+@pytest.mark.parametrize("responsible", [0, 1, None], ids=["first", "second", "none"])
+def test_two_tasks_never_drive_the_same_pull_request(ops: Ops, responsible: int | None) -> None:
+    """Both reviews of #2580: each task in the mode got the pull request's jobs."""
+    first, second, repo = _shared(ops)
+    tasks = (first, second)
+    driving = max(tasks) if responsible is None else tasks[responsible]
+    if responsible is not None:
+        _set(ops, repo, responsible_task=driving)
+    [idle] = [task for task in tasks if task != driving]
+    _sweep(ops, _now(ops))
+    assert _state(ops, driving).order is not None
+    left = _state(ops, idle)
+    assert (left.step, left.order, left.start_reason) == ("start", None, "not_tied")
+    assert len(_jobs(ops)) == 1  # and no hand-back: the pull request is driven
+    assert (_leading(ops, driving, repo), _leading(ops, idle, repo)) == (True, False)
+    # no job of the hub continues the other task, so its early turn end is answered as without the mode
+    condition = f"SELECT {store.normal_turns('tm.task_id', 'tm.driver_state')} FROM hub.task_mode tm WHERE task_id = %s"
+    assert ops.desk.rows(condition, idle) == [(True,)]
+    assert ops.desk.rows(condition, driving) == [(False,)]
+    # the driving task leaves the mode: the other one takes over
+    _off(ops, driving)
+    _sweep(ops, _now(ops))
+    assert _state(ops, idle).order is not None

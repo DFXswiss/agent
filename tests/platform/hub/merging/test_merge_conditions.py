@@ -176,6 +176,20 @@ def started(checkpoints: Checkpoints, outcome: str) -> None:
         )
 
 
+def leads(checkpoints: Checkpoints, task: str, *, older: int = 0, **changes: Any) -> None:
+    """The coordinator leads the pull request at `HEAD` for `task`: with its job `review_1` and the wait for it unless
+    `changes` say otherwise, as the task's own pull request, or with `older` as the last of so many kept ones."""
+    desk = checkpoints.outbox.desk
+    found = checkpoints.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={})
+    assert found.status_code == 200, found.text
+    own = {"repo": "dfxswiss/agent", "number": NUMBER, "head": HEAD, "order": {"kind": "review_1"}}
+    state: dict[str, Any] = {**own, "wait_reason": "review_running", **changes}
+    if older:
+        others = {f"dfxswiss/agent#{n}": {**state, "number": n} for n in range(NUMBER - older + 1, NUMBER + 1)}
+        state = {**own, "number": NUMBER + 1, "wait_reason": None, "others": others}
+    desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), task)
+
+
 def read(checkpoints: Checkpoints) -> dict[str, Any]:
     """The answer to a reader of the workgroup, in the form of its contract."""
     status, body = error(checkpoints.scene.reader.browser.get(path(checkpoints)))
@@ -290,6 +304,29 @@ def test_a_new_head_takes_every_outcome_of_the_decision_away(checkpoints: Checkp
     assert entry(found, "same_commit")["state"] == "running"
 
 
+def test_the_tree_shows_what_the_coordinator_waits_for(checkpoints: Checkpoints) -> None:
+    """The reason of the wait of the coordinator that leads the pull request, as the task's own one and as one of its
+    others; nothing of an older head, and nothing once the mode is off."""
+    task = pull(checkpoints, NUMBER)
+
+    def shown() -> tuple[str, str]:
+        found = entry(read(checkpoints), "driver")
+        return found["state"], found["found"]["code"]
+
+    assert shown() == ("not_needed", "driver_none")
+    leads(checkpoints, task)
+    assert shown() == ("running", "driver_waits_review_running")
+    leads(checkpoints, task, older=3, wait_reason="person_asked", order={"kind": "ask"})
+    assert shown() == ("open", "driver_waits_person_asked")
+    leads(checkpoints, task, wait_reason=None)
+    assert shown() == ("running", "driver_job_review_1")
+    leads(checkpoints, task, head=NEW_HEAD)
+    assert shown() == ("not_needed", "driver_none")
+    leads(checkpoints, task)
+    checkpoints.outbox.desk.execute("UPDATE hub.task_mode SET state = 'off' WHERE task_id = %s", task)
+    assert shown() == ("not_needed", "driver_none")
+
+
 def test_a_check_that_turns_red_after_the_decision_is_shown_red_at_once(checkpoints: Checkpoints) -> None:
     """The decision passed the checks; the reader then writes a red one. Until the hub decides again, neither the
     checks nor the hub's point is met (red on the old state: the red check read as ignored, the point as met)."""
@@ -339,6 +376,25 @@ def test_a_check_of_the_merge_commit_that_turns_red_after_the_decision_is_shown_
     assert (one["state"], one["found"]["code"]) == (state, code)
     assert entry(found, "checks")["state"] == ("open" if state == "open" else "met")
     assert entry(found, "fresh_facts")["state"] == ("running" if state == "open" else "met")
+
+
+@pytest.mark.parametrize(
+    ("answer", "current", "state", "code"),
+    [("clean", True, "met", "no_conflict"), ("clean", False, "running", "facts_waiting"),
+     ("conflict", True, "open", "conflict"), ("conflict", False, "running", "facts_waiting")],
+)  # fmt: skip
+def test_an_answer_on_the_conflict_counts_only_for_the_base_as_it_is_now(
+    checkpoints: Checkpoints, answer: str, current: bool, state: str, code: str
+) -> None:
+    """A push to the base keeps GitHub's last answer and marks it as no longer current (red on the old state: the old
+    "clean" read as met and the old conflict as open)."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    set_pull(checkpoints, NUMBER, mergeable=answer, mergeable_current=current)
+    set_pull(checkpoints, NUMBER, changed_at=datetime.now(UTC) + timedelta(days=2))
+    found = entry(read(checkpoints), "no_conflict")
+    assert (found["state"], found["found"]["code"]) == (state, code)
 
 
 def test_a_hub_that_cannot_merge_now_says_so(checkpoints: Checkpoints) -> None:

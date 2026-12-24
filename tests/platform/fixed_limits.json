@@ -1894,6 +1894,7 @@
   },
   "src/agent_runner/telegram/inbound.py": {
    "ALBUMS_MAX": "rate",
+   "KEPT_MAX_S": "time",
    "MAX_HOLDS": "retry",
    "MAX_UNAVAILABLE_HOLDS": "retry",
    "MAX_VOICE_HOLDS": "retry",
@@ -3220,7 +3221,7 @@
    "/properties/addresses/maxItems": "open",
    "/properties/owner_requests/properties/count/maximum": "open",
    "/properties/owner_requests/properties/subscriptions/maxItems": "open",
-   "/properties/program_records/maxItems": "integer",
+   "/properties/program_records/maxItems": "open",
    "/properties/records/maxItems": "open",
    "/properties/subscriptions/maxItems": "open"
   },
