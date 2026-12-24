@@ -449,17 +449,21 @@ export function editMeta(
 /**
  * "Start agent": `text` as the task's first prompt – after the execution device step of the send sequence (a workgroup
  * without a device gets one where the user may assign it, `ensureDevice`) – returns the new main session's ID and
- * reloads the row. `onAssigning` is called when an assignment starts.
+ * reloads the row. `onAssigning` is called when an assignment starts, `onPosting` right before the prompt goes to the
+ * hub (`POST /v1/tasks/{task}/prompts`), after the device step, and awaited: what it throws ends the start with nothing
+ * sent. A failure before it sent nothing, one after it may have started the agent (`answerInDoubt` of `send.ts`).
  */
 export async function startAgent(
   context: TasksContext,
   task: TaskRow,
   text: string,
   onAssigning?: () => void,
+  onPosting?: () => void | Promise<void>,
 ): Promise<string> {
   writerState(context, task.org_id, task.wg_id);
   const event = await prepareFollowUp(context, task, text);
   await ensureDevice(context, task.org_id, task.wg_id, onAssigning);
+  await onPosting?.();
   const session = await sendFollowUp(context, task, event);
   await loadTask(context, task.task_id).catch(() => null);
   return session;

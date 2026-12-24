@@ -95,14 +95,17 @@ def charged(env: SessionEnv, session: LocalSession) -> bool:
 
 def deferred(env: SessionEnv, session: LocalSession) -> bool:
     """A follow-up must not resume the session now (module docstring)."""
-    if model_pauses.held(env.context, session.id):
-        return True
+    return model_pauses.held(env.context, session.id) or no_credit(env, session)
+
+
+def no_credit(env: SessionEnv, session: LocalSession) -> bool:
+    """The credit of the session's org is used up and the credit rules act on the session."""
     return charged(env, session) and state.exhausted(env.desired, session.org_id)
 
 
 async def credit_holds(env: SessionEnv, session: LocalSession) -> bool:
     """The credit pause holds the session: its org is exhausted, or its recorded credit pause has not ended."""
-    if charged(env, session) and state.exhausted(env.desired, session.org_id):
+    if no_credit(env, session):
         return True
     async with env.transaction() as conn:
         cursor = await conn.execute(
