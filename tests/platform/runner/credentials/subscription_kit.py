@@ -122,12 +122,10 @@ class SubscriptionHub:
         kind = header["kind"]
         if kind == PROGRAM_KIND:
             refused = self.refused_program(record_id, owner, body.get("request_id"))
-            if refused is not None:
-                return refused
-        elif body.get("request_id") is not None:
-            request = self.hub.stored_requests.get(body["request_id"])
-            if request is None or request.closed or request.envelope["header"]["user"] != owner:
-                return 403, {"error": "forbidden"}
+        else:
+            refused = self.refused_request(owner, body.get("request_id"))
+        if refused is not None:
+            return refused
         if (header["id"], header["owner"], header["kind"]) != (record_id, owner, kind) or kind not in (
             KIND,
             PROGRAM_KIND,
@@ -141,6 +139,15 @@ class SubscriptionHub:
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
         self.served[record_id] = Served(owner, False, record)
         return 200, {"version": version + 1}
+
+    def refused_request(self, owner: str, request_id: str | None) -> tuple[int, Json] | None:
+        """The hub's rule for a further record of the first program: a request it names is an open one of its owner."""
+        if request_id is None:
+            return None
+        request = self.hub.stored_requests.get(request_id)
+        if request is None or request.closed or request.envelope["header"]["user"] != owner:
+            return 403, {"error": "forbidden"}
+        return None
 
     def refused_program(self, record_id: str, owner: str, request_id: str | None) -> tuple[int, Json] | None:
         """The hub's rule for a further record of the second program (ADR-1882): never the primary one; with a request

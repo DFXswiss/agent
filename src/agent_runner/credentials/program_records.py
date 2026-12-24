@@ -149,6 +149,7 @@ async def _store_primary(
     owner: str,
     record_id: str | None,
     fields: Mapping[str, object],
+    *,
     request_id: str,
     delays: Sequence[float],
     sleep: Sleep | None,
@@ -202,4 +203,4 @@ async def store_login(
     elif not await is_org(context, owner):
         # a person's one record: the write from before, which reads the current record for its version and ID only
         return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep)
-    return await _store_primary(context, owner, record_id, fields, request_id, delays, sleep)
+    return await _store_primary(context, owner, record_id, fields, request_id=request_id, delays=delays, sleep=sleep)

@@ -323,12 +323,12 @@ def of_organization(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    ("extra", "record_id", "fields"),
+    ("extra", "expected"),
     [
-        ({"subscription_id": FURTHER, "name": "Two", "note": "Second"}, FURTHER, {"name": "Two", "note": "Second"}),
-        ({"subscription_id": FURTHER}, FURTHER, {}),
-        ({"name": "Team"}, None, {"name": "Team"}),
-        ({}, None, {}),
+        ({"subscription_id": FURTHER, "name": "Two", "note": "Second"}, (FURTHER, {"name": "Two", "note": "Second"})),
+        ({"subscription_id": FURTHER}, (FURTHER, {})),
+        ({"name": "Team"}, (None, {"name": "Team"})),
+        ({}, (None, {})),
     ],
 )
 def test_an_organizations_login_is_stored_as_the_named_record(
@@ -336,18 +336,16 @@ def test_an_organizations_login_is_stored_as_the_named_record(
     stored: list[Any],
     monkeypatch: pytest.MonkeyPatch,
     extra: dict[str, Any],
-    record_id: str | None,
-    fields: dict[str, Any],
+    expected: tuple[str | None, dict[str, Any]],
 ) -> None:
     """ADR-1882 as amended on 2026-12-24: `subscription_id`, `name` and `note` of an organization's request; without
-    `subscription_id` the login is the primary record's, as before."""
+    `subscription_id` the login is the primary record's, as before. `expected`: the record and its fields."""
     of_organization(monkeypatch)
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), {"kind": "openai_subscription", **extra})
     run(flow)
     assert flow.answers[-1] == ({"step": "done"}, True)
     [(_owner, _kind, body, _request_id)] = stored
-    assert named == [record_id]
-    assert {name: body[name] for name in ("name", "note") if name in body} == fields
+    assert (named, {name: body[name] for name in ("name", "note") if name in body}) == ([expected[0]], expected[1])
     assert body["account_id"]
 
 

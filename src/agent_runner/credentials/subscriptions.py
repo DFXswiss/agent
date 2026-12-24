@@ -315,7 +315,7 @@ async def opened(context: Any, found: Subscription) -> AsyncIterator[dict[str, A
 
 
 async def seal(
-    context: Any, owner: str, record_id: str, version: int, body: Mapping[str, object], kind: str = KIND
+    context: Any, owner: str, record_id: str, version: int, body: Mapping[str, object], *, kind: str = KIND
 ) -> dict[str, Any]:
     """`body` sealed as version `version + 1` under the newest `CK` epoch this device holds (author this device)."""
     return await cache.seal(context, owner, kind, record_id, version=version, body=body)
@@ -369,7 +369,7 @@ async def _put(
     sleep: Sleep | None = None,
 ) -> int | None:
     """Seal `body` as version `version + 1` under the newest epoch and write it; None after a `version_conflict`."""
-    record = await seal(context, owner, record_id, version, body, kind)
+    record = await seal(context, owner, record_id, version, body, kind=kind)
     return await put_sealed(
         context, owner, record_id, version, record, kind=kind, request_id=request_id, delays=delays, sleep=sleep
     )

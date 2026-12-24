@@ -1280,7 +1280,7 @@ async def on_purge(context: Any, owner: str, credential_kind: str, record: str |
         return
     for session in sessions:
         try:
-            await _purge_listed(context, service.env, session, owner, found, record)
+            await _purge_listed(context, service.env, session, owner, found, record=record)
         except Exception as exc:
             _kept(service.env, session.id, (owner, *found, record), exc)
 
@@ -1298,7 +1298,7 @@ def _kept(env: SessionEnv, session_id: str, purge: tuple[str, str, str, str | No
 
 
 async def _purge_listed(
-    context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str], record: str | None
+    context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str], *, record: str | None
 ) -> None:
     """One listed session of `on_purge`: passed by when its gateway cannot hold a credential of `owner` and no renewal
     of it runs, left to a task of its own (`_later`) when the listener holds another session's lock, else decided
@@ -1308,7 +1308,7 @@ async def _purge_listed(
     if not own and not held.lock(session.id).locked() and not await _holds(env, session, owner):
         return
     if inside and not own:
-        _later(context, env, session, owner, found, record)
+        _later(context, env, session, owner, found, purged=record)
         return
     await _purge_one(context, env, session, owner, found, record=record)
 
@@ -1319,6 +1319,7 @@ def _later(
     session: LocalSession,
     owner: str,
     found: tuple[str, str],
+    *,
     purged: str | None = None,
 ) -> None:
     """The purge of `session`, left by a listener that holds another session's lock, to a task of its own - started
