@@ -334,8 +334,11 @@ def audit_state(
     )
 
 
-def end_chain(connection: Connection, root: UUID, state: str, *, now: datetime, actor: Actor) -> list[RequestRow]:
-    """Close every active request of a chain with `state`; the closed requests."""
+def end_chain(
+    connection: Connection, root: UUID, state: str, *, now: datetime, actor: Actor, error_code: str | None = None
+) -> list[RequestRow]:
+    """Close every active request of a chain with `state` (and `error_code` in their audit rows): every row is locked,
+    root first, before the first audit row; the closed requests."""
     rows = [
         _row(record)
         for record in connection.execute(
@@ -346,7 +349,7 @@ def end_chain(connection: Connection, root: UUID, state: str, *, now: datetime, 
         )
     ]
     for row in rows:
-        _set_state(connection, row, state, now=now, actor=actor)
+        _set_state(connection, row, state, now=now, actor=actor, error_code=error_code)
     return rows
 
 
@@ -355,15 +358,22 @@ def expire_due(connection: Connection, now: datetime, *, user_id: UUID | None = 
 
     A follow-up is created after its root and expires after it, so a due request always closes its whole chain."""
     closed = 0
-    while True:
-        record = connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered') AND expires_at <= %s"
-            " AND (%s::uuid IS NULL OR user_id = %s) ORDER BY expires_at, id LIMIT 1 FOR UPDATE",
-            (now, user_id, user_id),
-        ).fetchone()
-        if record is None:
-            return closed
-        closed += len(end_chain(connection, _row(record).root, EXPIRED, now=now, actor=HUB))
+    while (count := expire_next(connection, now, user_id=user_id)) is not None:
+        closed += count
+    return closed
+
+
+def expire_next(connection: Connection, now: datetime, *, user_id: UUID | None = None) -> int | None:
+    """Close the chain of the next active request past its expiry (of one user, or all): the number closed, None when
+    no request is due. The job `requests.expire` closes each chain in a transaction of its own (`requests.jobs`)."""
+    record = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered') AND expires_at <= %s"
+        " AND (%s::uuid IS NULL OR user_id = %s) ORDER BY expires_at, id LIMIT 1 FOR UPDATE",
+        (now, user_id, user_id),
+    ).fetchone()
+    if record is None:
+        return None
+    return len(end_chain(connection, _row(record).root, EXPIRED, now=now, actor=HUB))
 
 
 def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
@@ -389,21 +399,44 @@ def org_device(connection: Connection, device_id: UUID, org: UUID, kind: str, ro
     return holds(connection, device_id, org, root_key)
 
 
-def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
-    """Fail the active requests whose device no longer serves them (`serves`); the number failed."""
-    failed = 0
-    rows = [
+def active_requests(connection: Connection) -> list[RequestRow]:
+    """The active requests, oldest first, read without a lock."""
+    return [
         _row(record)
         for record in connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered')"
-            " ORDER BY created_at, id FOR UPDATE"
+            f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered') ORDER BY created_at, id"
         )
     ]
-    for row in rows:
-        if not serves(connection, row.device_id, row, root_key):
-            _set_state(connection, row, FAILED, now=now, actor=HUB, error_code="device_not_assigned")
-            failed += 1
-    return failed
+
+
+def fail_request(connection: Connection, request_id: UUID, now: datetime) -> int:
+    """Fail a request whose device no longer serves it (`device_not_assigned`), decided before (`serves`); only what is
+    still active - a request that expired or ended since keeps its state; the number failed. A root fails with its
+    active follow-ups at once (`end_chain`: every row of the chain locked, root first, before the first audit row), so
+    no follow-up outlives its failed root, as when a single transaction failed them all (Review 2 of #2419). The root
+    is locked first in a statement of its own and the chain read in the next one: a statement that waited on the root
+    keeps its snapshot, so a follow-up whose creator held the root (`_check_follows`) and committed meanwhile would be
+    missed, and none can be admitted once the root is held. A follow-up is locked after its root (the lock order of
+    `end_chain`, as `_addressed`) and fails alone: its root's device still served the root when the job decided."""
+    found = load(connection, request_id)
+    if found is None:
+        return 0
+    load(connection, found.root, lock=True)
+    if not found.follows:
+        return len(end_chain(connection, found.id, FAILED, now=now, actor=HUB, error_code="device_not_assigned"))
+    row = load(connection, request_id, lock=True)
+    if row is None or row.state not in ACTIVE:
+        return 0
+    _set_state(connection, row, FAILED, now=now, actor=HUB, error_code="device_not_assigned")
+    return 1
+
+
+def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
+    """Fail the active requests whose device no longer serves them (`serves`, then `fail_request`) in the caller's
+    transaction; the number failed, a root's follow-ups counted with it. The job `requests.expire` takes the same steps,
+    each in a transaction of its own (`requests.jobs`)."""
+    decided = [row.id for row in active_requests(connection) if not serves(connection, row.device_id, row, root_key)]
+    return sum(fail_request(connection, request_id, now) for request_id in decided)
 
 
 def _lock_user(connection: Connection, user_id: UUID) -> None:
