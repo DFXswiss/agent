@@ -223,7 +223,7 @@ One row per distinct call site: one endpoint in one function.
 | H-94 | src/agent_platform/githubapp.py | `describe` | REST | `GET /users/{slug}[bot]` | Same command | Once per command | No credential, limit per address | Bot user ID | Immediate |
 | H-95 | src/agent_platform/githubapp.py | `_installations` | REST | `GET /app/installations/{id}` or `GET /app/installations?per_page=100` | Same command | Once per named installation, else one list page | App JWT of the company App | Installations stored with the record | Immediate |
 | H-96 | src/agent_platform/prwho.py | `github_author` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Person: command `pr who`, only when no platform session made the pull | Once per command | No credential, limit per address | Author login in the answer | Immediate |
-| H-97 | src/agent_hub/records/outside_read.py | `_read` | GraphQL | `outside_read.QUERY`: guard file, state, draft, head and branch, mergeable, checks, draft events | `pulls.read` pass, switch `pull_records_outside_hub` | ≤ 5 rows per pass, ≤ `HOUR_MAX` 360 per hour in all; each row ≤ once per 60 s while busy, else once per 30 min (note 15) | Reader guard, GraphQL points (note 1) | `state`, `facts`, `read_at`, `read_due_at` of `hub.pull_record_pull` | 60 s busy, 30 min quiet |
+| H-97 | src/agent_hub/records/outside_read.py | `_read` | GraphQL | `outside_read.QUERY` (note 15) | `pulls.read` pass, switch `pull_records_outside_hub` | ≤ 5 rows per pass, ≤ 360 per hour (note 15) | Reader guard, GraphQL points (note 1) | The row's read in `hub.pull_record_pull` | 60 s busy, 30 min quiet |
 
 Notes:
 
@@ -268,6 +268,7 @@ Notes:
     A row is read at most once per `READ_SECONDS` 60 s, and that often only while it is busy: a Ready or a start of its light checks waits, or its head, its records or the facts read changed within `RECENT_SECONDS` 30 min.
     Otherwise its next read is `QUIET_SECONDS` 30 min after the last one, so 100 quiet open pull requests cost 200 requests an hour.
     `tests/platform/hub/contexts/test_outside_read_budget.py` holds the hour's bound and both intervals.
+    `outside_read.QUERY` reads the guard file, the state, the draft, the head and its branch, whether GitHub can merge it, the checks and the draft events; the read keeps `state`, `facts`, `read_at` and `read_due_at` of `hub.pull_record_pull`.
 16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
     Only a row whose last read of H-97 names it open, no draft, green and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.
     Each build is the requests of H-14 to H-56 of one build of a core pull request, mostly conditional, so they add at most 30 builds an hour to B.
