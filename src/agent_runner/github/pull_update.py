@@ -70,6 +70,7 @@ from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import label_names
 from agent_runner.github.label_names import has_ci, is_ci, names
 from agent_runner.github.pulls import MAX_TITLE, cut
+from agent_runner.operations import notice_record
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 LABELS_STEP = "Labels"
@@ -244,7 +245,8 @@ async def _rest(
         after = ops.obj((await client.request("GET", path)).data)
     if labels is not None and gate:
         await start_gate(ctx, labels[0], repo, number, after)
-    return result_of(after)
+    # check H3h: the reason the hub kept no notice record of this update, if any (`notice_record.result`)
+    return {**result_of(after), **notice_record.result(getattr(ctx.operation, "checked", None))}
 
 
 def _drafted(after: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any] | None:

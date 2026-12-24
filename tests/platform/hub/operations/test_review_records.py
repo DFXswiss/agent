@@ -640,7 +640,7 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     unrecorded = parse_decision(ops.register(body).json())
     assert (unrecorded.state, unrecorded.review_record, unrecorded.record_refused) == ("accepted", False, "not_kept")
     assert set(runner_record.REFUSED_SENTENCES) == set(review_records.REASONS)
-    assert runner_record.HUB_API == API
+    assert runner_record.HUB_API <= runner_record.HUB_VISUAL == API
 
 
 @pytest.mark.parametrize(
@@ -682,7 +682,7 @@ def test_the_reasons_are_those_of_the_contract() -> None:
     audit = CONTRACT.parents[1] / "audit"
     accepted = json.loads((audit / "operation.accepted.json").read_text())["properties"]["review_record"]["enum"]
     rejected = json.loads((audit / "operation.rejected.json").read_text())["properties"]["review_record"]["enum"]
-    assert tuple(accepted) == (review_records.ACCEPTED, *review_records.ACCEPTING)
+    assert tuple(accepted) == (review_records.ACCEPTED, review_records.DECIDES, *review_records.ACCEPTING)
     assert tuple(rejected) == review_records.REFUSING
 
 

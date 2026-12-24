@@ -7313,6 +7313,27 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/core-local-ci/{owner}/{name}/{number}",
+      "name": "device-core-local-ci",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/device-core-local-ci.request.json",
+      "response": "api/device-core-local-ci.response.json",
+      "read_resource": "device.core_local_ci",
+      "streaming": false,
+      "owner": "PULL-RECORDS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/core-repos",
       "name": "device-core-repos",
       "section": "6.1",

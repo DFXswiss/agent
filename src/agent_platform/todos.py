@@ -12,8 +12,12 @@ person may.
   `task.todo_add` (`ref` the operation, which is the to-do's ID). `list` reads the task's events of both kinds once
   for the whole page and opens, for each to-do of the page by its `ref`, the newest verified one of its own kind; a
   text that cannot be read is null with `text_state` `locked` (a key the user does not hold) or `none` (no readable
-  event). `pull` names the to-dos a pull request left without their
-  texts: they belong to tasks of several workgroups; `todo list --task` opens them.
+  event). A to-do of origin `order` (its task's creation named it, `task create --todo`, DFXswiss/agent#2402) is read
+  like a person's, but only from the event the creation stored as its text, which the hub names with the to-do
+  (`text_event_id`), with the to-do's `ref` and its `created_by` (the author who signed the creation) as author; when
+  that event does not open, or the hub names none, the text is unavailable, never the one of another event. `pull`
+  names the to-dos a pull request left without their texts: they belong to tasks of several workgroups; `todo list
+  --task` opens them.
 - **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>`, a pull request of the task in a listed
   and coordinated core repository of the organization) and its head as the hub knows it; `drop` names the caller as
   the one who dropped it. The rows stay at the hub.
@@ -48,6 +52,8 @@ SWITCHED_OFF = "task_todos_off"
 KIND = "task.todo"
 SESSION_KIND = "operation.params"
 ADD_TYPE = "task.todo_add"
+ORDER = "order"
+"""The origin of a to-do its task's creation named (`task create --todo`, `agent_platform.ordertodos`)."""
 TEXT_MAX = 300
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 REASONS = {"quota_exceeded": "open_todos_limit"}
@@ -118,12 +124,35 @@ TEXT_KINDS = {False: KIND, True: SESSION_KIND}
 """The kind of the event that holds a to-do's text, by whether a session added it (module docstring)."""
 
 
-def _header_ref(item: object) -> object:
-    """The `ref` of a stored item's header as stored, unchecked: it only picks the items worth opening, and the opened
-    event's own checked `ref` decides (`_texts`)."""
+def _header(item: object) -> dict[str, Any]:
+    """The header of a stored item as stored, unchecked: it only picks the items worth opening (and, for a to-do of an
+    order, the one candidate), and the opened event's own checked fields decide (`_texts`)."""
     event = item.get("event") if isinstance(item, dict) else None
     header = event.get("header") if isinstance(event, dict) else None
-    return header.get("ref") if isinstance(header, dict) else None
+    return header if isinstance(header, dict) else {}
+
+
+def _named_event(todo: dict[str, Any], header: dict[str, Any]) -> bool:
+    """Whether a stored item is the event the creation of the to-do of an order `todo` stored as its text
+    (DFXswiss/agent#2402): its header's `id` is the to-do's `text_event_id`, which the hub answers with every to-do
+    (DFXswiss/agent#2412); without that field no item is."""
+    named = todo.get("text_event_id")
+    return isinstance(named, str) and header.get("id") == named
+
+
+def _order_event(todo: dict[str, Any], event: dict[str, Any]) -> bool:
+    """Whether the opened event is the text of the to-do of an order `todo`: the named event itself, written by the
+    to-do's `created_by`, the author who signed the task's creation."""
+    named = (todo.get("text_event_id"), todo.get("created_by"))
+    return isinstance(named[1], str) and (event.get("id"), event.get("author")) == named
+
+
+def _text_state(event: dict[str, Any], ref: str, session: bool) -> dict[str, Any] | None:
+    """The text of an opened event of a to-do's own kind: locked, available, or None when it holds no text."""
+    if event.get("locked"):
+        return {"text": None, "text_state": "locked"}
+    text = _body_text(event.get("body"), ref, session)
+    return {"text": text, "text_state": "available"} if text is not None else None
 
 
 def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -132,28 +161,38 @@ def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -
     read per to-do. The read goes page by page (`reader.scope_pages`, `reader.PAGE` events a page, ascending), and each
     page is passed over before the next is asked for, so only the to-dos' results are kept, never the task's other
     events; only the events whose `ref` is a to-do of the page are opened, each must be of its to-do's own kind, and
-    the newest verified event decides."""
+    the newest verified event decides. For a to-do of an order only the event its `text_event_id` names decides
+    (`_named_event`), held before it is opened, and only with the to-do's `ref` and its `created_by` as author
+    (`_order_event`): when it does not open or verify, is locked or holds no text, or the hub named no event, the text
+    is unavailable, never the one of another event."""
     org, wg, task = str(row["org_id"]), str(row["wg_id"]), str(row["task_id"])
-    wanted = {str(todo["id"]): todo.get("origin") == "session" for todo in todos}
+    wanted = {str(todo["id"]): todo for todo in todos}
     ring = account.keys(org)
     found: dict[str, dict[str, Any]] = {}
+    held: set[str] = set()
     query = {"kinds": f"{KIND},{SESSION_KIND}", "task": task}
     for item in (item for page in scope_pages(account, wg, query) for item in page):
-        ref = _header_ref(item)
-        if not isinstance(ref, str) or ref not in wanted:
+        header = _header(item)
+        ref = header.get("ref")
+        if not isinstance(ref, str) or ref not in wanted or ref in held:
             continue
-        session = wanted[ref]
+        todo = wanted[ref]
+        order = todo.get("origin") == ORDER
+        if order:
+            if not _named_event(todo, header):
+                continue
+            held.add(ref)
+            found[ref] = {"text": None, "text_state": "none"}  # the named event decides, also unread
+        session = todo.get("origin") == "session"
         event = open_item(account, org, (WG, wg), item, ring=ring)
-        if event is None or event.get("ref") != ref or event.get("task") != task:
+        opened = (event.get("ref"), event.get("task"), event.get("kind")) if event is not None else None
+        if event is None or opened != (ref, task, TEXT_KINDS[session]):
             continue
-        if event.get("kind") != TEXT_KINDS[session]:
+        if order and not _order_event(todo, event):
             continue
-        if event.get("locked"):
-            found[ref] = {"text": None, "text_state": "locked"}
-            continue
-        text = _body_text(event.get("body"), ref, session)
-        if text is not None:
-            found[ref] = {"text": text, "text_state": "available"}
+        state = _text_state(event, ref, session)
+        if state is not None:
+            found[ref] = state
     return found
 
 

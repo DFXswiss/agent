@@ -219,7 +219,7 @@ BASE_STEP = (
     " base was red at this head's merge base and is green now), bring the base in with github.merge_base, commit with"
     " merge: true and push, so the checks run on the new head; fix in the change only a failure that remains."
 )
-"""Step 1a of a `fix_checks` job (test (a) of 2026-12-23, gap 7): a failure a red base caused is not fixed in the pull
+"""Step 1b of a `fix_checks` job (test (a) of 2026-12-23, gap 7): a failure a red base caused is not fixed in the pull
 request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request.",
@@ -366,6 +366,12 @@ HUB_CLOSING = (
 )
 """The first step of a closing job whose comment the hub posts (`Order.hub`); Ready stays the session's step
 (`READY`)."""
+RECORDED_CLOSING = (
+    "1. Both reviews of this head report no defect and every check of the head passed. The hub keeps the closing of"
+    " this head as its closing record (docs/platform/pull-request-records.md, switch records_decide): post no comment."
+)
+"""The first step of a closing job whose closing the hub's `closing` record alone keeps (`Order.recorded`); Ready stays
+the session's step (`READY`)."""
 HUB_LABEL = (
     '0a. The hub sets the label "ci" of the draft itself, so its light checks start (ADR-902; owner decision of'
     " 2026-12-21, ADR-1417 section 6): set no label."
@@ -416,6 +422,8 @@ WRITE_BACK_REVIEW = (
 def _closing(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
     """The closing job - the hub posts the comment itself (`Order.hub`), else the session does - or a hub's write
     given back (`write_back`)."""
+    if order.kind == machine.CLOSING and order.recorded:
+        return [RECORDED_CLOSING, CLOSING_STEPS[1]]
     if order.kind == machine.CLOSING:
         posted = [HUB_CLOSING] if order.hub else [CLOSING_STEPS[0], closing_comment(order, repo, number)]
         return [*posted, CLOSING_STEPS[1]]
@@ -545,7 +553,7 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
     if run == 1 and order.light:  # ADR-1478: also in a scoped job (ADR-1476), the head's only one naming them
         steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
     if run != 1:
-        named = "its review record" if order.records else f"comment {order.comments[0]}"
+        named = "its review record" if order.records or order.comments[0] is None else f"comment {order.comments[0]}"
         if order.carried[0] is not None:
             steps.append(
                 f"0. Review 1 of head {_short(order.carried[0])} ({named}) carries over to this"
@@ -656,31 +664,49 @@ CARRIED_LINE = (
 )
 """The fact line of an A38 record the hub carried over to the closed head; a reader of the pull request and the
 measurement of ADR-1468 count carried heads by it."""
+CARRIED_RECORD_LINE = (
+    "- Carried over: the hub's review record of head {head}, whose own diff the hub proved unchanged (ADR-1468)"
+)
+"""`CARRIED_LINE` of a review row that a review record wrote (`comment_id` None, switch `records_decide`): it names
+no comment."""
+RECORDS_LINE = "- A38 records: {first} and {second}"
+"""The fact line of the A38 records when a review row of the head came from a review record (`comment_id` None): each
+one by its comment, or as the hub's review record; never a comment `None`."""
 
 
 def closing_comment(order: Order, repo: str, number: int) -> str:
     """The closing comment of the job `closing` (module docstring): one visible sentence, the facts in `<details>`. It
-    links the two A38 records by their comment IDs and restates no review result: the platform refuses a comment that
+    links the two A38 records by their comment IDs - a review row of a review record names no comment (`comment_id`
+    None, switch `records_decide`), so it names the hub's review record instead (`RECORDS_LINE`) - and restates no
+    review result: the platform refuses a comment that
     reports review results outside a marked A38 record (`github.comment`, `comment_rules=review_unmarked`). An A38
     record of an older head that the hub carried over to the head is named with that head (`CARRIED_LINE`)."""
     review1, review2 = order.comments
     carried = [
-        CARRIED_LINE.format(comment=comment, head=head)
+        CARRIED_RECORD_LINE.format(head=head) if comment is None else CARRIED_LINE.format(comment=comment, head=head)
         for comment, head in zip(order.comments, order.carried, strict=True)
         if head is not None
     ]
     where = "of this head" if not carried else "that count for this head"
+    # a review row of a review record names no comment (`records_decide`): the text then names the hub's records
+    recorded = review1 is None or review2 is None
+    kept = "are kept by the hub" if recorded else "are posted above"
+    named = (
+        RECORDS_LINE.format(first=_named(review1), second=_named(review2))
+        if recorded
+        else f"- A38 records: comments {review1} and {review2}"
+    )
     return "\n".join(
         (
-            f"Finished at head {_short(order.head)}: both A38 records {where} are posted above and every check of"
-            " the head passed.",
+            f"Finished at head {_short(order.head)}: both A38 records {where} {kept} and every check of the head"
+            " passed.",
             "",
             "<details>",
             "<summary>Facts</summary>",
             "",
             f"- Pull request: {repo}#{number}",
             f"- Head: {order.head}",
-            f"- A38 records: comments {review1} and {review2}",
+            named,
             *carried,
             "- Checks: success",
             "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
@@ -688,6 +714,11 @@ def closing_comment(order: Order, repo: str, number: int) -> str:
             "</details>",
         )
     )
+
+
+def _named(comment: int | None) -> str:
+    """An A38 record of the closing comment's facts: its comment, or the hub's review record (`comment_id` None)."""
+    return "the hub's review record" if comment is None else f"comment {comment}"
 
 
 def hub_closing_comment(write: machine.Write, repo: str, number: int) -> str:

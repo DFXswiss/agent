@@ -594,7 +594,7 @@ def test_while_the_record_decides_a_red_light_check_names_the_findings_of_the_re
     (`hub.core_review.comment_id` null), so the fix job of a red light check names the record's findings by
     `Order.findings`, once per head, and a fix job given before those findings arrived is replaced by one that names
     them; off, nothing of this applies."""
-    record = Review(machine.DEFECTS, cast(int, None), NOW)  # the row of a record: no comment ID
+    record = Review(machine.DEFECTS, None, NOW)  # the row of a record: no comment ID
     plain = facts(light=LIGHT, branch="feature", ci="failure", records=True)
     red = replace(plain, review1=record)
     fixing = step(red, State())
@@ -637,6 +637,89 @@ def test_the_hub_posts_the_closing_comment_itself_while_it_writes_for_the_organi
     done = step(facts(**reviewed), delivered(closing))
     assert (done.step, done.writes) == ("done", (write,))
     assert State.of(done.json(NOW)) == done
+
+
+@pytest.mark.parametrize("hub_writes", [False, True])
+def test_with_records_deciding_nobody_posts_the_closing_comment(hub_writes: bool) -> None:
+    """The owner's decision of 2026-12-23 (docs/platform/pull-request-records.md, "Closing and notice records"): with
+    `pull_records` and `records_decide` on the hub's `closing` record alone counts - the closing job names no comment
+    for the session and the hub records no closing comment of its own, with or without its writer; Ready stays."""
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": hub_writes}
+    closing = step(facts(**reviewed, records_decide=True), State())
+    assert closing.order is not None
+    assert (closing.step, closing.order.kind, closing.order.recorded, closing.order.hub, closing.closed_head) == (
+        "closing",
+        "closing",
+        True,
+        False,
+        True,
+    )
+    assert (closing.order.comments, closing.order.carried, closing.writes) == ((101, 102), (None, None), ())
+    prompt = texts.text(closing.order, REPO, 7)
+    assert texts.RECORDED_CLOSING in prompt
+    assert texts.READY in prompt
+    assert texts.HUB_CLOSING not in prompt
+    assert "Finished at head" not in prompt
+    assert texts.CLOSING_STEPS[0] not in prompt
+    assert State.of(closing.json(NOW)) == closing
+    done = step(facts(**reviewed, records_decide=True), delivered(closing))
+    assert (done.step, done.writes) == ("done", ())
+    # without the switches the job is as before
+    before = step(facts(**reviewed), State())
+    assert before.order is not None
+    assert before.order.recorded is False
+    assert "recorded" not in before.order.json()
+
+
+def test_review_rows_of_records_close_without_a_comment_and_name_no_comment() -> None:
+    """Review rows of review records name no comment (`comment_id` None, switch `records_decide`). With
+    `records_decide` and `pull_records_closing` on (`Facts.records_decide`) the closing job names no closing comment and
+    the hub records none; with the kind's switch off the closing comment names the hub's review records, never a
+    comment `None`, and restates no review result."""
+    record: int | None = None  # the review row of a record: no comment (`Review.comment_id`)
+    reviewed = {"review1": Review(machine.NO_DEFECT, record, NOW), "review2": Review(machine.NO_DEFECT, record, NOW)}
+    deciding = step(facts(**reviewed, ci="success", records=True, records_decide=True, hub_writes=True), State())
+    order = cast(Order, deciding.order)
+    assert (order.kind, order.recorded, order.hub, order.comments, deciding.writes) == (
+        "closing",
+        True,
+        False,
+        (None, None),
+        (),
+    )
+    prompt = texts.text(order, REPO, 7)
+    assert texts.RECORDED_CLOSING in prompt
+    assert "Finished at head" not in prompt
+    assert "None" not in prompt
+    stored = step(facts(**reviewed, ci="success", records=True, hub_writes=True), State())
+    [write] = stored.writes
+    comment = texts.hub_closing_comment(write, REPO, 7)
+    assert comment.splitlines()[0] == (
+        f"Finished at head {HEAD[:12]}: both A38 records of this head are kept by the hub and every check of the head"
+        " passed."
+    )
+    assert texts.RECORDS_LINE.format(first="the hub's review record", second="the hub's review record") in comment
+    assert "None" not in comment
+    assert "Review 1" not in comment
+    assert "Review 2" not in comment
+    carried = texts.closing_comment(_order("closing", comments=(None, None), carried=(OTHER, None)), REPO, 7)
+    assert texts.CARRIED_RECORD_LINE.format(head=OTHER) in carried
+    assert "None" not in carried
+
+
+def test_review_rows_of_comments_keep_today_s_closing_comment() -> None:
+    """With the switches off the review rows name their comments and the closing comment is today's text."""
+    closing = step(facts(review1=clean(1), review2=clean(2), ci="success", hub_writes=True), State())
+    order = cast(Order, closing.order)
+    assert (order.kind, order.recorded, order.hub, order.comments) == ("closing", False, True, (101, 102))
+    [write] = closing.writes
+    comment = texts.hub_closing_comment(write, REPO, 7)
+    assert comment.splitlines()[0] == (
+        f"Finished at head {HEAD[:12]}: both A38 records of this head are posted above and every check of the head"
+        " passed."
+    )
+    assert "- A38 records: comments 101 and 102" in comment
+    assert "the hub's review record" not in comment
 
 
 def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
@@ -1910,6 +1993,9 @@ def test_auto_fix_has_a_bounded_time_then_the_session_gets_the_conflict() -> Non
     assert (late.step, late.order.kind, late.rounds, late.wait_reason) == ("conflict", "conflict", 1, None)
     kept = step(fixing, delivered(late), machine.AUTO_FIX_WAIT * 2)
     assert (kept.order, kept.wait_reason) == (delivered(late).order, "auto_fix")  # given once
+    asked = step(fixing, delivered(late), machine.FIX_WAIT + timedelta(seconds=1))
+    assert asked.order is not None
+    assert (asked.order.kind, asked.order.reason) == ("ask", "no_push")  # no new head: the person, as without auto-fix
     unknown = step(facts(mergeable="unknown"), left, timedelta(minutes=1))
     assert (unknown.step, unknown.order, unknown.wait_reason) == ("conflict", None, "merge_unknown")
     merged = step(facts(mergeable="unknown"), unknown, timedelta(minutes=1) + machine.MERGE_WAIT + timedelta(seconds=1))
@@ -1922,12 +2008,14 @@ def test_an_interrupted_job_is_offered_again_to_the_next_session() -> None:
     interrupted step to `fix_checks`. A step's own delivered job whose session is gone and whose result the head does
     not carry is offered again as the same, undelivered job - `store.wake` starts a session for it - at most
     `REOFFERS` times; a result, another step's job or a closing job is not offered again."""
-    ordered = delivered(step(facts(), State()))
+    ordered = delivered(step(facts(light=("platform-static.yml",)), State()))
     assert ordered.order is not None
-    assert ordered.order.kind == "review_1"
+    assert (ordered.order.kind, ordered.order.light) == ("review_1", ("platform-static.yml",))
     red = facts(gone=True, ci="failure", light=("platform-static.yml",))  # a red light check would give `fix_checks`
     again = step(red, ordered, timedelta(minutes=12))
     assert again.order is not None
+    # ADR-1478: the light checks were dispatched on this head with the first job; the job offered again names none
+    assert (again.order.light, again.order.branch, again.order.base, again.lit) == ((), None, None, True)
     assert (again.step, again.order.kind, again.order.run, again.tries, again.rounds) == (
         ordered.step,
         "review_1",

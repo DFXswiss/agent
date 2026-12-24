@@ -417,10 +417,17 @@ those of before and every device reads as before."""
 PULL_RECORDS = "pull_records"
 """Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
 extended `review.verdict` stores a review record beside the comment and the page shows the reviews. On, check H3f of
-the registration takes `review_record` (`agent_hub.operations.review_records`), `GET
+the registration takes `review_record` (`agent_hub.operations.review_records`), check H3g takes `local_ci_record` of a
+local CI report's comment (`agent_hub.operations.local_ci_records`), `GET
 /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds `counts` and `head_records`, and the routes of
 `agent_hub.records.routes` exist; nothing compares a review comment with a record. Off, the field is ignored, the routes
 answer as unknown ones and nothing reads or writes the records."""
+PULL_RECORDS_LOCAL_CI = "pull_records_local_ci"
+"""The record of kind `local_ci` (docs/platform/pull-request-records.md, "The local CI record"), the switch of its kind:
+check H3g stores the local CI record of a report only while `pull_records` and this switch are on
+(`agent_hub.operations.local_ci_records.taken`), and the record alone counts - the report's comment is not posted and
+its readers read the record (`agent_hub.records.device_local_ci`) - only while `records_decide` is on as well. With
+this switch off the local CI report is exactly as before, whatever the other switches say."""
 TASK_TODOS = "task_todos"
 """The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
 `hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`. Behind
@@ -459,6 +466,33 @@ review record takes its place (`agent_hub.operations.reviews.claim`). The workfl
 Never turn it on before the registration of review records (the operation that stores them and calls `decide_review`)
 is merged: until then no record is written, while the reader already stops parsing review comments and the claim
 stops, so no review would count. Off, every path is as before: the comments decide."""
+PULL_RECORDS_CLOSING = "pull_records_closing"
+"""The start of the kind `closing` (docs/platform/pull-request-records.md, "Closing and notice records";
+`agent_hub.records.hub_records`): with `pull_records` on as well, the coordinator's step that orders the closing job
+stores the hub's closing record, and with `records_decide` on too nobody posts the closing comment (the job names
+`agent_hub.coordinator.texts.RECORDED_CLOSING`). Off, no closing record is stored and the closing comment is as
+before, whatever the other switches say."""
+PULL_RECORDS_NOTICE = "pull_records_notice"
+"""The start of the kind `notice` (docs/platform/pull-request-records.md, "Closing and notice records";
+`agent_hub.records.hub_records`): with `pull_records` on as well, the guard of open pull requests stores a notice
+record with each order and person-wait count, and check H3h takes a session's `notice_record`
+(`agent_hub.operations.notice_records`); with `records_decide` on too the guard's notice asks for the parameter `notice`
+instead of a comment (`agent_hub.notices.pull`). Off, no notice record is stored, H3h ignores the field, and every
+notice is as before, whatever the other switches say."""
+PULL_RECORDS_RELEASE = "pull_records_release"
+"""The release record of a pull request (docs/platform/pull-request-records.md, "How a release is recorded"), the switch
+of its kind beside `pull_records`: while both are on, check H3f (release) of the registration of a `github.comment`
+takes `release_record` (`agent_hub.operations.release_records`) and the device state names `limits.release_record`
+true; while `records_decide` is on as well, the record alone counts and the comment is not posted. Either off, the field
+is ignored and the comment is posted exactly as before."""
+PULL_RECORDS_VISUAL_REVIEW = "pull_records_visual_review"
+"""The kind of record `visual_review` (docs/platform/pull-request-records.md, "The visual review as a record"), the
+visual review of screenshot baselines of ADR-1525: while it and `pull_records` are on, check H3f stores the record
+of a `review.verdict` with `visual_record` (`agent_hub.operations.review_records`); while it and `records_decide` are
+on, the record alone counts - the answer says `decides`, a visual review comment of a listed coordinated core
+repository is refused (`visual_recorded`), and the facts build adds the carry of the records (`visual_carry.on`). With
+it off, or with the other switch off, that part is exactly as before: the facts are ignored, the comment is posted and
+the carry reads the comments."""
 PULL_RECORDS_ALL_REPOSITORIES = "pull_records_all_repositories"
 """The records of the pull requests outside the core repositories (docs/platform/pull-request-records.md, "Order of the
 work", last step; `agent_hub.records.outside`). It acts only while `pull_records` is on as well. On, the hub names
@@ -564,9 +598,14 @@ FEATURES = (
     HUB_PULL_FACTS,
     ROUNDS_FROM_HUB,
     PULL_RECORDS,
+    PULL_RECORDS_LOCAL_CI,
     TASK_TODOS,
     FINDING_CLASSES,
     RECORDS_DECIDE,
+    PULL_RECORDS_CLOSING,
+    PULL_RECORDS_NOTICE,
+    PULL_RECORDS_RELEASE,
+    PULL_RECORDS_VISUAL_REVIEW,
     PULL_RECORDS_ALL_REPOSITORIES,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,

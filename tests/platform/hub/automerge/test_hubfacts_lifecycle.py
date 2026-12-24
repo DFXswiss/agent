@@ -12,6 +12,7 @@ decision."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -19,7 +20,8 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import hubfacts, review_columns
+from agent_hub import features
+from agent_hub.automerge import hubfacts, review_columns, visual_carry
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import OFF
@@ -184,6 +186,50 @@ def test_with_records_the_links_decision_takes_the_reviews_of_the_review_columns
     scene.run(built(facts))
     found = scene.decided()
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", reason, None), found
+
+
+VISUAL = (
+    "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+    " visual_base_sha, visual_result, visual_defects, visual_files, visual_digest) SELECT gen_random_uuid(), org_id,"
+    " gen_random_uuid(), repo_id, number, 'visual_review', head_sha, gen_random_uuid(), gen_random_uuid(), now(),"
+    " repeat('b', 40), 'approved', 0, 2, repeat('e', 64) FROM hub.core_pull WHERE repo_id = %s"
+)
+"""A visual review record of the head against the reviewed head `b...b`, as `records.store.insert_visual` writes it."""
+
+
+@pytest.mark.parametrize(
+    ("decide", "kind", "carried"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+    ids=["both-on", "kind-off", "decide-off"],
+)
+def test_the_pass_gives_the_build_the_visual_records_of_its_head_only_while_both_switches_are_on(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, decide: bool, kind: bool, carried: bool
+) -> None:
+    """`hubfacts.build_due` (docs/platform/pull-request-records.md, "The visual review as a record"): while
+    `records_decide` and `pull_records_visual_review` are on it reads the visual records of the due heads in one
+    statement (`records.store.visual_of_heads`) and gives each build those of its head (`visual_carry.with_carry`),
+    whose fact the kept row holds; with either off the build gets none."""
+    monkeypatch.setattr(review_columns, "_BOUND", [decide])
+    switches = frozenset({features.PULL_RECORDS_VISUAL_REVIEW}) if kind else frozenset()
+    scene.context.config = SimpleNamespace(features=features.Switches("dev", switches))
+    scene.desk.execute(VISUAL, str(scene.repo.id))
+    given: list[list[tuple[str, str]]] = []
+
+    async def build(*_args: Any, **_kwargs: Any) -> hubfacts.Built:
+        return built()
+
+    async def with_carry(_read: Any, _repo: str, _number: int, found: hubfacts.Built, records: Any) -> hubfacts.Built:
+        given.append([(record.head, record.visual.base) for record in records])
+        if not records:
+            return found
+        return replace(found, facts={**found.facts, visual_carry.KEY: [{"base": "b" * 40, "record": "r"}]})
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    monkeypatch.setattr(visual_carry, "with_carry", with_carry)
+    scene.run()
+    assert given == ([[(HEAD, "b" * 40)]] if carried else [[]])
+    [(facts,)] = scene.desk.rows("SELECT facts FROM hub.core_pull_facts WHERE repo_id = %s", str(scene.repo.id))
+    assert (visual_carry.KEY in facts) is carried
 
 
 @pytest.mark.parametrize(
