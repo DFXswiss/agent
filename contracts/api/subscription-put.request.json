@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscription-put.request.json",
   "title": "PUT /v1/subscriptions/{id} request",
-  "description": "Store a version of an own further subscription record, or of one of an organization the caller is an active admin of (ADR-1892), (expected_version 0 creates it, never primary; the primary record is written through PUT /v1/me/credentials/claude_subscription), sealed under the caller's CK, author the caller or the caller's own-identity agent (03-api.md section 4.8, ADR-090).",
+  "description": "Store a version of an own further subscription record, or of one of an organization the caller is an active admin of (ADR-1892), (expected_version 0 creates it, never primary; the primary record is written through PUT /v1/me/credentials/claude_subscription), sealed under the caller's CK, author the caller or the caller's own-identity agent (03-api.md section 4.8, ADR-090). An openai_subscription record of an organization is written the same way by its active admins (ADR-1882, amendment of 2026-12-24): the primary one and the further ones, a new one only while the switch org_program_subscriptions is on; use is refused for it.",
   "type": "object",
   "properties": {
     "record": {

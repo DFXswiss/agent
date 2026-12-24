@@ -26,6 +26,8 @@ extension point `<area>/device_state.py:SECTION`).
   states the session rules as well; `review2_after` names, only while it is on, the repositories and bases whose
   Review 2 follows the merge (`agent_hub.automerge.selfmerge.REVIEW2_AFTER`; empty while it is off), so the device's
   approval gate holds no merge there on Review 2 (`agent_runner.github.review_records.follows`).
+  `pull_records_outside_hub` is the hub's switch of that name (the hub's own light checks, Ready and merge outside the
+  core repositories, `agent_hub.records.outside_read.acting`), which states the session rules as well.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed
@@ -51,6 +53,7 @@ from agent_hub.features import (
     PULL_PAGE_LINK,
     PULL_RECORDS,
     PULL_RECORDS_ALL_REPOSITORIES,
+    PULL_RECORDS_OUTSIDE_HUB,
     RECORDS_DECIDE,
     TASK_TODOS,
 )
@@ -127,6 +130,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "pull_records_all_repositories": request.config.features.enabled(PULL_RECORDS_ALL_REPOSITORIES),
             # the hub merges by itself (`agent_hub.automerge.selfmerge`): the rules' switch and where Review 2 follows
             **_self_merge(request.config.features.enabled(HUB_SELF_MERGE)),
+            # the hub's own light checks, Ready and merge outside the core repositories (`records.outside_read`)
+            "pull_records_outside_hub": request.config.features.enabled(PULL_RECORDS_OUTSIDE_HUB),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
         "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,
