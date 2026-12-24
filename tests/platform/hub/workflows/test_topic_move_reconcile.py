@@ -233,6 +233,39 @@ def test_an_error_no_pass_expects_ends_the_pass_before_its_topic_and_logs_only_i
     assert [row[0] for row in _moves(desk)] == [ordered[1]]
 
 
+def test_a_topic_that_keeps_failing_is_passed_over_and_its_round_does_not_settle(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The first topic fails in every pass (a defect of its data): after `FAILURES_MAX` passes in a row that failed at
+    it, the next pass passes over it - logging the IDs of the topic and its organization - and goes on, so one topic
+    never stops the round for every other. A round that passed over a topic does not settle (`settled_at`): no move
+    reads as `reconciled` and no archive of the previous code is taken back by it; the next round looks at the topic
+    again, and settles once it could."""
+    ordered, a1, a2 = _topics(desk, 2)
+    _archive(desk, a1, a2)
+    held = moves.held
+
+    def failing(connection: Any, org: UUID, subject: UUID) -> list[UUID]:
+        if str(subject) == ordered[0]:
+            raise RuntimeError("a defect of the topic")
+        return held(connection, org, subject)
+
+    with monkeypatch.context() as patched, caplog.at_level(logging.ERROR, logger=moves.LOG.name):
+        patched.setattr(moves, "held", failing)
+        for _ in range(moves.FAILURES_MAX):
+            assert moves.reconcile(_context(desk)) == 0
+            assert _moves(desk) == []
+        assert moves.reconcile(_context(desk)) == 1
+        assert [row[0] for row in _moves(desk)] == [ordered[1]]
+        assert f"passes over the topic {ordered[0]} of the organization {desk.org}" in caplog.text
+        assert "a defect of the topic" not in caplog.text
+        assert desk.rows("SELECT settled_at FROM hub.topic_move_scan") == [(None,)]
+    assert _round(desk) == 1
+    assert sorted(row[0] for row in _moves(desk)) == sorted(ordered)
+    ((settled,),) = desk.rows("SELECT settled_at FROM hub.topic_move_scan")
+    assert settled is not None
+
+
 def test_a_place_the_pass_could_not_keep_is_looked_at_again_and_records_nothing_twice(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
