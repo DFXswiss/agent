@@ -6,19 +6,23 @@
 the devices of every organization, also of one the operator is no member of.
 
 `retire` checks in this order (the first that fails answers): the role (`403 forbidden`), `confirm` equal to the
-path's device ID (`400 request_invalid`, pointer `/confirm`), then - under the device row `FOR UPDATE` - the row
+path's device ID (`400 request_invalid`, pointer `/confirm`), then - under the device row lock - the row
 (`404 not_found` for an unknown device and for a removed one without a retirement, as the pause), a retirement already
 stored (`200` with `changed: false` and the stored values; nothing is written, no audit row) and the presence (`409
 conflict` with the reason `device_online` for a device with a live connection and a fresh heartbeat, the overview's
 `online`).
 
-**Lock order.** The device row first, then the rows the effects change (the device's VM rows, its open device
-requests, the DFX keys the revocation ends), and the global audit lock (`AUDIT_LOCK`) last, when `append_audit` writes
-the row: the order of every writer that changes these rows and then audits - the connect, disconnect and expiry of a
-presence (`agent_hub.stream.presence`), the pause (`agent_hub.platform.pause`), a device request's change
-(`agent_hub.requests.store`), the VM and DFX items of the outbox. The writers that take the audit lock first never wait
-for these rows: the device-failure sweep takes device rows `SKIP LOCKED` (`agent_hub.failover.sweep.handle`), and the
-scheduler places nothing on a device that is offline or removed.
+**Lock order.** The device row first (`FOR NO KEY UPDATE`, `agent_hub.platform.pause.DEVICE_ROW_LOCK`), then the rows
+the effects change (the device's VM rows, its open device requests, the DFX keys the revocation ends), then the global
+audit lock (`AUDIT_LOCK`), when `append_audit` writes the rows. Device and VM rows come before the audit lock in every
+writer that changes them and then audits - the connect, heartbeat, disconnect and expiry of a presence
+(`agent_hub.stream.presence`), the pause (`agent_hub.platform.pause`), a device request's change
+(`agent_hub.requests.store`), the VM and DFX items of the outbox. The rows of the one order of
+`agent_hub.sessions.taskstate` that follow the audit lock (task rows, session rows, audit rows) are no rows of a
+retirement. The writers that take the audit lock first never wait to write these rows: the device-failure sweep takes
+device rows `SKIP LOCKED` (`agent_hub.failover.sweep.handle`), the scheduler places nothing on a device that is offline
+or removed, and an insert that names the device (a work start's ticket) takes only the foreign key's `FOR KEY SHARE`,
+which the device row lock never blocks.
 
 The effects, in one transaction: the mark (`state = 'removed'`, `retired_at`, `retired_by`, `retire_reason`; the row
 stays, E-66; the trigger of migration `20261212091414_device_retirement` keeps it retired), every live VM row of the
@@ -57,7 +61,7 @@ from agent_hub.log.platform import CERTIFIED
 from agent_hub.models import dfx
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform.fleet import is_admin
-from agent_hub.platform.pause import OPERATOR_ROLES
+from agent_hub.platform.pause import DEVICE_ROW_LOCK, OPERATOR_ROLES
 from agent_hub.requests import store as requests_store
 from agent_hub.scheduler.load import online_after
 from agent_hub.workgroups.read import retirement_json
@@ -121,9 +125,10 @@ def retire(
         raise HubError("forbidden")
     if confirm != str(device):
         raise HubError("request_invalid", detail={"pointers": ["/confirm"]})
-    # the lock order (module docstring): the device row first, the rows of the effects next, the audit lock last
+    # the lock order (module docstring): the device row first, the rows of the effects next, then the audit lock
     row = connection.execute(
-        "SELECT kind, owner_org, retired_at, retired_by, retire_reason, state FROM hub.device WHERE id = %s FOR UPDATE",
+        "SELECT kind, owner_org, retired_at, retired_by, retire_reason, state FROM hub.device WHERE id = %s"
+        f" {DEVICE_ROW_LOCK}",
         (device,),
     ).fetchone()
     if row is None or (row[5] == "removed" and row[2] is None):
@@ -149,7 +154,7 @@ def retire(
     failed = requests_store.fail_device(connection, device)
     revoked = dfx.revoke(connection, now)
     dfx_keys = revoked.count(device)
-    # the audit rows last (the lock order): the retirement, then one `device_request.failed` per request, in the form
+    # the audit lock and the audit rows after every row of the effects (the lock order): the retirement, then one `device_request.failed` per request, in the form
     # the job `requests.expire` writes for a device that is no longer eligible (`requests.store.fail_ineligible`)
     append_audit(
         connection,

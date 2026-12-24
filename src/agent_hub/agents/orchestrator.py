@@ -74,13 +74,14 @@ import psycopg.errors
 
 from agent_hub.agents import combinations, store
 from agent_hub.agents.hosted_rows import ROWS
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.sessions import taskstate
 from agent_hub.stream.publish import hint as publish_hint
 
 Connection = psycopg.Connection[Any]
@@ -269,6 +270,9 @@ def request(
     if _live(_newest(connection, session_id), now) is not None:
         unchanged()
         return _view(connection, found, now), None
+    # the session row after the global audit lock and its task's row, the one order of `agent_hub.sessions.taskstate`:
+    # a session's transition holds the audit lock and waits for this row
+    taskstate.lock_task(connection, found.task)
     connection.execute("UPDATE hub.session SET orchestrator_at = %s WHERE id = %s", (now, session_id))
     _audit(
         connection,
@@ -315,7 +319,7 @@ def _on_device(connection: Connection, device: UUID, session_id: UUID, *, lock: 
 
 def register(connection: Connection, device: UUID, body: Registration, now: datetime) -> dict[str, Any]:
     """Store the session's keys as an open pairing (module docstring, step 2); `{pairing_id, expires_at}`."""
-    found = _on_device(connection, device, body.session_id, lock=True)
+    found = _on_device(connection, device, body.session_id)
     allowed(found)
     try:
         agent_format.verify_pop(str(body.pairing_id), body.kem, body.sig, body.pop)
@@ -327,6 +331,13 @@ def register(connection: Connection, device: UUID, body: Registration, now: date
         raise HubError("signature_invalid") from None
     device_sig = b64u_decode(body.device_sig)
     store.lock_user(connection, found.owner)
+    # the session held `FOR SHARE` only after the global audit lock, the one order of `agent_hub.sessions.taskstate`: a
+    # session's transition holds the audit lock and waits for the row, so a share held before it closed a cycle; the
+    # user's pairing lock comes first as in every confirmation, the agent rows after it as in a transition's
+    # `end_session`. The facts are read again under the lock: the session may have ended meanwhile.
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    found = _on_device(connection, device, body.session_id, lock=True)
+    allowed(found)
     stored = connection.execute(
         "SELECT kem_pub, sig_pub, session_id, device_sig, expires_at, state FROM hub.agent WHERE id = %s FOR UPDATE",
         (body.pairing_id,),
