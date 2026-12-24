@@ -1,0 +1,495 @@
+// U-WEB-work-board (ADR-906 sections 3 and 10; WM-20): the status board of a topic - the board the hub computes, its
+// columns with the hub's counts, WIP limits and marks (never the hub's count of every task), its first ten cards and the
+// way to a column's full list, its summary, its swimlanes closed by default, its quick filters as one query whose hub
+// part goes with every read, and moving a card with the shared drag and drop: to another column (its status and its
+// place at the column's top, one write) or up and down in its column (its rank) - the pending mark until the hub
+// answered, then the board read again, or the old place with the refusal in words. With the switch off the board is no
+// view of a topic, and the overview's board keeps its label.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, Outlet, RouterProvider, useLocation } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createI18n, type Locale } from '../../../src/core/i18n';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { BOARD_KIND } from '../../../src/core/work/board';
+import { WORK_MANAGEMENT } from '../../../src/core/work/features';
+import { I18nProvider } from '../../../src/ui/i18n';
+import { BoardColumnScreen } from '../../../src/ui/screens/board/BoardColumnScreen';
+import { BoardLanesScreen } from '../../../src/ui/screens/board/BoardLanesScreen';
+import { BoardScreen } from '../../../src/ui/screens/board/BoardScreen';
+import { ViewSwitch } from '../../../src/ui/screens/tasks/OverviewScreen';
+import type { TopicViewContext } from '../../../src/ui/screens/topics/context';
+import { AppEnvProvider } from '../../../src/ui/shell/context';
+import { servedViews, topicViews } from '../../../src/ui/work/topicViews';
+import '../../../src/core/i18n/lazy/ticketing';
+import { putSealed, sealed, STATUS, TOPIC } from '../../core/work/fixtures';
+import { held, named } from '../task-page/kit';
+import { task } from './timeline-kit';
+import { mountWork, workWorld, type WorkWorld } from './world';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const BOARD = '0190f000-0000-7000-8000-00000000b001';
+const TODO = '0190f000-0000-7000-8000-00000000b101';
+const DOING = '0190f000-0000-7000-8000-00000000b102';
+const DONE = '0190f000-0000-7000-8000-00000000b103';
+const A = '0190f000-0000-7000-8000-0000000000a1';
+const B = '0190f000-0000-7000-8000-0000000000a2';
+const C = '0190f000-0000-7000-8000-0000000000a3';
+const F1 = '0190f000-0000-7000-8000-00000000f0f1';
+const F2 = '0190f000-0000-7000-8000-00000000f0f2';
+
+interface Column {
+  readonly id: string;
+  readonly statuses: string[];
+  readonly wip: number | null;
+  ids: string[];
+  /** The hub's figures when a test names them (else those of `ids`). */
+  count?: number;
+  wipCount?: number;
+  over?: boolean;
+}
+
+interface BoardWorld {
+  readonly t: WorkWorld;
+  readonly rows: Record<string, TaskRow>;
+  readonly columns: Column[];
+  swimlane: 'none' | 'assignee' | 'epic' | 'urgency';
+  /** The lane of each card on a board with a swimlane. */
+  readonly lanes: Record<string, string>;
+}
+
+function boardBody(w: BoardWorld): Record<string, unknown> {
+  return {
+    board_id: BOARD,
+    topic_id: TOPIC,
+    computed: false,
+    mode: 'kanban',
+    swimlane: w.swimlane,
+    position: 1,
+    version: 2,
+    archived_at: null,
+    estimate_unit: 'tasks',
+    columns: w.columns.map((column) => ({
+      column_id: column.id,
+      statuses: column.statuses,
+      wip_max: column.wip,
+      archived_at: null,
+    })),
+    unmapped: [],
+  };
+}
+
+/** The hub's view of the board for a read (`target`): one lane with `lane=`. */
+function viewAnswer(w: BoardWorld, target: string): Record<string, unknown> {
+  const params = new URLSearchParams(target.split('?')[1] ?? '');
+  const lane = params.get('lane');
+  const of = (ids: string[]) => (lane === null ? ids : ids.filter((id) => w.lanes[id] === lane));
+  const columns = w.columns.map((column) => {
+    const ids = of(column.ids);
+    return {
+      column_id: column.id,
+      statuses: column.statuses,
+      wip_max: column.wip,
+      count: column.count ?? ids.length,
+      wip_count: column.wipCount ?? ids.length,
+      over_limit: column.over ?? false,
+      estimate: ids.length,
+      cards: ids.slice(0, 10).map((id) => w.t.store.getState().tasks.tasks[id] ?? w.rows[id]),
+    };
+  });
+  const total = columns.reduce((sum, column) => sum + column.count, 0);
+  const keys = [...new Set(Object.values(w.lanes))];
+  return {
+    board: boardBody(w),
+    sprint: null,
+    columns,
+    summary: {
+      total,
+      estimate: total,
+      by_category: { todo: columns[0]!.count, inProgress: columns[1]!.count, completed: columns[2]!.count },
+      sprint: null,
+    },
+    readers: [],
+    ...(w.swimlane !== 'none' && {
+      lanes: keys.map((key) => ({ key, count: Object.values(w.lanes).filter((item) => item === key).length })),
+      lanes_total: keys.length,
+    }),
+  };
+}
+
+async function boardWorld(): Promise<BoardWorld> {
+  const t = await workWorld(true);
+  named(t);
+  const key = (number: number) => ({ number, key: { topic_id: TOPIC, number } });
+  const rows: Record<string, TaskRow> = {
+    [A]: task(t, A, { issue_type: 'story', status: 'todo', ...key(31) }, 'Card form'),
+    [B]: task(t, B, { issue_type: 'story', status: 'todo', ...key(32) }, 'Receipt'),
+    [C]: task(t, C, { issue_type: 'bug', status: 'inProgress', ...key(33) }, 'Refund'),
+  };
+  const w: BoardWorld = {
+    t,
+    rows,
+    columns: [
+      { id: TODO, statuses: ['todo'], wip: null, ids: [A, B] },
+      { id: DOING, statuses: ['inProgress', STATUS], wip: 2, ids: [C] },
+      { id: DONE, statuses: ['completed'], wip: null, ids: [] },
+    ],
+    swimlane: 'none',
+    lanes: {},
+  };
+  t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => ({ boards: [boardBody(w)], live: 1, archived: 0 }));
+  t.client.on(`GET /v1/orgs/${t.org}/boards/${BOARD}/view`, (_body, target) => viewAnswer(w, target));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null, head: 0 }));
+  return w;
+}
+
+const VIEW = (w: BoardWorld) => `GET /v1/orgs/${w.t.org}/boards/${BOARD}/view`;
+const asked = (w: BoardWorld) =>
+  w.t.client.of(VIEW(w)).map((call) => Object.fromEntries(new URLSearchParams(call.target.split('?')[1] ?? '')));
+const column = (id: string) => screen.getAllByTestId('board.column').find((item) => item.dataset.column === id)!;
+const card = (id: string) => screen.getAllByTestId('board.card').find((item) => item.dataset.task === id)!;
+const cards = (id: string) =>
+  within(column(id))
+    .queryAllByTestId('board.card')
+    .map((item) => item.dataset.task);
+
+function Shell() {
+  const location = useLocation();
+  const [, , org = '', , topic = ''] = location.pathname.split('/');
+  const context: TopicViewContext = { org, topic, name: 'Payments', prefix: 'SEC' };
+  return (
+    <>
+      <output hidden data-testid="board.address">
+        {location.pathname}
+        {location.search}
+      </output>
+      <Outlet context={context} />
+    </>
+  );
+}
+
+function mountBoard(t: WorkWorld, rest = '', locale: Locale = 'en') {
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/o/:org/topics/:topic',
+        element: <Shell />,
+        children: [
+          { path: 'board', element: <BoardScreen /> },
+          { path: 'board/columns/:column', element: <BoardColumnScreen /> },
+          { path: 'board/lanes', element: <BoardLanesScreen /> },
+        ],
+      },
+      { path: '/o/:org/t/:task', element: <p data-testid="task.page" /> },
+    ],
+    { initialEntries: [`/o/${t.org}/topics/${TOPIC}/board${rest}`] },
+  );
+  render(
+    <I18nProvider value={createI18n(locale)}>
+      <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+        <RouterProvider router={router} />
+      </AppEnvProvider>
+    </I18nProvider>,
+  );
+  return router;
+}
+
+async function opened(w: BoardWorld, rest = '', locale: Locale = 'en') {
+  const router = mountBoard(w.t, rest, locale);
+  await waitFor(() => expect(screen.getByTestId('board.body')).toHaveAttribute('data-read', 'true'));
+  return router;
+}
+
+describe('the status board of a topic', () => {
+  it("shows the hub's columns, counts, limits and marks, the first cards and the summary", async () => {
+    const w = await boardWorld();
+    w.columns[1]!.over = true;
+    w.columns[1]!.wipCount = 7;
+    await opened(w);
+    expect(screen.getByTestId('board.head')).toHaveTextContent('Unnamed board of Payments');
+    expect(screen.getAllByTestId('board.column').map((item) => item.dataset.column)).toEqual([TODO, DOING, DONE]);
+    expect(cards(TODO)).toEqual([A, B]);
+    expect(cards(DOING)).toEqual([C]);
+    expect(within(column(DONE)).getByTestId('board.column.empty')).toHaveTextContent('No cards');
+    // a column without a profile is named by its statuses
+    expect(within(column(DOING)).getByTestId('board.column.head')).toHaveTextContent('Begun, In review');
+    expect(within(column(TODO)).getByTestId('board.column.count')).toHaveTextContent('2');
+    // the mark of the hub's count of every task, never that count itself
+    const wip = within(column(DOING)).getByTestId('board.column.wip');
+    expect(wip).toHaveTextContent('Over its limit of 2');
+    expect(wip).toHaveAttribute('data-over', 'true');
+    expect(column(DOING)).not.toHaveTextContent('7');
+    expect(within(column(TODO)).queryByTestId('board.column.wip')).toBeNull();
+    expect(within(card(A)).getByTestId('board.card.link')).toHaveTextContent(/SEC-31\s*Card form/);
+    expect(within(card(A)).getByTestId('board.card.link')).toHaveAttribute('href', `/o/${w.t.org}/t/${A}`);
+    expect(screen.getByTestId('board.summary.total')).toHaveTextContent('3');
+    expect(screen.getByTestId('board.summary.inProgress')).toHaveTextContent('1');
+    // a board that counts tasks shows no second figure of them
+    expect(screen.queryByTestId('board.summary.estimate')).toBeNull();
+    // the reads name no query and no lane
+    expect(asked(w)[0]).not.toHaveProperty('query');
+    expect(asked(w)[0]).not.toHaveProperty('lane');
+  });
+
+  it('names a board and its columns by its sealed profile, in German as well', async () => {
+    const w = await boardWorld();
+    putSealed(w.t.store, w.t.org, [
+      sealed(w.t.org, 200, BOARD_KIND, BOARD, { name: 'Delivery', columns: { [DOING]: 'Under way' } }),
+    ]);
+    await opened(w, '', 'de');
+    expect(screen.getByTestId('board.head')).toHaveTextContent('Delivery von Payments');
+    expect(within(column(DOING)).getByTestId('board.column.head')).toHaveTextContent('Under way');
+    expect(within(column(TODO)).getByTestId('board.column.head')).toHaveTextContent('Offen');
+  });
+
+  it('leads from a column with more cards than it shows to its full list', async () => {
+    const w = await boardWorld();
+    w.columns[0]!.count = 14;
+    await opened(w);
+    const all = within(column(TODO)).getByTestId('board.column.all');
+    expect(all).toHaveTextContent('Show all 14');
+    expect(all).toHaveAttribute('href', `/o/${w.t.org}/topics/${TOPIC}/board/columns/${TODO}`);
+    expect(within(column(DOING)).queryByTestId('board.column.all')).toBeNull();
+  });
+
+  it('says a failed read with "Try again", and reads again', async () => {
+    const w = await boardWorld();
+    let fail = true;
+    w.t.client.on(VIEW(w), (_body, target) => {
+      if (fail) throw new HubError('unavailable', 503);
+      return viewAnswer(w, target);
+    });
+    mountBoard(w.t);
+    expect(await screen.findByTestId('board.read.failed')).toHaveTextContent('The board could not be read');
+    fail = false;
+    fireEvent.click(screen.getByTestId('board.read.reload'));
+    await waitFor(() => expect(screen.getByTestId('board.body')).toHaveAttribute('data-read', 'true'));
+    expect(cards(TODO)).toEqual([A, B]);
+  });
+});
+
+describe('moving a card', () => {
+  it('moves a card to another column by keyboard: one write of status and place, the pending mark, then the board read again', async () => {
+    const w = await boardWorld();
+    const answer = held<unknown>();
+    w.t.client.on(`PUT /v1/tasks/${A}/fields`, () => answer.promise);
+    await opened(w);
+    const handle = within(card(A)).getByTestId('board.card.handle');
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    // the card waits at the top of its drop place; the hub's counts stay as they were
+    await waitFor(() => expect(cards(DOING)).toEqual([A, C]));
+    expect(within(card(A)).getByTestId('board.card.pending')).toBeInTheDocument();
+    expect(cards(TODO)).toEqual([B]);
+    expect(within(column(TODO)).getByTestId('board.column.count')).toHaveTextContent('2');
+    await waitFor(() => expect(w.t.client.of(`PUT /v1/tasks/${A}/fields`)).toHaveLength(1));
+    // the column's first status a move leads to (none known: its first), and the place before its first card
+    expect(w.t.client.of(`PUT /v1/tasks/${A}/fields`)[0]!.body).toEqual({
+      status: 'inProgress',
+      rank: { before_task_id: C },
+    });
+    const reads = w.t.client.of(VIEW(w)).length;
+    w.columns[0]!.ids = [B];
+    w.columns[1]!.ids = [A, C];
+    await act(async () => answer.resolve({ task: { ...w.rows[A], status: 'inProgress' } }));
+    await waitFor(() => expect(within(card(A)).queryByTestId('board.card.pending')).toBeNull());
+    expect(w.t.client.of(VIEW(w)).length).toBe(reads + 1);
+    expect(within(column(DOING)).getByTestId('board.column.count')).toHaveTextContent('2');
+    expect(screen.getByTestId('board.columns.live')).toHaveTextContent('SEC-31 Card form');
+    expect(within(card(A)).getByTestId('board.card.handle')).toHaveFocus();
+  });
+
+  it('chooses the status a move of the task leads to', async () => {
+    const w = await boardWorld();
+    // the task's workflow leads from "To do" to its own status "In review" only, not to the default "Begun"
+    w.t.client.on(`GET /v1/tasks/${A}/transitions`, () => ({
+      task_id: A,
+      workflow_id: null,
+      status_id: null,
+      category: 'todo',
+      transitions: [{ transition_id: 't1', to_status_id: STATUS, category: 'inProgress', blocked_by: [] }],
+    }));
+    w.t.client.on(`PUT /v1/tasks/${A}/fields`, () => ({ task: w.rows[A] }));
+    await opened(w);
+    fireEvent.click(within(card(A)).getByTestId('board.card.menu'));
+    fireEvent.click(
+      within(screen.getByTestId('board.card.menu.list'))
+        .getAllByTestId('board.card.menu.item')
+        .find((item) => item.dataset.target === DOING)!,
+    );
+    await waitFor(() => expect(w.t.client.of(`PUT /v1/tasks/${A}/fields`)).toHaveLength(1));
+    expect(w.t.client.of(`PUT /v1/tasks/${A}/fields`)[0]!.body).toEqual({
+      status_id: STATUS,
+      rank: { before_task_id: C },
+    });
+  });
+
+  it('moves a card up and down in its column by its rank', async () => {
+    const w = await boardWorld();
+    w.t.client.on('POST /v1/tasks/rank', () => ({ tasks: [w.rows[A]] }));
+    await opened(w);
+    expect(within(card(A)).getByTestId('board.card.up')).toHaveAttribute('aria-disabled', 'true');
+    expect(within(card(B)).getByTestId('board.card.down')).toHaveAttribute('aria-disabled', 'true');
+    const reads = w.t.client.of(VIEW(w)).length;
+    fireEvent.click(within(card(A)).getByTestId('board.card.down'));
+    await waitFor(() => expect(w.t.client.of('POST /v1/tasks/rank')).toHaveLength(1));
+    expect(w.t.client.of('POST /v1/tasks/rank')[0]!.body).toEqual({ task_ids: [A], after_task_id: B });
+    await waitFor(() => expect(w.t.client.of(VIEW(w)).length).toBe(reads + 1));
+    expect(w.t.client.of(`PUT /v1/tasks/${A}/fields`)).toHaveLength(0);
+  });
+
+  it("says the hub's refusal in words beside the card at its old place", async () => {
+    const w = await boardWorld();
+    w.t.client.on(`PUT /v1/tasks/${A}/fields`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    await opened(w);
+    const handle = within(card(A)).getByTestId('board.card.handle');
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    fireEvent.keyDown(handle, { key: ' ' });
+    const refused = await screen.findByTestId('board.card.refused');
+    expect(card(A)).toContainElement(refused);
+    expect(cards(TODO)).toEqual([A, B]);
+    expect(refused).toHaveTextContent(/may not/);
+  });
+
+  it('offers no handle, arrows or menu to a reader who may not write the workgroup of the task', async () => {
+    const w = await boardWorld();
+    putTasks(w.t.store, [{ ...w.rows[A], wg_id: '0190f000-0000-7000-8000-0000000000f9' } as TaskRow]);
+    w.rows[A] = w.t.store.getState().tasks.tasks[A]!;
+    await opened(w);
+    expect(within(card(A)).getByTestId('board.card.link')).toBeInTheDocument();
+    for (const id of ['board.card.handle', 'board.card.up', 'board.card.menu']) {
+      expect(within(card(A)).queryByTestId(id)).toBeNull();
+    }
+    expect(within(card(B)).getByTestId('board.card.handle')).toBeInTheDocument();
+  });
+});
+
+describe('the swimlanes of a board', () => {
+  it('shows the lanes closed with their counts, and reads a lane when it is opened', async () => {
+    const w = await boardWorld();
+    w.swimlane = 'urgency';
+    Object.assign(w.lanes, { [A]: 'high', [B]: 'none', [C]: 'high' });
+    await opened(w);
+    expect(screen.queryAllByTestId('board.card')).toHaveLength(0);
+    const lanes = screen.getAllByTestId('board.lane.item');
+    expect(lanes.map((item) => item.dataset.lane)).toEqual(['high', 'none']);
+    expect(lanes[0]).toHaveTextContent('High');
+    expect(lanes[0]).toHaveTextContent('2 cards');
+    expect(lanes[1]).toHaveTextContent('No urgency');
+    fireEvent.click(within(lanes[0]!).getByTestId('board.lane.toggle'));
+    await waitFor(() => expect(within(lanes[0]!).getAllByTestId('board.card')).toHaveLength(2));
+    expect(asked(w).at(-1)).toMatchObject({ lane: 'high' });
+  });
+
+  it('shows one lane as the board with ?lane=, and every lane again on request', async () => {
+    const w = await boardWorld();
+    w.swimlane = 'urgency';
+    Object.assign(w.lanes, { [A]: 'high', [B]: 'none', [C]: 'high' });
+    await opened(w, '?lane=none');
+    expect(screen.getByTestId('board.lane')).toHaveTextContent('No urgency');
+    expect(cards(TODO)).toEqual([B]);
+    expect(asked(w)[0]).toMatchObject({ lane: 'none' });
+    fireEvent.click(screen.getByTestId('board.lane.all'));
+    await waitFor(() => expect(screen.getAllByTestId('board.lane.item')).toHaveLength(2));
+    expect(screen.getByTestId('board.address')).not.toHaveTextContent('lane=');
+  });
+});
+
+describe('the quick filters of a board', () => {
+  it('applies the ones switched on as one query of the hub, and says when one cannot be applied', async () => {
+    const w = await boardWorld();
+    putSealed(w.t.store, w.t.org, [
+      sealed(w.t.org, 200, BOARD_KIND, BOARD, {
+        name: 'Delivery',
+        quick_filters: [
+          { id: F1, name: 'Still to do', query: 'status = todo', pinned: true },
+          { id: F2, name: 'Rotations', query: 'title ~ rot' },
+        ],
+      }),
+    ]);
+    await opened(w);
+    const pinned = screen.getAllByTestId('board.filter').find((item) => item.dataset.filter === F1)!;
+    expect(pinned).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('board.filters.more')).toHaveTextContent('More filters (1)');
+    fireEvent.click(pinned);
+    const tree = JSON.stringify({ where: { field: 'status', op: '=', value: 'todo' } });
+    await waitFor(() => expect(asked(w).some((ask) => ask.query === tree)).toBe(true));
+    expect(screen.getByTestId('board.address')).toHaveTextContent(`qf=${F1}`);
+    expect(pinned).toHaveAttribute('aria-pressed', 'true');
+    // a filter with a part only the browser could evaluate is not applied to the hub's figures
+    fireEvent.click(screen.getAllByTestId('board.filter').find((item) => item.dataset.filter === F2)!);
+    expect(await screen.findByTestId('board.filters.refused')).toHaveAttribute('data-reason', 'client');
+    await waitFor(() => expect(asked(w).at(-1)!.query).toBeUndefined());
+  });
+});
+
+describe('the full list of a column and the list of the lanes', () => {
+  it("reads a column's cards page by page and leads back to the board", async () => {
+    const w = await boardWorld();
+    w.t.client.on(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`, (_body, target) => {
+      const cursor = new URLSearchParams(target.split('?')[1]).get('cursor');
+      return cursor === null
+        ? { tasks: [w.rows[A]], readers: [], next_cursor: 'c1', total: 2 }
+        : { tasks: [w.rows[B]], readers: [], next_cursor: null, total: 2 };
+    });
+    mountBoard(w.t, `/columns/${TODO}?lane=none`);
+    await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(1));
+    expect(screen.getByTestId('board.page.link')).toHaveTextContent(/SEC-31\s*Card form/);
+    fireEvent.click(screen.getByRole('button', { name: /Load more/ }));
+    await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(2));
+    const targets = w.t.client.of(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`);
+    expect(new URLSearchParams(targets[0]!.target.split('?')[1]).get('lane')).toBe('none');
+    expect(new URLSearchParams(targets[1]!.target.split('?')[1]).get('cursor')).toBe('c1');
+    expect(screen.getByRole('link', { name: 'Back to the board' })).toHaveAttribute(
+      'href',
+      `/o/${w.t.org}/topics/${TOPIC}/board?lane=none`,
+    );
+  });
+
+  it('lists the lanes with their counts, each leading to its lane on the board', async () => {
+    const w = await boardWorld();
+    w.swimlane = 'urgency';
+    w.t.client.on(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/lanes`, () => ({
+      lanes: [
+        { key: 'urgent', count: 3 },
+        { key: 'none', count: 1 },
+      ],
+      next_cursor: null,
+      total: 2,
+    }));
+    mountBoard(w.t, '/lanes');
+    await waitFor(() => expect(screen.getAllByTestId('board.lanes.item')).toHaveLength(2));
+    const links = screen.getAllByTestId('board.lanes.link');
+    expect(links[0]).toHaveTextContent('Urgent');
+    expect(links[0]).toHaveAttribute('href', `/o/${w.t.org}/topics/${TOPIC}/board?lane=urgent`);
+    expect(screen.getAllByTestId('board.lanes.count')[1]).toHaveTextContent('1 cards');
+  });
+});
+
+describe('with the switch off', () => {
+  it('is no view of a topic, and the overview names its board as before', async () => {
+    expect(topicViews().find((view) => view.id === 'board')).toMatchObject({ path: 'board', order: 10 });
+    expect(servedViews(topicViews(), () => false).map((view) => view.id)).not.toContain('board');
+    expect(servedViews(topicViews(), (feature) => feature === WORK_MANAGEMENT).map((view) => view.id)).toContain(
+      'board',
+    );
+    const off = await workWorld(false);
+    const first = mountWork(off, <ViewSwitch value="board" onChange={() => undefined} />);
+    expect(screen.getByTestId('tasks.mode.board')).toHaveTextContent('Board');
+    first.unmount();
+    const on = await workWorld(true);
+    mountWork(on, <ViewSwitch value="board" onChange={() => undefined} />);
+    expect(screen.getByTestId('tasks.mode.board')).toHaveTextContent('Situation board');
+  });
+});
