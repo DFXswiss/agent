@@ -4,13 +4,15 @@
 # ADR-889). It works the same from every branch, because it tests the input `commit` (default: the newest commit of
 # develop when the run starts) and not the branch it was started on; only the workflow files come from that branch.
 #
-# At most 12 hosted jobs of one run go at the same time: the organization has 20 for all its repositories, and the
-# light checks need the others. `strategy.max-parallel` bounds every matrix of the suites, and the suites go in turn:
-# first platform-runner (11), then test (5) with platform-web (3), then platform-web-e2e (11), and platform-hub-volume
-# (1) next to all of them. GitHub allows no shared number for these limits, so
-# tests/platform/test_results_workflow.py computes the most jobs at once from the workflow files and holds it to the 12.
-# A suite a person starts alone takes the number named here (platform-guest-linux alone 2), next to whatever else runs.
-# The run takes longer for it, which is accepted.
+# One hosted job of one run goes at a time: the organization has 20 runners for all its repositories, and a branch, and so
+# a pull request, takes at most one of them for its heavy suites ("What a pull request tests and measures" of
+# images/harness/RULES.md). Every job of every heavy suite, and every job here, is in the group `heavy-runner-<branch>`,
+# whoever started its workflow. `queue: max` lets the jobs wait in order; without it GitHub keeps one waiting job of a
+# group and cancels the one that waited before. A group holds 100 waiting jobs, so every matrix has `max-parallel: 1`
+# and only one of its jobs waits there. A job that calls a workflow is in no group: it would hold the runner's place its
+# own jobs wait for. The job `cancelled` of a suite is in none either: it tests nothing and posts the status of a
+# cancelled run at once. tests/platform/test_ci_start_rule.py holds every suite to this. The run takes longer for it,
+# which is accepted.
 #
 # A suite waits for the end of the one before it, never for its success, so a failed suite stops nothing. The job
 # `enter` then enters one row per run of tests/platform/heavy-suites.json: a run with a failed test as failed, and a run
@@ -42,6 +44,9 @@ jobs:
     # the one commit every suite tests, fixed before the first one starts
     name: the tested commit
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     timeout-minutes: 2
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
@@ -72,7 +77,7 @@ jobs:
   # A job is named like the suite it calls. A called workflow gets no more rights than its caller: `statuses` is for the
   # suites' commit statuses (ADR-2111), which stand on the tested commit.
   platform-runner:
-    # with platform-guest-linux, which platform-runner.yml calls: at most 11 jobs at once
+    # with platform-guest-linux, which platform-runner.yml calls
     needs: [commit]
     permissions:
       contents: read
@@ -81,7 +86,6 @@ jobs:
     with:
       commit: ${{ needs.commit.outputs.commit }}
   test:
-    # at most 5 jobs at once, next to the 3 of platform-web
     needs: [commit, platform-runner]
     if: ${{ !cancelled() && needs.commit.result == 'success' }}
     permissions:
@@ -100,7 +104,6 @@ jobs:
     with:
       commit: ${{ needs.commit.outputs.commit }}
   platform-web-e2e:
-    # at most 11 jobs at once
     needs: [commit, test, platform-web]
     if: ${{ !cancelled() && needs.commit.result == 'success' }}
     permissions:
@@ -110,7 +113,7 @@ jobs:
     with:
       commit: ${{ needs.commit.outputs.commit }}
   platform-hub-volume:
-    # one job of up to 6 hours, next to all the others
+    # one job of up to 6 hours
     needs: [commit]
     permissions:
       contents: read
@@ -125,6 +128,9 @@ jobs:
     if: ${{ !cancelled() && needs.commit.result == 'success' }}
     # the image and the size of the runners the tests ran on, whose cores the rows name
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     # no write right: this job installs and runs what the tested commit holds
     permissions:
       # the jobs of this run
@@ -240,6 +246,9 @@ jobs:
     needs: [commit, enter]
     if: ${{ !cancelled() && needs.enter.result == 'success' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       # the branch with the result file
       contents: write

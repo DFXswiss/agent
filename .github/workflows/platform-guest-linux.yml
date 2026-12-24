@@ -22,6 +22,9 @@ permissions:
 jobs:
   guest-linux:
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -148,6 +151,9 @@ jobs:
     # the hub (PostgreSQL, the OPAQUE binding) and the job above takes up to 6.4 of its 7 minutes. They measure time, so
     # they run one after the other and without coverage.
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write

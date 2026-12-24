@@ -7,13 +7,14 @@ makes by hand; what is new here:
 - **Exactly one per user, always the same one** (ADR-763, the owner's decision of 2026-12-07; the rows in
   `hub.hosted_orchestrator_task`, read together with the table of 0053 through `hosted_rows.ROWS`): `POST /v1/tasks`
   with `orchestrator: true` creates the user's hosted orchestrator only while the user has none (`check_new` under the
-  user's lock before the insert, `mark` in the same transaction); a second one is `409 orchestrator_unavailable` with
-  reason `exists`, whatever the state of the first one's task, also under concurrent requests (the lock serialises the
-  creations of one user; the unique index on `user_id` of migration 0097_hosted_orchestrator_one_per_user holds it in
-  the database as well, and `mark` answers a row it meets with the same refusal). A repetition of the creating request
-  answers it again (`replayed`). The user's other orchestrators (local agents, ADR-432) are not touched. The table of
-  0053 (`hub.hosted_orchestrator`, one row per user) keeps naming it for the hub code of the previous release during a
-  rollout. Only in the user's private organization (private, founded by the user, the user its only active user
+  user's lock, which `lock_new` takes before the creation's events and audit lock, `mark` in the same transaction); a
+  second one is `409 orchestrator_unavailable` with reason `exists`, whatever the state of the first one's task, also
+  under concurrent requests (the lock serialises the creations of one user; the unique index on `user_id` of migration
+  0097_hosted_orchestrator_one_per_user holds it in the database as well, and `mark` answers a row it meets with the
+  same refusal). A repetition of the creating request answers it again (`replayed`). The user's other orchestrators
+  (local agents, ADR-432) are not touched. The table of 0053 (`hub.hosted_orchestrator`, one row per user) keeps naming
+  it for the hub code of the previous release during a rollout.
+  Only in the user's private organization (private, founded by the user, the user its only active user
   member; else `409 orchestrator_unavailable` with reason `not_private`), never together with an analysis or as a
   captured task (`400 request_invalid` `/orchestrator`). Closing it is closing its task: its session ends, its agent is
   revoked (`session_ended`); the task stays the user's hosted orchestrator, and the next prompt reopens it with a new
@@ -130,13 +131,21 @@ def in_private_org(connection: Connection, user: UUID | str, wg_id: UUID | str) 
     return row is not None and bool(row[0])
 
 
+def lock_new(connection: Connection, user: UUID) -> None:
+    """The user's lock (the pairing lock, `store.lock_user`, held to the commit) for the creation of the user's hosted
+    orchestrator, taken before every other lock of the creating transaction: before `append_events` and so before the
+    global audit lock, the place of that lock in the one lock order (`store.lock_user`). Taken after the audit lock, a
+    creation waited for it while an orchestrator registration of the same user (`orchestrator.register`) held it and
+    waited for the audit lock."""
+    store.lock_user(connection, user)
+
+
 def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
     """The user's hosted orchestrator may be created in the workgroup `wg_id` (module docstring): `409
     orchestrator_unavailable` with reason `not_private` outside the user's private organization, with reason `exists`
     while the user has one already (whatever the state of its task; also a row only the previous hub code wrote). The
-    creations of one user are serialised by the user's lock (the pairing lock, held to the commit), so of two
+    creations of one user are serialised by the user's lock, which the caller took first (`lock_new`), so of two
     concurrent creations the second one sees the first one's row and is refused."""
-    store.lock_user(connection, user)
     # the workgroup exists: the caller checked `wg:write` on it
     if not in_private_org(connection, user, wg_id):
         raise HubError(orchestrator.UNAVAILABLE, detail={"reason": "not_private"})
