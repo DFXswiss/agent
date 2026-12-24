@@ -5647,6 +5647,8 @@ covers that.
   - Items: RG-02
 - Module: `src/agent_runner/github/review_once.py`
   - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
+- Module: `src/agent_runner/github/review_records.py`
+  - Items: none - reads the hub's review facts of a head (pull request records, switch `records_decide`, `agent_hub.pulls.device_reviews`), which decide whether the records or the comments count; a read that fails counts no review, so the place that asked holds
 - Module: `src/agent_runner/github/review_rule.py`
   - Items: RG-02
 - Module: `src/agent_runner/github/revoke.py`

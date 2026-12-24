@@ -920,15 +920,163 @@ def test_a_new_connection_gets_the_timed_cursor(migrated_db: Any) -> None:
 
 
 def test_statements_of_a_job_are_attributed_to_it(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
+    """Also on the runner's own threads (`agent_hub.jobs.runner`): the pass runs in a copy of the context that names
+    the job."""
+    threads: list[str] = []
+
     def run(context: Any) -> None:
+        threads.append(threading.current_thread().name)
         with context.pool.connection() as connection:
             connection.execute("SELECT %s::text", (SECRET,))
 
     runner = JobRunner([Job("test.timing", 60.0, run)], SimpleNamespace(pool=hub_pool))
-    assert asyncio.run(runner.run_once(runner.jobs[0])) is True
+
+    async def once() -> bool:
+        try:
+            return await runner.run_once(runner.jobs[0])
+        finally:
+            await runner.stop()
+
+    assert asyncio.run(once()) is True
     owners = {item.owner for item in figures.snapshot().statements if item.shape.text == "SELECT %s::text"}
     assert owners == {"job test.timing"}
     assert timing.CURRENT.get() is None
+    assert [name.startswith("agent-hub-job") for name in threads] == [True]
+
+
+HOLD_SECONDS = 2.0
+"""How long the passes of `test_a_request_gets_a_thread_while_every_job_thread_is_busy` hold their threads."""
+THREADS = 3
+"""The general threads of the requests and the threads of the job runner in that test: one fixed number for both, so
+the test is the same on a host of any number of cores (`default_workers` and `job_workers` follow the host)."""
+
+
+def test_a_request_gets_a_thread_while_every_job_thread_is_busy(
+    timed: HubHarness,
+    hub_pool: ConnectionPool[Any],
+    figures: timing.Timings,
+    lines: pytest.LogCaptureFixture,
+    slow_bound: None,
+) -> None:
+    """Inventory F-PR2196, ADR-1191 section 3: the hub's loop runs on a `TimedExecutor` as served (`agent_hub.cli`)
+    with `THREADS` general threads, and `THREADS` passes of jobs on a runner of `THREADS` threads hold their thread for
+    `HOLD_SECONDS`. A request still gets a thread at once and answers while they hold. Before, the passes ran on the
+    requests' threads: they held every general thread and the request waited until the first pass ended. The
+    statements of the passes still name their jobs."""
+    portal = timed.base.portal
+    assert portal is not None
+    executor = timing.TimedExecutor(THREADS)
+    release = threading.Event()
+    holding: list[threading.Thread] = []
+
+    def hold(context: Any) -> None:
+        with context.pool.connection() as connection:
+            connection.execute("SELECT %s::text AS job_pass", ("held",))
+        holding.append(threading.current_thread())
+        release.wait(30)
+
+    jobs = [Job(f"test.hold.n{number}", 3600.0, hold) for number in range(THREADS)]
+    runner = JobRunner(jobs, SimpleNamespace(pool=hub_pool), workers=THREADS)
+    passes: list[asyncio.Task[bool]] = []
+
+    async def hold_every_thread() -> None:
+        asyncio.get_running_loop().set_default_executor(executor)
+        passes.extend(asyncio.create_task(runner.run_once(job)) for job in jobs)
+        deadline = time.monotonic() + 10
+        while len(holding) < len(jobs) and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+
+    async def ended() -> list[bool]:
+        try:
+            return list(await asyncio.gather(*passes))
+        finally:
+            await runner.stop()
+
+    timer = threading.Timer(HOLD_SECONDS, release.set)
+    ended_passes: list[bool] = []
+    try:
+        portal.call(hold_every_thread)
+        timer.start()
+        assert len(holding) == len(jobs), "the passes never held their threads"
+        busy_beside_the_passes = executor.busy  # the requests' threads the passes hold: none
+        timing.configure(slow_seconds=1e-9)  # every request writes where its time went
+        response = timed.anon.get(f"/v1/test/timing/item/{PATH_ID}")
+        still_held = not release.is_set()
+    finally:  # also on a failed assertion: the passes end and the runner stops
+        release.set()
+        timer.cancel()
+        ended_passes = portal.call(ended)
+    assert ended_passes == [True] * len(jobs)
+    assert response.status_code == 200
+    assert busy_beside_the_passes == 0, "the passes held the requests' threads"
+    assert still_held, "the request answered only after the passes ended"
+    [line] = slow_lines(lines)
+    # it waited for no pass: a bound of the hold itself, which a loaded runner does not reach
+    assert float(fields(line)["thread_wait_ms"]) < HOLD_SECONDS * 1000
+    assert {thread.name.startswith("agent-hub-job") for thread in holding} == {True}
+    owners = {item.owner for item in figures.snapshot().statements if item.shape.text.endswith("AS job_pass")}
+    assert owners == {f"job {job.name}" for job in jobs}
+    assert [thread.name for thread in holding if thread.is_alive()] == []  # the stop ended the runner's threads
+
+
+def test_the_jobs_never_hold_every_connection_of_the_general_pool(
+    migrated_db: HubDatabase, figures: timing.Timings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inventory F-PR2196, ADR-1191 section 3: on a host of 8 cores `default_workers()` is 12, more than the
+    `GENERAL_POOL_MAX` connections of the served hub's general pool. With every job thread holding a connection of that
+    pool, a request still gets one within its normal time: the job runner never has more threads than it may hold
+    connections of the general pool (`agent_hub.jobs.runner.job_workers`). Before, 10 of the 12 passes held every
+    connection and the request waited for one until the pool's timeout."""
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    assert timing.default_workers() > pool_module.GENERAL_POOL_MAX
+    pool = open_pool(
+        parse_connection_string(migrated_db.writer_url), max_size=2, general_size=pool_module.GENERAL_POOL_MAX
+    )
+    release = threading.Event()
+    holding: list[int] = []
+    count = threading.Lock()
+
+    def hold(context: Any) -> None:
+        with context.pool.connection():
+            with count:
+                holding.append(1)
+            release.wait(30)
+
+    jobs = [Job(f"test.pool.n{number}", 3600.0, hold) for number in range(timing.default_workers())]
+    runner = JobRunner(jobs, SimpleNamespace(pool=pool))
+    request = timing.Owner("GET", TEMPLATE)
+
+    def borrow() -> int:
+        token = timing.CURRENT.set(request)
+        try:
+            with pool.connection(timeout=1.0) as connection:
+                row = connection.execute("SELECT 1").fetchone()
+        finally:
+            timing.CURRENT.reset(token)
+        assert row is not None
+        return int(row[0])
+
+    async def scenario() -> tuple[int, int]:
+        passes = [asyncio.create_task(runner.run_once(job)) for job in jobs]
+        try:
+            deadline = time.monotonic() + 10
+            while len(holding) < min(len(jobs), runner.workers) and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            await asyncio.sleep(0.05)  # no further pass takes a connection
+            held = len(holding)
+            return held, await asyncio.to_thread(borrow)
+        finally:
+            release.set()
+            await asyncio.gather(*passes)
+            await runner.stop()
+
+    try:
+        held, answered = asyncio.run(scenario())
+    finally:
+        pool.close()
+    assert held == runner.workers < pool_module.GENERAL_POOL_MAX
+    assert answered == 1
+    assert request.pool_wait_seconds < 1.0
 
 
 def test_a_slow_statement_writes_one_line(
