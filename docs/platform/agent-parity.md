@@ -506,8 +506,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `release request --wg --pull` (the release target, its newest proposal for the pull request opened with the reader key, the device's signature and the text checked as the client checks them, and the hub's state, count and reason as answered)
   - State: done
 - Action: release-rollout-show
-  - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the device's newest signed status, ADR-1821 section 11)
-  - Command: `release rollout --wg --pull` (the same records from the same signed status, checked as the client checks them)
+  - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the newest signed status of the bound target's device, ADR-1821 section 11)
+  - Command: `release rollout --wg --pull` (the same records from the same signed status of the bound target, checked as the client checks them, with the shared cases of `contracts/release/rollout-status.json`)
   - State: done
 - Action: release-approve
   - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub, ADR-1821 section 4)
