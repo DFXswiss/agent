@@ -18,8 +18,8 @@ of the measured task with to-dos outside on its first page (the names of their r
 statement by primary key), `task.todo_done` of the round's to-do naming the pull request outside at the row's head,
 and a Review 2 record that opens it again; and `GET /v1/tasks/{task}/todos`, its first page (to-dos outside) and the
 page of the round's to-dos. Every request and every statement of those routes must hold the bound, no percentile
-(ADR-1191 section 2); the test prints the figures of the hub call inventory
-(docs/platform/hub-call-inventory/P-PR2434.md). Marked `timing`: CI runs it without coverage tracing."""
+(ADR-1191 section 2); the test prints the figures of the hub call inventory (docs/platform/hub-call-inventory/V33.md
+and P-PR2291.md, the entries of the two routes). Marked `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
