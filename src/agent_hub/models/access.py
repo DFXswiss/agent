@@ -1026,7 +1026,9 @@ def counted(
     sessions placed on it after the reading, live or ended (`PLACED_SINCE`); without a reading the other live ones
     (`live` of `placements`). One statement for every pair with a reading, none without one."""
     pairs = list(dict.fromkeys(wanted))
-    found = {(key, None): len(live.get(key, ())) for key, at in pairs if at is None}
+    found: dict[tuple[str, datetime | None], int] = {
+        (key, None): len(live.get(key, ())) for key, at in pairs if at is None
+    }
     since = [(key, at) for key, at in pairs if at is not None]
     if since:
         rows = connection.execute(
