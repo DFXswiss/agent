@@ -105,6 +105,12 @@
     },
     {
       "adaptations": [],
+      "copy": "src/agent_runner/crypto/deploysig/sshsig.py",
+      "sha256": "12121c4208ebb76d5ba03b881643e87c687e48d3a1a031f375a866414f216fc4",
+      "source": "src/agent_hub/deploy/sshsig.py"
+    },
+    {
+      "adaptations": [],
       "copy": "src/agent_runner/crypto/directmessage.py",
       "sha256": "a77c9ff13ac050c14fc506a27d7c4af8a72f5de4cb9109c9ead7f36a74fae522",
       "source": "src/agent_hub/crypto/directmessage.py"

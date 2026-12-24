@@ -15,7 +15,9 @@ last live-channel connection (`agent_hub.device.features`):
   ADR-106);
 - `program_login`: it runs the second agent program's subscription login (`login.program`: its runner handles
   `program.login` and the program's login command is there, `agent_hub.device.features.PROGRAM_LOGIN`) - announced
-  by the runner itself, so an older runner without that login is never chosen for it.
+  by the runner itself, so an older runner without that login is never chosen for it;
+- `release_review`: it submits the GitHub approval of a release through the person's own account
+  (`github.release_review`, ADR-1821 section 7).
 
 `purpose` - with the query `purpose` (and the optional `org`, `wg` and `task`) the hub chooses the device:
 
@@ -60,6 +62,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
+from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
@@ -72,6 +75,8 @@ SUBSCRIPTION_PARALLEL = "subscription_parallel"
 SUBSCRIPTION_SCREEN = "subscription_screen"
 PROGRAM_LOGIN = "program_login"
 """The second agent program's subscription login (`program.login`): devices that announced `login.program`."""
+RELEASE_REVIEW = "release_review"
+"""The GitHub approval of a release through the person's own account (`github.release_review`, ADR-1821 section 7)."""
 REQUEST = "request"
 CREDENTIAL_CHECK = "credential_check"
 MODEL_ACCESS = "model_access"
@@ -84,6 +89,7 @@ CAPABILITIES = (
     SUBSCRIPTION_PARALLEL,
     SUBSCRIPTION_SCREEN,
     PROGRAM_LOGIN,
+    RELEASE_REVIEW,
 )
 PURPOSES = frozenset({REQUEST, CREDENTIAL_CHECK, MODEL_ACCESS, *CAPABILITIES})
 ORG_KEY_PURPOSES = frozenset({SUBSCRIPTION_LOGIN, SUBSCRIPTION_PARALLEL, SUBSCRIPTION_SCREEN, PROGRAM_LOGIN})
@@ -114,6 +120,7 @@ def can(features: list[str] | tuple[str, ...]) -> list[str]:
         SUBSCRIPTION_PARALLEL: logins and PARALLEL in announced,
         SUBSCRIPTION_SCREEN: logins and PARALLEL in announced and SCREEN in announced,
         PROGRAM_LOGIN: PROGRAM_LOGIN_FEATURE in announced,
+        RELEASE_REVIEW: RELEASE_REVIEW_FEATURE in announced,
     }
     return [purpose for purpose in CAPABILITIES if served[purpose]]
 

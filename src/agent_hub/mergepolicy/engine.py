@@ -17,7 +17,8 @@
   switches has its one statement (`row_statement`); with both off it is exactly the one from before both.
 - The request passes only when the assessment names the pinned head and its verdict is `merge`, or `person` for a
   request of a person (`origin` `api`: the person's own order through the Agent, under a grant that covers the base,
-  which the executor checks again). A request of the hub's automatic paths passes only with `merge`; a merge order
+  which the executor checks again; `release`: the person's release approval, only into `main` from `staging`,
+  ADR-1821 section 5). A request of the hub's automatic paths passes only with `merge`; a merge order
   (`origin` `merge_order`) lifts the class as ADR-1433 says. The method is the one the facts allow
   (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
 - The stored decision (ADR-2363): while the switches `records_decide` and `e93_agent_db_authority` are both on, the
@@ -78,6 +79,10 @@ ENGINE = "2"
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"
+RELEASE, RELEASE_STAGE = "release", "release_main"
+"""The origin of the merge request a release approval orders and the one stage it passes in (ADR-1821 section 5): the
+approval is the person's order, so the verdict `person` passes as for `api`; the executor checks the approval itself
+again (`agent_hub.release.gate.check_merge`)."""
 CRITERIA = "merge_criteria"
 """The reason of a request whose workgroup's merge constraints do not hold or are not kept on the hub, and of every
 request while the owner's switch `merge_criteria_hub` is off (`HubAssessor.assess`)."""
@@ -180,7 +185,8 @@ def passes(found: contract.Assessment, request: Pinned, origin: str) -> bool:
     """Whether the request may be written on the assessment (module docstring)."""
     if found.head_sha != request.head_sha:
         return False
-    return found.verdict == "merge" or (found.verdict == "person" and origin == PERSON)
+    ordered = origin == PERSON or (origin == RELEASE and found.stage == RELEASE_STAGE)
+    return found.verdict == "merge" or (found.verdict == "person" and ordered)
 
 
 def _blockers(row: tuple[Any, ...]) -> int | None:
@@ -246,7 +252,7 @@ def admitted(decision: Decision, origin: str) -> bool:
         return True
     if decision.verdict != "person":
         return False
-    return origin == PERSON or (origin == ORDER and decision.stage == "feature")
+    return origin == PERSON or (origin, decision.stage) in ((ORDER, "feature"), (RELEASE, RELEASE_STAGE))
 
 
 def held(decision: Decision, refused: str | None) -> str | None:

@@ -128,6 +128,9 @@ login starts it: the absolute path of the pinned build the installation puts on 
 purpose `program_login` only to such a device and stores a `program.login` only for it (`409 peer_outdated` with that
 device otherwise), a central executor included.
 
+`github.release_review` (ADR-1821 section 7): the runner submits the GitHub approval of a release through the approving
+person's own connected account (`RELEASE_REVIEW`). The hub offers the purpose `release_review` only to such a device.
+
 `capacity.move` (ADR-1284 decision 6): the runner takes part in the moves of ADR-631 - `child_elsewhere`, the release
 requests of `capacity_move` and the claims of `outside_claims` (`CAPACITY_MOVE`). The hub uses them only with devices
 that announced it; a device without it keeps the behaviour it had before.
@@ -223,6 +226,10 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+RELEASE_REVIEW = "github.release_review"
+"""The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
+the approving person's GitHub review of exactly the released commit through that person's own connected account. The hub
+offers the purpose `release_review` only to such a device and stores the request only for it (`409 peer_outdated`)."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,

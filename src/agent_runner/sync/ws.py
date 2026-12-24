@@ -157,6 +157,7 @@ FEATURES = (
     "model.admin_private",
     "ready.hub",
     "review.ended",
+    "github.release_review",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -222,7 +223,9 @@ for such a device and refuses its registration without the target, while an olde
 version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's `policy.GATE_WORK_MINIMUM`);
 `review.ended` - it reads `review_ended` of a registration answer (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), so
 the hub names its end of a review comment while the switch `records_decide` is on only to such a device, whose
-session then reads the sentence that names `review.verdict` (`operations.failures.REVIEW_ENDED`)."""
+session then reads the sentence that names `review.verdict` (`operations.failures.REVIEW_ENDED`);
+`github.release_review` - it gives the GitHub approval of a release for the person who approved it (`github.
+release_review`, ADR-1821 section 7), so the hub releases that request only to such a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
