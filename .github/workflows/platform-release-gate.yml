@@ -1,7 +1,7 @@
 # Stage 3 of the test and review protocol (docs/a38.md, "Test and review protocol"; ADR-1065, with the owner's
 # decision of 2026-12-14): the release gate of the release pull request staging -> main. Before every merge into main
-# the exact head of that pull request has a green run of each light check, a fresh pass of every heavy test run in
-# its docs/platform/test-results.csv (ADR-2559), a release review record and a Cloudflare security review record. This
+# the exact head of that pull request has a green run of each light check, a fresh pass of every heavy test in its
+# docs/platform/test-results.csv (ADR-2559), a release review record and a Cloudflare security review record. This
 # workflow judges that and shows it on the head as ONE commit status, `release gate` (concise Checks, user request on
 # DFXswiss/agent#1560): its description says how many of the items passed and which are open or failed, and its link
 # opens the judging run, whose job summary lists every item - each light check, the results of the heavy tests, each
@@ -22,8 +22,8 @@
 # waiting or in progress is `pending` ("running (attempt N)"), a newest run that succeeded with every job of its
 # latest attempt succeeded is `success`, anything else (failure, cancelled, timed out, skipped, a job that did not
 # succeed) is `failure` ("failed: <conclusion>; start a new run by hand"). The item `heavy results` is `success` when
-# every heavy test run has a fresh pass at the moment of judging, `failure` with the counts
-# and the first runs when one failed, never ran, has no row, is too old or lies in the future, and `pending` when
+# every heavy test has a fresh pass at the moment of judging, `failure` with the counts
+# and the first tests when one failed, is missing, is too old, was skipped or lies in the future, and `pending` when
 # the head could not be read. A record kind without any entry is `pending` ("not recorded yet"), one that passes the
 # record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall `release
 # gate` is `success` only when every item (the light checks and the head included) is `success`, `failure` when any
@@ -58,8 +58,8 @@
 # https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 # The
 # item `heavy results` comes from scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head
-# as data and runs nothing of them, and which finds each heavy test in the source of the head, so a run without a
-# row and a test in no run hold the release. The script itself is checked out from the commit of this workflow file
+# as data and runs nothing of them, and which finds each heavy test in the source of the head, so a test without a
+# result holds the release. The script itself is checked out from the commit of this workflow file
 # (`github.workflow_sha`), whichever head it judges; the end of this paragraph says which commit that is. The first
 # judgement after a result got too old (`max_age_hours` of tests/platform/heavy-suites.json) turns a green status to
 # `failure`, on every event listed below. Residual: between two of these events nothing ends a green status, and GitHub
