@@ -495,7 +495,11 @@ def write(
             ),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
-            pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
+            pulls_reads=[
+                *pull_metrics.READ_SECONDS.lines(),
+                *pull_metrics.READ_FAILURES.lines(),
+                *pull_metrics.FACTS.lines(),
+            ],
             timings=taken,
             holds=urgency_holds(connection),
             github_counts=[

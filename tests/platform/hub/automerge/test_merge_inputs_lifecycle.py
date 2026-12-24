@@ -238,10 +238,11 @@ def _kept(
 
 
 def test_every_rank_of_the_builds(scene: Scene) -> None:
-    """`hubfacts._RANK` (incident of 2026-12-22, Review 1 of #2043): a pull request taken out of draft whose facts are
-    not current (1) and a finished one whose facts merely aged (2) are urgent; a moved head - here none built yet -
-    (3), a change (4), aged facts (5), and last the aged facts of one that cannot be merged and a build that failed
-    after the last change (6), however finished it is. Red on the old order: least recently built first."""
+    """`hubfacts._RANK` (incidents of 2026-12-22 and 2026-12-24, Review 1 of #2043): a pull request taken out of draft
+    whose facts are not current (1), then any other change - here none built yet, and a change since the build - (2);
+    only then a finished one whose facts merely aged (3), aged facts (4), and last the aged facts of one that cannot be
+    merged and a build that failed after the last change (5), however finished it is. The changes are urgent. Red on
+    the order of 2026-12-22: the finished one whose facts merely aged came before every change."""
     _many(scene, 6)
     now = scene.desk.hub.clock()
     first, readied, changed, aged, red, failed = (support.NUMBER + n for n in range(1, 7))
@@ -259,15 +260,16 @@ def test_every_rank_of_the_builds(scene: Scene) -> None:
     with scene.desk.hub.pool.connection() as connection:
         order = [pull.number for pull in hubfacts.due(connection, now, limit=20)]
         urgent = [pull.number for pull in hubfacts.due(connection, now, limit=20, urgent=True)]
-    assert order == [readied, first, support.NUMBER, changed, aged, red, failed]
-    assert urgent == [readied, first]
+    assert order == [readied, support.NUMBER, changed, first, aged, red, failed]
+    assert urgent == [readied, support.NUMBER, changed]
 
 
 def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scene: Scene) -> None:
     """Incident of 2026-12-22: 360 open pull requests, nearly all changed, about two builds a minute; agent#1980 was
     finished and its kept facts were of 13:18, before its reviews. Red on the old state: the least recently built came
     first, so the finished one - built a minute ago, changed since - was behind all 360. Now it is the first build of
-    the next pass (`urgent`, before the reader's queued reads), and the statement stays within 100 ms."""
+    the next pass (`urgent`, before the reader's queued reads), and the statement stays within 100 ms - also the take
+    of the next build of a pass (`due` with `skip`) and the measurement of what waits (`waiting`), since 2026-12-24."""
     _many(scene)
     finished = support.NUMBER + 200
     now = scene.desk.hub.clock()
@@ -280,8 +282,24 @@ def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scen
         started = time.perf_counter()
         urgent = hubfacts.due(connection, now, hubfacts.URGENT_PER_PASS, urgent=True)
         elapsed = time.perf_counter() - started
-    assert [pull.number for pull in urgent] == [finished]  # only the one that may be finished: none of the 360
+        taken = {(pull.repo_id, pull.number) for pull in urgent}
+        hubfacts.due(connection, now, 1, repos=[scene.repo.id], urgent=True, skip=taken)  # warm
+        started = time.perf_counter()
+        following = hubfacts.due(connection, now, 1, repos=[scene.repo.id], urgent=True, skip=taken)
+        took = time.perf_counter() - started
+        hubfacts.waiting(connection, now, [scene.repo.id])  # warm
+        started = time.perf_counter()
+        waits = hubfacts.waiting(connection, now, [scene.repo.id])
+        measured = time.perf_counter() - started
+    # the changes are urgent since 2026-12-24: the one that may be finished first, then the others that changed
+    assert urgent[0].number == finished
+    assert len(urgent) == hubfacts.URGENT_PER_PASS
+    assert len(following) == 1
+    assert (following[0].repo_id, following[0].number) not in taken
+    assert waits.count == MANY + 1
     assert elapsed < 0.1, elapsed
+    assert took < 0.1, took
+    assert measured < 0.1, measured
 
 
 def test_a_live_merge_request_makes_its_pull_request_due(scene: Scene) -> None:
