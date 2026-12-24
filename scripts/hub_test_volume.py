@@ -1663,10 +1663,19 @@ class Seeder:
                 " VALUES (%s, %s, 1, %s, %s, %s, 'children_done', 1, %s, %s, %s, %s, %s, %s)",
                 runs,
             )
+        # the newest rule - the one whose page is measured - has the longest description the contract takes in the most
+        # lines (1,000 lines of one character, 1,999 characters), so the calm guard measures its preview (ADR-796 C2)
+        longest = "\n".join(str(index % 10) for index in range(1000))
         self.store(
             founder,
             [
-                org.seal(founder, "rule.profile", {"name": f"Rule {index:04d}"}, scope="org", ref=ref)
+                org.seal(
+                    founder,
+                    "rule.profile",
+                    {"name": f"Rule {index:04d}", **({"description": longest} if ref == newest else {})},
+                    scope="org",
+                    ref=ref,
+                )
                 for index, ref in enumerate(rules)
                 if index >= len(rules) - live
             ],

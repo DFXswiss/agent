@@ -16,7 +16,7 @@ import { createI18n, type Locale } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
-import { type Paged, RULE_KIND } from '../../../src/core/work/automation';
+import { type Paged, RULE_DESCRIPTION_MAX, RULE_KIND } from '../../../src/core/work/automation';
 import { WORK_MANAGEMENT } from '../../../src/core/work/features';
 import { RESOLUTION_KIND, TYPE_KIND, WORKFLOW_KIND } from '../../../src/core/work/names';
 import { TOPIC_KIND } from '../../../src/core/tasks/tickets';
@@ -25,7 +25,7 @@ import { useLaterPages, useReadableWorkgroups, useRuns } from '../../../src/ui/s
 import { nav } from '../../../src/ui/screens/automation/nav';
 import { templateWords } from '../../../src/ui/screens/automation/parts';
 import { routes } from '../../../src/ui/screens/automation/routes';
-import { RuleRunsScreen, RuleScreen } from '../../../src/ui/screens/automation/RuleScreen';
+import { DESCRIPTION_PREVIEW_CHARS, RuleRunsScreen, RuleScreen } from '../../../src/ui/screens/automation/RuleScreen';
 import {
   AutomationAllScreen,
   AutomationScreen,
@@ -890,6 +890,44 @@ describe('the page of a rule', () => {
     ]);
     expect(screen.getByTestId('automation.rule.saved')).toHaveTextContent('version 3');
     expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
+  });
+
+  it('shows a long description as a bounded preview and the whole text only on request (C2)', async () => {
+    const t = await world({ member: true });
+    hub(t);
+    // the longest description the contract takes, in the most lines: 1,000 lines of one character
+    const whole = Array.from({ length: 1000 }, (_, index) => String(index % 10)).join('\n');
+    expect([...whole]).toHaveLength(RULE_DESCRIPTION_MAX - 1);
+    names(t, [[RULE_KIND, RULE, { name: 'Long', description: whole }]]);
+    mount(t, rulePage(t), 'de');
+    await ready('automation.rule.page');
+    const preview = screen.getByTestId('automation.rule.description');
+    // one line of at most the preview's characters, the whole text not on the page while it is closed
+    expect([...preview.textContent!].length).toBeLessThanOrEqual(DESCRIPTION_PREVIEW_CHARS + 1);
+    expect(preview.textContent).toMatch(/^0 1 2 3 4 5 6 7 8 9 0 .*…$/);
+    expect(preview.className).not.toContain('pre-line');
+    const more = screen.getByTestId('automation.rule.description.more');
+    expect(more).toHaveAttribute('data-open', 'false');
+    const toggle = screen.getByTestId('automation.rule.description.more.toggle');
+    expect(toggle).toHaveTextContent('Ganze Beschreibung zeigen');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('automation.rule.description.more.panel')).toBeEmptyDOMElement();
+    fireEvent.click(toggle);
+    const panel = screen.getByTestId('automation.rule.description.more.panel');
+    expect(panel.querySelector('p')!.textContent).toBe(whole);
+    expect(panel.querySelector('p')!.className).toContain('whitespace-pre-line');
+  });
+
+  it('shows a description of one short line as it is, without a way to more', async () => {
+    const t = await world({ member: true });
+    hub(t);
+    names(t, [[RULE_KIND, RULE, { name: 'Short', description: 'Closes the parent when its children are done.' }]]);
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.description')).toHaveTextContent(
+      /^Closes the parent when its children are done\.$/,
+    );
+    expect(screen.queryByTestId('automation.rule.description.more')).toBeNull();
   });
 
   it('says the other actions, conditions and triggers in German, with names not known here in words', async () => {
