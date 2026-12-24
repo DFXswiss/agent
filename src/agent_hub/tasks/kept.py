@@ -19,8 +19,9 @@ each request; at 100,000 tasks single requests passed 100 ms. Here the hub keeps
   take the present read: a workgroup not `ready`, more than `READ_PENDING_MAX` marked tasks, or a day that does not
   start on a quarter hour of UTC.
 - **Backfill** (`build_step`). A workgroup that is `building` is counted in steps of `BUILD_STEP` tasks along the
-  index `task_wg`; its last step folds, at the same snapshot, every task of it marked since the backfill began
-  (`since_xmin`) and sets it `ready`.
+  index `task_wg`; then its catch-up (`_catch_up`) folds the tasks of it marked since the backfill began (`since_xmin`)
+  in steps of at most `FOLD_BATCH`, in rounds like the fold's, and sets it `ready` with a step that folded every mark
+  of its round at once.
 - **Drift** (`check`). Once per `CHECK_INTERVAL` the job counts one ready workgroup fully and compares it, in one
   snapshot (`REPEATABLE READ`), with what a request reads; a difference is logged, counted and starts a new backfill
   under the next generation.
@@ -674,7 +675,7 @@ class Job:
 
 _FOREIGN_SQL = (
     f"cluster IS DISTINCT FROM {CLUSTER_SQL} OR watermark > {XMAX_SQL} OR round_xmin > {XMAX_SQL}"
-    f" OR EXISTS (SELECT 1 FROM hub.task_count_wg g WHERE g.since_xmin > {XMAX_SQL})"
+    f" OR EXISTS (SELECT 1 FROM hub.task_count_wg g WHERE g.since_xmin > {XMAX_SQL} OR g.catch_xmin > {XMAX_SQL})"
 )
 """Whether the job's state is another cluster's: another system identifier, or a transaction number - the watermark,
 the round's `xmin`, a backfill's `since_xmin` - above every transaction of this cluster. A number this cluster wrote is
@@ -719,7 +720,7 @@ def restart(connection: Connection, now: datetime | None, *, reason: str = "fore
     )
     found = connection.execute(
         "UPDATE hub.task_count_wg SET state = %s, generation = generation + 1, cursor_at = NULL, cursor_id = NULL,"
-        " since_xmin = NULL, built = 0, started_at = %s",
+        " since_xmin = NULL, catch_xmin = NULL, catch_cursor = NULL, built = 0, started_at = %s",
         (BUILDING, now),
     )
     LOG.warning("tasks.counts_%s restarted=%d", reason, found.rowcount)
@@ -923,23 +924,27 @@ class Building:
     cursor_at: datetime | None
     cursor_id: UUID | None
     since_xmin: int | None
+    catch_xmin: int | None = None
+    catch_cursor: UUID | None = None
 
 
 def build_step(connection: Connection, now: datetime) -> bool:
     """One step of the backfill of one `building` workgroup (module docstring) in the caller's transaction, which
     holds the job's lock. Its first step takes the backfill's `since_xmin` and sets the workgroup's counts to zero (a
     new generation counts again); every step counts at most `BUILD_STEP` tasks along `task_wg` (the newest first)
-    after the cursor; the step that finds fewer folds every task of the workgroup marked since `since_xmin` and sets
-    it `ready`. Whether a backfill step was made."""
+    after the cursor; the step that finds fewer begins the catch-up (`_catch_up`), which folds the tasks marked since
+    `since_xmin` in steps of at most `FOLD_BATCH` and sets the workgroup `ready`. Whether a backfill step was made."""
     connection.execute(WRITER_SQL)
     found = connection.execute(
-        "SELECT wg_id, generation, cursor_at, cursor_id, since_xmin FROM hub.task_count_wg WHERE state = %s"
-        " ORDER BY wg_id LIMIT 1 FOR UPDATE",
+        "SELECT wg_id, generation, cursor_at, cursor_id, since_xmin, catch_xmin, catch_cursor FROM hub.task_count_wg"
+        " WHERE state = %s ORDER BY wg_id LIMIT 1 FOR UPDATE",
         (BUILDING,),
     ).fetchone()
     if found is None:
         return False
     wg = Building(*found)
+    if wg.catch_xmin is not None:
+        return _catch_up(connection, now, wg)
     since = wg.since_xmin
     if since is None:
         since = int(cast(tuple[int], connection.execute(XMIN_SQL).fetchone())[0])
@@ -973,22 +978,64 @@ def build_step(connection: Connection, now: datetime) -> bool:
             (last[1], last[0], len(batch), wg.wg_id),
         )
         return True
-    marked = [
+    # every task is counted: the catch-up's first round takes what was marked since the backfill began
+    xmin = int(cast(tuple[int], connection.execute(XMIN_SQL).fetchone())[0])
+    connection.execute(
+        "UPDATE hub.task_count_wg SET cursor_at = NULL, cursor_id = NULL, built = built + %s, catch_xmin = %s,"
+        " catch_cursor = NULL WHERE wg_id = %s",
+        (len(batch), xmin, wg.wg_id),
+    )
+    return True
+
+
+_WG_MARKED_SQL = (
+    "SELECT p.id FROM (SELECT t.id FROM hub.task t WHERE t.wg_id = %s AND t.count_xid >= %s"
+    f" AND t.count_xid < {XMAX_SQL} UNION SELECT a.task_id FROM hub.task_attention a WHERE a.wg_id = %s"
+    f" AND a.count_xid >= %s AND a.count_xid < {XMAX_SQL}) p{{after}} ORDER BY p.id LIMIT %s"
+)
+"""The tasks of one workgroup marked at or above a transaction, after a cursor, in the order of their IDs."""
+
+
+def _catch_up(connection: Connection, now: datetime, wg: Building) -> bool:
+    """One step of the catch-up of a backfill (Review 2 of #2239, finding 2): at most `FOLD_BATCH` tasks of the
+    workgroup marked since `since_xmin` after the round's cursor, folded against the keys of its generation. The rounds
+    work as the fold's (`fold_step`): a round takes the oldest running transaction before its first step
+    (`catch_xmin`), and a task marked by a transaction the round did not see carries a mark at or above it, so the next
+    round takes the marks since then. The workgroup becomes `ready` with a step that found every mark of its round at
+    once - the marks since `since_xmin` that this snapshot sees, as the backfill's last step folded them before: a task
+    marked by a transaction this snapshot does not see carries a mark at or above the snapshot's oldest running
+    transaction, which the watermark has not passed (a round of the fold ends before a backfill step runs), so the fold
+    takes it once the workgroup is `ready`."""
+    after = "" if wg.catch_cursor is None else " WHERE p.id > %s"
+    since = cast(int, wg.since_xmin)
+    params: list[Any] = [wg.wg_id, since, wg.wg_id, since] + ([] if wg.catch_cursor is None else [wg.catch_cursor])
+    found = [
         row[0]
         for row in connection.execute(
-            f"SELECT t.id FROM hub.task t WHERE t.wg_id = %s AND t.count_xid >= %s AND t.count_xid < {XMAX_SQL}"
-            " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.wg_id = %s AND a.count_xid >= %s"
-            f" AND a.count_xid < {XMAX_SQL}",
-            (wg.wg_id, since, wg.wg_id, since),
+            _WG_MARKED_SQL.replace("{after}", after), (*params, FOLD_BATCH + 1)
         ).fetchall()
     ]
-    _apply(connection, marked, building=wg.wg_id)
+    tasks = found[:FOLD_BATCH]
+    _apply(connection, tasks, building=wg.wg_id)
+    if len(found) > FOLD_BATCH:
+        connection.execute(
+            "UPDATE hub.task_count_wg SET catch_cursor = %s WHERE wg_id = %s", (tasks[-1], wg.wg_id)
+        )
+        return True
+    if wg.catch_cursor is None:
+        connection.execute(
+            "UPDATE hub.task_count_wg SET state = %s, since_xmin = NULL, catch_xmin = NULL, catch_cursor = NULL,"
+            " ready_at = %s WHERE wg_id = %s",
+            (READY, now, wg.wg_id),
+        )
+        LOG.info("tasks.counts ready generation=%d", wg.generation)
+        return True
+    # the round ended over several steps: the next one takes what was marked since it began
+    xmin = int(cast(tuple[int], connection.execute(XMIN_SQL).fetchone())[0])
     connection.execute(
-        "UPDATE hub.task_count_wg SET state = %s, cursor_at = NULL, cursor_id = NULL, since_xmin = NULL,"
-        " built = built + %s, ready_at = %s WHERE wg_id = %s",
-        (READY, len(batch), now, wg.wg_id),
+        "UPDATE hub.task_count_wg SET since_xmin = %s, catch_xmin = %s, catch_cursor = NULL WHERE wg_id = %s",
+        (wg.catch_xmin, xmin, wg.wg_id),
     )
-    LOG.info("tasks.counts ready generation=%d tasks=%d", wg.generation, len(batch))
     return True
 
 
@@ -1167,8 +1214,8 @@ def check(context: Any) -> UUID | None:
             LOG.warning("tasks.counts_drift keys=%d generation=%d", differing, generation)
             connection.execute(
                 "UPDATE hub.task_count_wg SET checked_at = %s, drifts = drifts + 1, drift_at = %s, state = %s,"
-                " generation = generation + 1, cursor_at = NULL, cursor_id = NULL, since_xmin = NULL, built = 0"
-                " WHERE wg_id = %s AND generation = %s AND state = %s",
+                " generation = generation + 1, cursor_at = NULL, cursor_id = NULL, since_xmin = NULL,"
+                " catch_xmin = NULL, catch_cursor = NULL, built = 0 WHERE wg_id = %s AND generation = %s AND state = %s",
                 (now, now, BUILDING, wg, generation, READY),
             )
         else:

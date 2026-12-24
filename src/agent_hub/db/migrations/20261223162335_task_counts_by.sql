@@ -28,8 +28,13 @@
 -- and the next step of this release's job starts every workgroup again under its next generation and clears it. The
 -- counts of part 1 stay read: the previous release keeps them as this one does.
 --
--- Rollout. Additive: three nullable columns of `hub.task_count_key` and one column with a constant default of
--- `hub.task_count_job` (no rewrite), two new tables, the mark function replaced, one trigger function on two tables.
+-- The catch-up of a backfill (Review 2 of #2239, finding 2): `hub.task_count_wg.catch_xmin` and `catch_cursor` are the
+-- round of the fold of the tasks marked during a backfill, which now goes in steps of at most `FOLD_BATCH` tasks after
+-- the backfill's last step; a workgroup becomes `ready` only with a step that folded every mark it saw.
+--
+-- Rollout. Additive: three nullable columns of `hub.task_count_key`, two of `hub.task_count_wg` and one column with a
+-- constant default of `hub.task_count_job` (no rewrite), two new tables, the mark function replaced, one trigger
+-- function on two tables.
 -- Every workgroup starts again under its next generation (`building`, before the trigger exists): its requests take
 -- the present read until this release's job has counted it with the new dimensions. The previous hub code neither reads
 -- nor writes the new columns and tables, its writes of tasks are marked, and its writes of the job's state set
@@ -80,6 +85,7 @@ CREATE TABLE hub.task_count_by_closed (
 UPDATE hub.task_count_wg SET state = 'building', generation = generation + 1, cursor_at = NULL, cursor_id = NULL,
   since_xmin = NULL, built = 0;
 
+ALTER TABLE hub.task_count_wg ADD COLUMN catch_xmin bigint NULL, ADD COLUMN catch_cursor uuid NULL;
 ALTER TABLE hub.task_count_job ADD COLUMN by_stale boolean NOT NULL DEFAULT false;
 
 CREATE FUNCTION hub.task_count_writer() RETURNS trigger LANGUAGE plpgsql AS $$
