@@ -1029,7 +1029,7 @@ SWITCHED = {
         "The hub also takes a finished draft out of draft once both reviews are recorded at its head",
         "Into `develop` of DFXswiss/agent the hub merges on a clean Review 1 and green checks alone",
         'Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the'
-        " next sentence asks for a valid Review 1 of exactly the current head alone;",
+        " sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone;",
     ],
     "pull_records_outside_hub": [
         "The hub acts for such a pull request itself (its switch `pull_records_outside_hub`): once the Review 1 record"

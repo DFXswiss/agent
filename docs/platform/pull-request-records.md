@@ -1248,7 +1248,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
   The guard of open pull requests leaves such a pull request alone; the label is a hold and stays.
   Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue` and `github.update_pull_request`).
   Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` and `WAIT_RECORDED` instead.
-- The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which the ruleset of `main` requires.
+- The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`.
   At `.github/workflows/platform-release-gate.yml:162`, `.github/workflows/platform-release-gate.yml:190`, `.github/workflows/platform-release-gate.yml:245` and `.github/workflows/platform-release-gate.yml:388`.
   A record counts only when a listed recorder wrote it as a person, never through an App.
   Replaced by: nothing; the gate keeps reading the records people write by hand (section "What stays on GitHub"), and the `release` record keeps what the session prepared.
@@ -1287,7 +1287,7 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
   The controller decides it at `src/agent_runner/ci/controller.py:421` to `src/agent_runner/ci/controller.py:424`, `src/agent_runner/ci/controller.py:2431` to `src/agent_runner/ci/controller.py:2433` and `src/agent_runner/ci/controller.py:2531`.
   On a draft without `ci` only a command starts them.
   A command for another head starts nothing.
-  The controller reads it only for a repository in its configuration; the configuration of DFXswiss/agent is the owner's decision (`docs/platform/runbooks/ci-controller.md`, section 10), and its heavy GitHub suites start only by a person's `workflow_dispatch` or `release suites`.
+  The controller reads it only for a repository in its configuration; the configuration of DFXswiss/agent is the owner's decision (`docs/platform/runbooks/ci-controller.md`, section 10), and its heavy GitHub suites start only by a person's `workflow_dispatch`.
   `images/harness/RULES.md:864` to `images/harness/RULES.md:865` names the command and `workflow_dispatch` to sessions.
   `src/agent_hub/prflow/triggers.py:57` lists it as a command that is `ignored` once the hub alone coordinates the repository.
   Replaced by: the start of checks as a platform action for a member with write rights, which the controller takes from the hub, with the same effect (section "Order of the work").

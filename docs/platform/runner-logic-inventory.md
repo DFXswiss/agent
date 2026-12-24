@@ -542,6 +542,7 @@ covers that.
   - Where: `src/agent_runner/ci/definition.py` `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1711), `Controller._grow_runs` (1734)
   - Decides: that a check without `kind` is heavy, that a head queues its light checks by itself and a heavy check only on a command, that a check with a run is not queued again, and that a heavy check posts its own status in every setting.
   - Widened by ADR-1929 (same item, no new one): the head of a release pull request `staging` -> `main` that is no draft or carries the label `ci` queues every heavy check by itself, once per head (`controller.py` `RELEASE_HEAVY`, `Head.release_heavy`, `Controller._accept`, `Controller._grow_runs`).
+  - ADR-2559: the entry of `DFXswiss/agent` never names that release rule, so it acts only for other repositories.
   - Package: WP-20
 - ID: EE-03
   - Risk: high
@@ -5253,6 +5254,8 @@ covers that.
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
   - Items: MQ-17
+- Module: `src/agent_runner/ci/starts.py`
+  - Items: none - relays the hub's starts of heavy checks to the CI controller and their ends back; the hub decides who may start and which head (`agent_hub.cistart`)
 - Module: `src/agent_runner/ci/tail.py`
   - Items: none - masks the known forms of a secret and cuts the last 8 KiB of a red check's output for its sealed event (format; owner decision of 2026-12-16, ADR-080)
 - Module: `src/agent_runner/ci/tasks.py`
@@ -5440,6 +5443,8 @@ covers that.
   - Items: none - sealed object shape
 - Module: `src/agent_runner/crypto/storage.py`
   - Items: none - local sealing only
+- Module: `src/agent_runner/crypto/subaddress.py`
+  - Items: none - sealed format of a subscription's address for the members of an organization (copy of the hub's module; crypto, ADR-1892)
 - Module: `src/agent_runner/crypto/text.py`
   - Items: none - copy of the hub's text rule of a message body (crypto, format)
 - Module: `src/agent_runner/crypto/vault.py`
@@ -5630,6 +5635,8 @@ covers that.
   - Items: GB-23
 - Module: `src/agent_runner/github/pull_list.py`
   - Items: GB-17
+- Module: `src/agent_runner/github/pull_page.py`
+  - Items: none - writes the page address the hub answered as the first line of a pull request's text; the hub decides whether and which (`agent_hub.operations.pullpage`)
 - Module: `src/agent_runner/github/pull_text.py`
   - Items: GB-41
 - Module: `src/agent_runner/github/pull_update.py`
@@ -6328,6 +6335,8 @@ covers that.
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/rules/session_state.py`
   - Items: none - registers the observer that makes the question rule of a start effective once the guest accepted the start (ADR-2194)
+- Module: `src/agent_runner/rules/switches.py`
+  - Items: none - carries the hub's switches of the review records from the device state to the guests that know them
 - Module: `src/agent_runner/runplace/__init__.py`
   - Items: none - the package of placed test runs (ADR-1776)
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
