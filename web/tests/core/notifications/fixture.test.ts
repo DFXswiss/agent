@@ -17,6 +17,7 @@ const O = '01930001-0000-7000-8000-000000000001';
 const W = '01930002-0000-7000-8000-000000000002';
 const T = '01930003-0000-7000-8000-000000000003';
 const S = '01930040-0000-7000-8000-000000000040';
+const D = '01930050-0000-7000-8000-000000000050';
 const NAMES = { org: 'Acme', wg: 'Research', task: 'Fix', subject: 'Bob', agent: 'Claude' };
 
 // [kind, message key, route] of every row, newest first, as the client showed them before the hub served them
@@ -56,6 +57,8 @@ const EXPECTED: readonly (readonly [string, string, string])[] = [
   // no subscription of the organization is usable until the release, or for an unknown time, to its admins (2026-12-14)
   ['model.access_none', 'notifications.text.model.access_none.until', `/o/${O}`],
   ['model.access_none', 'notifications.text.model.access_none', `/o/${O}`],
+  // an open deploy request waits for the recipient's approval: its approval page (ADR-849 section 7)
+  ['deploy.attention', 'notifications.text.deploy.attention', `/deploy/${D}/${'ab'.repeat(32)}`],
 ];
 
 describe('the shared fixture of every kind', () => {

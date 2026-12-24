@@ -402,6 +402,23 @@ class Reads:
             if (found := self._found.get(device)) is not None
         }
 
+    def placed_image(self, device: str, disk_mib: int, memory_mib: int) -> None:
+        """Count a live image build the caller placed on `device` in its own transaction after this read, with the disk
+        and the RAM its placement recorded (`agent_hub.images.store.place_pass`, which ranks up to `PLACE_LIMIT` builds
+        under one hold of the placement lock with one `Reads`): a read again would find the build not started and so
+        count both whole (`IMAGE_RESERVED_SQL`), so the device's reservation is the one a read again would give,
+        without the statement. Nothing while the hub counts no image build (`occupancy.counting_images`, as the read)
+        or for a device not read."""
+        found = self._found.get(device)
+        if found is None or not occupancy.counting_images():
+            return
+        self._found[device] = replace(
+            found,
+            work_mib=found.work_mib + disk_mib,
+            image_mib=found.image_mib + disk_mib,
+            image_memory_mib=found.image_memory_mib + memory_mib,
+        )
+
 
 def _sessions(found: Iterable[str], vm_class: object) -> tuple[tuple[str, int], ...]:
     """`Reserved.sessions` from the same `wg:cores:sessions` as `_pending`: per workgroup its placed sessions without a

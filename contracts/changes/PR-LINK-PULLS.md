@@ -50,7 +50,8 @@ repository the installation only reaches counts as outside the core repositories
   the figure `untold` counts these links.
   No new field and no new code of the reason.
 - New audit action `pr.named` `{epoch}` (`audit/pr.named.json`, group `pr`), target the link's tag, actor the user, one
-  row per name stored.
+  row per name a member's request stores.
+  A name the job gives to the other links marked same is not audited.
 - Tool: `agent-platform pr name --wg <wg>` opens every link of the workgroup's open list with the user's key (the sealed
   body verified against its tag) and posts the opened ones in pages of 50.
   Locked, unavailable and unverified links are counted, never sent.

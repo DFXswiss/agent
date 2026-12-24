@@ -61,6 +61,8 @@ export const NOTIFICATION_KINDS = [
   // an automation rule's offer to start the agent on a task and a rule's notice (WM-14)
   'task.agent_offer',
   'automation.notice',
+  // an open deploy request waits for the person's approval (ADR-849 section 7), once per request and person
+  'deploy.attention',
 ] as const;
 
 /** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */
@@ -91,10 +93,15 @@ export interface NotificationTarget {
   readonly with?: string;
   /** The milestone of a target `milestone` (ADR-1049 section 4). */
   readonly milestone?: string;
+  /** The target and the request ID of the approval page of a target `deploy` (ADR-849 section 7). */
+  readonly deploy_target?: string;
+  readonly request?: string;
 }
 
 /** The IDs each target kind needs; a target without them is refused like a malformed row. */
-export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task' | 'with' | 'milestone')[]>> = {
+export const TARGET_IDS: Readonly<
+  Record<string, readonly ('org' | 'wg' | 'task' | 'with' | 'milestone' | 'deploy_target' | 'request')[]>
+> = {
   subscriptions: [],
   settings: [],
   board: ['org'],
@@ -108,6 +115,8 @@ export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task'
   messages: ['org', 'with'],
   // the page of a milestone (ADR-1049 section 4)
   milestone: ['org', 'milestone'],
+  // the approval page of an open deploy request (ADR-849 section 7)
+  deploy: ['org', 'deploy_target', 'request'],
 };
 
 /** One row (`notification_row` of `contracts/api/objects.json`). */
@@ -158,7 +167,7 @@ const isIdOrNull = (value: unknown): boolean => value === null || isId(value);
 
 function isTarget(value: unknown): value is NotificationTarget {
   if (!isRecord(value) || typeof value.kind !== 'string' || !Object.hasOwn(TARGET_IDS, value.kind)) return false;
-  const optional = ['org', 'wg', 'task', 'subscription', 'with', 'milestone'].every(
+  const optional = ['org', 'wg', 'task', 'subscription', 'with', 'milestone', 'deploy_target', 'request'].every(
     (name) => value[name] === undefined || isId(value[name]),
   );
   const level = value.level === undefined || LEVELS.includes(value.level as Level);

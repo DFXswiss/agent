@@ -992,16 +992,15 @@ the release pull requests and the pushes of `develop`, `staging` and `main` run 
 this repository takes both from the push run of its head's commit, which runs on every commit of `develop` and `staging`, also while the pull request is a draft or has a merge conflict, since the light jobs check no draft and no label ([ADR-957](../adr/957-fewer-ci-runs-per-head.md)).
 A pull request becomes ready on the light checks alone.
 Before every merge of the release pull request `staging` ->
-`main` every heavy suite has passed on its head, together with a release review and the Cloudflare security review
-(the A38 test and review protocol, `docs/a38.md`, [ADR-1065](../adr/1065-a38-test-and-review-protocol.md)).
+`main` every heavy test has passed within the last 72 hours by the result file at its head, together with a release review and the Cloudflare security review
+(the A38 test and review protocol, `docs/a38.md`, [ADR-1065](../adr/1065-a38-test-and-review-protocol.md), [ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 The heavy
-suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`) run only on an
+suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`, `platform-hub-volume`) run only on an
 explicit manual start: `gh workflow run <workflow>.yml --ref <branch>` (Actions -> the workflow -> Run workflow).
 They
 have no `pull_request` trigger: no pull request event, no label, no ready for review, no Review 1 comment, no push and
 no schedule starts them or a gate job of them ([ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)).
-The newest head of `staging` is no exception: a person starts each heavy suite there, and the release gate starts none ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
-Since [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
+The newest head of `staging` is no exception, and no release needs a heavy run on its head: a person orders all suites on a commit of `develop` with `heavy-results.yml`, and both release pull requests need fresh results ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 Nothing is
 held, so nothing is released: `scripts/review_hold.py` only answers `released=false` to a workflow file from before
 ADR-863 that still runs its gate.
@@ -1029,14 +1028,24 @@ starts only the jobs that decide something about it: `platform-static`, which th
 `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
 For a feature PR that changes what they read, `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`); for any other it runs only the Python checks of the E2E harness ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
 A release branch push runs only light checks ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)): `platform-static` runs the Python lint and types alone, `platform-pr-check` the JSON, Markdown and platform consistency checks; the web release build checks run there only on a dispatch and in the merge queue.
-The release head gets those commands in the jobs `web`, `vitest` and `e2e static` of `platform-web.yml`, which the release suites call on `staging` and the release gate requires before `main`.
-The check of the launcher (`make launcher-check`) follows the same rule: the merge queue and a feature PR that changes what the check reads run it in `platform-pr-check`, no push runs it, and the release head gets it in the job `e2e static`.
+The jobs `web`, `vitest` and `e2e static` of `platform-web.yml` run those commands as well, and both releases need their fresh results ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+The check of the launcher (`make launcher-check`) follows the same rule: the merge queue and a feature PR that changes what the check reads run it in `platform-pr-check`, no push runs it, and the job `e2e static` runs it as well.
 The four pytest workers take whole files in descending order of measured cost from `tests/platform/shard_seconds/` so the slow repository scans can start early.
 The order changes no test selection, including the individual node IDs in the light list.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
 pull request.
+The one exception is a storage comparison, a manual run with the input `storage_comparison`: `plan` then selects only the test files it names, each twice on the same commit, in a part `disk` (the test database on `/mnt`, as in every run) and a part `tmpfs` (the test database in the runner's memory).
+Of a file with a test marked `timing` only the tests with that mark run, in the job `timing`; its other tests run in no part of the comparison.
+Every other file runs in the job `realhub`, which runs the command of a shard with as many workers.
+An input of blanks alone fails in `plan`.
+Every limit holds in both parts, and the run never counts as a result of the suite: `combine` fails without the shards, no commit status is posted, and its jobs give no row of the result file.
+Its red check runs stay on the commit it ran on, so that commit is never a pull request's head.
+Each part ends with `scripts/slow_statements.py`: per `hub.statement` line of its tests the hub's time, the server's own time for the same statement, the CPU and I/O pressure and the time the garbage collector held the process.
+The server's time is `n/a` where the two cannot be compared: a name of the hub that is no text of the server (a savepoint, a wait of a pipeline), and an `executemany`, which the hub times whole and the server logs row by row.
+A server's statement beside no such line is SQL of the tests' own connections, one within the budget or part of an `n/a`, and is not counted as slow.
+The part `tmpfs` does not measure the flush of a `COMMIT` to a disk; the hub's own measurement in operation does ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
 The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 180 measured worker-seconds of
 `tests/platform/shard_seconds/` for the two workers of a shard, `SHARD_WORKERS`: 90 per worker, as each of the four
 workers held when a shard of 360 took at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per
@@ -1058,7 +1067,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-pr-check.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
-  - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), runs the JSON, Markdown, consistency, applicable UI and release build checks; a push skips the web consistency, UI and E2E static checks and the release build checks, and sets up no Node, since the release suites run them on the release head (ADR-1998).
+  - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), runs the JSON, Markdown, consistency, applicable UI and release build checks; a push skips the web consistency, UI and E2E static checks and the release build checks, and sets up no Node (ADR-1998).
     One step runs the platform consistency tests and, at the same time in a copy of the checkout outside the workspace, the web checks and then the release build checks, so `npm ci` never writes a `node_modules` into the tree the hygiene scan walks.
     On a dispatch and in the merge queue the same step has a part for the check of the launcher (`make launcher-check`, ADR-2020: format, vet, its Go tests and its darwin build) in that copy, after the web checks and before the release build checks, so its build never appears in the checkout while the platform tests run.
     The part decides as the web and the release build part do ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)): a dispatch on a feature branch compares with its merge base with `develop`.
@@ -1066,9 +1075,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     A fetch or a comparison that fails runs the check, and the merge queue and a dispatch on `develop` or `main` always run it.
     It never runs beside the web checks: in a lane of its own it took the processor from the web and UI tests, and one of their hooks ran into its 10 s (run 51547383463, whose job took 402 s of its 420 s).
     The one guard of `tests/platform/launcher` that reads that build is skipped in the platform tests of the job (`LAUNCHER_CHECK=skipped`, `tests/platform/launcher/source.py`); the launcher part runs it right after the check, on the build of the copy (`python3 -I scripts/light_consistency.py launcher`).
-    A push runs no launcher check ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2026-12-24): the release head gets `make launcher-check` in the job `e2e static` of `platform-web.yml`.
-    A dispatch on `staging` runs what the push run of `staging` runs, the platform consistency tests alone: the release gate counts it as the `check` of that head and requires the jobs of `platform-web.yml` at the same head.
-    A dispatch on `develop` or `main` runs every part, since no gate requires the release suites at such a head.
+    A push runs no launcher check ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2026-12-24): the job `e2e static` of `platform-web.yml` runs `make launcher-check`, and both releases need its result.
+    A dispatch on `staging` runs what the push run of `staging` runs, the platform consistency tests alone: the release gate counts it as the `check` of that head and requires the fresh results of the jobs of `platform-web.yml`.
+    A dispatch on `develop` or `main` runs every part.
     While the lanes run, `nice` gives the processor first to the Vitest runs and, after them, to the launcher check (limits of seconds), then to the platform tests (`nice -n 10`, 180 s per test), then to lint, types and the release build (`nice -n 19`, no limit of their own); it changes no limit and no check.
     The step prints the output of each part in a group of its own after all parts ended and fails unless every part that had to run left the exit code 0.
 - Workflow: `platform-static.yml`
@@ -1078,7 +1087,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `static` runs `make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint` on Python 3.12 after the platform, platform-test and login install, on every event the same ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)).
     The lint and type checks share a runner and include Ruff, migration checks and mypy, as in the A38 job `platform-static` of `.github/a38.json`.
 - Workflow: `platform-runner.yml`
-  - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
+  - Trigger: manual on any branch (ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
   - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes),
     two xdist workers each (`SHARD_WORKERS`; four until the release suites of staging 43e2a805 pushed hub statements past their 100 ms budget), service `postgres:16` (port 55432,
     `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`,
@@ -1090,22 +1099,23 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     one at a time (`-n 0`) on a runner of their own with the setup and service of a shard, their seconds per test file in the job summary,
     under `coverage run` with the calls untraced (`tests/platform/conftest.py`), so no other worker's load decides a wall-clock bound (run 49555973701), a part without such a test passes, uploads `.coverage.*`;
     `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads its own coverage artefacts
-    (`coverage-runner-*`, the parts of `realhub` among them, `coverage-timing-*`, `coverage-guest-linux`, never those of `test.yml` in the same run of the release suites), combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed:
+    (`coverage-runner-*`, the parts of `realhub` among them, `coverage-timing-*`, `coverage-guest-linux`, never those of `test.yml` in the same run of `heavy-results.yml`), combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed:
     the macOS code paths run on Linux with injected tools;
     `cancelled` (2 minutes): needs `combine`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-guest-linux.yml`
-  - Trigger: `workflow_call` from a run of `platform-runner.yml` (by hand, or on the newest staging head by the release suites a person started), manual
+  - Trigger: `workflow_call` from a run of `platform-runner.yml`, manual
   - Jobs: `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*`;
     `linux-root`: ubuntu-24.04, root via sudo, the tests with that marker outside of `tests/platform/guest_linux` (the terminal over a real sshd and tmux, the installation block for a new user), with PostgreSQL and without coverage
 - Workflow: `heavy-results.yml`
   - Trigger: manual only, by a person
   - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` and opens the pull request with that file (CONTRIBUTING, "Heavy test suites"); at most 12 hosted jobs at once
-- Workflow: `platform-release-suites.yml` (`release suites`)
-  - Trigger: manual only, by a person on `staging` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9 as amended 2026-12-19; on any other branch its suites are skipped)
-  - Jobs: one call per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`), each granting `statuses: write`,
-    so the suites post commit statuses `... (workflow_dispatch)` that the release pull request `staging` -> `main` shows ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md)),
-    one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`,
-    and one `report <suite>` job per suite that dispatches the release gate on `main` once the suite ended, only when the gate file of `main` names this workflow ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9).
+- Workflow: `platform-heavy-results-check.yml` (`heavy results check`)
+  - Trigger: manual only, by a person on `develop`, before the merge of the release pull request `develop` -> `staging` ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)); on any other branch it fails
+  - Jobs: `check` (3 minutes) reads `docs/platform/test-results.csv` and the source of the tests at the head of that release pull request with `scripts/heavy_results_check.py --commit`, starts no test,
+    and posts the commit status `heavy results check` on that head, which the ruleset of `staging` requires once an administrator applied it; the release gate ends a green one on its first judgement after the 72 hours are over
+- Workflow: `platform-release-gate.yml` (`release gate`)
+  - Trigger: the release pull request `staging` -> `main`, a release record comment, a run of a light workflow on `staging`, a schedule (cron line four times an hour, in fact far less often), and a manual run on `main`
+  - Jobs: `gate` judges the light checks, the item `heavy results` (the same script at the head of that pull request) and the two review records, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`; it starts no suite
     A suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) ends with the job `cancelled`, which runs in every dispatched run and, when the run was cancelled before the aggregator started, posts `error` (`cancelled`) for the suite's status ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-release-source.yml`
   - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited; not ready for review), and the dispatch of `auto-release-pr.yaml` on the head branch of each release pull request it opens, with the input `pr`, since GitHub holds the `pull_request` run of a pull request the workflow token opened ([ADR-943](../adr/943-release-pull-request-within-seconds.md), addendum)
@@ -1115,16 +1125,16 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     a dispatched run then posts its result as the commit status `release source branch` on that head, because GitHub does not evaluate the check run of a dispatched run for a required check;
     GitHub starts no `pull_request` run while it reports the pull request as conflicting, so in that state only the automation's dispatch judges the head (without it, a missing required check blocks), and the signal is `auto-release-pr.yaml`, which runs the same script on every push to `develop` or `staging` before it opens or keeps a release pull request and fails its run when it fails
 - Workflow: `platform-web.yml`
-  - Trigger: manual on any branch (ADR-889); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
+  - Trigger: manual on any branch (ADR-889), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
   - Jobs: a heavy suite (4 to 7 minutes measured; ADR-889 cites the runs) of three jobs side by side, each 9 minutes at most, so the runners' spread in speed fits into each (in one job run 50208265573 was cancelled at 9 minutes, about 35 % slower in every step):
     `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run build`; `vitest`: Node 24, `npm ci`, `npm run test:coverage` (Vitest thresholds; one worker per core); `e2e static`: Python 3.12 and Node 24, `npm ci --prefix web`, `make platform-static-e2e-js platform-static-e2e-py` ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)).
-    On the release head these jobs hold the web and E2E static checks, the web consistency and UI tests and the release build checks of the web client (`npm run build:check` in `web`) that no push runs, and the release gate requires all three.
+    These jobs hold the web and E2E static checks, the web consistency and UI tests and the release build checks of the web client (`npm run build:check` in `web`) that no push runs, and both releases need the fresh result of all three.
     The job `e2e static` also runs the check of the launcher (`make launcher-check`), which no push runs since the amendment of 2026-12-24 to ADR-1998.
 - Workflow: `platform-web-e2e.yml`
-  - Trigger: manual on any branch (ADR-854, ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
-  - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; the release gate counts the suite only when every one of them ran and passed (`REQUIRED_JOBS` of `platform-release-gate.yml`)
+  - Trigger: manual on any branch (ADR-854, ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
+  - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; the releases need the row `job::platform-web-e2e/e2e merge` and every test of the suite in the result file
     - `cancelled` (2 minutes): needs `merge`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
-      It is no job of `REQUIRED_JOBS`, since it tests nothing, but it must succeed like every job of the run.
+      It has no row in the result file, since it tests nothing.
     - Why shards: in one job every lane, the hubs, PostgreSQL and the instrumented build shared four cores; run 50335808712 ended at its 90 minutes with 78 failures and 502 passed, run 50316507542 with 179 failures.
     - `vitest` (15 minutes): `npm run build:check`, `npm run test:coverage`; uploads the raw Vitest coverage for `merge`
     - `shard` (60 minutes each, side by side): one runner per shard with its own `postgres:16` container in the host network on 127.0.0.1:55432 (no service container, so no Docker port proxy copies its round trips) and its own hubs: the lanes its projects need, so no lane shares a runner with a lane of another shard
@@ -1139,7 +1149,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     - Wall time: about 5 minutes of setup and up to 55 minutes of tests per shard, then about 5 minutes of `merge`: at most 80 minutes for the run, below the 90 minutes of the single job before.
     - far longer than ten minutes, so never started by a pull request, a label, a schedule or a push (the trigger above: by hand only)
 - Workflow: `test.yml`
-  - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
+  - Trigger: manual on any branch (ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
   - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`;
     `cancelled` (2 minutes): needs `pytest`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 

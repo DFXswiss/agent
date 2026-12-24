@@ -9917,6 +9917,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/deploy-attention",
+      "name": "orgs-deploy-attention",
+      "section": "4.21",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-deploy-attention.request.json",
+      "response": "api/orgs-deploy-attention.response.json",
+      "read_resource": "org.deploy_attention",
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/deploy-targets",
       "name": "deploy-targets-list",
       "section": "4.21",

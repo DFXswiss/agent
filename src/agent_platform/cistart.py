@@ -45,6 +45,8 @@ CHECK_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 """A check name as the comment command reads it (`agent_runner.ci.github.COMMAND`)."""
 CHECKS_MAX = 20
 """The most names one start carries (`agent_hub.cistart.models.CHECKS_MAX`)."""
+CONFLICT_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
+"""Why the hub refuses a start with `409 conflict` (`agent_hub.cistart.store`)."""
 WORDS = "ci checks heavy schwer start starten prüfungen run agent-ci suite"
 
 
@@ -69,6 +71,14 @@ def _workgroup(account: Account, repo: str, number: int, wg: str | None) -> str:
     return str(sessions.task_row(account, task)["wg_id"])
 
 
+def refusal(error: PlatformError) -> PlatformError:
+    """The hub's `409 conflict` of a start with its `reason` (module docstring); any other refusal as it came."""
+    code, reason = error.fields.get("hub_error"), error.detail.get("reason")
+    if code == "conflict" and reason in CONFLICT_REASONS:
+        return PlatformError("hub_refused", hub_error=code, status=error.fields.get("status"), reason=reason)
+    return error
+
+
 def ci_start(account: Account, ref: str, *, head: str, checks: list[str], wg: str | None) -> dict[str, Any]:
     """`pr ci-start` (module docstring): the stored start as the hub answered it."""
     if not enabled(account):
@@ -81,7 +91,10 @@ def ci_start(account: Account, ref: str, *, head: str, checks: list[str], wg: st
         raise PlatformError("invalid_argument", reason="check")
     place = _workgroup(account, repo, number, wg)
     body = {"repo": repo.lower(), "number": number, "head_sha": head, "checks": names}
-    start = account.call("POST", f"/v1/workgroups/{segment(place)}/ci-starts", body)
+    try:
+        start = account.call("POST", f"/v1/workgroups/{segment(place)}/ci-starts", body)
+    except PlatformError as error:
+        raise refusal(error) from None
     shown = f"{repo}#{number}"
     lines = [
         f"{start.get('state')}: {shown} {head[:12]} checks={','.join(names) or 'every heavy check'}",

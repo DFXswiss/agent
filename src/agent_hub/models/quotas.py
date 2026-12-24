@@ -237,6 +237,13 @@ def further_state(
     return further_usage(windows or [], now, limit, fable=fable)
 
 
+def unopened(value: dict[str, Any] | None) -> dict[str, Any]:
+    """The state of a further login of the second program no device of its organization runs sessions on
+    (`agent_hub.subscriptions.shared.Shared.opened`, ADR-1882) from its state by `further_state`: not usable, with no
+    known release, like a subscription its provider blocked - whatever its reading says and also without one."""
+    return {"usable": False, "binding": None if value is None else value["binding"], "release": None}
+
+
 def _own(connection: Connection, user: UUID) -> dict[str, Any]:
     """The `own` part: the windows, since when it is not readable and the latest observed limit."""
     unreadable = connection.execute("SELECT since FROM hub.quota_unreadable WHERE owner_id = %s", (user,)).fetchone()

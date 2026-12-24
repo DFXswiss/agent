@@ -50,5 +50,14 @@
   "availability.usable": "{n} von {total} Abos nutzbar",
   "availability.release": "Wird frei {time}",
   "availability.ahead": "+24 h",
-  "availability.trend": "DFX Workspace in den letzten 24 Stunden, jetzt {percent} frei"
+  "availability.trend": "DFX Workspace in den letzten 24 Stunden, jetzt {percent} frei",
+  "deploys.title": "Produktions-Deploys, die auf deine Freigabe warten",
+  "deploys.item": "Workgroup „{wg}“",
+  "deploys.open": "Prüfen und signieren",
+  "deploys.valid": "gültig",
+  "deploys.empty": "Kein Produktions-Deploy wartet auf deine Freigabe.",
+  "deploys.search": "Nach Workgroup suchen",
+  "deploys.wg.unnamed": "eine Workgroup",
+  "deploys.failed": "Die Deploy-Anfragen konnten nicht gelesen werden: {reason}",
+  "deploys.loading": "Die Deploy-Anfragen werden gelesen …"
 }
