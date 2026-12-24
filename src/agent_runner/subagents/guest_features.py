@@ -686,14 +686,21 @@ it accepted (`question_rule`, null for none), so the runner expects that form of
 2 of #2335 at 80407f6, finding 4). It adds no request field, so nothing is gated on the way to the guest."""
 HANDOVER = Change("WORK-THROUGH-HANDOVER")
 """The guest change of #2335 (Review 2 of #2310, findings 1 and 2; one guest version step): the guest binds a
-hand-over of the work-through rules to its own state. `CONTINUATION_TURN` and `QUESTION_ATTEMPT` name it for each
-part; an older guest refuses both new fields (its contracts are closed), so each is sent only to a guest with it."""
+hand-over of the work-through rules to its own state. `CONTINUATION_TURN`, `CONTINUATION_AGAIN` and `QUESTION_ATTEMPT`
+name it for each part; an older guest refuses the new fields (its contracts are closed), so each is sent only to a
+guest with it."""
 CONTINUATION_TURN = HANDOVER
 """The gate of the turn of a continuation (`agent_runner.notices.delivery`): the start of a main session names how many
 prompts its guest accepted (`sessions-create.request.json#/properties/accepted_turns`), the registration of the hub's
 continuation of an early stop names the turn it answers (`session-prompts.request.json#/properties/turn`), and the
 guest registers and accepts it only while its own count is that turn; a continuation a newer turn overtook is
 withdrawn and journaled `prompt_refused unregistered` with its own prompt ID, so the runner reports it `held`."""
+CONTINUATION_AGAIN = HANDOVER
+"""The gate of the registration again of a bound continuation (`agent_runner.notices.delivery.again`): it carries
+`again` (`session-prompts.request.json#/properties/again`), which the guest takes only while the unused row of exactly
+that prompt still holds its turn, so a registration again never brings back a continuation the guest refused, withdrew
+or accepted. A guest without it gets no registration again: its binding is left for the acceptance or a newer turn
+(Review 1 of #2335 at 820195a, finding 3)."""
 QUESTION_ATTEMPT = HANDOVER
 """The gate of the attempt of a start (`agent_runner.rules.questions`): the start of a main session names the runner's
 attempt (`sessions-create.request.json#/properties/question_attempt`), and the guest's `sandbox_ready` names the

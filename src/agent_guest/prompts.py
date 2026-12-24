@@ -50,11 +50,13 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
   and never waits behind it; the runner's continuation is then ``held``. Only a row still unused is refused so: a hold
   whose row the delivery already refused (``delivery_failed``) or withdrew for a resume is dropped silently, so no
   prompt is refused twice or refused after a withdrawal without one (Review 1 of #2335 at 69f0b7e, finding 2). A
-  session without a count (started by an older runner) takes no registration with ``turn``. A held row the guest
-  refused (``withdraw`` with ``refused``) is remembered (``guest_meta`` ``turn_refused:<session>:<prompt>``, gone with
-  the session's purge), and a registration of that prompt with ``turn`` is ``state_conflict`` from then on: a
-  registration again of the runner that crossed the refusal never brings the refused continuation back (Review 2 of
-  #2335 at 80407f6, finding 6). A withdrawal for a resume is no refusal and remembers nothing: its hand-over follows.
+  session without a count (started by an older runner) takes no registration with ``turn``. A registration with
+  ``turn`` and ``again`` (the runner's registration again of a continuation it already handed, never a new hand-over)
+  creates nothing: it is taken only while the unused row of exactly that prompt still holds that turn at the
+  session's count, and queued for delivery again as after a restart of the control process, else ``state_conflict``
+  (``again`` without ``turn`` is ``request_invalid``). So a registration again that crossed a refusal, a withdrawal or
+  the acceptance never brings the continuation back, while a new hand-over of the same prompt after the runner settled
+  it ``held`` is registered anew; no state outlives the row (Review 1 of #2335 at 820195a, finding 2).
 """
 
 from __future__ import annotations
@@ -83,17 +85,15 @@ TURNS = "accepted_turns"
 """The field of ``POST /v1/sessions`` with the runner's count of the session's accepted prompts (module docstring)."""
 TURN = "turn"
 """The field of ``POST /v1/sessions/{id}/prompts`` with the turn a continuation answers (module docstring)."""
+AGAIN = "again"
+"""The field of ``POST /v1/sessions/{id}/prompts`` that marks the runner's registration again of a continuation
+(module docstring)."""
 _TURNS_KEY = "turns:"
 _HOLD_KEY = "turn_hold:"
-_REFUSED_KEY = "turn_refused:"
 
 
 def _hold_key(session_id: str, prompt_id: str) -> str:
     return f"{_HOLD_KEY}{session_id}:{prompt_id}"
-
-
-def _refused_key(session_id: str, prompt_id: str) -> str:
-    return f"{_REFUSED_KEY}{session_id}:{prompt_id}"
 
 
 def started(db: sqlite3.Connection, session_id: str, accepted: int) -> None:
@@ -117,6 +117,12 @@ def _stale(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
     return row is not None and int(row[0]) != _turns(db, session_id)
 
 
+def holds_turn(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
+    """The row ``prompt_id`` holds a turn: a continuation (a registration with ``turn``)."""
+    row = db.execute("SELECT 1 FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),)).fetchone()
+    return row is not None
+
+
 def _unused(
     db: sqlite3.Connection, session_id: str, digest: str, prompt_id: str | None
 ) -> tuple[str, str | None] | None:
@@ -137,29 +143,29 @@ def _unused(
     return None if row is None else (str(row[0]), row[1])
 
 
-def withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str, *, refused: bool = True) -> bool:
+def withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
     """The unused row withdrawn and the turn it held dropped; True only when an unused row was removed. The one place
     every withdrawal goes through (``_superseded``, ``withdraw_stale``, the stale row of ``decide``, the refusal and
     the drop of ``agent_guest.delivery``): a refusal is journaled only when this returned True, so a row that is
-    already accepted or gone - its outcome journaled when it went - is never refused (again). A removed row that held a
-    turn and is ``refused`` (every caller but the drop for a resume) is remembered, so the prompt is never registered
-    with a turn again (module docstring)."""
+    already accepted or gone - its outcome journaled when it went - is never refused (again). Nothing of the row is
+    kept: a registration again finds it gone (module docstring)."""
     removed = db.execute(
         "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
         (session_id, prompt_id),
     ).rowcount
-    held = db.execute("DELETE FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),)).rowcount
-    if removed > 0 and held > 0 and refused:
-        db.execute(
-            "INSERT OR REPLACE INTO guest_meta (key, value) VALUES (?, '1')", (_refused_key(session_id, prompt_id),)
-        )
+    db.execute("DELETE FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),))
     return removed > 0
 
 
-def _was_refused(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
-    """The guest refused the row ``prompt_id`` while it held a turn (``withdraw``)."""
-    key = _refused_key(session_id, prompt_id)
-    return db.execute("SELECT 1 FROM guest_meta WHERE key = ?", (key,)).fetchone() is not None
+def _still_held(db: sqlite3.Connection, session_id: str, prompt_id: str, digest: str, turn: int) -> bool:
+    """A registration again (module docstring): the unused row of exactly ``prompt_id`` with that text is still there
+    and holds ``turn``, which is still the session's count."""
+    row = db.execute(
+        "SELECT 1 FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND sha256 = ? AND used_at IS NULL",
+        (session_id, prompt_id, digest),
+    ).fetchone()
+    held = db.execute("SELECT value FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),)).fetchone()
+    return row is not None and held is not None and int(held[0]) == turn == _turns(db, session_id)
 
 
 def _counted(db: sqlite3.Connection, session_id: str, prompt_id: str) -> None:
@@ -189,10 +195,9 @@ def _superseded(db: sqlite3.Connection, session_id: str) -> list[str]:
 
 
 def forget(db: sqlite3.Connection, session_id: str) -> None:
-    """The session's count, the turns its rows hold and the refused rows it remembers (its purge)."""
+    """The session's count and the turns its rows hold (its purge)."""
     db.execute(
-        "DELETE FROM guest_meta WHERE key = ? OR key LIKE ? OR key LIKE ?",
-        (_TURNS_KEY + session_id, f"{_HOLD_KEY}{session_id}:%", f"{_REFUSED_KEY}{session_id}:%"),
+        "DELETE FROM guest_meta WHERE key = ? OR key LIKE ?", (_TURNS_KEY + session_id, f"{_HOLD_KEY}{session_id}:%")
     )
 
 
@@ -242,8 +247,17 @@ class PromptRegistry:
         return session
 
     def register(
-        self, session_id: str, prompt_id: str, text: str, speaker: str | None = None, turn: int | None = None
+        self,
+        session_id: str,
+        prompt_id: str,
+        text: str,
+        speaker: str | None = None,
+        turn: int | None = None,
+        *,
+        again: bool = False,
     ) -> None:
+        """The registration (module docstring); ``again``: the runner's registration again of a continuation, which
+        creates nothing and is taken only while its unused row still holds ``turn`` at the session's count."""
         sealer = self.journal.sealer
         if sealer is not None and sealer.locked(session_id):
             raise StateError("not_found")  # its folder is locked: neither digest nor sender line is stored in clear
@@ -252,8 +266,14 @@ class PromptRegistry:
             speaker = sealer.column(session_id, journalseal.SPEAKER, speaker)
         with self.journal.transaction() as db:
             self._active(session_id)
-            if turn is not None and (_turns(db, session_id) != turn or _was_refused(db, session_id, prompt_id)):
-                raise StateError("state_conflict")  # a newer turn was accepted, no count, or it was refused before
+            if again:
+                if turn is None:
+                    raise StateError("request_invalid")
+                if not _still_held(db, session_id, prompt_id, digest, turn):
+                    raise StateError("state_conflict")  # refused, withdrawn, accepted or passed: never brought back
+                return
+            if turn is not None and _turns(db, session_id) != turn:
+                raise StateError("state_conflict")  # a newer turn was accepted, or the session has no count
             row = db.execute(
                 "SELECT sha256, used_at FROM prompt_registry WHERE session_id = ? AND prompt_id = ?",
                 (session_id, prompt_id),

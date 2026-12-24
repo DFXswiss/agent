@@ -6,6 +6,8 @@
   hub's priority-1 order, ADR-1088 section 6, ``delivery.Delivery.submit``); a guest without it refuses the field.
   ``turn`` (the hub's continuation of an early stop, guest change ``WORK-THROUGH-HANDOVER``) registers it only while
   the session's count of accepted prompts is that turn, else ``409 state_conflict`` (``prompts`` module docstring).
+  ``again`` true with ``turn`` (the runner's registration again of that continuation) creates nothing: it queues the
+  delivery again only while the unused row of exactly that prompt still holds that turn, else ``409 state_conflict``.
   Unknown session ``404 not_found``; stopped or failed session, or a ``prompt_id`` that was already accepted,
   ``409 state_conflict``; the same ``prompt_id`` with another text ``409 id_conflict``. The registered prompt is then
   queued for the explicitly selected Codex lifecycle or for delivery into the Claude TUI (``delivery.py``, GST-06);
@@ -36,7 +38,7 @@ from typing import Any
 from agent_guest import delivery, sessions, turn_rules
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
-from agent_guest.prompts import TURN, PromptRegistry, normalise
+from agent_guest.prompts import AGAIN, TURN, PromptRegistry, normalise
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 from agent_guest.state import StateError
 
@@ -50,6 +52,7 @@ def register(context: ControlContext, request: Request) -> Response:
             request.data["text"],
             request.data.get("speaker"),
             request.data.get(TURN),
+            again=request.data.get(AGAIN) is True,
         )
     except StateError as error:
         raise HttpError(error.code) from None

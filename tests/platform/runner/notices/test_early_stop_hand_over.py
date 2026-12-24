@@ -297,7 +297,7 @@ class Counting(Env):
     of accepted prompts - here the runner's journal, `records.turn_of` - is that turn (`agent_guest.prompts`).
     `before` runs inside the registration call, before the guest decides: the journal advanced after `still()`.
     `counted` False: the session holds no count (an older runner started it), so every registration with `turn` is
-    refused."""
+    refused. `agains` records the mark of each registration (`again`)."""
 
     def __init__(
         self,
@@ -310,6 +310,7 @@ class Counting(Env):
         self.before = before
         self.counted = counted
         self.turns: list[int | None] = []
+        self.agains: list[bool] = []
 
     async def client(self, _row: Any) -> Any:
         env = self
@@ -322,11 +323,19 @@ class Counting(Env):
                 return None
 
             async def register_prompt(
-                self, session_id: str, prompt_id: str, text: str, line: str | None = None, *, turn: int | None = None
+                self,
+                session_id: str,
+                prompt_id: str,
+                text: str,
+                line: str | None = None,
+                *,
+                turn: int | None = None,
+                again: bool = False,
             ) -> None:
                 if env.before is not None:
                     await env.before()
                 env.turns.append(turn)
+                env.agains.append(again)
                 async with env.pool.connection() as conn:
                     counted = await records.turn_of(conn, session_id)
                 if turn is not None and (not env.counted or counted != turn):
@@ -521,7 +530,8 @@ def test_again_registers_nothing_once_the_session_left_its_turn(store_dsn: str, 
 @pytest.mark.usefixtures("newer")
 def test_again_registers_an_undecided_continuation_with_its_turn(store_dsn: str, rig: Any) -> None:
     """Review 2 of #2335 at 80407f6, finding 9 (the real `again`): while the session is still idle at its turn and the
-    binding is undecided, the same prompt goes to the guest again with its turn."""
+    binding is undecided, the same prompt goes to the guest again with its turn, marked `again` (Review 1 of #2335 at
+    820195a, finding 2); the hand-over itself is not marked."""
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Counting(pool)
@@ -530,6 +540,34 @@ def test_again_registers_an_undecided_continuation_with_its_turn(store_dsn: str,
         assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
         await delivery.again(_context(), NOTICE)
         assert (env.turns, env.prompts) == ([TURN, TURN], [(MAIN, PROMPT, TEXT)] * 2)
+        assert env.agains == [False, True]
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_again_sends_nothing_to_a_guest_without_the_change(
+    store_dsn: str, rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2335 at 820195a, finding 3: the continuation was bound on a guest of the change, and the session's
+    VM now runs a guest without it. The real `again` sends nothing - neither a registration without its turn nor one
+    without its mark - and the binding stays undecided for the acceptance to settle."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
+
+        async def older(_conn: Any, _vm_id: str | None, _feature: Any) -> bool:
+            return False
+
+        monkeypatch.setattr(drivers, "current_guest", older)
+        await delivery.again(_context(), NOTICE)
+        assert (env.turns, env.agains, list(await delivery.bound(_context()))) == ([TURN], [False], [PROMPT])
+        assert await delivery.settled(_context(), NOTICE) is None
+        await _accepted(pool, PROMPT)
+        assert await delivery.settled(_context(), NOTICE) == delivery.DELIVERED
 
     _run(store_dsn, body)
 
@@ -690,7 +728,8 @@ def test_the_bindings_without_a_deliverer_are_none_and_untouched(monkeypatch: py
 
 def test_the_turn_goes_only_to_a_vm_of_a_guest_of_the_change(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #2335 at 80407f6, finding 9 (`drivers._with_turn`): without a VM nothing goes out; without a turn,
-    or to a guest without `CONTINUATION_TURN`, the registration goes without a turn and `bind` is never asked."""
+    or to a guest without `CONTINUATION_TURN`, the registration goes without a turn and `bind` is never asked. A
+    registration `again` goes nowhere then (Review 1 of #2335 at 820195a, finding 3)."""
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Counting(pool)
@@ -706,8 +745,10 @@ def test_the_turn_goes_only_to_a_vm_of_a_guest_of_the_change(store_dsn: str, mon
         row = SimpleNamespace(id="vm-00000001")
         assert await drivers._with_turn(env, None, TURN, bind) == (False, TURN)
         assert await drivers._with_turn(env, row, None, bind) == (True, None)
+        assert await drivers._with_turn(env, row, None, bind, again=True) == (False, None)
         monkeypatch.setattr(drivers, "current_guest", older)
         assert await drivers._with_turn(env, row, TURN, bind) == (True, None)
+        assert await drivers._with_turn(env, row, TURN, bind, again=True) == (False, None)
         assert asked == []
 
     _run(store_dsn, body)
@@ -944,6 +985,36 @@ def test_a_listed_continuation_is_registered_again_until_it_is_settled(store_dsn
         await _accepted(pool, PROMPT)
         assert await delivery.run_once(ctx) == 1
         assert (found.reports, await delivery.bound(ctx), env.turns) == ([REPORT], {}, [TURN, TURN])
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_refused_continuation_the_hub_lists_again_is_handed_over_anew_and_taken(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """Review 1 of #2335 at 820195a, finding 2: the guest could not type the continuation (`delivery_failed`), and
+    the session stays idle at its turn. The next fetch settles it `held`; the hub takes that, so it is unbound, and
+    lists the case again with the same prompt. The fetch after that hands it over anew - not marked `again`, its
+    refusal cleared, bound again -, and once the guest accepted it the next fetch reports `delivered`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        found = hub([[LISTED]] * 4, [{"state": "open"}, {"state": "delivered"}])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        await _refused(pool, PROMPT, "delivery_failed")
+        assert await delivery.run_once(ctx) == 1
+        held = {**REPORT, "outcome": delivery.HELD}
+        assert (found.reports, await delivery.bound(ctx)) == ([held], {})
+        assert await delivery.run_once(ctx) == 1
+        assert (env.turns, env.agains, await _refused_at(pool)) == ([TURN, TURN], [False, False], False)
+        assert list(await delivery.bound(ctx)) == [PROMPT]
+        await _accepted(pool, PROMPT)
+        assert await delivery.run_once(ctx) == 1
+        assert (found.reports, await delivery.bound(ctx)) == ([held, REPORT], {})
 
     _run(store_dsn, body)
 

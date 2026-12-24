@@ -338,7 +338,7 @@ def test_the_purge_forgets_the_count_and_the_turns_the_rows_hold(
     context: ControlContext, prompts: PromptRegistry
 ) -> None:
     """`forget` (the session's purge, `agent_guest.sessions`; Review 1 of #2335 at 5706a02, finding 5): the session's
-    count (`turns:`), the turn its row holds (`turn_hold:`) and the row it refused (`turn_refused:`) go, the count of
+    count (`turns:`) and the turn its row holds (`turn_hold:`) go - a withdrawn row leaves nothing -, the count of
     another session stays."""
     _start(context, 3)
     prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)
@@ -351,32 +351,40 @@ def test_the_purge_forgets_the_count_and_the_turns_the_rows_hold(
     assert [row[0] for row in rows] == [f"turns:{OTHER_SESSION_ID}"]
 
 
-def test_a_refused_continuation_is_never_registered_with_its_turn_again(
+def test_a_registration_again_is_taken_only_while_its_row_holds_its_turn(
     context: ControlContext, prompts: PromptRegistry
 ) -> None:
-    """Review 2 of #2335 at 80407f6, finding 6: the guest refused the continuation's row at its turn (here the
-    delivery's refusal, `withdraw`), and the runner's registration again crossed that refusal. It is `state_conflict`
-    though the count is still that turn, so the refused continuation never comes back; a row withdrawn for a resume
-    (`refused` False) and a row that held no turn are registered again as before, and a refusal of a row that is gone
-    remembers nothing."""
+    """Review 1 of #2335 at 820195a, finding 2 (`again`): the runner's registration again of a continuation creates
+    nothing. It is taken while the unused row of exactly that prompt still holds that turn at the count (after a
+    restart of the control process the delivery is queued again); it is `state_conflict` at another turn, with another
+    text, for a prompt never registered, once the row was refused or withdrawn, and once it was accepted; without
+    `turn` it is `request_invalid`. A new hand-over of the refused prompt, not marked, is registered anew: nothing of
+    the refusal outlives the row."""
     _start(context, 3)
     prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)
-    prompts.register(session_id(), PROMPT_ID_2, "Again.", None, 3)
-    later = "01a1ee56-6000-7003-8f1b-340691d99f13"
-    prompts.register(session_id(), later, "Plain.")
-    with context.journal.transaction() as db:
-        assert prompts_module.withdraw(db, session_id(), PROMPT_ID) is True
-        assert prompts_module.withdraw(db, session_id(), PROMPT_ID_2, refused=False) is True
-        assert prompts_module.withdraw(db, session_id(), later) is True
-        assert prompts_module.withdraw(db, session_id(), "01a1ee56-6000-7003-8f1b-340691d99f14") is False
-        kept = db.execute("SELECT key FROM guest_meta WHERE key LIKE 'turn_refused:%'").fetchall()
-    assert [row[0] for row in kept] == [f"turn_refused:{session_id()}:{PROMPT_ID}"]
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, again=True)  # still held: taken, nothing created
+    for turn, text, prompt_id in ((4, "Go on.", PROMPT_ID), (3, "Other.", PROMPT_ID), (3, "Go on.", PROMPT_ID_2)):
+        with pytest.raises(StateError) as error:
+            prompts.register(session_id(), prompt_id, text, None, turn, again=True)
+        assert error.value.code == "state_conflict"
     with pytest.raises(StateError) as error:
-        prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)
+        prompts.register(session_id(), PROMPT_ID, "Go on.", again=True)
+    assert error.value.code == "request_invalid"
+    with context.journal.transaction() as db:
+        assert prompts_module.withdraw(db, session_id(), PROMPT_ID) is True  # the delivery's refusal
+        assert prompts_module.withdraw(db, session_id(), PROMPT_ID) is False  # gone: nothing more
+    with pytest.raises(StateError) as error:
+        prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, again=True)
     assert error.value.code == "state_conflict"
-    prompts.register(session_id(), PROMPT_ID_2, "Again.", None, 3)
-    prompts.register(session_id(), later, "Plain.")
-    assert prompts.decide(session_id(), "Go on.", delivering=True) == (False, None)
+    with context.journal.transaction() as db:
+        rows = db.execute("SELECT count(*) FROM prompt_registry").fetchone()
+        kept = db.execute("SELECT key FROM guest_meta WHERE key LIKE 'turn%' ORDER BY key").fetchall()
+    assert (rows, [row[0] for row in kept]) == ((0,), [f"turns:{session_id()}"])
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)  # a new hand-over: registered anew
+    assert prompts.decide(session_id(), "Go on.") == (True, None)
+    with pytest.raises(StateError) as error:
+        prompts.register(session_id(), PROMPT_ID, "Go on.", None, 4, again=True)  # accepted: never brought back
+    assert error.value.code == "state_conflict"
 
 
 def session_id() -> str:
@@ -446,6 +454,26 @@ def test_register_route_takes_a_turn_only_at_the_session_s_count(
         held = db.execute("SELECT value FROM guest_meta WHERE key = ?", (f"turn_hold:{session.id}:{PROMPT_ID}",))
         found = held.fetchone()
     assert found == ("3",)
+
+
+def test_register_route_passes_the_mark_of_a_registration_again(
+    control_client: ControlClient, session: Session, context: ControlContext, schemas: SchemaSet
+) -> None:
+    """Review 1 of #2335 at 820195a, finding 2: the route passes `again` to the registry - a registration again of a
+    prompt without its held row is `409 state_conflict`, one of a row that still holds its turn is registered, and one
+    without `turn` is `400 request_invalid`."""
+    with context.journal.transaction() as db:
+        prompts_module.started(db, session.id, 3)
+    target = f"/v1/sessions/{session.id}/prompts"
+    again = {"prompt_id": PROMPT_ID, "text": "Go on.", "turn": 3, "again": True}
+    assert schemas.errors("guest/session-prompts.request.json", again) == []
+    reply = control_client.request("POST", target, again)
+    assert (reply.status, reply.json()) == (409, {"error": "state_conflict"})
+    assert control_client.request("POST", target, {**again, "again": False}).status == 200
+    reply = control_client.request("POST", target, again)
+    assert (reply.status, reply.json()) == (200, {"state": "registered"})
+    reply = control_client.request("POST", target, {"prompt_id": PROMPT_ID, "text": "Go on.", "again": True})
+    assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
 
 
 def test_register_route_needs_the_control_token(control_client: ControlClient, session: Session) -> None:

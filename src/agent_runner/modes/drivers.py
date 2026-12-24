@@ -62,7 +62,7 @@ from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.prompts.wake import instruction_waits, running_vm, wake_vm
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession, time_text
-from agent_runner.subagents.guest_features import CONTINUATION_TURN, current_guest
+from agent_runner.subagents.guest_features import CONTINUATION_AGAIN, CONTINUATION_TURN, current_guest
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
@@ -241,6 +241,7 @@ async def deliver(
     still: Callable[[], Awaitable[bool]] | None = None,
     turn: int | None = None,
     bind: Callable[[AsyncConnection[Any]], Awaitable[bool]] | None = None,
+    again: bool = False,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
@@ -256,7 +257,10 @@ async def deliver(
     Review 2 of #2335 finding 4), or checks that what it keeps is still undecided; when it answers False nothing is
     sent (Review 2 of #2335 at 80407f6, finding 6). With `bind`, a registration whose answer is unknown - the guest
     unreachable, a lost answer, a server error - counts as handed: the guest may hold it, and its acceptance decides;
-    only a definitive answer of the guest below `500` (`_refused`, also `401`) is no hand-over."""
+    only a definitive answer of the guest below `500` (`_refused`, also `401`) is no hand-over. With `again` (a
+    registration again of a bound continuation, `notices.delivery.again`) it goes only to a guest of
+    `guest_features.CONTINUATION_AGAIN`, marked `again`, and nothing is sent to any other guest (Review 1 of #2335 at
+    820195a, finding 3)."""
     deliverer = deliverer_for(context)
     if deliverer is None or not await _may_go_on(deliverer, session_id, still):
         return False
@@ -270,7 +274,7 @@ async def deliver(
             if acts != actor:
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
         row = await (running_vm(deliverer, session_id) if still is not None else wake_vm(deliverer, session_id))
-        goes, turn = await _with_turn(env, row, turn, bind)
+        goes, turn = await _with_turn(env, row, turn, bind, again=again)
         if not goes:
             return False
         try:
@@ -284,6 +288,7 @@ async def deliver(
                     text=text,
                     line=line,
                     turn=turn,
+                    again=again,
                 )
         except (GuestError, RunnerError) as failed:
             if bind is None or turn is None or _refused(failed):
@@ -293,18 +298,25 @@ async def deliver(
 
 
 async def _with_turn(
-    env: Any, row: Any, turn: int | None, bind: Callable[[AsyncConnection[Any]], Awaitable[bool]] | None
+    env: Any,
+    row: Any,
+    turn: int | None,
+    bind: Callable[[AsyncConnection[Any]], Awaitable[bool]] | None,
+    *,
+    again: bool = False,
 ) -> tuple[bool, int | None]:
     """Whether the registration goes to the session's VM `row` (`deliver`; never without a VM), and the turn it carries:
     only for a guest of `CONTINUATION_TURN` - an older guest's registration is the outcome, as before
-    (`notices.delivery`) - after `bind` answered True in the transaction that checked the guest."""
+    (`notices.delivery`) - after `bind` answered True in the transaction that checked the guest. A registration
+    `again` goes only to a guest of `CONTINUATION_AGAIN`, never without its turn and its mark: to any other guest
+    nothing is sent and `bind` is not asked, so the binding is left for the acceptance or a newer turn."""
     if row is None:
         return False, turn
     if turn is None:
-        return True, None
+        return not again, None
     async with env.transaction() as conn:
-        if not await current_guest(conn, row.id, CONTINUATION_TURN):
-            return True, None
+        if not await current_guest(conn, row.id, CONTINUATION_AGAIN if again else CONTINUATION_TURN):
+            return not again, None
         if bind is not None and not await bind(conn):
             return False, turn  # decided meanwhile (`notices.delivery.again`): nothing is sent
     return True, turn

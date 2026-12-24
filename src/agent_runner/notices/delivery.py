@@ -299,9 +299,12 @@ async def again(context: Any, notice: Notice) -> None:
     (`agent_guest.prompts.PromptRegistry.register`). Its answer decides nothing: the acceptance does (`settled`).
     It is no new hand-over: the platform prompt keeps a refusal the journal wrote meanwhile (`acting.continuation`), and
     in the transaction that checked the guest, before the registration is sent, the binding must still be the notice's
-    and neither accepted nor refused (`_UNDECIDED`), else nothing is sent; a refusal the guest journaled and the runner
-    has not read yet is answered by the guest itself, which never registers a prompt with a turn again once it refused
-    it (Review 2 of #2335 at 80407f6, finding 6)."""
+    and neither accepted nor refused (`_UNDECIDED`), else nothing is sent (Review 2 of #2335 at 80407f6, finding 6).
+    The registration is marked `again`, and only a guest of `guest_features.CONTINUATION_AGAIN` gets it: that guest
+    creates nothing for it and takes it only while the unused row of exactly that prompt still holds its turn, so a
+    refusal, a withdrawal or the acceptance the runner has not read yet is answered `state_conflict` and never brings
+    the continuation back. To any other guest nothing is sent; the binding is left for the acceptance or a newer turn
+    (Review 1 of #2335 at 820195a, findings 2 and 3)."""
     if notice.turn is None:
         return
     answered: int = notice.turn
@@ -325,6 +328,7 @@ async def again(context: Any, notice: Notice) -> None:
         still=still,
         turn=answered,
         bind=undecided,
+        again=True,
     )
 
 

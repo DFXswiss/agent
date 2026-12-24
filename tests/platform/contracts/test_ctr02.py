@@ -84,9 +84,9 @@ SPEC_GUEST = {
         " wire",
         "grant boot_key",
     ),
-    # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json); turn:
+    # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json); turn and again:
     # src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335)
-    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn", "state"),
+    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn again", "state"),
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md

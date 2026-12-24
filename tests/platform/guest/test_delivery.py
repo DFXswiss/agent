@@ -524,9 +524,9 @@ def test_a_continuation_the_delivery_refused_or_dropped_is_not_refused_again_by_
     context: ControlContext, engine: delivery.Delivery, dropped: bool
 ) -> None:
     """Review 1 of #2335 at 69f0b7e, finding 2: a continuation registered at turn 3 is refused by the delivery
-    (`delivery_failed`), or withdrawn without a refusal for a resume (`_drop`); both leave the turn it held. Text typed
-    into the pane is then accepted as the next turn: that acceptance drops the held turn silently, so the refused
-    continuation is refused exactly once and the dropped one not at all."""
+    (`delivery_failed`), or withdrawn for a resume (`_drop`), which refuses a continuation the same way (Review 1 of
+    #2335 at 820195a, finding 2); both leave the turn it held. Text typed into the pane is then accepted as the next
+    turn: that acceptance drops the held turn silently, so the continuation is refused exactly once."""
     put(context, "idle")
     with context.journal.transaction() as db:
         guest_prompts.started(db, SESSION_ID, 3)
@@ -538,20 +538,21 @@ def test_a_continuation_the_delivery_refused_or_dropped_is_not_refused_again_by_
         engine._refuse(SESSION_ID, PROMPT_ID)
     assert registry.decide(SESSION_ID, "typed into the pane") == (True, None)
     refusals = [body for body in journal(context) if body["state"] == "prompt_refused"]
-    assert without_at(refusals) == ([] if dropped else [refused()])
+    assert without_at(refusals) == [refused()]
     with context.journal.transaction() as db:
         held = db.execute("SELECT count(*) FROM guest_meta WHERE key LIKE 'turn_hold:%'").fetchone()
     assert held == (0,)
 
 
 @pytest.mark.parametrize("dropped", [False, True], ids=["refused", "dropped"])
-def test_a_registration_again_after_the_delivery_refused_the_continuation_is_refused(
-    context: ControlContext, engine: delivery.Delivery, dropped: bool
+def test_a_registration_again_after_the_refusal_is_refused_and_a_new_hand_over_is_typed(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, dropped: bool
 ) -> None:
-    """Review 2 of #2335 at 80407f6, finding 6: the delivery refused the continuation at its turn (`delivery_failed`)
-    and the runner's registration again, sent before it read that refusal, arrives while the count is still that
-    turn. The guest answers it `409 state_conflict` and holds no row, so the refused continuation never runs; a
-    continuation withdrawn for a resume (`_drop`) is taken again."""
+    """Review 1 of #2335 at 820195a, finding 2: the delivery refused the continuation at its turn (`delivery_failed`),
+    or withdrew it for a resume, which refuses a continuation as well. The runner's registration again (`again`), sent
+    before it read that refusal, arrives while the count is still that turn: `409 state_conflict`, no row, nothing
+    typed. The runner then settles it `held`, the hub lists it again, and its new hand-over of the same prompt - not
+    marked `again` - is registered anew and typed; nothing of the refusal outlives the row."""
     put(context, "idle")
     with context.journal.transaction() as db:
         guest_prompts.started(db, SESSION_ID, 3)
@@ -559,14 +560,17 @@ def test_a_registration_again_after_the_delivery_refused_the_continuation_is_ref
     registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
     if dropped:
         engine._drop(SESSION_ID, PROMPT_ID)
-        registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
-        assert registered(context)
-        return
-    engine._refuse(SESSION_ID, PROMPT_ID)
+    else:
+        engine._refuse(SESSION_ID, PROMPT_ID)
+    assert without_at(journal(context)) == [refused()]
     with pytest.raises(StateError) as error:
-        registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+        registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3, again=True)
     assert (error.value.code, registered(context)) == ("state_conflict", False)
-    assert registry.decide(SESSION_ID, "Go on.", prompt_id=PROMPT_ID) == (False, None)
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Go on.") is True  # no unused row: nothing typed
+    assert tui.keys == []
+    registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Go on.") is True
+    assert tui.submitted == ["Go on."]
 
 
 def test_a_prompt_waits_while_the_session_works(
