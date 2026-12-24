@@ -1529,9 +1529,11 @@ The job `capacity.rebalance` also moves idle main sessions where that makes the 
 its score (`core.judge`, the first failed point in this order): (1) **online** and not closed for new sessions
 (above); (2) **keys** - it holds the wraps it needs; (2a) **a subscription it opens** (task 01a29cae,
 `agent_hub.scheduler.reach`, `load.with_reach`): for a session whose access preference may reach a subscription
-(`auto` or `subscription`, also as the access kind of a pinned combination of the Claude family), a device that opens
+(`auto` or `subscription`, also as the access kind of a pinned combination of the Claude family; for a session of an
+admin's private organization also a pin to the second program's subscription, below), a device that opens
 none of the subscriptions the session may run on - the organization's released ones and the owner's own, for `auto`
-also the owner's own API key - is no candidate while another candidate that is online, holds the keys, meets the
+also the owner's own API key; for a session of an admin's private organization also those of the admin organizations
+served on that device, below - is no candidate while another candidate that is online, holds the keys, meets the
 minimum runner version, is paid and runs the task's model opens one (the session then waits for room there rather than
 fail on a device that opens none); a device opens a record when it holds its owner's key by the rule of the access
 decision (`eligibility.eligible_owners`) and its runner has not refused it since the device's current connection and
@@ -1542,6 +1544,24 @@ since the record's current version - in an order for a reason of the device (`ru
 record in the last 15 minutes (`runner.inbound_rejected` with the source `credential` and the target of the record:
 its ID, or `<owner>:<kind>` for the owner's own subscription or API key; e.g. `wrap_unauthorized`); a platform device
 that reports token files counts as one that opens one; when no candidate opens one, all stay as they are.
+For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.admin_subscriptions`), while the
+switch `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
+access decision reads it) and the workgroup's organization is private, the placement judges each candidate by device, by the one rule of the access decision: `shared.admin_orgs_by_device`
+(`ON_DEVICE` over all candidates in one statement) with the volume bound over each device's set
+(`shared.withheld_sets`, fail closed: a withheld set leaves the device with the private organization's own accesses).
+Each candidate then opens what the decision there may take: for a walk of the first program the releases of the
+private organization and of the admin organizations served on that device, and the owner's own records as above; for
+a task pinned to the second program's subscription the private organization's own record of the pinned kind, the
+record of each admin organization served on that device (`shared.admin_records`) and the owner's own record, without
+the operator's token files.
+The served records are read once over the private organization and the union of the organizations served on any
+candidate, with the volume bound over that union: when each device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the
+union is over it, the placement falls back to the private organization's own releases (fail closed, the former
+placement).
+When the rule serves no organization on any candidate, the session is judged as one of any organization (the second
+program not at all).
+Only while the switch is off are the statements the ones before (`load.ORG_OF`); while it is on, every session reads
+its workgroup's organization with whether it is private (`load.PRIVATE_ORG_OF`) instead.
 A new main session and the rescheduling of a waiting one (`load.decide`, `scheduler.reschedule`) ask only the device
 the choice without this point falls on (`load.choose_reaching`): only when it opens none are all candidates judged and
 the choice made again, so a device that opens none can stand among the eligible devices of a decision that chose
@@ -6934,6 +6954,8 @@ writes of a task's branch (`github.commit`, `github.push`, `github.rebase`, `git
 GitHub signs its commits, ADR-681 section 4) and may write the repository itself (not only through its fork) while the own primary identity does not sign (FIX-03), the own primary identity of the task owner while the owner released it to the workgroup (ADR-636, E-72 point 1B), the operator's account – among
 the identities that human (the task owner, whoever instructs) may use (own records,
 company records of the task's organization, the operator's account for members of its organization).
+A `github.commit` with `merge: true` and the `github.push` of that merge commit act, right after their own parameter, with the identity the session's `github.merge_base` was made with, while that human may still use it (ADR-078, addendum of 2026-12-24).
+The merge commit of a head in the repository itself and its push never go to a fork: when another identity is resolved for them and may only read the repository, they take one that signs and writes it, or are `repo_read_only`.
 An explicit
 choice (parameter, session, task) the human may not use is `identity_forbidden` (not held); one whose record is gone or
 does not open is `github_not_connected` and held below; without any usable identity the operation is held for the
@@ -7036,7 +7058,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     links (`120000`) and submodules stay as they are; the secret scan runs on the snapshot; the executor commits exactly that snapshot via the Git Data API and verifies that GitHub's tree SHA equals the local one (`tree_mismatch` otherwise); a snapshot without a change against the parent (`files_changed` 0) is rejected at the check with `no_changes` (not retryable;
     registered as locally rejected without a dedupe slot, nothing reaches GitHub) unless `allow_empty` is `true` (const): then the commit keeps the parent's tree, no tree is posted, `files_changed` is 0 - the signed initial commit a task opens its draft pull request with before it writes code (DRAFT-PR); **no ref update**;
     the commit carries author and committer as `<login> <<id>+<login>@users.noreply.github.com>` with one runner time (UTC, seconds; committer default the acting identity, author default the committer), the co-authors as `Co-authored-by:` trailers after a blank line, and with `signing:"key"` the SSH signature (namespace `git`) of the committer identity over exactly that commit object (`signature`;
-    KOR-47) - except a GitHub App's commit, which names neither author, committer nor signature and is signed by GitHub (ADR-681); **merge commit** (`merge: true`, KOR-48, ADR-084 §4): never with `paths`; needs the session's pending preparation (`github.merge_base`) of the repository for this branch whose head is still the branch head (`merge_outdated`);
+    KOR-47) - except a GitHub App's commit, which names neither author, committer nor signature and is signed by GitHub (ADR-681); **merge commit** (`merge: true`, KOR-48, ADR-084 §4): never with `paths`; needs the session's pending preparation (`github.merge_base`) of the repository for this branch whose head is still the branch head
+    (`merge_outdated`, with one message for a preparation that is missing here and another for a branch that is not at the prepared head where the commit goes);
     two parents `[head, base tip]`, result `merge_parent`; the tree is the head's tree changed by the snapshot, the merged modes (where the directory holds git's modes the workspace's mode of a merged file stands, HOT-62; a file decided `base` takes the base's entry) and the merge result of the entries the workspace never holds (protected names, links, submodules;
     for a `protected` conflict the decided side); every cleanly merged path must hold its merge result and every conflict without markers needs a matching `decisions` entry `{path, choice: head|base|deleted|edited}` (`conflicts_unresolved`); conflict markers (`<<<<<<<`, `|||||||`, `>>>>>>>`, exactly `=======` in a conflict file;
     a `<<<<<<< `/`>>>>>>> ` pair in other new content) that the head's and base's versions do not already contain refuse it (`conflict_markers`); limits, secret scan and upload only for new content; an unchanged tree is allowed; a normal commit while a merge of the repository is pending or committed but not pushed in the session is `merge_pending`
@@ -7254,7 +7277,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{repo,number,branch,base,head_sha,base_sha,merge_base_sha,up_to_date,conflicts:[{path,kind}],conflicts_total,dir,files,bytes}`: pre-check: write access; the pull request open with its head in the same repository or on the task's own branch of the fork its writes go to (a head the task created, as for `github.rebase`;
-    the merge commit and the push then go to that fork branch), else `merge_unsupported`; the base **tip** from its ref, the merge base from compare; `up_to_date` when the merge base is the tip (nothing else happens); the workspace directory must equal the head's tree or what the runner last put into or read from it (build artefacts the compared tree does not track left out, tracked ones count;
+    the merge commit and the push then go to that fork branch), else `merge_unsupported`;
+    a head in the repository itself needs an identity that writes the repository: one that may only read it is replaced by an identity that signs and writes it, or refused `repo_read_only` when it was chosen or a default, or when there is no other (ADR-078, addendum of 2026-12-24);
+    the base **tip** from its ref, the merge base from compare; `up_to_date` when the merge base is the tip (nothing else happens); the workspace directory must equal the head's tree or what the runner last put into or read from it (build artefacts the compared tree does not track left out, tracked ones count;
     HOT-43), else `workspace_dirty` (`discard: true` replaces it on purpose; where the directory holds git's modes a file whose mode alone differs from the head's is a change as well, HOT-62).
     Executor: the three-way merge of the trees (merge base, head, base tip; Trees API; contents first from the pre-check's export of the workspace, then - while more than a few are missing - from the base's and the head's archives, downloaded once per commit and kept, HOT-52, checked against their blob SHAs,
     single blobs otherwise) imported into `repos/<owner>/<name>` like `github.checkout` (a merged `100755` file keeps its execute bit); everything before the import within 10 minutes, else `timeout` (the workspace unchanged, the session calls it again; a started import is never cut off, HOT-43);
@@ -7635,6 +7660,7 @@ A pull request from the task's own fork branch is brought up to date on
 that branch: `github.merge_base`, `github.commit` with `merge: true` and `github.push` write the merge commit to the
 fork; the conflict notice of such a pull request names the same steps (05-runner.md, "The central conflict watch"),
 never a rebase.
+A pull request whose head is a branch of the repository itself is never prepared by an identity whose writes go to its fork (`github.merge_base` above).
 `repo_not_accessible` stays for a repository the connection does not reach at all.
 
 Compatibility while the parts are rolled out one by one (KOR-25): a type the hub does not know is `rejected` with
