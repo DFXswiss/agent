@@ -218,9 +218,16 @@ def test_every_statement_of_the_count_stays_within_100_ms(
         assert written == 1  # the task is contained in the release into `main` only
     assert _counted(writer) == _expected(owner)
 
+    # the three queues above ran `CALLS + 1` times each on the repository's row: the first inserted it with the counter
+    # 0, every later one raised it by one (migration `20261224090001_release_todos_due_requests`)
+    read = writer.execute("SELECT requests FROM hub.release_todos_due WHERE repo_id = %s", (REPO,)).fetchone()
+    assert read is not None
+    requests = int(read[0])
+    assert requests == 3 * (CALLS + 1) - 1
+
     def mark() -> None:
         with writer.transaction():
-            writer.execute(contained.DONE, {"repo": REPO, "requested": now, "now": now})
+            writer.execute(contained.DONE, {"repo": REPO, "requests": requests, "now": now})
 
     _each_call("mark", mark)
     row = writer.execute("SELECT counted_at FROM hub.release_todos_due WHERE repo_id = %s", (REPO,)).fetchone()

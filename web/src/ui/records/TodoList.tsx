@@ -4,7 +4,10 @@
 //
 // - The to-dos in the hub's order (by position, `GET /v1/tasks/{task}/todos`), each with its text as the browser opens
 //   it (a text that does not open says so in words), its origin, its state in words and when it changed. On the page of
-//   a pull request the to-dos that pull request left are marked ("Left by this pull request").
+//   a pull request the to-dos that pull request left are marked ("Left by this pull request"). A review's to-do has no
+//   text: it names its finding - the review run the hub names (`review_runs`), the finding's position and its class -
+//   with the link to the page of its pull request, the row's one link there: its origin names the pull request without
+//   a link (#2413). Only a review's to-do names a pull request (`task_todo_item_review`), and it has no text.
 // - The list here is the compact overview (calm pages C3): the first page of the hub, at most ten rows of it, then
 //   "Show all {n}" - or "Show all to-dos" while the hub has a further page - to the task's full list, the sub-page
 //   `/o/:org/t/:task/todos` (`TodosScreen`, calm pages C4: the shared `FullListPage` with search, orders, the windowed
@@ -17,7 +20,8 @@
 //   to-do, marks an open one done with a pull request and its head (on the page of a pull request: that pull request at
 //   the head the hub keeps; on the task: the pull request the person names, whose head is read from the hub), drops
 //   an open one (a person only; behind the confirmation of destructive changes, C13), and opens a done or dropped one
-//   again ("Reopen", a person only, after a confirmation). A reader sees the list without controls. The hub decides every right again and answers the to-do as it stored it; a refusal is said in words.
+//   again ("Reopen", a person only, after a confirmation). A reader sees the list without controls. The hub decides
+//   every right again and answers the to-do as it stored it; a refusal is said in words.
 // - A session of the task marks its to-dos done through the operation of the platform, never here.
 import '../../core/i18n/lazy/records';
 import '../../core/i18n/lazy/merge';
@@ -104,6 +108,23 @@ function useWriteError(): (code: string) => string {
       : error(code).title;
 }
 
+type Translate = ReturnType<typeof useI18n>['t'];
+
+/** The words of a review's to-do, which has no text of its own (#2413): its review run (when the hub named it), the
+ *  position of its finding and its class - only a task to-do opens a to-do. */
+function findingWords(t: Translate, row: TodoRow): string {
+  const facts = { position: row.todo.finding_position ?? '', class: t('records.class.task_todo') };
+  return row.run === undefined
+    ? t('records.todo.finding.no_run', facts)
+    : t('records.todo.finding', { ...facts, run: row.run });
+}
+
+/** How a row names its to-do in a menu or dialog: its text, a review's finding, else that it does not open. */
+export function todoName(t: Translate, row: TodoRow): string {
+  if (row.text !== null) return row.text;
+  return row.todo.origin === 'review' ? findingWords(t, row) : t('records.todo.sealed');
+}
+
 /** Runs a write and turns a refusal with a reason into that reason's code (`useWriteError`). */
 async function withReason<T>(write: () => Promise<T>): Promise<T> {
   try {
@@ -112,6 +133,31 @@ async function withReason<T>(write: () => Promise<T>): Promise<T> {
     const reason = todoErrorReason(caught);
     throw reason === null ? caught : new SendError(reason);
   }
+}
+
+/** Whether a row shows a review's finding in place of a text (#2413). */
+const showsFinding = (row: TodoRow): boolean => row.text === null && row.todo.origin === 'review';
+
+/** A review's to-do in place of a text (#2413): its finding in words and, when the hub names the repository, the link
+ *  to the page of its pull request, where the record shows the finding - the row's one link there (the origin cell
+ *  names the pull request without a link). */
+function FindingText({ row }: { readonly row: TodoRow }) {
+  const { t } = useI18n();
+  const pull = row.todo.pull;
+  return (
+    <span className="flex min-w-0 flex-col" data-testid="todos.finding" data-run={row.run ?? ''}>
+      <span className="[overflow-wrap:anywhere]">{findingWords(t, row)}</span>
+      {pull !== null && pull.repo !== null && (
+        <Link
+          className={LINK}
+          to={deepLinkPath({ repo: pull.repo, number: pull.number })}
+          data-testid="todos.finding.pull"
+        >
+          {t('records.todo.finding.open')}
+        </Link>
+      )}
+    </span>
+  );
 }
 
 function useColumns(): readonly Column<Item>[] {
@@ -123,7 +169,9 @@ function useColumns(): readonly Column<Item>[] {
       kind: 'title',
       cell: ({ row, left }) => (
         <span className="flex min-w-0 flex-col gap-1">
-          {row.text === null ? (
+          {showsFinding(row) ? (
+            <FindingText row={row} />
+          ) : row.text === null ? (
             <span className="text-gray-600" data-testid="todos.sealed">
               {t('records.todo.sealed')}
             </span>
@@ -145,14 +193,11 @@ function useColumns(): readonly Column<Item>[] {
         return (
           <span className="flex min-w-0 flex-col" data-testid="todos.origin" data-origin={row.todo.origin}>
             <span>{t(`records.origin.${row.todo.origin}`)}</span>
+            {/* only a review's to-do names a pull request (`task_todo_item_review`); its finding holds the link */}
             {pull !== null && pull.repo !== null && (
-              <Link
-                className={LINK}
-                to={deepLinkPath({ repo: pull.repo, number: pull.number })}
-                data-testid="todos.origin.pull"
-              >
+              <span className="[overflow-wrap:anywhere]" data-testid="todos.origin.name">
                 {pullLabel({ repo: pull.repo, number: pull.number })}
-              </Link>
+              </span>
             )}
             {pull !== null && pull.repo === null && (
               <span data-testid="todos.origin.number">{t('records.todo.pull_number', { number: pull.number })}</span>
@@ -201,7 +246,7 @@ function useColumns(): readonly Column<Item>[] {
       kind: 'menu',
       cell: ({ row, writer, act }) => {
         if (!writer) return null;
-        const name = row.text ?? t('records.todo.sealed');
+        const name = todoName(t, row);
         if (row.todo.state !== 'open')
           return (
             <RowMenu
@@ -330,7 +375,7 @@ function DoneDialog({
       errorText={errorText}
     >
       <p className="text-sm" data-testid="todos.done.text">
-        {row.text ?? t('records.todo.sealed')}
+        {todoName(t, row)}
       </p>
       <label className={FORM_LABEL} htmlFor={field}>
         {t('records.todo.done.pull')}
@@ -377,7 +422,7 @@ function DropDialog({
       errorText={errorText}
     >
       <p className="text-sm" data-testid="todos.drop.question">
-        {t('records.todo.drop.question', { text: row.text ?? t('records.todo.sealed') })}
+        {t('records.todo.drop.question', { text: todoName(t, row) })}
       </p>
     </ActionDialog>
   );
@@ -410,7 +455,7 @@ function ReopenDialog({
       errorText={errorText}
     >
       <p className="text-sm" data-testid="todos.reopen.question">
-        {t('records.todo.reopen.question', { text: row.text ?? t('records.todo.sealed') })}
+        {t('records.todo.reopen.question', { text: todoName(t, row) })}
       </p>
     </ActionDialog>
   );

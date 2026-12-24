@@ -436,6 +436,7 @@ The details this concept left open, decided in its sense when the list was built
 - The queue is `hub.release_todos_due`, one row per repository, written while the switch `task_todos` is on and as the last write of the transaction that changes what a count depends on.
   Those are a change of a task's count of open to-dos, a stage row that is new or whose state changed, a new task link of a merged pull request, and a release pull request that is new or whose state, base or head changed.
   The job `records.contained` counts every open release pull request of a queued repository in one statement, the oldest request first, and marks the row counted only when no newer request came during its count.
+  Every request raises a counter of the row, and the mark compares that counter, not the request time, so a second request with the same time during a count stays open as well.
   A release pull request that is no longer open keeps its last count; the count holds nothing, and nothing reads it for a merge or a release.
   While the switch is off, nothing writes or reads the queue and no statement of any path changes.
 - A repository's own release gate keeps reading the release records people write by hand (section "What stays on GitHub").
@@ -534,6 +535,9 @@ What the web client decides for the page and for the list of a task (behind `pul
   So the page reads the session's events to their start, whatever the store already holds, and opens the text only when they hold exactly one candidate; a walk that hit its bound or failed opens none.
   An `operation_id` of the verdict in the record's answer would close this; the contract of the records does not carry it yet.
 - A finding is shown by its position, class, harm and to-do, because the sealed parameters hold no words of a finding.
+- A to-do of a review has no text of its own: the list names its finding instead, by the review run, the finding's position and its class (always a task to-do), with a link to the page of its pull request, where the record shows the finding; it never says that a text cannot be opened.
+  That link is the row's only link to the page of that pull request: the origin then names the pull request without a link.
+  The run comes from the hub's answer of the task's list (`review_runs`, by record); without it, from an older hub, the finding is named without the run.
 - The text of a to-do is read as "How the to-do list is built" names it: a person's to-do the event `task.todo` of the task's workgroup whose `ref` is the to-do, a session's the `operation.params` of its `task.todo_add`.
   Only the writer that created the to-do counts: the author of the `task.todo` is the to-do's `created_by`, the `task.todo_add` is one of the to-do's session; of that writer's events the earliest counts, and when they carry different words the to-do has no text.
   A session's to-do is named by the operation ID of its `task.todo_add`, so the event found is its text; a person's to-do names no event, so its text opens only after the walk read the task's events to their start.
@@ -565,6 +569,7 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
 - A finding in an answer: `record_id`, `position`, `class`, `harm` (only for a merge blocker), `todo_id`.
 - A to-do in an answer: `id`, `task_id`, `position`, `origin`, `record_id` and `finding_position` of a review's to-do, `pull` (the pull request of origin), `session_id`, `created_by`, `created_at`, `state`, `state_at`, `done` (pull request, head, and the session or person that marked it; null unless done), `dropped_by`.
   The route names a repository by `owner/name`.
+  The answer of the task's list adds `review_runs`: the run of each review record its to-dos came from, by the record's ID (#2413).
 - A change of a to-do (done, dropped, open again) and a new one name the organization and the task beside the to-do; a to-do of another task or organization is not found.
 - A page holds 50 rows and the cursor of the next one: the time and ID of the last record, the position of the last to-do of a task, the ID of the last to-do a pull request left.
 - The stored decision in an answer (`decision`, built, `contracts/api/pull.response.json`): null without a row, else `head_sha`, `assessed_sha`, `verdict`, `blockers`, `rule_version`, `assessed_at`, `facts_built_at`, `source_changed_at`, `on_head` and `covers`.

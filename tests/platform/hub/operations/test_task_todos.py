@@ -464,6 +464,47 @@ def test_the_todos_a_pull_request_left_for_members_only(ops: Ops) -> None:
     assert ops.scene.reader.browser.get(f"/v1/orgs/{ops.desk.org}/pulls/example-org/other/1/todos").status_code == 404
 
 
+def test_the_tasks_list_names_the_run_of_each_review_record_and_a_sessions_list_does_not(ops: Ops) -> None:
+    """#2413: the route of the task's list answers `review_runs`, the run of the review record each review to-do of the
+    page came from, by the record's ID; a person's to-do adds no entry; the result of `task.todo_list` carries no such
+    field (its contract is the guest's)."""
+    task, session = ops.session()
+    repo = _repo(ops)
+    stored: list[store.Stored] = []
+    with ops.hub.app.state.hub.pool.connection() as connection:
+        for run in (1, 2):
+            new = NewRecord(
+                org=UUID(ops.desk.org),
+                wg=UUID(ops.desk.wg),
+                repo=UUID(repo),
+                number=NUMBER,
+                kind="review",
+                head=HEAD,
+                session=UUID(session),
+                task=UUID(task),
+                at=ops.hub.clock(),
+                run=run,
+                passes=1,
+                models=("model-one",),
+                findings=(Finding("task_todo"),),
+            )
+            stored.append(store.insert_record(connection, new, todo_task=UUID(task)))
+    ops.scene.writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()})
+    response = ops.scene.reader.browser.get(f"/v1/tasks/{task}/todos")
+    assert response.status_code == 200, response.text
+    listed = response.json()
+    assert [(todo["origin"], todo["record_id"]) for todo in listed["todos"]] == [
+        ("review", str(stored[0].record.id)),
+        ("review", str(stored[1].record.id)),
+        ("person", None),
+    ]
+    assert listed["review_runs"] == {str(stored[0].record.id): 1, str(stored[1].record.id): 2}
+    assert ops.scene.reader.browser.get(f"/v1/tasks/{task}/todos", params={"after": 2}).json()["review_runs"] == {}
+    _, answer = _register(ops, session, "task.todo_list", task_todo={})
+    assert len(answer["todo"]["todos"]) == 3
+    assert "review_runs" not in answer["todo"]
+
+
 def test_the_todos_of_a_pull_request_of_a_repository_read_only_for_the_overview_are_not_found(ops: Ops) -> None:
     repo = _repo(ops)
     path = f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/todos"

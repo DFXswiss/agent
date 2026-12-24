@@ -1,5 +1,6 @@
 """The count of open to-dos of the tasks a release pull request contains (docs/platform/pull-request-records.md,
-"Releases"; migration `20261224090000_release_todos_due`), behind the switch `task_todos`.
+"Releases"; migrations `20261224090000_release_todos_due` and `20261224090001_release_todos_due_requests`), behind the
+switch `task_todos`.
 
 The count is information only: open to-dos never hold a release, and nothing reads `hub.core_pull.contained_open_todos`
 for a merge or a release (the merge assessment and the stored decision name neither the column nor this module). The
@@ -15,7 +16,8 @@ the release from `staging` into `main` contains it). The tasks it contains are t
 **The queue** (`hub.release_todos_due`, one row per repository): while the switch is on, the transaction that changes
 what a count depends on queues its repository after its last write of a task, a pull request or a link - the lock
 order of every writer, the task's row, then the pull request's row, then the queue's row - in one statement each
-(`ON CONFLICT` on the key: a new request time, open again):
+(`ON CONFLICT` on the key: a new request time, the counter of requests `requests` one higher, open again; a new row
+starts at 0):
 
 - `TASK`: a change of a task's count of open to-dos (`agent_hub.records.store`): every repository the task has a link
   in (`core_pull_task_task`);
@@ -29,16 +31,18 @@ order of every writer, the task's row, then the pull request's row, then the que
 Off, none of them runs: the callers pass `on(switches)` as a flag and run not one statement more.
 
 **The job** `records.contained` (`count`, every `PASS_SECONDS`, only while the switch is on) reads at most `TAKE` open
-rows, the oldest request first (`DUE`, index `release_todos_due_open`), and counts each repository in a short
-transaction of its own: a try lock of the repository (`CLAIM`, a transaction-level advisory lock that no writer takes,
-so two hub processes never count one repository at once and no writer waits for it), the count of every open release
-pull request of the repository in one statement that writes only a changed count (`COUNT`: the open release pull
-requests by `core_pull_open_release`, the outstanding stages of their base by `core_pull_stage_outstanding`, each pull
-request and its links by their keys, the tasks by their primary key), and the mark (`DONE`): counted only when the
-row's request time is still the one it read, so a request that came during the count stays open and is counted by the
-next pass. The queue's row is written after the pull request's rows, as by every writer, so no cycle of locks forms; a
-lock on the queue's row before the count (`FOR UPDATE SKIP LOCKED`) would be taken before the pull request's rows,
-against that order. A release pull request that is no longer open keeps its last count: nothing resets it.
+rows with their counter, the oldest request first (`DUE`, index `release_todos_due_open`), and counts each repository in
+a short transaction of its own: a try lock of the repository (`CLAIM`, a transaction-level advisory lock that no writer
+takes, so two hub processes never count one repository at once and no writer waits for it), the count of every open
+release pull request of the repository in one statement that writes only a changed count (`COUNT`: the open release
+pull requests by `core_pull_open_release`, the outstanding stages of their base by `core_pull_stage_outstanding`, each
+pull request and its links by their keys, the tasks by their primary key), and the mark (`DONE`): counted only when the
+row's counter is still the one it read, so a request that came during the count stays open and is counted by the next
+pass - also one with the same request time as the one read (two writers on one clock, a coarse clock), which a
+comparison of request times would take for the request already counted. `requested_at` only orders the open rows. The
+queue's row is written after the pull request's rows, as by every writer, so no cycle of locks forms; a lock on the
+queue's row before the count (`FOR UPDATE SKIP LOCKED`) would be taken before the pull request's rows, against that
+order. A release pull request that is no longer open keeps its last count: nothing resets it.
 """
 
 from __future__ import annotations
@@ -55,9 +59,13 @@ PASS_SECONDS = 10.0
 TAKE = 50
 """Repositories counted per pass at most: three statements each, every one within the bound."""
 
-_UPSERT: LiteralString = " ON CONFLICT (repo_id) DO UPDATE SET requested_at = EXCLUDED.requested_at, counted_at = NULL"
+_UPSERT: LiteralString = (
+    " ON CONFLICT (repo_id) DO UPDATE SET requested_at = EXCLUDED.requested_at, requests = q.requests + 1,"
+    " counted_at = NULL"
+)
+"""A request of a queued repository: the newest request time, the counter one higher, open again (`DONE`)."""
 TASK: LiteralString = (
-    "INSERT INTO hub.release_todos_due (repo_id, org_id, requested_at) SELECT r.id, r.org_id, %(now)s"
+    "INSERT INTO hub.release_todos_due AS q (repo_id, org_id, requested_at) SELECT r.id, r.org_id, %(now)s"
     " FROM hub.core_repo r WHERE r.id IN (SELECT x.repo_id FROM hub.core_pull_task x WHERE x.task_id = %(task)s)"
     " ORDER BY r.id" + _UPSERT
 )
@@ -65,12 +73,12 @@ TASK: LiteralString = (
 primary key), in the order of their keys, so two writers that queue several repositories lock their rows in one order:
 a change of the task's count of open to-dos."""
 REPO: LiteralString = (
-    "INSERT INTO hub.release_todos_due (repo_id, org_id, requested_at) SELECT r.id, r.org_id, %(now)s"
+    "INSERT INTO hub.release_todos_due AS q (repo_id, org_id, requested_at) SELECT r.id, r.org_id, %(now)s"
     " FROM hub.core_repo r WHERE r.id = %(repo)s" + _UPSERT
 )
 """The repository (primary key): a stage row or a release pull request of it changed."""
 LINKED: LiteralString = (
-    "INSERT INTO hub.release_todos_due (repo_id, org_id, requested_at) SELECT p.repo_id, p.org_id, %(now)s"
+    "INSERT INTO hub.release_todos_due AS q (repo_id, org_id, requested_at) SELECT p.repo_id, p.org_id, %(now)s"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s AND p.state = 'merged'"
     " WHERE r.org_id = %(org)s AND r.full_name = %(name)s AND r.unlisted_at IS NULL AND r.coordinated" + _UPSERT
 )
@@ -78,9 +86,9 @@ LINKED: LiteralString = (
 `core_pull_repo_id_number_key`): a new task link of it; nothing for a pull request that is not merged, that the hub
 has not read yet, or of a repository the hub does not coordinate (the records' scope, a listed coordinated one)."""
 DUE: LiteralString = (
-    "SELECT repo_id, requested_at FROM hub.release_todos_due WHERE counted_at IS NULL ORDER BY requested_at LIMIT %s"
+    "SELECT repo_id, requests FROM hub.release_todos_due WHERE counted_at IS NULL ORDER BY requested_at LIMIT %s"
 )
-"""The open rows, the oldest request first (`release_todos_due_open`)."""
+"""The open rows with their counter of requests, the oldest request first (`release_todos_due_open`)."""
 CLAIM: LiteralString = (
     "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('release_todos_due:' || %s::text, 0))"
 )
@@ -102,9 +110,10 @@ COUNT: LiteralString = (
 """The count of every open release pull request of the repository, written only where it changed."""
 DONE: LiteralString = (
     "UPDATE hub.release_todos_due SET counted_at = %(now)s"
-    " WHERE repo_id = %(repo)s AND requested_at = %(requested)s AND counted_at IS NULL"
+    " WHERE repo_id = %(repo)s AND requests = %(requests)s AND counted_at IS NULL"
 )
-"""The row counted, only while its request is the one the count read (primary key)."""
+"""The row counted, only while its counter of requests is the one the count read (primary key): a request during the
+count, also one with the same time, raised it and keeps the row open."""
 RELEASE_FIELDS = ("state", "base", "head")
 """The columns of a release pull request whose change changes what it contains or whether it is counted."""
 
@@ -144,15 +153,15 @@ def queue_linked(connection: Any, org: UUID, pull: tuple[str, int], now: Any) ->
     connection.execute(LINKED, {"org": org, "name": pull[0].lower(), "number": pull[1], "now": now})
 
 
-def count_one(connection: Any, repo: UUID, requested: Any, now: Any) -> bool | None:
+def count_one(connection: Any, repo: UUID, requests: int, now: Any) -> bool | None:
     """Count the repository's open release pull requests and mark its row counted, in the caller's transaction (module
-    docstring, "The job"): None when another hub process counts it, else whether the row was marked (False: a newer
-    request came, the row stays open)."""
+    docstring, "The job"): `requests` the row's counter as `DUE` read it; None when another hub process counts it, else
+    whether the row was marked (False: a newer request came, the row stays open)."""
     claimed = connection.execute(CLAIM, (repo,)).fetchone()
     if claimed is None or not claimed[0]:
         return None
     connection.execute(COUNT, {"repo": repo})
-    return bool(connection.execute(DONE, {"repo": repo, "requested": requested, "now": now}).rowcount)
+    return bool(connection.execute(DONE, {"repo": repo, "requests": requests, "now": now}).rowcount)
 
 
 def run_pass(context: Any, take: int = TAKE) -> int:
@@ -160,9 +169,9 @@ def run_pass(context: Any, take: int = TAKE) -> int:
     with transaction(context.pool) as connection:
         due = connection.execute(DUE, (take,)).fetchall()
     counted = 0
-    for repo, requested in due:
+    for repo, requests in due:
         with transaction(context.pool) as connection:
-            if count_one(connection, repo, requested, context.clock()) is not None:
+            if count_one(connection, repo, requests, context.clock()) is not None:
                 counted += 1
     return counted
 
