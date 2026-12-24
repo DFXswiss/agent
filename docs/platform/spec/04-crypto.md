@@ -697,7 +697,7 @@ The reference functions are `agent_hub.deploy.mailbox` and `agent_hub.deploy.ssh
 
 ### 4.5 Device request and response **(new)**
 
-Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code; the GitHub approval of a release `github.release_review` of ADR-1821 section 7, whose signed body the device verifies itself):
+Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code; the GitHub approval of a release `github.release_review` of ADR-1821 section 7, which goes to a central executor only and whose signed body that executor verifies itself):
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.

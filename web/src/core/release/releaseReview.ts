@@ -1,8 +1,9 @@
 // The GitHub approval that goes with a release approval (ADR-1821 section 7): the request `github.release_review`, sealed
-// to a device that submits the approving person's review of exactly the released commit through that person's own
-// connected account. It holds the release text, the approval's signature and the approval key's point - what the device
-// verifies itself before it writes. It is never posted on its own: `releaseApproval.send` hands the envelope in with the
-// approval, and the hub releases it only with the approval that orders the merge.
+// to the platform's central executor (ADR-538), which submits the approving person's review of exactly the released
+// commit through that person's own connected account. It holds the release text, the approval's signature and the
+// approval key's point - what the executor verifies itself before it writes. It is never posted on its own:
+// `releaseApproval.send` hands the envelope in with the approval, and the hub releases it only with the approval that
+// orders the merge.
 import { b64uEncode } from '../encoding/b64u';
 import type { Envelope } from '../crypto/request';
 import { isRecord } from '../registry';
@@ -37,16 +38,12 @@ registerKind(RELEASE_REVIEW, {
     (body.login === undefined || matches(body.login, LOGIN_RE)),
 });
 
-/** The sealed request for a signed approval, to a device that may read the person's credentials by the verified logs:
- *  the one the hub prefers, else the first online one in the hub's order, else the first of the others (it may come
- *  back in the request's lifetime); null when no device can give the GitHub approval. */
+/** The sealed request for a signed approval, to the central executor the hub prefers, if the verified logs confirm its
+ *  keys; null when none is online. Never to another device the hub lists: no runner device gives the GitHub approval,
+ *  and a device that is no central executor refuses the request itself. */
 export async function sealReview(context: RequestsContext, signed: Signed): Promise<Envelope | null> {
-  const { devices, preferred } = await devicesFor(context, 'release_review', { wg: signed.wg });
-  const able = devices.filter((device) => device.can.includes('release_review'));
-  const byPresence = [...able.filter((device) => device.online), ...able.filter((device) => !device.online)];
-  const order = [...(preferred === null ? [] : [preferred]), ...byPresence.map((device) => device.device_id)];
-  const device = order.find((id) => deviceKeys(context.store, id) !== null);
-  if (device === undefined) return null;
+  const { preferred: device } = await devicesFor(context, 'release_review', { wg: signed.wg });
+  if (device === null || deviceKeys(context.store, device) === null) return null;
   const body = {
     text: signed.proposal.request.text,
     signature: signed.signature,
@@ -60,9 +57,9 @@ export const GITHUB_STATES = ['waiting', 'given', 'refused'] as const;
 /** The GitHub approval of an ordered release as the hub answers it (`github_approval`). */
 export interface GithubApproval {
   readonly state: (typeof GITHUB_STATES)[number];
-  /** Why no device gave it; null unless refused. */
+  /** Why it was not given; null unless refused. */
   readonly reason: string | null;
-  /** When the device answered; null while none did. */
+  /** When the central executor answered; null while it did not. */
   readonly at: string | null;
 }
 

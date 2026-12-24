@@ -1957,7 +1957,7 @@ audit row.
 - Table: `release_review` (ADR-1821 section 7, migration `20261224102037_release_review`)
   - Columns: `release_id` PK → `release_request`, `org_id`, `wg_id`, `request_id` UNIQUE (the `device_request` of kind `github.release_review`), `merge_request_id` UNIQUE, `person_id`, `device_id`,
     `outcome` NULL CHECK in (`given`,`review_not_connected`,`review_no_access`,`review_refused`,`review_stale`,`review_invalid`,`review_unreachable`), `outcome_at` NULL (set with it), `created_at`
-  - Notes: the GitHub approval the ordering release approval released; the outcome is set once, a request that ended without one keeps it NULL; never deleted (E-66).
+  - Notes: the GitHub approval the ordering release approval released; `device_id` is the central executor it was released to; the outcome is set once, a request that ended without one keeps it NULL; never deleted (E-66).
     An approval given again after a merge request refused for want of the GitHub approval replaces the row's request, merge request, person, device and outcome; `row_history` keeps the earlier ones.
 - Table: `device_response`
   - Columns: (`request_id`,`seq`) PK, `envelope` text, `created_at`

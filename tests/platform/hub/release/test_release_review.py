@@ -1,7 +1,8 @@
 """U-HUB-release (ADR-1821 section 7, amendment of 2026-12-24): the approval that orders a release merge releases, in
 the same transaction, exactly one sealed device request `github.release_review`; a refused approval and one that orders
-nothing release none, and no other route takes the kind. The merge executor waits for GitHub's approval for a bounded
-time and ends a definite failure of the device with its reason.
+nothing release none, and no other route takes the kind. Only a central executor is offered the request, stores it and
+answers it: a runner device of the platform and a device of an organization are refused. The merge executor waits for
+GitHub's approval for a bounded time and ends a definite failure of the review with its reason.
 
 Red on the old state: the body took no `review`, and a release whose only failing criterion was `approvals_missing` was
 refused `assessment_failed` at once."""
@@ -15,13 +16,16 @@ import psycopg
 import pytest
 
 from agent_core.signing import b64url_encode
+from agent_hub.central import store as central_store
 from agent_hub.device.features import RELEASE_REVIEW as FEATURE
 from agent_hub.merging import executor, policy
 from agent_hub.release import gate, review
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.credentials.support import Desk as Sealer
-from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.merging.support import VERSION, Engine, Writer, grant
+from tests.platform.hub.model_credentials.test_store import executor as central_executor
+from tests.platform.hub.model_credentials.test_store import runner
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.release.support import (
     HEAD,
     approve,
@@ -45,13 +49,15 @@ def required(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
 
 
 class Release:
-    """The scene's writer with a release grant, a proposed release text and a device that gives GitHub approvals."""
+    """The scene's writer with a release grant, a proposed release text and a central executor that gives GitHub
+    approvals (`device`; with `central` False there is none, and `device` is the organization's)."""
 
-    def __init__(self, checkpoints: Checkpoints) -> None:
+    def __init__(self, checkpoints: Checkpoints, *, central: bool = True) -> None:
         self.checkpoints = checkpoints
         scene_release(checkpoints)
         self.writer = checkpoints.scene.writer
-        self.device = checkpoints.scene.device
+        self.sealer = Sealer(checkpoints.scene.world, checkpoints.outbox.fleet, checkpoints.scene)
+        self.device = central_executor(self.sealer) if central else checkpoints.scene.device
         assert grant(checkpoints, self.writer.id, base="main", release=True)[0] == 200
         _mailbox, self.target = configure_mailbox(checkpoints)
         self.desk, self.hub = checkpoints.outbox.desk, checkpoints.outbox.hub
@@ -59,14 +65,20 @@ class Release:
         self.text = release_text(self.hub.clock())
         self.seq, self.signed = self.target.propose(self.text)
         self.announce([FEATURE])
-        world = checkpoints.scene.world
-        self.sealer = Sealer(world, Fleet(world), checkpoints.scene)
 
-    def announce(self, features: list[str]) -> None:
-        self.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", features, self.device.id)
+    def announce(self, features: list[str], device: Actor | None = None) -> None:
+        announced = ["central.requests", *features]
+        self.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", announced, (device or self.device).id)
 
-    def sealed(self, kind: str = KIND, **header: Any) -> Any:
-        return self.sealer.request(self.writer, self.device, kind, **header)
+    def sealed(self, kind: str = KIND, *, to: Actor | None = None, **header: Any) -> Any:
+        return self.sealer.request(self.writer, to or self.device, kind, **header)
+
+    def offered(self) -> tuple[list[str], str | None]:
+        """The devices the hub offers the approving person for the review, and the preferred one."""
+        query = {"purpose": "release_review", "wg": str(self.checkpoints.scene.wg)}
+        found = self.writer.browser.get("/v1/me/devices", params=query).json()
+        assert all(item["in_wg"] for item in found["devices"])
+        return [item["device_id"] for item in found["devices"]], found["preferred"]
 
     def approve(self, sealed: Any = None, **options: Any) -> tuple[int, Any]:
         key = options.pop("key", None) or enroll(self.checkpoints, self.writer.id)
@@ -184,12 +196,83 @@ def test_a_review_the_hub_refuses_refuses_the_whole_approval(checkpoints: Checkp
     tampered["header"]["kind"] = "github.connect"
     assert release.approve(tampered)[0] in (400, 401)
     assert release.approve(release.sealed("github.connect")) == (400, {"error": "header_invalid"})
-    release.announce([])  # an older runner
+    release.announce([])  # an older central executor
     status, body = release.approve(release.sealed())
     assert (status, body["error"], body["detail"]) == (409, "peer_outdated", {"devices": [release.device.id]})
     assert release.requests() == []
     assert release.desk.rows("SELECT count(*) FROM hub.release_approval") == stored
     assert release.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+
+
+def _others(release: Release) -> list[Actor]:
+    """A runner device of the platform and a device of the organization, both online, announcing everything."""
+    others = [runner(release.sealer), release.checkpoints.scene.device]
+    for device in others:
+        release.announce([FEATURE], device)
+    return others
+
+
+def test_only_a_central_executor_is_offered_for_the_review(checkpoints: Checkpoints) -> None:
+    """Red on the old state: a device of an organization, and without an executor a runner device, was preferred."""
+    release = Release(checkpoints)
+    _others(release)
+    assert release.offered() == ([release.device.id], release.device.id)
+    release.desk.execute(
+        "UPDATE hub.device_presence SET last_heartbeat_at = %s WHERE device_id = %s",
+        release.hub.clock() - timedelta(hours=1),
+        release.device.id,
+    )
+    assert release.offered() == ([release.device.id], None)  # offline: nobody takes its place
+    release.announce([])
+    assert release.offered() == ([], None)
+
+
+def test_no_runner_device_takes_the_review(checkpoints: Checkpoints, required: int) -> None:
+    """Neither a runner device of the platform nor a device of an organization: the whole approval is refused and
+    nothing is stored. Red on the old state: both took it."""
+    release = Release(checkpoints)
+    for _ in range(required - 1):
+        assert release.approve()[0] == 200
+    stored = release.desk.rows("SELECT count(*) FROM hub.release_approval")
+    for device in _others(release):
+        status, body = release.approve(release.sealed(to=device))
+        assert (status, body["error"]) == (403, "device_not_assigned"), body
+    assert release.requests() == []
+    assert release.desk.rows("SELECT count(*) FROM hub.release_approval") == stored
+    assert release.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+
+
+def test_without_a_central_executor_the_approval_goes_on_without_the_review(
+    checkpoints: Checkpoints, required: int
+) -> None:
+    release = Release(checkpoints, central=False)
+    others = _others(release)
+    assert release.offered() == ([], None)
+    for _ in range(required - 1):
+        assert release.approve()[0] == 200
+    for device in others:
+        status, body = release.approve(release.sealed(to=device))
+        assert (status, body["error"], body["detail"]) == (409, "conflict", {"reason": "central_unavailable"})
+    assert release.requests() == []
+    status, body = release.approve()
+    assert (status, body["state"], body["github_approval"]) == (200, "ordered", None)
+
+
+def test_a_device_that_is_no_executor_any_more_neither_reads_nor_answers_the_review(
+    checkpoints: Checkpoints, required: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    request_id = envelope["header"]["id"]
+    client = checkpoints.client(release.device)
+    answer = release.sealer.response(release.device, release.writer, request_id, KIND, final=True)
+    with monkeypatch.context() as patched:
+        patched.setattr(central_store, "is_executor", lambda *_arguments: False)
+        assert error(client.get(f"/v1/device/requests/{request_id}"))[0] == 404
+        body = {"envelope": answer, "outcome": "given"}
+        assert error(client.post(f"/v1/device/requests/{request_id}/responses", json=body))[0] == 404
+    assert release.shown()["state"] == "waiting"
+    assert release.answer(envelope, "given") == (200, {})
 
 
 def test_no_other_route_takes_the_kind(checkpoints: Checkpoints) -> None:
@@ -278,7 +361,7 @@ def test_a_passing_assessment_still_waits_for_the_ordered_review(checkpoints: Ch
 
 
 def test_without_an_ordered_review_it_waits_until_an_approval_counts(checkpoints: Checkpoints, required: int) -> None:
-    """An older browser, or no device: the facts show no approval, so GitHub would refuse the write as well."""
+    """An older browser, or no executor: the facts show no approval, so GitHub would refuse the write as well."""
     release = Release(checkpoints)
     release.ordered(required, sealed=False)
     writer = Writer()
@@ -334,7 +417,7 @@ def test_a_given_approval_the_facts_never_count_ends_after_the_grace(checkpoints
 
 
 def test_an_old_outcome_does_not_make_the_request_due_in_every_pass(checkpoints: Checkpoints, required: int) -> None:
-    """The device failed, somebody else approved, and the workgroup asks for one approval more: only new facts are
+    """The review failed, somebody else approved, and the workgroup asks for one approval more: only new facts are
     assessed again, never the same ones pass after pass."""
     release = Release(checkpoints)
     assert release.answer(release.ordered(required), "review_no_access") == (200, {})
@@ -349,7 +432,7 @@ def test_an_old_outcome_does_not_make_the_request_due_in_every_pass(checkpoints:
 
 
 def _again(release: Release, outcome: str | None, required: int) -> Any:
-    """A release whose review ended with `outcome` (None: no device answered) and whose merge request was refused."""
+    """A release whose review ended with `outcome` (None: nobody answered) and whose merge request was refused."""
     envelope = release.ordered(required)
     if outcome is None:
         release.hub.clock.advance(executor.REVIEW_WAIT_SECONDS)
@@ -395,7 +478,7 @@ def test_after_a_failure_the_same_release_is_approved_again(
 
 
 def test_an_approval_given_again_without_a_review_shows_none(checkpoints: Checkpoints, required: int) -> None:
-    """No device this time: the page asks for the approval at GitHub instead of showing the failure from before."""
+    """No executor this time: the page asks for the approval at GitHub instead of showing the failure from before."""
     release = Release(checkpoints)
     _again(release, "review_not_connected", required)
     status, body = release.approve()

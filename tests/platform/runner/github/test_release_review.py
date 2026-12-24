@@ -1,7 +1,8 @@
 """U-RUN-github: `github.release_review` (05-runner.md section 11.1, ADR-1821 section 7) through the real request frame:
-the device writes one approving review of exactly the released commit through the person's own account, and nothing at
-all unless the person signed the request and every check of the text, the passkey signature, the account and the pull
-request holds; an unclear answer of GitHub never leads to a second review.
+the central executor writes one approving review of exactly the released commit through the person's own account, and
+nothing at all unless the person signed the request and every check of the text, the passkey signature, the account and
+the pull request holds; an unclear answer of GitHub never leads to a second review. A device no central certificate
+names refuses the request.
 
 Red on the old state: the kind had no handler (`failed`, `upstream_error`)."""
 
@@ -13,6 +14,7 @@ import json
 import struct
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -26,9 +28,11 @@ from agent_runner.crypto.deploysig import sshsig
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.github import release_review, release_text
 from agent_runner.github.client import GitHubOptions
+from agent_runner.model import gateways
 from agent_runner.requests.service import service_for
 from agent_runner.sync.http import HubTransportError
 
+from ..central.kit import DEVICE, central, certificate
 from ..credentials.kit import ALICE, WALL, Env, github_body, kit_env, make_record, seal_request
 from ..reconcile.rig import HUB_URL
 from ..requests.test_agents import agent_world
@@ -124,12 +128,27 @@ class GitHub:
         return httpx.Response(200, json=answers[path])
 
 
-def run(dsn: str, github: GitHub, body: Json, *, record: Json | None = None, **request: Any) -> tuple[Json, str | None]:
-    """Process one request; the device's answer and the plain outcome it posted beside it."""
+def named(env: Env) -> Json | None:
+    """The desired state of the last reconcile: a valid central certificate names this device."""
+    return central(env, DEVICE)
+
+
+def run(
+    dsn: str,
+    github: GitHub,
+    body: Json,
+    *,
+    record: Json | None = None,
+    desired: Callable[[Env], Json | None] = named,
+    **request: Any,
+) -> tuple[Json, str | None]:
+    """Process one request on a central executor (`desired`); its answer and the plain outcome it posted beside it."""
     found: list[tuple[Json, str | None]] = []
 
     async def main() -> None:
         async with kit_env(dsn, agent_world(), github_url="https://github.mock") as env:
+            sessions = SimpleNamespace(env=SimpleNamespace(desired=desired(env)))
+            patched.setattr(gateways, "running_service", lambda _context: sessions)
             env.context.config.hub_url = HUB_URL
             env.context.github_options = GitHubOptions(wall=lambda: WALL, transport=httpx.MockTransport(github))
             await env.add_ck()
@@ -142,7 +161,8 @@ def run(dsn: str, github: GitHub, body: Json, *, record: Json | None = None, **r
             service.sync.wall = lambda: github.now
             found.append(await process(env, body, **request))
 
-    asyncio.run(main())
+    with pytest.MonkeyPatch.context() as patched:
+        asyncio.run(main())
     return found[0]
 
 
@@ -175,6 +195,27 @@ def test_one_review_of_exactly_the_released_commit_through_the_persons_account(s
     answer = run(store_dsn, github, body_of(release()))
     assert answer == ({"step": "done", "outcome": "given", "login": "octo-user"}, "given")
     assert github.written == [{"event": "APPROVE", "commit_id": HEAD}]
+
+
+@pytest.mark.parametrize(
+    "desired",
+    [
+        pytest.param(central, id="no certificate"),
+        pytest.param(lambda _env: None, id="before the first reconcile"),
+        pytest.param(
+            lambda env: {"central": {"certificates": [certificate(env, DEVICE, root="alice")]}},
+            id="a certificate the root did not sign",
+        ),
+        pytest.param(lambda env: central(env, executor=True), id="the hub's word alone"),
+    ],
+)
+def test_a_device_that_is_no_central_executor_refuses(store_dsn: str, desired: Callable[[Env], Json | None]) -> None:
+    """A runner device submits no review, although the person's account is connected and everything else holds: no
+    outcome, so an approval given by hand still counts. Red on the old state: every device submitted it."""
+    github = GitHub()
+    answer = run(store_dsn, github, body_of(release()), desired=desired)
+    assert answer == ({"step": "failed", "code": "forbidden"}, None)
+    assert github.calls == []
 
 
 def test_an_approval_that_stands_already_is_the_result(store_dsn: str) -> None:

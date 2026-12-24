@@ -75,6 +75,27 @@ def test_the_second_programs_login_goes_only_to_a_device_that_runs_it() -> None:
     assert _order(rows[:1], purposes.PROGRAM_LOGIN) == (["a"], None)
 
 
+def test_the_github_approval_of_a_release_goes_only_to_a_central_executor() -> None:
+    """`release_review` (ADR-1821 section 7): no runner device is ever chosen, neither one of an organization nor one
+    of the platform; without an online executor that announced it nobody is preferred."""
+    can = purposes.can(["github.ways", "github.release_review"])
+    rows = [
+        {**_row("a", online=True, can=can), "kind": "org"},
+        {**_row("b", online=True, can=can), "kind": "platform"},
+        {**_row("c", online=True, can=can), "kind": "platform"},
+        {**_row("d", online=False, can=can, wgs=("x",)), "kind": "platform"},
+        {**_row("e", online=True, can=[]), "kind": "platform"},
+    ]
+    review = purposes.RELEASE_REVIEW
+    # the task's device or the workgroup's give a runner device no place either
+    assert _order(rows, review, wg="w", first="a", central=frozenset({"c", "d", "e"})) == (["c", "d"], "c")
+    ordered, _ = purposes.choose(rows, review, org=None, wg="w", first=None, central=frozenset({"c", "d"}))
+    assert [item["in_wg"] for item in ordered] == [True, False]
+    assert _order(rows, review, central=frozenset({"d"})) == (["d"], None)
+    assert _order(rows, review, central=frozenset({"e"})) == ([], None)
+    assert _order(rows, review) == ([], None)
+
+
 def test_a_device_without_its_login_program_is_never_preferred_for_a_login() -> None:
     """The scene of 2026-12-07: two platform devices online, the one without Claude Code first by ID. The hub prefers
     the other one for every subscription purpose; with only the device without it there is none - also when that

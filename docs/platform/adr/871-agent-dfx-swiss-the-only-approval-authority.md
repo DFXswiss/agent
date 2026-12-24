@@ -200,7 +200,7 @@ is a **required check from one App**:
   context `agent/approval` as status and as check run - a check of the pull request's code can never satisfy the
   required check;
 - one exception since 2026-12-24 (the owner's decision, [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7): the person who clicks the release button gives an approving review with that click.
-  It is submitted only after that person's verified passkey approval of a release of DFXswiss/agent, through their own GitHub account and for exactly the released commit; what submits it is no part of the decision (ADR-1821 section 7); an agent, a session, an App and the hub still submit none;
+  It is submitted only after that person's verified passkey approval of a release of DFXswiss/agent, through their own GitHub account and for exactly the released commit; only the central executor submits it, never a runner device (ADR-1821 section 7); an agent, a session, an App and the hub still submit none;
 - the review requirements stay as they are (`required_approving_review_count` unchanged): a person's approval keeps
   its meaning, and where a ruleset asks for one, a merge needs both the person's approval and `agent/approval`;
 - one bypass actor in those rulesets, the organization's admin role in "pull requests only" mode: what the gate leaves

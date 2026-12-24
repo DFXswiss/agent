@@ -14,10 +14,12 @@ Decision: [ADR-1821](../../docs/platform/adr/1821-one-step-production-release-of
 - `POST /v1/workgroups/{wg}/release-approvals` takes the optional `review`, a sealed device request envelope of the kind; only the approval that orders the merge releases it, in the same transaction.
 - `POST /v1/device/requests/{id}/responses` takes the optional `outcome`, only with the final response to that kind.
 - `release_approval_request` gains the optional `github_approval` `{state, reason, at}` (null without a `review`).
-- `GET /v1/me/devices` gains the purpose and the capability `release_review`, served by devices that announced the feature `github.release_review`.
+- `GET /v1/me/devices` gains the purpose and the capability `release_review`, served by central executors only that announced the feature `github.release_review`; no runner device is named, neither of the platform nor of an organization.
+- A `review` sealed to any other device is refused `403 device_not_assigned`, and `409 conflict` with the reason `central_unavailable` while no valid central executor exists.
 - The reason of a merge request gains `github_approval_pending` (it waits), `review_unanswered` and the failures of `release_review_outcome`.
 - An ordered request whose merge request was refused with `approvals_missing`, `review_unanswered` or one of those failures takes a new approval of the same text, also with a key that approved it already; it answers with the new merge request, and `github_approval` is that of the new approval.
   Before, it answered `409 conflict` with the reason `request_ordered` or `key_used`, as it still does in every other case.
 
 An older browser sends no `review`: the approval orders the merge as before, and the merge waits up to 30 minutes for a GitHub approval given by hand.
-An older runner announces no feature and is never chosen; the hub refuses a `review` addressed to it with `409 peer_outdated`.
+While no central executor is online the browser sends no `review` either, and the page asks the person to approve at GitHub.
+An older central executor announces no feature and is never chosen; the hub refuses a `review` addressed to it with `409 peer_outdated`.

@@ -5659,7 +5659,7 @@ covers that.
 - Module: `src/agent_runner/github/repos.py`
   - Items: GB-17, GB-36
 - Module: `src/agent_runner/github/release_review.py`
-  - Items: none - carries out the GitHub approval of a release the hub released (ADR-1821 section 7); its checks of the sender, the release text and the passkey signature protect the person's account from a dishonest hub, and the outcomes are facts for the hub, which decides the merge
+  - Items: none - carries out, on the central executor only, the GitHub approval of a release the hub released (ADR-1821 section 7); its checks of the sender, the release text and the passkey signature protect the person's account from a dishonest hub, and the outcomes are facts for the hub, which decides the merge
 - Module: `src/agent_runner/github/release_text.py`
   - Items: none - copy of the hub's strict parser of the release text (format)
 - Module: `src/agent_runner/github/requests.py`

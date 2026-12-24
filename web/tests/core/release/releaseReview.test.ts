@@ -1,6 +1,6 @@
 // The GitHub approval that goes with a release approval (ADR-1821 section 7, `core/release/releaseReview.ts`): the
-// bodies against their contracts, the request sealed to a device that may read the person's credentials by the verified
-// log - and none without such a device -, the envelope handed in with the approval only, and the strict answer.
+// bodies against their contracts, the request sealed to the central executor the hub prefers whose keys the verified log
+// confirms - and to nobody else -, the envelope handed in with the approval only, and the strict answer.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -32,14 +32,15 @@ const signedOf = (wg: string) =>
     signature: '-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n',
   }) as unknown as Signed;
 
-async function withDevice(features: string[] = ['github.release_review']) {
+/** A device of the verified log that is a central executor. */
+async function withExecutor(features: string[] = ['github.release_review']) {
   const t = await taskWorld();
-  const device = await actor('dev-own');
+  const device = await actor('dev-central');
   await t.world.admitDevice(t.me, device, [t.wg]);
   setLog(t.store, t.org, t.world.log!);
   const row = (id: string, more: Record<string, unknown> = {}) => ({
     device_id: id,
-    kind: 'own',
+    kind: 'platform',
     org_id: t.org,
     wg_ids: [t.wg],
     online: true,
@@ -47,7 +48,7 @@ async function withDevice(features: string[] = ['github.release_review']) {
     features,
     ...more,
   });
-  t.client.on('GET /v1/me/devices', () => ({ devices: [row(device.id)] }));
+  t.client.on('GET /v1/me/devices', () => ({ devices: [row(device.id)], central: [device.id] }));
   return { ...t, device, row };
 }
 
@@ -89,8 +90,8 @@ describe('the bodies of github.release_review', () => {
 });
 
 describe('sealReview', () => {
-  it('seals the text, the signature and the key to the device the hub prefers', async () => {
-    const t = await withDevice();
+  it('seals the text, the signature and the key to the central executor the hub prefers', async () => {
+    const t = await withExecutor();
     const envelope = (await sealReview(t.context, signedOf(t.wg))) as Envelope;
     expect(envelope.header).toMatchObject({ kind: RELEASE_REVIEW, user: t.me.id, device: t.device.id, follows: '' });
     const plain = await openRequest(t.device.identity.kem, envelope, t.me.identity.sigPublic());
@@ -104,35 +105,31 @@ describe('sealReview', () => {
     ]);
   });
 
-  it('skips a device that is not in the verified log and seals none for a device without the feature', async () => {
-    const t = await withDevice();
-    const unknown = t.row('00000000-0000-7000-8000-000000000001');
-    t.client.on('GET /v1/me/devices', () => ({ devices: [unknown, t.row(t.device.id)] }));
-    expect((await sealReview(t.context, signedOf(t.wg)))!.header.device).toBe(t.device.id);
-    t.client.on('GET /v1/me/devices', () => ({ devices: [unknown] }));
-    expect(await sealReview(t.context, signedOf(t.wg))).toBeNull();
-    const older = await withDevice(['github.ways']);
+  it('seals to nobody without an online executor that takes the request', async () => {
+    const t = await withExecutor();
+    const sealed = () => sealReview(t.context, signedOf(t.wg));
+    // the same device, online and able, is no central executor
+    t.client.on('GET /v1/me/devices', () => ({ devices: [t.row(t.device.id)] }));
+    expect(await sealed()).toBeNull();
+    const central = [t.device.id];
+    t.client.on('GET /v1/me/devices', () => ({ devices: [t.row(t.device.id, { online: false })], central }));
+    expect(await sealed()).toBeNull();
+    const older = await withExecutor(['github.ways']);
     expect(await sealReview(older.context, signedOf(older.wg))).toBeNull();
   });
-});
 
-describe('the choice of the device', () => {
-  it('takes the preferred device, else an online one before an offline one, whatever the order of the hub', async () => {
-    const t = await withDevice();
-    const away = await actor('dev-away');
-    await t.world.admitDevice(t.me, away, [t.wg]);
-    setLog(t.store, t.org, t.world.log!);
-    const can = ['release_review'];
-    const offline = t.row(away.id, { online: false, can });
-    const online = t.row(t.device.id, { can });
-    const chosen = async (devices: unknown[], preferred: string | null = null) => {
-      t.client.request = () => Promise.resolve({ devices, preferred }); // the answer as given, in any order
-      return (await sealReview(t.context, signedOf(t.wg)))!.header.device;
+  it('takes no other device the hub lists in the place of the preferred one', async () => {
+    const t = await withExecutor();
+    const listed = t.row(t.device.id, { can: ['release_review'] });
+    const unknown = '00000000-0000-7000-8000-000000000001';
+    const sealed = (devices: unknown[], preferred: string | null) => {
+      t.client.request = () => Promise.resolve({ devices, preferred }); // the answer as given
+      return sealReview(t.context, signedOf(t.wg));
     };
-    expect(await chosen([offline, online])).toBe(t.device.id);
-    expect(await chosen([online, offline], away.id)).toBe(away.id);
-    // nobody is online: the request waits for the device in its lifetime
-    expect(await chosen([offline])).toBe(away.id);
+    expect((await sealed([listed], t.device.id))!.header.device).toBe(t.device.id);
+    expect(await sealed([listed], null)).toBeNull();
+    // the preferred executor's keys are not in the verified log
+    expect(await sealed([t.row(unknown, { can: ['release_review'] }), listed], unknown)).toBeNull();
   });
 });
 

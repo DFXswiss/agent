@@ -351,7 +351,7 @@ export const againKey = (keys: readonly ApprovalKey[], request: ApprovalRequest)
  *  the same signature to the hub (`POST release-approvals`). Answers the hub's request; any failure rejects with
  *  `SendFailed` carrying what was stored - after `signature_undelivered` the entry counts as not stored, so the next
  *  send posts the same entry again (the mailbox answers a repeat with its `seq`). `seal` seals the GitHub approval of
- *  the same act (`releaseReview.sealReview`, null when no device can give it), anew on every try: a sealed request is
+ *  the same act (`releaseReview.sealReview`, null without a central executor), anew on every try: a sealed request is
  *  valid for minutes only, and the hub releases one for the approval that orders the merge, never a second one. A
  *  `seal` that fails (the device list does not read, a hub before this purpose) never holds the approval up: it goes
  *  without the GitHub approval, and `unsealed` tells the page, which says so. */

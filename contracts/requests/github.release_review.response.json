@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/github.release_review.response.json",
   "title": "device response body github.release_review",
-  "description": "Plaintext body of the device's one final response to github.release_review (ADR-1821 section 7): what came of the review, and the GitHub login that gave it. outcome is the same code the device posts beside the sealed response (api/device-request-responses.request.json). failed: the request ended before the handler decided.",
+  "description": "Plaintext body of the central executor's one final response to github.release_review (ADR-1821 section 7): what came of the review, and the GitHub login that gave it. outcome is the same code the executor posts beside the sealed response (api/device-request-responses.request.json). failed: the request ended before the handler decided; forbidden from a device that is no central executor.",
   "oneOf": [
     {
       "type": "object",

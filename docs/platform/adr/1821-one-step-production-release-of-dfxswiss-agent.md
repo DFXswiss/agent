@@ -123,34 +123,35 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 
 **Amendment of 2026-12-24, the owner's decision:** the approval GitHub requires for `main` is part of the one release button.
 The act of the person who approves the release with their approval passkey also gives that person's GitHub approval of exactly the released commit; it replaces for this one review the rule that the platform submits none.
-The decision covers the approval as part of the button, in that person's own name through their connected account, only after their verified passkey approval and only for that commit; it names no device.
-That a device submits the review is how this amendment builds it, and where that is a runner device it is an open deviation from E-62, E-78 and E-93 ([KONZEPT part D](../KONZEPT.md#d-offen)): it ends when the central executor takes the request, at the latest with P6 of [ADR-538](538-a-runner-is-only-hardware.md), for devices of an organization with D-538-1.
+The decision covers the approval as part of the button, in that person's own name through their connected account, only after their verified passkey approval and only for that commit.
+Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits the review (rule E-62); no runner device does, neither of the platform nor of an organization.
 
-- The browser seals a device request `github.release_review` with the release text, the approval's signature and the approval key to a device that may read the person's credentials, and hands it in with the approval (`review` of `POST /v1/workgroups/{wg}/release-approvals`).
-- That device is the one the hub prefers for every request that needs a credential: an online device of the person's organization keeps its place until D-538-1 is decided, else a central executor takes the request in place of a platform device; only when none is online the page seals it to one that is not.
+- The browser seals a device request `github.release_review` with the release text, the approval's signature and the approval key to the central executor, and hands it in with the approval (`review` of `POST /v1/workgroups/{wg}/release-approvals`).
+- The hub names only an online central executor for it and stores it only for one (`requests.store.CENTRAL_ONLY`, as for `model.check`): for every other device it answers `403 device_not_assigned`, without any executor `409 conflict` `central_unavailable`, and the whole approval is refused.
+  A device that no valid central certificate names answers the request `failed` `forbidden` before it reads anything.
 - The hub stores it, and thereby releases it, only in the transaction in which that approval was verified and ordered the merge; a refused approval and an approval that does not order the merge release nothing, and no other route takes the kind.
-- The device trusts nothing of the hub or the body.
+- The central executor trusts nothing of the hub or the body.
   It refuses a request that the person's own identity did not sign (an agent, a session), parses the text strictly, verifies the passkey signature over exactly this text for the RP ID and origin of its own configured hub, and checks the expiry.
   It then reads at GitHub that the person's connected account may write the repository and that the pull request is open from `staging` into `main` at exactly the text's head, and that `main` still is the text's base.
 - Only then it submits one review `APPROVE` with that head as its commit, through the person's own connected GitHub account; an App's record and the operator's account are never used.
   An approval of the account that stands on this head already is the result; after an unclear answer everything is read again before another write; no other review is changed or dismissed.
-- The review depends only on the verified passkey approval of exactly that head: neither the hub nor the device asks for green checks before it, and it never replaces a check.
+- The review depends only on the verified passkey approval of exactly that head: neither the hub nor the central executor asks for green checks before it, and it never replaces a check.
   Whether checks hold the release is decided by the hub's merge assessment, not by the review.
   No ruleset is bypassed or loosened for it, and no App gets a bypass.
-- The device cannot see the target's allowlist; the hub checked the key against it before it released the request, and the executor and the target check it again.
-- The hub cannot open the device's answer, so the device posts the outcome beside it as one code (`given`, or why it wrote none); the hub keeps it in `hub.release_review` and reads the pull request's facts anew after `given`.
-- The executor puts a request of origin `release` for which nothing but the GitHub approval is missing back to `queued` with the reason `github_approval_pending`, for at most 30 minutes from its creation, without an attempt.
+- The central executor cannot see the target's allowlist; the hub checked the key against it before it released the request, and the merge executor and the target check it again.
+- The hub cannot open the central executor's answer, so that executor posts the outcome beside it as one code (`given`, or why it wrote none); the hub keeps it in `hub.release_review` and reads the pull request's facts anew after `given`.
+- The merge executor puts a request of origin `release` for which nothing but the GitHub approval is missing back to `queued` with the reason `github_approval_pending`, for at most 30 minutes from its creation, without an attempt.
   An approval given near that end has 2 more minutes until the facts that count it are built.
   It waits also when the approval ordered no review, and when nothing fails while the facts count no approval, since the assessment does not count GitHub approvals where the workgroup asks for none.
 - GitHub answers `blocked` for a missing review as for every other unmet rule of the base, and the hub reads that as not mergeable.
   For the release pull request alone the build of its facts keeps beside it why (`review_hold`, `agent_hub.automerge.release_hold`): `review` when GitHub computed a merge without a conflict, every rule of `main` is of a type the hub knows and fewer approvals count than they require; `settling` while GitHub still computes or, for 2 minutes, has not taken a new approval into account.
   Only then `not_mergeable` counts as the missing approval; the wait covers nothing else, so a conflict, a missing, pending or red required check, an unknown rule and every other protection are left to the assessment, which refuses them, and other merge requests are judged as before.
-- A definite failure of the device ends the request with its reason (`review_not_connected`, `review_no_access`, `review_refused`, `review_stale`, `review_invalid`, `review_unreachable`), and the page says in one sentence what the person does.
-  A request no device answered (`review_unanswered`) is not definite: the wait goes on, and an approval a person gives at GitHub by hand counts.
+- A definite failure of the review ends the request with its reason (`review_not_connected`, `review_no_access`, `review_refused`, `review_stale`, `review_invalid`, `review_unreachable`), and the page says in one sentence what the person does.
+  A request that ended without an outcome (`review_unanswered`) is not definite: the wait goes on, and an approval a person gives at GitHub by hand counts.
 - A merge request that was refused only for want of the GitHub approval does not use the release request up, which would leave the person without a way on until the text expires.
   While the text is valid and nothing moved, the person approves the same request again on the page with one new gesture; a key that approved it already may do so, and its stored approval still counts once.
   That approval orders a new merge request and a new review; every other end of the merge request stays final, and sections 4 and 5 hold otherwise.
-- Where no device can serve, or the page cannot read which one could, the approval orders the merge without the request, and the page asks the person to approve at GitHub.
+- While no central executor is online, or the page cannot read whether one is, the approval orders the merge without the request, and the page asks the person in one sentence to approve at GitHub; the merge waits for that approval as above.
 - A required status check that only the App of DFX Agent may set could be added later; it may only be added beside the existing protections, never replace one, and is no part of this decision.
 
 ### 8. The authorization for the target
@@ -211,7 +212,8 @@ A target a workgroup member created through the Agent API never authorizes itsel
 - **The hub's own GitHub review on the release pull request:** a review that no person gave, which the owner excludes.
   The review of section 7 (amendment of 2026-12-24) is not that: the person gives it with their verified passkey approval, through their own account, for exactly that commit, and it replaces no check.
 - **A second step at GitHub for the person:** the state before 2026-12-24; the owner wants one button.
-- **Sending the person's GitHub token to the hub:** the hub never holds it; the central executor, or until it takes the request a device that may read the credential, writes the review.
+- **Sending the person's GitHub token to the hub:** the hub never holds it; the central executor writes the review.
+- **A runner device writes the review while no central executor is online:** it would open the person's credential on a device that is only hardware (E-62); the person approves at GitHub instead.
 - **A ruleset bypass for the App:** excluded by the owner.
 - **Counting the signatures at the hub only:** the target would trust the hub; it verifies the original signatures itself.
 

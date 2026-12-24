@@ -29,14 +29,22 @@ export function capabilities(features: readonly unknown[]): string[] {
   return served.filter(([, yes]) => yes).map(([name]) => name);
 }
 
-/** The rows for a purpose in the hub's order and its preferred device (`purposes.choose`). */
+/** The rows for a purpose in the hub's order and its preferred device (`purposes.choose`). `central` names the central
+ *  executors that take device requests: the GitHub approval of a release goes to no other device. */
 export function choose(
   rows: readonly Row[],
   purpose: string,
-  scope: { readonly org?: string | null; readonly wg?: string | null; readonly first?: string | null },
+  scope: {
+    readonly org?: string | null;
+    readonly wg?: string | null;
+    readonly first?: string | null;
+    readonly central?: readonly unknown[];
+  },
 ): { devices: Row[]; preferred: string | null } {
-  const { org = null, wg = null, first = null } = scope;
-  const kept = rows.filter((row) => org === null || row.org_id === org);
+  const { org = null, wg = null, first = null, central = [] } = scope;
+  const taken = (row: Row): boolean =>
+    purpose !== 'release_review' || (central.includes(row.device_id) && (row.can as string[]).includes(purpose));
+  const kept = rows.filter((row) => (org === null || row.org_id === org) && taken(row));
   const inWg = new Set(
     kept.filter((row) => wg !== null && (row.wg_ids as unknown[]).includes(wg)).map((row) => row.device_id),
   );
@@ -67,14 +75,15 @@ export function choose(
 }
 
 /** The answer as the hub sends it for `target` (module comment); `taskDevices` names the device of a task's main
- *  session. */
+ *  session, `central` in the test's answer the central executors (never part of the hub's answer). */
 export function hubDevices(
-  answer: unknown,
+  given: unknown,
   target: string,
   taskDevices: Readonly<Record<string, string>> = {},
 ): unknown {
-  if (!isRecord(answer) || !Array.isArray(answer.devices) || !answer.devices.every(isRecord)) return answer;
-  const rows = (answer.devices as Row[]).map((row) =>
+  if (!isRecord(given) || !Array.isArray(given.devices) || !given.devices.every(isRecord)) return given;
+  const { central, ...answer } = given as Row & { devices: Row[] };
+  const rows = answer.devices.map((row) =>
     'can' in row ? row : { ...row, can: capabilities(Array.isArray(row.features) ? row.features : []) },
   );
   const query = new URLSearchParams(target.split('?')[1] ?? '');
@@ -85,6 +94,7 @@ export function hubDevices(
     org: query.get('org'),
     wg: query.get('wg'),
     first: task === null ? null : (taskDevices[task] ?? null),
+    central: Array.isArray(central) ? central : [],
   });
   return 'preferred' in answer ? { ...answer, devices: chosen.devices } : { ...answer, ...chosen };
 }

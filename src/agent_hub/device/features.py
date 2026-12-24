@@ -129,7 +129,8 @@ purpose `program_login` only to such a device and stores a `program.login` only 
 device otherwise), a central executor included.
 
 `github.release_review` (ADR-1821 section 7): the runner submits the GitHub approval of a release through the approving
-person's own connected account (`RELEASE_REVIEW`). The hub offers the purpose `release_review` only to such a device.
+person's own connected account (`RELEASE_REVIEW`). The hub offers the purpose `release_review` only to a central
+executor that announced it.
 
 `capacity.move` (ADR-1284 decision 6): the runner takes part in the moves of ADR-631 - `child_elsewhere`, the release
 requests of `capacity_move` and the claims of `outside_claims` (`CAPACITY_MOVE`). The hub uses them only with devices
@@ -232,8 +233,10 @@ such a device (`agent_hub.requests.purposes`) and stores a `program.login` only 
 `agent_hub.requests.store`): every login on another device would end at once."""
 RELEASE_REVIEW = "github.release_review"
 """The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
-the approving person's GitHub review of exactly the released commit through that person's own connected account. The hub
-offers the purpose `release_review` only to such a device and stores the request only for it (`409 peer_outdated`)."""
+the approving person's GitHub review of exactly the released commit through that person's own connected account, as a
+central executor only. Every runner of the release announces it; the hub offers the purpose `release_review` only to a
+central executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device,
+`409 peer_outdated` for an executor without it)."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,

@@ -297,7 +297,7 @@ A write is marked **WRITE** in the endpoint column.
 
 Removed by #2106 (2026-12-22): R-115 and R-117 are gone with `checks_rule.py`, and R-116 `automerge.trusted_config` has no caller in `src` any more; its removal is a follow-up.
 
-Added by #2486 (2026-12-24, after this inventory and outside its counts): the device request `github.release_review` (ADR-1821 section 7, `src/agent_runner/github/release_review.py`), once per approved release and at most four times while GitHub's answers are unclear.
+Added by #2486 (2026-12-24, after this inventory and outside its counts): the device request `github.release_review` (ADR-1821 section 7, `src/agent_runner/github/release_review.py`), sent by the central executor only, once per approved release and at most four times while GitHub's answers are unclear.
 
 - `_account` reads `GET /user` and `GET /repos/{r}`: which account the token is and what it may do now, an identity read (`c-token`, as R-134).
 - `_unmoved` reads `GET /repos/{r}/pulls/{n}` and `GET /repos/{r}/git/ref/heads/main`: the released commit and its base are checked right before the write, so a kept or mirrored answer would not do (`c-direct`).

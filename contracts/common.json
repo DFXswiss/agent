@@ -1196,7 +1196,7 @@
       ]
     },
     "release_review_outcome": {
-      "description": "what came of a github.release_review (ADR-1821 section 7): given - the approving review of exactly the released commit stands; else why the device wrote none",
+      "description": "what came of a github.release_review (ADR-1821 section 7): given - the approving review of exactly the released commit stands; else why the central executor wrote none",
       "type": "string",
       "enum": [
         "given",

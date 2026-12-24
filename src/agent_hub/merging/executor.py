@@ -108,8 +108,8 @@ REVIEW_WAIT_SECONDS = 1800
 REVIEW_GRACE_SECONDS = 120
 """How much longer it waits once the approval is given: the reader builds the facts that count it (`_review_limit`)."""
 REVIEW_OVERLAP_SECONDS = 10
-"""How long before a release request went back the device may have answered unseen: the answer was on its way while the
-request was judged (`_review_moved`)."""
+"""How long before a release request went back its review may have been answered unseen: the answer was on its way while
+the request was judged (`_review_moved`)."""
 WAITS = frozenset({policy.FACTS_PENDING, policy.REVIEW_PENDING})
 """The reasons a queued request is only looked at for (`_still_pending`), each with a limit of its own."""
 REVIEW_FAILS = frozenset({policy.APPROVALS_MISSING, policy.NOT_MERGEABLE})
@@ -414,7 +414,7 @@ def _review_limit(review: release_review.Review) -> int:
 
 
 def _review_moved(row: tuple[Any, ...], review: release_review.Review, built: datetime | None) -> bool:
-    """Whether a release request that waits for its GitHub approval is due again: the device answered since the request
+    """Whether a release request that waits for its GitHub approval is due again: its review was answered since it
     went back (or right before, `REVIEW_OVERLAP_SECONDS`), or the reader built the facts of the head anew since
     (`built`, None while they are not fresh) - then an approval somebody gave at GitHub counts too."""
     since = cast(datetime, row[UPDATED])
@@ -505,8 +505,8 @@ def _review_wait(connection: Connection, row: tuple[Any, ...], assessment: Asses
     `blocked` for a missing review as for any other protection, so `not_mergeable` counts only while the kept facts say
     that the review alone holds the merge, or that GitHub is still computing (`release_hold`); a conflict, a red or
     missing required check and every other protection leave the assessment to refuse at once. Where nothing fails (the
-    workgroup asks for no approval) it waits until the device answered or the facts count an approval. A definite
-    failure of the device ends the wait while the approval is known to be missing; when nothing fails, the write follows
+    workgroup asks for no approval) it waits until the review is answered or the facts count an approval. A definite
+    failure of the review ends the wait while the approval is known to be missing; when nothing fails, the write follows
     and GitHub's own rule decides."""
     if row[ORIGIN] != release_text.ORIGIN:
         return None

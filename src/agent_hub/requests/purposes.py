@@ -17,7 +17,8 @@ last live-channel connection (`agent_hub.device.features`):
   `program.login` and the program's login command is there, `agent_hub.device.features.PROGRAM_LOGIN`) - announced
   by the runner itself, so an older runner without that login is never chosen for it;
 - `release_review`: it submits the GitHub approval of a release through the person's own account
-  (`github.release_review`, ADR-1821 section 7).
+  (`github.release_review`, ADR-1821 section 7) - every runner of the release announces it, but only a central executor
+  is chosen for it (`choose`, below).
 
 `purpose` - with the query `purpose` (and the optional `org`, `wg` and `task`) the hub chooses the device:
 
@@ -49,6 +50,9 @@ last live-channel connection (`agent_hub.device.features`):
   decides). The second agent program's subscription login (the request kind `program.login`) takes `program_login`,
   chosen like the first program's `claude.login` (the owner decision of 2026-12-14): a central executor that serves it
   where one exists (online and `can` - it announced `login.program`, `central`), else a runner device that serves it.
+- `release_review` (ADR-1821 section 7, rule E-62): like `model_access` only the rows of central executors that take
+  device requests, of these only those that `can` serve it; `preferred` the first online one, else null. No runner
+  device - of the platform or of an organization - gives the GitHub approval of a release.
 
 The clients keep only their own check of the device keys against the verified logs (zero trust): a preferred device
 whose keys the verified logs do not confirm is not used.
@@ -76,7 +80,8 @@ SUBSCRIPTION_SCREEN = "subscription_screen"
 PROGRAM_LOGIN = "program_login"
 """The second agent program's subscription login (`program.login`): devices that announced `login.program`."""
 RELEASE_REVIEW = "release_review"
-"""The GitHub approval of a release through the person's own account (`github.release_review`, ADR-1821 section 7)."""
+"""The GitHub approval of a release through the person's own account (`github.release_review`, ADR-1821 section 7):
+served by central executors only (`choose`)."""
 REQUEST = "request"
 CREDENTIAL_CHECK = "credential_check"
 MODEL_ACCESS = "model_access"
@@ -98,8 +103,10 @@ of the organization's record included (`program_login`, `agent-platform program 
 2026-12-21 and 2026-12-23): with `org` an active admin of that organization gets its devices that hold its credential
 key (`agent_hub.credentials.eligibility.org_key_holders`), for every one of these purposes alike, not the devices of the
 admin's own `CK`."""
-CENTRAL_PURPOSES = frozenset({CREDENTIAL_CHECK, *CAPABILITIES})
+CENTRAL_PURPOSES = frozenset({CREDENTIAL_CHECK, *CAPABILITIES}) - {RELEASE_REVIEW}
 """The purposes whose requests need a credential (ADR-538 section 4): a central executor may take them (`choose`)."""
+CENTRAL_ONLY_PURPOSES = frozenset({MODEL_ACCESS, RELEASE_REVIEW})
+"""The purposes no runner device serves: only a central executor is chosen (`_central_only`)."""
 WAYS = "github.ways"
 SIGN_IN = frozenset({"github.device_flow", "github.operator"})
 OAUTH_APP = "github.oauth_app"
@@ -163,11 +170,14 @@ def _central(
     ], taker
 
 
-def _central_only(kept: list[dict[str, Any]], central: frozenset[str]) -> tuple[list[dict[str, Any]], str | None]:
-    """`model_access` (ADR-1027): only the central executors that take device requests, online ones first, then by
-    device ID; `preferred` the first online one or null - never a runner device, also when none is there."""
+def _central_only(
+    kept: list[dict[str, Any]], purpose: str, central: frozenset[str]
+) -> tuple[list[dict[str, Any]], str | None]:
+    """`CENTRAL_ONLY_PURPOSES` (ADR-1027, ADR-1821 section 7): only the central executors that take device requests -
+    for `release_review` those that can serve it -, online ones first, then by device ID; `preferred` the first online
+    one or null - never a runner device, also when none is there."""
     rows = sorted(
-        (item for item in kept if item["device_id"] in central),
+        (item for item in kept if item["device_id"] in central and (purpose == MODEL_ACCESS or purpose in item["can"])),
         key=lambda item: (not item["online"], item["device_id"]),
     )
     return rows, next((item["device_id"] for item in rows if item["online"]), None)
@@ -185,9 +195,11 @@ def choose(
     """The rows of `GET /v1/me/devices` for `purpose` in the hub's order and the preferred device (module docstring);
     `items` carry `can` and `kind`, `central` names the central executors that take device requests."""
     kept = [item for item in items if org is None or item["org_id"] == org]
-    if purpose == MODEL_ACCESS:
-        return _central_only(kept, central)
     in_wg = {item["device_id"] for item in kept if wg is not None and wg in item["wg_ids"]}
+    if wg is not None:
+        kept = [{**item, "in_wg": item["device_id"] in in_wg} for item in kept]
+    if purpose in CENTRAL_ONLY_PURPOSES:
+        return _central_only(kept, purpose, central)
 
     def serves(capable: list[str]) -> bool:
         return purpose in (REQUEST, CREDENTIAL_CHECK) or purpose in capable
@@ -197,7 +209,5 @@ def choose(
         return (device != first, not serves(item["can"]), not item["online"], device not in in_wg, device)
 
     ordered = sorted(kept, key=key)
-    if wg is not None:
-        ordered = [{**item, "in_wg": item["device_id"] in in_wg} for item in ordered]
     preferred = next((item["device_id"] for item in ordered if serves(item["can"]) and item["online"]), None)
     return _central(ordered, purpose, preferred, central)

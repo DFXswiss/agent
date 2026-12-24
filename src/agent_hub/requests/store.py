@@ -40,7 +40,8 @@ authorization code typed during `claude.login`). Rules:
   that device otherwise, a central executor included);
 - a `github.release_review` (the GitHub approval of a release, ADR-1821 section 7) comes only with the release
   approval that orders the merge (`APPROVAL_ONLY`, `agent_hub.release.review`), never through
-  `POST /v1/device-requests`, and goes only to a device that announced `github.release_review`;
+  `POST /v1/device-requests`, and goes only to a valid central executor (`CENTRAL_ONLY`: `403 device_not_assigned` for
+  every other device, `409 conflict` `central_unavailable` without one) that announced `github.release_review`;
 - a follow-up is accepted only while its root (same user - senders compared through the user they act for, ADR-082
   section 9.12 -, device and kind, itself no follow-up) is `pending` or
   `delivered` and not past its expiry; anything else is `400 params_invalid` (pointer `/envelope/header/follows`;
@@ -125,14 +126,16 @@ request, `CREDENTIAL_KINDS`) - or, for an admin's request naming the organizatio
 as amended on 2026-12-21), as the organization's record under its credential key."""
 RELEASE_REVIEW = "github.release_review"
 """The GitHub approval of a release of DFXswiss/agent through the approving person's own connected account (ADR-1821
-section 7). Stored only for a device that announced `github.release_review` (`409 peer_outdated` otherwise)."""
+section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review` (`409
+peer_outdated` otherwise)."""
 APPROVAL_ONLY = frozenset({RELEASE_REVIEW})
 """The kinds `POST /v1/device-requests` never takes (`400 header_invalid`, as an unknown kind): only the release
 approval that orders a merge stores one, in its own transaction (`agent_hub.release.review.release`)."""
-CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN})
+CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN, RELEASE_REVIEW})
 """The kinds the hub offers only to a valid central executor (ADR-1027 section 3, ADR-538 section 2: "The hub offers
 these device requests only to a central executor"): the check and the subscription login of the model-access records
-that never go through a runner device (`agent_hub.model_credentials.store`). Since the second program's login is
+that never go through a runner device (`agent_hub.model_credentials.store`), and the GitHub approval of a release
+(`RELEASE_REVIEW`, ADR-1821 section 7), which no runner device submits. Since the second program's login is
 `PROGRAM_LOGIN`, a `model.login` is the login of the held family only (`google_subscription`): it is refused at its
 creation with `409 combination_unavailable` and the reason `owner_decision_open` until the owner decides ADR-1027
 section 12 b and c (`_central_only`), whatever kind its sealed body names - nothing is stored, nothing is sent."""
@@ -608,7 +611,8 @@ def _program_login_device(connection: Connection, device_id: UUID) -> None:
 def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UUID, slot: UUID | None) -> UUID | None:
     """The rule of a kind bound to what its device runs, and the slot the request keeps: a `telegram.link` takes the
     user (`_telegram_slot`), a `program.login` needs `login.program` (`_program_login_device`); every other kind keeps
-    `slot`. A `github.release_review` needs `github.release_review` announced (ADR-1821 section 7)."""
+    `slot`. A `github.release_review` needs `github.release_review` announced, also by a central executor (ADR-1821
+    section 7)."""
     if kind == TELEGRAM_LINK:
         return _telegram_slot(connection, user_id, device_id)
     if kind == RELEASE_REVIEW:
@@ -621,8 +625,8 @@ def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UU
 
 
 def require_central(connection: Connection, device_id: UUID, root_key: bytes) -> None:
-    """A request of a kind of `CENTRAL_ONLY` goes to a valid central executor only (ADR-1027, ADR-538 section 2):
-    `409 conflict` with reason `central_unavailable` while no valid central executor exists, `403
+    """A request of a kind of `CENTRAL_ONLY` goes to a valid central executor only (ADR-1027, ADR-538 section 2,
+    ADR-1821 section 7): `409 conflict` with reason `central_unavailable` while no valid central executor exists, `403
     device_not_assigned` for any other device - every runner device."""
     if central.is_executor(connection, device_id, root_key):
         return
@@ -634,7 +638,7 @@ def require_central(connection: Connection, device_id: UUID, root_key: bytes) ->
 def _central_only(connection: Connection, header: dict[str, object], root_key: bytes) -> None:
     """A request of a kind of `CENTRAL_ONLY`: a `model.login` waits for the owner (the subscription login of the held
     family, ADR-1027 section 12 b and c: `409 combination_unavailable`, reason `owner_decision_open`); a `model.check`
-    goes to a valid central executor only (`require_central`)."""
+    and a `github.release_review` go to a valid central executor only (`require_central`)."""
     if header["kind"] == MODEL_LOGIN:
         raise combinations.unavailable(combinations.OWNER_DECISION_OPEN)
     require_central(connection, UUID(cast(str, header["device"])), root_key)

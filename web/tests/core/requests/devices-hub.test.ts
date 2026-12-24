@@ -31,6 +31,26 @@ describe('the devices of a purpose', () => {
     expect(capabilities(['github.ways', 'github.release_review'])).toEqual(['release_review']);
   });
 
+  it('name central executors only for the GitHub approval of a release (test_purposes.py)', () => {
+    const row = (id: string, online = true, features = ['github.release_review']) => ({
+      device_id: id,
+      org_id: 'o',
+      wg_ids: [WG],
+      online,
+      features,
+    });
+    const devices = [row('a'), row('c', false), row('d'), row('e', true, [])];
+    const ask = (central?: string[]) => {
+      const found = hubDevices({ devices, ...(central && { central }) }, '/v1/me/devices?purpose=release_review');
+      const { devices: rows, preferred, ...rest } = found as { devices: { device_id: string }[]; preferred: unknown };
+      expect(rest).toEqual({});
+      return [rows.map((item) => item.device_id), preferred];
+    };
+    expect(ask()).toEqual([[], null]);
+    expect(ask(['c', 'd', 'e'])).toEqual([['d', 'c'], 'd']);
+    expect(ask(['c'])).toEqual([['c'], null]);
+  });
+
   it('are read in the hub order with its preferred device', async () => {
     const t = await taskWorld();
     t.client.on('GET /v1/me/devices', () => purpose);

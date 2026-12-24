@@ -1,13 +1,18 @@
 """Device request `github.release_review` (ADR-1821 section 7): the GitHub approval of a release of DFXswiss/agent by
 the person who just approved it with their approval passkey, through that person's own connected account.
 
+Only the central executor carries it out (rule E-62): a device no valid central certificate names - every runner device,
+of the platform or of an organization - answers `failed` `forbidden` before it reads anything (`central.role.current`,
+as `model.check` in `central_models.handlers`). The hub offers and stores the request for a central executor only; this
+is the executor's own check. Such an answer carries no outcome: an approval by hand at GitHub still counts.
+
 The body (`contracts/requests/github.release_review.request.json`) is `{text, signature, key}`: the release text, the
-armored WebAuthn SSHSIG of the approval and the approval key's P-256 point. The device trusts neither the hub nor the
+armored WebAuthn SSHSIG of the approval and the approval key's P-256 point. The executor trusts neither the hub nor the
 body and writes only when every check holds, in this order:
 
 1. the request was signed by the person's own identity, never by an agent or a session (`Flow.person`);
 2. the text parses strictly (`release_text`), the signature verifies over exactly this text with that key, for the
-   RP ID and the origin of the hub this device is enrolled at (`relying`, never a value of the request), with user
+   RP ID and the origin of the hub this executor is enrolled at (`relying`, never a value of the request), with user
    presence and user verification (`crypto.deploysig.sshsig.verify_webauthn`), and the text has not expired;
 3. the person's own GitHub account is connected on their record: a GitHub App's record and the operator's account are
    never used, so no bot and no account of the platform ever approves;
@@ -24,7 +29,7 @@ rate limit), at most `TRIES` times.
 The answer is `{step: "done", outcome, login?}`; the outcome also goes to the hub as a plain code beside the sealed
 answer (`Flow.respond`), since the merge waits for it: `given`; `review_not_connected`; `review_no_access`;
 `review_refused` (GitHub refused it, for example for the person's own pull request); `review_stale`; `review_invalid`;
-`review_unreachable`. The device cannot tell whether the target allowlists the key: the hub checked that before it
+`review_unreachable`. The executor cannot tell whether the target allowlists the key: the hub checked that before it
 released the request, and the merge and the target check it again.
 """
 
@@ -34,6 +39,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+from agent_runner.central import role
 from agent_runner.credentials.cache import CredentialUnavailable, opened
 from agent_runner.crypto.deploysig import sshsig
 from agent_runner.crypto.encoding import b64u_decode
@@ -72,7 +78,7 @@ class Ended(Exception):
 
 
 def relying(hub_url: str) -> tuple[str, str]:
-    """`(RP ID, origin)` of the hub this device is enrolled at, from its own configuration."""
+    """`(RP ID, origin)` of the hub this executor is enrolled at, from its own configuration."""
     parts = urlsplit(hub_url)
     return str(parts.hostname), f"{parts.scheme}://{parts.netloc}"
 
@@ -203,6 +209,10 @@ async def _reviewed(flow: Flow) -> str:
 
 async def give(flow: Flow) -> None:
     """The handler of `github.release_review` (module docstring)."""
+    if not role.current(flow.context):
+        flow.service.line(f"release_review request_id={flow.id} refused=not_central")
+        await flow.respond({"step": "failed", "code": "forbidden"}, final=True)
+        return
     try:
         login = await _reviewed(flow)
     except Ended as ended:

@@ -90,7 +90,7 @@ async function setup(options: { keys?: number } = {}) {
   pull();
   const propose = async (text = releaseText()) =>
     hub.append(target.id, await proposal(by, target.readerKem, text, { target: target.id }));
-  t.client.on('GET /v1/me/devices', () => ({ devices: [] })); // no device gives GitHub approvals
+  t.client.on('GET /v1/me/devices', () => ({ devices: [] })); // no central executor
   setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig);
   return { t, hub, by, target, auth, keys, keyList, pull, propose };
 }
@@ -200,12 +200,14 @@ describe('the release action', () => {
 
   it('hands the sealed GitHub approval in with the approval and shows its state', async () => {
     const made = await setup({ keys: 2 });
-    const giver = await actor('dev-own');
+    const giver = await actor('dev-central');
     await made.t.world.admitDevice(made.t.me, giver, [made.t.wg]);
     setLog(made.t.store, made.t.org, made.t.world.log!);
-    const row = { device_id: giver.id, kind: 'own', org_id: made.t.org, wg_ids: [made.t.wg], online: true };
+    const row = { device_id: giver.id, kind: 'platform', org_id: made.t.org, wg_ids: [made.t.wg], online: true };
+    const central = [giver.id];
     made.t.client.on('GET /v1/me/devices', () => ({
       devices: [{ ...row, last_seen_at: null, features: ['github.release_review'] }],
+      central,
     }));
     await made.propose();
     const requestId = await requestIdOf(releaseText());
@@ -231,7 +233,7 @@ describe('the release action', () => {
       device: giver.id,
     });
     expect(screen.queryByTestId('release.approve.github.open')).toBeNull();
-    // the device gave it, with the time
+    // the central executor gave it, with the time
     const at = '2026-12-19T10:01:00.000Z';
     made.hub.approvals.push(ordered({ state: 'given', reason: null, at }));
     fireEvent.click(screen.getByTestId('release.approve.reload'));
@@ -246,10 +248,40 @@ describe('the release action', () => {
       'href',
       'https://github.com/DFXswiss/agent/pull/2274',
     );
-    // no device could take it: the person approves at GitHub
+    // the central executor could not take it: the person approves at GitHub
     made.hub.approvals[0] = ordered(null);
     fireEvent.click(screen.getByTestId('release.approve.reload'));
     await waitFor(() => expect(github()).toHaveAttribute('data-state', 'none'));
+    expect(screen.getByTestId('release.approve.github.open')).toBeVisible();
+  });
+
+  it('approves without the GitHub approval when no central executor is there, and says what is left to do', async () => {
+    const made = await setup({ keys: 2 });
+    const device = await actor('dev-own');
+    await made.t.world.admitDevice(made.t.me, device, [made.t.wg]);
+    setLog(made.t.store, made.t.org, made.t.world.log!);
+    // an own device of the person, online and able: it is no central executor, so nothing is sealed to it
+    const row = { device_id: device.id, kind: 'own', org_id: made.t.org, wg_ids: [made.t.wg], online: true };
+    made.t.client.on('GET /v1/me/devices', () => ({
+      devices: [{ ...row, last_seen_at: null, features: ['github.release_review'] }],
+    }));
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const print = { fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id };
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      const both = [print, { ...print, fingerprint: `SHA256:${'B'.repeat(43)}` }];
+      return { ...answer(requestId, both, 'ordered'), github_approval: null };
+    };
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    const github = () => screen.getByTestId('release.approve.github');
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'none'));
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).not.toHaveProperty('review');
+    expect(github()).toHaveTextContent('approve this pull request at GitHub yourself; the hub then merges');
     expect(screen.getByTestId('release.approve.github.open')).toBeVisible();
   });
 

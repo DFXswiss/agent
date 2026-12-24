@@ -67,11 +67,12 @@ def _approve(context: HubContext, principal: Principal, wg: UUID, body: Approval
                 approval,
                 now=context.clock(),
                 rp=gate.relying_of(context.config),
+                root_key=context.config.platform_root_key,
                 session=session_agent(connection, principal),
             )
         if done.refusal is not None:  # raised after the commit, so a request it voided stays void
             raise done.refusal
-    if done.released is not None:  # after the commit: the device fetches the request the approval released
+    if done.released is not None:  # after the commit: the central executor fetches the request the approval released
         hint(done.released.device_id, "request", {"request_id": str(done.released.id)})
     return cast(dict[str, Any], done.answer)
 

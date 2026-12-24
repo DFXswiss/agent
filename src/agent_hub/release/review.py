@@ -2,23 +2,24 @@
 `github.release_review`.
 
 GitHub's ruleset of `main` asks for one approving review. The person who approves a release with their approval passkey
-gives it with the same act: the browser seals a request to a device that holds the person's credential key and hands it
-in with the approval (`POST /v1/workgroups/{wg}/release-approvals`, `review`). The hub never sees the review's content
-and never holds the person's GitHub token; the device checks everything itself and submits the review through the
-person's own connected account (`agent_runner.github.release_review`).
+gives it with the same act: the browser seals a request to the central executor (ADR-538) and hands it in with the
+approval (`POST /v1/workgroups/{wg}/release-approvals`, `review`). The hub never sees the review's content and never
+holds the person's GitHub token; the central executor checks everything itself and submits the review through the
+person's own connected account (`agent_runner.github.release_review`). No other device takes the request, neither of the
+platform nor of an organization (`requests.store.CENTRAL_ONLY`).
 
-- `release`: stores the request and thereby releases it to its device, in the transaction in which the approval was
+- `release`: stores the request and thereby releases it to the executor, in the transaction in which the approval was
   verified and only when that approval orders the merge. `POST /v1/device-requests` refuses the kind
   (`requests.store.APPROVAL_ONLY`), so no other route creates one. A refused approval stores nothing. The request is
   created before the first audit row of the approval: every other path locks request rows before the audit chain.
 - `keep`: ties the request to the release and the merge request it belongs to (`hub.release_review`).
-- `record`: the device's outcome, a plain code beside its sealed answer, before the answer's audit row. `given` moves
+- `record`: the executor's outcome, a plain code beside its sealed answer, before the answer's audit row. `given` moves
   the pull request's `changed_at`, so the reader builds its facts anew (a live merge request makes them due first).
-- `of_merge`: what the executor waits for (`agent_hub.merging.executor`); `views`: what the release page shows.
+- `of_merge`: what the merge waits for (`agent_hub.merging.executor`); `views`: what the release page shows.
 
 A request that ended or expired without an outcome is `review_unanswered`: nobody knows whether a review was written,
-and the person may still approve at GitHub by hand, so the executor's bounded wait goes on. The same holds when the
-approval ordered no review (an older browser, no device).
+and the person may still approve at GitHub by hand, so the bounded wait of the merge goes on. The same holds when the
+approval ordered no review (an older browser, no central executor online).
 
 **Again after a failure.** A merge request that was refused for want of the review (`RENEWABLE`) does not use the
 release request up: while the text is valid and nothing moved, the person fixes the cause and approves the same text
@@ -55,10 +56,10 @@ FAILURES = frozenset(
         "review_unreachable",
     }
 )
-"""Why the device wrote no review, definitely (`hub.release_review.outcome`)."""
+"""Why the central executor wrote no review, definitely (`hub.release_review.outcome`)."""
 OUTCOMES = FAILURES | {GIVEN}
 UNANSWERED = "review_unanswered"
-"""No device answered the request in its lifetime (module docstring); never stored."""
+"""The request ended or expired without an outcome (module docstring); never stored."""
 RENEWABLE = FAILURES | {UNANSWERED, APPROVALS_MISSING}
 """The reasons of a refused merge request after which the same release text may be approved again (module docstring)."""
 RENEWS = "SELECT 1 FROM hub.merge_request WHERE id = %s AND state = 'refused' AND reason = ANY(%s)"
@@ -90,7 +91,7 @@ MOVED = (
 
 @dataclass(frozen=True)
 class Review:
-    """The review a merge request waits for: whether its approval ordered one, the device's outcome (None: none yet),
+    """The review a merge request waits for: whether its approval ordered one, its outcome (None: none yet),
     its time, whether the facts of the head count an approval at GitHub, whoever gave it, and what those facts say about
     GitHub's hold (`agent_hub.automerge.release_hold`, None: nothing of the review)."""
 
@@ -109,12 +110,15 @@ class Review:
 
 
 def release(
-    connection: Connection, user: UUID, envelope: dict[str, Any], now: datetime, *, slot: UUID
+    connection: Connection, user: UUID, envelope: dict[str, Any], now: datetime, *, slot: UUID, root_key: bytes
 ) -> store.RequestRow:
-    """Store the sealed request of the approving person and release it to its device (module docstring); `slot` is the
-    release request, so the reviews of two releases never replace each other. A request stored before is refused
-    (`id_conflict`): it belongs to another approval."""
-    created = store.create_request(connection, user, envelope, now, slot=slot, kinds=store.APPROVAL_ONLY)
+    """Store the sealed request of the approving person and release it to the central executor it is sealed to (module
+    docstring; any other device is refused, `requests.store.require_central`, judged by the platform root key
+    `root_key`); `slot` is the release request, so the reviews of two releases never replace each other. A request
+    stored before is refused (`id_conflict`): it belongs to another approval."""
+    created = store.create_request(
+        connection, user, envelope, now, slot=slot, root_key=root_key, kinds=store.APPROVAL_ONLY
+    )
     if created.replayed:
         raise HubError("id_conflict")
     if created.row.follows:
@@ -136,7 +140,7 @@ def keep(connection: Connection, row: tuple[Any, ...], request: store.RequestRow
 
 
 def record(connection: Connection, request: UUID, outcome: str, now: datetime) -> None:
-    """The device's outcome of the request (module docstring); the first one stays."""
+    """The executor's outcome of the request (module docstring); the first one stays."""
     found = connection.execute(RECORD, (outcome, now, request)).fetchone()
     if found is not None and outcome == GIVEN:
         reread(connection, found[0], found[1], now)

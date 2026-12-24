@@ -49,8 +49,8 @@ the approving person and grant, linked as `merge_request_id`), and the request i
 `open` and another allowlisted key may approve.
 
 The approval that orders the merge also releases the sealed device request `review` of its body, in the same
-transaction: the approving person's GitHub approval of exactly this commit through their own account (ADR-1821
-section 7, `review`).
+transaction, to the central executor: the approving person's GitHub approval of exactly this commit through their own
+account (ADR-1821 section 7, `review`).
 An approval that does not order the merge releases nothing, and a `review` the hub refuses refuses the whole approval.
 
 When that GitHub approval could not be given, the merge request ends refused, and the person approves the same request
@@ -422,10 +422,12 @@ def approve(
     *,
     now: datetime,
     rp: gate.Relying,
+    root_key: bytes,
     session: bool = False,
 ) -> Approved:
     """`POST /v1/workgroups/{wg}/release-approvals` (module docstring): the answer, or the refusal to raise after the
-    caller committed (a void request is kept void)."""
+    caller committed (a void request is kept void). `root_key`: the platform root key that judges the central executor
+    of the review (`review.release`)."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
         raise HubError("mode_needs_instruction")
@@ -461,7 +463,9 @@ def approve(
     orders = count >= gate.REQUIRED  # else the request stays open: another allowlisted key may still approve
     # the device request before the first audit row, as every other path locks them (`review`, module docstring)
     released = (
-        None if body.review is None or not orders else review.release(connection, user, body.review, now, slot=row[0])
+        None
+        if body.review is None or not orders
+        else review.release(connection, user, body.review, now, slot=row[0], root_key=root_key)
     )
     connection.execute(  # an approval given again with the same key adds none: the stored one stays and still counts
         "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
