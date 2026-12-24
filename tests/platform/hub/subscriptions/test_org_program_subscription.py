@@ -1458,12 +1458,15 @@ def test_a_login_request_bound_to_another_record_writes_nothing(desk: Any) -> No
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
 
 
-def test_a_login_write_never_waits_for_a_request_another_transaction_holds(desk: Any) -> None:
+def test_a_login_write_never_waits_for_a_request_another_transaction_holds(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Review 2 of #2325 at edf46f23, finding 1: a device's final response, the expiry and a new request lock request
     rows and then take the audit lock, while the login's write took the audit lock (`records.put_record`) and then
     waited for its request's row in `bind_record` - a deadlock. The write now locks its request without waiting: while
-    another transaction holds the row, the write is `503 unavailable` at once with `Retry-After: 1`, holds the audit
-    lock no more and stored nothing; once the row is free, the same write is stored and binds the request."""
+    another transaction holds the row for all its attempts, each attempt rolls back and pauses (`HELD_PAUSES`), and the
+    last one is `503 unavailable` with `Retry-After: 1`; the write holds the audit lock no more and stored nothing.
+    Once the row is free, the same write is stored and binds the request."""
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
@@ -1471,6 +1474,8 @@ def test_a_login_write_never_waits_for_a_request_another_transaction_holds(desk:
     program_device(desk, scene.device)
     request_id = _login(studio, second)
     record = _record(studio, scene.device)
+    pauses: list[float] = []
+    monkeypatch.setattr(credential_routes, "_pause", pauses.append)
     answers: list[Any] = []
     writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
     with studio.hub.pool.connection() as connection, connection.transaction():
@@ -1481,8 +1486,49 @@ def test_a_login_write_never_waits_for_a_request_another_transaction_holds(desk:
         assert (answer.status_code, answer.json()) == (503, {"error": "unavailable"})
         assert answer.headers["retry-after"] == "1"
         assert connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone() == (True,)
+    assert pauses == list(credential_routes.HELD_PAUSES)
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
     assert _store(studio, record, 0, request_id=request_id).json() == {"version": 1}
+    bound = studio.rows("SELECT credential_id::text FROM hub.device_request WHERE id = %s", request_id)
+    assert bound == [(str(record["header"]["id"]),)]
+
+
+def test_a_login_write_that_found_its_request_held_is_stored_once_the_holder_ends(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2401 at 3fc6bea2: the job `requests.expire` holds every active request for its pass
+    (`fail_ineligible`), so a login's write may find its request held by a pass that does not touch it. Another
+    connection holds the request as such a pass; the write's first attempt finds it held and rolls back, the holder
+    commits during the first pause (`credentials.routes._pause`), and the second attempt stores the write - no `503`,
+    one pause, the request bound to the record."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    record = _record(studio, scene.device)
+    locked, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as the job's pass
+            locked.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert locked.wait(10)
+    pauses: list[float] = []
+
+    def paused(seconds: float) -> None:
+        pauses.append(seconds)
+        release.set()
+        holder.join(10)
+
+    monkeypatch.setattr(credential_routes, "_pause", paused)
+    assert _store(studio, record, 0, request_id=request_id).json() == {"version": 1}
+    assert pauses == [credential_routes.HELD_PAUSES[0]]
     bound = studio.rows("SELECT credential_id::text FROM hub.device_request WHERE id = %s", request_id)
     assert bound == [(str(record["header"]["id"]),)]
 

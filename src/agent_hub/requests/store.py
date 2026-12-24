@@ -98,7 +98,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import runner_version
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import TELEGRAM, outdated_devices
-from agent_hub.errors import ERROR_STATUSES, HubError, busy
+from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.orgs import rights
 
@@ -468,16 +468,15 @@ def bind_record(connection: Connection, request_id: UUID, record_id: str) -> boo
 
     The write holds the audit lock here (`records.put_record`), and a device's response, the expiry and a new request
     lock request rows and then take the audit lock: the login's request is locked without waiting (`NOWAIT`), so the
-    write never waits for a request row while it holds the audit lock - a request another transaction holds is
-    `503 unavailable` (`busy`), the write rolls back and may be sent again. Under the lock the request is checked
-    again: one that ended since `authorizes_write` read it writes nothing (`403 forbidden`)."""
-    try:
-        held = connection.execute(
-            "SELECT state FROM hub.device_request WHERE id = %s AND kind = %s FOR UPDATE NOWAIT",
-            (request_id, PROGRAM_LOGIN),
-        ).fetchone()
-    except psycopg.errors.LockNotAvailable:
-        raise busy() from None
+    write never waits for a request row while it holds the audit lock. A request another transaction holds - the job
+    `requests.expire` for its pass (`fail_ineligible`), a response or an expiry of its own - raises `LockNotAvailable`:
+    the write rolls back, which frees the audit lock, and the route runs it again (`credentials.routes.HELD_PAUSES`).
+    Under the lock the request is checked again: one that ended since `authorizes_write` read it writes nothing
+    (`403 forbidden`)."""
+    held = connection.execute(
+        "SELECT state FROM hub.device_request WHERE id = %s AND kind = %s FOR UPDATE NOWAIT",
+        (request_id, PROGRAM_LOGIN),
+    ).fetchone()
     if held is None:
         return True
     if held[0] not in ACTIVE:

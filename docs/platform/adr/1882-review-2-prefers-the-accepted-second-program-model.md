@@ -361,7 +361,8 @@ It must work in production as it is now, without the relay.
    The trigger `subscription_transfer_item_login_open` (migration `20261223233051_transfer_login_open_any`) refuses such an item for every writer, and the hub answers `409 conflict` with the reason `in_use`.
    Once the request was answered, failed or expired, no hub version lets it write, so no write of a request started before a move lands after it.
    The login's write holds the audit lock when it binds its request, and a device's response, the expiry and a new request lock request rows before they take the audit lock, so the binding locks the request without waiting (`requests.store.bind_record`, `FOR UPDATE NOWAIT`).
-   A request another transaction holds is `503 unavailable` and the write rolls back; under the lock the request is checked again, and one that ended meanwhile is `403 forbidden`.
+   A request another transaction holds - also the job `requests.expire` for its pass (`fail_ineligible`), which holds every active request - rolls the write back, which frees the audit lock, and the hub runs it again up to five times within half a second (`credentials.routes.HELD_PAUSES`); only then is it `503 unavailable`.
+   Under the lock the request is checked again, and one that ended meanwhile is `403 forbidden`.
    The reading of the family's quota stays as decided on 2026-12-22 (variant B, `usage.polling.reads_family`) for every owner of the family, a person or an organization: this decision does not touch it.
 4. **The move without a new login.**
    `agent-platform subscriptions transfer --org <org_id> --program [--dry-run]` moves the person's one primary record of the kind to the organization's one primary record of it, by the job of ADR-1892 section 4 (`subscriptions.orgowned.PROGRAM_KINDS`).

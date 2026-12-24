@@ -88,6 +88,7 @@ delete writes the account notification `credential_changed` (target `personal_ru
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -101,7 +102,7 @@ from agent_hub.agents.store import agent_author_key
 from agent_hub.credentials import notices, personal_rules, records, renewal
 from agent_hub.credentials.eligibility import holds, is_eligible, is_org, writes_for
 from agent_hub.device.keys import ActiveDevice, device_id
-from agent_hub.errors import HubError
+from agent_hub.errors import HubError, busy
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.models import occasions, pending
@@ -177,11 +178,28 @@ class RotateBody(BaseModel):
     records: list[dict[str, Any]] = Field(max_length=ROTATION_RECORDS)
 
 
-async def _in_transaction[T](context: HubContext, work: Callable[[Any], T], *, once_more: bool = False) -> T:
+HELD_PAUSES = (0.05, 0.1, 0.15, 0.2)
+"""The pauses in seconds before each further attempt of a device's write that found its login request held
+(`requests.store.bind_record`, `LockNotAvailable`): five attempts within half a second, then `503 unavailable`. The job
+`requests.expire` holds every active request for its pass (`fail_ineligible`), a response or an expiry holds its own;
+each attempt rolls back first, which frees the audit lock and every other lock of the write, so the attempts never
+form a cycle. Only an attempt that finds the request held takes longer than one write (ADR-1191: not measured)."""
+
+
+def _pause(seconds: float) -> None:
+    """The pause before a further attempt of a write that found its login request held (`HELD_PAUSES`)."""
+    time.sleep(seconds)
+
+
+async def _in_transaction[T](
+    context: HubContext, work: Callable[[Any], T], *, once_more: bool = False, held: bool = False
+) -> T:
     """`work` in one transaction in a worker thread; with `once_more` a transaction PostgreSQL aborts as a deadlock
     victim is run once more, as the device outbox does (`agent_hub.outbox.routes`): the write of an own subscription
     ends its used-up marks (`occasions.new_version`) and appends audit rows, and an outbox push takes the lock of the
-    audit chain and the same rows of `hub.access_limit` in either order (`agent_hub.outbox.process`, rule 2)."""
+    audit chain and the same rows of `hub.access_limit` in either order (`agent_hub.outbox.process`, rule 2). With
+    `held` a transaction that found its login request held (`LockNotAvailable`) runs again after each of
+    `HELD_PAUSES`, and is `503 unavailable` (`busy`) when the last attempt finds it held as well."""
 
     def attempt() -> T:
         with context.pool.connection() as connection, connection.transaction():
@@ -195,7 +213,18 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T], *, o
         except psycopg.errors.DeadlockDetected:
             return attempt()
 
-    return await asyncio.to_thread(run)
+    def patient() -> T:
+        for seconds in HELD_PAUSES:
+            try:
+                return run()
+            except psycopg.errors.LockNotAvailable:
+                _pause(seconds)
+        try:
+            return run()
+        except psycopg.errors.LockNotAvailable:
+            raise busy() from None
+
+    return await asyncio.to_thread(patient if held else run)
 
 
 def _kind(context: HubContext, kind: str) -> str:
@@ -477,7 +506,7 @@ async def put_device_credential(
             pending.credential(connection, effects, owner_id, kind, written)
         return change, effects
 
-    change, effects = await _in_transaction(context, work, once_more=True)
+    change, effects = await _in_transaction(context, work, once_more=True, held=True)
     notices.hint_devices(change.devices, owner_id)
     effects.flush()
     return {"version": change.version}
