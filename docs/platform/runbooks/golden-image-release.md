@@ -80,6 +80,8 @@ Release order of part 1, the hub alone:
    Prerequisite: a device that builds reports measured disk figures in its capacity (`disk_container_free_mib` and the other measured figures with `disk_measured_s`); a runner whose disk measurement fails reports none and takes no build, and a runner that reports the figures without `disk_measured_s` keeps the disk of each started build promised until the build ends.
    When only such devices could take a build, `images` shows it as `waiting (unmeasured_disk)` and the hub logs `images.placement unmeasured build=<id> devices=<count>` once per pass of the job.
    Recovery: repair the disk measurement of the runners that should build (`agent_runner.vm.diskfit` measures it), and the next pass of the job places the build and clears the reason.
+   A device whose disk measurement fails while it holds a live build keeps that build's disk promised: until it reports measured figures again, no work start, placed work VM, placed run or session placement is admitted on it by its disk (a work start waits with the reason `disk`), and its next measured heartbeat admits them again.
+   An executor whose archive channel has a query or a fragment serves no images: the hub logs `images.address unusable executor=<id>` once per change, places no build with it and sends its live builds back to waiting (`executor_lost`); recovery: the executor reports its channel without them.
    An executor of part 2 sends a `stored` report again after `503 unavailable` with `Retry-After` (the kind's publications were held).
 
 ## The first golden with a boot key (ADR-538 step P3, part 1)

@@ -136,7 +136,8 @@ def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_pl
     """A placed work VM (`agent_hub.workplace.store.admit`) judges the candidates' figures, which `load.candidates`
     reads first, against the reservations it reads after them, in the scene of `image_race` on the only candidate
     `A`: the heartbeat between the two reads places nothing in that call - no device holds the disk by figures of the
-    same measurement (`Reserved.measured` in `disk.judge`) - and the ticket waits; once 15 GiB are measured free the
+    same measurement (`Reserved.measured` in `disk.judge`) - and the ticket waits for the disk (`disk`: `A` is online
+    with a fresh load, so no other check held it back, which would answer `busy`); once 15 GiB are measured free the
     work VM is placed on `A`."""
     _, session = scene.task(state="working")
     scene.desk.offline(scene.room)
@@ -144,6 +145,7 @@ def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_pl
     assert poll(scene, session) == {"state": "waiting"}
     assert not armed
     assert placements(scene, session) == []
+    assert ticket_of(scene, session)[3] == starts.DISK
     scene.desk.hub.clock.advance(4)
     measured_free(scene, 15 * GIB)
     answer = poll(scene, session)

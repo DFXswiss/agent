@@ -592,14 +592,30 @@ def image_race(scene: Moves, monkeypatch: pytest.MonkeyPatch, session: str) -> l
     connection, really committed - measures the build VM's disk: 10 GiB free, the build's promise held by the
     measurement. It commits right before the first read of the reservations that follows (`armed` is empty once it
     did), so the figures read before still name the 20 GiB from before the build VM took them, beside reservations
-    without its promise: 20 GiB less nothing would fit."""
+    without its promise: 20 GiB less nothing would fit.
+
+    Before it is armed, the device's presence and load measurement are renewed at the advanced clock while its stored
+    capacity - the old disk measurement and its time - and the time the hub received it stay as they were: the caller
+    is otherwise eligible at the first poll (online, a fresh load, `scheduler.core.LOAD_FRESH_SECONDS`), so its wait
+    there can only come from the same-figures guard (`Reserved.measured`)."""
     monkeypatch.setitem(occupancy._bound, "central_images", True)
     _settled(scene, session)
     measured_free(scene, 20 * GIB)
     now = scene.now()
+    figures = {**UNBASED, disk.CONTAINER_FREE: 20 * GIB, diskroom.MEASURED_AT: int(now.timestamp())}
     scene.desk.execute(IMAGE_BUILD, new_id(), "a" * 40, new_id(), scene.short.id, new_id(), now, now, 10 * GIB, now)
     assert _reserved(scene).work_mib == 10 * GIB
+    stored = "SELECT capacity, updated_at FROM hub.device WHERE id = %s"
+    before = scene.desk.rows(stored, scene.short.id)
     scene.desk.hub.clock.advance(int(diskroom.SKEW.total_seconds()) + 2)
+    scene.desk.online(scene.short, figures)  # presence and load at the new clock, the disk measurement unchanged
+    assert scene.desk.rows(stored, scene.short.id) == before
+    fresh = scene.desk.load(scene.short)
+    assert fresh is not None
+    assert fresh[1] == scene.now()
+    seen = "SELECT last_heartbeat_at, disconnected_at FROM hub.device_presence WHERE device_id = %s"
+    assert scene.desk.rows(seen, scene.short.id) == [(scene.now(), None)]
+    assert _reserved(scene).image_mib == 10 * GIB  # without the race the promise still holds: 20 - 10 GiB < 15 GiB
     real, armed = diskroom.reservations, [True]
 
     def raced(connection: Any, devices: Any, now: Any, **values: Any) -> Any:
@@ -633,6 +649,41 @@ def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_gr
     assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}
     scene.desk.hub.clock.advance(4)
     measured_free(scene, 15 * GIB)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
+    assert ticket(scene, session) == [(UUID(scene.short.id), None, 15 * GIB, False)]
+
+
+@pytest.mark.parametrize("promised", [True, False], ids=["image_promise", "no_promise"])
+@pytest.mark.parametrize("legacy", [None, 150 * GIB], ids=["no_disk_figure", "legacy_room"])
+def test_a_heartbeat_without_measured_figures_after_an_image_placement_grants_nothing(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, legacy: int | None, *, promised: bool
+) -> None:
+    """With the switch `central_images` on, a build of a VM image placed on measured figures holds 10 GiB of the
+    caller's disk; the device's next heartbeat carries no measured disk figure - none, or only the legacy room - and
+    both reads see the same figures. The promise cannot be accounted for, so the work start gets no grant
+    (`Reserved.measured` with `Reserved.image_mib`, `disk.judge`: `LATER`, the reason `disk`), where the legacy
+    judgement would admit without the promise; a measured heartbeat admits it again, the promise subtracted. A device
+    without an image promise and without measured figures is granted as before."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    _settled(scene, session)
+    measured_free(scene, 40 * GIB)
+    if promised:
+        now = scene.now()
+        build = (new_id(), "b" * 40, new_id(), scene.short.id, new_id(), now, now, 10 * GIB, now)
+        scene.desk.execute(IMAGE_BUILD, *build)
+    scene.desk.hub.clock.advance(5)
+    scene.desk.online(scene.short, dict(ROOM) if legacy is None else {**ROOM, disk.ROOM: legacy})
+    scene.desk.execute("UPDATE hub.device SET updated_at = %s WHERE id = %s", scene.now(), scene.short.id)
+    assert _reserved(scene).image_mib == (10 * GIB if promised else 0)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting" if promised else "grant"}
+    if not promised:
+        return  # as before: the legacy room, or the runner's own check, decides
+    assert ticket(scene, session) == [(None, "disk", 15 * GIB, False)]
+    scene.desk.hub.clock.advance(4)
+    measured_free(scene, 40 * GIB)  # 40 GiB less the promise of 10 GiB hold the 15 GiB of one core
     assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
     assert ticket(scene, session) == [(UUID(scene.short.id), None, 15 * GIB, False)]
 

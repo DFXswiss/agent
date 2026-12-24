@@ -178,6 +178,38 @@ def test_a_reservation_judged_against_other_figures_gives_no_room() -> None:
     assert judged == [disk.FITS, disk.LATER, disk.FITS]
 
 
+@pytest.mark.parametrize(
+    "unmeasured",
+    [{"disk_free_mib": 1024 * 1024}, {"disk_free_mib": 1024 * 1024, diskroom.ROOM: 500 * 1024}],
+    ids=["no_measured_figure", "legacy_room"],
+)
+def test_an_image_builds_promise_beside_no_measured_figures_admits_nothing(unmeasured: dict[str, int]) -> None:
+    """`Reserved.measured` with an outstanding promise to an image build (`Reserved.image_mib`): a heartbeat after the
+    measured placement that carries no measured disk figure - none, or only the legacy room - cannot account for the
+    promise, so neither a work VM's disk (`capacity.disk.judge`: `LATER`, never the legacy `FITS`) nor a session VM's
+    room (`diskroom.session_room_mib`: -1) nor the session's fallback to the free disk (`Candidate.disk_fits`) admits,
+    although both reads saw the same figures; a measured heartbeat admits again. Without a promise (`image_mib` 0) the
+    same figures are judged as before, and with the switch off (`image_figures` None) nothing is compared."""
+    promise = diskroom.Reserved(work_mib=10 * 1024, image_figures=diskroom.stamp(unmeasured), image_mib=10 * 1024)
+    without = replace(promise, image_mib=0)
+    off = replace(promise, image_figures=None)
+    found = (promise, without, off)
+    assert [item.measured(unmeasured) for item in found] == [False, True, True]
+    capacity = Capacity.of(unmeasured)
+    assert [disk.judge(capacity, 20 * 1024, reserved=item) for item in found] == [disk.LATER, disk.FITS, disk.FITS]
+    assert [diskroom.session_room_mib(unmeasured, item) for item in found] == [-1, None, None]
+    held = [replace(dev(A), capacity=capacity, reserved=item).disk_fits(1) for item in found]
+    assert held == [False, True, True]
+    measured_again = {**unmeasured, diskroom.CONTAINER_FREE: 100 * 1024, diskroom.CONTAINER_GROWTH: 0}
+    recovered = replace(promise, image_figures=diskroom.stamp(measured_again))
+    assert recovered.measured(measured_again)
+    assert disk.judge(Capacity.of(measured_again), 20 * 1024, reserved=recovered) == disk.FITS
+    assert diskroom.session_room_mib(measured_again, recovered) == 90 * 1024
+    assert replace(dev(A), capacity=Capacity.of(measured_again), reserved=recovered).disk_fits(1)
+    incomplete = {**unmeasured, diskroom.CONTAINER_FREE: 100 * 1024}
+    assert not replace(promise, image_figures=diskroom.stamp(incomplete)).measured(incomplete)
+
+
 def test_a_measurement_is_both_figures_or_none() -> None:
     assert LOAD_KEYS == ("cpu_use_pct", "memory_use_pct")
     assert measurement({"cpu_use_pct": 63, "memory_use_pct": 47}) == (63, 47)

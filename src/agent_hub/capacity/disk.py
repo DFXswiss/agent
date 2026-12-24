@@ -152,7 +152,9 @@ def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE) -> Fit:
     reports the measured figures is judged by them (`judge_measured`, DISK-MEASURED.md), less `reserved`: what the hub
     granted on it since they were measured (`reservations`; a session VM's disk in the container alone). `LATER` while
     `reserved` was judged against other figures than `capacity` (`Reserved.measured`: a heartbeat between the reads of
-    the figures and of the reservations, with the switch `central_images`): the next judgement reads both again."""
+    the figures and of the reservations, with the switch `central_images`), and while `reserved` holds an image build's
+    promise (`Reserved.image_mib`) beside a capacity without measured disk figures, so neither the legacy room nor its
+    absence admits without that promise: the next judgement reads both again."""
     figures = capacity.optional
     if not reserved.measured(figures):
         return LATER

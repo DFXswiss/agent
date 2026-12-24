@@ -100,20 +100,23 @@ feature `EXECUTOR_FEATURE` announced - only the job verifies, at the start of ea
 `agent_hub.central.store.executors`, which reads every stored certificate and, on a cold cache, the whole platform log);
 it records at most `EXECUTORS_MAX` of them with the time of the verification in `hub.vm_image_executor` and drops the
 others. Every request reads that record (`serving`, `serves`): the executors verified within `FRESH_S`, newest first and
-at most `EXECUTORS_MAX`, then online now and with a channel, each statement bounded whatever the history; it never
-verifies a certificate or the platform log itself (ADR-1191). An executor the job no longer verifies serves nothing
-after the next pass, and none serves longer than `FRESH_S` after the last verification.
+at most `EXECUTORS_MAX`, then online now and with a usable channel (`_carries`, `usable_channel`), each statement
+bounded whatever the history; it never verifies a certificate or the platform log itself (ADR-1191). An executor the
+job no longer verifies serves nothing after the next pass, and none serves longer than `FRESH_S` after the last
+verification. An executor whose newest channel cannot carry an image (a query or a fragment) serves nothing at once:
+the placement passes it over, the job sends its live builds back (`EXECUTOR_LOST`), its reports publish nothing, and
+the hub reports the channel as a warning, also while no image is published.
 
 **Reports** (`report`, `POST /v1/device/image-builds/{id}/report`): only from the build's device (`started`, `built`,
 `failed`) or its executor (`stored`, `refused`) while that executor serves images now (`serves`: an executor that
-ended - offline, below the minimum version or its channel gone at once; decertified or its feature gone from the
-job's next pass on, **Executors** - publishes nothing), each of the
-build's current attempt; a report that does not fit the build's state, its attempt or its executor changes nothing and
-answers the state. The build's row is read and claimed only for its device or executor and never waited for
-(`_MINE_LOCKED`): another caller gets `404` and can hold nothing, and a row another transaction holds is answered
-`503 unavailable` with `Retry-After`. A device's `built` report, which makes its live build need the image's digest,
-takes the device's launcher queue lock the job's deletes are decided under, only when free, and changes nothing while
-a delete of that digest is queued for the device (`_establishes`, `503` as well).
+ended - offline, below the minimum version or its channel gone or unusable at once; decertified or its feature gone
+from the job's next pass on, **Executors** - publishes nothing), each of the build's current attempt; a report that
+does not fit the build's state, its attempt or its executor changes nothing and answers the state. The build's row
+is read and claimed only for its device or executor and never waited for (`_MINE_LOCKED`): another caller gets `404`
+and can hold nothing, and a row another transaction holds is answered `503 unavailable` with `Retry-After`. A device's
+`built` report, which makes its live build need the image's digest, takes the device's launcher queue lock the job's
+deletes are decided under, only when free, and changes nothing while a delete of that digest is queued for the device
+(`_establishes`, `503` as well).
 
 **Reads**: `device_view` (`GET /v1/device/images`) - the images a device may fetch with their address, the retired ones
 it deletes (none a queued start of the device names, a start of it ended since the device's launcher report, or a live
@@ -601,14 +604,14 @@ def address(channel: str | None, sha256: str) -> str | None:
 
 
 _UNUSABLE: dict[UUID, str] = {}
-"""The serving executors whose channel gives an image no address within the bound, with that channel, as this process
-last reported them (`_unusable`)."""
+"""The verified, online executors whose channel gives an image no address within the bound, with that channel, as this
+process last reported them (`_unusable`)."""
 
 
 def _unusable(executor: UUID, channel: str, *, usable: bool) -> None:
-    """Report once per change, as a warning `images.address unusable`, that the channel of a serving executor gives
-    its images no address within the contracts' bound (`ADDRESS_MAX`), or none at all (a query or a fragment,
-    `usable_channel`): its images are then named in no start order
+    """Report once per change, as a warning `images.address unusable`, that the channel of a verified, online executor
+    gives its images no address within the contracts' bound (`ADDRESS_MAX`), or none at all (a query or a fragment,
+    `usable_channel`, which also ends its serving, `_carries`): its images are then named in no start order
     and every read answers their address null. A usable channel again ends the report, so the next unusable one is
     reported anew (as the runner logs a value of the hub it cannot use once per change)."""
     if usable:
@@ -618,6 +621,19 @@ def _unusable(executor: UUID, channel: str, *, usable: bool) -> None:
         LOG.warning(
             "images.address unusable executor=%s channel_length=%d bound=%d", executor, len(channel), ADDRESS_MAX
         )
+
+
+def _carries(executor: UUID, channel: str | None) -> bool:
+    """Whether `executor`'s newest reported `channel` can carry the transfer of an image (`usable_channel`): the one
+    decision of `serving` and `serves`, so the placement, the loss check of the job and the executor's reports agree.
+    An executor without a usable channel serves no images; a reported channel that is not usable is reported
+    (`_unusable`), also while no published image names it."""
+    if channel is None:
+        return False
+    if usable_channel(channel) is None:
+        _unusable(executor, channel, usable=False)
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -665,22 +681,22 @@ def _fresh(now: datetime) -> datetime:
 def serving(connection: Connection, now: datetime, online_seconds: int) -> Serving:
     """The executors that keep images now: verified by the job within `FRESH_S` (`_SERVING`, at most `EXECUTORS_MAX`:
     a valid central certificate, the feature `EXECUTOR_FEATURE` announced), online now
-    (`agent_hub.central.store.online`, the minimum runner version included) and an archive channel reported - their
-    channels read once for all of them (`_channels`) and kept for the read's addresses. Each statement is bounded by
-    `EXECUTORS_MAX`, whatever the history of the certificates or of the platform log."""
+    (`agent_hub.central.store.online`, the minimum runner version included) and a usable archive channel reported
+    (`_carries`) - their channels read once for all of them (`_channels`) and kept for the read's addresses. Each
+    statement is bounded by `EXECUTORS_MAX`, whatever the history of the certificates or of the platform log."""
     rows = connection.execute(_SERVING, (_fresh(now), EXECUTORS_MAX)).fetchall()
     found = central.online(connection, [cast(UUID, row[0]) for row in rows], now=now, online_seconds=online_seconds)
     channels = _channels(connection, found)
-    return Serving(tuple(executor for executor in found if executor in channels), channels)
+    return Serving(tuple(executor for executor in found if _carries(executor, channels.get(executor))), channels)
 
 
 def serves(connection: Connection, executor: UUID, now: datetime, online_seconds: int) -> bool:
     """Whether `executor` is one of `serving` now, by its own probes: the job verified it within `FRESH_S`
-    (`_SERVES`), it is online now (the minimum runner version included) and it reported a channel."""
+    (`_SERVES`), it is online now (the minimum runner version included) and its channel is usable (`_carries`)."""
     return (
         connection.execute(_SERVES, (executor, _fresh(now))).fetchone() is not None
         and bool(central.online(connection, [executor], now=now, online_seconds=online_seconds))
-        and bool(_channels(connection, [executor]))
+        and _carries(executor, _channels(connection, [executor]).get(executor))
     )
 
 

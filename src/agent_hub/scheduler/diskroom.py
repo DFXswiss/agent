@@ -111,14 +111,25 @@ class Reserved:
     (`measured`: a work start, a placed work VM, a placed run, a session placement, the build of an image) admits only
     beside the same figures, so a heartbeat between its read of the device's figures and this read never drops a
     started build's promise beside the older, larger free figure. Not part of the comparison of two reservations."""
+    image_mib: int = field(default=0, compare=False)
+    """The part of `work_mib` that is the disk of the live image builds (`IMAGE_RESERVED_SQL`), kept apart: above 0 the
+    device has an outstanding promise to an image build, which only measured disk figures can account for (`measured`).
+    Not part of the comparison of two reservations."""
 
     def measured(self, figures: Mapping[str, Any]) -> bool:
         """Whether the reservation may be judged beside the disk figures `figures` (a stored capacity or a candidate's
         optional figures): always while it counts no image build (`image_figures` None, the switch `central_images`
         off: as before, no statement more), else only when they are the figures the image builds' disk was judged
-        against (`stamp`). `capacity.disk.judge` answers `LATER` and `session_room_mib` no room otherwise; the next
+        against (`stamp`) and, while an image build's promise is outstanding (`image_mib`), only when they are measured
+        and complete (`CONTAINER_FREE`, `incomplete`): a heartbeat without measured figures would let the legacy
+        judgement (`workvm_disk_room_mib`, or none at all) admit without the promise. A device without such a promise
+        is judged as before. `capacity.disk.judge` answers `LATER` and `session_room_mib` no room otherwise; the next
         judgement reads both again."""
-        return self.image_figures is None or self.image_figures == stamp(figures)
+        if self.image_figures is None:
+            return True
+        if self.image_figures != stamp(figures):
+            return False
+        return self.image_mib == 0 or (CONTAINER_FREE in figures and not incomplete(figures))
 
     @property
     def expected_sessions(self) -> int:
@@ -254,7 +265,8 @@ is no disk figure as well - and says nothing about what its disk figures hold. A
 and in the container, as a placed work VM. Read only while the hub counts the image builds
 (`agent_hub.scheduler.occupancy.counting_images`, the switch `central_images`), as a statement of its own, so the
 statements of the switch off are those of before, byte for byte; one row per asked device, its live builds by the
-partial index `vm_image_build_device`, at most `DEVICE_BUILDS` of them per device."""
+partial index `vm_image_build_device`, at most `DEVICE_BUILDS` of them per device. Its disk is kept apart as well
+(`Reserved.image_mib`): while it is above 0, only measured disk figures admit what consumes the reservation."""
 STAMPED = (*MEASURED, *KEYS, MEASURED_AT)
 """The figures of a stored capacity that decide a judgement of disk (`stamp`): the measured disk figures, every other
 disk figure the judgement reads (`KEYS`: the clone base, the largest disk, what a start takes back and the pool) and
@@ -292,6 +304,7 @@ def reservations(
             _restarts(row[6]),
             _sessions(row[3], row[4]) if sessions else (),
             image_figures=images[str(row[0])][1] if str(row[0]) in images else None,
+            image_mib=images.get(str(row[0]), (0, ()))[0],
         )
         for row in rows
     }
@@ -380,7 +393,8 @@ def session_room_mib(figures: Mapping[str, int], reserved: Reserved = NONE) -> i
     """The disk a new session VM may still be promised on the device: the container's room less every reservation - a
     session disk lands in the container alone, and the work image's clone base never applies to it. None without
     measured figures; -1 for incomplete ones and beside figures the reservation was not judged against
-    (`Reserved.measured`: a heartbeat between the two reads), both never read as room."""
+    (`Reserved.measured`: a heartbeat between the two reads, or an image build's promise beside no measured figures,
+    which the caller's fallback to the free disk would otherwise admit without), both never read as room."""
     if (any(key in figures for key in MEASURED) and incomplete(figures)) or not reserved.measured(figures):
         return -1
     return binding_room_mib(figures, work=False, reserved_container_mib=reserved.container_mib)

@@ -31,7 +31,9 @@ workgroup and a certified, online central executor that serves images; doubles o
   minimum runner version or without `vm.image_build` is in no read of it and placed anew; a started one runs on.
 - The executors: more than `store.EXECUTORS_MAX` are cut with a warning (enrolled in batches below the anonymous rate
   limit); one serves until its verification is older than `store.FRESH_S`, in the reads, the placement and a `stored`
-  report alike.
+  report alike. One whose channel cannot carry an image (a query or a fragment) serves none: as the only executor it
+  takes no build and consumes no attempt, beside it a healthy executor that keeps more builds is chosen, the channel is
+  reported before any image is published, and a channel that becomes unusable during a build loses the executor.
 - The job logs a pass whose placement found the pass lock held by another transaction.
 - A start order names the current image with its address only while its executor serves images; a decertified
   executor's image has no address in the reads either, and an address beyond the contracts' bound counts as none, as
@@ -1492,8 +1494,9 @@ def test_a_channel_with_a_query_or_a_fragment_gives_no_address(
     """A channel whose path ends in a query or a fragment would carry the path of an address inside them
     (`https://archive.example/base?region=ch/archive/v1/images/<sha256>`, never fetchable): it is no usable channel
     (`store.usable_channel`), so its image is named in no start order, both reads answer its address null, a build
-    placed with its executor gets no channel, and the hub reports it once as a warning; the same channel without the
-    query or the fragment gives the address again."""
+    placed with its executor before the change gets no channel, and the hub reports it once as a warning; the same
+    channel without the query or the fragment gives the address again. (That executor serves no images meanwhile: the
+    placement and the job's loss check are tested below.)"""
     caplog.set_level(logging.WARNING, logger="agent_hub.images")
     placing.publish()
     other = _placed(placing, OTHER_COMMIT)
@@ -1517,6 +1520,55 @@ def test_a_channel_with_a_query_or_a_fragment_gives_no_address(
     address = f"{base}/archive/v1/images/{SHA}"
     assert placing.start_image() == {"sha256": SHA, "size_bytes": SIZE, "address": address}
     assert [build["channel"] for build in placing.client(device).get(IMAGES).json()["builds"]] == [base]
+
+
+@pytest.mark.parametrize("channel", ["https://archive.example/base?region=ch", "https://archive.example/base#part"])
+def test_an_executor_whose_channel_cannot_carry_an_image_takes_no_build(
+    placing: Placing, caplog: pytest.LogCaptureFixture, channel: str
+) -> None:
+    """The placement takes an executor only while its channel can carry the image (`store.serving`, `_carries`): as
+    the only executor, one with a query or a fragment in its channel takes no build - the build waits, no attempt is
+    consumed - and the hub reports the channel once, although no image is published yet; beside it, a healthy executor
+    that already keeps a build is chosen, although the other keeps none."""
+    caplog.set_level(logging.WARNING, logger="agent_hub.images")
+    placing.world.rows(CHANNEL_ROW, placing.executor.id, channel, placing.hub.clock())
+    build_id = placing.order()["build"]["id"]
+    assert placing.place() == 0
+    assert placing.row(build_id) == ("waiting", None, None, None, 0)
+    assert placing.place() == 0  # tried again: still no attempt
+    assert placing.row(build_id)[4] == 0
+    assert placing.world.rows("SELECT count(*) FROM hub.vm_image") == [(0,)]
+    reported = [record.getMessage() for record in caplog.records if record.name == "agent_hub.images"]
+    assert reported == [
+        f"images.address unusable executor={placing.executor.id} channel_length={len(channel)} bound={ADDRESS_MAX}"
+    ]
+    healthy = _other_executor(placing)
+    _row(placing, states.PLACED, cpus=1, device=str(uuid.UUID(uuid7())), executor=healthy.id)
+    assert placing.place() == 1
+    assert placing.row(build_id)[3:] == (healthy.id, 1)
+
+
+@pytest.mark.parametrize("channel", ["https://archive.example/base?region=ch", "https://archive.example/base#part"])
+def test_a_build_whose_executor_channel_becomes_unusable_waits_again_as_its_executor_is_lost(
+    placing: Placing, channel: str
+) -> None:
+    """An executor whose newest channel can no longer carry the image during a build serves no images from then on
+    (`store.serves`, `store.serving`): its `stored` report publishes nothing, the job's next pass sends the build back
+    by the rule of a lost executor (`executor_lost`), and the next placement places it on no executor and consumes no
+    attempt while that is the only executor."""
+    build_id = _placed(placing)
+    device = placing.device_of(build_id)
+    assert placing.report(device, build_id, "built", sha256=SHA, size_bytes=SIZE).json() == {"state": "built"}
+    placing.world.rows(CHANNEL_ROW, placing.executor.id, channel, placing.hub.clock())
+    stored = placing.report(placing.executor, build_id, "stored", sha256=SHA, size_bytes=SIZE)
+    assert stored.json() == {"state": "built"}
+    assert placing.world.rows("SELECT count(*) FROM hub.vm_image") == [(0,)]
+    done = placing.run()
+    assert done is not None
+    assert done.lost == 1
+    assert placing.row(build_id) == ("waiting", store.EXECUTOR_LOST, None, None, 1)
+    assert placing.place() == 0
+    assert placing.row(build_id) == ("waiting", store.EXECUTOR_LOST, None, None, 1)
 
 
 def _awake(placing: Placing) -> None:
