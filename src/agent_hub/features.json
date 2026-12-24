@@ -195,10 +195,10 @@
     },
     "coordinator_light_on_push": {
       "environments": {
-        "dev": true,
-        "stg": true,
-        "prd": true,
-        "local": true
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
       }
     },
     "open_pull_guard": {
