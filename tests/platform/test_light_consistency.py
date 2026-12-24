@@ -541,15 +541,15 @@ priority."""
 LAUNCHER_OUTPUT = LAUNCHER_MAKE + "python3 -I scripts/light_consistency.py launcher\n"
 """What the stand-ins print for the launcher part of a dispatch: the check, then the guard that reads its build.
 `git` fails, so the comparison with develop skips nothing. A push does not run the part (ADR-1998)."""
-LAUNCHER_EQUAL = "the launcher and what its check reads equal develop: no launcher check needed\n"
-"""What the launcher part of a feature dispatch prints when nothing its check reads differs from develop."""
+LAUNCHER_EQUAL = "the branch changes nothing the launcher check reads: no launcher check needed\n"
+"""What the launcher part of a feature dispatch prints when the branch changes nothing its check reads."""
 WEB_EQUAL = (
     "the branch changes nothing the web checks read: only the Python checks of the E2E harness run\n"
     "nice -n 19\n"
     "make --output-sync=target PYTHON=python3 platform-static-e2e-py\n"
 )
 """What the web part of a feature dispatch prints when the branch changes nothing its checks read (ADR-2546)."""
-BUILD_EQUAL = "the web client and what its release build reads equal develop: no release build check needed\n"
+BUILD_EQUAL = "the branch changes nothing the release build reads: no release build check needed\n"
 """What the release build part of a feature dispatch prints in the same case."""
 GIT_EQUAL = "#!/bin/sh\nexit 0\n"
 """A `git` whose fetch succeeds and whose `diff --quiet` finds no difference."""
@@ -656,11 +656,11 @@ def test_the_order_test_sees_a_launcher_check_beside_the_web_part(tmp_path: Path
         ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-7-abc", False),
     ],
 )
-def test_only_a_feature_dispatch_that_equals_develop_skips_the_launcher_check(
+def test_only_a_feature_dispatch_that_changes_nothing_it_reads_skips_the_launcher_check(
     tmp_path: Path, event: str, ref: str, skipped: bool
 ) -> None:
-    """The launcher part decides as the release build part does: with a `git` that finds no difference from
-    develop, only a dispatch on a feature branch skips the launcher check, says so in one line and passes - also
+    """The launcher part decides as the release build part does: with a `git` that finds no change of the
+    branch, only a dispatch on a feature branch skips the launcher check, says so in one line and passes - also
     with a launcher check that would fail. The merge queue and a dispatch on develop or main never compare and run
     it. The web part of such a dispatch runs only the Python checks of the E2E harness. (The stand-in `git` of the
     other tests fails: a comparison that is impossible runs the check.)"""
@@ -1061,17 +1061,28 @@ def test_the_part_tests_catch_a_swallowed_exit_code(tmp_path: Path, old: str, ne
 
 TS_TEXT = r"""(?:'[^'\n]*'|"[^"\n]*"|`[^`\n]*`)"""
 """A string of a TypeScript or JavaScript file, on one line."""
-TS_UP = re.compile(r"""['"`]((?:\.\./)*\.\.(?:/[^'"`\n]*)?)['"`]""")
-"""A string that is a path out of its own directory (`'../../../contracts/common.json'`)."""
+TS_UP = re.compile(r"""['"`]((?:\./)?(?:\.\./)*\.\.(?:/[^'"`\n]*)?)['"`]""")
+"""A string that is a path out of its own directory (`'../../../contracts/common.json'`, also after `./`)."""
+TS_CWD = re.compile(
+    r"\b(?:readFileSync|readFile|readdirSync|readdir|existsSync|statSync|createReadStream|resolve)"
+    r"""\(\s*['"`]((?:\./)?\.\./[^'"`\n]*)"""
+)
+"""The first argument of a call that reads it from the working directory (`readFileSync('../docs/a.md')`): `web/` or
+`e2e/platform`, where the checks run."""
+TS_BASED = re.compile(r"""\$\{(REPO_DIR|WEB_DIR|WEB)\}([^'"`\n$]*)""")
+"""A template that starts at a known directory (`${REPO_DIR}scripts/a.py`, `${WEB_DIR}/../docs/a.md`)."""
 TS_OWN = r"dirname\(fileURLToPath\(import\.meta\.url\)\)|import\.meta\.dirname|__dirname"
 """The directory of the file itself."""
 TS_JOINED = re.compile(rf"({TS_OWN}|[\w$.]+(?:\(\))?|[)\]])\s*,\s*({TS_TEXT}(?:\s*,\s*{TS_TEXT})*)")
 """A base and the strings after it, as in `join(HERE, '..', '..', 'contracts', 'common.json')`."""
 TS_STEP_UP = re.compile(r""",\s*['"`]\.\.""")
 """What a file with a joined path out of its base holds; the search for `TS_JOINED` is slower."""
+REPO_BASE = "REPO_DIR"
+"""The base that is the root of the repository (`web/e2e/fixtures/env.ts`)."""
 WEB_BASES = {"WEB", "WEB_DIR", "process.cwd()"}
 """The bases that are `web/`. Any other name is unknown: its path counts from `web/` and from the file's directory."""
 WEB_NOT_READ = {
+    ".venv/bin/python": {"web/e2e/fixtures/env.ts"},
     ".": {
         "web/e2e/fixtures/env.ts",
         "web/scripts/build-check.mjs",
@@ -1088,6 +1099,7 @@ WEB_NOT_READ = {
         "e2e/platform/specs/e2e-61-no-approval.spec.ts",
     },
     "docs/platform/spec/06-web.md": {"web/tests/ui/shell.test.tsx"},
+    "scripts/hub_test_server.py": {"web/e2e/fixtures/global-setup.ts"},
     "src/agent_hub/static": {"web/e2e/fixtures/env.ts", "web/scripts/build.mjs", "web/vite.config.ts"},
     "tests/vectors/passkey.json": {"web/tests/core/net/signing.test.ts"},
 }
@@ -1101,13 +1113,19 @@ OWN_PARENT = {"web/tests/scripts/volume-completeness.test.ts": "join(full, '..')
 
 def ts_reads(name: str, text: str) -> set[str]:
     """The paths of the repository outside `web/` and `e2e/platform` that the file `name` with the content `text`
-    names: as one string, or joined from separate strings to a base."""
+    names: as one string, as a template that starts at a known directory, or joined from separate strings to a
+    base."""
     own = Path(name).parent.as_posix()
+    cwd = "e2e/platform" if name.startswith("e2e/platform/") else "web"
     targets = [f"{own}/{up}" for up in TS_UP.findall(text)]
-    if TS_STEP_UP.search(text):
+    targets += [f"{cwd}/{up}" for up in TS_CWD.findall(text)]
+    targets += [f"{'.' if base == REPO_BASE else 'web'}/{rest}" for base, rest in TS_BASED.findall(text)]
+    if REPO_BASE in text or TS_STEP_UP.search(text):
         for base, strings in TS_JOINED.findall(text):
             parts = [string[1:-1] for string in re.findall(TS_TEXT, strings)]
-            if any(part == ".." or part.startswith("../") for part in parts):
+            if base == REPO_BASE:
+                targets.append("/".join([".", *parts]))
+            elif any(part == ".." or part.startswith("../") for part in parts):
                 bases = ["web"] if base in WEB_BASES else [own] if re.fullmatch(TS_OWN, base) else ["web", own]
                 targets += ["/".join([start, *parts]) for start in bases]
     found = set()
@@ -1147,8 +1165,10 @@ def test_the_web_paths_cover_what_the_web_checks_read() -> None:
     starts to read another file, or an import tsc follows, fails this test."""
     paths = tuple(parts_run().partition("web_paths=(")[2].partition(")")[0].split())
     assert {"web", "e2e/platform", "contracts"} <= set(paths)
+    # Prettier reads `.editorconfig` from every parent directory of `web/` and `e2e/platform`; there is none today
+    assert {".editorconfig", "e2e/.editorconfig"} <= set(paths)
     for entry in paths:
-        assert (ROOT / entry).exists(), entry
+        assert (ROOT / entry).exists() or entry.endswith(".editorconfig"), entry
     reads = web_reads()
 
     def outside(entries: tuple[str, ...]) -> dict[str, set[str]]:
@@ -1179,17 +1199,46 @@ def test_the_web_paths_cover_what_the_web_checks_read() -> None:
         ("join(\n  HERE,\n  '..',\n  '..',\n  '..',\n  'docs/a.md',\n)", {"docs/a.md"}),
         ('path.join(CLIENT, "..", "docs", "a.md")', {"docs/a.md"}),
         ("join(base(), 'x', '..', '..', 'docs')", {"docs"}),
+        # from the root of the repository, from `web/` in a template, from the working directory, and after `./`
+        ("join(REPO_DIR, 'docs', 'a.md')", {"docs/a.md"}),
+        ("`${REPO_DIR}docs/a.md`", {"docs/a.md"}),
+        ("`${REPO_DIR}/docs/${name}.md`", {"docs"}),
+        ("`${WEB_DIR}/../docs/a.md`", {"docs/a.md"}),
+        ("readFileSync('../docs/a.md', 'utf8')", {"docs/a.md"}),
+        ("import a from './../../../docs/a.json';", {"docs/a.json"}),
         # the root alone, from which a file may name anything
         ("const ROOT = join(HERE, '..', '..', '..');", {"."}),
         # paths that stay inside `web/`, or name nothing of the repository
         ("import a from '../helpers';", set()),
         ("join(WEB_DIR, 'src', '..', 'tests')", set()),
+        ("join(REPO_DIR, 'web', 'src')", set()),
+        ("`${WEB_DIR}node_modules/.cache`", set()),
+        ("import a from './../helpers';", set()),
         ("join(WEB_DIR, '..', 'e2e', 'platform')", set()),
         ("expect(names).toEqual(['a', 'b'])", set()),
     ],
 )
 def test_the_guard_of_the_web_paths_sees_each_form_of_a_path(text: str, found: set[str]) -> None:
     assert ts_reads("web/tests/core/a.test.ts", text) == found
+
+
+PLANNED_SECONDS = 320.0
+"""The most the listed platform tests may hold in `tests/platform/shard_seconds`, in seconds of that table. A table sum
+of about 300 s took 176 and 178 s in the push runs 51555144266 and 51555578349, where the tests run alone, and 320 and
+321 s in the feature runs 51579094277 and 51580358544, beside the whole web part on a slow runner. In proportion 320 s
+are about 190 s and 342 s, of the 420 s the job has with its setup."""
+
+
+def test_the_planned_platform_tests_stay_below_the_limit_of_the_job() -> None:
+    """The job must not grow into its limit unnoticed: a new test on the light list, or a renewed measurement, that
+    takes the list over `PLANNED_SECONDS` fails here, in the pull request that brings it. Then make a listed test
+    faster, or leave the new one to the heavy suites; the limit of the job has no minute to get (CONTRIBUTING.md,
+    "Default CI budget"). A file listed by test counts whole."""
+    seconds = TOOL._shard_seconds(ROOT / "tests/platform/shard_seconds")
+    files = {TOOL.file_of(test).removeprefix("tests/platform/") for test in TOOL.listed()["platform"]}
+    planned = {file: seconds[file] for file in files}
+    slowest = sorted(planned.items(), key=lambda item: -item[1])[:5]
+    assert sum(planned.values()) <= PLANNED_SECONDS, slowest
 
 
 def test_the_light_job_stays_light() -> None:

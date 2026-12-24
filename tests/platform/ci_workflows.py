@@ -77,6 +77,9 @@ NONE = "—"
 # replaces a whole entry here, and the table cell follows. Limits: the sample is small for workflows that run rarely
 # (n below 20), runner speed varies between runs, a run's work depends on its change, and a reusable workflow's own
 # runs are manual starts, not the runs inside its callers, so the mean is no limit and no estimate of one run.
+# A sample shows the work and the limits of its day. The two of platform-static.yml above 120 s (127 s and 129 s) were
+# measured before ADR-1998 (2026-12-22) and before its limit was 2 minutes on every event (the amendment of 2026-12-24),
+# so they are no evidence about that limit.
 CUTOFF = "2026-12-17T22:14:17Z"
 SAMPLES: dict[str, tuple[tuple[int, str, int], ...]] = {
     "auto-release-pr.yaml": (

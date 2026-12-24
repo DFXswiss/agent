@@ -7017,8 +7017,8 @@ LAUNCHER_CHECK_PATHS = (
     "Makefile",
     ".github/workflows/platform-pr-check.yml",
 )
-"""What the launcher part reads, in the order of the step. A feature dispatch whose head equals develop in all of
-them runs no launcher check, as the release build part does for `WEB_CHECK_PATHS`:
+"""What the launcher part reads, in the order of the step. A feature dispatch whose branch changes none of them runs
+no launcher check, as the release build part does for `WEB_CHECK_PATHS`:
 
 - `launcher`: the Go module `scripts/launcher/check.sh` formats, vets, tests and builds;
 - `scripts/launcher`: `check.sh` itself and `go.sh`, the pinned toolchain it calls;
@@ -7036,6 +7036,25 @@ change with every pull request that touches another part of the job."""
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
 """What `make platform-web-check` reads: the web client, the guide it writes as `agents.md`, the Makefile target and
 the step itself."""
+BUILD_EQUAL = "the branch changes nothing the release build reads: no release build check needed\n"
+"""The one line of a release build part that runs no check."""
+UNCHANGED = (
+    "local depth=()\n"
+    'if [ "$EVENT" != "workflow_dispatch" ] || [ "$REF" = "refs/heads/develop" ] \\\n'
+    '  || [ "$REF" = "refs/heads/staging" ] || [ "$REF" = "refs/heads/main" ]; then\n'
+    "  return 1\n"
+    "fi\n"
+    'if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth=(--unshallow); fi\n'
+    'timeout 60 git fetch --quiet "${depth[@]}" --no-tags --filter=blob:none \\\n'
+    "  origin +refs/heads/develop:refs/remotes/origin/develop \\\n"
+    '  && git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "$@"\n'
+)
+"""How the web, the launcher and the release build part decide (ADR-2546): only a dispatch on a branch that is not
+develop, staging or main compares, with the merge base (`...`) and not with the tip of develop: develop moves in the
+listed paths all the time, and what it changed there was checked with the pull request that brought it. It names
+develop by the full ref, which no branch or tag of a head can stand for
+(`test_no_name_of_a_branch_or_tag_stands_for_develop`). A fetch that fails or takes over 60 s and a comparison that
+fails are no "unchanged"."""
 
 
 def _pr_check_steps(workflows: dict[str, dict[Any, Any]] | None = None) -> list[dict[str, Any]]:
@@ -7091,6 +7110,7 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     # A push skips it (ADR-1998); the job `web` of platform-web.yml runs the same check on the release head
     # (tests/platform/test_release_gate.py), and every other event reaches the comparison below.
     lines = build.split("\n")
+    assert lines[5:9] == ['if unchanged "${paths[@]}"; then', f'  echo "{BUILD_EQUAL.rstrip()}"', "  exit 0", "fi"]
     assert lines[1:4] == [
         'if [ "$EVENT" = push ]; then',
         '  echo "a push runs no release build check (ADR-1998): the release suites run it on the release head"',
@@ -7158,6 +7178,8 @@ WEB_STATIC_PATHS = (
     "scripts/light_consistency.py",
     "Makefile",
     ".github/workflows/platform-pr-check.yml",
+    ".editorconfig",
+    "e2e/.editorconfig",
 )
 """What the web part reads, in the order of the step (ADR-2546). A feature dispatch whose branch changes none of them
 since its merge base with develop runs only the Python checks of the E2E harness (`platform-static-e2e-py`):
@@ -7168,7 +7190,8 @@ since its merge base with develop runs only the Python checks of the E2E harness
 - `src/agent_platform/guide.md` and `docs/platform/calm-pages-work-packages.md`: what two listed tests read;
 - `tests/platform/light-consistency.json` and `scripts/light_consistency.py`: which tests run, and how;
 - `Makefile`: the targets of the static checks;
-- the workflow: the part itself.
+- the workflow: the part itself;
+- `.editorconfig` and `e2e/.editorconfig`: Prettier reads this file from every parent directory; none exists today.
 
 The Python checks of the harness are not left out, since mypy follows the harness's imports into `src/`.
 `test_the_web_paths_cover_what_the_web_checks_read` of tests/platform/test_light_consistency.py, a light test, derives
@@ -7180,21 +7203,15 @@ WEB_STATIC_EQUAL = "the branch changes nothing the web checks read: only the Pyt
 WEB_STATIC_SKIP = (
     "web_paths=(web e2e/platform contracts src/agent_platform/guide.md\n"
     "  docs/platform/calm-pages-work-packages.md tests/platform/light-consistency.json\n"
-    "  scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)\n"
-    'if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \\\n'
-    '  && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \\\n'
-    "  && git fetch --quiet --unshallow --no-tags --filter=blob:none \\\n"
-    "    origin +refs/heads/develop:refs/remotes/origin/develop \\\n"
-    '  && git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "${web_paths[@]}"; then\n'
+    "  scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml\n"
+    "  .editorconfig e2e/.editorconfig)\n"
+    'if unchanged "${web_paths[@]}"; then\n'
     f'  echo "{WEB_STATIC_EQUAL.rstrip()}"\n'
     f"  nice -n 19 {WEB_STATIC_E2E_PY}\n"
     "  exit\n"
     "fi\n"
 )
-"""How the web part decides. It compares with the merge base (`...`), not with the tip of develop as the launcher and
-the release build part do: develop moves in `web/` all the time, and what it changed there was checked with the pull
-request that brought it. It names develop by the full ref, which no branch or tag of a head can stand for
-(`test_no_name_of_a_branch_or_tag_stands_for_develop`). `exit` hands on the code of the command before it."""
+"""How the web part decides (`UNCHANGED`). `exit` hands on the code of the command before it."""
 
 
 def _make_rule(makefile: str, target: str) -> tuple[str, tuple[str, ...]]:
@@ -7300,20 +7317,16 @@ build: the part runs the guard of the build itself (`LAUNCHER_GUARD_RUN`)."""
 LAUNCHER_PART = (
     "launcher_paths=(launcher scripts/launcher images/launcher tests/platform/launcher\n"
     "  scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)\n"
-    'if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \\\n'
-    '  && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \\\n'
-    "  && git fetch --no-tags --depth=1 origin refs/heads/develop \\\n"
-    '  && git diff --quiet FETCH_HEAD HEAD -- "${launcher_paths[@]}"; then\n'
-    '  echo "the launcher and what its check reads equal develop: no launcher check needed"\n'
+    'if unchanged "${launcher_paths[@]}"; then\n'
+    '  echo "the branch changes nothing the launcher check reads: no launcher check needed"\n'
     "  exit 0\n"
     "fi\n"
     f"{LAUNCHER_STEP_RUN} && {LAUNCHER_GUARD_RUN}\n"
 )
-"""The part `launcher` of the parts step. It decides as the release build part does (`web_build`): only a dispatch
-on a branch that is not develop, staging or main compares, with the tip of develop and over `LAUNCHER_CHECK_PATHS`,
-and only a comparison that succeeds and finds no difference skips the check, with one line. Every other case runs
-the check and then the guard of its build, joined with `&&` (`part` takes the exit code with `||`, so `set -e`
-does not act inside a part)."""
+"""The part `launcher` of the parts step. It decides as the web and the release build part do (`UNCHANGED`), over
+`LAUNCHER_CHECK_PATHS`: only a comparison that succeeds and finds no change skips the check, with one line. Every
+other case runs the check and then the guard of its build, joined with `&&` (`part` takes the exit code with `||`, so
+`set -e` does not act inside a part)."""
 
 
 def _launcher_starts(run: str) -> list[str]:
@@ -7331,7 +7344,7 @@ def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -
     queue keep it there, as the same command as the step it replaces and at the normal priority, after the web part
     in the lane beside the platform tests and in the copy of the checkout, so its build never appears in the
     checkout while the platform tests run and it never runs beside the web and UI tests. A feature dispatch whose
-    head equals develop in everything the check reads skips it, as the release build part does
+    branch changes nothing the check reads skips it, as the release build part does
     (`test_the_launcher_check_runs_for_its_paths_and_fails_closed` runs the part). The release head gets it in
     the release suites (tests/platform/test_release_gate.py)."""
     steps = _pr_check_steps()
@@ -7340,10 +7353,10 @@ def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -
     assert part == LAUNCHER_PART
     listed = part.partition("launcher_paths=(")[2].partition(")")[0].split()
     assert tuple(listed) == LAUNCHER_CHECK_PATHS
-    # the same decision as the release build part, word for word, over its own paths
-    build = _part(step["run"], "web_build").split("\n")
-    assert part.replace("launcher_paths[@]", "paths[@]").split("\n")[2:6] == build[5:9]
-    assert part.split("\n")[7:9] == build[10:12] == ["  exit 0", "fi"]
+    # one decision for the three parts, each over its own paths
+    assert _part(step["run"], "unchanged") == UNCHANGED
+    assert step["run"].count("if unchanged ") == 3
+    assert step["run"].count("git fetch") == 1
     assert [other for other in steps if "launcher-check" in str(other.get("run"))] == [step]
     assert not any("launcher" in str(other.get("name", "")).lower() for other in steps)
     # the launcher needs no setup step of its own: scripts/launcher/go.sh fetches its pinned Go
@@ -7479,7 +7492,7 @@ LAUNCHER_FILES = (
     ".github/workflows/platform-pr-check.yml",
 )
 """One file per path of `LAUNCHER_CHECK_PATHS`, in its order: a change of each must run the launcher check."""
-LAUNCHER_EQUAL = "the launcher and what its check reads equal develop: no launcher check needed\n"
+LAUNCHER_EQUAL = "the branch changes nothing the launcher check reads: no launcher check needed\n"
 """The one line of a launcher part that runs no check."""
 
 
@@ -7492,13 +7505,14 @@ def run_launcher_check(
     ref: str = "refs/heads/feature",
     origin: bool = True,
     diff_error: bool = False,
+    moved: str | None = None,
 ) -> bool:
     """Runs the part `launcher` of the step's `run` text alone, as `part` calls it, in a shallow clone of a
     repository whose develop holds `LAUNCHER_FILES`, after a commit that changes `changed`, for the event `event`
     on the ref `ref` (`run_web_check` does the same for the release build part). True when it called
     `make launcher-check` and then the guard of the build (stand-ins record the calls); False when it called
     neither. What it printed is left in the file `stdout`. `origin` False makes the fetch fail, `diff_error` makes
-    `git diff` fail with exit 128."""
+    `git diff` fail with exit 128, `moved` is a file develop changes after the branch left it."""
     source = tmp_path / "source"
     source.mkdir()
     _git(source, "init", "-q", "-b", "develop")
@@ -7509,6 +7523,9 @@ def run_launcher_check(
     work = tmp_path / "work"
     _git(tmp_path, "clone", "-q", "--depth=1", f"file://{remote}", str(work))
     _commit(work, changed, "two\n")
+    if moved is not None:
+        _commit(source, moved, "three\n")
+        _git(source, "push", "-q", str(remote), "develop")
     if not origin:
         _git(work, "remote", "set-url", "origin", f"file://{tmp_path / 'missing.git'}")
     bin_dir = tmp_path / "bin"
@@ -7559,6 +7576,9 @@ QUEUE_REF = "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40
         *(({"event": DISPATCH, "changed": path}, True) for path in LAUNCHER_FILES),
         # a new file below a listed path
         ({"event": DISPATCH, "changed": "launcher/cmd/new/main.go"}, True),
+        # develop moved on in a listed path after the branch left it: not the branch's change
+        *(({"event": DISPATCH, "changed": "docs/a.md", "moved": path}, False) for path in LAUNCHER_FILES),
+        ({"event": DISPATCH, "changed": LAUNCHER_FILES[0], "moved": "docs/a.md"}, True),
         # fail closed: develop cannot be fetched, so nothing is compared and the check runs
         ({"event": DISPATCH, "changed": "docs/a.md", "origin": False}, True),
         # fail closed: `git diff` fails (exit above 1), which is no "equal", so the check runs
@@ -7578,7 +7598,7 @@ QUEUE_REF = "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40
 def test_the_launcher_check_runs_for_its_paths_and_fails_closed(
     tmp_path: Path, case: dict[str, Any], expected: bool
 ) -> None:
-    """The launcher part of a feature dispatch runs the check only when the head differs from develop in what the
+    """The launcher part of a feature dispatch runs the check only when the branch changes something the
     check reads, and whenever that cannot be told; the merge queue and a dispatch on develop or main always run it
     (tests/platform/test_light_consistency.py runs the whole step: a push and a dispatch on staging start no
     launcher part). A part that runs no check says so in one line."""
@@ -7597,40 +7617,6 @@ def _in_part(run: str, name: str, old: str, new: str) -> str:
 @pytest.mark.parametrize(
     ("label", "old", "new", "case"),
     [
-        # the fail-closed branch removed: a failed fetch skips the check
-        (
-            "fetch-failure-skips",
-            "launcher_paths=(",
-            "git fetch --no-tags --depth=1 origin refs/heads/develop || exit 0\n  launcher_paths=(",
-            {"event": DISPATCH, "changed": "docs/a.md", "origin": False},
-        ),
-        # a diff error taken as "equal": only exit 0 may skip
-        (
-            "diff-error-skips",
-            'git diff --quiet FETCH_HEAD HEAD -- "${launcher_paths[@]}"; then',
-            '{ git diff --quiet FETCH_HEAD HEAD -- "${launcher_paths[@]}" || [ $? -gt 1 ]; }; then',
-            {"event": DISPATCH, "changed": "docs/a.md", "diff_error": True},
-        ),
-        # the dispatch condition removed: a run of the merge queue would compare and skip
-        (
-            "queue-compares",
-            '[ "$EVENT" = "workflow_dispatch" ]',
-            "true",
-            {"event": "merge_group", "changed": "docs/a.md", "ref": QUEUE_REF},
-        ),
-        # the ref conditions removed: a dispatch on develop or main compares and skips
-        (
-            "develop-dispatch-compares",
-            '&& [ "$REF" != "refs/heads/develop" ]',
-            "",
-            {"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"},
-        ),
-        (
-            "main-dispatch-compares",
-            '&& [ "$REF" != "refs/heads/main" ]',
-            "",
-            {"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"},
-        ),
         # each path dropped from the comparison: a change of it is no longer noticed
         ("module-dropped", "launcher_paths=(launcher ", "launcher_paths=(", {"changed": LAUNCHER_FILES[0]}),
         ("scripts-dropped", " scripts/launcher", "", {"changed": LAUNCHER_FILES[1]}),
@@ -7641,10 +7627,11 @@ def _in_part(run: str, name: str, old: str, new: str) -> str:
         ("workflow-dropped", " .github/workflows/platform-pr-check.yml", "", {"changed": LAUNCHER_FILES[6]}),
     ],
 )
-def test_the_launcher_check_tests_catch_each_mutation(
+def test_the_launcher_check_tests_catch_each_dropped_path(
     tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
 ) -> None:
-    """Each mutation of the part makes one case of the test above take the wrong way (the check is skipped)."""
+    """Each path dropped makes one case of the test above take the wrong way (the check is skipped). The mutations of
+    the decision itself, which the three parts share, are in `test_the_tests_catch_each_mutation_of_the_decision`."""
     mutated = _in_part(_web_check_step()["run"], "launcher", old, new)
     assert run_launcher_check(tmp_path, mutated, **{"event": DISPATCH, **case}) is False, label
 
@@ -7676,12 +7663,13 @@ def run_web_check(
     ref: str = "refs/heads/feature",
     origin: bool = True,
     diff_error: bool = False,
+    moved: str | None = None,
 ) -> bool:
     """Runs the step's `run` text as GitHub does (`bash --noprofile --norc -eo pipefail`) in a shallow clone of a
     repository whose develop holds the web client, after a commit that changes `changed`, for the event `event` on
     the ref `ref`; True when it called `make platform-web-check` (a stand-in `make` records the call). `origin` False
     makes the fetch fail, `diff_error` makes `git diff` fail with exit 128 (a stand-in `git` in front of the real
-    one)."""
+    one), `moved` is a file develop changes after the branch left it."""
     source = tmp_path / "source"
     source.mkdir()
     _git(source, "init", "-q", "-b", "develop")
@@ -7692,6 +7680,9 @@ def run_web_check(
     work = tmp_path / "work"
     _git(tmp_path, "clone", "-q", "--depth=1", f"file://{remote}", str(work))
     _commit(work, changed, "two\n")
+    if moved is not None:
+        _commit(source, moved, "three\n")
+        _git(source, "push", "-q", str(remote), "develop")
     if not origin:
         _git(work, "remote", "set-url", "origin", f"file://{tmp_path / 'missing.git'}")
     bin_dir = tmp_path / "bin"
@@ -7732,6 +7723,10 @@ def run_web_check(
         ({"event": DISPATCH, "changed": "src/agent_platform/guide.md"}, True),
         ({"event": DISPATCH, "changed": "Makefile"}, True),
         ({"event": DISPATCH, "changed": ".github/workflows/platform-pr-check.yml"}, True),
+        # develop moved on in a listed path after the branch left it: not the branch's change
+        ({"event": DISPATCH, "changed": "docs/a.md", "moved": "web/src/a.ts"}, False),
+        ({"event": DISPATCH, "changed": "docs/a.md", "moved": ".github/workflows/platform-pr-check.yml"}, False),
+        ({"event": DISPATCH, "changed": "web/src/a.ts", "moved": "docs/a.md"}, True),
         # fail closed: develop cannot be fetched, so nothing is compared and the checks run
         ({"event": DISPATCH, "changed": "docs/a.md", "origin": False}, True),
         # fail closed: `git diff` fails (exit above 1), which is no "equal", so the checks run
@@ -7767,38 +7762,6 @@ def test_the_web_check_runs_for_its_paths_skips_a_push_and_fails_closed(
 @pytest.mark.parametrize(
     ("label", "old", "new", "case"),
     [
-        # the fail-closed branch removed: a failed fetch skips the checks
-        (
-            "fetch-failure-skips",
-            "paths=(",
-            "git fetch --no-tags --depth=1 origin refs/heads/develop || exit 0\npaths=(",
-            {"event": DISPATCH, "changed": "docs/a.md", "origin": False},
-        ),
-        # a diff error taken as "equal": only exit 0 may skip
-        (
-            "diff-error-skips",
-            'git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}"; then',
-            '{ git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}" || [ $? -gt 1 ]; }; then',
-            {"event": DISPATCH, "changed": "docs/a.md", "diff_error": True},
-        ),
-        # the dispatch condition removed: a run of the merge queue would compare and skip
-        (
-            "queue-compares",
-            '[ "$EVENT" = "workflow_dispatch" ]',
-            "true",
-            {
-                "event": "merge_group",
-                "changed": "docs/a.md",
-                "ref": "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40,
-            },
-        ),
-        # the ref condition removed: a dispatch on develop compares the tip with itself and skips
-        (
-            "long-lived-dispatch-compares",
-            '&& [ "$REF" != "refs/heads/develop" ]',
-            "",
-            {"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"},
-        ),
         # a path dropped from the comparison
         (
             "guide-dropped",
@@ -7811,7 +7774,7 @@ def test_the_web_check_runs_for_its_paths_skips_a_push_and_fails_closed(
 def test_the_web_check_tests_catch_each_mutation(
     tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
 ) -> None:
-    """Each mutation of the step makes one case of the test above take the wrong way (the checks are skipped)."""
+    """A path dropped makes one case of the test above take the wrong way (the checks are skipped)."""
     mutated = _in_part(_web_check_step()["run"], "web_build", old, new)
     assert run_web_check(tmp_path, _web_build_script(mutated), **case) is False, label
 
@@ -7829,6 +7792,8 @@ WEB_STATIC_FILES = (
     "scripts/light_consistency.py",
     "Makefile",
     ".github/workflows/platform-pr-check.yml",
+    ".editorconfig",
+    "e2e/.editorconfig",
 )
 """One file per path of `WEB_STATIC_PATHS`, in its order: a branch that changes one of them runs every web check."""
 WEB_STATIC_CALLS = [
@@ -7839,7 +7804,7 @@ WEB_STATIC_CALLS = [
 ]
 """The commands of a web part that runs everything, in their order."""
 DEVELOP_REF = "refs/remotes/origin/develop"
-"""Where the web part fetches develop to, and the name it compares with."""
+"""Where the parts fetch develop to, and the name they compare with."""
 
 
 def run_web_static(
@@ -8003,60 +7968,130 @@ def test_a_failing_command_fails_the_web_part_on_both_ways(
     assert run_web_static(tmp_path, _web_static_step()["run"], **case) == (every_check, 7)
 
 
+DECISION_MUTATIONS: list[tuple[str, str, str, dict[str, Any]]] = [
+    # the fail-closed branch removed: a failed fetch takes the branch as unchanged
+    (
+        "fetch-failure-skips",
+        "origin +refs/heads/develop:refs/remotes/origin/develop \\\n    && git diff",
+        "origin +refs/heads/develop:refs/remotes/origin/develop || return 0\n    git diff",
+        {"origin": False},
+    ),
+    # a diff error taken as "unchanged": only exit 0 may skip
+    (
+        "diff-error-skips",
+        f'&& git diff --quiet --no-renames {DEVELOP_REF}...HEAD -- "$@"',
+        f'&& {{ git diff --quiet --no-renames {DEVELOP_REF}...HEAD -- "$@" || [ $? -gt 1 ]; }}',
+        {"diff_error": True},
+    ),
+    # the dispatch condition removed: a run of the merge queue would compare and skip
+    (
+        "queue-compares",
+        '[ "$EVENT" != "workflow_dispatch" ]',
+        "false",
+        {"event": "merge_group", "ref": QUEUE_REF},
+    ),
+    # the ref conditions removed: a dispatch on develop or main compares and skips
+    ("develop-compares", '|| [ "$REF" = "refs/heads/develop" ]', "", {"ref": "refs/heads/develop"}),
+    ("main-compares", '|| [ "$REF" = "refs/heads/main" ]', "", {"ref": "refs/heads/main"}),
+]
+"""Changes of `unchanged` that each make a part skip what it has to run."""
+
+
+@pytest.mark.parametrize(("label", "old", "new", "case"), DECISION_MUTATIONS)
+def test_the_tests_catch_each_mutation_of_the_decision(
+    tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
+) -> None:
+    """Each mutation of `unchanged` makes one case of the tests of all three parts take the wrong way."""
+    mutated = _in_part(_web_check_step()["run"], "unchanged", old, new)
+    base: dict[str, Any] = {"event": DISPATCH, "changed": "docs/a.md"}
+    for name in ("web", "launcher", "build"):
+        (tmp_path / name).mkdir()
+    assert run_web_static(tmp_path / "web", mutated, **case)[0] is False, label
+    assert run_launcher_check(tmp_path / "launcher", mutated, **{**base, **case}) is False, label
+    assert run_web_check(tmp_path / "build", _web_build_script(mutated), **{**base, **case}) is False, label
+
+
 @pytest.mark.parametrize(
     ("label", "old", "new", "case"),
     [
-        (
-            "fetch-failure-skips",
-            "--filter=blob:none \\\n      origin +refs/heads/develop:refs/remotes/origin/develop \\\n    && git diff",
-            "--filter=blob:none \\\n      origin +refs/heads/develop:refs/remotes/origin/develop \\\n    || ! git diff",
-            {"origin": False},
-        ),
-        (
-            "diff-error-skips",
-            'git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "${web_paths[@]}"; then',
-            "{ git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "
-            '"${web_paths[@]}" || [ $? -gt 1 ]; }; then',
-            {"diff_error": True},
-        ),
-        (
-            "queue-compares",
-            '[ "$EVENT" = "workflow_dispatch" ]',
-            "true",
-            {"event": "merge_group", "ref": QUEUE_REF},
-        ),
-        ("develop-compares", '&& [ "$REF" != "refs/heads/develop" ]', "", {"ref": "refs/heads/develop"}),
-        ("main-compares", '&& [ "$REF" != "refs/heads/main" ]', "", {"ref": "refs/heads/main"}),
         # only the last commit compared: an earlier change of the branch is not noticed
-        ("last-commit-only", f"{DEVELOP_REF}...HEAD", "HEAD~1 HEAD", {"changed": "web/src/a.ts"}),
+        ("last-commit-only", f"{DEVELOP_REF}...HEAD", "HEAD~1 HEAD", {}),
         # develop by its short name: git takes the branch or the tag of that name, which is the head itself
-        *(
-            (label, f"{DEVELOP_REF}...HEAD", "origin/develop...HEAD", {"changed": "web/src/a.ts", **named})
-            for label, named in (
-                ("short-name-branch", {"branch": "origin/develop"}),
-                ("short-name-tag", {"tag": "origin/develop"}),
-            )
-        ),
+        ("short-name-branch", f"{DEVELOP_REF}...HEAD", "origin/develop...HEAD", {"branch": "origin/develop"}),
+        ("short-name-tag", f"{DEVELOP_REF}...HEAD", "origin/develop...HEAD", {"tag": "origin/develop"}),
+    ],
+)
+def test_the_tests_catch_a_comparison_with_the_wrong_commit(
+    tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
+) -> None:
+    mutated = _in_part(_web_static_step()["run"], "unchanged", old, new)
+    assert run_web_static(tmp_path, mutated, changed="web/src/a.ts", **case)[0] is False, label
+
+
+SLOW_FETCH = """#!/bin/sh
+[ "$1" = fetch ] && exec sleep 600
+exec "{git}" "$@"
+"""
+"""A `git` whose fetch does not end by itself."""
+
+
+def test_a_fetch_that_takes_too_long_runs_every_check(tmp_path: Path) -> None:
+    """The fetch of develop's history has a time limit (60 s, one second here): when it is over, nothing is compared
+    and the part runs every check."""
+    slow = tmp_path / "slow"
+    slow.mkdir()
+    (slow / "git").write_text(SLOW_FETCH.replace("{git}", str(shutil.which("git"))), encoding="utf-8")
+    (slow / "git").chmod(0o755)
+    run = _in_part(_web_static_step()["run"], "unchanged", "timeout 60 git", f'timeout 1 "{slow}/git"')
+    assert run_web_static(tmp_path, run) == (True, 0)
+
+
+def test_the_three_parts_decide_one_after_the_other_in_one_clone(tmp_path: Path) -> None:
+    """The lane runs the parts in one copy of the checkout. The first fetch unshallows it, and git refuses
+    `--unshallow` for a complete repository, so a part that always asked for it would run its checks for nothing."""
+    chained = _in_part(
+        _web_static_step()["run"],
+        "web_static",
+        "exit\n",
+        "( launcher ) && ( web_build )\n    exit\n",
+    )
+    assert run_web_static(tmp_path, chained) == (False, 0)
+    assert (tmp_path / "stdout").read_text(encoding="utf-8") == WEB_STATIC_EQUAL + LAUNCHER_EQUAL + BUILD_EQUAL
+
+
+@pytest.mark.parametrize(
+    ("label", "old", "new", "case"),
+    [
         # each path dropped from the comparison: a change of it is no longer noticed
         ("web-dropped", "web_paths=(web ", "web_paths=(", {"changed": WEB_STATIC_FILES[0]}),
         *(
             (f"{path}-dropped", f"{path}{end}", end.strip(" "), {"changed": file})
             for path, end, file in zip(
-                WEB_STATIC_PATHS[1:], (" ", " ", "\n", " ", "\n", " ", " ", ")"), WEB_STATIC_FILES[1:], strict=True
+                WEB_STATIC_PATHS[1:],
+                (" ", " ", "\n", " ", "\n", " ", " ", "\n", " ", ")"),
+                WEB_STATIC_FILES[1:],
+                strict=True,
             )
         ),
     ],
 )
-def test_the_tests_of_the_web_checks_catch_each_mutation(
+def test_the_tests_of_the_web_checks_catch_each_dropped_path(
     tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
 ) -> None:
-    """Each mutation of the part makes one case of the test above take the wrong way (the web checks are skipped)."""
+    """Each path dropped makes one case of the test above take the wrong way (the web checks are skipped)."""
     mutated = _in_part(_web_static_step()["run"], "web_static", old, new)
     assert run_web_static(tmp_path, mutated, **case)[0] is False, label
 
 
-def test_a_comparison_with_the_tip_of_develop_runs_the_web_checks_for_nothing(tmp_path: Path) -> None:
-    """Why the part compares with the merge base: against the tip, a change develop took meanwhile counts as the
-    branch's (run 51560514332 of a pull request that changes two Python tests)."""
-    mutated = _in_part(_web_static_step()["run"], "web_static", f"{DEVELOP_REF}...HEAD", f"{DEVELOP_REF} HEAD")
-    assert run_web_static(tmp_path, mutated, changed="src/agent_hub/a.py", moved="web/src/a.ts") == (True, 0)
+def test_a_comparison_with_the_tip_of_develop_runs_the_checks_for_nothing(tmp_path: Path) -> None:
+    """Why the parts compare with the merge base: against the tip, a change develop took meanwhile counts as the
+    branch's (run 51560514332 of a pull request that changes two Python tests; runs 51579094277 and 51580358544,
+    which the launcher check pushed over the limit after develop had changed the workflow)."""
+    mutated = _in_part(_web_static_step()["run"], "unchanged", f"{DEVELOP_REF}...HEAD", f"{DEVELOP_REF} HEAD")
+    workflow = ".github/workflows/platform-pr-check.yml"
+    for name in ("web", "launcher", "build"):
+        (tmp_path / name).mkdir()
+    assert run_web_static(tmp_path / "web", mutated, changed="src/agent_hub/a.py", moved="web/src/a.ts") == (True, 0)
+    assert run_launcher_check(tmp_path / "launcher", mutated, event=DISPATCH, changed="docs/a.md", moved=workflow)
+    build = _web_build_script(mutated)
+    assert run_web_check(tmp_path / "build", build, event=DISPATCH, changed="docs/a.md", moved=workflow)
