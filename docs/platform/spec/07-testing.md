@@ -933,7 +933,8 @@ Store wipe: the runner's store is deleted (identity kept); the first new outbox 
 All jobs run on GitHub-hosted runners (this repository is public: its required checks run on GitHub Actions,
 [ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); every job stays under ten minutes: a
 suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
-tests of every test file on one shard, the files dealt out by their measured seconds in
+tests of every test file on one shard, except that the job `runner` of `platform-runner` deals a file above
+`PYTEST_SHARD_SPLIT` out in pieces of its tests to several shards, the files dealt out by their measured seconds in
 `tests/platform/shard_seconds/` (one file per test file), the longest first to the shard with the fewest seconds, and with
 `PYTEST_SHARD_REPORT` the measured seconds per test file in the job summary and in the git-ignored run artifact
 `shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
@@ -945,9 +946,11 @@ Only the current commit counts for release.
 The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md).
 This repository itself runs no guard since ADR-871
 phase 3; that sentence holds for the repositories of the rule that install it.
-A shard of `tests/platform` collects only its own test files below a directory argument (`pytest_ignore_collect` of `scripts/pytest_shard.py`), because each of its four xdist workers would otherwise import and rewrite the whole suite before its first test.
+A shard of `tests/platform` collects only its own test files below a directory argument (`pytest_ignore_collect` of `scripts/pytest_shard.py`), because each of its xdist workers would otherwise import and rewrite the whole suite before its first test.
+The report of a shard is kept also of a shard that ran out of time, without the mark `complete` its finished run writes, and its seconds of a file still running then are a lower bound.
+When the table is renewed (`python3 scripts/pytest_shard.py <table> <report>...`), such a report only raises the entry of a whole file, and a file split in pieces is renewed only from the complete reports of all its pieces of one plan.
 
-The one narrow exception to the next paragraph is [ADR-1478](../adr/1478-coordinator-light-checks-on-push.md): a task in the working mode `coordinator` starts the light workflows of its own pull request's branch on push, in parallel with Review 1, while the switch `coordinator_light_on_push` is on.
+The next paragraph holds for a task in the working mode `coordinator` as well ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24); the code of its former start on push runs only while the switch `coordinator_light_on_push` is on.
 
 No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light check
 starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
@@ -1003,14 +1006,16 @@ The order changes no test selection, including the individual node IDs in the li
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
 pull request.
-The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 360 measured worker-seconds of
-`tests/platform/shard_seconds/`, at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per
+The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 180 measured worker-seconds of
+`tests/platform/shard_seconds/` for the two workers of a shard, `SHARD_WORKERS`: 90 per worker, as each of the four
+workers held when a shard of 360 took at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per
 worker-second on 14 December, 504 s with the longest setup seen, 7 % below the 9 minutes).
 `plan` computes their count on every run, the fewest that keep each within that limit, a file the table lacks at the
 shard plugin's default (`whole_suite_shards`, at most `MAX_SHARDS`), so new test files raise it without a change of
 the scripts.
-A test file that alone holds more than the limit runs in a shard of its own, and the log of `plan` names it to be split
-(ADR-552).
+A test file that alone holds more than the limit runs in pieces of its tests in as many shards (`PYTEST_SHARD_SPLIT` of
+the job `runner`, `deal` of `scripts/pytest_shard.py`), so no shard holds more than the limit, and the log of `plan`
+names it (ADR-552).
 `combine` checks that every module of the gate is in the coverage data (`scripts/ci_plan.py measured`) and enforces
 100 %.
 A manual run of `test`
@@ -1042,11 +1047,12 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     The lint and type checks share a runner and include Ruff, migration checks and mypy, as in the A38 job `platform-static` of `.github/a38.json`.
 - Workflow: `platform-runner.yml`
   - Trigger: manual on any branch (ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
-  - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
+  - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes),
+    two xdist workers each (`SHARD_WORKERS`; four until the release suites of staging 43e2a805 pushed hub statements past their 100 ms budget), service `postgres:16` (port 55432,
     `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`,
     every test but those marked `linux`, `live` or `timing` and those of `tests/platform/tool/realhub` (`--ignore`; the shard plugin deals them to no shard, `pytest_shard.REALHUB`, and the shard count leaves them out), uploads `.coverage.*`;
     `realhub`: the tests of `tests/platform/tool/realhub`, which serve a hub, the agent tool and device doubles in one test process, in the parts `plan` computes
-    (`realhub_parts`: their files dealt out by `tests/platform/shard_seconds/` within `REALHUB_SECONDS` of 180 worker-seconds, a shard's 360 per worker times two, so a part takes no longer than a shard; no file of that directory may hold more: `test_affected_tests.py` fails for one, and the log of `plan` names it to be split),
+    (`realhub_parts`: their files dealt out by `tests/platform/shard_seconds/` within `REALHUB_SECONDS` of 180 worker-seconds, a shard's 90 per worker times two, so a part takes no longer than a shard; no file of that directory may hold more: `test_affected_tests.py` fails for one, and the log of `plan` names it to be split),
     two xdist workers each beside the service, with the setup, service, observability and markers of a shard (in a shard four such processes beside PostgreSQL on four CPUs made hub statements wait for a CPU, run 51161075853), a part that collects nothing fails as a shard does, uploads `.coverage.*` as `coverage-runner-realhub-<part>`;
     `timing`: the tests marked `timing` in the parts `plan` computes (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds/` within `TIMING_SECONDS` of 180 s, so each part stays below 6 of its 9 minutes; the count follows from the table on every run, 21 parts of 165 to 174 s at develop f25cb661),
     one at a time (`-n 0`) on a runner of their own with the setup and service of a shard, their seconds per test file in the job summary,
@@ -1061,7 +1067,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     `linux-root`: ubuntu-24.04, root via sudo, the tests with that marker outside of `tests/platform/guest_linux` (the terminal over a real sshd and tmux, the installation block for a new user), with PostgreSQL and without coverage
 - Workflow: `heavy-results.yml`
   - Trigger: manual only, by a person
-  - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` and opens the pull request with that file (CONTRIBUTING, "Heavy test suites")
+  - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` and opens the pull request with that file (CONTRIBUTING, "Heavy test suites"); at most 12 hosted jobs at once
 - Workflow: `platform-heavy-results-check.yml` (`heavy results check`)
   - Trigger: manual only, by a person on `develop`, before the merge of the release pull request `develop` -> `staging` ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)); on any other branch it fails
   - Jobs: `check` (3 minutes) reads `docs/platform/test-results.csv` and the source of the tests at the head of that release pull request with `scripts/heavy_results_check.py --commit`, starts no test,

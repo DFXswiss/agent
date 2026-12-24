@@ -455,7 +455,8 @@ def test_outbox_metric_samples_extend_the_row(contracts: Contracts) -> None:
     # of the row - the hub keeps the newest queue per device apart (VM-QUEUE, `hub.device_vm_queue`); the network rates
     # and the figures of the row are the hub's, computed when it reads a sample (`agent_hub.monitoring.read.net_rates`,
     # `share`, `stale_at`), never reported; `purpose`: work VM samples only (ADR-1836), not a column of the row - the
-    # hub records a test VM once in `hub.test_vm`
+    # hub records a test VM once in `hub.test_vm`; `assignment`: work VM samples only (FLEET-ASSIGNMENT), not a column
+    # of the row - the hub keeps the newest per work VM and session in `hub.workvm_assignment`
     rates = {"net_rx_rate", "net_tx_rate", "mem_share", "disk_share", "guest_mem_available_share", "stale_at"}
     assert set(sample["properties"]) == set(row["properties"]) - rates | {
         "entity_kind",
@@ -463,6 +464,7 @@ def test_outbox_metric_samples_extend_the_row(contracts: Contracts) -> None:
         "session_id",
         "vm_queue",
         "purpose",
+        "assignment",
     }
     assert sample["required"] == ["entity_kind", "entity_id", *(name for name in row["required"] if name not in rates)]
 

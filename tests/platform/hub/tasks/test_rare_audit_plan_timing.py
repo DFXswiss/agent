@@ -16,6 +16,7 @@ runs each statement `EXECUTIONS` times on one connection with the hub's defaults
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -75,10 +76,22 @@ def _timed(connection: psycopg.Connection[Any], sql: str, params: tuple[Any, ...
     return took, rows
 
 
-def _generic_plan(connection: psycopg.Connection[Any], sql: str) -> str:
-    """`EXPLAIN (GENERIC_PLAN)` of `sql` with its placeholders numbered."""
-    first, *rest = sql.split("%s")
-    numbered = first + "".join(f"${index}{part}" for index, part in enumerate(rest, start=1))
+def _generic_plan(connection: psycopg.Connection[Any], sql: str, casts: dict[str, str] | None = None) -> str:
+    """`EXPLAIN (GENERIC_PLAN)` of `sql` with its placeholders numbered: positional ones in their order, named ones by
+    their first use, each named one with its cast of `casts` where the statement leaves its type open."""
+    if "%(" in sql:
+        names: dict[str, int] = {}
+
+        def number(match: re.Match[str]) -> str:
+            name = match.group(1)
+            index = names.setdefault(name, len(names) + 1)
+            cast = (casts or {}).get(name)
+            return f"${index}" + (f"::{cast}" if cast else "")
+
+        numbered = re.sub(r"%\((\w+)\)s", number, sql)
+    else:
+        first, *rest = sql.split("%s")
+        numbered = first + "".join(f"${index}{part}" for index, part in enumerate(rest, start=1))
     explained = connection.execute(f"EXPLAIN (GENERIC_PLAN) {numbered}").fetchall()
     return "\n".join(row[0] for row in explained)
 
@@ -102,9 +115,29 @@ def test_the_rare_audit_reads_stay_within_the_bound_in_their_generic_plans(migra
             if mode == "force_generic_plan":
                 switch_plan = _generic_plan(connection, task_read.MODEL_SWITCH_SQL)
                 restart_plan = _generic_plan(connection, hub_watch._RESTART_FACTS)
-    print(switch_plan, restart_plan, sep="\n")
+                # the same facts of every candidate of a pr-watch report at once (`watch._startable`, ADR-2431), with
+                # a person's stop of each session through the partial index of `failover.HELD_SQL`
+                start_plan = _generic_plan(connection, hub_watch.start_facts(), {"refused_for": "interval"})
+    print(switch_plan, restart_plan, start_plan, sep="\n")
     assert "audit_task_rare" in switch_plan, switch_plan
     assert "audit_task_rare" in restart_plan, restart_plan
+    assert "audit_task_rare" in start_plan, start_plan
+    # the stop by each session, not one hashed read of every `session.control` row of the index
+    assert "Index Cond: ((session_id = s.id) AND (action = 'session.control'::text))" in start_plan, start_plan
+    # the owner's model credential by the owner, not one hashed read of every model credential
+    assert "(owner_id = t.owner_id)" in start_plan, start_plan
+    # the told key once per reported link, by the watch row's primary key, aggregated per session: no scan of the
+    # watch rows and no read of the report's links per candidate session (ADR-2431, Review 1 at 3c4e9bf)
+    assert "Index Scan using pr_link_watch_pkey on pr_link_watch w" in start_plan, start_plan
+    assert "Seq Scan on pr_link_watch" not in start_plan, start_plan
+    assert "Aggregate" in start_plan, start_plan
+    # the probe of each candidate's task row by its primary key under a row lock (`SKIP LOCKED`, rolled back)
+    assert "LockRows" in start_plan, start_plan
+    assert "Index Scan using task_pkey on task f" in start_plan, start_plan
+    # HOT-51's count of attempts of each candidate's task in the same statement (hint 3 of Review 1 at 8c3b007): the
+    # task's main sessions by the task, newest first and stopped at the first that ends the walk
+    assert "Index Cond: (task_id = t.id)" in start_plan, start_plan
+    assert "Limit" in start_plan, start_plan
     assert over == [], f"executions at or over {BOUND_MS} ms: {over}"
 
 

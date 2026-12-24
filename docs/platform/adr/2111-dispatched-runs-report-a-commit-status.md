@@ -82,6 +82,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 - A job that runs the head's code now runs with a token that may write any status of the repository, `release gate` included.
 - That adds no actor: every account that can push a branch can already add a workflow with `statuses: write` that runs before any review, the residual the owner accepted with the choice "c" of ADR-1065 section 8.
 - The residual also covers the light checks a task in the working mode `coordinator` dispatches on push before Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md)): there the token runs next to an agent's code that no review has seen yet, which the owner decides knowingly with this ADR.
+  Since the amendment of 2026-12-24 to ADR-1478 the light checks of such a task start only after Review 1; this residual exists only while the switch `coordinator_light_on_push` is on.
 - The transition: a branch cut after ADR-902 but before this decision declares the input `head` and posts no status, so the gate dispatches its light checks without a status, and its pull request shows them only once the branch takes `develop`.
 - The result step runs before GitHub's post-job steps (the cache save of `setup-python` and `setup-node`, the cleanup of the checkout).
   A post step that fails after `success` was posted can fail the job with a green status on the head; this is rare, and a failed cache save only warns.

@@ -5,12 +5,13 @@ rows and the tasks the hub moves when a status goes (`agent_hub.workflows.store`
 from __future__ import annotations
 
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 from agent_hub.stream.publish import MemoryPublisher
-from agent_hub.workflows import store
+from agent_hub.workflows import moves, store
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, frames
 from tests.platform.hub.workflows.support import (
@@ -36,6 +37,13 @@ def _admin(desk: Desk) -> Any:
 
 def _history(desk: Desk, table: str) -> int:
     return int(desk.rows("SELECT count(*) FROM hub.row_history WHERE table_name = %s", table)[0][0])
+
+
+def _moved(desk: Desk) -> None:
+    """The job moves what the change recorded (`agent_hub.workflows.moves`; the request moves no task)."""
+    context = SimpleNamespace(pool=desk.hub.pool, clock=desk.hub.clock)
+    while desk.rows("SELECT 1 FROM hub.topic_move WHERE state = 'running'"):
+        moves.run(context)
 
 
 # ------------------------------------------------------------------------------------------------------ workflows
@@ -322,8 +330,10 @@ def test_a_status_that_goes_hands_its_tasks_over(desk: Desk, published: MemoryPu
     flow.statuses[3] = status(review, "inProgress", archived=True, move_to=waiting)
     answer = flow.put()
     assert answer.status_code == 200, answer.text
-    # the answer names no task and no number of tasks
+    # the answer names no task and no number of tasks; the job moves them (inventory V-PR2190-b)
     assert set(answer.json()) == {"workflow"}
+    assert [stored(desk, task)[1] for task in (first, second)] == [review, review]
+    _moved(desk)
     assert [stored(desk, task) for task in (first, second, third)] == [("inProgress", waiting, None)] * 3
     rows = audited(desk, "task.fields")[moved_before:]
     assert sorted(row[2] for row in rows) == sorted([first, second])
@@ -346,6 +356,7 @@ def test_a_status_that_goes_hands_its_tasks_over(desk: Desk, published: MemoryPu
         move(across, None, waiting),
     ]
     flow.saved()
+    _moved(desk)
     assert [stored(desk, task) for task in (first, second, third)] == [("inProgress", None, None)] * 3
     assert audited(desk, "task.fields")[-1][3] == {
         "status_id": None,
@@ -571,7 +582,8 @@ def test_what_the_hub_holds_about_a_topic(desk: Desk) -> None:
     first, second, third = topic(desk), topic(desk), topic(desk)
     reader, org = desk.scene.reader.browser, desk.org
     assert reader.get(f"/v1/orgs/{org}/topics/{first}/work").json() == {
-        "topic": {"topic_id": first, "workflow_id": None, "keys": None}  # keys: ADR-906 section 2 (WM-03)
+        # keys: ADR-906 section 2 (WM-03); move_state: inventory V-PR2190-b
+        "topic": {"topic_id": first, "workflow_id": None, "keys": None, "move_state": None}
     }
     assert reader.get(f"/v1/orgs/{org}/topics/{new_id()}/work").status_code == 404
     assert refusal(assign(desk, new_id(), flow.id))[:2] == (404, "not_found")
@@ -642,7 +654,10 @@ def test_a_topic_given_another_workflow_hands_its_tasks_over(desk: Desk, publish
     written = len(audited(desk, "task.fields"))
     answer = assign(desk, subject, new.id, {review: check, parked: new.todo})
     assert answer.json() == {"topic": {"topic_id": subject, "workflow_id": new.id}}
-    # mapped to an own status, mapped to a default status (stored as none), not mapped (the default), untouched
+    # the job moves the tasks (inventory V-PR2190-b); mapped to an own status, mapped to a default status (stored as
+    # none), not mapped (the default), untouched
+    assert stored(desk, tasks[0])[1] == review
+    _moved(desk)
     assert [stored(desk, task) for task in tasks] == [
         ("inProgress", check, None),
         ("inProgress", None, None),
@@ -659,6 +674,7 @@ def test_a_topic_given_another_workflow_hands_its_tasks_over(desk: Desk, publish
     assert sorted(frame["task_id"] for frame in frames(published, "task")) == sorted(tasks[:3])
     # back to the built-in default workflow: every own status goes, the categories stay
     assert assign(desk, subject, None).status_code == 200
+    _moved(desk)
     assert stored(desk, tasks[0]) == ("inProgress", None, None)
     assert audited(desk, "task.fields")[-1][3] == {
         "status_id": None,

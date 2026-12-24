@@ -698,10 +698,15 @@ ADR1914_AUDIT = "github.quota_wait"
 contracts/changes/ADR-1914.md)."""
 # ADR-1892: the transfer of subscriptions between a user and an organization
 ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
+ORG_KAS_AUDIT = "credential.reveal"
+"""An active admin's client showed the person the password of the organization's KAS login (ADR-418 as amended on
+2026-12-23, contracts/changes/ORG-KAS.md)."""
 ADR940_TAKEOVER_AUDIT = "agent.takeover"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
 FOLLOW_RETRY_AUDIT = "task.follow_retry"
 """A person took a task's failed sub-task follow up again (ADR-906 section 2, contracts/changes/FOLLOW-RETRY.md)."""
+TOPIC_MOVE_AUDIT = "topic.move_retry"
+"""An admin took a topic's failed move of its tasks up again (ADR-906 section 1, contracts/changes/TOPIC-MOVE.md)."""
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""

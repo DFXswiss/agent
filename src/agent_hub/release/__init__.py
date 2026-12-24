@@ -9,4 +9,5 @@ request `staging` -> `main` is the single merge order.
 - `gate`: the verification of an approval and the merge executor's check right before its write.
 - `approvals`, `routes`, `models`, `jobs`: the routes `/v1/workgroups/{wg}/release-approvals` (feature
   `merge_requests`) and the job (feature `merge_requests`, with the shared credential provider of DFX Agent's App).
+- `rollout`, `cli`: the runner devices in the rollout of a release (ADR-075 addendum 12), `agent-hub release ...`.
 """

@@ -86,7 +86,8 @@ The steps and the start of the light checks of a carried head are in `docs/pull-
 - `DFXswiss/app` is the one adopter; another needs a reviewed change of `ADOPTERS`.
 - `DFXswiss/app` runs the A38 guard as a workflow pinned to a commit of this repository (`.github/workflows/a38-guard.yml`, today `4893350b5f6317a3f04a7a2607b44e03187acc10`), whose status `A38 / report (develop)` the approval policy requires: it carries nothing until a person moves that pin, in `DFXswiss/app`, to a release that holds this change.
 - `DFXswiss/app` starts its light checks only for a Review 1 comment of exactly the current head (`.github/workflows/ci-after-review-1.yml`, also by hand).
-- Until a person changes that gate in `DFXswiss/app` to accept a counted visual review, a carried head gets its light checks from a person's `gh workflow run pr.yml --ref <branch> -f pr=<n> -f head=<sha> -f base=develop` or from a coordinated task (ADR-1478), and cannot merge before they passed.
+- Until a person changes that gate in `DFXswiss/app` to accept a counted visual review, a carried head gets its light checks from a person's `gh workflow run pr.yml --ref <branch> -f pr=<n> -f head=<sha> -f base=develop`, and cannot merge before they passed.
+  A coordinated task starts them only while the switch `coordinator_light_on_push` is on (ADR-1478 as amended on 2026-12-24).
 - Its pull requests need no local CI report (`public_ci_on_github` of its trusted `.github/pr-guard.json`); where a repository requires one after the Review 1 comment of the head, a carried head has none, so such a repository gains Ready and merge only once its report rule takes the visual review as that anchor, which this change does not do.
 - `docs/pull-request-lifecycle.md` (section "Companion adoption in DFXswiss/app") names both companion changes; this repository's change makes none of them.
 
