@@ -761,6 +761,7 @@ def test_the_verdict_reaches_the_text_as_plain_characters_in_bounds(tmp_path: Pa
         (b"", ""),
         (b"no newline", "no newline"),
         (b"\nsecond line", ""),
+        (b"a\nb\nc\n", "a"),
         (b"one \r\ntwo\n", "one "),
         ("a\xe9\uff21/\\z".encode() + b"\xff\xc3\n", "a/z"),
         # only the first 1000 bytes count, a removed one as well
