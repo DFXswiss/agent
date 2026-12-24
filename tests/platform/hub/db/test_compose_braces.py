@@ -97,6 +97,9 @@ OTHER_BRACES = {
     "20261224090004_pull_record_pull_head": "`GET /v1/device/core-reviews/{owner}/{name}/{head}`",
     "20261224090137_subscription_address_head": "`PUT /v1/subscriptions/{id}/addresses`",
     "20261224093002_device_vm_queue_task": '`[{"task_id": <task>}]`',
+    # the routes of a model credential write named in a comment and the empty array default of the raised tasks of the
+    # model retry mark (ADR-2431)
+    "20261224160512_model_retry_due": "`PUT /v1/device/credentials/{owner}/{kind}`",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)
