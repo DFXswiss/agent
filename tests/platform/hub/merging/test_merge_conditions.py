@@ -298,7 +298,7 @@ def test_a_check_that_turns_red_after_the_decision_is_shown_red_at_once(checkpoi
     facts(checkpoints)
     decided(checkpoints, rules())
     assert entry(read(checkpoints), "checks")["state"] == "met"
-    later = checkpoints.outbox.hub.clock() + timedelta(days=1)
+    later = datetime.now(UTC) + timedelta(days=2)  # the rows of the pull request carry the real time
     checkpoints.outbox.desk.execute(
         "UPDATE hub.core_check SET conclusion = 'failure', read_at = %s WHERE repo_id = %s AND name = 'tests'",
         later,

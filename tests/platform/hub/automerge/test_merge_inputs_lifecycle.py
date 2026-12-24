@@ -242,8 +242,8 @@ def test_every_rank_of_the_builds(scene: Scene) -> None:
     whose facts are not current (1), then one without facts of its head - here none built yet - (2) and any other change
     since the build (3); only then a finished one whose facts merely aged (4), aged facts (5), and last the aged facts
     of one that cannot be merged (6). A build that failed after the last change is not due for `FAILED_RETRY_S` at all,
-    however finished it is (before: due at once again, last). The changes are urgent. Red on the order of 2026-12-22: the
-    finished one whose facts merely aged came before every change."""
+    however finished it is (before: due at once again, last). The changes are urgent. Red on the order of 2026-12-22:
+    the finished one whose facts merely aged came before every change."""
     _many(scene, 6)
     now = scene.desk.hub.clock()
     first, readied, changed, aged, red, failed = (support.NUMBER + n for n in range(1, 7))
