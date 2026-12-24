@@ -602,8 +602,8 @@ def run_org(dsn: str, body: Callable[[Env, Endpoint, SubscriptionHub], Awaitable
     asyncio.run(main())
 
 
-def org_login(name: str, expires: float = NOW + 60, **changes: Any) -> dict[str, Any]:
-    return login(expires, token=f"access-{name}", refresh_token=f"refresh-{name}", **changes)
+def org_login(label: str, expires: float = NOW + 60, **changes: Any) -> dict[str, Any]:
+    return login(expires, token=f"access-{label}", refresh_token=f"refresh-{label}", **changes)
 
 
 async def needs(env: Env) -> list[tuple[str, dict[str, Any] | None]]:
