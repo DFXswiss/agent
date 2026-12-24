@@ -83,11 +83,21 @@ def test_the_first_class_that_applies(change: dict[str, Any], pull_class: str, m
     assert (found.pull_class, found.merge_ready) == (pull_class, merge_ready)
 
 
-def test_the_one_review_waiver_needs_only_review_1() -> None:
+def test_merge_ready_takes_the_reviews_of_every_merge() -> None:
+    """One rule (ADR-1153): `merge_ready` needs exactly what the review rule of every merge needs - a Review 1 and a
+    Review 2 of the head without defects - so Review 1 alone, the one-review waiver's case, is never ready to merge."""
     alone = replace(READY, review2_result=None, review2_head_sha=None)
-    assert derive.derive(alone, "develop").pull_class == "waiting"
-    found = derive.derive(alone, "develop", one_review=True)
-    assert (found.pull_class, found.merge_ready, found.review2_on_head) == ("merge_ready", True, False)
+    found = derive.derive(alone, "develop")
+    assert (found.pull_class, found.merge_ready, found.review2_on_head) == ("waiting", False, False)
+    assert derive.reviewed(READY)
+    for change in (
+        {"review2_result": None, "review2_head_sha": None},
+        {"review2_result": "defects"},
+        {"review2_head_sha": OLD},
+        {"review1_result": None},
+        {"review1_head_sha": OLD},
+    ):
+        assert not derive.reviewed(replace(READY, **change)), change
 
 
 def test_counted_needs_the_counting_base_and_no_release() -> None:

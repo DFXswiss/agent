@@ -416,6 +416,17 @@ def clean_error(error: Mapping[str, Any], *, refused: bool = True) -> dict[str, 
     return out
 
 
+def _review_shape(op_type: str, code: str, data: Mapping[str, Any]) -> str | None:
+    """The reason of the hub's `params_invalid` for a `github.comment` whose registration named the facts of the
+    pre-check (`review_once.DATA`): the merge signal of its block in the shape of the hub's switch `finding_classes`,
+    as the newest device state names it (`review_once.held`, as the device's guard reads it), never an outdated runner
+    (`failures.review_shape_reason`, the production incident of 2026-12-24, ADR-2294). None for every other refusal and
+    for a registration without facts, whose reason stays that of the code (`failures.hub_reason`)."""
+    if code != "params_invalid" or op_type != review_once.COMMENT:
+        return None
+    return failures.review_shape_reason(op_type, data.get(review_once.DATA), review_once.held())
+
+
 class Pipeline:
     def __init__(
         self,
@@ -1182,10 +1193,12 @@ class Pipeline:
         """The error object of a refusal the hub decided, which it answers with its code only: every refusal names its
         reason - from the facts of the pre-check where they tell it (the missing fact of the label `ci`, ADR-983; the
         existing review comment, ADR-1145; the subagent limits; a review comment the hub ended and says so,
-        `Decision.review_ended`), else the reason of the code (`failures.hub_reason`). A review comment the hub refuses
-        with `params_invalid` without that flag gets the neutral reason: the code and the facts alone do not tell the
-        hub's end of the comment (`reviews.ended`) from its refusal of a merge signal of the wrong shape
-        (`reviews.shaped`)."""
+        `Decision.review_ended`; a review comment whose registration named its facts, `_review_shape`), else the reason
+        of the code (`failures.hub_reason`), whose outdated-runner sentence of a review comment is left for a
+        registration without facts. A review comment the hub refuses with `params_invalid` without that flag never
+        names `review.verdict`: the code and the facts alone do not tell the hub's end of the comment (`reviews.ended`)
+        from its refusal of a merge signal of the wrong shape (`reviews.shaped`), so the sentence names the shape's
+        field where the facts show it wrong."""
         code = str(decision.error_code)
         data = (op.checked or {}).get("data") or {}
         repo, number = op.params.get("repo"), op.params.get("number")
@@ -1208,6 +1221,9 @@ class Pipeline:
         elif decision.review_ended and op.type in failures.REVIEW_TYPES:
             # the hub's check H3b while `records_decide` is on, named by the hub itself: the record replaces the comment
             text = failures.REVIEW_ENDED
+        elif (shape := _review_shape(op.type, code, data)) is not None:
+            # the hub's check H3b of the merge signal's shape (`reviews.shaped`, ADR-2294): the field to change
+            text = shape
         else:
             text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}

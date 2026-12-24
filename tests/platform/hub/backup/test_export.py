@@ -101,6 +101,9 @@ VALUES = [
     # GitHub's IDs of the labels of a pull request of the mirror (ADR-2032 S3a)
     ("int8[]", [31, 2**62], [31, 2**62]),
     ("int8[]", [], []),
+    # the exits, durations and time limits of a local CI record's jobs; the pull request numbers of a mirrored run
+    ("int4[]", [0, -1, 2**31 - 1, -(2**31)], [0, -1, 2**31 - 1, -(2**31)]),
+    ("int4[]", [], []),
 ]
 
 
@@ -137,7 +140,9 @@ def test_values_are_written_by_column_type_and_read_back(kind: str, stored: obje
         ("int8[]", [True]),
         ("int8[]", "not-a-list"),
         ("ARRAY", ["usb"]),
-        ("int4[]", [1]),
+        ("int4[]", [True]),
+        ("int4[]", "not-a-list"),
+        ("int2[]", [1]),
         ("money", 1),
     ],
 )
@@ -181,6 +186,10 @@ def test_a_value_outside_its_form_is_unwritable(kind: str, stored: object) -> No
         ("int8[]", "31"),
         ("int8[]", ["31"]),
         ("int8[]", [2**63]),
+        ("int4[]", "31"),
+        ("int4[]", [True]),
+        ("int4[]", [2**31]),
+        ("int4[]", [-(2**31) - 1]),
     ],
 )
 def test_a_written_value_outside_its_form_is_invalid(kind: str, written: object) -> None:

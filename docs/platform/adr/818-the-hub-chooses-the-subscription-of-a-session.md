@@ -18,7 +18,7 @@ Amended by the guest change OWN-REFUSAL (`contracts/changes/OWN-REFUSAL.md`, 202
   a runner device contains no choice, ranking, estimate or fallback order and only carries the hub's order out.
   Among the subscriptions a session may use - the owner's own, the organization's further subscriptions and the operator's token files - the one with the highest product of the share left of its 5-hour window and of its week wins, unrounded; the sessions placed on a subscription since its reading only break a tie (amendment 2026-12-16).
   The order between the kinds (own subscription, own API key, the organization's subscriptions, DFX access) does not change otherwise.
-  The hub decides on metadata only and opens no credential; the runner opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record - and uses an ordered record only after its own check of the sealed use.
+  The hub decides on metadata only and opens no credential; the runner opens the ordered records and, only to check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold as their installed holder (`held_holder`; a binding alone proves no delivery) - no other listed record - and uses an ordered record only after its own check of the sealed use.
   Every decision is logged centrally with all candidates and shown on the session.
 
 The owner, 2026-12-08: „es kann nicht sein, dass ein Gerät selber entscheidet, welches Abo es benutzt.
@@ -316,8 +316,9 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
 - **The runner checks, and never chooses** (ADR-090 §3).
   For an order of `source` `shared` it opens **only the ordered
   record** - today it opens every record of the list (`operator.refresh_shared`); this gets stricter: besides the
-  ordered records it opens only those its live sessions are bound to, to check their sealed use while a gateway
-  holds their token (a session without an order, a child whose order waits without an access) - and checks that
+  ordered records it opens only those its live sessions are bound to or hold as their installed holder, to check
+  their sealed use while a gateway may hold their token (a session without an order, a child whose order waits
+  without an access; what the gateway holds is the installed holder, never the binding alone) - and checks that
   the row of `subscriptions.shared` names the session's organization, that the sealed use allows it, that the record
   verifies and that its token is current.
   For `own` it checks that the record opens on this device, for `file` that
@@ -588,8 +589,8 @@ As ADR-788 §5: a hub and a runner of different versions never use more than is 
   ([ADR-003](003-zero-knowledge-hub.md)).
 - **The runner's guard gets stricter, not weaker.**
   The runner opens the ordered records and, only to
-  check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other
-  listed record -, and it uses a record only after its own check of the sealed use (section 5).
+  check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold
+  as their installed holder - no other listed record -, and it uses a record only after its own check of the sealed use (section 5).
   So no order can make a runner use more than the sealed use allows: a hub that
   orders a subscription for an organization its owner did not release is refused by the runner.
   A hub can hide a
@@ -689,7 +690,7 @@ them and what stays as execution.)
 - Decision: [ADR-090](090-every-subscription-logged-in-centrally.md)
   - Part: §3
   - Before: the runner opens every listed record and chooses within the pool
-  - Now: it opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record; its check of the sealed use stays (section 5)
+  - Now: it opens the ordered records and, only to check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold as their installed holder - no other listed record; its check of the sealed use stays (section 5)
 - Decision: [ADR-091](091-subscriptions-at-a-glance.md)
   - Part: §3b
   - Before: "nothing decided on the summary": the card `quota_choice` comes from the runner's own limit, and the pool chooses among its entries itself
@@ -827,8 +828,9 @@ Each is applied in its simplest reading until the owner decides otherwise.
    one state.
    **Runner** (`agent_runner.model.orders`, `model.ordered`): towards a hub with `subscriptions.api >= 6`
    a start, a resume and a continuation provision exactly the ordered access after the runner's own check
-   (`ordered.provide`), besides the ordered records only those its live sessions are bound to are opened, to check
-   their sealed use while a gateway holds their token (`operator.refresh_shared`), a failed check provisions
+   (`ordered.provide`), besides the ordered records only those its live sessions are bound to or hold as their
+   installed holder are opened, to check their sealed use while a gateway may hold their token
+   (`operator.refresh_shared`, `operator._installed`), a failed check provisions
    nothing and reports `access_refused` - the session then takes the hub's next order for up to 90 s (longer than
    the period of the job `models.access_review`, which makes a decision that failed after the push), at most three
    orders; a start passes that time in the session's own task, a resume answers `retry` and is tried again with the

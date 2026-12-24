@@ -6,7 +6,9 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
 
 0. the size of a VM `workvm.request` and `test.run` start (`SIZED`, `_size_check`): a size name `size` or `cpus`
    that is no size of a class table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5) is `vm_size_invalid` with the fixed
-   sentence of `agent_runner.vm_size` and the reason;
+   sentence of `agent_runner.vm_size` and the reason; then a `test.run` whose `timeout_seconds` is above the work
+   time of its VM (`_timeout_check`) is `params_invalid` with the fixed sentence of `agent_guest.run_timeout`, which
+   names the limit (ADR-1849);
 1. type known (`unknown_type`), parameters (`params_invalid` with every JSON pointer, at most 32): required and
    unknown keys, types, lengths in code points, `repo`, branch rules (`refs/heads/` removed first), `ref` (branch or
    tag name or 7-64 hex SHA), full SHAs, PR numbers, single-line title, model ID syntax, label names, pages, the
@@ -70,6 +72,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agent_guest import questions as question_rule
+from agent_guest import run_timeout
 from agent_runner import vm_size
 from agent_runner.dfxdebug import dto
 from agent_runner.loki import window
@@ -260,6 +263,12 @@ RECORD_FINDINGS = 100
 more than 50 with its own reason (`findings_limit`), as every other rule of a record (check H3f)."""
 
 
+def _id(value: object) -> bool:
+    """`value` is the text of an ID; anything else is False, never an exception (a malformed `reopens` fails the form
+    check like every other field)."""
+    return isinstance(value, str) and _UUID_RE.fullmatch(value) is not None
+
+
 def _finding(item: object) -> bool:
     return (
         isinstance(item, dict)
@@ -268,16 +277,25 @@ def _finding(item: object) -> bool:
         and isinstance(item["class"], str)
         and item["class"] in FINDING_CLASSES
         and ("harm" not in item or (isinstance(item["harm"], str) and item["harm"] in FINDING_HARMS))
-        and ("reopens" not in item or UUID(item["reopens"]))
+        and ("reopens" not in item or _id(item["reopens"]))
     )
+
+
+AUTOMERGE_CLASSES = frozenset({"bugfix", "feature_off", "tests"})
+"""`automerge_class` of `contracts/ops/objects.json#/$defs/review_record`: the auto-merge class a review confirms, the
+closed list of the hub (`agent_hub.records.lists.AUTOMERGE_CLASSES`)."""
 
 
 def _record(value: object) -> bool:
     """`review.verdict` `record` (`contracts/ops/objects.json#/$defs/review_record`): run, complete passes, the model
-    number of each lane and the findings in their order."""
+    number of each lane, the findings in their order and, optionally, the auto-merge class the review confirms."""
     return (
         isinstance(value, dict)
-        and set(value) == {"run", "passes", "models", "findings"}
+        and set(value) - {"automerge_class"} == {"run", "passes", "models", "findings"}
+        and (
+            "automerge_class" not in value
+            or (isinstance(value["automerge_class"], str) and value["automerge_class"] in AUTOMERGE_CLASSES)
+        )
         and type(value["run"]) is int
         and value["run"] in (1, 2)
         and type(value["passes"]) is int
@@ -326,8 +344,10 @@ _VISUAL_PATH_MAX = 1024
 def _visual_file(item: object) -> bool:
     """One changed baseline: its status a str of `VISUAL_STATUSES` (its type first: a list or an object is no member
     and never raises), the path, the previous path of a rename and the blob SHA."""
-    status = item.get("status") if isinstance(item, dict) else None
-    if not isinstance(item, dict) or not isinstance(status, str) or status not in VISUAL_STATUSES:
+    if not isinstance(item, dict):
+        return False
+    status = item.get("status")
+    if not isinstance(status, str) or status not in VISUAL_STATUSES:
         return False
     keys = {"status", "path", "sha"} | ({"previous"} if status == "renamed" else set())
     return (
@@ -736,7 +756,8 @@ TYPES: Mapping[str, TypeRules] = {
             "kind": _one_of("lint", "format", "unit", "integration", "security", "custom"),
             "command": _text(1, 65536),
             "cwd": lambda value: isinstance(value, str) and _CWD_RE.fullmatch(value) is not None,
-            "timeout_seconds": _range(1, 86400),
+            # at most the work time of the run's VM (`_timeout_check` refuses more with the sentence first, ADR-1849)
+            "timeout_seconds": _range(1, run_timeout.MAX_SECONDS),
             "cpus": _cpus,
             # vault items of the run (ADR-904 stage S1c, `vaultuse.vm`)
             "vault": _vault_items,
@@ -1041,6 +1062,13 @@ def _size_check(params: Mapping[str, Any]) -> None:
         raise CheckFailed(error.code, pointers=[_pointer(name)], message=error.work_message) from None
 
 
+def _timeout_check(params: Mapping[str, Any]) -> None:
+    """`test.run`: a `timeout_seconds` above the work time of the run's VM is `params_invalid` with the fixed sentence
+    that names the limit (`agent_guest.run_timeout`, ADR-1849), before the schema's general message; never cut."""
+    if run_timeout.too_long(params):
+        raise CheckFailed(run_timeout.CODE, pointers=[run_timeout.POINTER], message=run_timeout.SENTENCE)
+
+
 def _paths_check(params: Mapping[str, Any]) -> None:
     paths = params.get("paths", [])
     bad = [f"/params/paths/{index}" for index, path in enumerate(paths) if not rules.path_valid(path)]
@@ -1232,6 +1260,8 @@ def check(request: CheckRequest) -> dict[str, Any]:
     op_type, params, settings = request.op_type, request.params, request.settings
     if op_type in SIZED:
         _size_check(params)
+    if op_type == "test.run":
+        _timeout_check(params)
     _schema(op_type, params)
     contract.check(op_type, params)
     if op_type == "github.commit":

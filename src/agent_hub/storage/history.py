@@ -934,6 +934,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " is in device_decision and the audit chain (ADR-820, migration 20261221211500_device_decision)",
         ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
+        "subscription_address_head": (
+            "3c",
+            "the current row of subscription_address per record and organization, replaced only by the insert trigger"
+            " of that append-only table, which keeps every row it replaces (ADR-1892 section 6c, migration"
+            " 20261224090137_subscription_address_head)",
+        ),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
@@ -972,6 +978,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
         ),
+        "task_count_by": (
+            "3c",
+            "the kept counts per dimension, value and key, raised and lowered only by the job tasks.counts; every "
+            "task is in hub.task (20261223162335_task_counts_by)",
+        ),
+        "task_count_by_closed": (
+            "3c",
+            "the kept counts of the closed tasks per dimension, value and quarter hour, written only by the job "
+            "tasks.counts (20261223162335_task_counts_by)",
+        ),
         "session_open_count": (
             "3c",
             "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"
@@ -998,6 +1014,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "a device's averaged CPU and memory per chart step, replaced only by their recomputation; the rollups are"
             " in metric_rollup and metric_rollup_removed (monitoring.rollup.STEP_FILL)",
+        ),
+        "subscription_step": (
+            "3c",
+            "the figure of a record's newest sample of an owner at the end of each step, replaced only by a sample that"
+            " is not older and deleted once its length no longer keeps it; the samples are in subscription_sample and"
+            " row_history (subscriptions.steps, 20261224091001_subscription_step)",
+        ),
+        "operator_step": (
+            "3c",
+            "the same per device and token file; the samples are in operator_sample and row_history"
+            " (subscriptions.steps, 20261224091001_subscription_step)",
         ),
         "runner_usage_entity": (
             "3c",
@@ -1102,6 +1129,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
             " starts without a row and the hub's first start fills again",
         ),
+        "subscription_step_fill": (
+            "cursor",
+            "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"
+            " each step (subscriptions.fill_steps, 20261224093006_subscription_step_fill); not exported, so a restore"
+            " keeps the seeded row and the hub fills again",
+        ),
         "audit_verify": (
             "cursor",
             "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
@@ -1158,6 +1191,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "device_request": ("kept", "never deleted; its state moves forward"),
         "device_response": ("kept", "never deleted or changed"),
+        "request_binding": (
+            "kept",
+            "never deleted or changed (no UPDATE or DELETE grant, 20261224005232_request_binding)",
+        ),
         "device_enrollment": ("kept", "never deleted; certified_at is set once"),
         "context_start_failure": ("kept", "never deleted"),
         "community_epoch": ("kept", "never deleted or changed"),

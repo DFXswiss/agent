@@ -27,6 +27,7 @@ examples, since this repository runs no guard any more, ADR-871 phase 3).
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -6956,11 +6957,81 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # CSP/SRI, the guide's bytes, the first-load budget of web/build/budget.ts) ran only in the heavy suites, so pull
 # requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
 # job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
-# `make platform-web-check` when the change touches what that build reads, and every dispatch on develop, staging or
-# main and every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998): the job `web` of
-# platform-web.yml runs the same commands on the release head.
+# `make platform-web-check` when the change touches what that build reads, and every dispatch on develop or main and
+# every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998), and so does a dispatch on
+# staging, which runs what the push run of staging runs (`ALONE_RULE`): the job `web` of platform-web.yml runs the
+# same commands on the release head.
 
-WEB_CHECK_STEP = "The release build checks of the web client"
+PARTS_STEP = "The consistency tests, the web checks and the release build checks, at the same time"
+"""The one step of `check` that runs the platform tests and, beside them in a copy of the checkout, the web
+checks, then the launcher check and then the release build checks, so the job keeps its limit. Each part
+is a shell function of the step's script
+(`_part`); the rest of the script runs them, and tests/platform/test_light_consistency.py runs the whole step with
+stand-ins (a failing part fails the step, each output has a group of its own)."""
+PARTS_END = "# The parts end here; the rest runs them.\n"
+"""The line of the step's script after the last part."""
+PRIORITIES = {
+    "the platform tests beside the launcher check and the web parts": "nice -n 10",
+    "lint, format and types of the web client and the E2E harness": "nice -n 19",
+    "the release build checks": "nice -n 19",
+}
+"""Who steps back while the lanes share the runner's few cores, by how tight a part's own time limits are.
+`nice` changes no limit and no check. The web and UI tests (Vitest: hooks and tests with limits of seconds) and
+`npm ci`, which they wait for, keep the normal priority, and so does the launcher check (its Go tests bound their
+calls by a second or two). The platform tests (180 s per
+test) step back behind them, and what has no limit of its own steps back behind both. Before, a hook of
+`web/tests/ui/setup.ts` ran into its 10 s beside the four workers of the platform tests at the same priority
+(run 51523928787), and again beside the launcher check in a lane of its own at the normal priority (run
+51547383463), so the launcher check starts only after the web part ended (`LAUNCHER_START`)."""
+ALONE_RULE = [
+    "alone=no",
+    'if [ "$GITHUB_EVENT_NAME" = push ]; then alone=yes; fi',
+    'if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/staging ]; then',
+    "  alone=yes",
+    "fi",
+]
+"""The lines of the parts step that say which runs take the platform tests alone, without the web parts and the
+launcher check: a push of develop, staging or main (ADR-1998), and a dispatch on exactly `refs/heads/staging`
+(amendment of 2026-12-24). A person starts that dispatch for a staging head whose push run did not end green, and
+the release gate counts it as the head's `check`; the gate requires the jobs of platform-web.yml, which run the
+commands of the parts left out, at the same head before main (tests/platform/test_release_gate.py). No gate
+requires them at a head of develop or main, so a dispatch there, like a feature run and the merge queue, runs every
+part (tests/platform/test_light_consistency.py runs the step for each)."""
+LAUNCHER_STEP_RUN = "make launcher-check"
+"""The check of the launcher (ADR-2020, scripts/launcher/check.sh): the part `launcher` of the parts step in a
+feature run and in the merge queue. It was a step of its own before the parts (#2230), on every event, and added its
+68 to 87 s to the job, which then ran into its limit on a push to staging (run 51534817605) and to main (run
+51534931486). No push runs it any more (ADR-1998, amendment of 2026-12-24): the release head gets it in the job
+`e2e static` of platform-web.yml (tests/platform/test_release_gate.py)."""
+LAUNCHER_GUARD_RUN = "python3 -I scripts/light_consistency.py launcher"
+"""The guard of tests/platform/launcher that reads the launcher's build, which the launcher part runs right after
+the check wrote that build (`run_launcher` of scripts/light_consistency.py). The platform tests of the job skip it
+(`LAUNCHER_CHECK=skipped`): they end before the launcher check, which starts after the web part."""
+LAUNCHER_CHECK_PATHS = (
+    "launcher",
+    "scripts/launcher",
+    "images/launcher",
+    "tests/platform/launcher",
+    "scripts/light_consistency.py",
+    "Makefile",
+    ".github/workflows/platform-pr-check.yml",
+)
+"""What the launcher part reads, in the order of the step. A feature dispatch whose head equals develop in all of
+them runs no launcher check, as the release build part does for `WEB_CHECK_PATHS`:
+
+- `launcher`: the Go module `scripts/launcher/check.sh` formats, vets, tests and builds;
+- `scripts/launcher`: `check.sh` itself and `go.sh`, the pinned toolchain it calls;
+- `images/launcher`: the hub roots a Go test reads (`../../../images/launcher/hub-roots.pem` in
+  `launcher/cmd/agent-launcher/main_test.go`);
+- `tests/platform/launcher`: the guard of the build and the helper it reads the build with;
+- `scripts/light_consistency.py`: the script that runs that guard (`LAUNCHER_GUARD_RUN`);
+- `Makefile`: the target `launcher-check`;
+- the workflow: the part itself.
+
+`test_the_launcher_paths_cover_what_the_launcher_check_reads` derives the list from those files, so a path the
+check starts to read and the list does not name is noticed. The pins of the step in this file and in
+tests/platform/test_light_consistency.py are not in the list: they describe the workflow, which is, and they
+change with every pull request that touches another part of the job."""
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
 """What `make platform-web-check` reads: the web client, the guide it writes as `agents.md`, the Makefile target and
 the step itself."""
@@ -6972,9 +7043,24 @@ def _pr_check_steps(workflows: dict[str, dict[Any, Any]] | None = None) -> list[
 
 
 def _web_check_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict[str, Any]:
-    steps = [step for step in _pr_check_steps(workflows) if step.get("name") == WEB_CHECK_STEP]
-    assert len(steps) == 1, f"platform-pr-check has {len(steps)} steps named {WEB_CHECK_STEP!r}"
+    steps = [step for step in _pr_check_steps(workflows) if step.get("name") == PARTS_STEP]
+    assert len(steps) == 1, f"platform-pr-check has {len(steps)} steps named {PARTS_STEP!r}"
     return steps[0]
+
+
+def _part(run: str, name: str) -> str:
+    """The body of the shell function `name` of the parts step, without the two spaces of its indentation."""
+    _head, found, rest = run.partition(f"\n{name}() {{\n")
+    assert found, name
+    body = rest.split("\n}\n", 1)[0]
+    return "\n".join(line.removeprefix("  ") for line in body.split("\n")) + "\n"
+
+
+def _web_build_script(run: str) -> str:
+    """The parts of the step's script and a call of the release build part alone, as `part` calls it in the step."""
+    parts, found, _rest = run.partition(PARTS_END)
+    assert found, PARTS_END
+    return parts + "web_build\n"
 
 
 def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client() -> None:
@@ -6998,17 +7084,24 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     }
     assert set(step) == {"name", "env", "run"}
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
-    assert step["run"].rstrip().endswith("\nmake platform-web-check")
+    build = _part(step["run"], "web_build")
+    # the build has no time limit of its own, so it steps back behind the tests of both lanes (`PRIORITIES`)
+    assert build.rstrip().endswith("\nnice -n 19 make platform-web-check")
     # A push skips it (ADR-1998); the job `web` of platform-web.yml runs the same check on the release head
     # (tests/platform/test_release_gate.py), and every other event reaches the comparison below.
-    lines = step["run"].split("\n")
+    lines = build.split("\n")
     assert lines[1:4] == [
         'if [ "$EVENT" = push ]; then',
         '  echo "a push runs no release build check (ADR-1998): the release suites run it on the release head"',
         "  exit 0",
     ]
     for path in WEB_CHECK_PATHS:
-        assert path in step["run"].split("\n")[0]
+        assert path in lines[0]
+    # the step starts the part, after the web checks in the copy of the checkout, on every event but a push
+    runner = step["run"].partition(PARTS_END)[2].split("\n")
+    start = runner.index('  ( cd "$tree" && { part web_static; part launcher; part web_build; } ) &')
+    assert runner[start - 1] == 'if [ "$alone" = no ]; then'
+    assert runner[-5:] == ["wait", "trap - INT TERM", "show", 'exit "$failed"', ""]
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
     assert recipe == "\tcd web && npm ci --no-audit --no-fund && npm run build:check"
 
@@ -7034,7 +7127,6 @@ def test_without_the_web_check_step_the_pin_fails() -> None:
 # suite platform-web, those of e2e/platform in no workflow (only the local `make platform-e2e`), so prettier findings
 # reached develop and turned release #1434 red (#1482). The required light jobs cover them on every update.
 
-WEB_STATIC_STEP = "The static checks of the web client and the E2E harness"
 WEB_STATIC_STEP_RUN = "make -j4 --output-sync=target PYTHON=python3 platform-static-web"
 """Four workers for independent checks: one after the other they took 120 s on GitHub and pushed `check` to 326 s."""
 WEB_STATIC_RECIPES = {
@@ -7064,29 +7156,48 @@ def _make_rule(makefile: str, target: str) -> tuple[str, tuple[str, ...]]:
 
 
 def _web_static_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict[str, Any]:
-    steps = [step for step in _pr_check_steps(workflows) if step.get("name") == WEB_STATIC_STEP]
-    assert len(steps) == 1, f"platform-pr-check has {len(steps)} steps named {WEB_STATIC_STEP!r}"
-    return steps[0]
+    """The parts step, which holds the web checks as its part `web_static`."""
+    return _web_check_step(workflows)
 
 
 def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> None:
-    """The step runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
-    install (ruff, mypy). A push run skips it: only light checks run automatically (owner decision of 2026-12-22,
-    ADR-1998), and the release head gets these checks in platform-web.yml of the release suites, which the release gate
-    requires before main (tests/platform/test_release_gate.py). The push run of `static` runs Python lint and types
-    alone, the same work as on every other event."""
+    """The part runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
+    install (ruff, mypy), beside the platform tests and in a copy of the checkout. A push run skips it: only light
+    checks run automatically (owner decision of 2026-12-22, ADR-1998), and the release head gets these checks in
+    platform-web.yml of the release suites, which the release gate requires before main
+    (tests/platform/test_release_gate.py). The push run of `static` runs Python lint and types alone, the same work as
+    on every other event."""
     steps = _pr_check_steps()
     step = _web_static_step()
-    assert step == {
-        "name": WEB_STATIC_STEP,
-        "run": (
-            'if [ "$GITHUB_EVENT_NAME" != push ]; then\n'
-            "  npm ci --prefix web\n"
-            "  python3 -I scripts/light_consistency.py web\n"
-            "  python3 -I scripts/light_consistency.py ui\n"
-            f"  {WEB_STATIC_STEP_RUN}\nfi\n"
-        ),
-    }
+    # `part` takes the exit code with `||`, so `set -e` does not act inside a part: every command is joined with `&&`
+    assert _part(step["run"], "web_static") == (
+        "npm ci --prefix web \\\n"
+        "  && python3 -I scripts/light_consistency.py web \\\n"
+        "  && python3 -I scripts/light_consistency.py ui \\\n"
+        f"  && nice -n 19 {WEB_STATIC_STEP_RUN}\n"
+    )
+    assert _part(step["run"], "platform_tests") == (
+        '"${platform_nice[@]}" python3 -I scripts/light_consistency.py platform\n'
+    )
+    runner = step["run"].partition(PARTS_END)[2].split("\n")
+    # a push names and starts the platform tests alone; `npm ci` writes only into the copy of the checkout
+    names = runner.index("names=(platform_tests)")
+    # `PRIORITIES`: the platform tests step back only while the other lanes run beside them, never on a push
+    assert runner[names - 1 : names + 4] == [
+        "platform_nice=()",
+        "names=(platform_tests)",
+        'if [ "$alone" = no ]; then',
+        "  names+=(web_static web_build launcher)",
+        "  platform_nice=(nice -n 10)",
+    ]
+    # Which runs take the platform tests alone (`ALONE_RULE`): a push, and a dispatch on staging.
+    assert runner[names - 6 : names - 1] == ALONE_RULE
+    assert step["run"].count("alone=") == 3
+    assert step["run"].count('[ "$alone" = no ]') == 2
+    assert step["run"].count("nice -n ") == len(PRIORITIES)
+    assert '  cp -a "$GITHUB_WORKSPACE/." "$tree/"' in runner[names:]
+    assert runner.index("part platform_tests &") > runner.index('  cp -a "$GITHUB_WORKSPACE/." "$tree/"')
+    assert 'tree="$RUNNER_TEMP/check-web"' in runner
     static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
     # the last step after the checks posts a dispatched run's result as its commit status (ADR-2111)
     assert static[-1] == dispatch_status.light_final("platform-static.yml", "static")
@@ -7125,6 +7236,365 @@ def test_without_the_web_static_step_the_pin_fails() -> None:
     _pr_check_steps(workflows).remove(_web_static_step(workflows))
     with pytest.raises(AssertionError):
         _web_static_step(workflows)
+
+
+LAUNCHER_START = '  ( cd "$tree" && { part web_static; part launcher; part web_build; } ) &'
+"""The line of the parts step that starts the lane beside the platform tests, in the copy of the checkout: the
+web part, then the launcher check, then the release build part. The launcher check never runs beside the web
+part: in a lane of its own it took the processor from the web and UI tests, whose hook of `web/tests/ui/setup.ts`
+then ran into its 10 s (run 51547383463: the web part red after 68 s, the launcher check 120 s, the release build
+part 111 s, the platform tests 357 s, the job 402 s of its 420 s). It starts after them, so nothing waits for its
+build: the part runs the guard of the build itself (`LAUNCHER_GUARD_RUN`)."""
+LAUNCHER_PART = (
+    "launcher_paths=(launcher scripts/launcher images/launcher tests/platform/launcher\n"
+    "  scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)\n"
+    'if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \\\n'
+    '  && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \\\n'
+    "  && git fetch --no-tags --depth=1 origin refs/heads/develop \\\n"
+    '  && git diff --quiet FETCH_HEAD HEAD -- "${launcher_paths[@]}"; then\n'
+    '  echo "the launcher and what its check reads equal develop: no launcher check needed"\n'
+    "  exit 0\n"
+    "fi\n"
+    f"{LAUNCHER_STEP_RUN} && {LAUNCHER_GUARD_RUN}\n"
+)
+"""The part `launcher` of the parts step. It decides as the release build part does (`web_build`): only a dispatch
+on a branch that is not develop, staging or main compares, with the tip of develop and over `LAUNCHER_CHECK_PATHS`,
+and only a comparison that succeeds and finds no difference skips the check, with one line. Every other case runs
+the check and then the guard of its build, joined with `&&` (`part` takes the exit code with `||`, so `set -e`
+does not act inside a part)."""
+
+
+def _launcher_starts(run: str) -> list[str]:
+    """The lines of the step's script from the condition that keeps a push out to the end of that condition, which
+    hold the start of the part `launcher`."""
+    runner = run.partition(PARTS_END)[2].split("\n")
+    start = runner.index(LAUNCHER_START)
+    return runner[start - 1 : start + 2]
+
+
+def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -> None:
+    """ADR-1998, amendment of 2026-12-24: the push run of `check` on develop, staging and main no longer runs the
+    check of the launcher, as it runs no web part: no step of the job runs it outside the parts step, and the parts
+    step names and starts the part only inside the condition that keeps a push out. A feature run and the merge
+    queue keep it there, as the same command as the step it replaces and at the normal priority, after the web part
+    in the lane beside the platform tests and in the copy of the checkout, so its build never appears in the
+    checkout while the platform tests run and it never runs beside the web and UI tests. A feature dispatch whose
+    head equals develop in everything the check reads skips it, as the release build part does
+    (`test_the_launcher_check_runs_for_its_paths_and_fails_closed` runs the part). The release head gets it in
+    the release suites (tests/platform/test_release_gate.py)."""
+    steps = _pr_check_steps()
+    step = _web_check_step()
+    part = _part(step["run"], "launcher")
+    assert part == LAUNCHER_PART
+    listed = part.partition("launcher_paths=(")[2].partition(")")[0].split()
+    assert tuple(listed) == LAUNCHER_CHECK_PATHS
+    # the same decision as the release build part, word for word, over its own paths
+    build = _part(step["run"], "web_build").split("\n")
+    assert part.replace("launcher_paths[@]", "paths[@]").split("\n")[2:6] == build[5:9]
+    assert part.split("\n")[7:9] == build[10:12] == ["  exit 0", "fi"]
+    assert [other for other in steps if "launcher-check" in str(other.get("run"))] == [step]
+    assert not any("launcher" in str(other.get("name", "")).lower() for other in steps)
+    # the launcher needs no setup step of its own: scripts/launcher/go.sh fetches its pinned Go
+    assert not any("setup-go" in str(other.get("uses", "")) for other in steps)
+    assert _launcher_starts(step["run"]) == [
+        'if [ "$alone" = no ]; then',
+        LAUNCHER_START,
+        "fi",
+    ]
+    assert step["run"].count("part launcher") == 1
+    runner = step["run"].partition(PARTS_END)[2].split("\n")
+    # one lane beside the platform tests: no other line starts anything in the background
+    assert [line for line in runner if line.endswith("&")] == ["part platform_tests &", LAUNCHER_START]
+    # required only where it runs: named among the parts inside the same condition, never for a push
+    names = runner.index("  names+=(web_static web_build launcher)")
+    assert runner[names - 1] == 'if [ "$alone" = no ]; then'
+    assert step["run"].count("launcher)") == 2  # that line and the part's title
+    # The guard of tests/platform/launcher that reads the launcher's build: the platform tests are told in every
+    # run to skip it, before they start, and the launcher part runs it itself after the check.
+    between = runner[names : runner.index("trap 'show; exit 1' INT TERM")]
+    copy = between.index('  cp -a "$GITHUB_WORKSPACE/." "$tree/"')
+    assert between[copy + 1 :] == [
+        "fi",
+        "# the platform tests never read the launcher's build: the launcher part, where it runs, runs that guard",
+        "export LAUNCHER_CHECK=skipped",
+    ]
+    assert step["run"].count("LAUNCHER_") == 1
+    assert step["run"].count(LAUNCHER_GUARD_RUN) == 1
+    assert 'logs="$RUNNER_TEMP/check-parts"' in runner
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nlauncher-check:\n")[1].split("\n")[0]
+    assert recipe == "\tscripts/launcher/check.sh"
+    assert not HEAVY_COMMAND.search(LAUNCHER_STEP_RUN)
+    assert not HEAVY_COMMAND.search(LAUNCHER_GUARD_RUN)
+
+
+def test_without_the_launcher_part_the_pin_fails() -> None:
+    """Mutation: a parts step that neither holds nor starts the launcher check, that starts it on every event (a
+    push too), in a lane of its own beside the web part or before the web part, is refused by the test above."""
+    run = _web_check_step()["run"]
+    body = "launcher() {\n" + "".join(f"  {line}\n" for line in LAUNCHER_PART.splitlines()) + "}\n"
+    assert run.count(body) == 1
+    with pytest.raises(AssertionError):
+        _part(run.replace(body, ""), "launcher")
+    assert run.count(LAUNCHER_START + "\n") == 1
+    web_lane = '  ( cd "$tree" && { part web_static; part web_build; } ) &\n'
+    for mutated in (
+        "",
+        web_lane + "fi\npart launcher &\nif true; then\n",
+        web_lane + '  ( cd "$tree" && part launcher ) &\n',
+        '  ( cd "$tree" && { part launcher; part web_static; part web_build; } ) &\n',
+    ):
+        with pytest.raises(ValueError, match="is not in list"):
+            _launcher_starts(run.replace(LAUNCHER_START + "\n", mutated))
+
+
+DISPATCH = "workflow_dispatch"
+_GO_RELATIVE = re.compile(r'["`]((?:\.\./)+[\w./-]*)["`]')
+"""A Go string that is a path out of its own directory (`"../../../images/launcher/hub-roots.pem"`)."""
+_CHECK_ROOT = re.compile(r'"\$root/([\w./-]+)')
+"""A path of the repository scripts/launcher/check.sh names below its `$root`."""
+
+
+def _launcher_reads() -> dict[str, str]:
+    """The paths of the repository the launcher part reads, each with where that is said: what the Makefile target
+    runs, what scripts/launcher/check.sh names below the repository's root, every path a Go file of the launcher
+    names out of its own directory, the guard of the build with its helper, and the script that runs the guard."""
+    found: dict[str, str] = {"Makefile": "the target launcher-check"}
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nlauncher-check:\n")[1].split("\n")[0]
+    found[recipe.strip()] = "Makefile: launcher-check"
+    check = (ROOT / recipe.strip()).read_text(encoding="utf-8")
+    assert 'root=$(cd "$(dirname "$0")/../.." && pwd)' in check
+    for path in _CHECK_ROOT.findall(check):
+        found[path] = "scripts/launcher/check.sh"
+    for source in sorted((ROOT / "launcher").rglob("*.go")):
+        for relative in _GO_RELATIVE.findall(source.read_text(encoding="utf-8")):
+            target = os.path.normpath(source.parent / relative)
+            found.setdefault(Path(target).relative_to(ROOT).as_posix(), source.relative_to(ROOT).as_posix())
+    guard = light_tool().LAUNCHER_GUARD.split("::")[0]
+    found[guard] = "scripts/light_consistency.py: LAUNCHER_GUARD"
+    found[Path(guard).with_name("source.py").as_posix()] = guard
+    found[LAUNCHER_GUARD_RUN.split()[2]] = "the launcher part"
+    return found
+
+
+def _outside(reads: dict[str, str], listed: tuple[str, ...]) -> dict[str, str]:
+    """The read paths that are neither one of `listed` nor below one of them."""
+    return {
+        path: where
+        for path, where in reads.items()
+        if not any(path == entry or path.startswith(f"{entry}/") for entry in listed)
+    }
+
+
+def test_the_launcher_paths_cover_what_the_launcher_check_reads() -> None:
+    """The comparison with develop may skip the launcher check only when nothing the check reads changed. So every
+    path the check reads is one of `LAUNCHER_CHECK_PATHS` or lies below one, read from the code: a Go test that
+    starts to read a file outside the listed paths, or a check script that calls one, fails this test. Every
+    listed path exists and is needed: without any one of them, something the check reads is not compared."""
+    reads = _launcher_reads()
+    assert _outside(reads, LAUNCHER_CHECK_PATHS) == {}
+    # what the derivation finds outside the Go module: the scripts, and the hub roots a Go test reads
+    assert reads["scripts/launcher/go.sh"] == "scripts/launcher/check.sh"
+    assert reads["launcher"] == "scripts/launcher/check.sh"
+    assert reads["images/launcher/hub-roots.pem"] == "launcher/cmd/agent-launcher/main_test.go"
+    for path in reads:
+        assert (ROOT / path).exists(), path
+    for entry in LAUNCHER_CHECK_PATHS:
+        assert (ROOT / entry).exists(), entry
+    workflow = ".github/workflows/platform-pr-check.yml"
+    for entry in LAUNCHER_CHECK_PATHS:
+        rest = tuple(other for other in LAUNCHER_CHECK_PATHS if other != entry)
+        # the workflow file holds the part itself; nothing else names it as read
+        assert bool(_outside(reads, rest)) is (entry != workflow), entry
+
+
+def light_tool() -> Any:
+    """scripts/light_consistency.py as a module (`scripts/` is no package)."""
+    spec = importlib.util.spec_from_file_location("ci_start_rule_light", ROOT / "scripts" / "light_consistency.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+LAUNCHER_FILES = (
+    "launcher/internal/a.go",
+    "scripts/launcher/go.sh",
+    "images/launcher/hub-roots.pem",
+    "tests/platform/launcher/source.py",
+    "scripts/light_consistency.py",
+    "Makefile",
+    ".github/workflows/platform-pr-check.yml",
+)
+"""One file per path of `LAUNCHER_CHECK_PATHS`, in its order: a change of each must run the launcher check."""
+LAUNCHER_EQUAL = "the launcher and what its check reads equal develop: no launcher check needed\n"
+"""The one line of a launcher part that runs no check."""
+
+
+def run_launcher_check(
+    tmp_path: Path,
+    run: str,
+    *,
+    event: str,
+    changed: str,
+    ref: str = "refs/heads/feature",
+    origin: bool = True,
+    diff_error: bool = False,
+) -> bool:
+    """Runs the part `launcher` of the step's `run` text alone, as `part` calls it, in a shallow clone of a
+    repository whose develop holds `LAUNCHER_FILES`, after a commit that changes `changed`, for the event `event`
+    on the ref `ref` (`run_web_check` does the same for the release build part). True when it called
+    `make launcher-check` and then the guard of the build (stand-ins record the calls); False when it called
+    neither. What it printed is left in the file `stdout`. `origin` False makes the fetch fail, `diff_error` makes
+    `git diff` fail with exit 128."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _git(source, "init", "-q", "-b", "develop")
+    for path in (*LAUNCHER_FILES, "docs/a.md", "web/src/a.ts", "scripts/other.py", "tests/platform/test_a.py"):
+        _commit(source, path, "one\n")
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(source), str(remote))
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", "--depth=1", f"file://{remote}", str(work))
+    _commit(work, changed, "two\n")
+    if not origin:
+        _git(work, "remote", "set-url", "origin", f"file://{tmp_path / 'missing.git'}")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    called = tmp_path / "called"
+    for name in ("make", "python3"):
+        (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{called}"\n', encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    if diff_error:
+        real_git = shutil.which("git")
+        (bin_dir / "git").write_text(
+            f'#!/bin/sh\n[ "$1" = diff ] && exit 128\nexec "{real_git}" "$@"\n', encoding="utf-8"
+        )
+        (bin_dir / "git").chmod(0o755)
+    parts, found, _rest = run.partition(PARTS_END)
+    assert found, PARTS_END
+    script = tmp_path / "step.sh"
+    script.write_text(parts + "launcher\n", encoding="utf-8")
+    env = {**os.environ, "EVENT": event, "REF": ref, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        check=False,
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    (tmp_path / "stdout").write_text(result.stdout, encoding="utf-8")
+    if not called.exists():
+        return False
+    assert called.read_text(encoding="utf-8").splitlines() == [LAUNCHER_STEP_RUN, LAUNCHER_GUARD_RUN]
+    return True
+
+
+QUEUE_REF = "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        # a head that changes nothing the launcher check reads: one line, no check
+        ({"event": DISPATCH, "changed": "docs/a.md"}, False),
+        ({"event": DISPATCH, "changed": "web/src/a.ts"}, False),
+        # beside a listed path is not below it
+        ({"event": DISPATCH, "changed": "scripts/other.py"}, False),
+        ({"event": DISPATCH, "changed": "tests/platform/test_a.py"}, False),
+        *(({"event": DISPATCH, "changed": path}, True) for path in LAUNCHER_FILES),
+        # a new file below a listed path
+        ({"event": DISPATCH, "changed": "launcher/cmd/new/main.go"}, True),
+        # fail closed: develop cannot be fetched, so nothing is compared and the check runs
+        ({"event": DISPATCH, "changed": "docs/a.md", "origin": False}, True),
+        # fail closed: `git diff` fails (exit above 1), which is no "equal", so the check runs
+        ({"event": DISPATCH, "changed": "docs/a.md", "diff_error": True}, True),
+        # a dispatch on a long-lived branch never compares: on develop it would compare the tip with itself (the
+        # step starts no launcher part at all for a dispatch on staging; the part alone would still run the check)
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/staging"}, True),
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"}, True),
+        # bash compares with case, as the first step does: `Develop` is compared like any feature branch
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
+        # every run of the merge queue of develop runs it on the merge result: it is no dispatch, so it never
+        # compares and never skips
+        ({"event": "merge_group", "changed": "docs/a.md", "ref": QUEUE_REF}, True),
+    ],
+)
+def test_the_launcher_check_runs_for_its_paths_and_fails_closed(
+    tmp_path: Path, case: dict[str, Any], expected: bool
+) -> None:
+    """The launcher part of a feature dispatch runs the check only when the head differs from develop in what the
+    check reads, and whenever that cannot be told; the merge queue and a dispatch on develop or main always run it
+    (tests/platform/test_light_consistency.py runs the whole step: a push and a dispatch on staging start no
+    launcher part). A part that runs no check says so in one line."""
+    assert run_launcher_check(tmp_path, _web_check_step()["run"], **case) is expected
+    assert (tmp_path / "stdout").read_text(encoding="utf-8") == ("" if expected else LAUNCHER_EQUAL)
+
+
+def _in_launcher(run: str, old: str, new: str) -> str:
+    """`run` with the first `old` of its part `launcher` replaced by `new`."""
+    head, mark, rest = run.partition("\nlauncher() {\n")
+    assert mark
+    assert old in rest.split("\n}\n", 1)[0], old
+    return head + mark + rest.replace(old, new, 1)
+
+
+@pytest.mark.parametrize(
+    ("label", "old", "new", "case"),
+    [
+        # the fail-closed branch removed: a failed fetch skips the check
+        (
+            "fetch-failure-skips",
+            "launcher_paths=(",
+            "git fetch --no-tags --depth=1 origin refs/heads/develop || exit 0\n  launcher_paths=(",
+            {"event": DISPATCH, "changed": "docs/a.md", "origin": False},
+        ),
+        # a diff error taken as "equal": only exit 0 may skip
+        (
+            "diff-error-skips",
+            'git diff --quiet FETCH_HEAD HEAD -- "${launcher_paths[@]}"; then',
+            '{ git diff --quiet FETCH_HEAD HEAD -- "${launcher_paths[@]}" || [ $? -gt 1 ]; }; then',
+            {"event": DISPATCH, "changed": "docs/a.md", "diff_error": True},
+        ),
+        # the dispatch condition removed: a run of the merge queue would compare and skip
+        (
+            "queue-compares",
+            '[ "$EVENT" = "workflow_dispatch" ]',
+            "true",
+            {"event": "merge_group", "changed": "docs/a.md", "ref": QUEUE_REF},
+        ),
+        # the ref conditions removed: a dispatch on develop or main compares and skips
+        (
+            "develop-dispatch-compares",
+            '&& [ "$REF" != "refs/heads/develop" ]',
+            "",
+            {"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"},
+        ),
+        (
+            "main-dispatch-compares",
+            '&& [ "$REF" != "refs/heads/main" ]',
+            "",
+            {"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"},
+        ),
+        # each path dropped from the comparison: a change of it is no longer noticed
+        ("module-dropped", "launcher_paths=(launcher ", "launcher_paths=(", {"changed": LAUNCHER_FILES[0]}),
+        ("scripts-dropped", " scripts/launcher", "", {"changed": LAUNCHER_FILES[1]}),
+        ("roots-dropped", " images/launcher", "", {"changed": LAUNCHER_FILES[2]}),
+        ("guards-dropped", " tests/platform/launcher", "", {"changed": LAUNCHER_FILES[3]}),
+        ("script-dropped", "scripts/light_consistency.py ", "", {"changed": LAUNCHER_FILES[4]}),
+        ("makefile-dropped", " Makefile", "", {"changed": LAUNCHER_FILES[5]}),
+        ("workflow-dropped", " .github/workflows/platform-pr-check.yml", "", {"changed": LAUNCHER_FILES[6]}),
+    ],
+)
+def test_the_launcher_check_tests_catch_each_mutation(
+    tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
+) -> None:
+    """Each mutation of the part makes one case of the test above take the wrong way (the check is skipped)."""
+    mutated = _in_launcher(_web_check_step()["run"], old, new)
+    assert run_launcher_check(tmp_path, mutated, **{"event": DISPATCH, **case}) is False, label
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -7201,9 +7671,6 @@ def run_web_check(
     return True
 
 
-DISPATCH = "workflow_dispatch"
-
-
 @pytest.mark.parametrize(
     ("case", "expected"),
     [
@@ -7242,7 +7709,7 @@ DISPATCH = "workflow_dispatch"
 def test_the_web_check_runs_for_its_paths_skips_a_push_and_fails_closed(
     tmp_path: Path, case: dict[str, Any], expected: bool
 ) -> None:
-    assert run_web_check(tmp_path, _web_check_step()["run"], **case) is expected
+    assert run_web_check(tmp_path, _web_build_script(_web_check_step()["run"]), **case) is expected
 
 
 @pytest.mark.parametrize(
@@ -7297,4 +7764,4 @@ def test_the_web_check_tests_catch_each_mutation(
     assert old in run, label
     mutated = run.replace(old, new, 1)
     assert mutated != run, label
-    assert run_web_check(tmp_path, mutated, **case) is False, label
+    assert run_web_check(tmp_path, _web_build_script(mutated), **case) is False, label

@@ -4781,6 +4781,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "turn_open",
                         "no_change_yet",
                         "merge_unknown",
+                        "review_running",
                     ],
                 }
             ],
@@ -4976,6 +4977,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["todo_id", "position", "state", "number", "head_sha"],
     },
     "task.todo_drop": {
+        "properties": {
+            "todo_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "position": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "state": [{"type": "string", "enum": ["open", "done", "dropped"]}],
+        },
+        "required": ["todo_id", "position", "state"],
+    },
+    "task.todo_reopen": {
         "properties": {
             "todo_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}

@@ -7,7 +7,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
@@ -16,6 +16,7 @@ import { epochKey, ORG } from '../../src/core/log/state';
 import { setConfig } from '../../src/core/store/slices/config';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
+import { COUNTING_RETRY_MS } from '../../src/core/tasks/counts';
 import { OPEN_QUERY } from '../../src/core/tasks/filters';
 import { WORK_MANAGEMENT } from '../../src/core/work/features';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -124,19 +125,24 @@ async function world(options: Options = {}) {
   ]);
   t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows, next_before: null }));
   const people = options.people === undefined ? PEOPLE : options.people;
-  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => ({
+  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => countsAnswer(t, target, people));
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+  // older title pages are left: the opener of E is not read yet (not "never")
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: 1 }));
+  t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 900 }] }));
+  return t;
+}
+
+/** The counters' answer of the world, with `people` (the user's in place of the empty person ID) for `people=1`. */
+function countsAnswer(t: TaskWorld, target: string, people: unknown = PEOPLE): Record<string, unknown> {
+  return {
     by_status: { todo: 9, inProgress: 0, completed: 0 },
     by_urgency: { low: 0, normal: 9, high: 0, urgent: 0 },
     by_overview: { working: 0, waiting: 0, no_agent: 9 },
     by_situation: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 9, working: 0 },
     total: 9,
     ...(target.includes('people=1') && people !== null && { people: withMe(people, t.me.id) }),
-  }));
-  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
-  // older title pages are left: the opener of E is not read yet (not "never")
-  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: 1 }));
-  t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 900 }] }));
-  return t;
+  };
 }
 
 /** The figures with the empty person ID of the first entry replaced by the user's. */
@@ -174,6 +180,12 @@ const titlesOf = (group: string) =>
     .queryAllByTestId('tasks.row.title')
     .map((item) => item.textContent);
 const targets = (t: TaskWorld, route: string) => t.client.of(route).map((call) => call.target);
+
+/** Sets what `document.visibilityState` answers and tells the page (`visibilitychange`). */
+function showPage(state: 'visible' | 'hidden'): void {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
 
 describe('the dashboard by responsible person', () => {
   it('opens from the link grouped by person with only the open tasks and the hub figures in every header', async () => {
@@ -551,6 +563,87 @@ describe('the figures of chosen workgroups and of several organizations', () => 
       await act(async () => undefined);
       expect(hook.result.current).toEqual({ people: null, failed: false });
     }
+  });
+});
+
+describe('the figures per person while the hub counts them (KEPT-COUNTS)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    showPage('visible');
+  });
+
+  /** The world whose figures per person answer `counting` while `still()` holds; every other answer as usual. */
+  async function countingWorld(still: () => boolean) {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) =>
+      target.includes('people=1') && still() ? { counting: { reason: 'marked' } } : countsAnswer(t, target),
+    );
+    return t;
+  }
+
+  const asked = (t: TaskWorld) =>
+    targets(t, `GET /v1/orgs/${t.org}/tasks/counts`).filter((x) => x.includes('people=1'));
+  const wait = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+
+  it('says so calmly, asks again after 5 s while the hub keeps counting, then shows the figures', async () => {
+    let counting = true;
+    const t = await countingWorld(() => counting);
+    mount(t, '?group=person');
+    expect(await screen.findByTestId('tasks.group.person.counting')).toHaveTextContent(
+      'The tasks per person are being counted. The figures appear shortly.',
+    );
+    expect(screen.queryByTestId('tasks.group.person.failed')).toBeNull();
+    // the groups stay the loaded rows' own: no figure while the hub counts
+    await waitFor(() => expect(headers()).toEqual(['▾Ada (2)', '▾Name not known yet (1)', '▾Loading … (1)']));
+    // a second `counting`: asked again after `COUNTING_RETRY_MS`, still calm
+    let before = asked(t).length;
+    await wait(COUNTING_RETRY_MS - 100);
+    expect(asked(t)).toHaveLength(before);
+    await wait(100);
+    await waitFor(() => expect(asked(t).length).toBeGreaterThan(before));
+    expect(screen.getByTestId('tasks.group.person.counting')).toBeInTheDocument();
+    // and again after the next 5 s
+    before = asked(t).length;
+    await wait(COUNTING_RETRY_MS);
+    await waitFor(() => expect(asked(t).length).toBeGreaterThan(before));
+    expect(screen.getByTestId('tasks.group.person.counting')).toBeInTheDocument();
+    // the hub has the figures: the hub's in every header, and no further read by the timer
+    counting = false;
+    await wait(COUNTING_RETRY_MS);
+    await waitFor(() => expect(header(t.me.id)).toHaveTextContent('Ada: 5 open, 2 active now'));
+    expect(screen.queryByTestId('tasks.group.person.counting')).toBeNull();
+    before = asked(t).length;
+    await wait(COUNTING_RETRY_MS * 3);
+    expect(asked(t)).toHaveLength(before);
+  });
+
+  it('asks nothing while the tab is hidden and once when it is shown again', async () => {
+    let counting = true;
+    const t = await countingWorld(() => counting);
+    mount(t, '?group=person');
+    await screen.findByTestId('tasks.group.person.counting');
+    act(() => showPage('hidden'));
+    const before = asked(t).length;
+    await wait(COUNTING_RETRY_MS * 4);
+    expect(asked(t)).toHaveLength(before);
+    counting = false;
+    act(() => showPage('visible'));
+    await waitFor(() => expect(header(t.me.id)).toHaveTextContent('Ada: 5 open, 2 active now'));
+    expect(asked(t)).toHaveLength(before + 1);
+  });
+
+  it('asks nothing more once the screen is gone', async () => {
+    const t = await countingWorld(() => true);
+    mount(t, '?group=person');
+    await screen.findByTestId('tasks.group.person.counting');
+    const before = asked(t).length;
+    cleanup();
+    await wait(COUNTING_RETRY_MS * 3);
+    expect(asked(t)).toHaveLength(before);
   });
 });
 

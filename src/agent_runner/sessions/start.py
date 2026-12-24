@@ -80,7 +80,7 @@ from agent_runner.model import access, ordered, orders, provision, relay, select
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
-from agent_runner.sessions import bootkey, failure, harness, lifetime, profiles, records
+from agent_runner.sessions import bootkey, failure, harness, lifetime, profiles, pull_repos, records
 from agent_runner.sessions.desired import Desired, program_fields, vm_choice, vm_size_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
@@ -472,15 +472,18 @@ class Starter:
             await self._step(sid, "vm_ready", fields={"vm_id": row.id})
             self.observe(sid, "vm_ready")
             env.watch(row)
-            choice, credential = await self._model(desired)
-            # the model as the guest of this VM may run it (the hub's rule, decisions/CLI-355.md decision 9)
-            choice = await known_model(env, desired, choice, row.id)
-            await self._set(sid, model_access=choice.access, model_id=choice.model_id)
-            self.observe(sid, "model")
-            request = await self._request(desired, choice)
-            guest_made[0] = True
-            reported = await self._create(guest, request, row.id)
-            await self._provision(guest, sid, credential, reported)
+            # the proposal the resolution makes lives only for this attempt (`access.attempt`), also when a step
+            # fails, the steps run again or the start is cancelled before the delivery
+            with access.attempt(env.context, sid):
+                choice, credential = await self._model(desired)
+                # the model as the guest of this VM may run it (the hub's rule, decisions/CLI-355.md decision 9)
+                choice = await known_model(env, desired, choice, row.id)
+                await self._set(sid, model_access=choice.access, model_id=choice.model_id)
+                self.observe(sid, "model")
+                request = await self._request(desired, choice)
+                guest_made[0] = True
+                reported = await self._create(guest, request, row.id)
+                await self._provision(guest, sid, credential, reported)
             # 05 section 6.1 step 4: the sandbox is ready once the session exists and holds its credential
             await self._step(sid, "sandbox_ready")
             self.observe(sid, "sandbox")
@@ -526,16 +529,8 @@ class Starter:
         # section 3): none is known until the new guest's answer names one, also when this attempt fails before it
         await self._set(sid, boot_key=None)
         try:
-            async with await self._client(row) as guest:
-                await self._check_guest(guest, desired)
-                env.watch(row)
-                choice, credential = await self._model(desired)
-                choice = await known_model(env, desired, choice, row.id)  # for the guest of the new VM
-                # the access is resolved anew (and claimed, ADR-775 section 3): stored before the guest session exists,
-                # as a first start does, so the next transition names the access the session runs on
-                await self._set(sid, model_access=choice.access, model_id=choice.model_id)
-                reported = await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
-                await self._provision(guest, sid, credential, reported)
+            with access.attempt(env.context, sid):  # the proposal lives only for this attempt, as in `_steps`
+                await self._restarted(row, desired)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
             if exc.reason == access.CLAIM_UNANSWERED:
@@ -549,6 +544,21 @@ class Starter:
             return False
         env.line(f"start_restarted session_id={sid} from_vm={old} vm_id={row.id}")
         return True
+
+    async def _restarted(self, row: VmRow, desired: Desired) -> None:
+        """Steps 2-4 of `restart` on the new VM `row`, inside the attempt that owns their proposal."""
+        env = self.env
+        sid = desired.session_id
+        async with await self._client(row) as guest:
+            await self._check_guest(guest, desired)
+            env.watch(row)
+            choice, credential = await self._model(desired)
+            choice = await known_model(env, desired, choice, row.id)  # for the guest of the new VM
+            # the access is resolved anew (and claimed, ADR-775 section 3): stored before the guest session exists, as
+            # a first start does, so the next transition names the access the session runs on
+            await self._set(sid, model_access=choice.access, model_id=choice.model_id)
+            reported = await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
+            await self._provision(guest, sid, credential, reported)
 
     async def _claim_again(self, sid: str, exc: StartFailed, attempt: int) -> bool:
         """The hub did not answer the claim of a start outside the permitted provider families
@@ -734,6 +744,8 @@ class Starter:
             # limits replace these (`subagents.controller`)
             "limits": await lifetime.limits(env, desired.session_id, desired.depth, session.vm_id),
             **program_fields(desired),
+            # the task's open pull requests the hub knows, so a new VM's guest knows them (`pull_repos`)
+            **await pull_repos.fields(env, desired.session_id, desired.depth, session.vm_id),
         }
         if prompt is not None:
             request["initial_prompt"] = prompt.body()

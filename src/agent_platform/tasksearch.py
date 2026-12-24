@@ -15,7 +15,9 @@ filters `task filter save|list|rename|share|delete`.
 Every task of the answer carries its link `url` (`agent_platform.weblinks`).
 The answer says which side did what: `plan` holds the hub's tree and whether a client part exists, `tz` the zone.
 `count` is the hub's count of the result (`GET /v1/orgs/{org}/tasks/counts` with the same `query` and `tz`,
-`source: "hub"`) for a query without a client part - with `--group-by <hub field>` also the hub's `groups` - and
+`source: "hub"`) for a query without a client part - with `--group-by <hub field>` also the hub's `groups`; while the
+hub counts the tasks again, `{"source": "hub", "counting": {"reason": "building"|"marked"}}` and no `total`
+(`_hub_count`) - and
 otherwise the number of rows the client matched among those it scanned (`source: "scan"`, with `scanned`, `locked`
 and `complete`): that number says how far the client searched and never stands for a figure of the hub (ADR-906
 section 14, D-906-11, case 1). `locked` is the number of scanned rows the search passed over because a field the
@@ -290,7 +292,11 @@ def _hub_count(
     state: str | None,
     group: str | None,
 ) -> dict[str, Any]:
-    """The hub's count of a query without a client part: `total`, and `groups` with `--group-by`."""
+    """The hub's count of a query without a client part: `total`, and `groups` with `--group-by`; while the hub counts
+    the tasks again and answers no figure (`counting`, contracts/changes/KEPT-COUNTS.md: an empty or order-only query,
+    or one of `--state` alone, is what the kept counts serve), `{"source": "hub", "counting": {"reason": ...}}` without
+    a `total` - the rows read stay the answer's `tasks`, and no figure is made up (Review 2 of #2239 at 3168418,
+    finding 3)."""
     params = {
         **_hub_params(plan, zone, order=False),
         **({"wg": wg} if wg is not None else {}),
@@ -298,6 +304,9 @@ def _hub_count(
         **({"group": group} if group is not None else {}),
     }
     answer = account.call("GET", f"/v1/orgs/{segment(org)}/tasks/counts?{urlencode(params)}")
+    counting = answer.get("counting")
+    if group is None and isinstance(counting, dict) and counting.get("reason") in sessions.COUNTING_REASONS:
+        return {"source": "hub", "counting": {"reason": str(counting["reason"])}}
     total = answer.get("total")
     if type(total) is not int or (group is not None and not isinstance(answer.get("groups"), dict)):
         raise unverified("response_invalid")

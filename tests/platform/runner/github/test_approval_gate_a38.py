@@ -1023,7 +1023,7 @@ def test_while_the_records_decide_an_unread_record_fails_closed(monkeypatch: pyt
     [
         (REVIEW1_AT, []),
         ("", [f"- A38: {a38_guard.REVIEW1_UNRECORDED}"]),
-        ("2026-12-02T03:00:00.000Z", [f"- A38: {REVIEW1_LATER}"]),
+        ("2026-12-02T03:00:00.000Z", [f"- A38: {a38_guard.REVIEW1_RECORD_LATER}"]),
     ],
     ids=["after-the-record", "no-clean-record", "before-the-record"],
 )
@@ -1032,8 +1032,8 @@ def test_while_the_review_records_decide_the_report_is_ordered_after_the_review_
 ) -> None:
     """The time of the clean, counting Review 1 record of the head (`Reviews.review1_at`, which `_review_facts` names
     while the review records decide) takes the place of the first Review 1 comment's: the local CI record's run must
-    have started after it, and without such a record no report counts (`REVIEW1_UNRECORDED`), also when a Review 1
-    comment of the head exists."""
+    have started after it (`REVIEW1_RECORD_LATER`, which names the record, not a comment), and without such a record
+    no report counts (`REVIEW1_UNRECORDED`), also when a Review 1 comment of the head exists."""
 
     async def facts(*_args: Any, **_named: Any) -> tuple[tuple[str, ...], bool, str]:
         return (), False, review_at

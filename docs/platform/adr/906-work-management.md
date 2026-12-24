@@ -343,6 +343,36 @@ the contract changes `contracts/changes/WM-02.md`).
   list|save|archive|unarchive`, `topic workflow`, `topic work`, `task transitions`, `task move`
   (`agent_platform.workflows`).
 
+**A topic's identity** (amendment by the repair of pull request 2332).
+A topic ref is unique only within its organization.
+The browser creates a topic's ref, and a member of another organization may write a `topic.profile` with the same ref in their own organization, for example after seeing it in a shared link, a screenshot or a former membership.
+So everything the hub holds about a topic is keyed by its organization and its ref, and every read and write names both.
+That holds for the workflow a topic uses and its mapping (`hub.topic_workflow`, keyed by `(org_id, topic_id)`) and for the types it offers (`hub.topic_type`, once per organization, topic and type).
+It holds for its keys: `hub.topic_key_counter` by `(org_id, topic_id)`, `hub.task_key` by `(org_id, topic_id, number)`, and the trigger `task_key_assign` numbers a task from its own organization's counter only.
+It holds for its boards (`hub.board`, read by organization and topic) and for a board's status key (`hub.board_status_key` reads the row of the status's organization).
+It holds for the status a task may hold: the trigger `task_workflow_status` and `agent_hub.workflows.status.place` read the workflow of the task's topic in the task's own organization.
+The hub does not refuse a ref because another organization uses it: such a refusal would tell one organization that another uses that ref (invariant 2).
+A change of a topic's workflow is answered the same whether or not another organization's topic has the same ref.
+Migration `20261223193552_topic_per_org` keys the four tables `hub.topic_workflow`, `hub.topic_type`, `hub.topic_key_counter` and `hub.task_key` so in one cut, and it changes, moves and deletes no row.
+Before a key changes, it counts the rows that more than one organization shares under the old keys.
+A row is shared when its ref holds rows of more than one organization in those four tables, when a row of `hub.topic_workflow` names a workflow or a status of another organization, or when a row of `hub.topic_type` names an own type of another organization.
+A task or a live row of `hub.board_column_status` that holds a status of another organization's workflow counts as shared as well.
+If the migration finds one, it fails with each such table and its count (`failed migrate: <message>`), and its transaction changes nothing.
+A person then decides about those rows, instead of the migration losing them or giving them to one organization.
+A later table or statement that holds something per topic keys it by organization and topic as well.
+
+*The exception to invariant 6 for this cut.*
+Invariant 6 does not hold for the four tables `hub.topic_workflow`, `hub.topic_type`, `hub.topic_key_counter` and `hub.task_key` during the one transition to the keys by organization and topic of migration `20261223193552_topic_per_org`.
+It holds for every other table and every other transition, and for these four tables again after this one.
+During the rollout of that migration and after a rollback to the hub release before it, the writes of the release before to these tables are not kept valid.
+Its upsert of a topic's workflow `ON CONFLICT (topic_id)` fails, since no key by `topic_id` alone exists any more.
+Its reads and writes of these tables by the ref alone may reach another organization's rows of the same ref.
+Why: to keep those writes valid, `hub.topic_workflow` would have to keep its key by `topic_id` alone, so a ref would have one row there.
+Then the hub would have to refuse one organization's topic its workflow because another organization's topic holds the ref, which tells it that the other uses that ref (invariant 2).
+Guards of the database could repair only part of the release before's writes, since a row does not tell which organization such a write came from.
+What bounds it: the routes of the release before that write or read these tables are those of the feature `work_management` (its switch in `src/agent_hub/features.json`), so where that switch is off when this release arrives, nobody reaches them during the rollout or after a rollback.
+The trigger functions the migration replaces serve every writer of `hub.task`, the release before included, so a task takes a status and a key of its own organization only.
+
 ### 2. Issue types, hierarchy and keys
 
 **Decision.**
@@ -2179,6 +2209,14 @@ What it settled beyond the decision above:
   workgroup is read only).
   A support release gives a rule nothing (invariant 16).
   At most 200 rules of an organization are not archived and 2000 stored.
+  The list `GET /v1/orgs/{org}/rules` names on every page the figures of its scope - the rules switched on, switched
+  off and archived of the organization, or of a topic with the organization's, and `live`, those of the scope not
+  archived, the total of its list of live rules (a reader never adds the two figures up) - and `full`, whether a new
+  rule is refused for those bounds (counted over the whole organization), with `full_reason`, which bound it is
+  (`live`: 200 not archived, archiving one frees a place; `stored`: 2000 in all, which archiving cannot free, also when
+  both are reached), in the same statement as its rows; a page shows them as given and counts nothing of its own
+  (invariant 7).
+  The refusal of a new rule names the same bound with its limit and usage (`detail.quota`), decided by the same rule.
 - **The job `automation.rules`** (`agent_hub.automation.engine`, every 5 seconds) reads the events from the audit
   chain, after its cursor `hub.automation_cursor`: every audit row takes the next `seq` under the audit lock, held to
   its commit, so the order of `seq` is the order of the commits and a reader up to the newest `seq` misses no row.
@@ -2276,6 +2314,9 @@ What it settled beyond the decision above:
   the same order; ordered by `id DESC` alone with the rule bound by `=`, the planner walked the primary key backwards
   and filtered every newer run, 204.5 ms at 500,000 runs for a workgroup whose runs are old (hub-call inventory
   `V-PR2285`, pull request #2285).
+  Every page names the total of the rule's runs in that workgroup (`total`), counted in the same statement over the
+  same range of that index and bounded: the count reads at most 10,001 runs, so 10,001 means more than 10,000; a page
+  names it as given and counts nothing of its own (invariant 7; pull request #2407).
   The cursor of a page is a run's ID, a position the hub never looks up, so a page and its cursor tell nothing of a
   run on a task the caller cannot read (invariant 2).
 - **The offer** (`hub.automation_offer`): at most one open offer per task, told to the assignee who may write the task,
@@ -3276,6 +3317,175 @@ of work management").
 - *Reused and added:* section 13, "Reused and added by WM-19b".
 - *Exceptions to the invariants:* none.
 
+**Built by WM-15a: the automation rules in the web client** (pull request #2241; the specification is 06-web.md
+§12.1g).
+
+- *What it is.*
+  The first part of WM-15 (section 8): the rules of the organization on the page "Automation" of the category
+  "Organization", `/o/:org/settings/automation`, with its full list; a topic's view "Automation"
+  `/o/:org/topics/:topic/automation` (through the extension point of section 10, "Topic views") with its full list; and
+  the page of one rule `/o/:org/settings/automation/rules/:rule` with the full list of its runs, routes of the feature.
+  It shows a rule in words, saves one of the catalog's ready rules with its sealed name and description, changes the
+  name and description, archives a rule, and lists its runs on the tasks of a workgroup the reader reads; it does not
+  switch a rule off and on (point 1).
+  The parts are `web/src/ui/screens/automation/`, `web/src/core/work/automation.ts` and `web/src/core/work/rule-text.ts`.
+  No hub route, table, migration, event kind, command or statement is added or changed here (the runs of a rule need
+  #2285, point 6, and the figures of a list #2323, point 7), and the browser newly calls the routes of WM-14 `GET /v1/orgs/{org}/rules`, `GET`, `PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`,
+  `GET /v1/orgs/{org}/rule-catalog` and `GET …/rules/{rule}/runs`, and writes the sealed `rule.profile` through
+  `POST /v1/events` (agent-parity.md, row `automation-rules`; the row `automation-task` stays WM-15b's).
+- *What WM-15 still holds* (from the same package row, WM-15b and WM-15c, behind the switch):
+  the editor of a rule's trigger, condition (as a query of section 6, edited with the query field of WM-11) and actions,
+  with the people, statuses, topics and fields they name; the runs of the rules and the offer to start an agent on the
+  task page, with "Start an agent" and "Dismiss"; and the sentences and the preference entries of the notification kinds
+  `task.agent_offer` and `automation.notice` in the registry of WM-17.
+  Until then the agent tool changes what a rule does (`automation save`) and answers an offer (`task offer-answer`).
+  The rest is split in two: WM-15b, the runs and the offer on the task page, and WM-15c, the rule editor.
+  The coordinator's decisions for them under the owner's standing rules (2026-12-23):
+  1. the rule editor waits for the version of `PUT /v1/orgs/{org}/rules/{rule}` (#2277), so that follow-up comes first;
+  2. the sprint field stays out of the editor until V31 is repaired; a rule that already names sprints shows them read
+     only;
+  3. no "taken" without starting an agent there: the task page offers "Start an agent" and "Dismiss" only;
+  4. a rule of the whole organization offers the status categories only, a topic's rule the statuses of its topic's
+     workflow.
+- *Settled here because the design left it open.*
+  1. **The page writes no stored rule whole, so it offers no switch yet.**
+     `PUT /v1/orgs/{org}/rules/{rule}` replaces a rule whole and takes no version, so a switch sent that way - even one
+     that reads the rule right before its write - loses another admin's save landing between that read and the write.
+     The coordinator's decision of 2026-12-24 (Review 2 of #2241): WM-15a does not expose the switch; it comes in the
+     pull request that adopts the version after #2277 (`POST …/rules/{rule}/switch` with `expected_version`).
+     Until then the agent tool switches a rule (`automation save --disabled`), and the page says so.
+     The page's one other write of a rule's row is the save of a new rule under the ID the client chose once: it reads
+     that ID first and sends the `PUT` only when the organization holds no rule of it (`404`), so a save repeated after a
+     lost answer never replaces the rule its first save stored, which another admin may have changed since
+     (`createRule`); nobody else knows that ID before the hub stored it.
+     After a creation without an answer the dialog holds the submission (nothing of it can be changed, only "Try again"
+     or close), and the repeat goes on only when the stored rule is exactly that submission (`holdsSpec`): one another
+     admin changed or archived since gets no name and no announcement, the dialog says so and links it (the
+     coordinator's decision of 2026-12-24, Review 2 of #2241 at 208dcff7).
+     A name sent again after it failed reads the stored rule again first and is written only while that rule is exactly
+     the one its creation stored (`recheckRule`, never a `PUT`); one changed or archived since is told the same way and
+     gets no name (Review 2 of #2241 at bd67aa60).
+     The dialog of a stored rule's name writes only the name it announces, so a name sent again there needs no such
+     read: the first try reads nothing either, and both are bound by the newest event of the name (`changeOrgEvent`).
+  2. **A new rule is one of the ready rules.**
+     The dialog offers the catalog's templates (section 8: all sub-tasks done moves the parent to done, a merged pull
+     request moves its task to done, a task in progress without an agent gets the offer), for the whole organization on
+     its page and for the topic on a topic's view; a rule of another shape is the editor's of WM-15c.
+     The rule is stored under an ID the client chose once and its name after it, as the agent tool writes them, so a
+     repeated save after a lost answer is the same rule, and a rule whose name failed stays and is named again.
+  3. **A condition is shown as text of the query language** (`conditionText`): the hub's `query_node` with its fields, the
+     operators in capitals and the values as bare words or quoted, an ID by the name the reader knows (a topic, a person,
+     a workflow status, a resolution, an own type) or "(not known here)", never an ID (rule E-19).
+     The text is shown only; the editor of WM-15c parses what a person types.
+  4. **The runs of one workgroup at a time.**
+     The hub lists a rule's runs per workgroup the caller reads (invariant 2); the page reads the reader's first
+     workgroup, offers the others as a choice kept in the address, and its full list reads page by page.
+     A run's task is named by its key and title where the store holds its row, else "Task", always as the link.
+  5. **Sentences with a person name it after a colon** ("Tell this person: Ada."), and the person who caused the change
+     has sentences of its own, so a name that is not known yet still makes a whole sentence in both languages.
+  6. **The runs of a workgroup read the range of their index.**
+     Measured through the served hub at 500,000 runs, the runs of a rule for a workgroup whose runs are older than most
+     of the table took 204.5 ms: ordered by `id DESC` alone, the planner walked the primary key backwards and filtered
+     every newer run.
+     The page offers that workgroup, so it needs the repair of that statement, which is a pull request of its own
+     (#2285, hub-call inventory `V-PR2285`; REVIEW.md and ADR-1191 section 6): it binds the rule by `rule_id = ANY` of a
+     one-element array and orders by the columns of `automation_run_rule`, the same rows in the same order.
+     #2285 is merged first; without it the runs request of the rule page takes about 200 ms for a workgroup whose runs
+     are old.
+  7. **The figures of a list are the hub's** (invariant 7).
+     The landing page of rules shows the two figures of the live state - how many rules of its scope are switched on
+     and off -, and the archived rules are reached through the full list; it says which bound of the organization
+     refuses a new rule, only as the hub answers them (`figures`, `full` and `full_reason` of
+     `GET /v1/orgs/{org}/rules`): archiving frees a place only at the bound of the rules that are not archived (`live`),
+     at the bound of all stored rules (`stored`) no new rule can be added, and a hub of before the reason is said
+     without one.
+     Where the hub names no figure, none is shown.
+     The way to the full list, which also lists the archived rules, is the shared overview's "Show all {n}" (C3) with
+     the hub's number of the scope's live rules (`figures.live`) when it is more than ten, and "All rules, the archived
+     ones too" when it is ten or fewer; a hub of before that number gets the link without a number, since the page
+     counts none of its own and never adds the two figures up.
+     The hub's answer is a pull request of its own (#2323, hub-call inventory `M-PR2323`), merged first; until then the
+     page shows no figure, no bound and no number of the full list.
+  8. **A rule's actions are the shared action group** (C13): the name and description in its menu, the archive in its
+     destructive group, with its confirmation, and no action beside the menu; every action, the name too, waits for a
+     write and its re-read, and an open dialog closes when the rule is held or no longer editable.
+     An archive the hub confirmed - its answer - holds also when the re-read fails: the rule is shown archived and offers
+     no action.
+  9. **A long description is a bounded preview** (C2): one line of at most 160 characters is shown as it is, a longer or
+     several-line description as its first 160 characters on one line with the whole text closed until it is asked
+     for, the pattern of the conversation page's preview (`previewOf`).
+     A condition is bounded the same way: each of its sentences of at most 160 characters as it is, a longer one as its
+     first 160 characters with "…", and the whole condition closed under "Show the whole condition" until it is asked
+     for, since a query of up to 50 clauses of up to 100 values each, a topic by its name, can pass 10,000 characters
+     (`MAX_LEAVES`, `MAX_VALUES` of `agent_hub.tasks.query`).
+  10. **The full list of the runs names the hub's total** (C3, invariant 7): "Show all {n}" with the bounded `total` of
+      the runs answer (#2407), "more than 10,000" past its bound, and the link without a number only from a hub of
+      before it.
+  11. **A full list of rules shows one row per rule.**
+      The hub answers the live and the archived rules in two requests; a rule archived between them is in both, and its archived row wins, and when the hub's figures of the
+      two answers differ the list reads both once more, never more than once.
+      When the figures of that second pair differ again, a rule changed its state between those reads too, so neither
+      pair is the complete list: the page shows none and says that the rules changed while they were read, with
+      "Reload" (the calm read state); a hub that names no figures cannot show such a change.
+  12. **Every write reads the runs again** with the rule (06-web.md §12.1g "The reads"): a rename and an archive count as a
+      write of the page, and the runs of the chosen workgroup are read afresh, so a run the rule made meanwhile is shown.
+      The runs read before stay shown while they are read again, and a failed re-read is said above them with "Reload";
+      they are never kept for another workgroup or for a later visit of the same one.
+  13. **Every name a page shows is read at every visit** (CONTRIBUTING.md "The frontend shows what the database holds",
+      06-web.md §12.2a): the topics' on the lists; on the rule's page the topics', the key prefixes, the workflows'
+      statuses and own types', the resolutions' and the members' and workgroups' (who saved it, a person a condition or an
+      action names, the key of a run's task, the choice of the workgroup); the members' and workgroups' and the key
+      prefixes on the full list of runs.
+      Each is read again beside the page's own read and after every write, as the topics' pages read theirs (`readTopics`,
+      `readTopicKeys`), never once per sign-in (`useDirectory` pulls the members' and workgroups' names once).
+      Only a reader of the organization's scope reads them (invariant 16); a failed name read is said above the page with
+      "Reload", and the page keeps what it shows, with its words for a name not known here.
+  14. **Every read of a page starts at once, side by side** (06-web.md §12.2a): the rule's page starts the rule, its names
+      and the runs of the chosen workgroup together, never the runs after the rule; the full list of runs says a failed
+      read of the rule with "Reload" while the runs, read on their own, stay.
+      Every loading read, failed read and failed further page of the three pages is said by the calm read state
+      (`ReadState`, `StaleFailure`), whose "Reload" hands the focus to the page's heading when the failure goes.
+  15. **"New rule" waits for the list's read** (06-web.md §12.1g): it is offered to an admin while the list read last has
+      room, and waits while the list is read again - after a save the list shown is the one before it, which may have had
+      room for the rule just saved.
+      A catalog that answers once a new rule is no longer permitted (the organization is full, the reader lost the
+      right) opens nothing, and a dialog not submitted yet closes then; a submitted one stays, so a creation that may be
+      stored is recovered as before.
+      A catalog that could not be read is the calm read state with "Reload", and one without a ready rule a line of its
+      own; both go with the next read of the catalog, never a notice that stays after a read opened the dialog.
+  16. **A lost scope leaves nothing behind** (invariant 16, 06-web.md §12.1g "The switch"): a reader who loses the
+      organization's scope after a read is told that the configuration is not open, and no row, further page, run or
+      sealed name in a heading stays; a submitted "New rule" dialog stays as submitted, nothing in it can be changed,
+      and it sends no further request while the reader lacks the scope or the admin right.
+      The access is asked as each request of a save is sent - the creation's read and `PUT`, the name's read and its
+      event after its sealing - by a client handed to the shared writer that refuses a request once it is gone
+      (`createRule`, `writeRuleProfile` with `allowed`, `guardedClient`, `useStillAllowed`), also in the dialog of a rule's
+      name, which sends nothing more once its page closed it; a request already on its way cannot be recalled, and the
+      hub refuses what the reader may no longer do.
+  17. **No focus falls to the body** (06-web.md §12.1g "Focus and announcements"): the notice of a new rule takes the
+      focus where "New rule" went with it, as the archive's does; a control that goes while it has the focus - "New
+      rule", the rule's actions, the choice of the workgroup - hands it on to the page's heading (`useHandOnFocus`).
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the entry and the view are not offered, every address is the not-found page and
+  nothing is read; a reader without the organization's scope is told that the configuration is open to members only and
+  reads nothing (invariant 16).
+  It reuses WM-19a's parts (the notice line, the hold until the re-read) and changes one of them on purpose:
+  `useConfigPage` no longer gives the answer of a read while the reader's verified log denies the organization's scope,
+  so a scope lost after the read leaves no row on any page that uses it - the issue types, the resolutions and the
+  topic's settings as well, all behind the switch, so nothing changes with it off.
+  The other shared component that changes is the action group, by an opt-in of its own (`flipStart`: the menu opens
+  from the group's start where from its end it would leave the viewport, as the rule's head on a phone), which no other
+  page takes.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the three full lists use the sub-page shell, are entered into the one-place
+  check and measured by the volume gate (`e2e/volume/automation.spec.ts`; the volume data hold 2,000 rules, 200 of them
+  not archived, and 500 runs of one rule).
+- *ADR-1191.*
+  The routes it calls were measured through the served hub at 5,000 and 100,000 tasks (hub-call inventory `M-PR2241`).
+- *Design acceptance.* [design-acceptance/WM-15a](../design-acceptance/WM-15a/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-15a".
+- *Exceptions to the invariants:* none.
+
 ### 11. The feature switch per environment
 
 **Decision.**
@@ -3452,6 +3662,7 @@ one records the exception and its reason in its amendment of this ADR.
    The hub repairs what such a write leaves invalid and never refuses what it
    wrote itself.
    *Why:* a release must not need its predecessor stopped (ADR-758).
+   *Exception:* the four tables of a topic's configuration during the one transition of migration `20261223193552_topic_per_org` to the keys by organization and topic (section 1, "The exception to invariant 6 for this cut").
 7. **Every figure, total, count and state a page shows comes from one hub answer** (`CONTRIBUTING.md`, "The
    frontend shows what the database holds"; E-58).
    The only cases a client forms itself are those that only
@@ -3861,6 +4072,55 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `KeyDialog`, `AddDialog`, `TopicSettingsScreen`, `TopicTypesAllScreen` (`web/src/ui/screens/topic-settings/TopicSettingsScreen.tsx:273`, `:391`, `:446`, `:574`)
 - Added: `topicViews` (`web/src/ui/screens/topic-settings/topic-views.ts:7`), `routes` (`web/src/ui/screens/topic-settings/routes.tsx:13`), the texts of the area topicconfig, from `title` on (`web/src/core/i18n/lazy/topicconfig.en.json:2`, `web/src/core/i18n/lazy/topicconfig.de.json:2`)
 - Added: `view.settings` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`, `web/src/core/i18n/lazy/worknav.de.json:5`)
+
+**Reused and added by WM-15a** (pull request #2241; places as on its branch).
+
+- Reused: WM-19a's page parts `readView`, `ConfigPage` (`web/src/ui/screens/work-config/hooks.ts:84`, `:27`), `NoticeLine`, `NotOpen`, `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE`, `Notice` (`web/src/ui/screens/work-config/parts.tsx:47`, `:90`, `:13`, `:18`, `:21`, `:24`, `:25`, `:34`)
+  - For: the line that says what an action did, the notice of a new rule taking the focus too; the reader without the organization's scope; a refused and a locked name in words
+- Changed: `useConfigPage` (`web/src/ui/screens/work-config/hooks.ts:41`), which gives no answer while the reader's verified log denies the organization's scope, also after a read
+  - For: the read of the rules with their names to the start at every visit, kept while a re-read runs, and nothing of it kept once the scope is lost (point 16), on every page of work management that uses it
+- Reused: `focusHeadingAfter` (`web/src/ui/a11y/focusHeading.ts:13`), unchanged
+  - For: a control that goes while it has the focus hands it on to the page's heading, as the calm read state's "Reload" does
+- Reused: the sealed events `changeOrgEvent`, `readKindToStart`, `refLocked`, `newestByRef` (`web/src/core/tasks/org-events.ts:308`, `:219`, `:273`, `:408`)
+  - For: the name and description of a rule written as the agent tool writes them, read to the start, a newest event this browser cannot open refused
+- Reused: the names `selectWorkNames`, `selectMoveNames` (`web/src/core/work/names.ts:92`, `:182`), `readTopics`, `selectTopics` (`web/src/core/tasks/tickets.ts:520`, `:506`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `personName` (`web/src/ui/names/names.tsx:16`)
+- Reused: `PROFILE_KINDS`, `selectDirectory` (`web/src/core/tasks/directory.ts:27`, `:195`), `pullEvents` (`web/src/core/tasks/pull.ts:46`)
+  - For: the members' and workgroups' names read again at every visit and after every write, never once per sign-in as `useDirectory` (`web/src/ui/screens/tasks/hooks.ts:36`) pulls them
+- Added: `readWorkNames`, `readResolutionNames` (`web/src/core/work/names.ts:132`, `:200`), beside `loadWorkNames` and `loadResolutionNames`, which pull once per sign-in
+  - For: the names a rule names read again at every visit and after every write, as the topics' pages read theirs (06-web.md section 12.2a)
+- Reused: `readTopicKeys` (`web/src/core/work/names.ts:139`), unchanged
+  - For: the key prefixes of the runs' tasks read again at every visit of the full list of runs, never only once per sign-in as `TaskKey` pulls them (`loadWorkNames`)
+- Reused: `workgroupLabel` (`web/src/ui/screens/tasks/FirstTask.tsx:21`), `readableWorkgroups` (`web/src/core/tasks/overview.ts:32`), `selectTitle` (`web/src/core/tasks/directory.ts:255`), `TaskKey` (`web/src/ui/work/TaskName.tsx:50`)
+  - For: a rule's topic, people, statuses and resolutions by their names, the workgroups whose runs the reader reads, and a run's task by its key and title
+- Reused: `quoted` (`web/src/core/query/complete.ts:45`), unchanged
+  - For: a value of a condition written as the query field writes it, one bare word or quoted
+- Reused: the topic's shell `useTopicView` (`web/src/ui/screens/topics/context.ts:19`), `TopicView`, `topicPath` (`web/src/ui/work/topicViews.tsx:22`, `:81`), `topicsHidden` (`web/src/ui/screens/topics/nav.ts:11`)
+  - For: the view "Automation" in the topic's page bar, its full list framed like a view, and the entry of the category "Organization" hidden as every page of work management
+- Reused: `Overview`, `OverviewList`, `OVERVIEW_LIMIT` (`web/src/ui/calm/Overview.tsx:58`, `:158`, `:19`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:209`), `Page`, `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState`, `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `TimeLabel` (`web/src/ui/calm/TimeLabel.tsx:43`)
+- Reused: `Sheet`, `DialogActions`, `DIALOG_BUTTON` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`, `:16`), `PRIMARY`, `FACTS`, `FACT_LABEL`, `FACT_VALUE` (`web/src/ui/screens/task/look.ts:75`, `:62`, `:65`, `:68`), `WORK_ROUTE` (`web/src/core/work/features.ts:56`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `uuid7` (`web/src/core/encoding/ids.ts:14`)
+  - For: ten rows at most with "Show all", the full lists with their search and "Load more", the facts of a rule, the times, the dialogs, the pages' routes behind the feature switch `work_management` (`WORK_ROUTE`; no switch of a rule, which follows #2277), the pages as lazy chunks, the ID of a new rule chosen once
+- Added: `RULE_KIND`, `RULE_NAME_MAX`, `RULE_DESCRIPTION_MAX`, `RULES_LIVE_MAX`, `PAGE_MAX`, `RULE_FIGURE_MAX`, `RUNS_SHOWN`, `RUNS_TOTAL_MAX`, `RUNS_TOTAL_BOUND`, `TRIGGERS`, `OUTCOMES`, `RULE_STATES`, `CATEGORIES`, `SET_FIELDS`, `NOTIFY_WORDS` (`web/src/core/work/automation.ts:21`, `:24`, `:25`, `:29`, `:30`, `:34`, `:37`, `:42`, `:43`, `:45`, `:56`, `:69`, `:73`, `:75`, `:88`)
+- Reused: `ActionGroup` (`web/src/ui/calm/ActionGroup.tsx:113`), with an opt-in added for it: `flipStart`, `opensStart` (`web/src/ui/calm/ActionGroup.tsx:41`, `:100`)
+  - For: a rule's actions, the name in its menu and the archive in its destructive group (C13), the menu inside a phone's viewport
+- Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `RuleFigures`, `FullReason`, `FULL_REASONS` (`web/src/core/work/automation.ts:90`, `:97`, `:103`, `:113`, `:122`, `:138`, `:150`, `:156`, `:164`, `:173`, `:174`)
+- Added: `RunsPage`, `RulesPage`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:179`, `:186`, `:260`, `:289`, `:320`, `:350`, `:358`)
+- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `Creation`, `holdsSpec`, `recheckRule`, `AccessLost`, `guardedClient`, `createRule`, `archiveRule` (`web/src/core/work/automation.ts:387`, `:394`, `:408`, `:415`, `:421`, `:439`, `:454`, `:469`, `:481`, `:490`, `:509`, `:528`)
+  - For: the rules, the catalog's ready rules and the runs with the hub's total read and checked against their contracts, a new rule stored under the client's ID only when none is stored under it and recovered only as submitted, a stored rule checked again before its name is sent again, archived; no stored rule written whole
+- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `oneRowPerRule`, `RULES_INCONSISTENT`, `figuresDiffer`, `shownOrder` (`web/src/core/work/automation.ts:536`, `:549`, `:560`, `:568`, `:574`, `:580`, `:587`, `:615`, `:626`, `:630`, `:637`)
+  - For: the name and description of a rule as the reader sees them, counted in code points as the contract counts them; one row per rule of a full list, and a full list whose reads still differ said as such
+- Added: `ValueName`, `conditionText` (`web/src/core/work/rule-text.ts:29`, `:75`)
+  - For: a rule's condition shown as text of the query language, an ID by its name or in words
+- Added: `RulesRead`, `useRulesRead`, `useRuleProfiles`, `useLaterPages`, `useMoreRules`, `useReadableWorkgroups` (`web/src/ui/screens/automation/hooks.ts:47`, `:62`, `:80`, `:101`, `:126`, `:133`)
+- Added: `VisitRead`, `useVisitRead`, `visitView`, `RunsRead`, `useRuns`, `PageNames`, `usePageNames` (`web/src/ui/screens/automation/hooks.ts:141`, `:153`, `:197`, `:207`, `:220`, `:258`, `:281`)
+  - For: every read guarded per request and started at once, read again at every visit and after every write, the answer read before kept above a failed re-read (never across a workgroup), the later pages of a full list belonging to the first page they follow
+- Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:52`, `:57`, `:63`, `:66`, `:86`, `:101`)
+- Added: `useHandOnFocus`, `useStillAllowed`, `HandsOnFocus` (`web/src/ui/screens/automation/parts.tsx:74`, `:90`, `:105`)
+- Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `NamesFailure`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:37`, `:38`, `:39`, `:40`, `:44`, `:53`, `:66`, `:116`, `:130`, `:222`, `:249`, `:489`)
+- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:58`, `:438`, `:454`, `:469`, `:485`)
+- Added: `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `CONDITION_PREVIEW_CHARS`, `conditionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:60`, `:67`, `:96`, `:100`, `:578`, `:693`)
+- Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
+- Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
+- Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:67`, `:68`)
 
 **Changed by the repair of the runs of a rule** (pull request #2285; places as on its branch).
 

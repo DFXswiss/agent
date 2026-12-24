@@ -29,8 +29,12 @@ closed).
 `read_facts` reads the hub's review facts of the current head (`reviews`, `review_records.read`). While the hub
 answers that the review records decide for the repository, `review1` is the hub's count of a defect-free Review 1
 record of exactly that head and no comment is read; a read of the hub that failed leaves `review1` unknown, so the
-hub's check refuses, and the message names the failed read (`_records_reason`). While the hub answers that the comments
-decide, the comments are read as above. The registration and the hub's check H3a stay as they are.
+hub's check refuses, and the message names the failed read (`_records_reason`). A pull request outside the core list
+the hub keeps a row of is answered the same way while its switch `pull_records_all_repositories` is on
+(`agent_hub.pulls.device_reviews`), so its message names review.verdict, never a comment. While the hub answers that
+the comments decide, the comments are read as above. While `ci` is already present, only whether the records decide
+is read (`_present`): the label may stay, and the update then sends no gate start. The registration and the hub's
+check H3a stay as they are.
 """
 
 from __future__ import annotations
@@ -216,15 +220,28 @@ async def read_facts(
         return Facts(requested=True)
     if not isinstance(data, Mapping):
         return Facts(requested=True)
+    found = data.get("head") if is_pull else None
+    head = found.get("sha") if isinstance(found, Mapping) else None
+    head = head if isinstance(head, str) and SHA.fullmatch(head) is not None else None
     if has_ci(data.get("labels")):
-        return Facts(requested=True, present=True)
+        return await _present((repo, number, head), reviews)
     if not is_pull:
         return Facts(requested=True, present=False, review1=False)  # an issue has no head and no Review 1
-    found = data.get("head")
-    head = found.get("sha") if isinstance(found, Mapping) else None
-    if not isinstance(head, str) or SHA.fullmatch(head) is None:
+    if head is None:
         return Facts(requested=True, present=False)
     return await _head_facts(client, (repo, number, head), reviews)
+
+
+async def _present(pull: tuple[str, int, str | None], reviews: ReviewFacts | None) -> Facts:
+    """The facts while `ci` is already present: the label may stay, whatever a Review 1 says; still the hub is asked
+    whether the review records decide for the repository (`Facts.records`, `pull_update.records_decided`), so an update
+    whose own read of the labels no longer finds `ci` sends no gate start then (Review 2 of #2440). An issue, a head
+    that does not read or no reader of the hub's facts: nothing more is read."""
+    repo, number, head = pull
+    if head is None or reviews is None:
+        return Facts(requested=True, present=True)
+    hub = await reviews(repo, head, number)
+    return Facts(requested=True, present=True, head=head, records=hub.records, unread=hub.unread)
 
 
 async def _head_facts(client: GitHubClient, pull: tuple[str, int, str], reviews: ReviewFacts | None) -> Facts:

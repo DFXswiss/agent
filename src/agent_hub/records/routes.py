@@ -11,6 +11,8 @@ the feature `task_todos`: while it is off the route does not exist (`404 not_fou
   `person`) |
 | `POST /v1/tasks/{task}/todos/{todo}/done` | `task:write` | `{repo, number, head_sha}` → `{todo, open_todos}` |
 | `POST /v1/tasks/{task}/todos/{todo}/drop` | `task:write` | `{}` → `{todo, open_todos}`, naming the person |
+| `POST /v1/tasks/{task}/todos/{todo}/reopen` | `task:write` | `{}` → `{todo, open_todos}`, a done or dropped to-do
+  open again, the audit row naming the person |
 
 The text of a person's to-do is the sealed event `task.todo` of the task's workgroup with `ref` = `todo_id`, which the
 client stores through the event routes; the hub never reads it. Records are for members only: the task routes need the
@@ -122,6 +124,10 @@ class DoneRequest(Strict):
 
 class DropRequest(Strict):
     """Body of `POST /v1/tasks/{task}/todos/{todo}/drop`: nothing; the caller is the person who drops it."""
+
+
+class ReopenRequest(Strict):
+    """Body of `POST /v1/tasks/{task}/todos/{todo}/reopen`: nothing; the audit row names the person who reopens it."""
 
 
 def _invalid(name: str) -> HubError:
@@ -271,6 +277,20 @@ async def post_todo_drop(
 
     def work(connection: Any, found: Any) -> dict[str, Any]:
         return todos.drop(connection, found, user, todo_id, now=now, count_contained=counted)
+
+    return await asyncio.to_thread(_write, context, user, task_id, work)
+
+
+@router.post("/v1/tasks/{task}/todos/{todo}/reopen", auth="browser", right="task:write", feature=TASK_TODOS)
+async def post_todo_reopen(
+    context: Context, principal: CurrentPrincipal, task: str, todo: str, body: ReopenRequest
+) -> dict[str, Any]:
+    user, task_id, todo_id = cast(UUID, principal.principal_id), path_id(task), path_id(todo)
+    now = context.clock()
+    counted = contained.on(context.config.features)
+
+    def work(connection: Any, found: Any) -> dict[str, Any]:
+        return todos.reopen(connection, found, user, todo_id, now=now, count_contained=counted)
 
     return await asyncio.to_thread(_write, context, user, task_id, work)
 

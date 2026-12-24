@@ -22,6 +22,7 @@ import type { RowProps } from '../../../lists/WindowedList';
 import {
   type Acting,
   AddForm,
+  type TodoAction,
   TodoCells,
   TodoDialogs,
   type TodoItem,
@@ -50,7 +51,7 @@ function TodosPage({ row }: { readonly row: TaskRow }) {
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
   const { load, more, loadMore, retry, replace, added } = useTodoPages(row.org_id, row.wg_id, row.task_id);
   const [acting, setActing] = useState<Acting>(null);
-  const act = useCallback((kind: 'done' | 'drop', todo: TodoRow) => setActing({ kind, row: todo }), []);
+  const act = useCallback((kind: TodoAction, todo: TodoRow) => setActing({ kind, row: todo }), []);
   const items = useMemo<readonly TodoItem[]>(
     () => (load.kind === 'ready' ? load.rows.map((todo) => ({ row: todo, left: false, writer, act })) : []),
     [load, writer, act],

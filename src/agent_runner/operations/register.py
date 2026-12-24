@@ -81,7 +81,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `record`, the review's clear facts (`review_record.field`), only towards a hub with `limits.api` 12 or more
   (`review_record.hub_takes`). The hub checks and stores the record itself (check H3f); it answers
   `{accepted: true}` (`Decision.review_record`) or the reason it stored none (`Decision.record_refused`): with a
-  rejection the reason of its refusal, with an accepted verdict `not_core` or `not_kept`.
+  rejection the reason of its refusal, with an accepted verdict `not_core` or `not_kept`. The auto-merge class the
+  record names (`automerge_class`) goes with the facts only towards a hub with `limits.api` 14 or more
+  (`review_record.hub_takes_class`).
 - `local_ci_record` (pull request records): for a `github.comment` that passed the local checks and posts a local CI
   report of schema `dfx-local-ci/v2`, the clear facts of its run (`local_ci_record.field`), only towards a hub with
   `limits.api` 13 or more that publishes `limits.local_ci_record` true, which it does exactly while its switches

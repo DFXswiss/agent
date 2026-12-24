@@ -111,7 +111,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    intent and asks the same end again, also after a restart, and the hub answers the repeat of its own end with the
    same state. The hub's end is conditional, so a start applies at most once, also across restarts and between two
    controllers. The hub alone decides the head and the open pull request: it no longer lists a start whose head was
-   pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it.
+   pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it
+   until the hub offers the action (the runner's `starts` answers `action` true, the hub's switch `ci_start_action`,
+   turned on in the one activation): from then on a new command is handled and starts nothing (`comments_end`,
+   `ci.order_dropped reason=start_action`), also one of another head, and the action alone starts checks; while that
+   read fails a new command waits unseen for the next poll. Before a command starts checks, and when a command of
+   another head is read the first time, the controller reads the action afresh, at most once per poll
+   (`comments_fresh`), since the runner's read rests after the hub answered `404`.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -1352,6 +1358,16 @@ class Controller:
     the ledger."""
     starts_on: bool = True
     """The runner reads the hub's starts (`_read_starts`); False once it answers `unknown_op` (an older runner)."""
+    comments_end: bool | None = False
+    """Whether the comment command ended (module docstring, step 2b), set by each poll's `_read_starts`: True while the
+    hub offers the start of checks as an action - a new command is then handled and starts nothing; None while that
+    read failed - a new command then waits unseen for the next poll, so it never starts while the action may be on;
+    False while the hub does not offer it, the runner relays no `action` or is older - the command works as before."""
+    comments_fresh: bool = False
+    """Whether this poll's `comments_end` comes from a fresh read (`_read_starts` with `fresh`): `_orders` reads afresh
+    once per poll, and only when a new command would start checks or a command of another head is read the first
+    time, since the runner's read rests for `OFF_S` of `agent_runner.ci.starts` after the hub answered that the action
+    does not exist."""
     start_intents: dict[str, StartIntent] = field(default_factory=dict)
     """Start ID -> a hub's start whose end the hub has not confirmed yet (`_starts`, at most `ORDERS_SEEN_MAX`, oldest
     out first); kept in the ledger (`starts`), so a restart asks its end again instead of taking it anew."""
@@ -1551,7 +1567,9 @@ class Controller:
         gate. Whether the head is reviewed now is `_review1`, the one rule a queued check asks as well, with the
         runner's fresh answer of `review` alone naming the rule: the comment rule (GitHub read at most once per
         `poll_seconds` per head, a counted comment kept) or the hub's record, and with a clean record the gate starts
-        nothing, since the hub dispatches the light checks of the record (`ci_dispatch`). A followed head with a held
+        nothing: the hub dispatches the light workflows of the record (`ci_dispatch`), or, in a repository whose light
+        checks the platform runs itself (the hub's `light.PLATFORM`), none, and the record releases this controller's
+        own held checks (`_advance`). A followed head with a held
         check is the tick's to read in the same round (poll, then advance), as before; every other head is read here,
         also an unreviewed one whose checks all started."""
         key = (repository.key, pull.number, pull.head_sha)
@@ -1570,7 +1588,7 @@ class Controller:
         self.gate_read_at[key] = now
         source, _wait = await self._review1(repository, pull.number, pull.head_sha, head=head)
         if source in (None, BY_RECORD):
-            return  # held (`_review1` named why), or the hub dispatches the light checks of the clean record
+            return  # held (`_review1` named why), or the clean record starts the light checks (docstring above)
         outcome = await self._gate_outcome(repository, pull, source != BY_GITHUB)
         if outcome is None:
             return
@@ -2268,23 +2286,50 @@ class Controller:
         for order in sorted(found, key=lambda order: order.comment_id):
             if order.comment_id in self.seen:
                 continue
+            fresh = self.comments_end is False and not self.comments_fresh
             if heads.get(order.number) != order.sha:
-                # not applied, and not marked seen: the head may be newer than this poll's list of pull requests (a
-                # push and its command between the two reads), so the command applies once its head is listed
-                if order.comment_id not in self.dropped:
-                    self.dropped[order.comment_id] = None
-                    while len(self.dropped) > ORDERS_SEEN_MAX:
-                        del self.dropped[next(iter(self.dropped))]
-                    self.log(f"ci.order_dropped number={order.number} reason=not_the_head")
+                if fresh and order.comment_id not in self.dropped:
+                    await self._read_starts(fresh=True)  # read once, when the command is new: the read may rest
+                self._other_head(repository, order)
                 continue
-            self.seen[order.comment_id] = None
-            while len(self.seen) > ORDERS_SEEN_MAX:
-                del self.seen[next(iter(self.seen))]
-            self.handled[order.comment_id] = (repository.key, order.number, order.sha, order.names)
-            while len(self.handled) > ORDERS_SEEN_MAX:
-                del self.handled[next(iter(self.handled))]
+            if fresh:
+                await self._read_starts(fresh=True)  # the runner's read may rest from before the activation
+            if self.comments_end is None:
+                continue  # not marked seen: the next poll reads the hub's starts again (`_read_starts`)
+            self._handle(repository, order)
+            if self.comments_end:
+                self.log(f"ci.order_dropped number={order.number} reason=start_action")
+                continue
             self._add_pending((repository.key, order.number), order.sha, order.names)
             self.log(f"ci.order number={order.number} checks={len(order.names) or 'heavy'}")
+
+    def _other_head(self, repository: Repository, order: Order) -> None:
+        """A new command of a head that is not the current head of its open pull request (`_orders`). While the action
+        is on (`comments_end`) no command starts anything, also this one: it is handled now, so it never applies after
+        the way back once its head is current again. Otherwise it is not applied and not marked seen: the head may be
+        newer than this poll's list of pull requests (a push and its command between the two reads), so the command
+        applies once its head is listed. While the read failed (`comments_end` None) it stays out of `dropped` as well,
+        so the next poll reads afresh for it again."""
+        if self.comments_end:
+            self._handle(repository, order)
+            self.log(f"ci.order_dropped number={order.number} reason=start_action")
+            return
+        if self.comments_end is None:
+            return
+        if order.comment_id not in self.dropped:
+            self.dropped[order.comment_id] = None
+            while len(self.dropped) > ORDERS_SEEN_MAX:
+                del self.dropped[next(iter(self.dropped))]
+            self.log(f"ci.order_dropped number={order.number} reason=not_the_head")
+
+    def _handle(self, repository: Repository, order: Order) -> None:
+        """Mark a command seen and handled in the ledger (`_orders`), so no later poll or restart applies it."""
+        self.seen[order.comment_id] = None
+        while len(self.seen) > ORDERS_SEEN_MAX:
+            del self.seen[next(iter(self.seen))]
+        self.handled[order.comment_id] = (repository.key, order.number, order.sha, order.names)
+        while len(self.handled) > ORDERS_SEEN_MAX:
+            del self.handled[next(iter(self.handled))]
 
     def _add_pending(self, key: tuple[str, int], sha: str, names: tuple[str, ...]) -> None:
         """A manual start of `sha` - a comment's command (`_orders`) or a hub's start the hub confirmed taken
@@ -2338,22 +2383,32 @@ class Controller:
             del self.handled[next(iter(self.handled))]
         self.log(f"ci.orders_seeded commands={len(found)}")
 
-    async def _read_starts(self) -> list[Mapping[str, Any]] | None:
+    async def _read_starts(self, *, fresh: bool = False) -> list[Mapping[str, Any]] | None:
         """The open starts of the hub (step 2b of the module docstring), once per poll through the runner (`starts`):
         those of the workgroups the device is assigned to whose head is still the head of the open pull request. None
         while the runner cannot read them (`unknown_op`: an older runner, logged once) or the read failed (asked again
-        on the next poll)."""
+        on the next poll).
+
+        The read also sets `comments_end`: True while the runner relays that the hub offers the start as an action (the
+        answer's `action`, the hub's switch `ci_start_action`), None while the read failed, else False. `fresh` asks
+        the runner to read the hub also while its read rests (`comments_fresh`)."""
+        self.comments_end = False
+        self.comments_fresh = fresh
         if not self.starts_on:
             return None
         try:
-            answer = await self._call("starts")
+            answer = await (self._call("starts", fresh=True) if fresh else self._call("starts"))
         except LinkRefused as refused:
             if refused.code == "unknown_op":
                 self.starts_on = False
                 self.log("ci.starts_off reason=unknown_op")
+            else:
+                self.comments_end = None
             return None
         except LinkDown:
+            self.comments_end = None
             return None
+        self.comments_end = answer.get("action") is True
         found = answer.get("starts")
         return [start for start in found if isinstance(start, Mapping)] if isinstance(found, list) else None
 

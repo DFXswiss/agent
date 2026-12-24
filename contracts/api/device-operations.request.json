@@ -554,6 +554,22 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "automerge_class": {
+              "description": "only to a hub with limits.api >= 14: the auto-merge class the review confirms (the parameter record's automerge_class); absent or null for none, which the hub stores as none. A class outside the closed list is a malformed registration",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "bugfix",
+                    "feature_off",
+                    "tests"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -643,7 +659,7 @@
                       },
                       "digest": {
                         "type": "string",
-                        "description": "the digest of the job's definition the run executed: SHA-256 in lower-case hex of its id, name, command and time limit (agent_cli.local_ci_gate.job_digest); the job's name and command themselves are never sent",
+                        "description": "the digest of the job's definition the run executed: SHA-256 in lower-case hex of its id, name, command and exact time limit in seconds (agent_cli.local_ci_gate.job_digest); the job's name and command themselves are never sent",
                         "pattern": "^[0-9a-f]{64}$"
                       }
                     },

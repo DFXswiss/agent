@@ -54,10 +54,16 @@ def test_the_schema_and_the_model_refuse_every_invalid_fixture(contracts: Contra
         MODELS[name].model_validate(value)
 
 
+def _produced(params: dict[str, Any]) -> dict[str, Any]:
+    """The parameters of a served order as a producer names them: without the hub's `reserve_gib`."""
+    return {key: value for key, value in params.items() if key != orders.RESERVED}
+
+
 def test_the_parameters_of_every_valid_order_pass_unchanged() -> None:
     assert {order["kind"] for order in SERVED["orders"]} == set(models.KINDS)
     for order in SERVED["orders"]:
-        assert orders.checked_params(order["kind"], order["params"]) == order["params"]
+        assert orders.checked_params(order["kind"], _produced(order["params"])) == _produced(order["params"])
+        assert (orders.RESERVED in order["params"]) == (order["kind"] == "start")
 
 
 PARAMETER_CASES = (
@@ -83,13 +89,13 @@ def test_every_invalid_order_fixture_is_named() -> None:
 def test_the_queue_refuses_the_parameters_the_schema_refuses(case: str) -> None:
     order = load_json(FIXTURES / "device-launcher-orders.response" / "invalid" / f"{case}.json")["orders"][0]
     with pytest.raises(ValueError, match="order"):
-        orders.checked_params(order["kind"], order["params"])
+        orders.checked_params(order["kind"], _produced(order["params"]))
 
 
 @pytest.mark.parametrize(
     ("kind", "params"),
     [
-        ("start", SERVED["orders"][0]["params"]),
+        ("start", _produced(SERVED["orders"][0]["params"])),
         ("stop", {"vm_id": "vm-0a1b2c3d"}),
         ("delete", {"vm_id": "vm-0a1b2c3d"}),
         ("delete", {"image_sha256": "cd" * 32}),
@@ -115,7 +121,8 @@ def test_a_served_order_fits_the_schema(contracts: Contracts, kind: str, params:
     signer = HubSigner.from_seed_hex("hub-1", "11" * 32)
     served = orders.wire(order, signer)
     contracts.validate("api/device-launcher-orders.response.json", {"orders": [served], "report_s": orders.REPORT_S})
-    assert served["params"] == params
+    # a start names the hub's reserve, which the stored spec never holds
+    assert served["params"] == ({**params, orders.RESERVED: orders.RESERVE_GIB} if kind == "start" else params)
 
 
 def test_the_closed_lists_equal_the_schema() -> None:

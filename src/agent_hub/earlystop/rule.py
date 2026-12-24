@@ -45,21 +45,43 @@ Which way the detection leans. The rule reads phrases, not meaning, so it errs; 
   to", "kannst/könntest/würdest/magst du", a tag question after an imperative (tags: ok, okay, alright, please, bitte,
   ja), a work clause after "then/dann/danach/anschliessend", and a German verb in the second person with "du" or "ihr".
   That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`)
-  and no verb that asks for an answer. A request form counts as work when any of its coordinated verbs asks for work;
-  in German, where the verb comes last, a request with a verb that asks for an answer counts as work when "und" or
-  "sowie" joins another part to it, before or after that verb, even when that part asks for an answer as well. A
-  request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks for no work.
-  Inside a request form, a part joined with
-  "and", "plus" or "also" counts as work unless it opens with a word that asks for none, so an answer request that
-  joins two nouns or adjectives ("the difference between merge and rebase") is read as work - the cheap direction. A
-  request
-  for work worded as another kind of question (for example in the third person or the passive: "Is someone going to
-  fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
-  This is one of the two places where the rule leans to answer-only, because every question would otherwise count as
-  work. The other is an imperative of class (2): only "explain", "erklär…" and "tell me/us" or "sag mir/uns" before a
-  question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one, so "answer",
-  "clarify" and "tell me when" are work, and such an imperative that names a document to write ("explain the flag in
-  the README") is still read as an answer.
+  and no verb that asks for an answer. A request form counts as work when any of its coordinated verbs asks for work.
+  In German, where the verb comes last, a request with a verb that asks for an answer counts as work when "und",
+  "sowie", "oder" or "aber" joins another part to it, before or after that verb, even when that part asks for an
+  answer as well. A request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks
+  for no work, also with an inflected verb ("would you mind making a plan?") and without a question mark ("kannst du
+  einen Plan machen."). A plan request counts only where the plan ends after the word "plan" - a punctuation mark,
+  the end, or a word such as "for", "to", "first", "zur" or "und" - so "plan" as the first part of a name of work
+  ("create a plan validator") is work, and so is a plan request worded with another word after "plan". Outside a
+  request form, a clause that opens with an imperative verb which is not in the narrow class (2) is work, unless
+  only/just makes it class (4); so "describe", "show", "answer" and "clarify" open work there, also after a question
+  ("why does the test fail? describe it.", answer-only before #2310), while inside a request form they still ask for
+  none. Class (4) names exactly these verbs, "analyze" and "prüfen" counting as review: every other verb after
+  only/just/nur ("just check the build", "nur auflisten") is work. Outside a request form, "or" and "oder" join a
+  clause as "and" and "und" do ("explain the failure or fix it" is work), and an auxiliary ("do", "have", "hat") asks
+  for no work only before a subject or a negation ("then do it" is work). A work clause that follows a condition
+  without punctuation - "and if needed fix it", "If so merge it", "und falls nötig behebe ihn" - is not recognised;
+  this leans to answer-only. A work clause that opens with a preposition or a time word - "and after that fix it",
+  "and for now revert the commit", "und nach dem Merge behebe es" - is not recognised; this leans to answer-only, as
+  before version 3. Inside a request form, a part joined with "and", "plus", "also", "or" or "but" counts as work
+  unless it opens with a word that asks for none. So an answer request that joins two nouns, adjectives or verbs
+  with one of the conjunctions (und, sowie, oder, aber; and, plus, also, or, but) is read as work - the cheap
+  direction: "the difference between merge and rebase", "whether it fails or passes". A request for work worded as
+  another kind of question (for example in the third person or the passive: "Is someone going to fix this?", "Wird
+  das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued. This is one of the
+  places where the rule leans to answer-only, because every question would otherwise count as work; another is a
+  work clause after a condition or a preposition or time word (above). The third is an imperative of class (2): only
+  "explain", "erklär", "erkläre", "erklärt", "erklären" and "tell me/us" or "sag mir/uns" before a question word (why,
+  which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one. A noun or adjective of these stems
+  ("Erklärung", "erklärende Kommentare"), a compound ("Explain-Plan") and the database command "explain analyze" are
+  work, as are "answer", "clarify" and "tell me when", while such an imperative that names a document to write
+  ("explain the flag in the README") is still read as an answer. Inside a request form every German answer verb counts
+  only in its verb forms (`_DE_ANSWER`), never as a noun, an adjective or a compound that begins with its stem: "Kannst
+  du den Vorschlag umsetzen?" is work. A separable verb with its particle before it counts only in the infinitive
+  ("zusammenfassen", "vorschlagen"), as its other joined forms stand only at the end of a subordinate clause: "Kannst
+  du umsetzen, was du vorschlägst?" is work. Every remaining form still counts in a subordinate clause:
+  "Kannst du umsetzen, was du beschreibst?" and "Kannst du den Fix so bauen, wie wir es vorschlagen?" read as
+  answer-only.
 - The three causes keep their precision and do not chase every phrasing: a cause is named only for the classes of
   phrases listed with `question`, `announced` and `open`, a finished statement of the same words is taken out first
   (`negated`), and any other wording is no early stop. A missed early stop leaves the session as before the rule; a
@@ -76,10 +98,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
-VERSION = 2
+VERSION = 4
 """The version of `RULE`: raised with every change of a pattern or number (module docstring). 2 since #2310 (Review 2
 of #2194, findings 4 to 6): a released hub may have sent version 1 while the switch `work_through` was on, and a rule
-already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`)."""
+already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`). 3 since #2335 (the first review
+of #2310's merged head): a hub built after #2310 may have sent version 2, and a runner fetches the rule only for a
+version it does not hold (`agent_runner.rules.early_stop.take`), so changed patterns under the number 2 would never
+reach it and a report naming 2 would not say which patterns matched. 4 since #2454 (German answer verbs only as verb
+forms in a request form): #2335 is merged, so a hub built from it may have sent version 3, for the same reason."""
 VERSIONS = frozenset(range(1, VERSION + 1))
 """Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
 matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
@@ -101,8 +127,9 @@ _HANDED = re.compile(
 
 
 _EN_NOT = r"(?<!\bnot\s)(?<!n't\s)(?<!\byet\s)(?<!\bnever\s)"
-"""Directly before the verb of an English verb-first form: no negation, as a fixed-width lookbehind each ("I have not
-finished the TODO", "we haven't implemented the TODO yet")."""
+"""Directly before the verb of every English verb-first form of `_NEGATED`, also of the verbs it held before #2310: no
+negation, as a fixed-width lookbehind each ("I have not finished the TODO", "we haven't implemented the TODO yet", "I
+have not addressed the remaining points", "I have not removed the TODO")."""
 _EN_GAP = r"(?:(?!(?:but|except|besides)\b)\w+\s+){0,3}?"
 """Between the verb of an English verb-first form and the open work: at most three words, as on develop, none of them
 "but", "except" or "besides" ("finished everything but the TODO" stays open work; "removed the parser TODO" and "fixed
@@ -153,7 +180,10 @@ wenn du noch etwas brauchst.", "Melde dich, falls ...", "Anything else I can hel
 
 Open work named as finished (#2310, Review 1; `_EN_NOT`, `_EN_GAP`): A finished statement is taken out in the listed
 forms. A verb-first form is not taken out after a negation directly before its verb (not, n't, never, yet) or with but,
-except or besides between its verb and the open work. A partial result worded otherwise (a quantifier such as some,
+except or besides between its verb and the open work. The negation guard (`_EN_NOT`) applies to every verb-first
+form, also to the verbs the rule held before #2310, so "I have not addressed the remaining points." and "I have not
+removed the TODO." are open work; before #2310 they were read as finished. A partial result worded otherwise (a
+quantifier such as some,
 most, only, not all; an exception after the open work; the German forms; the plural TODOs) is read as finished and the
 turn is not continued, as on develop. So "I have not finished the TODO", "we haven't implemented the TODO yet" and
 "finished everything but the TODO" stay open work, while "fixed most of the remaining items", "removed the TODO but
@@ -208,8 +238,24 @@ stays one of work."""
 _TEIL = r"(?!\s+(?:an|am|in|im|der|des|ausser|ausserhalb|bis\s+auf)\b)"
 """`_PART` in German ("ändere nichts an den Tests", "keine Änderungen an der API"; casefolded, so "außer" reads
 "ausser")."""
-_PLAN = r"(?:\s(?:me|mir))?(?:\s(?:bitte|zuerst|erst|erstmal|einmal|first)){0,3}\s(?:a|the|einen|den)\splan\b"
-"""The object of a verb of making or writing that is a plan ("make a plan", "erstelle zuerst einen Plan"): no work."""
+_PLAN_END = (
+    r"(?=\s?[.;:!?,)]|\s?$|\s(?:for|für|of|to|zur|zum|zu|with|mit|about|über|how|wie|first|zuerst|erst|bitte|please"
+    r"|now|jetzt|and|und|then|dann|before|bevor|only|just|nur)\b)"
+)
+"""After the word "plan" of a plan request: the plan ends there - a punctuation mark, the end, or a word that does not
+continue a name ("make a plan.", "make a plan for the migration", "erstelle einen Plan zur Migration"). So "plan" as
+the first part of a name of work ("create a plan validator", "write a plan parser", "make a plan validator") is no plan
+request but work (#2335, Review 2 of #2310 finding 5). A plan request worded with another word after "plan" ("make a
+plan in the README") reads as work: the cheap direction."""
+_PLAN = (
+    r"(?:\s(?:me|mir))?(?:\s(?:bitte|zuerst|erst|erstmal|einmal|first)){0,3}\s(?:a|the|einen|den)\splan\b"
+    f"{_PLAN_END}"
+)
+"""The object of a verb of making or writing that is a plan ("make a plan", "erstelle zuerst einen Plan"), ending
+there (`_PLAN_END`): no work."""
+_PLAN_VERB = r"(?:mak(?:e|es|ing)|writ(?:e|es|ing)|creat(?:e|es|ing)|draft(?:s|ing)?)"
+"""An English verb of making or writing a plan, also inflected ("would you mind making a plan?", "do you mind drafting
+a plan?"; #2335, Review 2 of #2310 finding 6)."""
 _NOT_YET = r"\s(?:es|das|ihn|sie|dies)\snoch\snicht\b"
 """"noch nicht" bound to a German verb ("implementiere es noch nicht", "setze es noch nicht um"): no work."""
 _ANSWER = (
@@ -218,12 +264,77 @@ _ANSWER = (
 )
 """A verb that asks for an answer in English (casefolded, any form: "explain", "explaining", "summarize",
 "recommend")."""
-_DE_ANSWER = (
-    r"(?:(?:erklär|beschreib|sag|zeig|nenn|fass|empfehl|empfiehl|vorschlag|denk|bevorzug)\w*"
-    r"|(?:prüf|schau)\w*[^.;!?]{0,40}?\bob)"
+_DE_JOIN = r"\b(?:und|sowie|oder|aber)\b"
+"""A German conjunction that joins another part to a request: "und", "sowie", "oder", "aber" (#2335: "kannst du den
+Fehler beheben oder mir erklären, warum ...?" and "kannst du den Test reparieren, aber mir zuerst erklären, warum
+...?" join a part of work as "und" does)."""
+_DE_UNJOINED = rf"(?:(?!{_DE_JOIN})[^.;!?])"
+"""One character of a German request before its verb that asks for an answer, where no conjunction of `_DE_JOIN`
+starts: a part joined before that verb ("kannst du den Fehler beheben und mir die Ursache erklären?", "behebst du den
+Fehler und erklärst mir die Ursache?") may ask for work, so the answer verb counts only with nothing joined before it
+either (#2310, Review 2 of #2194 finding 4). The gap inside a German answer verb is made of it as well (`_DE_GAP`)."""
+_DE_ENDINGS = r"(?:e|st|t|en)?"
+"""The endings of a German verb form that asks for an answer in a request form: none (the imperative "sag", "nenn"),
+"-e", "-st", "-t" and "-en" (the infinitive): "sage", "sagst", "sagt", "sagen". A noun, an adjective or a
+participle-adjective goes on after them ("Beschreibung", "Zeiger", "denkbar", "bevorzugte", "erklärende"), so it is no
+verb form. The endings also make words German does not have ("empfiehle", "fassst"), which match nothing."""
+_DE_IMPERATIVE = r"(?:e|t|en)?"
+"""The endings of the imperative forms of class (2) (`_ASK`): none, "-e", "-t" and "-en" ("erklär", "erkläre",
+"erklärt", "erklären")."""
+_DE_JOINED = r"en"
+"""The ending of a separable German verb whose particle stands before it: only the infinitive ("zusammenfassen",
+"vorschlagen"). Its finite forms of that kind ("zusammenfasst", "vorschlagt", "vorschlägst") stand only at the end of a
+subordinate clause ("Kannst du umsetzen, was du vorschlägst?" asks for work; Review 2 of #2454 at 614709c), and
+"Vorschlag" alone is the noun. "-en" is also the finite plural in such a clause ("wie wir es vorschlagen"), which the
+letters cannot tell apart: a stated limit (module docstring)."""
+_DE_UMLAUT = r"(?:st|t)"
+"""The endings of a stem whose vowel changes in the second and third person ("schlägst", "schlägt"): never "-e",
+because "Schläge" is the noun."""
+_DE_GAP = rf"{_DE_UNJOINED}{{0,40}}?"
+"""Between a German answer verb and the word it needs later in its sentence: at most 40 characters of `_DE_UNJOINED`
+("prüfe, ob ...", "fasst du mir die Änderungen zusammen?"), so no "und", "sowie", "oder" or "aber" starts in it: "fasst
+du die Datei an und führst beide zusammen?" joins a part of work and is no answer verb (Review 1 of #2454 at
+4d73237, finding 1)."""
+_DE_PARTICLE_END = r"(?=[.;:!?,]|$)"
+"""After the particle of a separable German verb ("zusammen", "vor"): a punctuation mark or the end, where the particle
+of a main clause stands ("schlägst du mir eine Lösung vor?"), so the preposition "vor" inside a clause ("vor dem
+Merge") is none."""
+
+
+def _de_verb(stems: str, endings: str = _DE_ENDINGS, then: str = "") -> str:
+    """The verb forms of the German `stems` (alternatives of a regular expression) with `endings`, ending there: a word
+    boundary that no hyphen follows, so a longer word that begins with a stem (a noun, an adjective, a compound) and a
+    compound with a hyphen ("Zeige-Logik") are none. `then` is a word the verb needs later in its sentence, within
+    `_DE_GAP` (the particle of a separable verb, "ob"). The one construct of every German answer verb (`_DE_ANSWER`,
+    `_ERKLAEREN`)."""
+    found = rf"(?:{stems}){endings}\b(?!-)"
+    return f"{found}{_DE_GAP}{then}" if then else found
+
+
+_ERKLAEREN = _de_verb("erklär", _DE_IMPERATIVE)
+"""The imperative forms of "erklären" (erklär, erkläre, erklärt, erklären): the German verb of class (2) (`_ASK`),
+built with the construct of every German answer verb (`_de_verb`)."""
+_DE_ANSWER_FORMS = (
+    _de_verb("erklär|beschreib|sag|zeig|nenn|empfehl|empfiehl|denk|bevorzug"),
+    _de_verb("zusammenfass|vorschlag", _DE_JOINED),
+    _de_verb("fass", then=rf"\bzusammen{_DE_PARTICLE_END}"),
+    _de_verb("schlag", then=rf"\bvor{_DE_PARTICLE_END}"),
+    _de_verb("schläg", _DE_UMLAUT, rf"\bvor{_DE_PARTICLE_END}"),
+    _de_verb("prüf|schau", then=r"\bob"),
 )
-"""A verb that asks for an answer in German ("erklären", "beschreibe", "sag", "zeig", "nenne", "fasse ... zusammen",
-"empfehlen", "prüfen, ob ...", "schau, ob ...")."""
+"""The verb forms of every German answer verb (`_de_verb`): erklären, beschreiben, sagen, zeigen, nennen, empfehlen,
+denken and bevorzugen; zusammenfassen and vorschlagen with the particle before the verb only in the infinitive
+("zusammenfassen", "vorschlagen", `_DE_JOINED`) or with the particle at the end of the clause ("fasst du mir die
+Änderungen zusammen?", "schlag mir eine Lösung vor", "schlägst du mir eine Lösung vor?"); prüfen and schauen with "ob"
+later ("prüfe, ob ...", "schaust du, ob ...")."""
+_DE_ANSWER = "(?:" + "|".join(_DE_ANSWER_FORMS) + ")"
+"""A verb that asks for an answer in German, read only in its verb forms (`_DE_ANSWER_FORMS`), never as a noun, an
+adjective, a participle-adjective or a compound that begins with its stem: "Kannst du den Vorschlag umsetzen?", "Kannst
+du den Denkfehler beheben?", "Kannst du die bevorzugte Variante umsetzen?" and "Übernimmst du den Vorschlag?" are work
+(the owner's order of 2026-12-24, #2454), as "Kannst du die Erklärung im README ergänzen?" was since Review 2 of #2335
+at 217e299, point 3. A verb form and a noun of the same letters cannot be told apart in the casefolded text: a
+nominalised infinitive ("das Denken") and the noun "Sage" read as verbs, and so does the undeclined participle
+"bevorzugt"."""
 _TAG = r",\s(?:ok|okay|alright|please|bitte|ja)\?"
 """A tag that closes an imperative with a question mark without making it a question ("fix the login bug, ok?"): ok,
 okay, alright, please, bitte, ja. "oder" and "right" close statements and questions ("passt das so, oder?", "looks good,
@@ -240,63 +351,98 @@ _DE_AUXILIARY = (
 """German verbs in the second person that ask nothing to be done: auxiliaries, modals and verbs of perception, opinion
 or need ("hast du ...?", "weisst du ...?" - casefolded "weißt" -, "siehst du ...?", "meinst du ...?", "brauchst du
 ...?")."""
-_DE_ALONE = r"(?![^.;!?]{0,200}?\b(?:und|sowie)\b)"
-"""After a German verb that asks for an answer: no "und" / "sowie" follows it in its sentence. German puts the verb
-last, so a coordinated part after it ("... erklären und den Test reparieren?") may ask for work; such a request counts
-as work, also when the coordinated part asks for an answer too (the cheap direction)."""
-_DE_UNJOINED = r"(?:(?!\b(?:und|sowie)\b)[^.;!?])"
-"""One character of a German request before its verb that asks for an answer, where no "und" / "sowie" starts: a part
-joined before that verb ("kannst du den Fehler beheben und mir die Ursache erklären?", "behebst du den Fehler und
-erklärst mir die Ursache?") may ask for work, so the answer verb counts only with nothing joined before it either
-(#2310, Review 2 of #2194 finding 4)."""
+_DE_ALONE = rf"(?![^.;!?]{{0,200}}?{_DE_JOIN})"
+"""After a German verb that asks for an answer: no conjunction of `_DE_JOIN` follows it in its sentence. German puts
+the verb last, so a coordinated part after it ("... erklären und den Test reparieren?") may ask for work; such a
+request counts as work, also when the coordinated part asks for an answer too (the cheap direction)."""
 _DE_PLAN = r"(?:einen|den)\splan\s(?:mach|erstell|schreib|entw(?:[iu]rf|erf)|ausarbeit|skizzier)\w*"
 """A plan as the object of a German request whose verb comes last, also in the infinitive ("kannst du einen Plan
 machen?", "kannst du einen Plan entwerfen?", "könnt ihr einen Plan ausarbeiten?"): no work."""
 _ASK = (
-    r"(?:explain|erklär\w*|tell\s(?:me|us),?\s(?:why|which|what|how|whether|if)"
-    r"|sag\w*\s(?:mir|uns),?\s(?:warum|weshalb|welche\w*|was|wie|ob))\b"
+    rf"(?:explain|{_ERKLAEREN}|tell\s(?:me|us),?\s(?:why|which|what|how|whether|if)"
+    r"|sag\w*\s(?:mir|uns),?\s(?:warum|weshalb|welche\w*|was|wie|ob))\b(?!-|\sanaly[sz]e\b)"
 )
 """An imperative that asks for an answer and nothing else ("please explain the failure", "tell me why the build
 failed", "erkläre mir den Fehler", "sag mir, warum ..."): a narrower list than `_ANSWER`, whose "describe", "show",
 "list" or "summarize" may name work ("summarize the changes in the changelog"), so only these open an answer-only
 instruction. "tell me/us" and "sag mir/uns" count only before a question word; "answer", "clarify" and "tell me when"
 name work ("answer the review comments", "clarify the error message", "tell me when the migration is done"; #2310,
-Review 1). An imperative of these verbs that names a document to write ("explain the flag in the README") still reads
-as an answer: the honest limit of this class (module docstring, "Which way the detection leans")."""
+Review 1). Of "erklären" only the imperative forms count (erklär, erkläre, erklärt, erklären): a noun or adjective of
+the stem opens work ("Erklärung im README ergänzen", "erklärende Kommentare im Parser ergänzen"; #2335), as do a
+compound ("Explain-Plan der Query verbessern") and the database command ("EXPLAIN ANALYZE für die Query ausführen").
+An imperative of these verbs that names a document to write ("explain the flag in the README") still reads as an
+answer: the honest limit of this class (module docstring, "Which way the detection leans")."""
 _FILLER = (
-    r"(?:(?:please|just|also|now|then|first|maybe|mind|be\sable\sto|and|but|plus|bitte|nur|auch|jetzt|dann|zuerst"
-    r"|erst|mal|kurz|und|aber|sowie|danach)\s){0,3}"
+    r"(?:(?:please|just|only|also|now|then|first|maybe|mind|be\sable\sto|and|but|plus|or|bitte|nur|auch|jetzt|dann"
+    r"|zuerst|erst|mal|kurz|und|aber|sowie|oder|danach)\s){0,3}"
 )
-"""The words a clause may open with before its verb ("please", "just", "then", "but", "bitte", "nur", "aber", "would you
-mind ...")."""
-_NOT_WORK = (
-    r"(?:what|why|how|when|where|which|who|whose|whom|whether|if|is|are|was|were|am|do|does|did|don't|doesn't"
+"""The words a clause may open with before its verb ("please", "just", "only", "then", "but", "or", "bitte", "nur",
+"aber", "oder", "would you mind ..."). "or" and "oder" stand here, not among the words that ask for no work, so a
+clause they open after a comma is judged by its verb ("explain the failure, or fix it"; Review 1 of #2335, finding 1).
+So do "only", "just" and "nur": the verb after them decides, and only the verbs of class (4) (`_ONLY_VERB`) ask for no
+work ("explain the failure and only fix the test" is work; Review 1 of #2335 at 5706a02, finding 2)."""
+_AUXILIARY = (
+    r"(?:do|does|did|has|have|had)(?=\s(?:not|never|you|we|i|they|he|she)\b)"
+    r"|hast(?=\s(?:du|ihr|nicht)\b)|habt(?=\s(?:ihr|nicht)\b)|hat(?=\s(?:er|sie|es|man|nicht)\b)"
+)
+"""An English or German auxiliary that opens a clause asking for no work: only before a subject or a negation ("do not
+change anything", "have you pushed", "hast du den Test laufen lassen"). Before anything else it is a verb of work
+("then do it", "do the first step"; Review 1 of #2335, finding 2): "it", "this", "that" and "the" are left out, for
+they may be the object of an imperative as well as the subject of a question."""
+_NOT_WORK_WORD = (
+    r"(?:what|why|how|when|where|which|who|whose|whom|whether|if|is|are|was|were|am|don't|doesn't"
     r"|didn't|isn't|aren't|wasn't|can|could|would|will|shall|should|may|might|must|can't|won't|not|no|none|nothing"
     r"|never|the|a|an|this|that|these|those|it|it's|its|i|i'm|we|you|my|our|your|their|they|he|she|there|here|any"
-    r"|all|both|each|ok|okay|thanks|thank|yes|so|or|because|since|as|in|on|for|with|without|to|from|by|about"
-    r"|after|before|until|unless|instead|only|except|stop|halt|cancel|wait|review|read|look\sat|analy[sz]\w*"
-    r"|report\w*|plan\w*|was|warum|wieso|weshalb|wie|wann|wo|welche\w*|wer|wen|wem|ob|ist|sind|war|gibt|gab|hat"
+    r"|all|both|each|ok|okay|thanks|thank|yes|so|because|since|as|in|on|for|with|without|to|from|by|about"
+    r"|after|before|until|unless|instead|except|stop|halt|cancel|wait|review|read|look\sat|analy[sz]\w*"
+    r"|report\w*|plan\w*|was|warum|wieso|weshalb|wie|wann|wo|welche\w*|wer|wen|wem|ob|ist|sind|war|gibt|gab"
     r"|haben|kann|kannst|könntest|würdest|magst|könnt|soll|sollen|darf|der|die|das|den|dem|des|ein\w*|es|ich|wir"
     r"|du|ihr|sie|er|mein\w*|unser\w*|dein\w*|kein\w*|nicht|nichts|nie|danke|ja|nein|weil|da|wenn|falls|mit|ohne"
     r"|für|bei|im|am|an|auf|aus|nach|vor|bis|ausser|stopp|hör|brich|warte|prüf\w*|überprüf\w*|lies|analysier\w*"
-    r"|has|have|had|hasn't|haven't|hadn't|that's|enough|hast|habt|wird|wirst|werden|woran|worum|wofür|womit|wozu"
-    r"|woher|wohin|wieviel|alright|oder)\b|(?:please|bitte)\?"
-    f"|{_ANSWER}|{_DE_ANSWER}\\b"
-    f"|(?:make|write|create|draft|erstell\\w*|mach\\w*|schreib\\w*|entwirf\\w*)\\b(?={_PLAN})"
+    r"|hasn't|haven't|hadn't|that's|enough|wird|wirst|werden|woran|worum|wofür|womit|wozu"
+    f"|woher|wohin|wieviel|alright|{_AUXILIARY})\\b|(?:please|bitte)\\?"
+    f"|(?:{_PLAN_VERB}|erstell\\w*|mach\\w*|schreib\\w*|entwirf\\w*)\\b(?={_PLAN})"
     f"|\\w+\\snichts\\b|\\w+{_NOT_YET}"
 )
-"""What may open a clause without asking for work: a question word, an auxiliary, a pronoun, an article, a negation, a
-verb that asks for an answer, a review, a plan or a stop, a verb whose object is a plan, and a German verb bound to
-"nichts" or "noch nicht". Every other opening asks for work (module docstring, "Which way the detection leans")."""
+"""The openings of a clause that ask for no work wherever the clause stands: a question word, an auxiliary before a
+subject or a negation (`_AUXILIARY`), a pronoun, an article, a negation, a review, a plan or a stop, a verb whose
+object is a plan, and a German verb bound to "nichts" or "noch nicht". A condition ("if", "when", "falls", "wenn",
+"so") opens a clause that asks for no work, so a work clause after it without punctuation is not recognised (module
+docstring, the stated limit). So does a preposition or a time word ("in", "for", "after", "until", "instead", "nach",
+"vor", "bis" and the like): a work clause that opens with one is not recognised either (the second stated limit)."""
+_ONLY_VERB = (
+    r"(?:(?:only|just)\s+(?:answer|explain|plan|review|analy[sz]e|read)\b"
+    r"|(?:answer|explain|plan|review|analy[sz]e)\s+only\b"
+    r"|nur\s+(?:antworten|erklären|planen|prüfen|analysieren|lesen)\b"
+    f"|nur\\s+einen\\s+plan\\b{_PLAN_END}"
+    r"|(?:antworte|antwortet|erkläre|erklär|erklärt|plane|plant|prüfe|prüf|prüft|analysiere|analysiert|lies|lest)"
+    r"\s+(?:mir\s+)?nur\b)(?!-)"
+)
+"""Class (4) of `_ONLY`, exactly the documented verbs: only/just/nur with answer, explain, plan, review (also
+"analyze" and "prüfen") or read ("just answer the question", "answer only", "nur lesen", "analysiere nur den Fehler").
+Every other verb after only/just/nur is work ("just check the build", "just look into the failing deploy", "nur
+auflisten", "nur zusammenfassen", "beschreibe nur den Fehler"; Review 1 of #2335, finding 3). A German verb before
+"nur" counts only in its imperative forms, never a noun or another word of its stem ("Erklärung nur im README
+ergänzen" is work), and "nur einen Plan" only as a plan that ends there (`_PLAN_END`); none of them as the first part
+of a compound ("Nur einen Plan-Validator bauen" is work; Review 2 of #2335, finding 6)."""
+_NOT_WORK = f"(?:{_NOT_WORK_WORD}|{_ANSWER}|{_DE_ANSWER}\\b)"
+"""What may open a clause inside a request form ("can you ... and ...?") without asking for work: `_NOT_WORK_WORD`
+or a verb that asks for an answer (`_ANSWER`, `_DE_ANSWER`)."""
+_NOT_ASKED = f"(?:{_NOT_WORK_WORD}|{_ASK}|{_ONLY_VERB})"
+"""What may open a clause outside a request form without asking for work: `_NOT_WORK_WORD`, an imperative of the narrow
+class (2) (`_ASK`) or class (4) (`_ONLY_VERB`). A clause that opens with an imperative verb which is not in the narrow
+`_ASK` class is work, whatever `_ANSWER` admits inside a request form ("Explain the failure. Answer the review
+comments.", "explain the failure and clarify the error message", "describe the change in the changelog"; #2335,
+Review 2 of #2310 finding 8). Every other opening asks for work (module docstring, "Which way the detection leans")."""
 _WORK_CLAUSE = (
-    r"(?:(?:^|[.;:!?,]\s|\b(?:and|but|also|plus|und|aber|sowie)\s)"
-    f"{_NO_QUESTION}(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
+    r"(?:(?:^|[.;:!?,]\s|\b(?:and|but|also|plus|or|und|aber|sowie|oder)\s)"
+    f"{_NO_QUESTION}(?!{_FILLER}{_NOT_ASKED})(?:{_FILLER})[a-zäöü]"
     r"|\b(?:then|dann|danach|anschliessend)\s"
-    f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
+    f"(?!{_FILLER}{_NOT_ASKED})(?:{_FILLER})[a-zäöü]"
     r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)(?:\s|\?)"
-    f"(?!{_FILLER}(?:{_ANSWER}|(?:make|write|create|draft)\\b(?={_PLAN})))"
-    r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)\b[^.;!?]{0,200}?\b(?:and|plus|also)\s"
-    f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
+    f"(?!{_FILLER}(?:{_ANSWER}|{_PLAN_VERB}\\b(?={_PLAN})))"
+    r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)\b[^.;!?]{0,200}?\b(?:and|plus|also|or|but)\s"
+    f"(?!{_FILLER}{_NOT_WORK})(?:{_FILLER})[a-zäöü]"
     r"|\b(?:(?:kannst|könntest|würdest|magst)\sdu|könnt\sihr)\b"
     f"(?!{_DE_UNJOINED}{{0,200}}?\\b(?:{_DE_ANSWER}|{_DE_PLAN}){_DE_ALONE})"
     r"|(?:^|[.;:!?,]\s)(?:bitte\s)?"
@@ -307,24 +453,26 @@ _WORK_CLAUSE = (
 """A clause of the instruction that asks for work, decided the strict way:
 
 - a clause of a sentence that does not end with a question mark (`_NO_QUESTION`) - the start of the instruction, or
-  after a punctuation mark, "and", "but", "und", "aber" - whose opening word (after "please", "just", "bitte", "nur"
-  and the like) is none of `_NOT_WORK`;
+  after a punctuation mark, "and", "but", "or", "und", "aber", "oder" - whose opening word (after "please", "just",
+  "bitte", "nur" and the like) is none of `_NOT_ASKED` ("explain the failure or fix it" is work; Review 1 of #2335,
+  finding 1);
 - a clause after "then" / "dann" / "danach" / "anschliessend", also inside a question ("can you explain the bug and
-  then fix it?"), whose opening word is none of `_NOT_WORK`;
+  then fix it?"), whose opening word is none of `_NOT_ASKED`;
 - a request "can / could / would / will you ..." or "do you mind ..." whose verb does not ask for an answer
   (`_ANSWER`: "could you explain ...?" is none, "could you look into ...?", "would you be able to fix ...?" and the tag
   "..., would you?" are one) and is no verb of making or writing whose object is a plan ("can you make a plan?" is
   none), or "kannst / könntest / würdest / magst du ...", "könnt ihr ..." without a verb that asks for an answer in
-  its sentence (`_DE_ANSWER`) or a plan as its object (`_DE_PLAN`) that no "und" / "sowie" precedes (`_DE_UNJOINED`)
-  or follows (`_DE_ALONE`);
-- in such an English request, a clause after "and" / "plus" / "also" whose opening word is none of `_NOT_WORK` ("can
-  you explain the bug and fix it?"): a request form counts as work when any of its coordinated verbs asks for work;
+  its sentence (`_DE_ANSWER`) or a plan as its object (`_DE_PLAN`) that no "und" / "sowie" / "oder" / "aber"
+  (`_DE_JOIN`) precedes (`_DE_UNJOINED`) or follows (`_DE_ALONE`);
+- in such an English request, a clause after "and" / "plus" / "also" / "or" / "but" whose opening word is none of
+  `_NOT_WORK` ("can you explain the bug and fix it?", "can you explain why it fails or fix it?"): a request form
+  counts as work when any of its coordinated verbs asks for work;
 - a German question that opens with a verb in the second person with "du" or "ihr" ("behebst du ...?", "übernimmst du
   das?") that is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`), no verb that asks
   for an answer (`_DE_ANSWER`: "erklärst du ...?", "schaust du, ob ...?") and no verb of making or writing whose
   object is a plan ("erstellst du mir einen Plan?"), without such an answer verb later in its sentence - each answer
-  verb counting only when no "und" / "sowie" comes between the request and it (`_DE_UNJOINED`) or follows it
-  (`_DE_ALONE`).
+  verb counting only when no "und" / "sowie" / "oder" / "aber" (`_DE_JOIN`) comes between the request and it
+  (`_DE_UNJOINED`) or follows it (`_DE_ALONE`).
 
 A sentence whose question mark only closes a tag (`_TAG`: "fix the login bug, ok?") is no question: its clauses count
 as usual. Any other question sentence asks for no work ("has the deploy finished?", "which is better, postgres or
@@ -338,9 +486,7 @@ _ONLY = re.compile(
     r"|hör\s(?:(?:bitte|jetzt|sofort|hier|damit)\s){0,2}auf)"
     r"(?:\s(?:now|here|please|immediately|right\snow|bitte|jetzt|sofort|hier)){0,2}\s?(?:[.!,;]|$)"
     f"|(?:^|[.;:!?,]\\s){_FILLER}{_ASK}"
-    r"|\b(?:only|just)\s+"
-    r"(?:answer|explain|describe|plan|list|tell|report|read|look|check|review|analy[sz]e|summari[sz]e)\b"
-    r"|\b(?:answer|explain|plan|review|analy[sz]e)\s+only\b"
+    f"|\\b(?:{_ONLY_VERB})"
     r"|\b(?:do\s+not|don't)\s+(?:(?:change|modify|edit|touch)\s+(?:anything|any\s+(?:code|files?)|the\s+code(?:base)?)"
     r"|make\s+(?:any\s+)?changes|write\s+(?:any\s+)?code)\b"
     f"{_PART}"
@@ -349,11 +495,14 @@ _ONLY = re.compile(
     r"|\bno\s+(?:code\s+)?changes\b"
     f"{_PART}"
     r"|\b(?:make|write|create|draft)\s+(?:me\s+)?(?:a|the)\s+plan\b"
+    f"{_PLAN_END}"
     r"|\b(?:erstell|mach|schreib|entwirf)\w*\s(?:mir\s)?(?:(?:bitte|zuerst|erst|erstmal|einmal)\s){0,3}"
     r"(?:einen|den)\s+plan\b"
-    r"|\bnur\s+"
-    r"(?:antworten|erklären|beschreiben|planen|auflisten|lesen|prüfen|analysieren|zusammenfassen|einen\s+plan)\b"
-    r"|\b(?:erklär|beschreib|analysier|prüf|lies|plan)\w*\s+(?:mir\s+)?nur\b"
+    f"{_PLAN_END}"
+    r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)\s"
+    f"{_FILLER}{_PLAN_VERB}{_PLAN}"
+    r"|(?:^|[.;:!?,]\s)(?:bitte\s)?(?:(?:kannst|könntest|würdest|magst)\sdu|könnt\sihr)\s"
+    f"{_DE_UNJOINED}{{0,40}}?\\b{_DE_PLAN}{_DE_ALONE}"
     r"|\bändere\s+nichts\b"
     f"{_TEIL}"
     r"|\bkeine\s+änderungen?\b"
@@ -373,7 +522,8 @@ is one of the six recognised classes:
    Fehler erklären?", "please explain the failure.", "tell me why the build failed.", `_ASK`);
 3. a stop that ends its clause ("stop", "please stop here", "hör sofort auf", "brich ab", "that's enough, stop", not
    "stop waiting for develop and finish the pull request");
-4. only/just with answer, explain, plan, review or read ("just explain the failure", "analysiere nur den Fehler");
+4. only/just with answer, explain, plan, review or read ("just explain the failure", "analysiere nur den Fehler";
+   exactly these verbs, `_ONLY_VERB`);
 5. a plan request, also in a request form ("make a plan", "bitte erstelle zuerst einen Plan", "can you make a plan?",
    "kannst du einen Plan machen?");
 6. a ban of all change or work ("do not change anything", "don't implement it yet", "setze es noch nicht um", "no code

@@ -15,7 +15,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import OPEN_PULL_GUARD, PULL_SUPERVISION
+from agent_hub.features import OPEN_PULL_GUARD, PULL_SUPERVISION, RECORDS_DECIDE
 from agent_hub.jobs import Job
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.records import kinds
@@ -40,6 +40,8 @@ def sweep(context: Any) -> dict[str, int]:
     # the notice record of each order and count (`store`, "Records"), while `pull_records` and `pull_records_notice`
     # are on
     records = kinds.level(context.config.features, "notice")
+    # the Review 2 of the head is its review record while the records decide, its comment otherwise (`Pull.decides`)
+    decides = context.config.features.enabled(RECORDS_DECIDE)
     now = context.clock()
     with transaction(context.pool) as connection:
         pulls = store.candidates(connection, SWEEP_LIMIT, _after[0])
@@ -59,6 +61,7 @@ def sweep(context: Any) -> dict[str, int]:
                     effects=effects,
                     supervision=supervision,
                     records=records,
+                    decides=decides,
                 )
         except Exception:  # one pull request's failure is logged and never stops the others' decisions
             LOG.exception("openpulls.sweep repo=%s number=%d failed", repo_id, number)

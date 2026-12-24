@@ -405,8 +405,9 @@ def _move_tasks(
     return len(moved)
 
 
-def final_status(connection: Connection, topic: UUID | None, status: UUID | None) -> UUID | None:
-    """The status a task of `topic` that holds `status` stands in, by the stored configuration alone (the invariant
+def final_status(connection: Connection, org: UUID, topic: UUID | None, status: UUID | None) -> UUID | None:
+    """The status a task of `topic` of the organization `org` that holds `status` stands in, by the stored
+    configuration alone (the invariant
     of ADR-906 section 1, "A status that goes"): a live status of the topic's workflow is itself; an archived one is
     its `move_to`; a status of another workflow - the topic was given another one - is what the topic's `mapping`
     names for it; anything else, and null, is the default status of the task's category (null). The writes of the
@@ -416,8 +417,8 @@ def final_status(connection: Connection, topic: UUID | None, status: UUID | None
     no row, which the foreign key of the task's row excludes - finds no row: the default status."""
     found = connection.execute(
         "SELECT s.workflow_id, s.archived_at, s.move_to, w.workflow_id, w.mapping FROM hub.workflow_status s"
-        " LEFT JOIN hub.topic_workflow w ON w.topic_id = %s WHERE s.id = %s",
-        (topic, status),
+        " LEFT JOIN hub.topic_workflow w ON w.org_id = %s AND w.topic_id = %s WHERE s.id = %s",
+        (org, topic, status),
     ).fetchone()
     if found is None:
         return None
@@ -437,7 +438,8 @@ def continue_moves(connection: Connection, now: datetime, effects: Effects) -> i
     admin of the change as its actor. The number of tasks moved; 0: nothing is left."""
     found = connection.execute(
         "SELECT t.topic_id, s.id, s.org_id FROM hub.workflow_status s"
-        " JOIN hub.task t ON t.status_id = s.id JOIN hub.topic_workflow w ON w.topic_id = t.topic_id"
+        " JOIN hub.task t ON t.status_id = s.id"
+        " JOIN hub.topic_workflow w ON w.org_id = t.org_id AND w.topic_id = t.topic_id"
         " WHERE s.archived_at IS NOT NULL AND w.workflow_id = s.workflow_id ORDER BY s.id, t.id LIMIT 1"
     ).fetchone()
     cause = STATUS_ARCHIVED
@@ -445,26 +447,26 @@ def continue_moves(connection: Connection, now: datetime, effects: Effects) -> i
         cause = WORKFLOW_CHANGE
         found = connection.execute(
             "SELECT t.topic_id, t.status_id, s.org_id FROM hub.task t JOIN hub.workflow_status s ON s.id = t.status_id"
-            " JOIN hub.topic_workflow w ON w.topic_id = t.topic_id"
+            " JOIN hub.topic_workflow w ON w.org_id = t.org_id AND w.topic_id = t.topic_id"
             " WHERE s.workflow_id IS DISTINCT FROM w.workflow_id ORDER BY t.id LIMIT 1"
         ).fetchone()
     if found is None:
         return 0
     topic, status, org = found
     _lock_org(connection, org)
-    target = final_status(connection, topic, status)
+    target = final_status(connection, org, topic, status)
     if target == status:
         # a request moved the group meanwhile and left nothing to do here
         return 0
     actor = connection.execute(
         "SELECT COALESCE(CASE WHEN w.workflow_id = s.workflow_id THEN s.archived_by END, w.updated_by)"
-        " FROM hub.workflow_status s JOIN hub.topic_workflow w ON w.topic_id = %s WHERE s.id = %s",
-        (topic, status),
+        " FROM hub.workflow_status s JOIN hub.topic_workflow w ON w.org_id = %s AND w.topic_id = %s WHERE s.id = %s",
+        (org, topic, status),
     ).fetchone()
     return _move_tasks(
         connection,
-        "topic_id = %s AND status_id = %s",
-        (topic, status),
+        "org_id = %s AND topic_id = %s AND status_id = %s",
+        (org, topic, status),
         target,
         cause=cause,
         user=cast(tuple[UUID], actor)[0],
@@ -557,8 +559,9 @@ def put_workflow(
             connection,
             # only the tasks of the topics that use this workflow: a task of a topic given another workflow goes
             # where that topic's mapping says (`final_status`), which the archive does not change
-            "status_id = %s AND topic_id IN (SELECT topic_id FROM hub.topic_workflow WHERE workflow_id = %s)",
-            (status, workflow),
+            "org_id = %s AND status_id = %s"
+            " AND topic_id IN (SELECT topic_id FROM hub.topic_workflow WHERE org_id = %s AND workflow_id = %s)",
+            (org, status, org, workflow),
             target,
             cause=STATUS_ARCHIVED,
             user=user,
@@ -585,7 +588,7 @@ def _waiting(connection: Connection, workflow: UUID, statuses: Sequence[UUID]) -
     """Whether a task of a topic that uses `workflow` still holds one of the archived `statuses` (its move waits for
     the job)."""
     found = connection.execute(
-        "SELECT 1 FROM hub.task t JOIN hub.topic_workflow w ON w.topic_id = t.topic_id"
+        "SELECT 1 FROM hub.task t JOIN hub.topic_workflow w ON w.org_id = t.org_id AND w.topic_id = t.topic_id"
         " WHERE t.status_id = ANY(%s) AND w.workflow_id = %s LIMIT 1",
         (list(statuses), workflow),
     ).fetchone()
@@ -607,13 +610,16 @@ def _repoint(connection: Connection, workflow: UUID, going: Mapping[UUID, UUID |
         return
     names = {str(status): None if target is None else str(target) for status, target in going.items()}
     found = connection.execute(
-        "SELECT topic_id, mapping FROM hub.topic_workflow WHERE workflow_id = %s"
+        "SELECT org_id, topic_id, mapping FROM hub.topic_workflow WHERE workflow_id = %s"
         " AND EXISTS (SELECT 1 FROM jsonb_each_text(mapping) e WHERE e.value = ANY(%s)) FOR UPDATE",
         (workflow, list(names)),
     ).fetchall()
-    for topic, mapping in found:
+    for org, topic, mapping in found:
         renamed = {key: names.get(value, value) if value is not None else None for key, value in mapping.items()}
-        connection.execute("UPDATE hub.topic_workflow SET mapping = %s WHERE topic_id = %s", (Jsonb(renamed), topic))
+        connection.execute(
+            "UPDATE hub.topic_workflow SET mapping = %s WHERE org_id = %s AND topic_id = %s",
+            (Jsonb(renamed), org, topic),
+        )
 
 
 def _archived_at(archived: bool, stored: datetime | None, now: datetime) -> datetime | None:
@@ -835,13 +841,15 @@ def archive_resolution(
 # --- what the hub holds about a topic ---
 
 
-def topic_workflow(connection: Connection, topic: UUID | None, lock: str = "") -> UUID | None:
-    """The own workflow the topic uses; None: the built-in default workflow (no topic, no row, or a row without
-    one). `lock` holds the topic's row (` FOR SHARE`)."""
+def topic_workflow(connection: Connection, org: UUID, topic: UUID | None, lock: str = "") -> UUID | None:
+    """The own workflow the topic of the organization `org` uses; None: the built-in default workflow (no topic, no
+    row, or a row without one). A topic ref is unique only within its organization (ADR-906 section 1, "A topic's
+    identity"): another organization's topic with the same ref is another topic. `lock` holds the topic's row
+    (` FOR SHARE`)."""
     if topic is None:
         return None
     found = connection.execute(
-        f"SELECT workflow_id FROM hub.topic_workflow WHERE topic_id = %s{lock}", (topic,)
+        f"SELECT workflow_id FROM hub.topic_workflow WHERE org_id = %s AND topic_id = %s{lock}", (org, topic)
     ).fetchone()
     return None if found is None else cast(UUID | None, found[0])
 
@@ -859,7 +867,8 @@ def get_topic(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dic
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    return {"topic": {**_topic_json(topic, topic_workflow(connection, topic)), "keys": topic_keys(connection, topic)}}
+    workflow = topic_workflow(connection, org, topic)
+    return {"topic": {**_topic_json(topic, workflow), "keys": topic_keys(connection, org, topic)}}
 
 
 def list_topics(
@@ -893,8 +902,10 @@ def live_statuses(connection: Connection, workflow: UUID | None) -> dict[UUID, t
     }
 
 
-def _stored_mapping(connection: Connection, topic: UUID) -> dict[str, Any]:
-    found = connection.execute("SELECT mapping FROM hub.topic_workflow WHERE topic_id = %s", (topic,)).fetchone()
+def _stored_mapping(connection: Connection, org: UUID, topic: UUID) -> dict[str, Any]:
+    found = connection.execute(
+        "SELECT mapping FROM hub.topic_workflow WHERE org_id = %s AND topic_id = %s", (org, topic)
+    ).fetchone()
     return {} if found is None else dict(found[0])
 
 
@@ -917,7 +928,7 @@ def put_topic_workflow(
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
     _lock_org(connection, org)
-    before = topic_workflow(connection, topic, " FOR UPDATE")
+    before = topic_workflow(connection, org, topic, " FOR UPDATE")
     for held in sorted(found for found in {before, workflow} if found is not None):
         locked = _lock_workflow(connection, held)
         if held == workflow and (locked is None or locked[0] != org or locked[2] is not None):
@@ -940,8 +951,8 @@ def put_topic_workflow(
         workflow is not None
         and connection.execute(
             "SELECT 1 FROM hub.task t JOIN hub.workflow_status s ON s.id = t.status_id"
-            " WHERE t.topic_id = %s AND s.workflow_id = %s LIMIT 1",
-            (topic, workflow),
+            " WHERE t.org_id = %s AND t.topic_id = %s AND s.workflow_id = %s LIMIT 1",
+            (org, topic, workflow),
         ).fetchone()
     ):
         # the topic goes back to a workflow some of its tasks still wait to leave: under it their status would read
@@ -951,21 +962,25 @@ def put_topic_workflow(
     # in one go had taken the task before this change (its final status under the old configuration) is what the
     # request maps - so a task that still waits for an earlier change of the topic or for an archive of the old
     # workflow ends where it had ended if every move had been made at once (`final_status`).
-    candidates = sorted({*old, *(UUID(key) for key in _stored_mapping(connection, topic))})
+    candidates = sorted({*old, *(UUID(key) for key in _stored_mapping(connection, org, topic))})
     holding: list[UUID] = [
         row[0]
         for row in connection.execute(
-            "SELECT DISTINCT status_id FROM hub.task WHERE topic_id = %s AND status_id = ANY(%s)", (topic, candidates)
+            "SELECT DISTINCT status_id FROM hub.task WHERE org_id = %s AND topic_id = %s AND status_id = ANY(%s)",
+            (org, topic, candidates),
         ).fetchall()
     ]
     stored_map: dict[UUID, UUID | None] = {}
     for status in sorted({*targets, *holding}):
-        before_move = final_status(connection, topic, status)
+        before_move = final_status(connection, org, topic, status)
         stored_map[status] = None if before_move is None else targets.get(before_move)
+    # the row of the topic of this organization: another organization's topic with the same ref has its own row
+    # (`(org_id, topic_id)`, ADR-906 section 1, "A topic's identity"), which this neither reads nor refuses on
     connection.execute(
         "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, mapping, updated_by, updated_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (topic_id) DO UPDATE SET workflow_id = EXCLUDED.workflow_id,"
-        " mapping = EXCLUDED.mapping, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at",
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, topic_id) DO UPDATE"
+        " SET workflow_id = EXCLUDED.workflow_id, mapping = EXCLUDED.mapping, updated_by = EXCLUDED.updated_by,"
+        " updated_at = EXCLUDED.updated_at",
         (
             topic,
             org,

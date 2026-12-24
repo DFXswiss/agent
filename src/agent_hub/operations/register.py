@@ -87,11 +87,20 @@ registration runs in one transaction:
      switch `pull_records` is on: a `review.verdict` whose registration names `review_record` is `rejected` with
      `params_invalid` and its reason (`review_record: {refused}`) when the facts break the closed lists and limits, the
      head is not the one the hub keeps, the session's task has no link of the pull request, or a review record of the
-     same run exists for the head; for a repository that is no listed, coordinated core repository of the organization
-     (`not_core`) or a pull request the hub keeps no row of (`not_kept`) the verdict is accepted as without the field
-     and answers that reason, storing nothing; an accepted one with a record stores it and its findings (step 5) and
-     answers `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`),
-     which a repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
+     same run exists for the head, and while `finding_classes` and `task_todos` are on when a finding names a to-do to
+     open again that is no done to-do of the responsible task (`finding`) or the to-dos would pass the task's limit
+     (`open_todos_limit`); the responsible task's row is held with the session's task, both in one statement in the
+     order of their IDs (`review_records.responsible`, `agent_hub.records.review.held_tasks`), and when the held row
+     of the pull request then names another responsible task the registration is `503 unavailable` with `Retry-After`
+     (`errors.busy`), stores nothing and is sent again by the runner; for a repository that is
+     no listed, coordinated core repository of the organization (`not_core`; outside the core repositories, while
+     `pull_records_all_repositories` is on, a pull request without a row of `hub.pull_record_pull` or a session of
+     another task than the row's) or a pull request the hub keeps no row of (`not_kept`) the verdict is accepted as
+     without the field and answers that reason, storing nothing; an accepted
+     one with a record stores it, its findings and, while both switches are on, the to-dos they open in the list of
+     the task responsible for the pull request (step 5, `agent_hub.records.review.store_review`) and answers
+     `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`), which a
+     repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
      with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`;
    - H3g a local CI record (docs/platform/pull-request-records.md, "The local CI record",
      `agent_hub.operations.local_ci_records`), only while the switches `pull_records` and `pull_records_local_ci` are
@@ -216,6 +225,7 @@ child, its `session`/`task` frames and the `session.start` hint).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -294,14 +304,15 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import device_json
-from agent_hub.records import contained, outside
+from agent_hub.records import contained, outside, review
 from agent_hub.records import operations as todo_ops
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import TaskRow, lock_task
+from agent_hub.sessions.taskstate import TaskRow, lock_task, lock_tasks
 from agent_hub.tasks import requests
 
+LOG = logging.getLogger("agent_hub.operations.register")
 Connection = psycopg.Connection[Any]
 OperationType = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z_]*(\.[a-z][a-z_]*)+$", max_length=64)]
 Epoch = Annotated[int, Field(ge=1, le=2**31 - 1)]
@@ -342,6 +353,25 @@ CHILD_VERSION_REFUSAL = "workvm_unavailable"
 version and no other device takes the child (KONZEPT E-89, `agent_hub.operations.placement.below_minimum`): an
 existing code of the closed list that an older runner reads, and that says what is true for the session - no place
 for the request now, ask again later. It wins over `CHILD_MODEL_REFUSAL`: updating the runner settles both."""
+CHILD_CAPACITY_REFUSAL = "workvm_unavailable"
+"""The error code of a `subagent.request` denied because no usable eligible device has room for the child now and the
+child cannot wait for a device: the parent's runner has not announced `capacity.move` or no other active device of the
+workgroup did (rule E-92, `agent_hub.operations.placement.Waits`, only while the hub switch `child_anywhere` is on; a
+reviewer of its own program, ADR-1882, falls back in `_review_fallback` instead): the same existing code of the closed
+list as `CHILD_VERSION_REFUSAL`, read by every runner, and what is true - no place for a work VM of the child now, ask
+again later. No full or ineligible device is named instead."""
+TASK_LIVE_REFUSAL = "limit_exceeded"
+"""The error code of a `subagent.request` denied because no usable eligible device has room for the child now and its
+task holds as many sessions that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows
+(`agent_hub.operations.placement.Waits.full`, only while the hub switch `child_anywhere` is on): the code of every
+subagent limit of the hub (ADR-088 section 2, check H4, `agent_hub.operations.limits.subagent_limit`), which every
+runner answers with the sentence that names the subagent limits and their settings
+(`agent_runner.subagents.limits.denied_message`) and the task's attention shows as `limit_reached`."""
+DEVICE_WAITING_REFUSAL = "limit_exceeded"
+"""The error code of a `subagent.request` denied because no usable eligible device has room for the child now and as
+many first children of the sessions of its parent's device wait without a device as the hub setting
+`AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows (`agent_hub.operations.placement.Waits.full` naming that setting, only
+while the hub switch `child_anywhere` is on): the code of every subagent limit, as `TASK_LIVE_REFUSAL`."""
 
 
 class DedupeRequest(Strict):
@@ -1271,7 +1301,9 @@ def _review_fallback(
     found = _review_decision(connection, request, task, held, known.features, now=now)
     if isinstance(found, combinations.Combination):
         device = _place(connection, task, parent, request, now=now, reviewer=found)
-        if device is not None:
+        # a reviewer of its own program never waits for a device (`placement.Waits`, never routable for it): no device
+        # now is `no_device`, as without the hub switch `child_anywhere`
+        if isinstance(device, UUID):
             _placed()[request.operation_id] = device
             return request
         found = _no_device(request)
@@ -1328,15 +1360,18 @@ def _device_facts(
     *,
     now: datetime,
     switches: Switches = OFF,
+    responsible: UUID | None = None,
 ) -> tuple[frozenset[str], RegistrationRequest, readying.Decision | None, review_records.Decision | None]:
     """The features the parent's device announced (one statement with its runner version), the request as the hub
     decides it (`_review_fallback`, ADR-1882 amendment of 2026-12-23), the decision of H3e (`_ready_decision`) and the
-    one of the record the registration names (`_record_decision`), each decided once and reused for the refusal and
-    the answer (ADR-1191)."""
+    one of the record the registration names (`_record_decision`; `responsible` the task H3f holds beside the
+    session's, `review_records.responsible`), each decided once and reused for the refusal and the answer (ADR-1191)."""
     announced, running = features_and_version(connection, parent.device_id)
     decided = _review_fallback(connection, request, task, parent, now=now, announced=announced)
     readied = _ready_decision(connection, decided, task, announced, running, switches=switches)
-    recorded = _record_decision(connection, decided, task, parent, switches=switches, running=running, now=now)
+    recorded = _record_decision(
+        connection, decided, task, parent, switches=switches, running=running, now=now, responsible=responsible
+    )
     return announced, decided, readied, recorded
 
 
@@ -1349,6 +1384,7 @@ def _record_decision(
     switches: Switches,
     running: int | None,
     now: datetime,
+    responsible: UUID | None = None,
 ) -> review_records.Decision | None:
     """The decision on the one record a registration names (`RegistrationRequest.records`), by its kind: H3f
     (`review_records.decide`, a review record, only with `pull_records`), H3g (`local_ci_records.decide`, a local CI
@@ -1368,6 +1404,7 @@ def _record_decision(
             task=task.id,
             session=session,
             now=now,
+            held=responsible,
         ),
         lambda: local_ci_records.decide(
             connection,
@@ -1558,12 +1595,16 @@ def _child_placement(
     decision: tuple[str, str | None],
     *,
     now: datetime,
-) -> tuple[str, str | None, UUID | None]:
+) -> tuple[str, str | None, UUID | placement.Waits | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
-    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); every
-    other decision unchanged, without a device. A reviewer of the preferred Review 2 model takes the device
-    `_review_fallback` found for it (one that runs its program, else it fell back before the checks)."""
+    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); one with
+    no usable eligible device with room that cannot wait for one (`placement.Waits`, not `routable`, only while the
+    hub switch `child_anywhere` is on: the parent's runner cannot follow a child elsewhere or no other device could
+    take it) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner
+    version), a routable one is accepted and waits without a device; every other decision unchanged, without a
+    device. A reviewer of the preferred Review 2 model takes the device `_review_fallback` found for it (one that runs
+    its program, else it fell back before the checks)."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
@@ -1574,10 +1615,19 @@ def _child_placement(
         if reviewer is not None
         else _place(connection, task, parent, request, now=now, reviewer=None)
     )
-    if device is None:
+    if device is None or (isinstance(device, placement.Waits) and not device.routable):
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
         old = placement.below_minimum(connection, parent.device_id)
-        return "denied", CHILD_VERSION_REFUSAL if old else CHILD_MODEL_REFUSAL, None
+        if old:
+            return "denied", CHILD_VERSION_REFUSAL, None
+        if isinstance(device, placement.Waits) and device.full is not None:
+            # a subagent limit of the hub's settings (ADR-088 section 2): the runners know the one code, the hub's log
+            # names the setting reached
+            LOG.info("subagent.limit_reached operation=%s setting=%s", request.operation_id, device.full)
+            by_task = device.full == placement.TASK_LIVE
+            return "denied", TASK_LIVE_REFUSAL if by_task else DEVICE_WAITING_REFUSAL, None
+        # rule E-92: no full or ineligible device is named for want of one, and this parent cannot wait elsewhere
+        return "denied", CHILD_MODEL_REFUSAL if device is None else CHILD_CAPACITY_REFUSAL, None
     return state, error_code, device
 
 
@@ -1589,7 +1639,7 @@ def _place(
     *,
     now: datetime,
     reviewer: combinations.Combination | None,
-) -> UUID | None:
+) -> UUID | placement.Waits | None:
     """The child's device (`children.child_device`) for the request's model, with the reviewer's own program."""
     return children.child_device(
         connection,
@@ -1955,6 +2005,20 @@ def _audit_decision(
     return person, worked
 
 
+def _held_tasks(
+    connection: Connection, request: RegistrationRequest, session: _Session, *, switches: Switches
+) -> tuple[TaskRow, UUID | None]:
+    """The session's task held for the registration, and with it, in one statement in the order of their IDs, the task
+    responsible for a reviewed pull request whose findings open to-dos there (H3f, ADR-2294 point 6;
+    `review_records.responsible`, `review.held_tasks`), with that task's ID (None when none is held beside it)."""
+    responsible = review_records.responsible(
+        connection, request.type, request.review_record, switches=switches, org=session.org_id
+    )
+    own = UUID(str(session.task_id))
+    tasks = lock_tasks(connection, review.held_tasks(own, responsible))
+    return cast(TaskRow, tasks.get(own)), responsible
+
+
 def register(
     connection: Connection,
     device: UUID,
@@ -2014,7 +2078,7 @@ def register(
     if inserted is None:
         return _replay(connection, request, stored.id, session, now, switches=switches, origin=origin)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
-    task = cast(TaskRow, lock_task(connection, session.task_id))
+    task, responsible = _held_tasks(connection, request, session, switches=switches)
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
     marks.refuse_operation(connection, task.id)
     state_row = cast(
@@ -2030,7 +2094,7 @@ def register(
     # ADR-1882 amendment of 2026-12-23: a reviewer whose preferred model cannot be used for the task runs the base's
     # `review2_model`; every check below judges the request on that model
     announced_now, request, readied, recorded = _device_facts(
-        connection, request, task, parent, now=now, switches=switches
+        connection, request, task, parent, now=now, switches=switches, responsible=responsible
     )
     state, error_code, held, by_record = _decide(
         connection,
