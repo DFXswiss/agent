@@ -13,6 +13,7 @@
 | [platform-web](../.github/workflows/platform-web.yml) | — | — | — | 05:54 |
 | [platform-web-e2e](../.github/workflows/platform-web-e2e.yml) | — | — | — | — |
 | [platform-hub-volume](../.github/workflows/platform-hub-volume.yml) | — | — | — | — |
+| [heavy-results](../.github/workflows/heavy-results.yml) | — | — | — | — |
 | agent-core: [DEV](../.github/workflows/agent-core-dev.yaml), [PRD](../.github/workflows/agent-core-prd.yaml) | — | — | — | — |
 | Cancel: [ci cancel](../.github/workflows/ci-cancel.yml), [nothing](../.github/workflows/ci-cancel-nothing.yml) | — | — | — | — |
 | Cancel link: [test](../.github/workflows/ci-cancel-test.yml) | — | — | — | — |
