@@ -253,6 +253,15 @@ def test_a_covered_open_link_the_hub_booked_alone_is_read_once_the_assignment_dr
     handed(monkeypatch, [])
     hub = ObligedHub()
     monkeypatch.setattr(watch, "assignment", unasked)
+    state_reads: list[str] = []
+    read_state = outcomes._read
+
+    async def counted(env: Any, pull: outcomes.Pull) -> tuple[str, datetime | None]:
+        """The round's read of the pull request's state (`outcomes._read`); the review facts read it apart."""
+        state_reads.append(pull.operation_id)
+        return await read_state(env, pull)
+
+    monkeypatch.setattr(outcomes, "_read", counted)
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -274,13 +283,12 @@ def test_a_covered_open_link_the_hub_booked_alone_is_read_once_the_assignment_dr
         assert "octo-org" not in uncovered
         await aged(r)
         assert await outcomes.round(env) == 1
-        assert sent_item(hub)["outcome"] == "merged"
+        assert (state_reads, sent_item(hub)["outcome"]) == ([op_id], "merged")
         assert sent_item(hub)["reviews"] == UNREAD
         assert obligations.kept(env).facts[op_id] == {"review1": "missing", "review2": "missing"}
-        read = reads(github)  # the state, and the merged head for the review facts
         assert await outcomes.round(env) == 1
         assert sent_item(hub)["reviews"] == {"review1": "missing", "review2": "missing"}
-        assert (reads(github), unread_lines(r)) == (read, [*before, uncovered])
+        assert (state_reads, unread_lines(r)) == ([op_id], [*before, uncovered])
         assert [row[0] for row in await rows(r)] == ["merged"]
 
     run10(store_dsn, github, tmp_path, body)
