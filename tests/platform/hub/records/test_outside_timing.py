@@ -61,7 +61,7 @@ SELECT {V7}, %(org)s, %(wg)s, 'example-org/repo-' || (n %% 50), n, lpad(to_hex(n
 FROM generate_series(1, %(pulls)s) n;
 INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run, passes,
   models, blockers, todos, hints)
-SELECT {V7}, %(org)s, %(wg)s, p.id, p.number, 'review', lpad(to_hex(k), 40, 'f'), gen_random_uuid(), %(task)s,
+SELECT {V7}, %(org)s, %(wg)s, p.id, p.number, 'review', lpad(to_hex(k), 40, 'f'), {V7}, %(task)s,
   %(now)s - make_interval(mins => k), 1 + k %% 2, 1, ARRAY['model-a'], 1, 1, 0
 FROM hub.pull_record_pull p CROSS JOIN generate_series(1, %(records)s) k
 WHERE p.org_id = %(org)s;

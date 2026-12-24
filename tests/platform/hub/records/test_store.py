@@ -1037,8 +1037,9 @@ def test_every_statement_reads_by_key_or_one_index_range(
 ) -> None:
     """ADR-1191: every read and every guarded write of the storage is served by an index in the order it needs - no
     scan of a table, no sort; no call of the hub runs them yet, so no call changes. The pull request has records of
-    many earlier heads and the task many done to-dos, so the planner sees tables where the range of one head is small
-    and the range of the task is not: on an almost empty table every index costs the same and the plan says nothing."""
+    many earlier heads, the task many done to-dos and the organization many tasks, so the planner sees tables where the
+    range of one head is small and the ranges of the task and of the organization are not: on an almost empty table
+    every index costs the same and the plan says nothing."""
     writer.execute(
         "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, at) SELECT gen_random_uuid(),"
         " %s, %s, %s, %s, 'notice', lpad(to_hex(n), 40, '0'), %s FROM generate_series(1, 400) AS n",
@@ -1050,7 +1051,12 @@ def test_every_statement_reads_by_key_or_one_index_range(
         " 'session', %s, %s, 'done', %s, %s, %s, %s, %s FROM generate_series(1, 400) AS n",
         (scene.org, scene.wg, scene.task, scene.session, NOW, NOW, scene.repo, NUMBER, HEAD, scene.session),
     )
-    owner.execute("ANALYZE hub.pull_record, hub.task_todo_item")
+    writer.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT gen_random_uuid(), %s, %s, gen_random_uuid(), 'working', %s, %s, %s FROM generate_series(1, 400)",
+        (scene.org, scene.wg, NOW, NOW, NOW),
+    )
+    owner.execute("ANALYZE hub.pull_record, hub.task_todo_item, hub.task")
     with writer.transaction():
         for setting in ("enable_seqscan", "enable_bitmapscan"):
             writer.execute(f"SET LOCAL {setting} = off")
