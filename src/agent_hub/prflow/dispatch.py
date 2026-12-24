@@ -34,7 +34,8 @@ and otherwise sends the dispatches of `live.GitHubWriter` - each light workflow 
 with the inputs `head`, `pr` and, where the workflow takes it, `base` - through the provider's role
 `coordinator` and its existing operation `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata` and `contents`
 read), whose client meters every answer in the hub's meter; no new App, key, secret, permission or variable. A
-recovery of a repository whose retries are a person's (`light.manual_retry`) is refused `manual_retry`, GitHub's
+recovery of a repository whose retries are a person's (`light.manual_retry`) is refused `manual_retry` - but the second
+start of a light run that only its time limit ended (`plan.TIME_LIMIT`, switch `hub_leads_pulls`) -, GitHub's
 refusal `github_<status>` and a provider's failure its code; each is recorded with the intent's run and shown with it.
 A start without light workflows never gets that far: the job holds it before the claim (below). No GitHub call happens
 in a request path (KONZEPT E-88, E-93): only this job calls, from the hub.

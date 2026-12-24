@@ -37,6 +37,10 @@ them:
   carried out: one dispatch more, also when a run of the head was seen before and is gone (cancelled or deleted). A
   second wait of `CI_WAIT_SECONDS` after the recovery was carried out asks a person (`ask`, `ci_lost`) instead of
   dispatching again; a recovery that is recorded but not carried out yet is waited for, never asked about.
+  While the hub leads every pull request (`Done.leads`, switch `hub_leads_pulls`) and the records decide, a red head
+  that only the time limit of its light jobs ended (`Assessment.light_timed_out`) gets one `ci_recover` of its own, with
+  the detail `reason` = `TIME_LIMIT`, also in a repository whose other retries are a person's (`light.manual_retry`);
+  a head still red `RERUN_WAIT_SECONDS` after it is fixed as before.
   The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
   (`View.cycle`) in their attempt, and every `ci_cancel` in its detail `cycle`: a pull request closed (its runs
   cancelled) and reopened on the same head gets a new dispatch, recovery and cancel at its next close.
@@ -117,6 +121,9 @@ WRITES: frozenset[IntentKind] = frozenset(
 RECORDS = "records"
 """The mark of the start of the light checks while the review records decide: a component of the attempt of
 `ci_dispatch`, `ci_recover` and the `ask` of `ci_lost`, and the detail of the two writes (module docstring)."""
+TIME_LIMIT = "time_limit"
+"""The detail `reason`, and a component of the attempt, of the `ci_recover` that starts a light run once more which only
+its time limit ended (module docstring); it is no recovery of a lost start (`Done.recovered`)."""
 RECORDS_WRITES: frozenset[IntentKind] = frozenset({"ci_dispatch", "ci_recover"})
 """The writes the hub carries out itself while the review records decide (`hub_starts`, `prflow.dispatch`); every
 other write stays behind `hub_pr_live` (`prflow.live`)."""
@@ -151,6 +158,8 @@ class Assessment:
     not the failure of an older head); the engine reports a run still going as `pending`."""
     light_red_after_rerun: bool = False
     """The red light state comes from an attempt newer than the hub's re-run of the head."""
+    light_timed_out: bool = False
+    """The light state is `failed` only because the time limit of its jobs ended them (`facts.time_limited`)."""
     fork_approval_allowed: bool = False
     """The held runs of the fork's head may be approved (`ci_approve`): the head is a fork's, the repository's trusted
     guard configuration enables `workflow_approval`, the local report gate holds and the review rule of Ready holds, as
@@ -203,6 +212,11 @@ class Done:
     records: bool = False
     """The review records decide (switch `records_decide`): the start of the light checks is planned with the mark
     `RECORDS`, and `dispatched_at` and `recovered` name only the marked dispatches (`store.read_done`)."""
+    leads: bool = False
+    """The hub leads every pull request (switch `hub_leads_pulls`): a light run that only its time limit ended is
+    started once more (`TIME_LIMIT`); false, every plan is as before."""
+    restarted_at: datetime | None = None
+    """When that second start of the view's head in the view's open cycle was carried out; None while it was not."""
 
 
 @dataclass(frozen=True)
@@ -408,7 +422,10 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
 
 
 def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
-    """A red light check: re-run once, then fix only once the re-run is red again or had its time (ADR-1467 §2)."""
+    """A red light check: re-run once, then fix only once the re-run is red again or had its time (ADR-1467 §2); one
+    that only its time limit ended is started once more first while the hub leads (`_restarted`)."""
+    if _restarted(view, assessment, done, now, want):
+        return
     if light.manual_retry(view.repo) or light.platform_runs(view.repo):
         want("fix_checks")  # a check of the platform is no GitHub run to re-run (`light.PLATFORM`)
         return
@@ -421,6 +438,19 @@ def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _W
     waited = done.rerun_at is not None and now - done.rerun_at >= timedelta(seconds=RERUN_WAIT_SECONDS)
     if assessment.light_red_after_rerun or waited or not assessment.light_rerunnable:
         want("fix_checks")
+
+
+def _restarted(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> bool:
+    """The second start of a light run that only its time limit ended (module docstring, `ci_recover`): planned once per
+    head and open cycle, then waited for until `RERUN_WAIT_SECONDS` after it was carried out; False when it is not
+    wanted, or had its time and the head is still red."""
+    if not (done.leads and done.records and assessment.light_timed_out) or light.platform_runs(view.repo):
+        return False
+    attempt = f"{cycle_attempt(view)}{RECORDS}{TIME_LIMIT}"
+    if intent_key(view.repo, view.number, view.head_sha, "ci_recover", attempt) not in done.keys:
+        want("ci_recover", attempt=attempt, cycle=str(view.cycle), reason=TIME_LIMIT, **{RECORDS: "true"})
+        return True
+    return done.restarted_at is None or now - done.restarted_at < timedelta(seconds=RERUN_WAIT_SECONDS)
 
 
 class _Want(Protocol):

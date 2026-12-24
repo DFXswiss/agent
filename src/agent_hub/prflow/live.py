@@ -32,8 +32,9 @@ Each intent is carried out at most once:
    pull request left or a closed pull request, is `stale` the other way round, once the pull request is open at that
    head again. A `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun` or `ci_approve` is decided on the
    assessment of the head, so the job asks the assessor (`jobs.ASSESSOR`, the hub's own facts) again (`RECHECK`):
-   Ready needs `ready_allowed`, a draft hold a hold, a dispatch or recovery a clean Review 1 and missing light checks,
-   a re-run failed light checks, the approval of a fork's held runs `fork_approval_allowed`. An
+   Ready needs `ready_allowed`, a draft hold a hold, a dispatch or recovery a clean Review 1 and missing light checks
+   (a recovery also light checks that only their time limit ended, `_recoverable`), a re-run failed light checks, the
+   approval of a fork's held runs `fork_approval_allowed`. An
    assessment of exactly the head that refuses makes the intent `stale`; without one (the facts are not fresh, the
    assessor failed or answered another head) nothing is recorded and the intent is tried again by the next pass,
    until `LIVE_WINDOW` ends (`deferred`). A stale intent is recorded at once; any other is claimed (`claimed`), and
@@ -85,7 +86,7 @@ from agent_hub.jobs import Job
 from . import store
 from .assessors import Assessor
 from .facts import FactsAssessor
-from .plan import CONTEXT, WRITES, Assessment
+from .plan import CONTEXT, TIME_LIMIT, WRITES, Assessment
 
 LOG = logging.getLogger("agent_hub.prflow")
 ORG_REFUSED = "org_not_authorized"
@@ -117,11 +118,17 @@ def _light_missing(assessment: Assessment) -> bool:
     return assessment.review1 == "clean" and assessment.light == "missing"
 
 
+def _recoverable(assessment: Assessment) -> bool:
+    """The light checks are missing, or only their time limit ended them (`plan.TIME_LIMIT`)."""
+    limited = assessment.light == "failed" and assessment.light_timed_out
+    return _light_missing(assessment) or (assessment.review1 == "clean" and limited)
+
+
 RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
     "ready": lambda assessment: assessment.ready_allowed,
     "draft_hold": lambda assessment: bool(assessment.holds),
     "ci_dispatch": _light_missing,
-    "ci_recover": _light_missing,
+    "ci_recover": _recoverable,
     "ci_rerun": lambda assessment: assessment.light == "failed",
     "ci_approve": lambda assessment: assessment.fork_approval_allowed,
 }
@@ -371,7 +378,9 @@ class GitHubWriter:
             "ci_approve": self._approve,
         }
         # The planner no longer emits these intents for a manual retry. Refuse older queued writes too.
-        if write.kind in {"ci_rerun", "ci_recover"} and light.manual_retry(write.repo):
+        # The one retry that is the hub's: the second start of a run that only its time limit ended (`TIME_LIMIT`).
+        limited = write.kind == "ci_recover" and write.detail.get("reason") == TIME_LIMIT
+        if write.kind in {"ci_rerun", "ci_recover"} and light.manual_retry(write.repo) and not limited:
             raise WriteRefused("manual_retry")
         # nor for a repository whose light checks the platform runs itself: no GitHub workflow of it is started
         if write.kind in PLATFORM_KINDS and light.platform_runs(write.repo):

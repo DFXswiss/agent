@@ -124,6 +124,8 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - An unreadable light state asks a person, and Review 2 waits for green light checks, as today.
 - An event that moves the head or changes the base clears the conflict flag, since GitHub has not judged the new pair yet.
 - `ci_recover` dispatches once more when the assessment still reports no light run `CI_WAIT_SECONDS` (600 s) after the dispatch, also when a run of the head was seen and is gone (changed by section 8); the next wait after the recovery was carried out asks a person (`ci_lost`).
+  Amended on 2026-12-24: while the switch `hub_leads_pulls` is on and the records decide, a red head that only the time limit of its light jobs ended gets one `ci_recover` of its own (detail `reason` = `time_limit`), also in DFXswiss/agent, whose other retries stay a person's.
+  A head still red `RERUN_WAIT_SECONDS` after it is fixed as before; that start is no recovery of a lost one and leads to no `ci_lost`.
 - `ready` marks a draft ready when the assessment allows it under ADR-1298.
 - `merge_request` hands a Ready pull request whose assessment allows the merge to the executor, which revalidates everything at execution.
 - Every intent has a key of the pull request, the head, the kind and the attempt, so a repeated plan records nothing twice.

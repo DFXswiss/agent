@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
+from agent_hub.features import HUB_LEADS_PULLS, Switches
+from tests.platform import feature_switches
 from tests.platform.hub.modes.conftest import (
     desk,
     fleet,
@@ -29,3 +33,10 @@ __all__ = [
     "published",
     "world",
 ]
+
+
+@pytest.fixture
+def switches() -> Switches | None:
+    """The suites of the mode a person chooses run with `hub_leads_pulls` off, which changes the steps of every head;
+    `test_leads.py` tests the switch."""
+    return feature_switches.without(HUB_LEADS_PULLS)

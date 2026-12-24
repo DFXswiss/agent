@@ -42,6 +42,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 | Agent tool, MCP `set_task_mode` | the person's agent outside the platform, or the person's hosted orchestrator (ADR-1528) | the same routes | `tool` |
 | Sentence | a session, with a quote of the verified instruction of its turn | operation `task.mode` → `PUT /v1/device/tasks/{task}/modes/{mode}` | `sentence` |
 | Passing on | an agent paired inside a session of a task that has the mode (`passes_on`), for a task it created | the person routes | `inherited` |
+| Hub | the hub itself, only `coordinator` and only while the switch `hub_leads_pulls` is on, for the responsible task of an open pull request in a core repository (ADR-1417, "The hub leads every pull request") | none (`agent_hub.coordinator.enrol`) | `hub` |
 
 - An agent whose pairing belongs to a session, other than the hosted orchestrator, gets `403 mode_needs_instruction`
   on the person routes for anything else.

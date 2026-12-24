@@ -49,7 +49,13 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import HUB_PR_LIVE, HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHESTRATION, RECORDS_DECIDE
+from agent_hub.features import (
+    HUB_LEADS_PULLS,
+    HUB_PR_LIVE,
+    HUB_PR_MERGE_HANDOFF,
+    HUB_PR_ORCHESTRATION,
+    RECORDS_DECIDE,
+)
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
@@ -104,6 +110,7 @@ def decide(
     mode: str = store.SHADOW,
     writable: Callable[[UUID], bool] | None = None,
     records: bool = False,
+    leads: bool = False,
 ) -> tuple[str, int, int]:
     """One pull request (module docstring, steps 1 to 4): its outcome, the intents recorded in `mode` and the writes
     planned. With `handed` (step 4 of ADR-1661, the switch `hub_pr_merge_handoff`), the merge requests just recorded go
@@ -111,7 +118,8 @@ def decide(
     whose organization it refuses is recorded in the mode `shadow` instead of `live`: only an organization's own
     writer carries its intents out (`live.OrgWriters.writer_of`). `records` is the switch `records_decide`: the start
     of the light checks is planned with its mark, which the hub carries out itself (`store.read_done`,
-    `plan.hub_starts`, `prflow.dispatch`)."""
+    `plan.hub_starts`, `prflow.dispatch`). `leads` is the switch `hub_leads_pulls`: a light run that only its time limit
+    ended is started once more (`plan.TIME_LIMIT`)."""
     pull = store.read_pull(connection, repo_id, number)
     if pull is None:
         return "gone", 0, 0
@@ -130,7 +138,7 @@ def decide(
         assessment, outcome = None, "assessor_failed"
     if assessment is not None and assessment.head_sha != pull.view.head_sha:
         assessment, outcome = None, "stale_assessment"
-    done = store.read_done(connection, pull, now, records=records)
+    done = store.read_done(connection, pull, now, records=records, leads=leads)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
     added = store.record_new(connection, pull, planned.intents, now, mode)
     if handed is not None:
@@ -236,6 +244,7 @@ def sweep(context: Any) -> dict[str, int]:
                     mode=mode,
                     writable=writable,
                     records=records,
+                    leads=switches.enabled(HUB_LEADS_PULLS),
                 )
         except Exception:  # one pull request's failure is logged and never stops the others' decisions
             LOG.exception("prflow.shadow repo=%s number=%d failed", repo_id, number)

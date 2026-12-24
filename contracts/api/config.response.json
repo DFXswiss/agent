@@ -490,6 +490,10 @@
         "central_images": {
           "type": "boolean",
           "description": "ML-05 of docs/platform/runner-host-inventory.md (ADR-2020 D-2020-8, contracts/changes/ML-05.md): the images of the VMs are built once by the hub's order in a build VM on an eligible runner device, kept by a central executor and fetched by every device by their address and SHA-256 (GET /v1/device/images, POST /v1/device/image-builds/{id}/report, POST /v1/platform/image-builds, GET /v1/platform/images); off, none of these routes exists and every device builds its images as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "hub_leads_pulls": {
+          "type": "boolean",
+          "description": "ADR-1417 addendum of 2026-12-24 (contracts/changes/ADR-1417.md): the hub leads every open pull request of a task in the core repositories - it switches the working mode coordinator on for the responsible task (way hub), asks for the quick checks before Review 1, orders conflicts at once and names a reason for every wait; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
