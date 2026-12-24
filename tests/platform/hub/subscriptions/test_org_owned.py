@@ -982,9 +982,9 @@ def test_a_refused_part_of_the_organizations_rotation_changes_nothing(
     assert _rotation_state(studio) == before
 
 
-ROTATION_RECORDS = records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_PRIMARY_KINDS)
+ROTATION_RECORDS = records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
 """Every record an organization can hold: its subscriptions, its `github` records and one primary record per kind of
-`records.ORG_PRIMARY_KINDS`, which every rotation must carry."""
+`records.ORG_SINGLE_KINDS` (its KAS login included), which every rotation must carry."""
 
 
 def test_the_organizations_rotation_takes_every_record_the_organization_can_hold(desk: Any) -> None:

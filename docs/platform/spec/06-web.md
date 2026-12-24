@@ -250,7 +250,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: its full list: every conversation, read page by page from the hub (§6.3)
   - Right: org:member
 - Route: `/o/:org/messages/:member`
-  - Screen: one conversation: the newest ten messages and the composer (§6.3)
+  - Screen: one conversation: the newest five messages (`MESSAGES_SHOWN`, C2) and the composer (§6.3)
   - Right: org:member
 - Route: `/o/:org/messages/:member/all`
   - Screen: its full list: every message of the conversation, newest first (§6.3)
@@ -382,7 +382,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the refusals and limits of one own subscription, reached from its third level on the full list: every limit the hub made of it, newest first, with what ended it, 50 at a time with "Load more", search and the filters kind and state (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS, ADR-796)
   - Right: user
 - Route: `/subscriptions/usage`
-  - Screen: who used how much of the user's subscriptions: the figures of the people and the ten people who consumed most, the subscriptions only as each person's detail (owner decision 2026-12-11) (§4.0 "Who used how much", ADR-103)
+  - Screen: who used how much of the user's subscriptions: the figures of the people and the eight people who consumed most (`PEOPLE_SHOWN`, C2), the subscriptions only as each person's detail (owner decision 2026-12-11) (§4.0 "Who used how much", ADR-103)
   - Right: user
 - Route: `/subscriptions/usage/people`
   - Screen: its full list: every person of the period with search and order (§4.0, ADR-796)
@@ -400,7 +400,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: its full list: every subscription with search, order and filters (§8.2, ADR-796)
   - Right: user
 - Route: `/subscriptions/access`
-  - Screen: model access, credentials, model access of the organization (§8.2)
+  - Screen: model access, credentials, model access of the organization, and for an active admin the KAS login of each of its organizations (switches `org_kas` and `org_subscriptions`, §8.2)
   - Right: user
 - Route: `/o/:org/billing`
   - Screen: credit and usage of the organization (12-billing.md §9)
@@ -1252,7 +1252,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     For a chosen
     span the provider measures no quota: the sentence says the people are ordered by tokens and the bar is the share of
     all tokens.
-    Then the ten people who consumed most, in the hub's order, one row each (`subusage.people.person`): the
+    Then the eight people who consumed most, in the hub's order, one row each (`subusage.people.person`;
+    `PEOPLE_SHOWN` of `UsageOverview.tsx`: with ten rows of long display names the volume gate measured the page
+    1 390 px high on the desktop, over C2 of §12.3c): the
     name (oneself "you", a colleague by the member names of the user's organizations, an agent as its own row "Agent
     of …"), the bar with its value as text (`role="meter"`, its percentage beside it), "≈ 60 % of one subscription"
     (a dash without a measured window), and quieter the tokens and sessions.
@@ -3767,7 +3769,7 @@ The pages
 exist only while the hub has the feature `direct_messages` switched on (`GET /v1/config`); otherwise neither the routes
 nor the navigation entry nor the link in the member list exist, and a `message.direct` notification only marks itself
 read.
-Both pages are calm pages (ADR-796): a landing page with the newest ten and "Show all {n}", and a full list.
+Both pages are calm pages (ADR-796): a landing page (the newest ten conversations, or the newest five messages of one conversation) and "Show all {n}", and a full list.
 
 - **Conversations** (`/o/:org/messages`): the hub's figures (unread messages, conversations), the newest ten
   conversations (the other person's name, the hub's unread count, the number of messages, the time of the newest one,
@@ -3776,16 +3778,19 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
   The full list (`/o/:org/messages/all`) reads every page from the hub with "Load more" and has a
   search by name and an order.
 - **One conversation** (`/o/:org/messages/:member`): the hub's unread count and the time of the newest message, the
-  newest ten messages in the order of a chat, "Show all {n}", and the composer (the shared text composer: Enter sends,
-  Shift+Enter breaks the line, a counter near the limit, "Reply" on a message answers it).
+  newest five messages in the order of a chat (`MESSAGES_SHOWN`: ten message cards made the page 1 493 px high on the
+  desktop and 2 711 px on the phone in the volume gate, over C2 of §12.3c), "Show all {n}", and the composer (the
+  shared text composer: Enter sends, Shift+Enter breaks the line, a counter near the limit, "Reply" on a message
+  answers it).
   A message shows who wrote it
   ("You" or the other person's name, marked when an agent of the person signed it), "New" while the signed-in person has
   not read it, its time, the message it answers and its text; a long text shows its beginning in the line of its
-  sender and opens whole on request.
+  sender and opens whole on request; the beginning breaks into lines inside the message on a narrow phone, never wider
+  than it (C12).
   Every message is verified before it is opened (§5 of ADR-1050); one that fails
   shows "Message could not be verified", never its content.
   While the page is visible, the read position moves to the
-  newest unread message of the other person among the ten shown; the hub marks it and every older one as read.
+  newest unread message of the other person among those shown; the hub marks it and every older one as read.
   A
   refused send keeps the text; a repeat after an unknown outcome sends the same sealed message again.
   The full list
@@ -4503,7 +4508,8 @@ German addresses the person as "du" and says "Session".
   of the page "My subscriptions" with its windows on the third level; `/settings#quotas` leads there.
   OpenRouter/API-key
   spend is in monitoring (§9).
-- Credentials list with version and "Delete".
+- Credentials list with version, the time of the last change and "Delete".
+  Every row says "Version {version}, changed {time}" with the kit's time label (`TimeSentence`, ADR-796 C7: a relative time, the exact local time on demand).
   A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
   (an expired one highlighted).
@@ -4515,6 +4521,88 @@ German addresses the person as "du" and says "Session".
   heading); a settings page opened with the anchor of a section scrolls that section into view once it is on the page,
   and again while the page's lazy sections render, until the user scrolls, touches, clicks or types
   (`settings/useHashScroll.ts`).
+- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has `org_kas` on: its row says "Login {login} (the agent tool takes subscription mailboxes over with it)" and that it must move (`KasMove` of `OrgKas.tsx`).
+  - The notice (catalog `credentials.list.kas.*`): `move-needed` while the user is an active admin of an organization ("This KAS login belongs to the organization now: move it there.", and that until then only the user reads and deletes it).
+  - `no-admin` without such an organization: only an admin of the organization moves it, after storing it for the organization; the user then deletes the own one.
+  - A record that does not open here cannot be moved from here, because the move opens it with the user's key; deleting it is never the only step named.
+    `resign-first` for `author_not_writer` (the code of the row goes into `KasMove`): an earlier, replaced agent of the user may have written it, so `agent-platform credentials rotate --force` signs it again first and the move follows here.
+    That is the error catalog's repair beside it and the tool's `kas_resign_first`; only when no agent of the user wrote it is it deleted and an admin stores the organization's KAS login.
+    `unopened` for any other code: it moves with `agent-platform credentials move-kas` on a computer of the user where it opens; only otherwise is it deleted and an admin stores the organization's KAS login.
+    Both only while the user is an active admin of an organization (a move target); without one the user moves nothing, here or with the agent tool.
+    Then `resign-first-no-admin` for `author_not_writer` (the repair first, then the path of `no-admin`) and `no-admin` for any other code.
+  - "Move to the organization" moves it without the password being typed again (`moveKasToOrg`).
+    The browser opens it with the user's `CK` and seals the same body again under the organization's newest key epoch, with the same record ID and the version + 1 (`POST /v1/orgs/{org}/kas/move`).
+  - The targets are the organizations the user is an active admin of (`kasMoveTargets`).
+    The only team organization is preselected and no choice is shown.
+    Among several team organizations the choice "Organization" - one radio per organization in the shared searchable `Picker` (`ui/lists/Picker.tsx`, at most `PICKER_LIMIT` rows, a search field beyond that, "Search organizations") - starts with none chosen, and "Move to the organization" waits for the choice.
+    The names of every target are read (the profiles of all of them, as the task dashboard names all organizations, `useDirectories`), not only of the rows shown, so the search reaches each target.
+    A private organization is listed, marked as the user's private one, only as an explicit choice and never preselected.
+    A chosen organization that stops being a target before "Move to the organization" (a refreshed membership) is no fallback to the preselected one: the choice is shown again with none chosen, and the move waits for a new choice.
+    The target is named beside "Move to the organization" at all times (`credentials.list.kas.move.target`, "Moves to: {org}", a private organization marked), also while a search of the choice hides its radio or no row matches, so the move never goes to an organization the page does not show.
+    A preselected organization that was shown and then changes or disappears with a refreshed membership is never replaced silently: the choice is shown with none chosen, `credentials.list.kas.move.changed` says that the organization changed, and the move waits for an explicit choice.
+  - A refusal: `move-exists` for `409 conflict` `exists` ("This organization held a KAS login of its own when you moved yours, so nothing was moved.", in the past tense, so it stays true once that login is deleted; the user's own record stays), `move-conflict` for `version_conflict` (nothing was moved; reload and try again), else "Moving failed: {reason}".
+    A refusal belongs to the organization the move was tried for: it and its rotation command (below) show only while that organization is the target.
+    Another choice, or another organization preselected by a refreshed membership, ends both, choosing it again does not bring them back, and an answer that arrives after another organization became the target shows nothing; without any target left (the user lost the role it was tried with) the words stay and the command does not.
+    After a move the list and the organization's cards are read again.
+
+**The organization's KAS login ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) as amended on 2026-12-23).**
+Below the credentials list, "KAS login of your organizations" lists the organizations the user is an active admin of (`OrgKas.tsx`, core `core/credentials/orgkas.ts`).
+It is the shared overview of a calm landing page (`Overview` with `OverviewList`, calm rules C2 to C4): a compact row per organization for the first `OVERVIEW_LIMIT` (ten), each with its name and "Open" ("Close" while open).
+"Open" shows its card "KAS login of the organization – {organization}" below the row; a card reads its record only while it is open, and a user's only organization is its card alone, shown directly without "Open" or "Close" (a control that could not close the only card would do nothing).
+With more organizations "Show all {n}" leads to the full list `/subscriptions/access/kas` (`OrgKasAllPage`, the shared `FullListPage` with the windowed list `settings.kas`, the way back "Model access").
+It has the same rows in a window of 50 that shows the further ones on request ("{n} more entries – show") and "Search organizations" over the names: every organization is reachable in the window and by its name, since the names of every organization are read, not only of the rows shown.
+It shows only while the hub has `org_kas` and `org_subscriptions` on (`kasAdminOrgs`); nobody else sees anything of it.
+The full list is a route only then: `/subscriptions/access/kas` is a route of `org_subscriptions` whose one page names `org_kas` (`ORG_SUBSCRIPTIONS_ROUTE`, `ORG_KAS_ROUTE` of `core/work/features.ts`), and the router leaves out a route without an element of its own whose children were all left out (`servedRoutes`),
+so with either switch off its address is the not-found page and its chunk is never loaded.
+The open cards join the section's refresh (`useFreshReload`: the interval of the subscription list, the return to the page and every reconnect of the live channel) and read their record again; the full list refreshes its open cards alike.
+The organization is named from its verified log, a private organization marked as the user's private one.
+The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS login?"
+- Status (`GET /v1/orgs/{org}/kas`, opened with the organization's key by `openOrgKas` with the rule of a former author, `orgKasAuthorKey` of `orgkeys.ts`), never the password:
+  - "Loading the KAS login…";
+  - "No KAS login is stored.";
+  - "Login {login}, version {version}, changed {time}" with the kit's time label (ADR-796 C7) and the version in the locale's format (C10: "12,345", German "12.345");
+  - a record that does not open: "The stored KAS login cannot be opened here ({reason})." with "Replace or delete it.";
+  - a record under an epoch above every one this admin holds (`ORG_KEY_MISSING`): "The KAS login could not be loaded:" with the text `credentials.orgkas.key-missing` (below), not "Replace or delete it.";
+  - a failed read: "The KAS login could not be loaded: {reason}" with "Reload", which reads the card again; a failed request of the hub after the record was read (its key wraps or the log not answered, or a key answer without its list of wraps, `HubError` `unavailable`) is such a failed read, never a record that does not open, and a store or delete after it sends nothing.
+    So is a context the opening cannot have (`kasTrust`, `kasLogCurrent` of `orgkeys.ts`): no verified log of the organization, a platform device without a verified platform log, a context that changed during the read.
+    And a verified log behind the head of the hub's `GET /v1/me`, read again at every opening since the page's profile can predate a promotion or a rotation: a record of an admin the page's log does not know yet is never deleted or called unreadable.
+- Actions (ADR-796 C13, the menu "More actions for the KAS login"): without a login the primary action "Store KAS login"; with one "Show password" (or "Hide password" while it is shown), "Replace KAS login" in the menu and "Delete" apart in red.
+- "Store KAS login" and "Replace KAS login" open a form of "Login" and "Password", the password never prefilled.
+  A malformed entry is `credentials.orgkas.invalid` (the login's characters and length, the password's length).
+  It sends `PUT /v1/orgs/{org}/kas`: sealed under the organization's newest epoch, author the user, the stored record ID kept, one retry after a concurrent write.
+  A reservation of a running takeover of the agent tool in the stored record (`takeover`, ADR-418 as amended) is kept while its `until` lies ahead and dropped once it passed; it is never shown.
+  A record that does not open here keeps none; a failed request of the hub while the stored record is opened fails the store, which then sends nothing.
+  A failure is "Storing failed: {reason}", a success "The KAS login is stored for the organization." only when the card's first read after the store shows the record and version just written, and only while the card shows them (it ends with another one, as the note of a refused delete).
+  A first read that finds no login, another record or version, or fails drops the note unshown, and a later read does not bring it back.
+- An organization without a credential key yet gets its first key epoch from the admin's store or move (`ensureOrgKey`, as the agent tool's `ensure_key`).
+- "Show password": the reveal is bound to the record the card shows (its ID and version): when the stored record is another one or another version it is refused before any report, and the card reads the record again; when a refresh reads another record or version, a password shown or on its way is hidden, so the login, version and password on the card always belong to one record.
+  The revealed password carries the ID and version it was asked for, and a password of another record or version is left out of the very render that shows the replacement (and its "Copy password" with it), not only by the effect that ends the reveal afterwards.
+  The browser first reports the reveal (`POST /v1/orgs/{org}/kas/reveal` with the ID and version of the record it opened; the hub writes `credential.reveal` without the value).
+  Only after that answered does it show the password, on this page alone: "Password (hidden again after {seconds} seconds and when you leave the page):", the password (wrapping, ADR-796 C12, with every space, tab and line break kept: `whitespace-pre-wrap`, as the vault's `VaultReveal`) and "Copy password".
+  It is hidden again after 30 s, when the page is hidden, when the user leaves the page, and before "Replace KAS login" or "Delete"; an answer that arrives after that shows nothing.
+  A refused or failed reveal says "The password could not be shown: {reason}" and reads the card again.
+- "Delete" asks with "Cancel" and "Delete" (`credentials.orgkas.delete.body`: it is deleted for every admin, and the agent tool can no longer take mailboxes over with it), titled "Delete the organization's KAS login?"
+  It deletes the record the card showed when the dialog opened, by its ID and version (`DELETE /v1/orgs/{org}/kas?record_id=…&version=…`; also a record that does not open here, by the ID and version its header names).
+  Another record or version stored meanwhile is refused before anything is sent (and by the hub): the card reads the record again and the dialog closes.
+  When the card's first read after it shows a record (stored, or one that does not open here), the card says `credentials.orgkas.delete.conflict` (another admin changed the login meanwhile, so it was not deleted; the card now shows the stored login, and "Delete" again deletes it).
+  A first read that shows none or fails says `credentials.orgkas.delete.conflict-unread` instead, true in every state (it was not deleted; check what the card shows before deleting again).
+  A record that holds a live reservation of a takeover of the agent tool is not deleted: the card reads the record again, the dialog closes and the card says `credentials.orgkas.delete.running` with the time of `until` as the kit's time label.
+  Its text says that the login was not deleted because the agent tool was taking subscription mailboxes over with it when "Delete" was chosen, that its reservation currently runs until that time and a running takeover extends it (`Reservation.renew`; the renewals and the release write new versions), and to delete the login again once the run has ended, if it is still stored.
+  So the dialog never sends a record it was opened for again after such a refusal; "Delete" opened anew names the record the card shows then.
+  `404` counts as done; any other failure is "Deleting failed: {reason}" in the open dialog, which deletes the same record on another try, and its note closes with the dialog.
+  The card's note of such a refusal shows from the card's first read after it and only while the card shows that read's record, version and state: it ends once a later read shows another one (a replacement, a deletion or a newer version), and with "Delete" or "Replace".
+  The takeover's note also ends once the card's clock reaches `until`, as the reservation no longer holds then (a run that ended without its release leaves the version unchanged), and "Delete" deletes that version.
+- The failure texts name their cases:
+  - `credentials.orgkas.conflict` for a version or epoch written meanwhile (`version_conflict`, and `epoch_stale` when a newer epoch reached the admin meanwhile): "another admin changed the KAS login meanwhile.";
+  - `credentials.orgkas.delete.conflict` beside it for a delete refused for that reason (`version_conflict`): "Another admin changed the KAS login meanwhile, so it was not deleted.", with the card's stored login and "Delete" again (above);
+  - `credentials.orgkas.key-missing` for a key that exists but that this admin does not hold, also when it still holds an older epoch: no epoch at all, a record under an epoch above every held one (load, show), or the hub's `epoch_stale` for a store or move while a fresh read of the wraps holds no newer epoch (`orgkas.ts`).
+    Either it has not reached the admin yet (a device or another admin's browser passes it on), or the admin who made the current epoch was removed or demoted, so every admin's key of that epoch is refused and nothing passes it on (ADR-1892, open questions).
+    The text names both and the safe order in words (calm rule C11): "an admin who stays rotates the organization's key with the agent tool before another admin is removed or loses the admin role; the command is behind "Copy the rotation command"."
+    Beside the failure (load, show, store and the move of an own record), the card offers the command `agent-platform subscriptions org-rotate --org <org>` only behind the shared copy control `CopyButton` ("Copy the rotation command", `subscription-login.org.rotation-copy`), as "My subscriptions" offers it for a rotation that is due (`RotateCommand` in `OrgKas.tsx`);
+  - `credentials.orgkas.readers-unknown` when the members cannot be verified in this browser, so the first epoch was not made;
+  - every other code the text of the error catalog.
+- The password lives only in the card's state (never a store, the address, a log or an error).
+  The reveal is the shared hook `useReveal` (`ui/hooks/useReveal.ts`) with a time limit and the page's visibility; the vault's "Show a value" (§8.5) uses it without them.
 
 **Claude subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).**
 Settings section
@@ -4776,6 +4864,7 @@ The core is
   browser opens the item and shows that value until "Hide", another field or closing the panel.
   The value lives only in
   the panel's state; it is never stored, logged, put into the address or sent.
+  The panel uses the shared reveal hook `useReveal` (`ui/hooks/useReveal.ts`, also the KAS login's of §8.2) without a time limit: choosing another field, "Hide" or closing the panel ends a reveal, so an answer still on its way shows nothing.
   No other view shows a value of an item.
 
 The user's agent does the same with `agent-platform vault list|add|rotate --merge|revoke|policy|vm|confirm`; "Show a
@@ -4932,8 +5021,12 @@ the client shows nothing of this section and sends no `handling`.
   An answer with an unknown `proof`, a `from_anchor` without a well-formed anchor or an anchor next to `full` is unavailable.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
-  "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the
+  "show older" or loaded page, at most 100 rendered; "Load more" (hub cursor) appears when the window reaches the
   loaded end.
+  An audit row is a heavy row (about 30 elements: the result's ring, the time with its exact-time control, the actor,
+  the target with its short ID and copy control, the task, the device, the workgroup and "Details"), so the window is
+  two pages of 50 (`MAX_ROWS` of `AuditView.tsx`, ADR-086 §1 "Weight, not only rows"): with 200 rendered the volume gate
+  measured 6 718 to 7 133 elements on `/o/:org/audit` and the task's tab "Audit", over the page budget of 6 000 (KOR-35).
   Task titles are pulled once per distinct task of
   the loaded rows and read, like agent names, with one selector per list; rows are memoized and never subscribe to
   the store themselves.
@@ -4994,7 +5087,10 @@ task by its number and, where the caller reads it, its title.
   the headline figures, the top people and the top tasks (1, 4, 5 below) are open; "By cost type" (2) and "Course" (3)
   stand below them, each in a `Disclosure` closed by default (C6; `?types=1`, `?course=1` open them for a link).
   From
-  top to bottom: 1 over the whole width, then 4 and 5 side by side where there is room, then 2 and 3:
+  top to bottom: 1 over the whole width, then 4 and 5 side by side where there is room, then 2 and 3.
+  Where the course and the models stand as cards of their own (`CostsScreen.tsx`), they stand side by side from `lg`
+  as well, above 4 and 5, and the models card shows the first three rows like 4 and 5 (`OVERVIEW_ROWS`): stacked in the
+  full width the volume gate measured 2 160 px on the desktop, over C2:
   1. Two headline figures side by side, never added: "Real costs (charged)" and "Computed costs (equivalent at market
      prices)", each with an (i) that opens the shared `Explain` sheet (`web/src/ui/responsive/Explain`, not
      `ChartInfo`: one explanation pattern on every screen) naming its formula and rates (below), and the hub's
@@ -5021,17 +5117,21 @@ task by its number and, where the caller reads it, its title.
      conventions of the subscription charts (`Chart` with legend, tooltip, data table toggle and sparkline on a phone,
      `formatCompact` value axis, the hub's buckets as the time axis; `HoursChart` of `web/src/ui/subscriptions/` is the
      model, ADR-103, ADR-896); the period is the page's switch above.
-  4. "By person": the first five of the hub's `by_person` (the hub sends at most 10; five keep the overview within the
-     calm page height, criterion C2 of §12.3c), each with name, the number of tasks, real and computed amount and the
+  4. "By person": the first three of the hub's `by_person` (`OVERVIEW_ROWS`; the hub sends at most 10; three keep the
+     overview within the calm page height, criterion C2 of §12.3c - with five the volume gate measured 2 882 px on the
+     phone, over its 2 532), each with name, the number of tasks, real and computed amount and the
      hub's share of the computed costs (`computed_share`) as a `UsageBar`; the name opens the person's page.
      "Show all
      {n}" (n = the hub's `totals.people`) leads to `/o/:org/costs/people` (`FullListPage`).
-  5. "Most expensive tasks": the first five of the hub's `top_tasks` (C2 as above), each with number, title where
+  5. "Most expensive tasks": the first three of the hub's `top_tasks` (C2 as above), each with number, title where
      readable, the responsible person, real and computed amount, linking to the task's tab Consumption
      (`/o/:org/t/:task?tab=consumption`) when `readable`; a task with `readable: false` is shown as "Task #N · not
      readable for you", without a title and without a link.
      "Show all {n}" (n = the hub's `totals.tasks`) leads to
      `/o/:org/costs/tasks`.
+  The cards of 4 and 5 stand side by side from `lg` and leave out their columns of kind `extra` at every width - the
+  person's share and the task's responsible person, which the tables leave out up to 1 180 px anyway - so the names
+  keep their room at half the width; both stand on the full lists one link away.
 - **Search and order of the full lists** (C4 of §12.3c).
   The order is the hub's: the `FullListPage` order control
   (`?sort=` in the address) offers the hub's orders (03-api.md §4.11b: `people_sort` - computed or real costs, number of

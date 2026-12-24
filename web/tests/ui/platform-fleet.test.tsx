@@ -2382,7 +2382,19 @@ describe('platform overview: live values first, short names and the total (after
     // every device stays reachable on a phone through the full list; from md on all nine rows stand in the table
     const all = screen.getByTestId('platform-fleet.show-all');
     expect(all).toHaveAttribute('href', '/platform/fleet/all');
-    expect(all.parentElement).toHaveClass('md:hidden');
+    // the link shares the line of the hub's total, so the link itself leaves from `md`
+    expect(all).toHaveClass('md:hidden');
+    // the line itself stays from `md`: it holds the hub's total
+    expect(screen.getByTestId('platform-fleet.devices.footer')).not.toHaveClass('md:hidden');
+  });
+
+  it('leaves no empty line below the table from md when an older hub sends no total and every row is shown', async () => {
+    // nine devices, no `hardware_total`: on a phone the line holds "Show all", from `md` it would hold nothing
+    await landing((w) => nine(w, null));
+    expect(screen.queryByTestId('platform-fleet.total')).toBeNull();
+    const footer = screen.getByTestId('platform-fleet.devices.footer');
+    expect(footer).toContainElement(screen.getByTestId('platform-fleet.show-all'));
+    expect(footer).toHaveClass('md:hidden');
   });
 
   it('shows the live values first, then the work, the inventory and the notice, and the hardware after them', async () => {
@@ -2895,10 +2907,9 @@ describe('platform overview: device monitoring judges the physical host only (08
     w.client.on(GET, () => world(w));
     const view = mount(w, at, '/platform/fleet', {}, 'de');
     await waitFor(() => expect(devices()).toHaveLength(2));
-    // the table says nothing of attention: only the filter card's control is named so
-    expect(screen.getByTestId('platform-fleet.devices.section').textContent).not.toMatch(
-      /Handlungsbedarf|Aufmerksamkeit/,
-    );
+    // the table says nothing of attention: only the filter's control above it is named so
+    expect(screen.getByTestId('platform-fleet.devices').textContent).not.toMatch(/Handlungsbedarf|Aufmerksamkeit/);
+    expect(screen.getByTestId('platform-fleet.filters')).toHaveTextContent(/Handlungsbedarf|Aufmerksamkeit/);
     expect(screen.getByTestId('platform-fleet.devices.source')).toHaveTextContent(
       /^Jede Zeile zeigt ihren physischen Host: CPU und Arbeitsspeicher auf dem Host von seinem Runner gemessen/,
     );

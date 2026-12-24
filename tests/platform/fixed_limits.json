@@ -171,7 +171,8 @@
    "MAX_WAKES": "retry"
   },
   "src/agent_hub/coordinator/checks.py": {
-   "MAX_ATTEMPT": "retry"
+   "MAX_ATTEMPT": "retry",
+   "TIME_LIMIT": "external"
   },
   "src/agent_hub/pulls/core_repos.py": {
    "MAX_FILE_BYTES": "size",
@@ -2689,6 +2690,9 @@
   "src/agent_hub/mergepolicy/constraints.py": {
    "MAX_PATTERNS": "answer"
   },
+  "src/agent_hub/mergepolicy/tree.py": {
+   "time_limit": "external"
+  },
   "src/agent_hub/mergepolicy/models.py": {
    "COUNT_MAX": "integer",
    "SEQ_MAX": "integer"
@@ -3092,6 +3096,9 @@
   }
  },
  "sql": {
+  "src/agent_hub/merging/conditions.py": {
+   "LIMIT 10": "answer"
+  },
   "src/agent_hub/autofix/delivery.py": {
    "LIMIT 100": "page"
   },
@@ -5655,6 +5662,13 @@
   "contracts/api/org-pr-intents.response.json": {
    "/properties/intents/maxItems": "page",
    "/properties/intents/items/properties/number/maximum": "integer"
+  },
+  "contracts/api/workgroup-merge-conditions.response.json": {
+   "/$defs/entry/properties/children/maxItems": "answer",
+   "/$defs/entry/properties/link/anyOf/0/properties/id/maximum": "integer",
+   "/properties/done/maximum": "answer",
+   "/properties/number/maximum": "integer",
+   "/properties/points/maxItems": "answer"
   },
   "contracts/api/workgroup-merge-constraints.response.json": {
    "/properties/newest_seq/maximum": "integer"

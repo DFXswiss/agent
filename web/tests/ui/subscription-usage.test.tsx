@@ -27,6 +27,7 @@ import {
   SubscriptionUsagePeopleScreen,
   SubscriptionUsageScreen,
 } from '../../src/ui/screens/subscriptions/SubscriptionUsageScreen';
+import { PEOPLE_SHOWN } from '../../src/ui/subscriptions/UsageOverview';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { nameOrgs } from '../../src/ui/subscriptions/useUsage';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -336,7 +337,7 @@ describe('who used how much: the landing page', () => {
     expect(screen.getByTestId('subscriptions.usage.page').textContent).not.toMatch(UUID);
   });
 
-  it('shows ten people of more and leads to the full list of the people, keeping the period', async () => {
+  it('shows the first people of more and leads to the full list of the people, keeping the period', async () => {
     const t = await world();
     const many = Array.from({ length: 12 }, (_, index) =>
       overall(user(index), index === 11 ? null : 50 - index, index === 11 ? null : 0.05, 100 - index, [
@@ -345,11 +346,12 @@ describe('who used how much: the landing page', () => {
     );
     onUsage(t, () => answer('week', [entry(t)], many));
     const { router } = open(t, '/subscriptions/usage?period=week');
-    await waitFor(() => expect(persons()).toHaveLength(10));
+    expect(PEOPLE_SHOWN).toBe(8);
+    await waitFor(() => expect(persons()).toHaveLength(PEOPLE_SHOWN));
     expect(t.client.of(USAGE)[0]!.target).toBe('/v1/me/subscriptions/usage?period=week');
     expect(screen.getByTestId('subusage.period.week')).toBeChecked();
     expect(figure('people')).toHaveTextContent('People with use12');
-    expect(users('subusage.list')).toEqual(many.slice(0, 10).map((item) => item.user_id));
+    expect(users('subusage.list')).toEqual(many.slice(0, PEOPLE_SHOWN).map((item) => item.user_id));
     const all = screen.getByTestId('subusage.overview.show-all');
     expect(all).toHaveTextContent('Show all 12');
     expect(all).toHaveAttribute('href', '/subscriptions/usage/people?period=week');
