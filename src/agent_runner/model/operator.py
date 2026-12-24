@@ -194,6 +194,10 @@ class Pool:
     """Record ID -> time it was last fetched because the token the pool held was stale (HOT-26, `_fetch`)."""
     expires: dict[str, float] = field(default_factory=dict)
     """`sub-<record ID>` -> wall time its access token expires (`expires_at` of a full login, ADR-092)."""
+    lapsed: set[str] = field(default_factory=set)
+    """`sub-<record ID>` whose record was opened and verified by the last `refresh_shared` but whose token expired
+    (`_expired`): no entry - its token is offered to nobody -, but its verified sealed use stays in `uses`, so an ended
+    release it shows is still known (`ended`; Review 2 of #2371 at 24fb8e53, finding 2)."""
     released: dict[str, frozenset[str]] | None = None
     """`sub-<record ID>` -> the organizations the hub releases it for (`orgs` of its row of `subscriptions.shared`,
     the one rule of list and placement, ADR-788); None while no desired state with that list was read."""
@@ -689,10 +693,12 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
 
 
 def _expired(pool: Pool, name: str) -> bool:
-    """The entry's token expired and the hub had nothing newer: no entry (logged once per expiry)."""
+    """The entry's token expired and the hub had nothing newer: no entry (logged once per expiry), but the record was
+    verified, so its sealed use stays (`Pool.lapsed`)."""
     expiry = pool.expires.get(name)
     if expiry is None or pool.wall() < expiry - EXPIRY_MARGIN_S:
         return False
+    pool.lapsed.add(name)
     pool.note(f"expired:{name}", expiry, f"shared_unusable id={name[len(SHARED_PREFIX) :]} reason=expired")
     return True
 
@@ -721,6 +727,7 @@ async def refresh_shared(context: Any, pool: Pool) -> None:
     held = {name[len(SHARED_PREFIX) :] for name in pool.bindings.values() if name.startswith(SHARED_PREFIX)}
     if listed:
         held |= await _installed(context)
+    pool.lapsed = set()
     kept = {
         SHARED_PREFIX + record_id
         for record_id, owner, _orgs in listed
@@ -728,7 +735,10 @@ async def refresh_shared(context: Any, pool: Pool) -> None:
     }
     for name in [name for name in pool.shared if name not in kept]:
         del pool.shared[name]
-        pool.uses.pop(name, None)
+    # an expired token leaves the pool, the verified release decision of its record does not: a sealed use without
+    # the session's organization ends its release (`ended`) also when the new version's token cannot be handed out
+    for name in [name for name in pool.uses if name not in kept and name not in pool.lapsed]:
+        del pool.uses[name]
 
 
 INSTALLED_SQL = (

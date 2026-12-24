@@ -584,11 +584,17 @@ def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         found_holder: str | None = state.get("held", "owner:" + OWNER)
         return found_holder
 
+    async def held_access(_env: Any, _session_id: str) -> str | None:
+        # the access kind kept with that holder (`access.held_access`): the session's own, `subscription`
+        found_kind: str | None = state.get("held_access", "subscription")
+        return found_kind
+
     monkeypatch.setattr(gateways, "store_session", session)
     monkeypatch.setattr(gateways, "stored_program", stored)
     monkeypatch.setattr(cache, "cached", row)
     monkeypatch.setattr(access, "owner_opened", opened)
     monkeypatch.setattr(access, "held", held)
+    monkeypatch.setattr(access, "held_access", held_access)
     return state
 
 

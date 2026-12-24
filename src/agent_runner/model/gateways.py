@@ -224,6 +224,11 @@ async def target(
             return found
     if kind == "platform":
         return await _platform_target(env, session)
+    if order is None:
+        held = await _held_session(env, session)
+        if held is None:
+            return KEEP
+        session, kind = held, held.model_access
     # what the gateway holds decides, not the stored kind alone: a subagent's switch in place onto an entry of the pool
     # whose delivery the guest took before the daemon stopped keeps `entry:<name>` while `model_access` still names the
     # former kind (`taken` had not run yet), and an unknown holder may hold such an entry (Review 2 of #2371, finding 1)
@@ -321,6 +326,39 @@ async def _installed_entry(env: SessionEnv, session: LocalSession) -> str | None
     if kept is None:
         return access.UNKNOWN_HOLDER
     return kept.removeprefix(ENTRY) if kept.startswith(ENTRY) else None
+
+
+async def _held_session(env: SessionEnv, session: LocalSession) -> LocalSession | None:
+    """`target` of a session without an order renews what its gateway holds (ADR-818 section 7), by the access kind
+    it holds (`_installed_kind`), not by `model_access`: a subagent's switch in place whose delivery the guest took
+    before the daemon stopped leaves `model_access` at the former kind (`taken` had not run yet), and renewing by it
+    would open the other kind's record - withdrawing a valid credential or putting another one in its place without an
+    order (Review 2 of #2371 at 24fb8e53, finding 1). The session as the renewal sees it; None (`KEEP`) for a known
+    holder whose kind is not known - never guessed - and for one on DFX access, which only a resume puts in place."""
+    held_kind = await _installed_kind(env, session)
+    if held_kind is None or held_kind == "platform":
+        _line(env, f"held_kind_kept session_id={session.id} kind={held_kind}")
+        return None
+    return session if held_kind == session.model_access else replace(session, model_access=held_kind)
+
+
+async def _installed_kind(env: SessionEnv, session: LocalSession) -> str | None:
+    """The access kind of the credential the gateway of `session` holds: its confirmed stamp's; without one the kind
+    the session's row keeps with its holder (`access.held_access`, written with the holder once the guest took the
+    delivery), `subscription` for an entry of the pool; None for a known holder whose kind is not known (a switch of
+    the kind of the same holder whose delivery was not confirmed, a row from before the kind was kept). For an unknown
+    holder the stored kind, whose own rules decide (`_pool_evidence`, `installed_owner`)."""
+    if env.context is None:
+        return session.model_access
+    stamp = provisions(env.context).stamps.get(session.id)
+    if stamp is not None:
+        return stamp.access
+    holder = await access.held(env, session.id)
+    if holder is None:
+        return session.model_access
+    if holder.startswith(ENTRY):
+        return "subscription"
+    return await access.held_access(env, session.id)
 
 
 ENTRY = "entry:"
@@ -1306,8 +1344,8 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
 
 async def _not_now(env: SessionEnv, session: LocalSession, known: Stamp | None) -> None:
     """`reprovision` of a session whose credential cannot be delivered now (`KEEP`; the caller holds its lock and
-    dropped its stamp, `known`): deferred to the next renewal, unless the holder is not known."""
-    if known is None and await access.held(env, session.id) is None:
+    dropped its stamp, `known`): deferred to the next renewal, unless the holder or the kind it holds is not known."""
+    if known is None and await _unknown_holding(env, session):
         # the gateway lost its credential and the holder it may have held is not known (a delivery whose
         # outcome is not known, a session from before the holder was kept): no later renewal may guess it - a
         # further family's own login without an order would keep this state for good (`owner_target`). The
@@ -1317,3 +1355,13 @@ async def _not_now(env: SessionEnv, session: LocalSession, known: Stamp | None) 
         await _withdraw(env, session, HOLDER_UNKNOWN)
         return
     _line(env, f"reprovision_deferred session_id={session.id}")
+
+
+async def _unknown_holding(env: SessionEnv, session: LocalSession) -> bool:
+    """The session's row names no known holder, or - on an owner's or the pool's access - a holder whose access kind
+    is not known or is DFX access (`_installed_kind`): a renewal without an order keeps such a holder
+    (`_held_session`) and never delivers it again, so a lost credential would stay lost for good (Review 2 of #2371 at
+    24fb8e53)."""
+    if await access.held(env, session.id) is None:
+        return True
+    return session.model_access != "platform" and await _installed_kind(env, session) in (None, "platform")

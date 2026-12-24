@@ -2181,6 +2181,189 @@ def test_an_entry_taken_in_place_before_the_stored_kind_followed_is_renewed_as_a
     case(store_dsn, tmp_path, body)
 
 
+async def unordered_after_restart(found: FKit, parent: str, child: str) -> int:
+    """The daemon restarted (no stamp) and the hub sends no order for the parent and the subagent `child`; the number
+    of credentials put before."""
+    restart(found)
+    found.set_desired(state(listed(1, None), listed(2, None, depth=1, parent_session_id=parent), subscriptions=OLD_HUB))
+    return len(found.credentials())
+
+
+SWITCHES = {
+    "own>key": (order(1), order(2, "api_key"), "owner", "api_key", "kept"),
+    "key>own": (order(1, "api_key"), order(2), "owner", "subscription", "kept"),
+    "shared>own": (on_file("a"), order(2), "owner", "subscription", "withdrawn"),
+    "shared>key": (on_file("a"), order(2, "api_key"), "owner", "api_key", "withdrawn"),
+    "own>shared": (order(1), on_file("b", 2), "entry:b", "subscription", "withdrawn"),
+    "key>shared": (order(1, "api_key"), on_file("b", 2), "entry:b", "subscription", "withdrawn"),
+    "unknown>key": (order(1), order(2, "api_key"), "owner", "api_key", "stored"),
+    "unknown>shared": (order(1, "api_key"), on_file("b", 2), "entry:b", "subscription", "withdrawn"),
+}
+"""The matrix of Review 2 of #2371 at 24fb8e53: a subagent's switch in place from the holder before it (its owner's own
+record, an entry of the pool, or a holder not known) to an access kind - `(start order, switch order, holder after
+it, kind after it, outcome of a stop before the confirmation without an order)`. The outcome: `kept` (a known holder
+of unknown kind: nothing put, `gateways._held_session`), `withdrawn` (`holder_unknown`: a binding or the origin on
+the pool, `gateways._pool_evidence`), `stored` (a holder not known before the switch either and no evidence of the
+pool: the stored kind is renewed, the rule of a holder not known since the roll-out)."""
+
+SECRETS = {"owner:subscription": TOKEN, "owner:api_key": API_KEY, "entry:b:subscription": token(2)}
+"""The secret the gateway gets for `holder:kind` after a switch of `SWITCHES`."""
+
+
+async def switched(found: FKit, monkeypatch: pytest.MonkeyPatch, move: str, stop: str) -> tuple[str, str]:
+    """The switch `move` of `SWITCHES` for a running subagent, stopped by the daemon's stop `before` the guest
+    confirmed its delivery (in `put`, after the write-ahead) or `after` it (before `taken`); `(parent, child)`."""
+    start, given = SWITCHES[move][:2]
+    store_record(found.env, "anthropic_api_key", api_key_body())
+    parent = await started(found, 1, on_file("a"))
+    child = await started(found, 2, start, depth=1, parent_session_id=parent)
+    if move.startswith("unknown"):
+        restart(found)
+        await access.keep_held(found.kit.session_env, child, None)
+    found.set_desired(obeying(listed(2, given, depth=1, parent_session_id=parent)))
+
+    def stopped(*_args: Any, **_kw: Any) -> Any:
+        raise asyncio.CancelledError  # the daemon stops
+
+    async def stopped_after(*_args: Any, **_kw: Any) -> Any:
+        stopped()
+
+    if stop == "before":
+        found.guest.on_credential = stopped
+    else:
+        monkeypatch.setattr(gateways, "taken", stopped_after)
+    with pytest.raises(asyncio.CancelledError):
+        await renew(found, child)
+    found.guest.on_credential = None
+    monkeypatch.undo()
+    return parent, child
+
+
+@pytest.mark.parametrize("cut", ["before/ordered", "before/unordered", "after/ordered", "after/unordered"])
+@pytest.mark.parametrize("move", sorted(SWITCHES))
+def test_every_switch_in_place_cut_off_by_a_restart_keeps_withdraws_or_renews_by_what_is_known(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: str, cut: str
+) -> None:
+    """Review 2 of #2371 at 24fb8e53, the owner's matrix over the real store: holder before the switch (own, shared,
+    unknown) x the kind it moves to (subscription, API key) x the daemon's stop (before or after the guest's
+    confirmation) x the restart (with the switch's order still given, or without an order). With the order the switch
+    is carried out again and its row follows. Without an order a confirmed switch is renewed by the holder and kind it
+    left on the row - never by the stale `model_access` -, and an unconfirmed one keeps a known holder of unknown kind,
+    withdraws a holder that may hold an entry of the pool, and renews the stored kind only for a holder that was not
+    known before either. `cut`: the stop and the restart, `<before|after>/<ordered|unordered>`."""
+    stop, ordered = cut.split("/", maxsplit=1)[0], cut.endswith("/ordered")
+
+    async def body(found: FKit) -> None:
+        parent, child = await switched(found, monkeypatch, move, stop)
+        holder, kind, unconfirmed = SWITCHES[move][2:]
+        holder = "owner:" + desired().owner_id if holder == "owner" else holder
+        restart(found)
+        if ordered:
+            found.set_desired(obeying(listed(2, SWITCHES[move][1], depth=1, parent_session_id=parent)))
+        else:
+            found.set_desired(
+                state(listed(1, None), listed(2, None, depth=1, parent_session_id=parent), subscriptions=OLD_HUB)
+            )
+        delivered = len(found.credentials())
+        await renew(found, child)
+        put = [secret(body) for sid, body in found.credentials()[delivered:] if sid == child]
+        expected = SECRETS[f"{SWITCHES[move][2]}:{kind}"]
+        outcome = "renewed" if ordered or stop == "after" else unconfirmed
+        assert put == {"renewed": [expected], "kept": [], "withdrawn": ["withdrawn"], "stored": [TOKEN]}[outcome]
+        assert (child in access.provisions(found.context).withdrawn) == (outcome == "withdrawn")
+        if outcome == "renewed":
+            assert (await held_holder(found, child), await held_kind(found, child)) == (holder, kind)
+        if ordered:
+            assert (await found.stored(child)).model_access == kind
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("former", ["entry", "own"])
+def test_an_api_key_taken_in_place_before_the_stored_kind_followed_is_renewed_as_the_api_key_after_a_restart(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, former: str
+) -> None:
+    """Review 2 of #2371 at 24fb8e53, finding 1, over the real store: a subagent on entry `b` of the organization's
+    pool (`entry`) or on its owner's own subscription (`own`) is ordered onto its owner's API key in place
+    (`gateways._other_kind`, which unbinds it); the guest took the key and its row keeps the owner with `api_key`, but
+    the daemon stopped before `taken` wrote the new kind, so `model_access` still says `subscription`. After the
+    restart, without an order, the renewal follows the kind the gateway holds (`gateways._held_session`): the API key
+    is put again, nothing is withdrawn and no subscription is put in its place. Red before: the stale kind sent the
+    renewal to the owner's own subscription, put in place of the key without an order."""
+
+    async def body(found: FKit) -> None:
+        owner = desired().owner_id
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        parent = await started(found, 1, on_file("a"))
+        given = on_file("b") if former == "entry" else order(1)
+        child = await started(found, 2, given, depth=1, parent_session_id=parent)
+        found.set_desired(obeying(listed(2, order(2, "api_key"), depth=1, parent_session_id=parent)))
+
+        async def stopped(*_args: Any, **_kw: Any) -> Any:
+            raise asyncio.CancelledError  # the daemon stops between the delivery and the row's new kind
+
+        monkeypatch.setattr(gateways, "taken", stopped)
+        with pytest.raises(asyncio.CancelledError):
+            await renew(found, child)
+        monkeypatch.undo()
+        assert (await held_holder(found, child), await held_kind(found, child)) == ("owner:" + owner, "api_key")
+        assert (await found.stored(child)).model_access == "subscription"
+        assert child not in found.pool.bindings
+        delivered = await unordered_after_restart(found, parent, child)
+        await renew(found, child)
+        assert [secret(body) for sid, body in found.credentials()[delivered:] if sid == child] == [API_KEY]
+        assert access.provisions(found.context).stamps[child].access == "api_key"
+        assert child not in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("held", ["lost", "withdrawn", "platform"])
+def test_a_known_holder_whose_kind_is_not_known_is_never_renewed_by_a_guess(
+    store_dsn: str, tmp_path: Path, held: str
+) -> None:
+    """Review 2 of #2371 at 24fb8e53, the cells of a known holder without a usable kind, over the real store: a
+    subagent on its owner's own subscription whose switch in place to the API key lost its answer (`lost`: the row
+    keeps the owner with no kind), whose access was withdrawn (`withdrawn`: `HELD_NONE`), or whose row names DFX access
+    (`platform`). After a restart without an order the renewal keeps what the gateway holds and puts nothing - neither
+    kind is guessed (`gateways._held_session`) -, and a lost credential (`reprovision`) withdraws the access, so the
+    state ends (`gateways._unknown_holding`). Red before: the stored kind was renewed, a credential put without an
+    order."""
+
+    async def body(found: FKit) -> None:
+        owner = desired().owner_id
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        parent = await started(found, 1, on_file("a"))
+        child = await started(found, 2, order(1, "subscription"), depth=1, parent_session_id=parent)
+        if held == "lost":
+            found.set_desired(obeying(listed(2, order(2, "api_key"), depth=1, parent_session_id=parent)))
+            lost = [GuestUnreachable("put_credential")]
+
+            def answer_lost(_sid: str) -> None:
+                if lost:
+                    raise lost.pop()
+
+            found.guest.on_credential = answer_lost
+            await renew(found, child)
+            assert (await held_holder(found, child), await held_kind(found, child)) == ("owner:" + owner, None)
+        delivered = await unordered_after_restart(found, parent, child)
+        env = found.kit.session_env
+        if held == "withdrawn":
+            await access.keep_held(env, child, access.HELD_NONE)
+        elif held == "platform":
+            await access.keep_held(env, child, "owner:" + owner, "platform")
+        await renew(found, child)
+        assert [body for sid, body in found.credentials()[delivered:] if sid == child] == []
+        assert f"held_kind_kept session_id={child}" in found.log()
+        assert child not in access.provisions(found.context).withdrawn
+        await gateways.reprovision(env, child)
+        assert [secret(body) for sid, body in found.credentials()[delivered:] if sid == child] == ["withdrawn"]
+        assert f"cause={gateways.HOLDER_UNKNOWN}" in found.log()
+        assert child in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_an_order_of_another_kind_that_would_run_another_model_binds_no_entry(store_dsn: str, tmp_path: Path) -> None:
     """`gateways._other_kind` checks the model before it provisions: `ordered.provide` binds the session to the
     ordered entry of the organization's subscriptions, so a subagent on the own API key whose order names a token

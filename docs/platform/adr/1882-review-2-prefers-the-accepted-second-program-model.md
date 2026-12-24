@@ -315,6 +315,8 @@ It must work in production as it is now, without the relay.
    A subagent whose order waits tests the entry its gateway holds, never the binding, and is withdrawn as `holder_unknown` when that holder is unknown on a device with a pool (`gateways._waiting`).
    A daemon restarted without a pool makes one for the complete list, also an empty one, when a session holds or is bound to a shared entry by its persisted state, so an ended release is still seen (`gateways._pool_evidence`, Review 2 of #2371).
    A row that holds an entry of the pool is renewed as such whatever its stored kind says, and a session of unknown holder that was bound to the pool once (`operator.used_pool`) is withdrawn as `holder_unknown`, since an interrupted move off the pool may have left the entry with the guest.
+   Without an order the renewal follows the access kind the gateway holds, not a stale `model_access`, keeps a known holder of unknown kind without a delivery, and withdraws it on a reprovisioning (`gateways._held_session`, `gateways._unknown_holding`).
+   An expired token of a verified shared record leaves the pool, but its verified sealed use stays, so an ended release is still seen (`operator.Pool.lapsed`).
    A start's or resume's proposal lives only for its attempt and is gone on every exit, also a retry or a cancellation (`access.attempt`).
    A purge withdraws a matching or unknown holder despite a binding.
    A withdrawal or purge that waited for the session's lock reads the session's row again under it, so it reaches the VM a resume moved the session to (`gateways._current`).

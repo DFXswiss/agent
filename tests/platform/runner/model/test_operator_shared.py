@@ -816,6 +816,49 @@ def test_an_unknown_holder_on_a_device_without_a_pool_or_identity_takes_the_owne
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("path", ["waiting", "renewal"])
+def test_a_verified_end_of_the_release_stands_when_the_new_tokens_expiry_is_near(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Review 2 of #2371 at 24fb8e53, finding 2, through the real records, the real `refresh_shared` and the real
+    store: the gateway of a subagent holds the shared entry `A` (waiting on an order without an access, or without an
+    order). The owner seals a new version of `A` whose use no longer names the session's organization and whose token
+    expires within `operator.EXPIRY_MARGIN_S`. The record is opened and verified, its token is offered to nobody (no
+    entry, `Pool.current` None), but its verified use stays (`Pool.lapsed`), so the release has ended (`ENDED`). Red
+    before: the expired token dropped the verified use as well, `Pool.ended` found no use and the gateway kept `A`."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        now = time.time()
+        login = {"kind": "oauth_login", "refresh_token": "refresh-token-never-for-a-guest-0123456789"}
+        first = {**subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), **login}
+        record = hub.add({**first, "expires_at": time_text(now + 3600)}, owner=ALICE)
+        name = "sub-" + record
+        given = {**WAITS, "wait": {"until": time_text(now + 3600), "dfx_choice": False}}
+        entry = {"session_id": SID, "access": given} if path == "waiting" else {"session_id": SID}
+        rows = [{"subscription_id": record, "owner_id": ALICE, "orgs": [ORG]}]
+        senv = renewing(monkeypatch, context, rows, entry)
+        session = await holding(env, "entry:" + name, depth=1)
+
+        async def renewed() -> Any:
+            if path == "waiting":
+                return await gateways._without_access(cast(Any, senv), session, orders.parse(given))
+            return await gateways._subscription_target(cast(Any, senv), session, None)
+
+        assert await renewed() != gateways.ENDED  # released and allowed: kept or renewed
+        near = {**first, "use": {"pool": False, "orgs": [OTHER]}, "expires_at": time_text(now + 30)}
+        hub.add(near, owner=ALICE, version=2, record_id=record)
+        await subscriptions.sync_owner(context, ALICE)
+        assert await renewed() == gateways.ENDED
+        pool = operator.pool_for(context)
+        assert pool is not None
+        assert (name in pool.shared, pool.current(name), name in pool.lapsed) == (False, None, True)
+        assert pool.uses[name].orgs == frozenset({OTHER})
+        assert f"shared_unusable id={record} reason=expired" in context.log.getvalue()
+
+    run(store_dsn, body)
+
+
 def test_the_end_of_a_token_is_read_from_the_record_or_not_known() -> None:
     assert operator._expiry("2026-12-01T00:00:00.000Z") == 1796083200.0
     # a record without the field, or with a text that is no time: the end is not known, the entry is used as it is
