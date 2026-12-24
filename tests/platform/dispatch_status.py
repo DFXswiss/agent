@@ -3,9 +3,11 @@ tests/platform/test_ci_start_rule.py.
 
 GitHub lists no check run of a `workflow_dispatch` run in a pull request's checks section, so every job of a light
 workflow and every heavy suite reports a dispatched run as a commit status: the step `start` posts `pending`, the step
-`final` the job's result, and the step `cancel` of a job before a suite's aggregator posts `error` when the run is
-cancelled. Each step is pinned whole here; only its context, its `RESULT`, the input `head` of a light workflow and a
-`working-directory` (in a job whose default directory does not exist before the checkout) differ.
+`final` the job's result, the step `cancel` of a job before a suite's aggregator posts `error` when the run is
+cancelled, and the step `not_run` of the job `cancelled` after the aggregator posts the same `error` when the
+aggregator ended `skipped` or `cancelled` (ADR-2111, amendment of 2026-12-23). Each step is pinned whole here; only its
+context, its `RESULT`, the input `head` of a light workflow, a `working-directory` (in a job whose default directory
+does not exist before the checkout) and the condition of the step `not_run` (`not_run_condition`) differ.
 """
 
 from __future__ import annotations

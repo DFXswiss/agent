@@ -9,6 +9,7 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
 - Summary: Every run started with `workflow_dispatch` - the light checks the gate dispatches after Review 1 and the heavy suites a person starts - posts a commit status on its head, `pending` at its start and its result at its end.
   GitHub lists no check run of a dispatched run in a pull request's checks section, while a commit status always shows there.
   No job is added, so the default CI budget stays unchanged.
+  Changed by the amendment of 2026-12-23 (below): a suite with an aggregator gains one job, `cancelled`; the default CI budget stays unchanged, since only a person starts a heavy suite.
 
 (Numbered after its pull request, `adr/README.md`.)
 
