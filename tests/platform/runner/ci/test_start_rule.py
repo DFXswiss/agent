@@ -402,6 +402,28 @@ def test_a_command_waits_while_the_fresh_read_fails(tmp_path: Path) -> None:
     assert (7, SHA, "suite") in _started(link)
 
 
+def test_a_command_of_another_head_gets_a_fresh_read_again_after_a_failed_one(tmp_path: Path) -> None:
+    """The fresh read for a command of another head fails: the command stays unseen and out of the dropped ones, so
+    the next poll reads afresh again, finds the action on and handles it; after the way back it starts nothing."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    link.fail["fresh"] = [LinkDown("x")]
+    control.link = link
+    github.open = [Pull(7, NEW, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    assert 1 not in control.seen
+    assert 1 not in control.dropped
+    _tick(control)
+    assert _fresh_reads(link) == 2
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    link.on = False  # the way back
+    github.open = [Pull(7, SHA, "develop")]  # the head pushed back
+    for _ in range(3):
+        _tick(control)
+    assert ("suite" in [name for _number, _sha, name in _started(link)]) is False
+
+
 def test_a_command_of_another_head_applies_later_while_the_action_is_off(tmp_path: Path) -> None:
     """While the action is off, a command of a head not yet listed stays unseen as before and applies once its head is
     the current one."""

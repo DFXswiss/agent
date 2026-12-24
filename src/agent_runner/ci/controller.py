@@ -2306,10 +2306,13 @@ class Controller:
         is on (`comments_end`) no command starts anything, also this one: it is handled now, so it never applies after
         the way back once its head is current again. Otherwise it is not applied and not marked seen: the head may be
         newer than this poll's list of pull requests (a push and its command between the two reads), so the command
-        applies once its head is listed."""
+        applies once its head is listed. While the read failed (`comments_end` None) it stays out of `dropped` as well,
+        so the next poll reads afresh for it again."""
         if self.comments_end:
             self._handle(repository, order)
             self.log(f"ci.order_dropped number={order.number} reason=start_action")
+            return
+        if self.comments_end is None:
             return
         if order.comment_id not in self.dropped:
             self.dropped[order.comment_id] = None
