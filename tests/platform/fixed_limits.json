@@ -925,6 +925,10 @@
   "src/agent_hub/sessions/recovery.py": {
    "MAX_ATTEMPTS": "retry"
   },
+  "src/agent_hub/sessions/model_retry.py": {
+   "MAX_RETRIES": "retry",
+   "RAISED_MAX": "page"
+  },
   "src/agent_hub/sessions/starts.py": {
    "SESSIONS_MAX": "page",
    "TASKS_MAX": "page"
