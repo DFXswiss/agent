@@ -219,10 +219,20 @@ def identity_keys(connection: Connection, user_id: UUID | str) -> tuple[str, str
 def platform_state(connection: Connection, root_key: bytes) -> PlatformState | None:
     """The verified platform-log state at the stored head, None while the platform log is empty (module docstring:
     a kept state, the newest kept state before the head extended by the entries after it, or the whole log verified)."""
-    head = connection.execute("SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC LIMIT 1").fetchone()
+    head = connection.execute(PLATFORM_HEAD).fetchone()
+    return platform_state_at(connection, root_key, None if head is None else (int(head[0]), str(head[1])))
+
+
+PLATFORM_HEAD = "SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC LIMIT 1"
+"""The stored head of the platform log (its primary key, one row)."""
+
+
+def platform_state_at(connection: Connection, root_key: bytes, head: tuple[int, str] | None) -> PlatformState | None:
+    """`platform_state` at the stored head `head` (`seq`, `entry_hash`) its caller read (`PLATFORM_HEAD`, or with the
+    member organizations in one statement, `member_orgs_at_head`); None for an empty platform log."""
     if head is None:
         return None
-    seq, entry_hash, root = int(head[0]), str(head[1]), b64u_encode(root_key)
+    seq, entry_hash, root = head[0], head[1], b64u_encode(root_key)
     cached = PLATFORM_LOGS.get(root, seq, entry_hash)
     if cached is not None:
         return cached
@@ -337,3 +347,26 @@ def member_orgs(connection: Connection, principal_id: UUID | str) -> list[OrgRow
         (principal_id,),
     )
     return [_org(record) for record in rows]
+
+
+MEMBER_ORGS_AT_HEAD = (
+    "SELECT h.seq, h.entry_hash, "
+    + ", ".join(f"o.{name.strip()}" for name in _ORG_COLUMNS.split(","))
+    + " FROM (SELECT 1) one"
+    " LEFT JOIN LATERAL (SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC LIMIT 1) h ON true"
+    " LEFT JOIN (hub.org o JOIN hub.org_member m ON m.org_id = o.id) ON m.principal_id = %s AND m.removed_seq IS NULL"
+    " ORDER BY o.id"
+)
+"""`PLATFORM_HEAD` and `member_orgs` in one statement: one row per organization in which the principal is an active
+member (the member's index and the organization's primary key), each with the platform log's head, or one row without
+an organization when it is a member of none; the head is null while the platform log is empty."""
+
+
+def member_orgs_at_head(
+    connection: Connection, principal_id: UUID | str
+) -> tuple[tuple[int, str] | None, list[OrgRow]]:
+    """The stored head of the platform log (`PLATFORM_HEAD`) and the principal's organizations (`member_orgs`), read in
+    one statement (`MEMBER_ORGS_AT_HEAD`, ADR-1191: one round trip instead of two for the device's view of a read)."""
+    rows = connection.execute(MEMBER_ORGS_AT_HEAD, (principal_id,)).fetchall()
+    head = None if not rows or rows[0][0] is None else (int(rows[0][0]), str(rows[0][1]))
+    return head, [_org(row[2:]) for row in rows if row[2] is not None]
