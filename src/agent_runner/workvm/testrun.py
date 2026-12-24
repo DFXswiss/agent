@@ -192,8 +192,8 @@ def log_reference(output_bytes: int, kept: str) -> dict[str, Any] | None:
 def second_heavy(run_id: str) -> str:
     """The sentence of a heavy run refused because the heavy run `run_id` of the same pull request still goes."""
     return (
-        f"The heavy test run {run_id} of this task on the same repository still goes, and a pull request has at most one"
-        " heavy test run at a time. Nothing ran: request this run again when that one has ended."
+        f"The heavy test run {run_id} of this task on the same repository still goes, and a pull request has at most"
+        " one heavy test run at a time. Nothing ran: request this run again when that one has ended."
     )
 
 

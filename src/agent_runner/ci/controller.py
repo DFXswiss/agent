@@ -2995,14 +2995,12 @@ class Controller:
                 if run.not_before is not None and self.clock() < run.not_before:
                     continue  # the hub's schedule queued it again: it waits out its backoff, holding no room
                 if run.check.heavy and any(other.check.heavy and other.state == "running" for other in head.runs):
+                    # at most one at a time per pull request; it holds no room the heads after it need
                     self._wait(run, WAIT_HEAVY, "another heavy check of this pull request runs")
-                    continue  # at most one at a time per pull request; it holds no room the heads after it need
-                if ahead is not None:
+                elif ahead is not None:
                     self.metrics.deferred += 1
-                    if ahead[0] == WAIT_RUNNER:
-                        self._wait(run, *ahead)
-                    else:
-                        self._wait(run, WAIT_BEHIND, "an earlier pull request waits for room first")
+                    behind = (WAIT_BEHIND, "an earlier pull request waits for room first")
+                    self._wait(run, *(ahead if ahead[0] == WAIT_RUNNER else behind))
                 else:
                     kept = await self._start(head, run, fits)
                     deferred = deferred or kept

@@ -1607,6 +1607,18 @@ def example_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     ]
 
 
+def _job_group_breaches(name: str, where: str, job: dict[str, Any]) -> list[str]:
+    """The rule K on the job level: the workflow's group decides what a newer commit cancels, and a job's own group
+    would keep the older run. Only the jobs of the canceller's links have one each, exactly their target's group
+    (`_canceller_job_breaches`, ADR-957), and the jobs of the heavy suites, which share the one runner of their
+    branch."""
+    if name in CALLED_SUITES | {HEAVY_RESULTS_FILE}:
+        return _heavy_runner_breaches(where, job, HEAVY_RUNNER_OF.get(name, HEAVY_RUNNER))
+    if "concurrency" in job and name not in CANCEL_LINKS:
+        return [f"{where}: job-level concurrency"]
+    return []
+
+
 def _heavy_runner_breaches(where: str, job: dict[str, Any], group: dict[str, str]) -> list[str]:
     """At most one hosted runner per pull request for all heavy suites together: every job that takes a runner waits in
     the group of its branch, and a matrix hands in one job at a time, so its jobs never fill the queue of 100."""
@@ -1652,13 +1664,7 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
             found.append(f"{where}: automatic {kind} job runs on {job.get('runs-on')!r}, not {sorted(RUNNERS)}")
         for step in job.get("steps") or []:
             found += _step_breaches(where, step, kind=kind, name=name, automatic=automatic)
-    # K) the workflow's group decides what a newer commit cancels: a job's own group would keep the older run. Only the
-    # jobs of the canceller's links have one each, exactly their target's group (`_canceller_job_breaches`, ADR-957)
-    # - and the jobs of the heavy suites, which share the one runner of their branch
-    if name in CALLED_SUITES | {HEAVY_RESULTS_FILE}:
-        found += _heavy_runner_breaches(where, job, HEAVY_RUNNER_OF.get(name, HEAVY_RUNNER))
-    elif "concurrency" in job and name not in CANCEL_LINKS:
-        found.append(f"{where}: job-level concurrency")
+    found += _job_group_breaches(name, where, job)
     # c) the exact light gate on every light job
     if light:
         found += _light_job_breaches(where, job, condition)
