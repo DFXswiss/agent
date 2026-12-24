@@ -379,7 +379,7 @@ async def _parent_files(
     return await merge_base.listing_tree(named, items, parent, fmt), files
 
 
-def _listing_order(item: Mapping[str, Any]) -> tuple[bytes, ...]:
+def _git_place(item: Mapping[str, Any]) -> tuple[bytes, ...]:
     """The place of an entry in a recursive listing: every tree before its entries, siblings in git's order, where a
     tree sorts as `<name>/` (`gitobj`)."""
     parts = str(item["path"]).split("/")
@@ -403,11 +403,11 @@ def _applied(items: list[Any], entries: Sequence[Mapping[str, Any]], fmt: str) -
     return files
 
 
-def _listed(
+def _tree_items(
     items: list[Any], files: gitobj.Files, *, base: str, tree_sha: str, sizes: Mapping[str, int], fmt: str
 ) -> list[dict[str, Any]] | None:
     """The entries of the listing of `files` in GitHub's form (`own_listing`): a leaf the parent listed as it was, any
-    other with its size and address, every subtree with its address, in the listing's order (`_listing_order`). None
+    other with its size and address, every subtree with its address, in the listing's order (`_git_place`). None
     when `files` make another tree than `tree_sha`, or a new leaf is a submodule or of unknown size."""
     try:
         subtrees = gitobj.trees(files, fmt)
@@ -431,7 +431,7 @@ def _listed(
             found = {"path": path, "mode": mode, "type": "blob", "sha": sha, "size": size}
             found["url"] = f"{base}/git/blobs/{sha}"
         tree.append(found)
-    return sorted(tree, key=_listing_order)
+    return sorted(tree, key=_git_place)
 
 
 def own_listing(
@@ -459,7 +459,7 @@ def own_listing(
     files = _applied(items, entries, fmt)
     if not base or last not in names or named not in names or files is None:
         return None
-    tree = _listed(items, files, base=base, tree_sha=tree_sha, sizes=sizes, fmt=fmt)
+    tree = _tree_items(items, files, base=base, tree_sha=tree_sha, sizes=sizes, fmt=fmt)
     if tree is None or len(tree) > LISTING_ENTRIES:
         return None
     body = {"sha": names[named], "url": f"{base}/git/trees/{names[last]}", "tree": tree, "truncated": False}
