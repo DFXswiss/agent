@@ -46,8 +46,9 @@ reads the responsible task by keys without a lock (`responsible`) and holds its 
 one statement in the order of their IDs (`review.held_tasks`, at the place the registration holds the session's task,
 `agent_hub.operations.register`); the decision then reads that task's count of open to-dos and the named to-dos that
 are done to-dos of it (`review.todo_facts`), before the pull request's row. The held row names the responsible task
-again (`PULL_HELD`): when it is no longer the task read and held, the registration is `503 unavailable` with
-`Retry-After` (`errors.busy`), nothing is stored, and the runner sends it again. After `review_recorded` it refuses with
+again (`PULL_RESPONSIBLE_HELD`, only then; every other path holds it with `PULL_HELD` as before): when it is no
+longer the task read and held, the registration is `503 unavailable` with `Retry-After` (`errors.busy`), nothing is
+stored, and the runner sends it again. After `review_recorded` it refuses with
 `finding` a to-do to open again without a responsible task, of another task or not done, and with `open_todos_limit` a
 list that would pass 200 open to-dos (`review.todo_refusal`). A pull request without a responsible task, and one
 outside the core repositories, keeps its `task_todo` findings in the record and opens nothing. With either switch off
@@ -188,13 +189,21 @@ case, as GitHub's names compare); one the hub reads only for the overview (`coor
 of a pull request and its records (`agent_hub.pulls.read`, `agent_hub.records.store.pull_of`) leaves it out."""
 PULL = (
     "SELECT p.head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id"
-    " AND ct.number = p.number AND ct.task_id = %(task)s), p.responsible_task"
+    " AND ct.number = p.number AND ct.task_id = %(task)s)"
     " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s"
 )
-"""The kept head of the pull request, whether the session's task has a link of it and the task responsible for it (key
+"""The kept head of the pull request and whether the session's task has a link of it (key
 `core_pull_repo_id_number_key`, then the links of the pull request by `core_pull_task_pull`)."""
 PULL_HELD = PULL + " FOR NO KEY UPDATE OF p"
 """`PULL`, the row held to the end of the registration (module docstring)."""
+PULL_RESPONSIBLE_HELD = (
+    "SELECT p.head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id"
+    " AND ct.number = p.number AND ct.task_id = %(task)s), p.responsible_task"
+    " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s"
+    " FOR NO KEY UPDATE OF p"
+)
+"""`PULL_HELD` with the task responsible for the pull request, by the same key: only while findings open to-dos and a
+finding of the record could open one (`_decide`), so the statement of every other path stays as it was."""
 
 _NAME = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 _UUID7 = Annotated[
@@ -537,8 +546,9 @@ def _decide(
         return Decision(reason=refused)
     found = review.todo_facts(connection, new.findings, org=org, responsible=held) if todos else review.NO_TASK
     params = {"org": org, "repo": repo, "number": facts.number, "task": task}
-    pull = connection.execute(PULL_HELD, params).fetchone()
-    if todos and pull is not None and review.opens(new.findings) and pull[2] != held:
+    watched = todos and review.opens(new.findings)
+    pull = connection.execute(PULL_RESPONSIBLE_HELD if watched else PULL_HELD, params).fetchone()
+    if watched and pull is not None and pull[2] != held:
         # the responsible task changed after it was read without a lock (`responsible`): the held row names another
         # one, so nothing is written on stale facts and the runner sends the registration again (`errors.busy`)
         raise busy()

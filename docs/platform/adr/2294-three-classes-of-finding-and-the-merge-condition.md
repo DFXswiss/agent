@@ -69,6 +69,8 @@ It amends [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md)
    The responsible task may be a task of another workgroup of the organization than the reviewing session's task, and its to-dos go there all the same, because ADR-1137 section 6 decides the responsible task by the pull request's links, not by workgroup.
    Check H3f decides it before anything is written: the registration reads the responsible task by the pull request's key without a lock (`records.review.responsible_of`).
    It holds that task's row where it holds the row of the session's task, both rows in one statement in the order of their IDs (`records.review.held_tasks`, `sessions.taskstate.lock_tasks`), and the pull request's row after them.
+   The held row of the pull request names the responsible task again (`PULL_RESPONSIBLE_HELD`, only while both switches are on and a finding could open a to-do).
+   When it is no longer the task read and held, the registration answers `503 unavailable` with `Retry-After` (`errors.busy`), stores nothing, and the runner sends it again with its backoff for a `5xx`.
    The decision then reads the held task's count of open to-dos and which named to-dos are done to-dos of it (`records.review.todo_facts`, `todo_refusal`).
    It refuses with `finding` a to-do to open again without a responsible task, of another task or not done, and with `open_todos_limit` a list that would pass 200 open to-dos.
    The registration then passes the task it held to `store_review`, so an accepted registration never meets a refusal of the storage.

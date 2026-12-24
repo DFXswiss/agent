@@ -90,7 +90,9 @@ registration runs in one transaction:
      same run exists for the head, and while `finding_classes` and `task_todos` are on when a finding names a to-do to
      open again that is no done to-do of the responsible task (`finding`) or the to-dos would pass the task's limit
      (`open_todos_limit`); the responsible task's row is held with the session's task, both in one statement in the
-     order of their IDs (`review_records.responsible`, `agent_hub.records.review.held_tasks`); for a repository that is
+     order of their IDs (`review_records.responsible`, `agent_hub.records.review.held_tasks`), and when the held row
+     of the pull request then names another responsible task the registration is `503 unavailable` with `Retry-After`
+     (`errors.busy`), stores nothing and is sent again by the runner; for a repository that is
      no listed, coordinated core repository of the organization (`not_core`) or a pull request the hub keeps no row of
      (`not_kept`) the verdict is accepted as without the field and answers that reason, storing nothing; an accepted
      one with a record stores it, its findings and, while both switches are on, the to-dos they open in the list of

@@ -154,7 +154,7 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     ),
     "finding": (
         "A finding has one class of merge_blocker, task_todo and hint; only a merge blocker names a harm, and only a"
-        " task_todo the done to-do of the pull request's responsible task it finds not done, each at most once."
+        " task_todo the done to-do it finds not done, each at most once."
     ),
     "not_kept": (
         "The verdict is recorded, but the hub keeps no row of this pull request yet, so it stored no review record;"
