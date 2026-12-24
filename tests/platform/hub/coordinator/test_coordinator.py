@@ -238,6 +238,7 @@ def _review2(ops: Ops, repo: str, result: str, *, comment: int, at: datetime, mo
     )
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_only_a_newest_review_2_of_the_policy_s_model_counts_and_an_unread_one_holds(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -269,6 +270,7 @@ def test_only_a_newest_review_2_of_the_policy_s_model_counts_and_an_unread_one_h
     assert _state(ops, task).step == "checks"  # the newest Review 2 is of the model: both reviews are clean
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_the_review_2_job_names_the_base_model_of_a_pull_request_whose_task_cannot_start_the_preferred_one(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -452,18 +454,21 @@ def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: M
 
 
 def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: datetime) -> None:
-    """Review 1, Review 2, the checks as auto-merge judges them, the closing comment and `done`."""
-    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    """Review 1, Review 2, the checks as auto-merge judges them, the closing comment and `done`; the reviews are review
+    comments while `records_decide` is off and review records while it is on (only that source counts,
+    `agent_hub.pulls.review_source`)."""
+    records = ops.hub.app.state.hub.config.features.enabled(features.RECORDS_DECIDE)
+    given: dict[str, Any] = {"comment": None, "record": (task, session)} if records else {}
+    _review(ops, repo, 1, "no_defect", at=now, **{"comment": 501, **given})
     assert _sweep(ops, now + timedelta(minutes=5)) == 1
     review2 = _state(ops, task).order
     assert review2 is not None
-    records = ops.hub.app.state.hub.config.features.enabled(features.RECORDS_DECIDE)
     labels = None if records else ("ci",)  # while the record decides no job names the label `ci`, which starts nothing
     found = (review2.kind, review2.comments, review2.labels, review2.report, review2.records)
-    assert found == ("review_2", (501,), labels, False, records)
+    assert found == ("review_2", (None,) if records else (501,), labels, False, records)
     _post(ops, str(review2.id), session)
     _turn(ops, session)
-    _review(ops, repo, 2, "no_defect", comment=502, at=now)
+    _review(ops, repo, 2, "no_defect", at=now, **{"comment": 502, **given})
     # the raw rollup counts the cancellers' skipped runs as success: never a reason to close
     _set(ops, repo, ci="success", labels=["ci"])
     assert _sweep(ops, now + timedelta(minutes=10)) == 0
@@ -486,7 +491,7 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     assert _sweep(ops, now + timedelta(minutes=15)) == 1
     closing = _state(ops, task).order
     assert closing is not None
-    assert (closing.kind, closing.comments) == ("closing", (501, 502))
+    assert (closing.kind, closing.comments) == ("closing", (None, None) if records else (501, 502))
     _post(ops, str(closing.id), session)
     assert _sweep(ops, now + timedelta(minutes=20)) == 0
     assert _state(ops, task).step == "done"
@@ -626,6 +631,7 @@ def _main_sessions(ops: Ops, task: str) -> list[tuple[Any, ...]]:
     return cast(list[tuple[Any, ...]], found)
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_an_unconfirmed_job_is_audited_offered_again_and_wakes_an_ended_task(
     ops: Ops, published: MemoryPublisher
 ) -> None:
@@ -693,6 +699,7 @@ def _woken_takes_the_job(ops: Ops, task: str, repo: str, order: machine.Order, *
     assert hub[-1] == {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_an_unconfirmed_job_whose_result_is_there_is_no_undelivered_job(ops: Ops) -> None:
     """A review comment of the job's run posted after the job counts as its delivery: no `undelivered` row, the next
     job follows with its own row."""
@@ -713,6 +720,7 @@ def test_an_unconfirmed_job_whose_result_is_there_is_no_undelivered_job(ops: Ops
     assert hub[-1] == {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_a_session_that_ended_after_its_delivered_job_gets_the_next_job_started(ops: Ops) -> None:
     """Review 1 of #1899: a session that ended after its job was delivered ends no turn any more; once it ended at least
     `GUARD_AFTER` ago, the machine orders the head's next job and the wake starts a session for it."""
@@ -914,6 +922,7 @@ def _driver(ops: Ops, task: str) -> dict[str, Any]:
     return cast(dict[str, Any], value)
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     """The addendum "Every open pull request" (this task's own run: #1899 got no closing job once #1944 was opened):
     an older open pull request of the task keeps its own state under `others` and gets its own jobs, which the device
@@ -976,6 +985,7 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     _restored_and_kept_closed(ops, task, session, repo, second=second, newer=newer, now=now)
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_the_pull_request_before_keeps_its_state_when_its_new_job_waits_behind_the_newer_one(ops: Ops) -> None:
     """Review 2 of #2144 at 4c2e688 (R2-2): a newer pull request becomes the task's while the one before gets a new job
     in the same pass (Review 1 found defects); that job must wait behind the newer one's first job (`store._one_job`),
@@ -1053,6 +1063,7 @@ def _second_repo(ops: Ops) -> str:
     return second
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_an_older_pull_request_seen_first_gets_no_second_closing_and_its_own_wait(ops: Ops) -> None:
     """Review 1 of #1958: an older open pull request the driver sees for the first time (the rollout, or a link that
     comes later) gets no closing job for its head (its closing step may have run, as on #1899); the wait of each pull
@@ -1103,6 +1114,7 @@ def test_an_older_pull_request_seen_first_gets_no_second_closing_and_its_own_wai
     assert (driver["number"], driver["step"]) == (NUMBER + 6, "review_1")
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_an_older_pull_request_seen_first_without_clean_reviews_gets_its_closing_job(ops: Ops) -> None:
     """Review 1 of #1958 (round 3): an older open pull request seen first while its session's turn runs is not kept and
     audits nothing, so the next pass sees it first again; seen first with a review missing it gets its review job and,
@@ -1395,6 +1407,7 @@ def test_a_closing_pull_request_s_delivered_job_holds_the_next(ops: Ops) -> None
     assert (renewed.order.kind, renewed.order.head) == ("review_1", "d" * 40)
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 @pytest.mark.parametrize("case", ["closed", "merged", "new_head", "unread", "result", "invalid", "draft"])
 def test_a_decision_that_drops_or_replaces_a_delivered_job_waits(ops: Ops, case: str) -> None:
     """Reviews 1 of #2055 at 7dd5b13 and 4d57f92, one rule for every way `machine.decide` drops or replaces a job: the
@@ -1548,6 +1561,7 @@ def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
     assert store.wait_of(nothing, task, {**held, "checks": "failure"}) == (machine.CHECKS_HELD, None, ())
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_a_wait_in_checks_names_why_and_audits_each_new_reason(ops: Ops) -> None:
     """Item 6b of the second live test (the driver sat 4 hours in `checks`): the facts the hub may not decide on name
     auto-merge's read reason, fresh facts name `light_missing`, `checks_held` or `checks_pending`; each new reason is
@@ -2145,6 +2159,7 @@ def test_a_coordinated_pull_request_names_its_branch(ops: Ops) -> None:
     assert (found[0].branch, found[0].base, found[0].light) == ("feature", "develop", ())
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_a_stale_failure_wakes_nobody_and_a_red_run_is_re_run_once(ops: Ops) -> None:
     """ADR-1467 on the real path: the failure of an older head on the head is left out (the head waits for its checks,
     the count kept), a red run the hub may re-run gets the job `rerun` once, the same attempt still red waits, and

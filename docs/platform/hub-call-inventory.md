@@ -125,6 +125,13 @@ The owner's upload of every new version of the second program's record (`openai_
 After Review 2 of #2355 the write also compares the record's signature, read with its version in the same locked row read, and `DELETE /v1/subscriptions/{id}` and `DELETE /v1/me/credentials/{kind}` end the record's addresses in their transaction: one insert of cleared rows for the ID the deletion returns, after the deletion holds its row.
 After the second Review 2 of #2355, `PUT /v1/subscriptions/{id}` and `PUT /v1/me/credentials/{kind}` that create a record of a subscription kind add the same insert in the transaction of the creation, so a record created under a retired ID never inherits its addresses; a write to an existing record adds nothing.
 Two of these calls are open violations of this inventory, [V10](hub-call-inventory/V10.md) (`GET /v1/me/subscriptions`) and [V48](hub-call-inventory/V48.md) (`PUT /v1/me/credentials/{kind}`); #2355 adds work to both and repairs neither.
+#2372 (findings 2 and 4-12 of the same review) changes `PUT /v1/subscriptions/{id}/addresses`, `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed`, `GET /v1/sessions/{id}`, `PUT /v1/device/subscriptions/{id}` and `PUT /v1/device/credentials/{owner}/{kind}`.
+With #2372 the current addresses come from `hub.subscription_address_head` on its primary key (`record_id`, `org_id`), one row per pair kept by an insert trigger, never from the history.
+The write reads that head of the named organizations under its locks and leaves the unchanged items out of its one insert.
+An item is unchanged only with the same sealed text; the comparison runs on the rows the write already read, no further statement.
+The clear of a deletion, a creation under a retired ID or a login also takes the heads ended as `absent`: the same one insert from the head on its primary key.
+A login clears only when it stored a new version: one insert from the head on its primary key.
 These calls are `not measured` with #2355: the timing job is not started (the owner's decision of 2026-12-23), and #2355 ran no measurement or test of its own.
+These calls are `not measured` with #2372 as well: the timing job is not started, and #2372 ran no measurement of its own.
 
 The rows are the files of [hub-call-inventory/routes/](hub-call-inventory/README.md#routes), one per route and method, each the header `| Method | Path | Auth | Kind | State |`, the separator and the route's row.

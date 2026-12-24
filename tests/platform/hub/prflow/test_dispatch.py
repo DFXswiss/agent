@@ -1,0 +1,481 @@
+"""U-HUB-prflow dispatch (step 1.2 of the activation of docs/platform/pull-request-records.md;
+`agent_hub.prflow.dispatch`): the hub carries out the start of the light checks itself while the review records decide.
+
+The writer (`Dispatcher`) is tested against a fake provider and a fake coordination: only the provider's organization
+and the repositories of its scope, through the role `coordinator` and its operation `actions.dispatch`, only the
+dispatch of the light workflows (with `base` where the workflow takes it), refusals recorded by their codes. The job's
+pass against a real PostgreSQL with a fake dispatcher and a fake assessor: only the marked starts in the mode `live`,
+each at most once (also beside `prflow.live`), held without a record while the hub cannot write, revalidated as
+`prflow.live` revalidates; nothing at all while a switch is off, and `live.WRITER` - and with it Ready
+(`readying.writes_for`) - untouched."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub import features
+from agent_hub.crypto.ids import uuid7
+from agent_hub.dfx_app.provider import DfxAppError
+from agent_hub.operations import readying
+from agent_hub.prflow import dispatch, jobs, live
+from agent_hub.prflow.dispatch import Dispatcher
+from agent_hub.prflow.live import OrgWriters, Write, WriteRefused
+from tests.platform.hub.conftest import FixedClock
+from tests.platform.hub.prflow.test_live import (
+    ALLOWING,
+    HEAD,
+    ORG,
+    REPO,
+    Assessing,
+    Pool,
+    Recording,
+    _claims,
+    _runs,
+    _seed,
+)
+
+APP = "DFXswiss/app"
+AGENT = "DFXswiss/agent"
+
+
+class Client:
+    """The provider's scoped client of one repository: keeps every request, answers `answers` by path (a status, or an
+    error the provider raises)."""
+
+    def __init__(self, calls: list[tuple[str, str, Any]], answers: dict[str, Any]) -> None:
+        self.calls = calls
+        self.answers = answers
+
+    def request(self, method: str, path: str, *, json: Any = None) -> Any:
+        self.calls.append((method, path, json))
+        found = self.answers.get(path, 204)
+        if isinstance(found, Exception):
+            raise found
+        return SimpleNamespace(status=found, data=None)
+
+
+class Provider:
+    """The shared provider of DFX Agent's App: its role and operation clients, each recorded."""
+
+    def __init__(self, answers: dict[str, Any] | None = None, refuse: DfxAppError | None = None) -> None:
+        self.calls: list[tuple[str, str, Any]] = []
+        self.clients: list[tuple[str, str, str, str]] = []
+        self.answers = answers or {}
+        self.refuse = refuse
+
+    def role(self, role: str) -> Any:
+        def client(operation: str, repo: str, *, tenant: str) -> Client:
+            self.clients.append((role, operation, repo, tenant))
+            if self.refuse is not None:
+                raise self.refuse
+            return Client(self.calls, self.answers)
+
+        return SimpleNamespace(client=client)
+
+
+class Coordinating:
+    """Whether and for whom the hub writes (`coordinator.writes.Coordination`): the provider is ready, acts for `org`,
+    and the scope is known and names `repos`."""
+
+    def __init__(self, *, ready: bool = True, org: UUID = ORG, known: bool = True, repos: tuple[str, ...] = ()) -> None:
+        self.ready, self.org, self.scope_known = ready, org, known
+        self.repos = {repo.lower() for repo in (REPO, APP, AGENT, *repos)}
+
+    def available(self) -> bool:
+        return self.ready
+
+    def organizations(self) -> frozenset[str]:
+        return frozenset({str(self.org).lower()}) if self.ready else frozenset()
+
+    def known(self) -> bool:
+        return self.scope_known
+
+    def permits(self, org: str, repo: str) -> bool:
+        return self.scope_known and org == str(self.org).lower() and repo.lower() in self.repos
+
+
+def _write(kind: str = "ci_dispatch", repo: str = REPO, org: UUID | None = ORG) -> Write:
+    return Write(repo, 7, "feature", HEAD, kind, {"records": "true"}, org=org, base="develop")
+
+
+def _dispatcher(provider: Provider | None, coordination: Coordinating | None = None) -> Dispatcher:
+    light = {REPO: ("pr-check.yml", "static.yml"), APP: ("pr.yml",), AGENT: ("platform-pr-check.yml",)}
+    source: Any = lambda: provider  # noqa: E731 - the fake stands for the shared provider (`shared.current`)
+    return Dispatcher(coordination or Coordinating(), source, {name.lower(): files for name, files in light.items()})
+
+
+def _path(repo: str, name: str) -> str:
+    return f"/repos/{repo}/actions/workflows/{name}/dispatches"
+
+
+@pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover"])
+def test_a_start_goes_through_the_coordinator_role_for_the_provider_s_organization(kind: str) -> None:
+    provider = Provider()
+    _dispatcher(provider).write(_write(kind))
+    assert provider.clients == [("coordinator", "actions.dispatch", REPO, str(ORG))]
+    body = {"ref": "feature", "inputs": {"head": HEAD, "pr": "7"}}
+    assert provider.calls == [("POST", _path(REPO, "pr-check.yml"), body), ("POST", _path(REPO, "static.yml"), body)]
+
+
+def test_a_workflow_that_takes_the_base_gets_it() -> None:
+    """DFXswiss/app's `pr.yml` takes the base as its gate passes it (`light.WITH_BASE`), else it runs its whole suite;
+    the same holds for `prflow.live`, which shares the writer."""
+    provider = Provider()
+    _dispatcher(provider).write(_write(repo=APP))
+    assert provider.calls == [
+        ("POST", _path(APP, "pr.yml"), {"ref": "feature", "inputs": {"head": HEAD, "pr": "7", "base": "develop"}})
+    ]
+    assert live._inputs(_write(repo=APP), "pr.yml")["inputs"]["base"] == "develop"
+    assert "base" not in live._inputs(_write(repo=AGENT), "platform-pr-check.yml")["inputs"]
+
+
+def test_a_repository_the_light_list_does_not_name_gets_the_workflows_of_its_trusted_file() -> None:
+    """Point 4 of the order of #2441: the CI controller starts nothing while the records decide, so the hub dispatches
+    the `lifecycle.light_workflows` of a repository's trusted `.github/pr-guard.json` (kept with the head's facts,
+    `dispatch.trusted_of`) where `light.LIGHT` does not name the repository, with the inputs `head` and `pr`; where it
+    names it, its list wins."""
+    other = "invented-org/listed-in-its-file"
+    provider = Provider()
+    dispatcher = _dispatcher(provider, Coordinating(repos=(other,)))
+    dispatcher.bound(("ci.yml", "notice.yaml")).write(_write(repo=other))
+    body = {"ref": "feature", "inputs": {"head": HEAD, "pr": "7"}}
+    assert provider.calls == [("POST", _path(other, "ci.yml"), body), ("POST", _path(other, "notice.yaml"), body)]
+    provider.calls.clear()
+    dispatcher.write(_write(repo=APP), ("other.yml",))
+    assert [path for _, path, _ in provider.calls] == [_path(APP, "pr.yml")]
+    with pytest.raises(WriteRefused, match=r"^no_light_workflows$"):
+        dispatcher.bound(()).write(_write(repo=other))
+
+
+@pytest.mark.parametrize(
+    ("kept", "names"),
+    [
+        ([".github/workflows/wallet-api-ci.yml"], ("wallet-api-ci.yml",)),
+        ([".github/workflows/api-pr.yaml", ".github/workflows/notice.yaml"], ("api-pr.yaml", "notice.yaml")),
+        (None, ()),
+        ("x", ()),
+        ([], ()),
+        ([".github/workflows/a.yml", "elsewhere/b.yml"], ()),  # one out of form: none, so nothing half is started
+        ([".github/workflows/../x.yml"], ()),
+        ([7], ()),
+    ],
+)
+def test_the_kept_light_workflows_are_read_strictly(kept: Any, names: tuple[str, ...]) -> None:
+    assert dispatch.names_of(kept) == names
+
+
+def test_the_hub_holds_what_it_cannot_write_now() -> None:
+    assert _dispatcher(Provider()).held(ORG) is None
+    assert _dispatcher(Provider(), Coordinating(ready=False)).held(ORG) == "no_provider"
+    assert _dispatcher(Provider()).held(UUID(int=7)) == "other_org"
+    assert _dispatcher(Provider(), Coordinating(known=False)).held(ORG) == "scope_unknown"
+
+
+def test_the_dispatcher_answers_its_availability_and_the_light_list() -> None:
+    """The writer `live._one` is given (`Dispatcher.bound`) answers the coordination's availability, and the light list
+    names a repository in any case."""
+    dispatcher = _dispatcher(Provider())
+    assert dispatcher.available()
+    assert dispatcher.bound(()).available()
+    assert not _dispatcher(Provider(), Coordinating(ready=False)).bound(("ci.yml",)).available()
+    assert dispatcher.lists(APP.upper())
+    assert not dispatcher.lists("invented-org/no-light")
+
+
+@pytest.mark.parametrize(
+    ("write", "provider", "code"),
+    [
+        (_write("ci_rerun"), Provider(), "unknown_kind"),  # every other write stays behind `hub_pr_live`
+        (_write("status"), Provider(), "unknown_kind"),
+        (_write(repo="invented-org/outside"), Provider(), "not_found"),  # outside the organization's scope
+        (_write(org=UUID(int=7)), Provider(), "not_found"),
+        (_write(org=None), Provider(), "not_found"),
+        (_write(), None, "not_configured"),
+        (_write(), Provider(refuse=DfxAppError("cross_tenant")), "cross_tenant"),
+        (_write("ci_recover", repo=AGENT), Provider(), "manual_retry"),  # its retries are a person's
+        (_write(repo="invented-org/no-light"), Provider(), "no_light_workflows"),
+    ],
+)
+def test_a_start_the_hub_may_not_send_is_refused_before_any_request(
+    write: Write, provider: Provider | None, code: str
+) -> None:
+    dispatcher = _dispatcher(provider, Coordinating(repos=("invented-org/no-light",)))
+    with pytest.raises(WriteRefused, match=f"^{code}$"):
+        dispatcher.write(write)
+    assert provider is None or provider.calls == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        (422, "github_422"),
+        (DfxAppError("rate_limited", 429), "github_429"),  # GitHub's answer, as every other one
+        (DfxAppError("rate_limited", 403), "github_403"),
+        (DfxAppError("timeout"), "timeout"),  # perhaps sent: recorded, never sent again
+        (DfxAppError("throttled"), "throttled"),
+    ],
+)
+def test_a_refusal_of_github_or_the_provider_is_recorded_by_its_code(answer: Any, code: str) -> None:
+    provider = Provider({_path(REPO, "pr-check.yml"): answer})
+    with pytest.raises(WriteRefused, match=f"^{code}$"):
+        _dispatcher(provider).write(_write())
+
+
+def test_the_call_sends_nothing_but_a_dispatch() -> None:
+    provider = Provider()
+    call = Dispatcher._call(Client(provider.calls, {}))
+    for method, path in (("GET", _path(REPO, "x.yml")), ("POST", f"/repos/{REPO}/actions/runs/1/rerun")):
+        with pytest.raises(WriteRefused, match="not_dispatch"):
+            call(method, path, None)
+    assert provider.calls == []
+    assert call("POST", _path(REPO, "x.yml"), {"ref": "feature"}) == (204, None)
+
+
+def test_the_shipped_dispatcher_writes_through_the_shared_provider() -> None:
+    shipped = dispatch.DISPATCHER[0]
+    assert isinstance(shipped, Dispatcher)
+    assert (dispatch.ROLE, dispatch.OPERATION) == ("coordinator", "actions.dispatch")
+
+
+# -- the job's pass ---------------------------------------------------------------------------------------------------
+
+
+class Dispatching(Recording):
+    """A fake dispatcher: keeps every write, holds every intent with `holding` while it is set."""
+
+    def __init__(self, holding: str | None = None, listed: frozenset[str] | None = None) -> None:
+        super().__init__()
+        self.holding = holding
+        self.listed = listed
+        self.trusted: list[tuple[str, ...]] = []
+
+    def held(self, _org: UUID) -> str | None:
+        return self.holding
+
+    def lists(self, repo: str) -> bool:
+        """`light.LIGHT` names the repository: every one unless `listed` says otherwise."""
+        return self.listed is None or repo.lower() in self.listed
+
+    def bound(self, trusted: tuple[str, ...]) -> Dispatching:
+        self.trusted.append(tuple(trusted))
+        return self
+
+
+def _start(
+    owner: psycopg.Connection[Any],
+    repo: UUID,
+    at: datetime,
+    *,
+    kind: str = "ci_dispatch",
+    mode: str = "live",
+    marked: bool = True,
+) -> str:
+    """A start of the light checks as the planner records it (`plan.hub_starts`), or another intent."""
+    key = UUID(str(uuid7())).hex * 2
+    detail = {"cycle": "0", **({"records": "true"} if marked else {})}
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+        " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, %s, %s, %s)",
+        (uuid7(), ORG, repo, HEAD, kind, key, mode, json.dumps(detail), at),
+    )
+    return key
+
+
+def test_a_pass_carries_out_only_the_marked_live_starts_each_once(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repo = _seed(owner)
+    start = _start(owner, repo, clock())
+    recover = _start(owner, repo, clock(), kind="ci_recover")
+    unmarked = _start(owner, repo, clock(), marked=False)  # a start of `prflow.live`, behind `hub_pr_live`
+    shadow = _start(owner, repo, clock(), mode="shadow", marked=False)
+    old = _start(owner, repo, clock() - live.LIVE_WINDOW - timedelta(minutes=1))
+    status = _start(owner, repo, clock(), kind="status")  # no planner marks another kind; never written here
+    dispatcher = Dispatching()
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 2, "ignored": 1}
+    assert sorted(write.kind for write in dispatcher.writes) == ["ci_dispatch", "ci_recover"]
+    assert _runs(owner) == {start: "done", recover: "done"}
+    assert _claims(owner) == {start, recover}
+    assert {unmarked, shadow, old, status}.isdisjoint(_runs(owner))
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"ignored": 1}
+    assert len(dispatcher.writes) == 2
+    # `prflow.live` with a writer of the organization leaves every marked row out: it writes only the unmarked start
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), OrgWriters({ORG: writer}), Assessing()) == {"done": 1}
+    assert [write.kind for write in writer.writes] == ["ci_dispatch"]  # never a marked row, claimed or not
+    assert _runs(owner) == {start: "done", recover: "done", unmarked: "done"}
+
+
+def test_prflow_live_running_first_leaves_the_marked_starts_to_this_job(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Review 2 of #2441, finding 1: with `hub_pr_live` and a writer of the organization, `prflow.live` passing first
+    claims none of the marked starts - its own writer would send them without the trusted workflows or refuse them -
+    and this job then carries them out through the role `coordinator`."""
+    repo = _seed(owner)
+    start = _start(owner, repo, clock())
+    recover = _start(owner, repo, clock(), kind="ci_recover")
+    unmarked = _start(owner, repo, clock(), marked=False)
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), OrgWriters({ORG: writer}), Assessing()) == {"done": 1}
+    assert _runs(owner) == {unmarked: "done"}
+    dispatcher = Dispatching()
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 2}
+    assert _runs(owner) == {unmarked: "done", start: "done", recover: "done"}
+
+
+def test_a_start_without_any_light_workflows_is_held_not_spent(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Review 2 of #2441, hint 4: a repository that `light.LIGHT` does not name and whose kept facts of exactly the
+    head name no `light_workflows` yet (facts built before this change, or of another head) is held without a record,
+    so the start is not spent on `refused:no_light_workflows`; once the facts name them it is carried out."""
+    repo = _seed(owner, name="invented-org/listed-in-its-file")
+    started = _start(owner, repo, clock())
+    dispatcher = Dispatching(listed=frozenset())
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"held:no_light_workflows": 1}
+    assert (_claims(owner), _runs(owner), dispatcher.writes) == (set(), {}, [])
+    _kept(owner, repo, HEAD, [".github/workflows/ci.yml"])
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
+    assert (_runs(owner), dispatcher.trusted) == ({started: "done"}, [("ci.yml",)])
+
+
+def test_a_held_start_gets_no_record_and_is_tried_again(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Limit 3 of the order of #2441: without the provider, for another organization or before the scope is known the
+    start is held - counted and logged, no claim - and every pass tries it again; once the hub can write, it is
+    carried out. After `store.LIVE_WINDOW` the planner recovers it and asks (`test_facts`)."""
+    repo = _seed(owner)
+    start = _start(owner, repo, clock())
+    dispatcher = Dispatching("scope_unknown")
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"held:scope_unknown": 1}
+    assert (_claims(owner), _runs(owner), dispatcher.writes) == (set(), {}, [])
+    dispatcher.holding = None
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
+    assert _runs(owner) == {start: "done"}
+
+
+def _kept(owner: psycopg.Connection[Any], repo: UUID, head: str, light: Any) -> None:
+    """The facts of the pull request 7 at `head` as the reader keeps them, with the trusted `light_workflows`."""
+    lifecycle = {"enabled": True, "required_workflows": [], **({} if light is None else {"light_workflows": light})}
+    facts = {"fork": False, "merge_policy": {"config": {"lifecycle": lifecycle}, "release_gate": None}}
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, 7, %s, %s, 'develop', %s, true, now(), now())"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
+        (repo, ORG, head, json.dumps(facts)),
+    )
+
+
+def test_a_start_takes_the_light_workflows_kept_with_the_facts_of_exactly_its_head(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repo = _seed(owner)
+    row = (ORG, repo, 7, HEAD)
+    assert dispatch.trusted_of(hub_pool, row) == (REPO, ())  # no facts yet
+    _kept(owner, repo, HEAD, [".github/workflows/ci.yml", ".github/workflows/notice.yaml"])
+    assert dispatch.trusted_of(hub_pool, row) == (REPO, ("ci.yml", "notice.yaml"))
+    _kept(owner, repo, HEAD, None)  # a trusted file without the key
+    assert dispatch.trusted_of(hub_pool, row) == (REPO, ())
+    _kept(owner, repo, "b" * 40, [".github/workflows/ci.yml"])  # the facts of another head say nothing of this one
+    assert dispatch.trusted_of(hub_pool, row) == (REPO, ())
+    _kept(owner, repo, HEAD, [".github/workflows/ci.yml"])
+    _start(owner, repo, clock())
+    dispatcher = Dispatching()
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
+    assert dispatcher.trusted == [("ci.yml",)]
+
+
+def test_an_intent_whose_repository_is_gone_has_no_trusted_workflows(hub_pool: Pool) -> None:
+    assert dispatch.trusted_of(hub_pool, (ORG, UUID(int=1), 7, HEAD)) == ("", ())
+
+
+def test_a_pass_ends_after_its_limit_of_outcomes_or_of_pages(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`run_pass` reads pages of `LIMIT` after the last one it read: a page that brought `LIMIT` outcomes ends the
+    pass and leaves the rest to the next one, held starts are no outcome and let it read on, at most `PAGES` pages."""
+    repo = _seed(owner)
+    starts = [_start(owner, repo, clock() - timedelta(seconds=10 - n)) for n in range(3)]
+    monkeypatch.setattr(dispatch, "LIMIT", 2)
+    dispatcher = Dispatching()
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 2}
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
+    assert set(_runs(owner)) == set(starts)
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {}  # nothing pending
+    for n in range(3):
+        _start(owner, repo, clock() - timedelta(seconds=5 - n))
+    monkeypatch.setattr(dispatch, "LIMIT", 1)
+    monkeypatch.setattr(dispatch, "PAGES", 2)
+    assert dispatch.run_pass(hub_pool, clock(), Dispatching("no_provider"), Assessing()) == {"held:no_provider": 2}
+
+
+def test_a_start_is_revalidated_as_prflow_live_revalidates_it(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repo = _seed(owner)
+    started = _start(owner, repo, clock())
+    # the light checks run already: the start is stale, recorded and never written
+    dispatcher = Dispatching()
+    running = Assessing(dataclasses.replace(ALLOWING, light="pending"))
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, running) == {"stale": 1}
+    assert (_runs(owner), dispatcher.writes) == ({started: "stale"}, [])
+    # without an assessment of the head it waits for the next pass
+    waiting = _start(owner, _seed(owner, name="invented-org/invented-other"), clock())
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing(None)) == {"deferred": 1}
+    assert waiting not in _runs(owner)
+
+
+def test_a_refusal_is_recorded_with_the_start(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repo = _seed(owner)
+    started = _start(owner, repo, clock())
+    refusing = Dispatching()
+    refusing.refuse = "ci_dispatch"
+    assert dispatch.run_pass(hub_pool, clock(), refusing, Assessing()) == {"refused:not_now": 1}
+    assert _runs(owner) == {started: "refused:not_now"}
+
+
+def test_nothing_runs_with_a_switch_off_and_live_writer_stays_untouched(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Limit 1 of the order of #2441: the job follows `records_decide` (with `hub_pr_orchestration`) and nothing else;
+    off, it reads and writes nothing. It never registers a writer in `live.WRITER`, so Ready stays the device's or the
+    hub's as today (`readying.writes_for`) and `prflow.live` stays behind `hub_pr_live`."""
+    repo = _seed(owner)
+    started = _start(owner, repo, clock())
+    dispatcher = Dispatching()
+    monkeypatch.setattr(dispatch, "DISPATCHER", [dispatcher])
+    monkeypatch.setattr(dispatch, "FactsAssessor", lambda records: Assessing())
+    for names in (
+        frozenset(),
+        frozenset({features.HUB_PR_ORCHESTRATION}),
+        frozenset({features.RECORDS_DECIDE}),
+        frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}),
+    ):
+        context = SimpleNamespace(
+            pool=hub_pool, clock=clock, config=SimpleNamespace(features=features.Switches("dev", names))
+        )
+        assert dispatch.sweep(context) == {}
+    assert (dispatcher.writes, _claims(owner)) == ([], set())
+    on = features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION, features.RECORDS_DECIDE}))
+    context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=on))
+    assert dispatch.sweep(context) == {"done": 1}
+    assert _runs(owner) == {started: "done"}
+    assert not live.WRITER[0].available()
+    assert readying.writes_for(ORG) is False
+    assert live.sweep(context) == {}  # `hub_pr_live` stays off: the live job runs nothing
+
+
+def test_the_job_is_registered_beside_the_other_jobs_of_the_flow() -> None:
+    assert [job.name for job in jobs.JOBS] == ["prflow.shadow", "prflow.live", "prflow.ready", "prflow.dispatch"]

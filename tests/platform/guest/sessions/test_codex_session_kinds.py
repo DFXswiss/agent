@@ -570,7 +570,7 @@ def test_a_worker_checks_its_stop_and_accepts_a_prompt_under_the_lock(
     held: list[bool] = []
     decide = PromptRegistry.decide
 
-    def watched(registry: PromptRegistry, session_id: str, text: str) -> Any:
+    def watched(registry: PromptRegistry, session_id: str, text: str, prompt_id: str | None = None) -> Any:
         def try_lock() -> None:
             free = manager._lock.acquire(blocking=False)
             if free:
@@ -580,7 +580,7 @@ def test_a_worker_checks_its_stop_and_accepts_a_prompt_under_the_lock(
         probe = threading.Thread(target=try_lock)
         probe.start()
         probe.join()
-        return decide(registry, session_id, text)
+        return decide(registry, session_id, text, prompt_id=prompt_id)
 
     monkeypatch.setattr(PromptRegistry, "decide", watched)
     PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Now.", None)
