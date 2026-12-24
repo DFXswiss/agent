@@ -90,7 +90,8 @@ FINISHED = ("task.complete", "review.verdict")
 REFUSED = ("rejected", "denied", "duplicate", "failed", "expired")
 TEST_OPEN = ("received", "accepted", "executing")
 TEST_WINDOW = timedelta(days=1)
-"""The longest `test.run` (`timeout_seconds` up to 86 400): an older one that never ended is no running test."""
+"""The longest a `test.run` was ever allowed to ask for (`timeout_seconds` up to 86 400 before the addendum of
+2026-12-24 to ADR-1849, 5280 since): an older one that never ended is no running test."""
 SUBAGENT_WORKING = (
     "requested",
     "vm_assigning",

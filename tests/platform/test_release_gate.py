@@ -733,13 +733,17 @@ def test_the_gate_requires_every_job_of_the_sharded_end_to_end_suite() -> None:
 MOVED_STATIC = {
     "web": ("npm ci", "npm run build:check", "npm run lint", "npm run typecheck"),
     "vitest": ("npm run test:coverage",),
-    "e2e static": ("make -j2 --output-sync=target PYTHON=python3 platform-static-e2e-js platform-static-e2e-py",),
+    "e2e static": (
+        "make -j2 --output-sync=target PYTHON=python3 platform-static-e2e-js platform-static-e2e-py",
+        "make launcher-check",
+    ),
 }
 """ADR-1998: the checks that left the automatic push runs of platform-static and platform-pr-check, by the job of
 platform-web.yml that runs them on the release head - the release build check of the web client (`npm ci` and
 `npm run build:check`, the commands of `make platform-web-check`), web ESLint and Prettier (`npm run lint`), web tsc
-(`npm run typecheck`), the web consistency and UI tests (every Vitest file of both projects in `npm run test:coverage`)
-and the E2E static checks."""
+(`npm run typecheck`), the web consistency and UI tests (every Vitest file of both projects in
+`npm run test:coverage`), the E2E static checks and, since the amendment of 2026-12-24, the check of the launcher
+(`make launcher-check`, the command of the step the push run of platform-pr-check ran)."""
 
 
 def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_static_checks() -> None:
@@ -791,6 +795,48 @@ def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_stati
         "permissions": dispatch_status.PERMISSIONS,
         "uses": "./.github/workflows/platform-web.yml",
     }
+
+
+def _launcher_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The steps of a job that run the check of the launcher."""
+    return [step for step in job["steps"] if "launcher-check" in str(step.get("run"))]
+
+
+def test_the_release_head_gets_the_launcher_check_in_a_job_the_gate_requires() -> None:
+    """ADR-1998, amendment of 2026-12-24: no push runs the check of the launcher any more
+    (tests/platform/test_ci_start_rule.py), so the release head gets it in the release suites: one step of the job
+    `e2e static` of platform-web.yml, the plain command with no condition, no directory of its own and no
+    `continue-on-error`, in a job the gate requires by name; no other job of the suite runs it. The suite starts by
+    hand only, so the step costs no second of a push."""
+    workflow = yaml.safe_load((WORKFLOWS / "platform-web.yml").read_text(encoding="utf-8"))
+    # PyYAML reads the key `on` as True
+    assert set(workflow[True]) == {"workflow_dispatch", "workflow_call"}
+    jobs = {job.get("name", key): job for key, job in workflow["jobs"].items()}
+    assert {name: _launcher_steps(job) for name, job in jobs.items()} == {
+        "web": [],
+        "vitest": [],
+        "e2e static": [{"run": "make launcher-check"}],
+    }
+    job = jobs["e2e static"]
+    assert "defaults" not in job
+    # after the checkout, before the step that posts the job's result
+    steps = job["steps"]
+    position = steps.index({"run": "make launcher-check"})
+    assert any(str(step.get("uses", "")).startswith("actions/checkout@") for step in steps[:position])
+    assert position == len(steps) - 2
+    script = yaml.safe_load(GATE.read_text(encoding="utf-8"))["jobs"]["gate"]["steps"][0]["run"]
+    assert '"platform-web": ("web", "e2e static"),' in script
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nlauncher-check:\n")[1].split("\n")[0]
+    assert recipe == "\tscripts/launcher/check.sh"
+
+
+def test_the_launcher_pin_sees_a_suite_without_the_launcher_check() -> None:
+    """Mutation: the helper finds no step in a job that lost the check, and one that runs it under a condition is no
+    plain step, which the test above refuses."""
+    without = {"steps": [{"run": "make -j2 platform-static-e2e-js"}, {"uses": "actions/checkout@x"}]}
+    assert _launcher_steps(without) == []
+    conditional = {"if": "github.event_name == 'push'", "run": "make launcher-check"}
+    assert _launcher_steps({"steps": [conditional]}) != [{"run": "make launcher-check"}]
 
 
 @pytest.mark.parametrize("dropped", ["e2e static", "web"])
