@@ -5763,6 +5763,9 @@ a condition `web/src/core/work/rule-text.ts`.
   a failed re-read above what the earlier read showed.
   Every read is checked against the request it answers: a later page of rules or runs that answers after the list was
   read again, or after another workgroup was chosen, is dropped, and coming back to a workgroup reads its runs afresh.
+  A full list reads the live and the archived rules side by side, two answers of the hub: it shows one row per rule, the
+  archived one where both name a rule archived between them, and when the hub's figures of the two answers differ - a
+  rule changed its state between them, so neither may name it - it reads both once more, never more than once.
 - **Focus and announcements.**
   As on the pages of §12.1c: what an action did is said in a line above the facts, which takes the focus only where the
   focus fell to the page's body until the read after the action answered; every action of the rule, its name too, waits

@@ -17,6 +17,7 @@ import { formatNumber } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
 import {
   type FullReason,
+  oneRowPerRule,
   readTemplates,
   type Rule,
   RULES_LIVE_MAX,
@@ -55,7 +56,9 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
   const rules = useMemo<Rule[]>(() => {
     const value = page.read.value;
     if (value === null) return [];
-    return shownOrder([...value.live, ...(value.archived?.items ?? []), ...more.rules]);
+    // one row per rule: a rule archived between the reads of the live and the archived rules, or before a later page,
+    // is in both, and its archived row wins (`oneRowPerRule`; one React key per row)
+    return shownOrder(oneRowPerRule([...value.live, ...(value.archived?.items ?? []), ...more.rules]));
   }, [page.read.value, more.rules]);
   const profiles = useRuleProfiles(org, rules);
   const items = useMemo(() => ruleItems(org, rules, profiles, words, t), [org, rules, profiles, words, t]);

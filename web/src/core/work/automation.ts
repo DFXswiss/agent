@@ -559,6 +559,25 @@ export async function writeRuleProfile(
   await changeOrgEvent(context, org, RULE_KIND, ref, () => ({ name, ...(description !== '' && { description }) }));
 }
 
+/** One row per rule of reads made one after another (the live rules and the archived ones, side by side): a rule
+ *  archived between two reads is in both, and its archived row wins - an archive is never undone. The first position of
+ *  each rule is kept. */
+export function oneRowPerRule(rules: readonly Rule[]): Rule[] {
+  const rows = new Map<string, Rule>();
+  for (const rule of rules) {
+    const known = rows.get(rule.id);
+    if (known === undefined || (known.state !== 'archived' && rule.state === 'archived')) rows.set(rule.id, rule);
+  }
+  return [...rows.values()];
+}
+
+/** Whether the hub's figures of two answers of one scope differ: a rule changed its state between them (null: a hub that
+ *  names none, nothing to compare). */
+export function figuresDiffer(a: RuleFigures | null, b: RuleFigures | null): boolean {
+  if (a === null || b === null) return false;
+  return a.enabled !== b.enabled || a.disabled !== b.disabled || a.archived !== b.archived || a.live !== b.live;
+}
+
 /** The rules in the order the pages show them: those of the whole organization and of a topic as the hub sends them
  *  (newest ID first), enabled before disabled, archived last. */
 export function shownOrder(rules: readonly Rule[]): Rule[] {
