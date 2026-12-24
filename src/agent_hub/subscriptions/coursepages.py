@@ -43,11 +43,11 @@ from uuid import UUID
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import stepcourse
 
-PAGE = 40
+PAGE = 10
 """The subscriptions of one page, set by the cold measurement at the hub (docs/platform/hub-call-inventory/F-PR2469.md,
-ADR-2469): with 40 a page request of 200 shared subscriptions over 90 days took 42 to 87 ms cold and its read of the
-steps at most 39 ms, outside the moments autovacuum vacuumed the sample table on the same core; 25 a page was not
-faster cold (at most 71 ms against 70 ms), so the cost of a page is mostly the part every request reads."""
+ADR-2469): of 10, 20 and 40 a page, 10 gave the lowest cold median and 99th percentile of a page request of 200 shared
+subscriptions over 90 days, and its read of the course stayed at or below 47 ms cold, against up to 66 ms for 20 and
+91 ms for 40; the rest of a request is the part every request reads, the same for every size."""
 PASSES = 64
 """The passes the hub keeps at once; a further one evicts the one used longest ago."""
 KEPT_SECONDS = 300.0

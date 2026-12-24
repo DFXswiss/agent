@@ -34,6 +34,7 @@ import random
 import subprocess
 import time
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -221,6 +222,22 @@ def _cold(keys: Keys) -> None:
         finally:
             for connection in held:
                 pool.putconn(connection)
+    _settled(pools)
+
+
+SETTLE_SECONDS = 30.0
+
+
+def _settled(pools: list[Any]) -> None:
+    """Wait until every pool has reset and taken back each connection `_cold` lent it. The pool resets a returned
+    connection in its worker threads (`pool.reset`), so without the wait those resets ran on the one core during the
+    timed request (eight `RESET ALL` among the statements of each cold request, up to 11.6 ms each; F-PR2469), where
+    the served hub opens and warms its lane once, before it serves."""
+    deadline = time.perf_counter() + SETTLE_SECONDS
+    for pool in pools:
+        while pool.get_stats().get("pool_available", 0) < pool.max_size:
+            assert time.perf_counter() < deadline, "the pool did not take its connections back in time"
+            time.sleep(0.005)
 
 
 @pytest.mark.timing

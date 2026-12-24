@@ -106,17 +106,37 @@ def _reference(keys: Keys, user: str, params: dict[str, str], count: int | None 
 
 
 def _from_steps(keys: Keys, user: str, params: dict[str, str]) -> dict[bool, Any]:
-    """The course of `params` as the request reads it from the steps (it must read them)."""
+    """The course of `params` as the request reads it from the steps (it must read them), page by page to the last
+    one (SUB-COURSE-PAGED), whose course is the course of every subscription."""
     now = keys.hub.clock()
-    query = summary.checked(params, now)
-    with keys.hub.pool.connection() as connection:
-        platform = platform_state(connection, keys.hub.config.platform_root_key)
-        inputs = summary.read(connection, UUID(user), query, platform, now)
-    assert inputs.steps is not None, params
-    assert inputs.own is None
-    assert inputs.files is None
-    answer = summary.compute(inputs, query, now)
-    return {False: answer["general"]["history"], True: answer["fable"]["history"]}
+    cursor: str | None = None
+    while True:
+        query = summary.checked(params if cursor is None else {**params, "cursor": cursor}, now)
+        with keys.hub.pool.connection() as connection:
+            platform = platform_state(connection, keys.hub.config.platform_root_key)
+            inputs = summary.read(connection, UUID(user), query, platform, now)
+        assert inputs.steps is not None, params
+        assert inputs.own is None
+        assert inputs.files is None
+        answer = summary.compute(inputs, query, now)
+        page = answer["history_page"]
+        assert not page["restarted"], params
+        if page["next"] is None:
+            assert page["counted"] == page["total"]
+            return {False: answer["general"]["history"], True: answer["fable"]["history"]}
+        cursor = page["next"]
+
+
+def _last_page(actor: Any, params: dict[str, str]) -> dict[str, Any]:
+    """The answer of the route to `params` after following `history_page.next` to the last page."""
+    answer = actor.browser.get(SUMMARY, params=params)
+    assert answer.status_code == 200, answer.text
+    while answer.json()["history_page"]["next"] is not None:
+        answer = actor.browser.get(SUMMARY, params={**params, "cursor": answer.json()["history_page"]["next"]})
+        assert answer.status_code == 200, answer.text
+        assert not answer.json()["history_page"]["restarted"]
+    found: dict[str, Any] = answer.json()
+    return found
 
 
 class _Scene:
@@ -284,13 +304,12 @@ def test_the_route_answers_the_course_from_the_steps(keys: Keys) -> None:
     filled(keys.hub)
     params = {"names": scene.query["names"], **_window(keys.hub.clock(), 86_400, 300)}
     expected = _reference(keys, scene.writer.id, params)
-    answer = scene.writer.browser.get(SUMMARY, params=params)
-    assert answer.status_code == 200, answer.text
-    assert answer.json()["general"]["history"] == expected[False]
-    assert answer.json()["fable"]["history"] == expected[True]
-    one = scene.writer.browser.get(SUMMARY, params={**params, "variant": "fable"})
-    assert one.json()["fable"]["history"] == expected[True]
-    assert one.json()["general"] is None
+    answer = _last_page(scene.writer, params)
+    assert answer["general"]["history"] == expected[False]
+    assert answer["fable"]["history"] == expected[True]
+    one = _last_page(scene.writer, {**params, "variant": "fable"})
+    assert one["fable"]["history"] == expected[True]
+    assert one["general"] is None
 
 
 def test_a_span_the_steps_do_not_hold_is_computed_from_the_samples(keys: Keys) -> None:
