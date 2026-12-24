@@ -23,7 +23,7 @@
   "decision.blocker": "Blocker",
   "decision.blockers": "Blockers of the stored decision",
   "decision.blockers.rest": "The other {count} blockers",
-  "decision.note": "The decision judges the pull request's own rules. The conditions of a single merge request are judged when it is made.",
+  "decision.note": "The decision judges the pull request's own rules. The hub judges them once more right before the merge.",
   "reviews.title": "Reviews of the head {head}",
   "reviews.none": "No review is recorded at this head.",
   "counts": "Open merge blockers: {blockers} · To-dos left: {todos}",

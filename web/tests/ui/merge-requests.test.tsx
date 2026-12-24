@@ -1,13 +1,14 @@
-// "Merge through the hub" and the merge grants in jsdom (ADR-1660, contracts/changes/HUB-MERGE-REQUESTS.md): an
-// employee (with GitHub's Triage role only, which the view never asks about) confirms the exact head and base, a
-// release is confirmed once more, the hub's refusals are said in words (no grant, a stale head that is read again, a
-// duplicate that shows the open request, a failed cancel), an outage keeps the idempotency key so asking again is the
-// same request, the progress is read again while the request lives and the page is visible, automatic decisions are
-// named as such, the decision history comes from the audit, the requester cancels, a person without write access gets
-// no control, the grants and the freeze are managed only by whom the hub allows, the switch hides everything, one
-// section per workgroup on the pull request's page, and every call is one of the hub's routes - never GitHub.
-// Accessibility: sections named with their workgroup, labelled checkboxes and fields, the state as a polite status,
-// refusals as alerts, and times with their words.
+// "Merge by the hub" and the merge grants in jsdom (ADR-1660, contracts/changes/HUB-MERGE-REQUESTS.md): the card says
+// the conditions of the merge and one line of state and offers no way to ask for a merge; a merge the hub starts shows
+// by itself; only a release into `main` of another repository than DFXswiss/agent takes a person's approval here, for
+// exactly the shown head. The hub's refusals are said in words (no grant, a stale head that is read again, a duplicate
+// that shows the queued merge, a failed stop), an outage keeps the idempotency key so a repeated approval is the same
+// one, the progress is read again while the merge lives and the page is visible, what started it is named, the decision
+// history comes from the audit, the person who started it stops it, a person without write access gets no control, the
+// grants and the freeze are managed only by whom the hub allows, the switch hides everything, one section per workgroup
+// on the pull request's page, and every call is one of the hub's routes - never GitHub.
+// Accessibility: sections named with their workgroup, labelled fields, the state as a polite status, refusals as
+// alerts, and times with their words.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Prefs } from '../../src/core/account/prefs';
@@ -129,6 +130,45 @@ function serveEmpty(t: TaskWorld) {
   t.client.on(auditPath(t), () => ({ rows: [] }));
 }
 
+const API = 'dfxswiss/api';
+const apiRow = (changes: Record<string, unknown> = {}) => row({ repo: API, base: 'main', head: 'develop', ...changes });
+
+/** A release into `main` of a repository whose approval is given on the card. */
+function serveApi(t: TaskWorld, answer: () => unknown = () => apiRow()) {
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/DFXswiss/api/42`, answer);
+  t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [], cut: false }));
+  t.client.on(auditPath(t), () => ({ rows: [] }));
+}
+
+const renderApi = (t: TaskWorld, wg = t.wg) =>
+  inProviders(t, <MergeRequestSection org={t.org} wg={wg} repo="DFXswiss/api" number={42} />);
+
+/** Approves the release shown, through its dialog. */
+async function approveRelease() {
+  fireEvent.click(await screen.findByTestId('merge.approve'));
+  fireEvent.click(screen.getByTestId('merge.approve.dialog.confirm'));
+}
+
+/** The conditions the card shows: each (or the code of a blocker of its own) with its state. */
+const shownConditions = () =>
+  Object.fromEntries(
+    screen
+      .getAllByTestId('merge.condition')
+      .map((item) => [
+        within(item).queryByTestId('merge.condition.reason')?.dataset.reason ?? item.dataset.condition,
+        item.dataset.state,
+      ]),
+  );
+
+const decisionOf = (changes: Record<string, unknown> = {}) => ({
+  verdict: 'wait',
+  blockers: ['draft', 'checks'],
+  head_sha: HEAD,
+  assessed_at: TIME,
+  on_head: true,
+  ...changes,
+});
+
 /** Selects a destructive action in its menu and confirms it (the first one on the page). */
 const MANAGERS = (t: TaskWorld) => `/v1/orgs/${t.org}/merge-managers`;
 
@@ -149,22 +189,13 @@ afterEach(() => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
 });
 
-describe('merge through the hub', () => {
-  it('shows the exact target and asks only after the confirmation', async () => {
+describe('merge by the hub', () => {
+  it('says the target, the conditions and what the hub waits for, and offers no way to ask for the merge', async () => {
     const t = await taskWorld();
     serveEmpty(t);
-    let stored: Record<string, unknown> | null = null;
-    t.client.on(`POST ${requestsPath(t)}`, () => {
-      stored = request(t);
-      // ADR-1660 answers the request itself
-      return stored;
-    });
-    t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: stored === null ? [] : [stored], cut: false }));
-    t.client.on(auditPath(t), () => ({
-      rows: stored === null ? [] : [auditRow(REQUEST_ID, {}, { actor_kind: 'user', actor_id: t.me.id })],
-    }));
+    t.client.on(pullPath(t), () => row({ draft: true, decision: decisionOf() }));
     renderSection(t);
-    const section = await screen.findByRole('region', { name: /Merge through the hub/ });
+    const section = await screen.findByRole('region', { name: /Merge by the hub/ });
     await within(section).findByTestId('merge.target');
     expect(screen.getByTestId('merge.target.pull')).toHaveTextContent('dfxswiss/agent#42');
     expect(screen.getByTestId('merge.target.base')).toHaveTextContent('develop');
@@ -172,51 +203,173 @@ describe('merge through the hub', () => {
     expect(screen.getByTestId('merge.target.head.full')).toHaveTextContent(HEAD);
     // the hub's read time has its words
     expect(within(screen.getByTestId('merge.target')).getByText('Read by the hub')).toBeVisible();
+    expect(screen.getByTestId('merge.line')).toHaveTextContent('The hub merges once every condition holds.');
+    expect(shownConditions()).toEqual({
+      review1: 'met',
+      review2: 'met',
+      merge_blockers: 'met',
+      checks: 'open',
+      finished: 'open',
+      conflict: 'met',
+      freeze: 'met',
+    });
+    // nothing asks the hub: no checkbox, no form, no approval and no word of a request that is missing
+    expect(within(section).queryByRole('checkbox')).toBeNull();
+    expect(section.querySelector('form')).toBeNull();
+    expect(screen.queryByTestId('merge.approve')).toBeNull();
+    expect(screen.queryByTestId('merge.request')).toBeNull();
+    expect(section).not.toHaveTextContent(/\bask|merge request/i);
     // the view never offers GitHub's merge
     expect(screen.getByTestId('merge.github_note')).toHaveTextContent('GitHub');
     expect(section.querySelector('a[href*="github.com"]')).toBeNull();
-    const ask = screen.getByTestId('merge.ask');
-    expect(ask).toBeDisabled();
-    expect(screen.queryByTestId('merge.confirm.release')).toBeNull();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'I ask to merge exactly this head into this base.' }));
-    expect(ask).toBeEnabled();
-    fireEvent.click(ask);
-    expect(await screen.findByTestId('merge.request.state')).toHaveAttribute('data-state', 'queued');
-    expect(screen.getByTestId('merge.request')).toHaveTextContent('Merge request of this pull request');
-    const [sent] = t.client.of(`POST ${requestsPath(t)}`);
-    expect(sent!.body).toMatchObject({ repo: 'dfxswiss/agent', number: 42, base: 'develop', head_sha: HEAD });
-    expect((sent!.body as { idempotency_key: string }).idempotency_key).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
-    // the decision history from the audit of the workgroup
-    await waitFor(() => expect(screen.getAllByTestId('merge.history.row')).toHaveLength(1));
-    const [audit] = t.client.of(auditPath(t));
-    expect(audit!.target).toContain('action=pr.merge_request');
-    // the hub filters the audit to the request itself
-    expect(audit!.target).toContain(`target=${REQUEST_ID}`);
     expect(onlyHub(t)).toBe(true);
   });
 
-  it('asks for a release only after the release is confirmed as well', async () => {
+  it('says a blocker no condition stands for in words, and never a condition as met without a decision', async () => {
     const t = await taskWorld();
-    t.client.on(pullPath(t, 7), () => row({ number: 7, base: 'staging', head: 'develop' }));
-    t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [], cut: false }));
-    renderSection(t, 7);
-    await screen.findByTestId('merge.target');
-    fireEvent.click(screen.getByTestId('merge.confirm.exact'));
-    expect(screen.getByTestId('merge.ask')).toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'This is a release into staging. I confirm the release.' }));
-    expect(screen.getByTestId('merge.ask')).toBeEnabled();
+    serveEmpty(t);
+    t.client.on(pullPath(t), () => row({ decision: decisionOf({ verdict: 'blocked', blockers: ['protected_path'] }) }));
+    const view = renderSection(t);
+    expect(await screen.findByTestId('merge.condition.reason')).toHaveTextContent('changes a protected path');
+    expect(shownConditions()).toMatchObject({ protected_path: 'open', checks: 'met' });
+    view.unmount();
+    t.client.on(pullPath(t), () => row());
+    renderSection(t);
+    await screen.findByTestId('merge.conditions');
+    expect(new Set(Object.values(shownConditions()))).toEqual(new Set(['unknown']));
+    expect(screen.getAllByTestId('merge.met')[0]).toHaveTextContent('Not judged yet');
+  });
+
+  it('shows the merge the hub starts by itself, with its history, and then when it was merged', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await taskWorld();
+    let state: string | null = null;
+    t.client.on(pullPath(t), () =>
+      row({
+        decision: decisionOf({ verdict: 'merge', blockers: [] }),
+        ...(state === 'merged' && { state: 'merged', merged_at: TIME }),
+      }),
+    );
+    t.client.on(`GET ${requestsPath(t)}`, () => ({
+      requests:
+        state === null
+          ? []
+          : [
+              request(t, {
+                actor_kind: 'hub',
+                actor_id: null,
+                origin: 'coordinator',
+                state,
+                merge_sha: state === 'merged' ? 'c'.repeat(40) : null,
+              }),
+            ],
+      cut: false,
+    }));
+    t.client.on(auditPath(t), () => ({ rows: [auditRow(REQUEST_ID, { origin: 'coordinator' })] }));
+    renderSection(t);
+    expect(await screen.findByTestId('merge.line')).toHaveAttribute('data-state', 'waits');
+    state = 'running';
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    await waitFor(() => expect(screen.getByTestId('merge.line')).toHaveTextContent('The hub is merging.'));
+    expect(screen.getByTestId('merge.request')).toHaveTextContent('Merge of this pull request');
+    expect(screen.getByTestId('merge.request.state')).toHaveTextContent('started by the hub (coordinator)');
+    // the state is said once, in the line above
+    expect(screen.getByTestId('merge.request.state')).not.toHaveTextContent('The hub is merging');
+    // the decision history from the audit of the workgroup, filtered by the hub to this merge
+    await waitFor(() => expect(screen.getAllByTestId('merge.history.row')).toHaveLength(1));
+    const [audit] = t.client.of(auditPath(t));
+    expect(audit!.target).toContain('action=pr.merge_request');
+    expect(audit!.target).toContain(`target=${REQUEST_ID}`);
+    state = 'merged';
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await waitFor(() => expect(screen.getByTestId('merge.line')).toHaveTextContent(/^Merged on .*2026/));
+    expect(screen.queryByTestId('merge.conditions')).toBeNull();
+    // a merged pull request is watched no more
+    const reads = t.client.of(pullPath(t)).length;
+    await act(() => vi.advanceTimersByTimeAsync(60000));
+    expect(t.client.of(pullPath(t))).toHaveLength(reads);
+    expect(t.client.calls.every((call) => call.method === 'GET')).toBe(true);
+  });
+
+  it('says why a merge ended and what happens next, and nothing of it once the head moved', async () => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    let head = HEAD;
+    t.client.on(pullPath(t), () => row({ head_sha: head }));
+    t.client.on(`GET ${requestsPath(t)}`, () => ({
+      requests: [request(t, { state: 'failed', reason: 'github_refused' })],
+      cut: false,
+    }));
+    const view = renderSection(t);
+    await waitFor(() => expect(screen.getByTestId('merge.line')).toHaveTextContent('The merge of this head failed.'));
+    expect(screen.getAllByTestId('merge.request.reason')).toHaveLength(1);
+    expect(screen.getByTestId('merge.request.reason')).toHaveTextContent('GitHub refused the merge.');
+    expect(screen.getByTestId('merge.line.next')).toHaveTextContent('After a new commit');
+    view.unmount();
+    head = NEW_HEAD;
+    renderSection(t);
+    // the older merge keeps its own state below
+    expect(await screen.findByTestId('merge.request.state')).toHaveTextContent('Failed');
+    await waitFor(() => expect(screen.getByTestId('merge.line')).toHaveAttribute('data-state', 'waits'));
+    expect(screen.queryByTestId('merge.line.next')).toBeNull();
+  });
+
+  it('says honestly that the hub does not merge by itself yet when it still waits for a word', async () => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    t.client.on(pullPath(t), () => row({ decision: decisionOf({ verdict: 'person', blockers: [] }) }));
+    renderSection(t);
+    expect(await screen.findByTestId('merge.line')).toHaveTextContent('does not merge this pull request by itself yet');
+  });
+
+  it('offers no approval for staging, and points to the production release for main of DFXswiss/agent', async () => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    t.client.on(pullPath(t), () => row({ base: 'staging', head: 'develop' }));
+    const view = renderSection(t);
+    await screen.findByTestId('merge.conditions');
+    expect(shownConditions()).not.toHaveProperty('approval');
+    expect(screen.queryByTestId('merge.approve')).toBeNull();
+    expect(screen.queryByTestId('merge.approve.elsewhere')).toBeNull();
+    view.unmount();
+    t.client.on(pullPath(t), () => row({ base: 'main', head: 'staging' }));
+    renderSection(t);
+    expect(await screen.findByTestId('merge.approve.elsewhere')).toHaveTextContent('Production release');
+    expect(shownConditions()).toMatchObject({ approval: 'open' });
+    expect(screen.queryByTestId('merge.approve')).toBeNull();
+  });
+
+  it('takes the approval of a release into main for exactly the shown head, after a confirmation', async () => {
+    const t = await taskWorld();
+    serveApi(t);
+    t.client.on(`POST ${requestsPath(t)}`, () => request(t, { repo: API, base: 'main' }));
+    renderApi(t);
+    fireEvent.click(await screen.findByTestId('merge.approve'));
+    expect(screen.getByTestId('merge.approve.question')).toHaveTextContent(
+      'dfxswiss/api#42 into main at head aaaaaaaaaaaa',
+    );
+    expect(t.client.of(`POST ${requestsPath(t)}`)).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('merge.approve.dialog.cancel'));
+    expect(t.client.of(`POST ${requestsPath(t)}`)).toHaveLength(0);
+    await approveRelease();
+    expect(await screen.findByTestId('merge.request.state')).toHaveAttribute('data-state', 'queued');
+    expect(shownConditions()).toMatchObject({ approval: 'met' });
+    expect(screen.queryByTestId('merge.approve')).toBeNull();
+    expect(screen.queryByTestId('merge.approve.dialog')).toBeNull();
+    const [sent] = t.client.of(`POST ${requestsPath(t)}`);
+    expect(sent!.body).toMatchObject({ repo: API, number: 42, base: 'main', head_sha: HEAD });
+    expect((sent!.body as { idempotency_key: string }).idempotency_key).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(onlyHub(t)).toBe(true);
   });
 
   it('says a missing grant in words, the code on request', async () => {
     const t = await taskWorld();
-    serveEmpty(t);
+    serveApi(t);
     t.client.on(`POST ${requestsPath(t)}`, () => {
       throw new HubError('forbidden', 403, { reason: 'no_grant' });
     });
-    renderSection(t);
-    await screen.findByTestId('merge.target');
-    fireEvent.click(screen.getByTestId('merge.confirm.exact'));
-    fireEvent.click(screen.getByTestId('merge.ask'));
+    renderApi(t);
+    await approveRelease();
     const alert = await screen.findByTestId('merge.refusal');
     expect(alert).toHaveAttribute('role', 'alert');
     expect(within(alert).getByTestId('merge.refusal.reason')).toHaveTextContent(
@@ -228,65 +381,58 @@ describe('merge through the hub', () => {
   it('offers no control in a workgroup the person cannot write', async () => {
     const t = await taskWorld();
     const other = '0193002d-0000-7000-8000-0000000000ff';
-    t.client.on(pullPath(t), () => row());
+    serveApi(t);
     t.client.on(`GET /v1/workgroups/${other}/merge-requests`, () => ({ requests: [], cut: false }));
-    renderSection(t, 42, other);
-    expect(await screen.findByTestId('merge.no_write')).toBeVisible();
-    await screen.findByTestId('merge.target');
-    expect(screen.queryByTestId('merge.form')).toBeNull();
+    renderApi(t, other);
+    await screen.findByTestId('merge.conditions');
+    expect(shownConditions()).toMatchObject({ approval: 'open' });
+    expect(screen.queryByTestId('merge.approve')).toBeNull();
   });
 
-  it('reads the target again on a stale head and asks for a new confirmation', async () => {
+  it('reads the target again on a stale head; the next approval is of the new one', async () => {
     const t = await taskWorld();
     let head = HEAD;
-    t.client.on(pullPath(t), () => row({ head_sha: head }));
-    t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [], cut: false }));
+    serveApi(t, () => apiRow({ head_sha: head }));
     t.client.on(`POST ${requestsPath(t)}`, () => {
       head = NEW_HEAD;
       throw new HubError('conflict', 409, { reason: 'stale_head' });
     });
-    renderSection(t);
-    await screen.findByTestId('merge.target');
-    fireEvent.click(screen.getByTestId('merge.confirm.exact'));
-    fireEvent.click(screen.getByTestId('merge.ask'));
+    renderApi(t);
+    await approveRelease();
     expect(await screen.findByTestId('merge.refusal.reason')).toHaveAttribute('data-reason', 'stale_head');
     await waitFor(() => expect(screen.getByTestId('merge.target.head')).toHaveAttribute('data-sha', NEW_HEAD));
-    expect(screen.getByTestId('merge.confirm.exact')).not.toBeChecked();
-    expect(screen.getByTestId('merge.ask')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('merge.approve'));
+    expect(screen.getByTestId('merge.approve.question')).toHaveTextContent('bbbbbbbbbbbb');
   });
 
-  it('shows the open request of a duplicate', async () => {
+  it('shows the queued merge of a duplicate', async () => {
     const t = await taskWorld();
-    serveEmpty(t);
     let listed: Record<string, unknown>[] = [];
+    serveApi(t);
     t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: listed, cut: false }));
     t.client.on(`POST ${requestsPath(t)}`, () => {
-      listed = [request(t, { id: OTHER_ID, actor_kind: 'hub', actor_id: null, origin: 'auto_merge' })];
+      listed = [request(t, { id: OTHER_ID, repo: API, base: 'main' })];
       throw new HubError('conflict', 409, { reason: 'duplicate' });
     });
-    renderSection(t);
-    await screen.findByTestId('merge.target');
-    fireEvent.click(screen.getByTestId('merge.confirm.exact'));
-    fireEvent.click(screen.getByTestId('merge.ask'));
+    renderApi(t);
+    await approveRelease();
     expect(await screen.findByTestId('merge.refusal.reason')).toHaveAttribute('data-reason', 'duplicate');
-    expect(await screen.findByTestId('merge.request.state')).toHaveAttribute('data-origin', 'auto_merge');
+    expect(await screen.findByTestId('merge.request.state')).toHaveAttribute('data-origin', 'api');
   });
 
-  it('keeps the key after a lost answer, so asking again is the same request', async () => {
+  it('keeps the key after a lost answer, so a repeated approval is the same one', async () => {
     const t = await taskWorld();
-    serveEmpty(t);
+    serveApi(t);
     let calls = 0;
     t.client.on(`POST ${requestsPath(t)}`, () => {
       calls += 1;
       throw new HubError('unavailable', 503);
     });
-    renderSection(t);
-    await screen.findByTestId('merge.target');
-    fireEvent.click(screen.getByTestId('merge.confirm.exact'));
-    fireEvent.click(screen.getByTestId('merge.ask'));
+    renderApi(t);
+    await approveRelease();
     expect(await screen.findByTestId('merge.refusal')).toHaveTextContent('Nothing was merged');
-    await waitFor(() => expect(screen.getByTestId('merge.ask')).toBeEnabled());
-    fireEvent.click(screen.getByTestId('merge.ask'));
+    await waitFor(() => expect(screen.queryByTestId('merge.approve.dialog')).toBeNull());
+    await approveRelease();
     await waitFor(() => expect(calls).toBe(2));
     const keys = t.client
       .of(`POST ${requestsPath(t)}`)
@@ -320,7 +466,7 @@ describe('merge through the hub', () => {
     renderSection(t);
     const status = await screen.findByTestId('merge.request.state');
     expect(status).toHaveAttribute('aria-live', 'polite');
-    expect(status).toHaveTextContent('decided automatically by a merge order');
+    expect(status).toHaveTextContent('started by the hub (merge order)');
     // the admin may cancel an automatic request
     expect(screen.getByTestId('merge.cancel.actions.more')).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(5000));
@@ -367,8 +513,6 @@ describe('merge through the hub', () => {
     });
     renderSection(t);
     expect(await screen.findByTestId('merge.request.reason')).toHaveTextContent('waits for its next attempt');
-    // a live request: no second request is offered
-    expect(screen.queryByTestId('merge.form')).toBeNull();
     confirmDanger('merge.cancel');
     expect(await screen.findByTestId('merge.refusal')).toHaveAttribute('data-code', 'forbidden');
     refuse = false;
@@ -430,7 +574,7 @@ describe('merge through the hub', () => {
   });
 });
 
-describe('merge through the hub: states and lists', () => {
+describe('merge by the hub: states and lists', () => {
   it('keeps reading after a failed read, and reads the target again once the hub merged', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const t = await taskWorld();
@@ -452,14 +596,14 @@ describe('merge through the hub: states and lists', () => {
     await act(() => vi.advanceTimersByTimeAsync(5000));
     await waitFor(() => expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'merged'));
     expect(screen.queryByTestId('merge.request.read_failed')).toBeNull();
-    // the target is read again: no confirmation is offered for a merged pull request
-    expect(await screen.findByTestId('merge.target.not_open')).toBeVisible();
-    expect(screen.queryByTestId('merge.form')).toBeNull();
+    // the target is read again: a merged pull request has no conditions left
+    await waitFor(() => expect(screen.queryByTestId('merge.conditions')).toBeNull());
+    expect(screen.getByTestId('merge.line')).toHaveAttribute('data-state', 'merged');
   });
 
-  it('says a draft, a requested cancel, attempts and reasons of the history', async () => {
+  it('says a requested stop, attempts and reasons of the history', async () => {
     const t = await taskWorld();
-    t.client.on(pullPath(t), () => row({ draft: true }));
+    t.client.on(pullPath(t), () => row());
     t.client.on(`GET ${requestsPath(t)}`, () => ({
       requests: [request(t, { state: 'running', cancel_requested: true })],
       cut: false,
@@ -468,9 +612,8 @@ describe('merge through the hub: states and lists', () => {
       rows: [auditRow(REQUEST_ID, { event: 'requeued', state: 'queued', reason: 'attempts_exhausted', attempts: 2 })],
     }));
     renderSection(t);
-    expect(await screen.findByTestId('merge.target.draft')).toBeVisible();
-    expect(screen.getByTestId('merge.request.cancel_requested')).toHaveTextContent('Cancel requested');
-    // a cancel was asked already: no second one
+    expect(await screen.findByTestId('merge.request.cancel_requested')).toHaveTextContent('Stop requested');
+    // a stop is under way already: no second one
     expect(screen.queryByTestId('merge.cancel.actions.more')).toBeNull();
     expect(await screen.findByTestId('merge.history.attempt')).toHaveTextContent('attempt 2');
     expect(screen.getByTestId('merge.history.reason')).toHaveAttribute('data-reason', 'attempts_exhausted');
@@ -501,7 +644,7 @@ describe('merge through the hub: states and lists', () => {
 });
 
 describe('review findings of the merged head 1349635', () => {
-  it('asks for a new confirmation when the target read after a followed request ended brings another head', async () => {
+  it('shows the new head the target read after a followed merge ended brings', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const t = await taskWorld();
     let reads = 0;
@@ -525,14 +668,12 @@ describe('review findings of the merged head 1349635', () => {
     expect(await screen.findByTestId('merge.request.state')).toHaveAttribute('data-state', 'queued');
     await act(() => vi.advanceTimersByTimeAsync(5000));
     await waitFor(() => expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'refused'));
-    fireEvent.click(screen.getByTestId('merge.confirm.exact'));
-    expect(screen.getByTestId('merge.ask')).toBeEnabled();
+    expect(screen.getByTestId('merge.line')).toHaveAttribute('data-state', 'refused');
     await waitFor(() => expect(reads).toBe(2));
     act(() => release(row({ head_sha: NEW_HEAD })));
     await waitFor(() => expect(screen.getByTestId('merge.target.head')).toHaveAttribute('data-sha', NEW_HEAD));
-    // the confirmation was given for the head shown before: it never counts for the new one
-    expect(screen.getByTestId('merge.confirm.exact')).not.toBeChecked();
-    expect(screen.getByTestId('merge.ask')).toBeDisabled();
+    // the refusal was of the head shown before: the hub waits for the conditions of the new one
+    expect(screen.getByTestId('merge.line')).toHaveAttribute('data-state', 'waits');
   });
 
   it('reads the target once for a request that had ended before the page opened', async () => {
@@ -590,9 +731,8 @@ describe('review findings of the merged head 1349635', () => {
     const { unmount } = renderSection(t);
     expect(await screen.findByTestId('merge.target.failed')).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(5000));
-    // no target was shown: the read after the ended request shows it, with no confirmation given
+    // no target was shown: the read after the ended merge shows it
     await waitFor(() => expect(screen.getByTestId('merge.target.head')).toHaveAttribute('data-sha', NEW_HEAD));
-    expect(screen.getByTestId('merge.confirm.exact')).not.toBeChecked();
     unmount();
     reads = 0;
     lists = 0;
@@ -738,12 +878,28 @@ describe('review findings of the merged head 1349635', () => {
     }
   });
 
-  it('sends nothing on a submit without the confirmation', async () => {
+  it('keeps the last target when a quiet read of it fails, and reads nothing of it while the page is hidden', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const t = await taskWorld();
     serveEmpty(t);
+    let up = true;
+    t.client.on(pullPath(t), () => {
+      if (!up) throw new HubError('unavailable', 503);
+      return row();
+    });
     renderSection(t);
-    fireEvent.submit(await screen.findByTestId('merge.form'));
-    expect(t.client.of(`POST ${requestsPath(t)}`)).toHaveLength(0);
+    await screen.findByTestId('merge.conditions');
+    up = false;
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    await waitFor(() => expect(t.client.of(pullPath(t))).toHaveLength(2));
+    expect(screen.getByTestId('merge.target')).toBeVisible();
+    expect(screen.queryByTestId('merge.target.failed')).toBeNull();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await act(() => vi.advanceTimersByTimeAsync(90000));
+    expect(t.client.of(pullPath(t))).toHaveLength(2);
   });
 
   it('drops the read after an ended request when the page closed meanwhile', async () => {

@@ -15,6 +15,15 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - A session never asks for a merge, never sets or revokes a grant and never freezes: ADR-1660 refuses the routes to an agent acting as a session (`modes.choice.session_agent`).
 - The user's hosted orchestrator acts for its user there, like the user's local agents (ADR-1528, ADR-1750): the agent tool in session mode refuses none of these commands and leaves the decision to the hub.
 
+## The card "Merge by the hub" of the web client
+
+- The card says what the hub does and offers no control that asks for a merge: no confirmation of a merge, no button for one, no word of a request that is missing.
+- It shows one line of state: the hub merges once every condition holds, the merge waits in its queue, runs, happened (with `merged_at`), or ended at this head with its reason and what happens next.
+- It shows the conditions of the merge as met, open or not judged yet, taken only from the hub's stored decision of exactly the shown head (`decision` of the pull request's answer, ADR-1869); every other blocker of the decision is an open row in words, and without a decision of the head no condition is met.
+- While the decision's verdict is `person` for another base than `main`, the line says that the hub does not merge the pull request by itself yet.
+- The approval of a person is a condition only of a release into `main`: for DFXswiss/agent the card points to the production release of the page (ADR-1821), for another repository a person with write access approves the shown head there, which sends `POST /v1/workgroups/{wg}/merge-requests` for exactly that target.
+- It reads the pull request and the list of the workgroup again every 30 seconds while the pull request is open, no merge waits or runs and the page is visible.
+
 ## The exact target
 
 - The target a person confirms is the hub's own row of the pull request, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (ADR-1137): `base`, `head_sha`, `state`, `draft` and `read_at`.
@@ -41,7 +50,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 ## Fields the clients read
 
 - A request: `id`, `repo`, `number`, `base`, `head_sha`, `reason`, `cancel_requested`, `created_at` and `updated_at`.
-- Who asked a request: `actor_kind` (`user` or `hub`), `actor_id` (a person's only) and `origin` (`api`, `auto_merge`, `merge_order`, `coordinator`).
+- Who or what started it: `actor_kind` (`user` or `hub`), `actor_id` (a person's only) and `origin` (`api`, `auto_merge`, `merge_order`, `coordinator`).
 - Its `state`: `queued`, `running`, `merged`, `refused`, `failed` or `cancelled`; `merge_sha` names the merge commit of a merged one only.
 - A grant: `id`, `person_id`, `repo`, `base`, `release` (true exactly for a release base), `until`, `set_by`, `set_at`, `revoked_by`, `revoked_at`.
 - The freeze: `frozen`, `set_by`, `set_at`.

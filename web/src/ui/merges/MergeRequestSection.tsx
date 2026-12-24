@@ -1,26 +1,30 @@
-// "Merge through the hub" of one pull request (ADR-1660; contracts/changes/HUB-MERGE-REQUESTS.md): shown on the page of
-// the pull request for each workgroup that links it, named with that workgroup, only while the hub has the switch
-// `merge_requests` on.
+// "Merge by the hub" of one pull request (ADR-1660; contracts/changes/HUB-MERGE-REQUESTS.md): shown on the page of the
+// pull request for each workgroup that links it, named with that workgroup, only while the hub has the switch
+// `merge_requests` on. It says what the hub does; nobody asks the hub for a merge here.
 //
 // - The exact target as the hub's own reader keeps it: the pull request, the base and the head (12 digits, the whole
 //   head on request) and when the hub read it. Nothing is read from GitHub.
-// - A person with write access to the workgroup confirms exactly that head into that base (one checkbox), a release base
-//   once more as a release (a second one), and asks the hub. The hub checks the grant, the head and everything else again
-//   and pins the request; a refusal is said in words with its code on request. A moved head reads the target again and
-//   asks for a new confirmation; a lost answer keeps its idempotency key, so asking again is the same request; a
-//   duplicate shows the open request.
-// - Without write access the section says why and offers no control (the hub would refuse it anyway). It never offers a
-//   GitHub merge or names a GitHub command: GitHub's merge button is not used, whatever the person's role there.
-// - The request of this pull request (the person's own or anybody's, also the hub's): its state in words, who or what
-//   decided it (a person, or automatically by auto-merge, a merge order or the coordinator), its reason, and its
-//   decision history from the audit the hub writes (`core/merges/api.ts` `loadHistory`); read again every few seconds
-//   while it waits or runs and the page is visible (`core/merges/live.ts`), the history again when its state changed.
-//   Its requester or an admin cancels it.
+// - One line of state (`core/merges/conditions.ts` `lineOf`): the hub merges once every condition holds, the merge waits
+//   in its queue, runs, happened at a time, or ended with its reason and what happens next.
+// - The conditions of the merge, each met, open or not judged yet, from the hub's stored decision of this head alone;
+//   every other blocker of the decision is an open row in words. Target and merge are read again every half minute while
+//   the pull request is open and the page is visible, since the hub starts the merge by itself.
+// - The approval of a person is a condition of a release into `main` only. For DFXswiss/agent the page's production
+//   release gives it (ADR-1821), so the card only points there; for another repository a person with write access gives
+//   it here for exactly the shown head, after a confirmation. A refusal is said in words with its code on request; a
+//   moved head reads the target again; a lost answer keeps its idempotency key, so a repeated approval is the same one.
+// - It never offers a GitHub merge or names a GitHub command: GitHub's merge button is not used, whatever the person's
+//   role there.
+// - The merge of this pull request the hub queued: who or what started it, its reason, and its decision history from the
+//   audit the hub writes (`core/merges/api.ts` `loadHistory`); read again every few seconds while it waits or runs and
+//   the page is visible (`core/merges/live.ts`), the history again when its state changed. The person who started it or
+//   an admin stops it.
 //
 // The look is the DFX Work design's, as the other cards of the page: one card (`CARD_SECTION`) whose title names the
-// workgroup, the target as a quiet list of labels and values, the confirmation as the design's form with the primary
-// button left below it, the request's state as ring and word, and its history as the kit's card table.
+// workgroup, the state as ring and words, the target as a quiet list of labels and values, and the conditions and the
+// history as the kit's card table.
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { exactTime } from '../../core/calm/time';
 import { uuid7 } from '../../core/encoding/ids';
 import {
   cancelRequest,
@@ -33,10 +37,20 @@ import {
   type MergeTarget,
   requestMerge,
 } from '../../core/merges/api';
-import { nextReadIn, requestOf } from '../../core/merges/live';
+import {
+  type Condition,
+  type ConditionState,
+  conditionsOf,
+  type Line,
+  lineOf,
+  needsApproval,
+} from '../../core/merges/conditions';
+import { nextReadIn, requestOf, WATCH_MS } from '../../core/merges/live';
 import { isLive, type MergeEvent, type MergeRequest, type RequestState, reasonKey } from '../../core/merges/model';
+import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import { requestErrorCode } from '../../core/requests/client';
-import { CARD_FORM, CARD_SECTION, CARD_TITLE } from '../calm/Card';
+import { localTimeZone } from '../../core/i18n';
+import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Info, InfoRow } from '../calm/Info';
 import { Disclosure } from '../calm/Disclosure';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
@@ -45,7 +59,7 @@ import type { RingKind } from '../calm/ring';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
-import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
+import { ActionDialog, BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ConfirmDanger } from './ConfirmDanger';
@@ -66,10 +80,18 @@ const STATE_RING: Readonly<Record<RequestState, RingKind>> = {
   cancelled: 'cancel',
 };
 const ringOf = (state: string): RingKind => STATE_RING[state as RequestState] ?? 'idle';
+/** The ring of the line of state, and of each condition. */
+const LINE_RING: Readonly<Record<Line, RingKind>> = {
+  ...STATE_RING,
+  closed: 'cancel',
+  not_yet: 'wait',
+  waits: 'wait',
+};
+const CONDITION_RING: Readonly<Record<ConditionState, RingKind>> = { met: 'done', open: 'wait', unknown: 'idle' };
+/** The ended states at the shown head: the line says the reason and what happens next. */
+const ENDED: readonly Line[] = ['refused', 'failed', 'cancelled'];
 /** A label of the target's lines (the design's field label). */
 const TERM = 'text-xs font-medium text-gray-600';
-/** A confirmation: the checkbox and its words, a full touch target. */
-const CHECK = 'flex min-h-11 min-w-0 items-start gap-2 py-2 text-sm text-gray-900';
 
 /** Whether the page is visible (the live progress reads only then). */
 function useVisible(): boolean {
@@ -148,6 +170,74 @@ function Target({ target }: { readonly target: MergeTarget }) {
         </>
       )}
     </dl>
+  );
+}
+
+/** The one line of state, with the reason of an ended merge and what happens next. */
+function StateLine({ target, request }: { readonly target: MergeTarget; readonly request: MergeRequest | null }) {
+  const { t, locale } = useI18n();
+  const line = lineOf(target, request);
+  const at = line === 'merged' && target.mergedAt !== null ? Date.parse(target.mergedAt) : NaN;
+  const label = Number.isNaN(at)
+    ? t(`merge.line.${line}`)
+    : t('merge.line.merged_at', { time: exactTime(at, { locale, timeZone: localTimeZone() }) });
+  const ended = ENDED.includes(line);
+  return (
+    <div className="flex min-w-0 flex-col gap-2" role="status" aria-live="polite">
+      <StateLabel label={label} ring={LINE_RING[line]} wrap code={line} testId="merge.line" />
+      {ended && request !== null && request.reason !== null && (
+        <Reason code={request.reason} testId="merge.request.reason" />
+      )}
+      {ended && (
+        <p className="m-0 text-sm text-gray-600" data-testid="merge.line.next">
+          {t('merge.line.next')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const conditionKey = ({ id, code }: Condition): string => `${id} ${code ?? ''}`;
+const conditionRow = ({ id, state }: Condition) => ({
+  'data-testid': 'merge.condition',
+  'data-condition': id,
+  'data-state': state,
+});
+
+/** The conditions of the merge, each met, open or not judged yet (`core/merges/conditions.ts`). */
+function Conditions({ target, request }: { readonly target: MergeTarget; readonly request: MergeRequest | null }) {
+  const { t } = useI18n();
+  const rows = conditionsOf(target, request);
+  const columns: readonly Column<Condition>[] = [
+    {
+      id: 'condition',
+      header: t('merge.conditions.col.condition'),
+      kind: 'title',
+      cell: ({ id, code }) =>
+        code === null ? t(`merge.condition.${id}`) : <Reason code={code} testId="merge.condition.reason" />,
+    },
+    {
+      id: 'state',
+      header: t('merge.history.col.state'),
+      kind: 'status',
+      cell: ({ state }) => (
+        <StateLabel label={t(`merge.condition.state.${state}`)} ring={CONDITION_RING[state]} testId="merge.met" />
+      ),
+    },
+  ];
+  return (
+    // the table reaches the card's edges
+    <div className="-mx-4 border-y border-gray-200">
+      <ResponsiveTable<Condition>
+        label={t('merge.conditions')}
+        columns={columns}
+        rows={rows}
+        limit={rows.length}
+        getKey={conditionKey}
+        rowAttributes={conditionRow}
+        testId="merge.conditions"
+      />
+    </div>
   );
 }
 
@@ -293,10 +383,11 @@ function HistoryView({
   );
 }
 
-/** The request of this pull request, its decision history and its cancel. */
+/** The merge of this pull request the hub queued, its decision history and its stop. */
 function Current({
   org,
   request,
+  said,
   history,
   onRetryHistory,
   mayCancel,
@@ -305,6 +396,8 @@ function Current({
 }: {
   readonly org: string;
   readonly request: MergeRequest;
+  /** Whether the line of state above says this merge: its state is then not said twice. */
+  readonly said: boolean;
   readonly history: Load<History>;
   readonly onRetryHistory: () => void;
   readonly mayCancel: boolean;
@@ -315,7 +408,7 @@ function Current({
   const headingId = useId();
   const live = isLive(request);
   return (
-    // the request as one row of the card (its name, its state as ring and word, its cancel), set apart by a line
+    // the merge as one row of the card (its name, what started it, its stop), set apart by a line
     <section
       className="flex min-w-0 flex-col gap-4 border-t border-gray-200 pt-4"
       aria-labelledby={headingId}
@@ -343,7 +436,7 @@ function Current({
           data-state={request.state}
           data-origin={request.origin}
         >
-          <StateLabel label={t(`merge.state.${request.state}`)} ring={ringOf(request.state)} wrap />
+          {!said && <StateLabel label={t(`merge.state.${request.state}`)} ring={ringOf(request.state)} wrap />}
           <span className="text-gray-600">{t(`merge.origin.${request.origin}`)}</span>
           {request.cancel_requested && live && (
             <span className="basis-full text-gray-600" data-testid="merge.request.cancel_requested">
@@ -352,7 +445,7 @@ function Current({
           )}
         </p>
         {live && mayCancel && !request.cancel_requested && (
-          // Cancel in the row's menu, behind the confirmation that says what a cancel does
+          // the stop in the row's menu, behind the confirmation that says what it does
           <span className="ml-auto">
             <ConfirmDanger
               label={t('merge.cancel')}
@@ -366,7 +459,9 @@ function Current({
           </span>
         )}
       </div>
-      {request.reason !== null && <Reason code={request.reason} testId="merge.request.reason" />}
+      {request.reason !== null && !(said && ENDED.includes(request.state)) && (
+        <Reason code={request.reason} testId="merge.request.reason" />
+      )}
       {request.merge_sha !== null && (
         <p className="m-0 font-mono text-xs text-gray-600" data-testid="merge.request.merge_sha">
           {t('merge.merge_commit', { sha: request.merge_sha.slice(0, SHORT) })}
@@ -413,49 +508,53 @@ export function MergeRequestSection({
   const [targetAfter, setTargetAfter] = useState<string | null>(null);
   // the request this page saw waiting or running
   const [followed, setFollowed] = useState<string | null>(null);
-  const [exact, setExact] = useState(false);
-  const [release, setRelease] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<{ readonly reason: string | null; readonly code: string } | null>(null);
-  // the key of the request asked last: a retry after a lost answer is the same request (ADR-1660 section 2)
-  const [key, setKey] = useState<string | undefined>(undefined);
+  // the release a person is asked to approve: exactly the target shown when the dialog opened
+  const [approving, setApproving] = useState<MergeTarget | null>(null);
+  // the key of the approval sent last and its head: a retry after a lost answer is the same one (ADR-1660 section 2)
+  const [sent, setSent] = useState<{ readonly headSha: string; readonly key: string } | null>(null);
+  // counts the changes of the merge made here: a read begun before one never overwrites its answer
+  const changes = useRef(0);
 
+  // a target read fine stays when a later read fails; the failure is said only where there is none
   const fetchTarget = useCallback(
     () =>
       loadTarget(app.tasks, org, wg, repo, number).then(
         (value) => setTarget({ kind: 'ready', value }),
-        (caught: unknown) => setTarget({ kind: 'failed', code: requestErrorCode(caught) }),
+        (caught: unknown) =>
+          setTarget((shown) => (shown.kind === 'ready' ? shown : { kind: 'failed', code: requestErrorCode(caught) })),
       ),
     [app, org, wg, repo, number],
   );
 
-  // a new read of the target asks for a new confirmation: the head may have moved
   const readTarget = useCallback(() => {
     setTarget({ kind: 'loading' });
-    setExact(false);
-    setRelease(false);
-    setKey(undefined);
     void fetchTarget();
   }, [fetchTarget]);
 
   const readRequest = useCallback(
-    (known: MergeRequest | null): Promise<void> =>
-      (known !== null
-        ? findRequest(app.tasks, wg, known.id)
-        : listRequests(app.tasks, wg).then((list) => requestOf(list.requests, repo, number))
+    (known: MergeRequest | null): Promise<void> => {
+      const begun = changes.current;
+      return (
+        known !== null
+          ? findRequest(app.tasks, wg, known.id)
+          : listRequests(app.tasks, wg).then((list) => requestOf(list.requests, repo, number))
       ).then(
         (found) => {
+          setReads((value) => value + 1);
+          if (begun !== changes.current) return;
           setCurrent(found);
           if (found !== null && isLive(found)) setFollowed(found.id);
           setReadFailed(null);
-          setReads((value) => value + 1);
         },
         // the last answer stays; the next tick reads again
         (caught: unknown) => {
           setReadFailed(requestErrorCode(caught));
           setReads((value) => value + 1);
         },
-      ),
+      );
+    },
     [app, wg, repo, number],
   );
 
@@ -494,65 +593,52 @@ export function MergeRequestSection({
     return () => window.clearTimeout(timer);
   }, [wait, current, readRequest, reads]);
 
+  // the hub starts the merge by itself: while the pull request is open and no merge waits or runs, both are read again
+  const watching = visible && !busy && wait === null && target.kind === 'ready' && target.value.state === 'open';
+  useEffect(() => {
+    if (!watching) return undefined;
+    const timer = window.setTimeout(() => {
+      void fetchTarget();
+      void readRequest(null);
+    }, WATCH_MS);
+    return () => window.clearTimeout(timer);
+  }, [watching, fetchTarget, readRequest, reads]);
+
   // an ended request changed the pull request (merged, or a new head may follow): read the target again once
   // only a request this page followed while it waited or ran: a request that had ended before the page opened changes
   // nothing the first read of the target did not see
   const endedKey =
     current !== null && !isLive(current) && followed === current.id ? `${current.id} ${current.state}` : null;
-  // the target the person sees and confirms, for the read after an ended request
-  const shownTarget = useRef<MergeTarget | null>(null);
-  useEffect(() => {
-    shownTarget.current = target.kind === 'ready' ? target.value : null;
-  }, [target]);
   useEffect(() => {
     if (endedKey === null || endedKey === targetAfter) return undefined;
     let live = true;
-    loadTarget(app.tasks, org, wg, repo, number).then(
-      (value) => {
-        if (!live) return;
-        // another base or head than the one shown: a confirmation of the one shown never counts for it
-        const shown = shownTarget.current;
-        if (shown === null || shown.base !== value.base || shown.headSha !== value.headSha) {
-          setExact(false);
-          setRelease(false);
-          setKey(undefined);
-        }
-        setTarget({ kind: 'ready', value });
-        setTargetAfter(endedKey);
-      },
-      (caught: unknown) => {
-        if (!live) return;
-        // a target read fine stays; the failure is said only where there is none
-        if (shownTarget.current === null) setTarget({ kind: 'failed', code: requestErrorCode(caught) });
-        setTargetAfter(endedKey);
-      },
-    );
+    void fetchTarget().then(() => live && setTargetAfter(endedKey));
     return () => {
       live = false;
     };
-  }, [app, org, wg, repo, number, endedKey, targetAfter]);
+  }, [fetchTarget, endedKey, targetAfter]);
 
-  const ask = async (value: MergeTarget) => {
+  // a person's approval of the release of exactly `value`; a refusal is said on the card
+  const approve = async (value: MergeTarget) => {
     setBusy(true);
     setRefusal(null);
-    const chosen = key ?? uuid7(app.tasks.now());
-    setKey(chosen);
+    const key = sent !== null && sent.headSha === value.headSha ? sent.key : uuid7(app.tasks.now());
+    setSent({ headSha: value.headSha, key });
     try {
-      const request = await requestMerge(app.tasks, value, chosen);
+      const request = await requestMerge(app.tasks, value, key);
+      changes.current += 1;
       setFollowed(request.id);
-      setKey(undefined);
-      setExact(false);
-      setRelease(false);
+      setSent(null);
       setCurrent(request);
     } catch (caught) {
       const code = requestErrorCode(caught);
       const reason = mergeErrorReason(caught);
       setRefusal({ reason, code });
-      // the hub answered: the next ask is a new request; a lost answer keeps the key for the same request
-      if (code !== 'unavailable') setKey(undefined);
-      // a moved head or base: read the target again and confirm anew
+      // the hub answered: the next approval is a new one; a lost answer keeps the key for the same one
+      if (code !== 'unavailable') setSent(null);
+      // a moved head or base: read the target again, and the next approval is of what is shown then
       if (reason === 'stale_head' || reason === 'base_mismatch' || reason === 'not_open') readTarget();
-      // another request of the pull request is open: show it
+      // the merge is queued already: show it
       if (reason === 'duplicate') await readRequest(null);
     } finally {
       setBusy(false);
@@ -563,7 +649,9 @@ export function MergeRequestSection({
     setBusy(true);
     setRefusal(null);
     try {
-      setCurrent(await cancelRequest(app.tasks, wg, id));
+      const stopped = await cancelRequest(app.tasks, wg, id);
+      changes.current += 1;
+      setCurrent(stopped);
     } catch (caught) {
       setRefusal({ reason: mergeErrorReason(caught), code: requestErrorCode(caught) });
     } finally {
@@ -573,9 +661,10 @@ export function MergeRequestSection({
 
   const liveRequest = current !== null && isLive(current);
   const ready = target.kind === 'ready' ? target.value : null;
-  // the target a new request may be asked for: an open pull request without a live request, for a writer
-  const askable = writer && ready !== null && ready.state === 'open' && !liveRequest ? ready : null;
-  const confirmed = exact && (ready === null || !ready.release || release);
+  // the open release that needs a person's approval; that of DFXswiss/agent is given in the page's production release
+  const release = ready !== null && ready.state === 'open' && needsApproval(ready) ? ready : null;
+  const elsewhere = release !== null && release.repo.toLowerCase() === RELEASE_REPOSITORY.toLowerCase();
+  const said = ready !== null && current !== null && lineOf(ready, current) === current.state;
   const workgroup = directory.workgroups.get(wg) ?? t('pulls.wg.unnamed');
 
   return (
@@ -613,77 +702,56 @@ export function MergeRequestSection({
       )}
       {ready !== null && (
         <>
+          <StateLine target={ready} request={current} />
           <Target target={ready} />
-          {ready.state !== 'open' && (
-            <StateLabel
-              label={t('merge.target.not_open')}
-              ring="cancel"
-              wrap
-              code={ready.state}
-              testId="merge.target.not_open"
-            />
-          )}
-          {ready.state === 'open' && ready.draft && (
-            <StateLabel label={t('merge.target.draft')} tone="warn" wrap code="draft" testId="merge.target.draft" />
-          )}
+          {ready.state === 'open' && <Conditions target={ready} request={current} />}
         </>
       )}
-      {/* the quiet notes: GitHub's merge button is never used, and why there is no control without write access */}
+      {/* the quiet note: GitHub's merge button is never used */}
       <p className="m-0 text-xs text-gray-500" data-testid="merge.github_note">
         {t('merge.github_note')}
       </p>
-      {!writer && (
-        <p className="m-0 text-xs text-gray-500" data-testid="merge.no_write">
-          {t('merge.no_write')}
+      {elsewhere && (
+        <p className="m-0 text-sm text-gray-600" data-testid="merge.approve.elsewhere">
+          {t('merge.approve.elsewhere')}
         </p>
       )}
-      {askable !== null && (
-        // the design's form: the confirmations one under the other, the primary button left below them
-        <form
-          className={CARD_FORM}
-          aria-label={t('merge.request')}
-          data-testid="merge.form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (confirmed && !busy) void ask(askable);
-          }}
+      {release !== null && !elsewhere && writer && !liveRequest && (
+        <InfoRow
+          info={
+            <Info topic={t('merge.condition.approval')} testId="merge.approve.info">
+              {t('merge.approve.note')}
+            </Info>
+          }
         >
-          <div className="flex min-w-0 flex-col gap-2">
-            <label className={CHECK}>
-              <input
-                type="checkbox"
-                className="mt-0.5 h-5 w-5 shrink-0"
-                checked={exact}
-                onChange={(event) => setExact(event.target.checked)}
-                data-testid="merge.confirm.exact"
-              />
-              <span>{t('merge.confirm.exact')}</span>
-            </label>
-            {askable.release && (
-              <InfoRow
-                info={
-                  <Info topic={t('merge.confirm.release', { base: askable.base })} testId="merge.confirm.release.info">
-                    {t('merge.confirm.release.note')}
-                  </Info>
-                }
-              >
-                <label className={CHECK}>
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-5 w-5 shrink-0"
-                    checked={release}
-                    onChange={(event) => setRelease(event.target.checked)}
-                    data-testid="merge.confirm.release"
-                  />
-                  <span>{t('merge.confirm.release', { base: askable.base })}</span>
-                </label>
-              </InfoRow>
-            )}
-          </div>
-          <button type="submit" className={PRIMARY} disabled={!confirmed || busy} data-testid="merge.ask">
-            {busy ? t('merge.requesting') : t('merge.request')}
+          <button
+            type="button"
+            className={PRIMARY}
+            disabled={busy}
+            onClick={() => setApproving(release)}
+            data-testid="merge.approve"
+          >
+            {t('merge.approve', { base: release.base })}
           </button>
-        </form>
+        </InfoRow>
+      )}
+      {approving !== null && (
+        <ActionDialog
+          title={t('merge.approve', { base: approving.base })}
+          testId="merge.approve.dialog"
+          confirmLabel={t('merge.approve.confirm')}
+          run={() => approve(approving)}
+          onDone={() => setApproving(null)}
+          onClose={() => setApproving(null)}
+        >
+          <p className="m-0 [overflow-wrap:anywhere]" data-testid="merge.approve.question">
+            {t('merge.approve.question', {
+              pull: `${approving.repo}#${approving.number}`,
+              base: approving.base,
+              head: approving.headSha.slice(0, SHORT),
+            })}
+          </p>
+        </ActionDialog>
       )}
       {refusal !== null && (
         <div
@@ -706,17 +774,14 @@ export function MergeRequestSection({
           {t('merge.request.read_failed')}
         </p>
       )}
-      {current === null ? (
-        <p className="m-0 border-t border-gray-200 pt-4 text-sm text-gray-600" data-testid="merge.request.none">
-          {t('merge.request.none')}
-        </p>
-      ) : (
+      {current !== null && (
         <Current
           org={org}
           request={current}
+          said={said}
           history={history}
           onRetryHistory={() => setHistoryAttempt((value) => value + 1)}
-          // the requester or an admin; a request of the hub names no person
+          // the person who started it or an admin; a merge the hub started names no person
           mayCancel={admin || (current.actor_id !== null && current.actor_id === userId)}
           onCancel={() => void cancel(current.id)}
           busy={busy}

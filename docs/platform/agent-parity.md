@@ -992,23 +992,23 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `wg auto-merge --wg --on|--off --identity|--no-identity`
   - State: done
 - Action: merge-target
-  - Screen: screens/github-pull (the section "Merge through the hub": the pull request as the hub keeps it - base, head, state, draft - which a person confirms, ADR-1660)
+  - Screen: screens/github-pull (the section "Merge by the hub": the pull request as the hub keeps it - base, head, state, draft - with one line of state and the conditions of its merge, ADR-1660)
   - Command: `merge target --wg`
   - State: done
 - Action: merge-request
-  - Screen: screens/github-pull (ask the hub to merge exactly the confirmed head into the confirmed base, a release base confirmed once more, ADR-1660 section 2)
+  - Screen: screens/github-pull (a person's approval of a release into `main` for exactly the shown head, which has the hub merge it, ADR-1660 section 2; that of DFXswiss/agent is the production release of the page, ADR-1821; every other merge needs no action there)
   - Command: `merge request --wg --base --head --release --key`
   - State: done
 - Action: merge-now
-  - Screen: screens/github-pull (the section "Merge through the hub" asks the same route for the head the hub keeps and shows the request's state and reason; the tool asks and follows in one step and prints the merge commit or every blocker the hub kept, one line each, ADR-1822)
+  - Screen: screens/github-pull (the section "Merge by the hub" shows the merge the hub queued, its state and reason, and every open condition; the tool starts the merge of the head the hub keeps, follows it in one step and prints the merge commit or every blocker the hub kept, one line each, ADR-1822)
   - Command: `pr merge --wg --wait`, `pr merge --all --repo --wg --wait`
   - State: done
 - Action: merge-request-view
-  - Screen: screens/github-pull (the request of the pull request: its state, reason, origin, live progress and decision history from the audit `pr.merge_request`, ADR-1660 sections 2 and 4)
+  - Screen: screens/github-pull (the merge of the pull request the hub queued: its state, reason, origin, live progress and decision history from the audit `pr.merge_request`, ADR-1660 sections 2 and 4)
   - Command: `merge list --wg`, `merge show --wg --follow --timeout`
   - State: done
 - Action: merge-cancel
-  - Screen: screens/github-pull (cancel a queued or running request, its requester or an admin, ADR-1660 section 2)
+  - Screen: screens/github-pull (stop a queued or running merge: the person who started it or an admin, ADR-1660 section 2)
   - Command: `merge cancel --wg`
   - State: done
 - Action: ci-start
@@ -1020,7 +1020,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `pr ci-starts --wg --before`
   - State: done
 - Action: merge-grants
-  - Screen: screens/wg-settings (the section "Merge grants": who may ask merges of which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)
+  - Screen: screens/wg-settings (the section "Merge grants": whose word lets the hub merge which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)
   - Command: `merge grants --wg`, `merge grant-set --wg --person --repo --base --release --until`, `merge grant-revoke --wg`
   - State: done
 - Action: merge-freeze

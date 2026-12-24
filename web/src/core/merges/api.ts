@@ -3,9 +3,10 @@
 // GitHub, merges, or keeps an answer across loads.
 //
 // - `loadTarget`: the pull request as the hub's own reader keeps it (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`,
-//   ADR-1137): its base, head, state and draft - what a person confirms.
+//   ADR-1137): its base, head, state, draft, merge time and the stored decision of its head.
 // - `requestMerge`: `POST /v1/workgroups/{wg}/merge-requests {repo, number, base, head_sha, idempotency_key}` with the
-//   target the person confirmed, never another one; the hub checks it again and pins the request.
+//   target the person confirmed, never another one; the hub checks it again and pins the request. The page sends it
+//   only as a person's approval of a release into `main`.
 // - `listRequests`, `findRequest` (one request from the list: ADR-1660 has no route of one request), `cancelRequest`.
 // - `loadHistory`: the decision history of a request from the audit the hub writes for every transition
 //   (`GET /v1/orgs/{org}/audit?action=pr.merge_request&wg=`), or why the reader may not see it.
@@ -16,6 +17,7 @@
 // - `mergeErrorReason`: the reason of a refusal (`409 conflict` or `403 forbidden` with `detail.reason`), else null.
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
+import { type Decision, isDecision } from '../records/model';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import {
@@ -39,7 +41,7 @@ import {
 
 type Client = Pick<TasksContext, 'client' | 'now'>;
 
-/** The pull request a person confirms (module comment). */
+/** The pull request the card shows (module comment). */
 export interface MergeTarget {
   readonly org: string;
   readonly wg: string;
@@ -50,8 +52,12 @@ export interface MergeTarget {
   readonly state: 'open' | 'merged' | 'closed';
   readonly draft: boolean;
   readonly readAt: string | null;
-  /** Whether the base is a release base: the person confirms it as a release (ADR-1660 section 1). */
+  /** Whether the base is a release base (ADR-1660 section 1), whose conditions are those of a release. */
   readonly release: boolean;
+  /** When it was merged, null while it is not or the hub does not say. */
+  readonly mergedAt: string | null;
+  /** The hub's stored decision of exactly this head, null without one (`conditions.ts`). */
+  readonly decision: Decision | null;
 }
 
 const invalid = (): never => {
@@ -107,10 +113,13 @@ export async function loadTarget(
     !isSha(row.head_sha) ||
     !(row.state === 'open' || row.state === 'merged' || row.state === 'closed') ||
     typeof row.draft !== 'boolean' ||
-    !(row.read_at === undefined || row.read_at === null || typeof row.read_at === 'string')
+    !(row.read_at === undefined || row.read_at === null || typeof row.read_at === 'string') ||
+    !(row.merged_at === undefined || row.merged_at === null || typeof row.merged_at === 'string')
   ) {
     return invalid();
   }
+  const decision = row.decision ?? null;
+  if (decision !== null && !isDecision(decision)) return invalid();
   return {
     org,
     wg,
@@ -122,10 +131,14 @@ export async function loadTarget(
     draft: row.draft,
     readAt: (row.read_at as string | null | undefined) ?? null,
     release: isReleaseBase(row.base),
+    mergedAt: (row.merged_at as string | null | undefined) ?? null,
+    // a decision of another head is not this head's decision
+    decision: decision !== null && decision.on_head && decision.head_sha === row.head_sha ? decision : null,
   };
 }
 
-/** Asks the hub to merge exactly the confirmed target; `key` repeats an earlier request (a retry), else a new one. */
+/** A person's approval of the release of exactly the confirmed target, which has the hub merge it once the rest holds;
+ *  `key` repeats an earlier approval (a retry), else a new one. */
 export async function requestMerge(context: Client, target: MergeTarget, key?: string): Promise<MergeRequest> {
   const idempotencyKey = key ?? uuid7(context.now());
   if (!KEY.test(idempotencyKey)) throw new HubError('request_invalid', 400);

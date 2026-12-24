@@ -111,7 +111,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
-  // ADR-1660: asking the hub to merge one pull request, on that pull request's page only, and the merge grants, the
+  // ADR-1660: the merge of one pull request by the hub, on that pull request's page only, and the merge grants, the
   // merge freeze and the merge managers (the owner's decision of 2026-12-18) in the settings of a workgroup only
   MergeRequestSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   // docs/platform/pull-request-records.md, "The comments end": starting checks of one pull request head and its newest

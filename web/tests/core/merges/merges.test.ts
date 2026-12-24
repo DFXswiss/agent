@@ -19,7 +19,9 @@ import {
   findRequest,
   HISTORY_PAGES,
   loadHistory,
+  type MergeTarget,
 } from '../../../src/core/merges/api';
+import { conditionsOf, lineOf } from '../../../src/core/merges/conditions';
 import { FOLLOW_MS, nextReadIn, requestOf } from '../../../src/core/merges/live';
 import {
   eventOfAuditRow,
@@ -29,8 +31,12 @@ import {
   type MergeRequest,
   REASONS,
   reasonKey,
+  RULES,
 } from '../../../src/core/merges/model';
+import de from '../../../src/core/i18n/lazy/merge.de.json';
+import en from '../../../src/core/i18n/lazy/merge.en.json';
 import { HubError } from '../../../src/core/net/signedFetch';
+import type { Decision } from '../../../src/core/records/model';
 import { FakeClient } from '../tasks/world';
 
 const ORG = '0193002d-0000-7000-8000-000000000001';
@@ -166,8 +172,103 @@ describe('forms', () => {
   });
 
   it('has words for every reason of ADR-1660 and "another reason" for any other code', () => {
-    for (const code of REASONS) expect(reasonKey(code)).toBe(`merge.reason.${code}`);
+    for (const code of [...REASONS, ...RULES]) expect(reasonKey(code)).toBe(`merge.reason.${code}`);
     expect(reasonKey('later_reason')).toBe('merge.reason.other');
+    for (const catalog of [de, en])
+      for (const code of [...REASONS, ...RULES]) expect(catalog, code).toHaveProperty([`reason.${code}`]);
+  });
+});
+
+describe('the conditions and the line of state', () => {
+  const decision = (changes: Partial<Decision> = {}): Decision => ({
+    verdict: 'wait',
+    blockers: [],
+    head_sha: HEAD,
+    assessed_at: TIME,
+    on_head: true,
+    ...changes,
+  });
+  const target = (changes: Partial<MergeTarget> = {}): MergeTarget => ({
+    org: ORG,
+    wg: WG,
+    repo: 'dfxswiss/agent',
+    number: 42,
+    base: 'develop',
+    headSha: HEAD,
+    state: 'open',
+    draft: false,
+    readAt: TIME,
+    release: false,
+    mergedAt: null,
+    decision: decision(),
+    ...changes,
+  });
+  const merge = (changes: Record<string, unknown> = {}) => request(changes) as MergeRequest;
+  const states = (of: MergeTarget, by: MergeRequest | null = null) =>
+    Object.fromEntries(conditionsOf(of, by).map(({ id, code, state }) => [code ?? id, state]));
+
+  it('says each condition as the stored decision does, and leaves no blocker out', () => {
+    expect(states(target())).toEqual({
+      review1: 'met',
+      review2: 'met',
+      merge_blockers: 'met',
+      checks: 'met',
+      finished: 'met',
+      conflict: 'met',
+      freeze: 'met',
+    });
+    const blockers = ['frozen', 'draft', 'review2', 'checks', 'migrations', 'protected_path', 'later_rule'];
+    expect(states(target({ decision: decision({ blockers }) }))).toEqual({
+      review1: 'met',
+      review2: 'open',
+      merge_blockers: 'met',
+      checks: 'open',
+      finished: 'open',
+      conflict: 'met',
+      freeze: 'open',
+      protected_path: 'open',
+      later_rule: 'open',
+    });
+  });
+
+  it('never says a condition is met that the hub did not judge', () => {
+    expect(new Set(Object.values(states(target({ decision: null }))))).toEqual(new Set(['unknown']));
+    for (const code of ['facts', 'facts_pending', 'stage', 'assessment_failed', 'decision_contradictory']) {
+      const found = states(target({ decision: decision({ verdict: 'unknown', blockers: ['frozen', code] }) }));
+      expect(found).toMatchObject({ review1: 'unknown', checks: 'unknown', freeze: 'open', [code]: 'open' });
+      expect(Object.values(found)).not.toContain('met');
+    }
+  });
+
+  it('asks the approval of a person only for a release into main, for exactly its head', () => {
+    const staging = target({ base: 'staging', release: true });
+    expect(states(staging)).toEqual({ checks_release: 'met', finished: 'met', conflict: 'met', freeze: 'met' });
+    const main = target({ base: 'main', release: true });
+    expect(states(main).approval).toBe('open');
+    for (const state of ['queued', 'running', 'merged'])
+      expect(states(main, merge({ base: 'main', state })).approval).toBe('met');
+    expect(states(main, merge({ base: 'main', origin: 'release' })).approval).toBe('met');
+    for (const other of [
+      { base: 'main', state: 'refused' },
+      { base: 'main', head_sha: 'b'.repeat(40) },
+      { base: 'main', actor_kind: 'hub', actor_id: null, origin: 'coordinator' },
+    ])
+      expect(states(main, merge(other)).approval).toBe('open');
+  });
+
+  it('says one state: of the pull request, of the merge of its head, or what the hub waits for', () => {
+    expect(lineOf(target(), null)).toBe('waits');
+    expect(lineOf(target({ state: 'merged' }), merge({ state: 'refused' }))).toBe('merged');
+    expect(lineOf(target({ state: 'closed' }), null)).toBe('closed');
+    for (const state of ['queued', 'running', 'merged', 'refused', 'failed', 'cancelled'] as const)
+      expect(lineOf(target(), merge({ state }))).toBe(state);
+    // an ended merge of an older head says nothing of this one, a live one still does
+    expect(lineOf(target(), merge({ state: 'refused', head_sha: 'b'.repeat(40) }))).toBe('waits');
+    expect(lineOf(target(), merge({ state: 'running', head_sha: 'b'.repeat(40) }))).toBe('running');
+    // every rule holds and the hub still waits for a person's word: never "the hub merges"
+    const person = decision({ verdict: 'person' });
+    expect(lineOf(target({ decision: person }), null)).toBe('not_yet');
+    expect(lineOf(target({ decision: person, base: 'main', release: true }), null)).toBe('waits');
   });
 });
 
@@ -213,6 +314,23 @@ describe('calls', () => {
       client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`, () => bad);
       await expect(loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42)).rejects.toThrow('unavailable');
     }
+  });
+
+  it('takes the stored decision of exactly the head, and the time of the merge', async () => {
+    const client = new FakeClient();
+    const path = `GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`;
+    const decision = { verdict: 'wait', blockers: ['checks'], head_sha: HEAD, assessed_at: TIME, on_head: true };
+    const read = (changes: Record<string, unknown>) => {
+      client.on(path, () => row(changes));
+      return loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42);
+    };
+    expect(await read({})).toMatchObject({ decision: null, mergedAt: null });
+    expect((await read({ decision })).decision).toEqual(decision);
+    expect((await read({ decision: { ...decision, on_head: false } })).decision).toBeNull();
+    expect((await read({ decision: { ...decision, head_sha: 'b'.repeat(40) } })).decision).toBeNull();
+    expect((await read({ state: 'merged', merged_at: TIME })).mergedAt).toBe(TIME);
+    await expect(read({ decision: { verdict: 'yes' } })).rejects.toThrow('unavailable');
+    await expect(read({ merged_at: 7 })).rejects.toThrow('unavailable');
   });
 
   it('lists, finds and cancels requests', async () => {

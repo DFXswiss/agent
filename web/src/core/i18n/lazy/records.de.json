@@ -23,7 +23,7 @@
   "decision.blocker": "Blocker",
   "decision.blockers": "Blocker des gespeicherten Entscheids",
   "decision.blockers.rest": "Die anderen {count} Blocker",
-  "decision.note": "Der Entscheid beurteilt die eigenen Regeln des Pull Requests. Die Bedingungen einer einzelnen Merge-Anfrage werden beurteilt, wenn sie gestellt wird.",
+  "decision.note": "Der Entscheid beurteilt die eigenen Regeln des Pull Requests. Direkt vor dem Merge beurteilt der Hub sie noch einmal.",
   "reviews.title": "Reviews des Heads {head}",
   "reviews.none": "An diesem Head ist kein Review festgehalten.",
   "counts": "Offene Merge-Blocker: {blockers} · Hinterlassene To-dos: {todos}",
