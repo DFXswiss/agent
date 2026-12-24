@@ -189,7 +189,8 @@ WRAPPED = (
     "SELECT scope, scope_id, min(epoch) FROM hub.key_wrap WHERE recipient_id = %s AND scope_id = ANY(%s::uuid[])"
     " GROUP BY scope, scope_id"
 )
-"""The lowest epoch of a wrap stored for the device, per scope of the given IDs (index `key_wrap_recipient`)."""
+"""The lowest epoch of a wrap stored for the device, per scope of the given IDs: only the index entries of those scopes,
+without the table (index `key_wrap_recipient_scope`, hub migration 20261224160514_key_wrap_recipient_scope)."""
 
 
 class Wrapped:

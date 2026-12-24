@@ -211,7 +211,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: scope ∈ `org`,`wg`,`cred`; current = max epoch
 - Table: `key_wrap`
   - Columns: (`scope`,`scope_id`,`epoch`,`recipient_id`) PK, `wrap` bytea, `wrapped_by`, `sig` bytea, `created_at`
-  - Notes: insert-only by convention; `org`/`wg` wraps are deleted when the recipient is removed from the org, `cred` wraps are kept (the browser rotates `CK` away from holders it does not entitle, `06-web.md` §11 job 5, KOR-04)
+  - Notes: insert-only by convention; `org`/`wg` wraps are deleted when the recipient is removed from the org, `cred` wraps are kept (the browser rotates `CK` away from holders it does not entitle, `06-web.md` §11 job 5, KOR-04);
+    indexes: (`recipient_id`), (`recipient_id`,`scope_id`,`scope`,`epoch`) for the lowest wrapped epoch of a device's scopes from the index alone (the device pull, ADR-1191, hub migration `20261224160514_key_wrap_recipient_scope`, built concurrently)
 
 ### 2.3 Events
 

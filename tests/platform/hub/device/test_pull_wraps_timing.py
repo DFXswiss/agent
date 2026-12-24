@@ -1,12 +1,15 @@
-"""ADR-1191 for the read of the wraps of `GET /v1/device/pull` (`agent_hub.device.pull.WRAPPED`, #2512) at a volume like
-production's: every single read within 100 ms.
+"""ADR-1191 for the read of the wraps of `GET /v1/device/pull` (`agent_hub.device.pull.WRAPPED`, #2512) at a volume
+like production's: every single read within 100 ms.
 
 `pull.Wrapped` reads the lowest wrapped epoch of every scope of the device's view in one statement when a pull reads its
-first scope: the device's rows of `hub.key_wrap` by the index `key_wrap_recipient`, filtered to the view's scopes and
-grouped per scope. Its cost grows with the wraps stored for the device, not with the scopes of the view: the wraps of
-every epoch of every scope it reads, and those of the credential scopes (`cred`) the view never asks for but the index
-read still visits. Review 2 of #2512 measured 5 to 12 ms warm and 70 ms on a cold cache with 12,000 wraps in a scratch
-database and named no figure at production volume; this test is that figure.
+first scope. By the index `key_wrap_recipient` (`recipient_id` alone) it fetched every wrap of the device from the table
+- those of every epoch of every scope it reads, and those of the credential scopes (`cred`) the view never asks for -
+and filtered them, so its cost grew with the wraps stored for the device: Review 2 of #2512 measured 5 to 12 ms warm and
+70 ms on a cold cache with 12,000 wraps in a scratch database. On this seed that read touched 7,655 pages of the table,
+7 to 10 ms warm and 215 to 312 ms on a cold cache (inventory entry V56). The index `key_wrap_recipient_scope` (hub
+migration 20261224160514_key_wrap_recipient_scope) holds every column the read needs: the plan must read only its
+entries of the view's scopes (`scope_id` in the index condition), without the table, and touch at most `PAGES` pages,
+which bounds the read on a cold cache as well; this test holds that plan and every single read at production volume.
 
 The seed (`SEED`, written by the superuser with `session_replication_role = replica`, as the hub's other volume tests
 write theirs): the measured device holds `DEVICE_WRAPS` wraps, twice the scratch measurement - `SCOPES` scopes of its
@@ -15,14 +18,15 @@ view (the org scope and `SCOPES - 1` workgroups, about what a platform device re
 hold every epoch of the same view's scopes. The rows are written in a hashed order, so the device's wraps lie spread
 over the whole table as wraps written over months do, not on a few neighbouring pages.
 
-Measured: the read as the hub runs it (`pull.Wrapped(...).lowest`, a new reader per pull as `pull_page` makes one), on one
-connection with JIT on as production runs, `EXECUTIONS` times with the hub's defaults (custom plans, then the generic one)
-and with `plan_cache_mode = force_generic_plan`; every single read below 100 ms. The plan with its buffers is printed
+Measured: the read as the hub runs it (`pull.Wrapped(...).lowest`, a new reader per pull as `pull_page` makes one), on
+one connection with JIT on as production runs, `EXECUTIONS` times with the hub's defaults (custom plans, then the
+generic one) and with `plan_cache_mode = force_generic_plan`; every single read below 100 ms. The plan with its buffers is printed
 (`pytest -s`). Marked `timing` like the other volume tests of the hub (CI runs it without coverage tracing).
 """
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, cast
@@ -50,6 +54,10 @@ OTHERS = 199
 DEVICE_WRAPS = SCOPES * EPOCHS + CREDS * CRED_EPOCHS
 """24,000 wraps of the measured device."""
 ALL_WRAPS = DEVICE_WRAPS + OTHERS * SCOPES * EPOCHS
+PAGES = 500
+"""The most pages the read may touch (`EXPLAIN (BUFFERS)`, shared hits and reads): the index entries of the view's
+scopes are 72 pages in a scratch database, every wrap of the device from the table was 7,655."""
+BUFFERS = re.compile(r"Buffers: shared(?: hit=(\d+))?(?: read=(\d+))?")
 SEED = f"""
 INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)
 SELECT w.scope, w.scope_id, w.epoch, w.recipient_id, decode(repeat('ab', 120), 'hex'), md5('admin')::uuid,
@@ -138,7 +146,13 @@ def test_every_read_of_the_wraps_stays_below_100_ms_at_volume(migrated_db: HubDa
         plan = _plan(connection, view)
         print(f"\nWRAPPED:\n{plan}")
         assert "JIT:" not in plan, plan
-        assert "Seq Scan on key_wrap" not in plan, plan
+        assert "Index Only Scan using key_wrap_recipient_scope on key_wrap" in plan, plan
+        assert "scope_id = ANY" in plan.split("Index Only Scan", 1)[1].split("\n", 2)[1], plan  # an index condition
+        top = BUFFERS.search(plan)
+        assert top is not None, plan
+        pages = sum(int(found or 0) for found in top.groups())
+        print(f"pages touched by WRAPPED: {pages}")
+        assert pages <= PAGES, plan
         rows = connection.execute(pull.WRAPPED, (view.device_id, [found for _s, found in view.orgs[0].scopes()]))
         found = {(str(row[0]), str(row[1])): int(row[2]) for row in rows.fetchall()}
     assert found == {pair: 1 for pair in view.orgs[0].scopes()}  # every scope of the view, none of the credentials
