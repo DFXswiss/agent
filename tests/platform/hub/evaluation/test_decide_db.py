@@ -155,7 +155,7 @@ def _write(
     `at`; the rows it wrote."""
     head, assessed, verdict, blockers, built, changed = computed
     params = (repo, OPEN_WITH_FACTS, ORG, head, assessed, verdict, blockers, engine.VERSION, at, built, changed)
-    return int(connection.execute(decide._WRITE_GUARDED, (*params, revision, repo_revision)).rowcount)
+    return int(connection.execute(decide._WRITE_GUARDED, (*params, revision, repo_revision, None)).rowcount)
 
 
 def _waiting(watch: psycopg.Connection[Any], backend: list[int]) -> None:

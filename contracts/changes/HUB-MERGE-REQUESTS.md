@@ -19,10 +19,20 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 
 - The card says what the hub does and offers no control that asks for a merge: no confirmation of a merge, no button for one, no word of a request that is missing.
 - It shows one line of state: the hub merges once every condition holds, the merge waits in its queue, runs, happened (with `merged_at`), or ended at this head with its reason and what happens next.
-- It shows the conditions of the merge as met, open or not judged yet, taken only from the hub's stored decision of exactly the shown head (`decision` of the pull request's answer, ADR-1869); every other blocker of the decision is an open row in words, and without a decision of the head no condition is met.
+- It shows the conditions of the merge as the tree of the hub (below) while the pull request is open: how many of the points hold and which do not, one segment per point, and every point with what lies under it.
 - While the decision's verdict is `person` for another base than `main`, the line says that the hub does not merge the pull request by itself yet.
 - The approval of a person is a condition only of a release into `main`: for DFXswiss/agent the card points to the production release of the page (ADR-1821), for another repository a person with write access approves the shown head there, which sends `POST /v1/workgroups/{wg}/merge-requests` for exactly that target.
-- It reads the pull request and the list of the workgroup again every 30 seconds while the pull request is open, no merge waits or runs and the page is visible.
+- It reads the pull request, its tree and the list of the workgroup again every 30 seconds while the pull request is open, no merge waits or runs and the page is visible.
+
+## The tree of the merge conditions
+
+- `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` (`wg:read`, switch `merge_requests`) answers every condition of the hub's merge of the pull request at its current head: at most three levels, at most ten entries per level.
+- The points of the first level follow the stage: a pull request into `develop`, a release into `staging` or `main`, or a direct change of `main`.
+- An entry has a `state`: `met`, `open`, `running`, `unknown` or `not_needed`; a group is met only when everything under it is met or not needed, and `found` of a group says how many entries are.
+- The state of a rule is the outcome the hub's stored decision of exactly this head kept (`hub.core_pull_decision.rules`, ADR-1869); without such a decision `judged` is false and the rule is `unknown`, never met.
+- The workgroup's constraints, its switch, the freeze, the queue of the base and the last merge request are the hub's own rows, judged by the executor's own check; the checks and the merge blockers of a review are the rows the hub keeps.
+- The answer holds codes, numbers, the base branch and the names of the checks: the client has the words for each `kind` and `found.code` in German and English, computes no state and never reads GitHub.
+- A rule of the hub without a place in the tree fails `tests/platform/hub/mergepolicy/test_tree.py`, and a code without words fails `tests/platform/hub/mergepolicy/test_tree_words.py`.
 
 ## The exact target
 

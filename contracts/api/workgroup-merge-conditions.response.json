@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-conditions.response.json",
+  "title": "GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions response",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions (contracts/changes/HUB-MERGE-REQUESTS.md, \"The tree of the merge conditions\"): every condition of the hub's merge of the pull request at its current head, at most three levels with at most ten entries each. judged is false while the hub's stored decision does not judge exactly this head; done counts the points that are met or not needed. A pull request that is not linked to a task of the workgroup is 404 not_found.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "base": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "state": {
+      "enum": [
+        "open",
+        "closed",
+        "merged"
+      ]
+    },
+    "stage": {
+      "enum": [
+        "feature",
+        "release_staging",
+        "release_main",
+        "main_direct"
+      ]
+    },
+    "judged": {
+      "type": "boolean"
+    },
+    "assessed_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "done": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10
+    },
+    "points": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "required": [
+    "repo",
+    "number",
+    "head_sha",
+    "base",
+    "state",
+    "stage",
+    "judged",
+    "assessed_at",
+    "done",
+    "points"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "entry": {
+      "description": "One condition, or a group of conditions with children. kind names its words in the client, key its place in an address, name a name of its own (a check, else null), found the code of what was found and its values, read_at when the hub read or judged it, link where it can be looked at: the pull request, its files, its checks, a check run by its ID, a review record by its run, or the workgroup's settings.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,64}$"
+        },
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "state": {
+          "enum": [
+            "met",
+            "open",
+            "running",
+            "unknown",
+            "not_needed"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 1024
+        },
+        "found": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "values": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              }
+            }
+          },
+          "required": [
+            "code",
+            "values"
+          ],
+          "additionalProperties": false
+        },
+        "read_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "link": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "pull",
+                    "files",
+                    "checks",
+                    "run",
+                    "review",
+                    "settings"
+                  ]
+                },
+                "id": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "run": {
+                  "enum": [
+                    1,
+                    2
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "kind",
+        "state",
+        "name",
+        "found",
+        "read_at",
+        "link",
+        "children"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

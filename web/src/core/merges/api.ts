@@ -4,6 +4,8 @@
 //
 // - `loadTarget`: the pull request as the hub's own reader keeps it (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`,
 //   ADR-1137): its base, head, state, draft, merge time and the stored decision of its head.
+// - `loadConditions`: every condition of its merge (`GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-
+//   conditions`, `tree.ts`).
 // - `requestMerge`: `POST /v1/workgroups/{wg}/merge-requests {repo, number, base, head_sha, idempotency_key}` with the
 //   target the person confirmed, never another one; the hub checks it again and pins the request. The page sends it
 //   only as a person's approval of a release into `main`.
@@ -38,6 +40,7 @@ import {
   type MergeManager,
   type MergeRequest,
 } from './model';
+import { type ConditionTree, treeOf } from './tree';
 
 type Client = Pick<TasksContext, 'client' | 'now'>;
 
@@ -135,6 +138,18 @@ export async function loadTarget(
     // a decision of another head is not this head's decision
     decision: decision !== null && decision.on_head && decision.head_sha === row.head_sha ? decision : null,
   };
+}
+
+/** Every condition of the hub's merge of the pull request, from its stored assessment. */
+export async function loadConditions(
+  context: Client,
+  wg: string,
+  repo: string,
+  number: number,
+): Promise<ConditionTree> {
+  const [owner, name] = repo.split('/') as [string, string];
+  const path = `/v1/workgroups/${enc(wg)}/pulls/${enc(owner)}/${enc(name)}/${number}/merge-conditions`;
+  return treeOf(await context.client.request('GET', path), repo, number) ?? invalid();
 }
 
 /** A person's approval of the release of exactly the confirmed target, which has the hub merge it once the rest holds;

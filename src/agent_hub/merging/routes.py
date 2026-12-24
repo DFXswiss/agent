@@ -6,6 +6,8 @@
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`), `POST /v1/workgroups/{wg}/merge-requests` and
   `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`, never a session; a session asks through its
   operation `github.merge`, `requests.for_task`, ADR-1905): `requests`.
+- `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` (`wg:read`): every condition of the hub's
+  merge of a pull request as a tree, `conditions`.
 - `GET /v1/orgs/{org}/merge-freeze` (`org:member`) and `PUT /v1/orgs/{org}/merge-freeze` (`org:member` and a live
   merge manager, never a session): `freeze`.
 - `GET /v1/orgs/{org}/merge-managers` (`org:member`), `POST /v1/orgs/{org}/merge-managers` and
@@ -29,18 +31,21 @@ from uuid import UUID
 
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import parse_time
+from agent_hub.errors import HubError
 from agent_hub.features import HUB_PR_ORCHESTRATION, MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.merging import freeze, grants, managers, requests
+from agent_hub.merging import conditions, freeze, grants, managers, requests
 from agent_hub.merging.models import FreezeRequest, GrantRequest, ManagerRequest, MergeRequestBody
 from agent_hub.modes.choice import session_agent
 from agent_hub.prflow import view
+from agent_hub.pulls.routes import NAME_RE, NUMBER_MAX, NUMBER_RE, OWNER_RE
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 GRANTS = "/v1/workgroups/{wg}/merge-grants"
 REQUESTS = "/v1/workgroups/{wg}/merge-requests"
+CONDITIONS = "/v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions"
 FREEZE = "/v1/orgs/{org}/merge-freeze"
 MANAGERS = "/v1/orgs/{org}/merge-managers"
 INTENTS = "/v1/orgs/{org}/pr-intents"
@@ -138,6 +143,25 @@ async def post_merge_request_cancel(
     context: Context, principal: CurrentPrincipal, wg: str, request: str
 ) -> dict[str, Any]:
     return await asyncio.to_thread(_cancel, context, principal, path_id(wg), path_id(request))
+
+
+def _conditions(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return conditions.read(connection, user, wg, repo, number, context.clock())
+
+
+@router.get(
+    CONDITIONS, auth="browser", right="wg:read", read_resource="workgroup.merge_conditions", feature=MERGE_REQUESTS
+)
+async def get_merge_conditions(
+    context: Context, principal: CurrentPrincipal, *, wg: str, owner: str, name: str, number: str
+) -> dict[str, Any]:
+    if not (OWNER_RE.fullmatch(owner) and NAME_RE.fullmatch(name) and NUMBER_RE.fullmatch(number)):
+        raise HubError("not_found")
+    if int(number) > NUMBER_MAX:
+        raise HubError("not_found")
+    user, repo = cast(UUID, principal.principal_id), f"{owner}/{name}".lower()
+    return await asyncio.to_thread(_conditions, context, user, path_id(wg), repo, int(number))
 
 
 def _freeze(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
