@@ -16,6 +16,7 @@
         "cpus": 1,
         "memory_mib": 2048,
         "disk_gib": 15,
+        "reserve_gib": 8,
         "network": "platform"
       },
       "key_id": "hub-1",

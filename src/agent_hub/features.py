@@ -326,6 +326,26 @@ PLACEMENT_FREE_FIGURE = "placement_free_figure"
 stored free figure comes first instead of the one with the lower score, while every eligible device has a figure; and
 the room of a new session on a device with a figure also holds the work VM of 1 core each session placed there lets
 expect, its disk and its RAM. Off, every placement orders and judges the room as before. No route is behind it."""
+CHILD_ANYWHERE = "child_anywhere"
+"""A subagent's VM is placed by the hub's order alone (ADR-2020 package ML-17, ADR-1774 gap V5, rule E-92,
+`agent_hub.operations.placement`, `agent_hub.scheduler.load.child_anywhere`): on, the child of a `subagent.request` goes
+to the first usable eligible device with room in the one order of every candidate, its parent's device judged like any
+other with no preference and no fallback, and with none it waits without a device until the sweep places it
+(`agent_hub.scheduler.reschedule`) or ends it after `agent_hub.sessions.child_retry.OVERDUE`, or its request is denied
+`workvm_unavailable` where no device could ever start it, or `limit_exceeded` where its task holds as many sessions
+that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows or as many first children of the
+sessions of its parent's device wait as `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows; `PUT /v1/tasks/{task}/placement`
+runs no re-run of the scheduler itself but queues it on the scheduler's signal thread
+(`agent_hub.scheduler.signals.on_workgroup`) and does not wait for it.
+Off, the decision of before decides (`agent_hub.operations.placement._beside_parent`, `docs/platform/spec/03-api.md`
+section 4.6.2); no new child waits without a device, no read of the
+waiting sessions or of their workgroups takes a first child left without a device from a time the switch was on, and
+the background job reads at most a batch of them per pass from where its last pass stopped
+(`agent_hub.scheduler.reschedule.end_leftovers`, `agent_hub.sessions.child_retry.leftovers`: one statement that reads at
+most the batch of index entries), and ends each `stopped` - with the reason `capacity_exhausted` while its request lives
+-, never placing it; that request re-runs the scheduler for its workgroup inside itself, as before. The acceptance of
+ADR-1774 section 6 on two devices is the condition for switching it on where it is off - #2036 reverted the change
+without a switch (#1845) because that acceptance had not run. No route is behind it."""
 COORDINATOR_DEFAULT = "coordinator_default"
 """The working mode `coordinator` as the chosen default of a new task (ADR-1417, addendum "The chosen default", the
 owner's order of 2026-12-21): the web client's field "Working modes" of a new task starts with `coordinator` ticked, and
@@ -586,6 +606,7 @@ FEATURES = (
     PULLS_AGE_FILTER,
     GITHUB_DELIVERY_LEDGER,
     PLACEMENT_FREE_FIGURE,
+    CHILD_ANYWHERE,
     COORDINATOR_DEFAULT,
     VM_LAUNCHER,
     PLACED_TEST_RUNS,

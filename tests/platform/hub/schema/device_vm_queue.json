@@ -5,10 +5,16 @@
     ["counts", "jsonb"],
     ["entries", "jsonb"]
   ],
+  "indexes": [
+    "USING gin (entries jsonb_path_ops)"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
       "the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)"
+    ],
+    "indexes": [
+      "ADR-1191, #2046, migration 20261224093002_device_vm_queue_task: the queues that hold a start of a task"
     ]
   }
 }

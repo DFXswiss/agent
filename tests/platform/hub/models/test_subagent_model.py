@@ -17,7 +17,7 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access
 from agent_hub.operations import children, placement
 from agent_hub.operations.register import CHILD_MODEL_REFUSAL
-from agent_hub.scheduler import settings
+from agent_hub.scheduler import load, settings
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -293,10 +293,15 @@ def test_a_task_handled_by_an_orchestrator_takes_nothing_from_the_setting(keys: 
 # --- a runner that would not start the child on the model the hub names ---
 
 
-def test_the_request_is_denied_while_the_device_cannot_carry_the_setting_out(keys: Keys) -> None:
+@pytest.mark.parametrize("anywhere", [True, False], ids=["on", "off"])
+def test_the_request_is_denied_while_the_device_cannot_carry_the_setting_out(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, anywhere: bool
+) -> None:
     """ADR-1032 section 6, by the rule of the task's model (ADR-641, amendment 2026-12-12): the same check (the
     requesting device announced the feature), the same reason (`model_not_allowed`) and the same scope (that request
-    only, no child, nobody else held back)."""
+    only, no child, nobody else held back) - with the hub switch `child_anywhere` on (`placement._by_order`) and off
+    (`placement._beside_parent`)."""
+    monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
     ops = keys.bill.meter.ops
     parent = _parent(keys)
     _obeys(keys, parent, False)  # a runner from before the access orders: it gets no `child_model`

@@ -115,7 +115,7 @@ from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.features import TASK_MODEL, outdated_devices
-from agent_hub.features import MAC_BOOKING, MULTI_AGENT, PLACEMENT_FREE_FIGURE, VM_CLASSES, Switches
+from agent_hub.features import CHILD_ANYWHERE, MAC_BOOKING, MULTI_AGENT, PLACEMENT_FREE_FIGURE, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
@@ -142,17 +142,24 @@ from agent_hub.scheduler.core import (
 )
 
 Connection = psycopg.Connection[Any]
-_bound: dict[str, bool] = {"mac_booking": False, "vm_classes": False, "placement_free_figure": False}
+_bound: dict[str, bool] = {
+    "mac_booking": False,
+    "vm_classes": False,
+    "placement_free_figure": False,
+    "child_anywhere": False,
+}
 
 
 def bind(switches: Switches) -> None:
     """Keep whether this hub process serves the booking of a dedicated Mac (ADR-1106): only then is the device of a
     workgroup's live booking the preference of `inputs`; whether it places by device class (`class_allows`,
-    ADR-1085 D15); and whether it places by the free figure (`free_placement`, ML-22). The app binds its switches when
-    it is built (`agent_hub.app.create_app`); code that runs without an app places as a hub with all three off."""
+    ADR-1085 D15); whether it places by the free figure (`free_placement`, ML-22); and whether a child is placed by the
+    one order of every candidate (`child_anywhere`, ML-17). The app binds its switches when it is built
+    (`agent_hub.app.create_app`); code that runs without an app places as a hub with all four off."""
     _bound["mac_booking"] = switches.enabled(MAC_BOOKING)
     _bound["vm_classes"] = switches.enabled(VM_CLASSES)
     _bound["placement_free_figure"] = switches.enabled(PLACEMENT_FREE_FIGURE)
+    _bound["child_anywhere"] = switches.enabled(CHILD_ANYWHERE)
 
 
 def free_placement() -> bool:
@@ -160,6 +167,14 @@ def free_placement() -> bool:
     `candidates` then gives every device with a stored figure that figure (`Candidate.free_milli`) and the work VM a
     new session lets expect (`Candidate.work_disk_mib`, `work_memory_mib`). Off, every candidate is as before."""
     return _bound["placement_free_figure"]
+
+
+def child_anywhere() -> bool:
+    """Whether the child of a `subagent.request` is placed by the one order of every candidate, its parent's device
+    judged like any other, and waits without a device when none has room (the switch `child_anywhere`, ADR-2020
+    package ML-17, ADR-1774 gap V5, `agent_hub.operations.placement`). Off, the decision of before
+    (`agent_hub.operations.placement._beside_parent`, `docs/platform/spec/03-api.md` section 4.6.2)."""
+    return _bound["child_anywhere"]
 
 
 OCCUPYING = occupancy.OCCUPYING
@@ -377,11 +392,28 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         # the stored free figure of the newest measurement (ADR-2020 D-2020-15, the copy on the device; ML-22), only
         # while the switch is on
         + (", d.free_milli" if by_free else "")
-        + " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
-        " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
-        " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
-        " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-        " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL"
+        + ASSIGNED
+        + " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL" + structural_sql(run=run) + " ORDER BY d.id"
+    )
+
+
+ASSIGNED = (
+    " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
+    " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
+    " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
+)
+"""The devices of `candidates_sql` (module docstring): every assignment `a` of a workgroup `w` to an active device `d`
+that is an active member of its organization (`m`); the caller names the workgroup and leaves out ended assignments."""
+
+
+def structural_sql(*, run: bool = False) -> str:
+    """The conditions of `candidates_sql` on a device `d` of the workgroup `w` that do not depend on the moment - not on
+    its presence, its capacity, its load, its keys or its refusals -, each with its rule: no platform device that joined
+    by itself while the org has no platform access (ADR-471), no device a central certificate names (ADR-538), and the
+    device class (`class_allows`). `run` as `candidates_sql` takes it. A device outside them is never a candidate of a
+    placement of the workgroup, however long it waits (`agent_hub.operations.placement.other_mover`)."""
+    return (
         # ADR-471: a platform device that joined by itself is no candidate while the org has no platform access (every
         # verifier excludes it then, `PlatformState.excluded`)
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
@@ -392,8 +424,36 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         # class offers the session VM's size, a device without a class takes nothing; a placed test run's targets only
         # by the organization rule (`RUN_CLASS_ALLOWS`)
         f" AND {class_allows(run=run)}"
-        " ORDER BY d.id"
     )
+
+
+def other_structural_sql() -> str:
+    """The statement of `other_structural`: named parameters `wg`, `device`, `feature` and `runtime`. One probe of the
+    workgroup's assignments with the joins and conditions of `candidates_sql` (`ASSIGNED`, `structural_sql`), stopped
+    at the first device found (`EXISTS`); a `runtime` other than NULL asks the announcement `with_runtime` asks."""
+    return (
+        "SELECT EXISTS (SELECT 1"
+        + ASSIGNED
+        + " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id <> %(device)s"
+        " AND %(feature)s = ANY(d.features) AND (%(runtime)s::text IS NULL OR %(runtime)s::text = ANY(d.features))"
+        + structural_sql()
+        + ")"
+    )
+
+
+def other_structural(
+    connection: Connection, wg_id: UUID | str, device_id: UUID | str, feature: str, *, runtime: str | None = None
+) -> bool:
+    """Whether the workgroup has a device other than `device_id` that announced `feature` - and `runtime`, the device
+    feature of the program a task is pinned to (`runtime_of`), as `with_runtime` and `inputs` ask it - and that the
+    conditions of `candidates` that do not depend on the moment let through (`structural_sql`): it may be offline,
+    stale, below the minimum runner version, without keys or full now and still take work once that passes, while a
+    device those conditions leave out never does (a class that does not offer the workgroup's session VM size, a
+    central certificate, a self-joined device without platform access, a device that does not run the task's program).
+    One statement (`other_structural_sql`)."""
+    params = {"wg": wg_id, "device": device_id, "feature": feature, "runtime": runtime}
+    row = connection.execute(other_structural_sql(), params).fetchone()
+    return bool(row is not None and row[0])
 
 
 def candidates(
