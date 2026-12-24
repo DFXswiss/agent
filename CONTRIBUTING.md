@@ -193,10 +193,12 @@ The review does not change files.
   A table holds short facts only (no cell over 120 characters or with more than one sentence); a table of prose is a list with one entry per row.
   What a change adds to a statement is a new line or a new list entry, never a clause appended inside an existing sentence.
   The required check `platform-pr-check` and `make platform-lint` run `scripts/check_markdown.py`, which names every finding as `file:line: rule`; `python3 scripts/reflow_markdown.py <file>` reflows a file, and `--resolve <file>` merges a conflicting file of an older branch sentence by sentence.
-- The static script runs `pytest` on the exact clean signed final head before Ready for review.
+- What a pull request tests and measures, and what a release needs of it, says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
+  The two lists are `docs/platform/test-results.csv` (written by `scripts/last_test_results.py`) and `docs/platform/measurements/response-times.csv` (written by `scripts/response_times.py` from the hub's own request lines).
+  The static script still runs the whole `pytest` before Ready for review ([docs/issue-coordinator.md](docs/issue-coordinator.md)).
   Model lanes never execute tests themselves.
   Tests need PostgreSQL (`AGENT_TEST_PG` or a local `initdb`).
-  Full pytest is not a gate for the first draft publication.
+  The first draft publication waits for no test.
 - Pytest (or any green local suite) is a **check**, not Ready for review and not completion.
 - **Pull request CI on GitHub** ([ADR-823](docs/platform/adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md); [ADR-854](docs/platform/adr/854-only-lean-checks-run-automatically.md); [ADR-863](docs/platform/adr/863-heavy-suites-only-by-manual-start.md)).
   Reviews run at once; they do not depend on the tests.
@@ -563,7 +565,7 @@ For these tests:
 
 CI measures line and branch coverage of `src/agent_cli` with `coverage` on every manual run of `.github/workflows/test.yml` (ADR-863: the suite runs only on an explicit manual start; settings under `[tool.coverage]` in `pyproject.toml`).
 The workflow `heavy-results.yml`, which a person starts, also runs it with the same coverage gate, and both releases need its result ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
-A pull request that changes a file of the legacy side has the suite run by hand before it is merged when it can change the coverage; a pull request that changes only platform areas of ADR-001 leaves the legacy code and its coverage as they are.
+A pull request never has the suite run for its coverage: what it runs says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures), and the next manual run of the suite judges the floor.
 Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal.
 `fail_under` holds that floor value.
 A pull request never lowers it.
