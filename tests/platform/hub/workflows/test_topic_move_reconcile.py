@@ -275,6 +275,27 @@ def test_going_back_to_a_workflow_whose_status_no_move_names_is_held_is_refused(
     assert assign(desk, subject, old.id).status_code == 200
 
 
+def test_the_read_tells_whether_a_round_has_looked_at_the_topic_since_its_move(desk: Desk) -> None:
+    """The move's read names `reconciled`: whether a round of the reconciliation that began after the move's statuses
+    were last added has gone over every topic - before that a task of the topic may still hold a status no move names
+    (a write of the previous code). Not while the move runs nor right after it ended; after a round; not again after a
+    later change of the topic, until the next round."""
+    subject, _tasks_moved, _new, own = _changed(desk, count=2)
+    assert _read(desk, subject)["move"]["reconciled"] is False
+    _drain(desk)
+    found = _read(desk, subject)["move"]
+    assert (found["state"], found["reconciled"]) == ("done", False)
+    _round(desk)
+    found = _read(desk, subject)["move"]
+    assert (found["state"], found["reconciled"]) == ("done", True)
+    third, (c1, _c2) = _flow(desk)
+    assert assign(desk, subject, third.id, {own[0]: c1}).status_code == 200
+    assert _read(desk, subject)["move"]["reconciled"] is False
+    _settle(desk)
+    found = _read(desk, subject)["move"]
+    assert (found["state"], found["reconciled"]) == ("done", True)
+
+
 # -------------------------------------- the previous code's changes: found by the reconciliation, no trigger needed
 
 

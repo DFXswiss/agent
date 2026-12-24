@@ -9,6 +9,7 @@
     "moved": 0,
     "pending": 100,
     "pending_more": true,
-    "generation": 2
+    "generation": 2,
+    "reconciled": false
   }
 }

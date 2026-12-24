@@ -28,6 +28,7 @@ def _move(**fields: Any) -> Json:
         "moved": 200,
         "pending": 80,
         "pending_more": False,
+        "reconciled": False,
         **fields,
     }
 
@@ -84,10 +85,15 @@ def test_the_move_as_the_hub_answers_it() -> None:
 @pytest.mark.parametrize(
     ("fields", "outcome"),
     [
-        ({"state": "done", "pending": 0}, "done"),
+        ({"state": "done", "pending": 0, "reconciled": True}, "done"),
+        # done, but the job's round over every topic has not looked at the topic since the move's last change: a task
+        # may still hold a status no move names (the previous code's write during a rollout)
+        ({"state": "done", "pending": 0}, "reconciling"),
         ({"state": "running", "pending": 0}, "running"),
+        ({"state": "running", "pending": 0, "reconciled": True}, "running"),
         # every task a failed move left was moved since (a person, a later change): nothing is left
-        ({"state": "failed", "reason": "attempts_exhausted", "pending": 0}, "done"),
+        ({"state": "failed", "reason": "attempts_exhausted", "pending": 0, "reconciled": True}, "done"),
+        ({"state": "failed", "reason": "attempts_exhausted", "pending": 0}, "reconciling"),
         ({"state": "failed", "reason": "attempts_exhausted", "pending": 1}, "failed"),
         # a move said done while tasks are left: never shown as done
         ({"state": "done", "pending": 2}, "pending"),
@@ -160,6 +166,8 @@ def test_a_wait_out_of_range_and_ids_that_are_no_ids_ask_nothing() -> None:
             ),
         },
         {"topic_id": TOPIC, "move": _move(requested_at=None)},
+        {"topic_id": TOPIC, "move": _move(reconciled=None)},
+        {"topic_id": TOPIC, "move": {key: value for key, value in _move().items() if key != "reconciled"}},
         {"topic_id": TOPIC, "move": _move(finished_at=7)},
     ],
 )

@@ -8,6 +8,7 @@
     "reason": null,
     "moved": 100000,
     "pending": 0,
-    "pending_more": false
+    "pending_more": false,
+    "reconciled": true
   }
 }

@@ -169,6 +169,7 @@ def test_the_read_follows_the_move_from_none_to_running_to_done(desk: Desk, monk
         "moved": 0,
         "pending": 5,
         "pending_more": False,
+        "reconciled": False,
     }
     assert read["move"]["requested_at"].startswith(requested.strftime("%Y-%m-%dT%H:%M:%S"))
     assert _unannounced(desk) == []
