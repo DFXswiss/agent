@@ -453,6 +453,8 @@ def own_listing(
     items, top, named = listing.get("tree"), listing.get("url"), listing.get("sha")
     if listing.get("truncated") is not False or not isinstance(items, list) or not isinstance(top, str):
         return None
+    if not isinstance(named, str):
+        return None
     base, _, last = top.rpartition("/git/trees/")
     files = _applied(items, entries, fmt)
     if not base or last not in names or named not in names or files is None:

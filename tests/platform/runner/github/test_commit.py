@@ -1196,6 +1196,7 @@ def test_a_listing_that_is_not_whole_or_would_be_cut_is_not_kept(monkeypatch: py
     assert own({**parent, "truncated": True}) is None
     assert own({key: value for key, value in parent.items() if key != "truncated"}) is None
     assert own({**parent, "sha": "e" * 40}) is None
+    assert own({**parent, "sha": None}) is None
     assert own(parent, sizes={}) is None
     assert own(parent, tree_sha=gitobj.build_tree(OWN_FILES)) is None
     raw = own(parent)
