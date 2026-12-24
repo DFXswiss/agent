@@ -76,7 +76,6 @@ import { ApprovalKeys, QUIET } from './ApprovalKeys';
 import { useReleaseGrant } from './ReleaseCard';
 import {
   LockedApproval,
-  OpenChecks,
   type OverviewState,
   ReleaseOverview,
   RequiredChecks,
@@ -134,6 +133,14 @@ const LOCKS: readonly string[] = [
   'changes_requested',
   'migrations',
   'release_blocked',
+  // the workgroup's own merge constraints, as the hub's merge executor judges them
+  'merge_criteria',
+  'branch_protected',
+  'merge_verdicts_unread',
+  'separate_duties_unread',
+  'facts_unread',
+  'checks_not_green',
+  'approvals_missing',
 ];
 /** The reasons why a stored approval no longer counts: the hub refuses the merge request of an ordered release then. */
 const LAPSED: readonly string[] = ['key_not_allowlisted', 'key_retired'];
@@ -144,6 +151,7 @@ const LOCK_FIRST = ['facts_missing', 'frozen'];
 const PASSING: readonly string[] = [
   'trust_unavailable',
   'facts_missing',
+  'facts_unread',
   'frozen',
   'overview_missing',
   'checks_unread',
@@ -263,6 +271,29 @@ const unclear = (cause: unknown): boolean =>
 type Notice =
   | { readonly kind: 'done' | 'cancelled' | 'unclear' }
   | { readonly kind: 'error'; readonly code: string; readonly reason: string | null };
+
+/** What decides the click of a shown request: `state` and `count` are the hub's as it answered them (a request it voided
+ *  counts 0, ADR-1821 section 6), and `lock` the one reason that locks an open one (`lockOf`): what the page sees itself
+ *  - a closed pull request, a request past its not-after, another head -, then the hub's own; it never relabels the
+ *  hub's state or count. */
+function gateOf(
+  { proposal, approval }: Extract<View, { kind: 'ready' }>,
+  overview: OverviewState['overview'],
+  exception: Exception | null,
+  open: boolean,
+) {
+  const { head, base } = proposal.request;
+  const state = approval?.state ?? 'open';
+  const count = approval?.count ?? 0;
+  const lock = state !== 'open' ? null : lockOf({ open, expired: proposal.expired, head, base, overview, exception });
+  // open with enough counting approvals but no merge order (a withdrawn key allowlisted again): the hub orders only
+  // with a new approval, so nothing more is asked of anyone here - only a fresh proposal of the device can be released
+  const stalled = state === 'open' && count >= REQUIRED_KEYS;
+  const wanted = state === 'open' && !stalled;
+  // the box only for a person who may tick it, while nothing but the open checks holds the release (or it is ticked)
+  const exceptable = wanted && overview?.exception?.reason === null && (lock === null || CHECK_LOCKS.includes(lock));
+  return { state, count, lock, stalled, wanted, exceptable };
+}
 
 /** The views that say in words what is missing before anything can be approved. */
 const LOCKED_VIEWS: readonly string[] = ['keys', 'no_target', 'none', 'refused'];
@@ -422,9 +453,13 @@ function Flow({
     setBusy(false);
   };
 
+  const exceptable = view.kind === 'ready' && gateOf(view, state.overview, exception, open).exceptable;
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="release.approve.flow" data-view={view.kind}>
-      <ReleaseOverview state={state} />
+      <ReleaseOverview
+        state={state}
+        confirm={exceptable ? { exception, disabled: busy, onTick: setException } : null}
+      />
       {view.kind === 'loading' && (
         <p role="status" className="m-0 text-sm text-gray-600" data-testid="release.approve.loading">
           {t('release.approve.loading')}
@@ -466,7 +501,6 @@ function Flow({
           view={view}
           state={state}
           exception={exception}
-          onExcept={setException}
           busy={busy}
           passed={passed}
           kept={kept !== null && kept.proposal.request.requestId === view.proposal.request.requestId ? kept : null}
@@ -591,7 +625,6 @@ function Ready({
   view,
   state: read,
   exception,
-  onExcept,
   busy,
   passed,
   kept,
@@ -605,7 +638,6 @@ function Ready({
   /** What the hub holds of the release (`ReleaseOverview.tsx`). */
   readonly state: OverviewState;
   readonly exception: Exception | null;
-  readonly onExcept: (exception: Exception | null) => void;
   readonly busy: boolean;
   readonly passed: readonly string[];
   readonly kept: Signed | null;
@@ -616,9 +648,8 @@ function Ready({
   const { t } = useI18n();
   const { proposal, approval, keys } = view;
   const { request } = proposal;
-  // state, count and reason are the hub's as it answered them (a request it voided counts 0, ADR-1821 section 6)
-  const state = approval?.state ?? 'open';
-  const count = approval?.count ?? 0;
+  const { overview } = read;
+  const { state, count, lock, stalled, wanted } = gateOf(view, overview, exception, open);
   const merge = approval?.mergeRequest ?? null;
   const ended = state === 'ordered' && merge !== null && !isLive(merge);
   // an ordered request was approved, whatever happened to its key since: its sentence follows the merge request, and
@@ -628,18 +659,7 @@ function Ready({
   const lapsed = state === 'ordered' && !ended && named !== null && LAPSED.includes(named);
   const told = lapsed ? 'lapsed' : !ended ? state : merge.state === 'merged' ? 'merged' : 'unmerged';
   const reason = ended && named !== merge.reason ? null : named;
-  // the one reason that locks an open request (`lockOf`): what the page sees itself - a closed pull request, a request
-  // past its not-after, another head -, then the hub's own; it never relabels the hub's state or count
-  const { overview } = read;
-  const { head, base } = request;
-  const lock = state !== 'open' ? null : lockOf({ open, expired: proposal.expired, head, base, overview, exception });
-  // open with enough counting approvals but no merge order (a withdrawn key allowlisted again): the hub orders only
-  // with a new approval, so nothing more is asked of anyone here - only a fresh proposal of the device can be released
-  const stalled = state === 'open' && count >= REQUIRED_KEYS;
-  const wanted = state === 'open' && !stalled;
   const offered = wanted && lock === null;
-  // the box only for a person who may tick it, while nothing but the open checks holds the release (or it is ticked)
-  const exceptable = wanted && overview?.exception?.reason === null && (lock === null || CHECK_LOCKS.includes(lock));
   // the key to approve with: one not passed over yet, else the one passed over longest ago (an operator may have
   // allowlisted a refused one since)
   const usable = [...unusedKeys(keys, approval)].sort(
@@ -717,9 +737,6 @@ function Ready({
         )}
       </div>
       {lock === 'github_requires_checks' && <RequiredChecks names={overview?.exception?.checks ?? []} />}
-      {exceptable && (
-        <OpenChecks overview={overview} ticked={covers(exception, overview)} disabled={busy} onTick={onExcept} />
-      )}
       {wanted && lock !== null && <LockedApproval code={lock} />}
       {kept !== null && offered && (
         // the kept approval: sent again with the same bytes, no new gesture

@@ -296,6 +296,24 @@ def release_pull(
         branch,
         head,
     )
+    kept_constraints(checkpoints)
+
+
+def kept_constraints(checkpoints: Checkpoints) -> None:
+    """The default merge constraints of the scene's workgroup, as its writer publishes them for the newest settings
+    event, unless some are kept already: without any the hub merges nothing for it (`merge_criteria`)."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,"
+        " checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by,"
+        " published_at) SELECT %s, %s, COALESCE(e.scope_seq, 0), e.id, 0, 'review', false, 0, false, '{}', 'user', %s,"
+        " now() FROM (SELECT 1) one LEFT JOIN LATERAL (SELECT scope_seq, id FROM hub.event WHERE scope_id = %s"
+        " AND kind = 'settings.workgroup' ORDER BY scope_seq DESC LIMIT 1) e ON true ON CONFLICT (wg_id) DO NOTHING",
+        desk.wg,
+        desk.org,
+        checkpoints.scene.writer.id,
+        desk.wg,
+    )
 
 
 def facts(

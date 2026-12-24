@@ -405,6 +405,57 @@ def test_red_facts_without_a_named_check_are_unclear(checkpoints: Checkpoints) -
     assert release.reason(release.give(exception=list(RED))) == "checks_unclear"
 
 
+@pytest.mark.parametrize(("red", "state"), [(True, "unclear"), (False, "red")])
+def test_a_skipped_check_explains_no_red_one(checkpoints: Checkpoints, red: bool, state: str) -> None:
+    """`red_checks` counts no skipped check: some check of the head failed that the hub cannot name. Red without the
+    change: the exception named the skipped check, and the failed one was merged unseen."""
+    release = Release(checkpoints)
+    _green(checkpoints)
+    check(checkpoints, "docs", "skipped", id=9)
+    pull_facts(checkpoints, checks="failure", red_checks=red)
+    page = release.page()
+    assert (page["checks_state"], page["lock"]) == (state, f"checks_{state}")
+    assert page["open"] == ([] if red else ["platform / docs"])
+    if red:
+        assert release.reason(release.give(exception={"platform / docs": "skipped"})) == "checks_unclear"
+    else:
+        assert release.give(exception={"platform / docs": "skipped"})[0] == 200
+
+
+def test_skipped_checks_neither_need_a_name_nor_count_toward_the_limit(release: Release) -> None:
+    """GitHub takes them as passed. Red without the change: more than 50 of them allowed no exception."""
+    for index in range(exception.MAX_OPEN + 1):
+        check(release.checkpoints, f"part {index}", "skipped", id=100 + index)
+    page = release.page()
+    assert (page["checks_state"], page["open"]) == ("red", list(RED))
+    release.order()
+    assert [item["name"] for item in release.stored()[0][4]] == list(RED)
+    keep(release.checkpoints)
+    assert [row[0] for row in release.run()[1]] == ["merged"]
+
+
+def test_an_exception_holds_when_only_skipped_checks_are_left_of_it(release: Release) -> None:
+    """The excepted checks passed since, and the skipped one GitHub takes as passed was never named."""
+    release.order()
+    _green(release.checkpoints)
+    check(release.checkpoints, "docs", "skipped", id=9)
+    pull_facts(release.checkpoints, checks="failure")
+    assert release.page()["open"] == ["platform / docs"]
+    keep(release.checkpoints)
+    assert [row[0] for row in release.run()[1]] == ["merged"]
+
+
+def test_the_workgroups_own_constraints_are_never_excepted(release: Release) -> None:
+    """Red without the change: the page offered the box, and the executor refused the order."""
+    keep(release.checkpoints, protected_branches=["main"])
+    page = release.page()
+    assert (page["lock"], page["exception"]) == (constraints.PROTECTED, None)
+    assert release.reason(release.give(exception=list(RED))) == constraints.PROTECTED
+    # its criterion on the checks alone gives way to the exception, as at the executor
+    keep(release.checkpoints, merge_criteria={"checks_green": True})
+    assert (release.page()["lock"], release.page()["exception"]) == ("checks_red", {"reason": None, "checks": []})
+
+
 def test_more_open_checks_than_one_exception_names_are_unclear(release: Release) -> None:
     for index in range(exception.MAX_OPEN):
         check(release.checkpoints, f"part {index}", "failure", id=100 + index)
@@ -616,6 +667,7 @@ def test_a_release_without_an_exception_meets_the_workgroups_own_criterion_on_th
     check(checkpoints, "unit", "failure", workflow="", id=1)
     assert (release.page()["open"], release.page()["lock"]) == ([], None)
     keep(checkpoints, merge_criteria={"checks_green": True})
+    assert release.page()["lock"] == constraints.NOT_GREEN  # the page names it before a click as well
     writer, [(state, _reason, blockers)] = release.run()
     assert (writer.calls, state) == ([], "refused")
     assert constraints.NOT_GREEN in blockers

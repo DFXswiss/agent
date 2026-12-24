@@ -155,6 +155,7 @@ The review does not change files.
   Release pull requests are merged with a merge commit, and only a person merges them.
   The one narrow exception is [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) for the release pull request `staging` -> `main` of this repository, in force once that decision is accepted and built; until then a person merges it as above.
   Then the hub's executor merges it once a person with a release grant gave one approval with an allowlisted approval key over its signed release request, and the target deploys only the merge commit that approval names.
+  An admin of the organization may give that approval although checks did not pass that GitHub itself does not require on `main`, with a logged exception that names each of them (ADR-1821 section 12).
   Nothing else changes: DEV and STG, every other repository, every other merge condition and every refusal of a session stay as they are.
 - Push the branch to this repository or to a fork of it.
   A pull request from a fork gets no CI from the gate (ADR-902), so no held run of it waits for an approval; this repository runs no A38 guard workflow that would approve one ([ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 7, phase 3).

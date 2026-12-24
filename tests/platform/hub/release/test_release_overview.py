@@ -9,19 +9,25 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub import github_access
+from agent_hub.crypto.ids import uuid7
+from agent_hub.mergepolicy import constraints
+from agent_hub.merging.policy import Pinned
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, GraphQLIssue
 from agent_hub.release import exception, overview, rules
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import freeze_path, grant, manage, pull
+from tests.platform.hub.merging.test_merge_constraints import keep, settings_event
 from tests.platform.hub.release.support import (
     BASE,
     HEAD,
@@ -131,6 +137,13 @@ LOCKS: dict[str, Any] = {
     "github_unclear": lambda c: pull_facts(c, github=(None, "unknown")),
     "github_behind": lambda c: pull_facts(c, github=(True, "behind")),
     "github_blocked": lambda c: pull_facts(c, github=(True, "blocked")),
+    # the workgroup's own merge constraints, which the executor would refuse the order for
+    constraints.CRITERIA: settings_event,  # the settings were saved since the kept constraints
+    constraints.PROTECTED: lambda c: keep(c, protected_branches=["ma*"]),
+    constraints.VERDICTS: lambda c: keep(c, merge_criteria={"passed_verdicts": 1}),
+    constraints.DUTIES: lambda c: keep(c, separate_duties=True),
+    constraints.NOT_GREEN: lambda c: keep(c, merge_criteria={"checks_green": True}),  # the head has no check at all
+    constraints.APPROVALS: lambda c: keep(c, merge_criteria={"github_approvals": 9}),
 }
 
 
@@ -140,6 +153,36 @@ def test_the_page_and_the_route_name_the_same_reason(checkpoints: Checkpoints, r
     LOCKS[reason](checkpoints)
     assert found(checkpoints)["lock"] == reason
     assert refused(checkpoints) == reason
+
+
+@pytest.mark.parametrize("change", ["none kept", "disputed"])
+def test_a_workgroup_without_valid_merge_constraints_releases_nothing(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], change: str
+) -> None:
+    """Red without the change: the page offered the click, and the executor refused the order it made."""
+    scene_release(checkpoints)
+    if change == "none kept":
+        owner.execute("DELETE FROM hub.wg_merge_constraints")
+    else:
+        owner.execute("UPDATE hub.wg_merge_constraints SET disputed_at = now()")
+    assert found(checkpoints)["lock"] == constraints.CRITERIA
+    assert refused(checkpoints) == constraints.CRITERIA
+
+
+def test_what_the_workgroup_asks_for_is_judged_on_fresh_facts_alone(checkpoints: Checkpoints) -> None:
+    """The page says `checks_unread` before it asks the workgroup; the same judgement alone names `facts_unread`."""
+    scene_release(checkpoints)
+    keep(checkpoints, merge_criteria={"github_approvals": 1})
+    pull_facts(checkpoints, head=OTHER)
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    org = str(desk.org)
+    pinned = Pinned("", "dfxswiss/agent", NUMBER, "main", HEAD, "v1", 0, origin="release", person=True, org=org)
+    with hub.pool.connection() as connection:
+        wg, now = UUID(str(desk.wg)), hub.clock()
+        reason = constraints.hold_before_order(connection, wg, pinned, now, green=False)
+        assert reason == constraints.UNREAD
+        elsewhere = replace(pinned, org=str(uuid7()))  # another organization's request never meets these constraints
+        assert constraints.hold_before_order(connection, wg, elsewhere, now, green=False) == constraints.CRITERIA
 
 
 @pytest.mark.parametrize(

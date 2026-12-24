@@ -1032,6 +1032,13 @@ describe('what the release brings and what locks the click', () => {
       [{ lock: 'frozen' }, 'frozen', 'Merges are frozen in this organization.'],
       [{ lock: 'facts_missing' }, 'facts_missing', 'has not read'],
       [{ lock: 'release_blocked' }, 'release_blocked', 'no exception lifts it'],
+      [{ lock: 'merge_criteria' }, 'merge_criteria', "no valid copy of this workgroup's merge criteria"],
+      [{ lock: 'branch_protected' }, 'branch_protected', 'This workgroup protects main'],
+      [{ lock: 'merge_verdicts_unread' }, 'merge_verdicts_unread', 'asks for passed verdicts'],
+      [{ lock: 'separate_duties_unread' }, 'separate_duties_unread', 'asks for separate duties'],
+      [{ lock: 'facts_unread' }, 'facts_unread', 'has not read the checks and approvals yet'],
+      [{ lock: 'checks_not_green' }, 'checks_not_green', 'asks for green checks'],
+      [{ lock: 'approvals_missing' }, 'approvals_missing', 'lacks approving reviews on GitHub'],
       [{ head: '9'.repeat(40) }, 'stale_head', 'new head'],
       [{ base: '9'.repeat(40) }, 'stale_base', 'new commit'],
     ];
@@ -1084,6 +1091,25 @@ describe('what the release brings and what locks the click', () => {
     fireEvent.click(screen.getByTestId('release.approve.give'));
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
     expect(bodies.map((body) => body.exception)).toEqual([FAILED]);
+  });
+
+  it('lists the open checks once: with the box for a person who may except them, else without', async () => {
+    const skipped = { name: 'platform / docs', state: 'skipped', run: 14 };
+    const change = { ...failing, checks: [...failing.checks, skipped] };
+    const rows = () => screen.getAllByTestId('release.overview.check').map((row) => row.textContent);
+    await shown(change);
+    expect(rows()).toEqual(RED.map((name) => `Failed${name}`));
+    expect(screen.queryByTestId('release.overview.checks')).toBeNull();
+    expect(screen.getByTestId('release.exception')).toHaveTextContent('did not pass (2)');
+    fireEvent.click(screen.getByTestId('release.exception.tick'));
+    expect(rows()).toHaveLength(2);
+    expect(screen.getByTestId('release.overview.skipped.all')).toHaveTextContent('GitHub takes as passed: 1');
+    fireEvent.click(screen.getByTestId('release.overview.skipped.all.toggle'));
+    expect(rows()).toContain('Skippedplatform / docs');
+    cleanup();
+    await shown({ ...change, exception: { reason: 'exception_not_admin', checks: [] } });
+    expect(rows()).toEqual(RED.map((name) => `Failed${name}`));
+    expect(screen.getByTestId('release.overview.checks')).toHaveAttribute('data-count', '2');
   });
 
   it('takes the tick away when a check the person saw running failed', async () => {

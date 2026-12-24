@@ -425,7 +425,7 @@ def approve(
         return None, HubError("conflict", detail={"reason": moved})
     if freeze.frozen(connection, org):
         raise HubError("conflict", detail={"reason": "frozen"})
-    excepted = overview.admit(connection, org, release, body.exception, user=user, now=now)
+    excepted = overview.admit(connection, org, wg, release, body.exception, user=user, now=now)
     point = _point(connection, user, body.credential_id)
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it

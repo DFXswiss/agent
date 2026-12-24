@@ -5,14 +5,16 @@
 // nothing older.
 //
 // - `useReleaseOverview` reads it on mount, every `EVERY_MS` while the page is visible and on every reconnect.
-// - `OpenChecks`: the one box that releases in spite of checks that did not pass, shown only to a person who may give
-//   that exception. It names each of them with its state (failed, missing, running); the approval then carries exactly
-//   these names and states, and the hub logs them.
+// - The checks that did not pass are listed once: a plain list, or, for a person who may except them (`Confirm`), the
+//   same list with the confirmation beside it (`OpenChecks`), the one box that releases in spite of them. It names each
+//   with its state (failed, missing, running); the approval then carries exactly these names and states, and the hub
+//   logs them. Skipped checks, which GitHub takes as passed, are folded away like the passed ones.
 // - `RequiredChecks`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
 // - `LockedApproval`: the locked button, beside the sentence that names its one reason.
 import { type ComponentType, useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   checkUrl,
+  covers,
   type Exception,
   loadOverview,
   type Migration,
@@ -76,7 +78,7 @@ function Part<T>({
   getKey,
   Row,
 }: {
-  readonly name: 'pulls' | 'checks' | 'passed' | 'migrations' | 'switches';
+  readonly name: 'pulls' | 'checks' | 'migrations' | 'switches';
   readonly items: readonly T[];
   readonly total?: number;
   readonly getKey: (item: T) => string;
@@ -172,8 +174,40 @@ function NameRow({ item }: RowProps<string>) {
   return <span className="font-mono text-xs [overflow-wrap:anywhere]">{item}</span>;
 }
 
-/** The overview of the release (module comment). */
-export function ReleaseOverview({ state }: { readonly state: OverviewState }) {
+/** The checks that hold nothing, behind one line with their count; nothing without any. */
+function Folded({ name, items }: { readonly name: 'skipped' | 'passed'; readonly items: readonly ReleaseCheck[] }) {
+  const { t } = useI18n();
+  if (items.length === 0) return null;
+  const label = t(`release.overview.${name}`, { count: String(items.length) });
+  return (
+    <Disclosure summary={label} testId={`release.overview.${name}.all`}>
+      <OverviewList
+        items={items}
+        getKey={checkKey}
+        Row={CheckRow}
+        label={label}
+        limit={items.length}
+        testId={`release.overview.${name}.list`}
+      />
+    </Disclosure>
+  );
+}
+
+/** The exception a person may give for the open checks now: what they confirmed so far, and the box's own state. */
+export interface Confirm {
+  readonly exception: Exception | null;
+  readonly disabled: boolean;
+  readonly onTick: (exception: Exception | null) => void;
+}
+
+/** The overview of the release (module comment); `confirm` null: this person excepts nothing now. */
+export function ReleaseOverview({
+  state,
+  confirm,
+}: {
+  readonly state: OverviewState;
+  readonly confirm: Confirm | null;
+}) {
   const { t } = useI18n();
   const { overview, failed } = state;
   if (overview === null) {
@@ -189,8 +223,9 @@ export function ReleaseOverview({ state }: { readonly state: OverviewState }) {
     );
   }
   const { brings, checks, head } = overview;
-  const open = checks.filter((item) => item.state !== 'passed');
   const passed = checks.filter((item) => item.state === 'passed');
+  const skipped = checks.filter((item) => item.state === 'skipped' && !overview.open.includes(item.name));
+  const open = checks.filter((item) => item.state !== 'passed' && !skipped.includes(item));
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="release.overview" data-head={head}>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
@@ -214,22 +249,13 @@ export function ReleaseOverview({ state }: { readonly state: OverviewState }) {
           </span>
         )}
       </div>
-      <Part name="checks" items={open} getKey={checkKey} Row={CheckRow} />
-      {passed.length > 0 && (
-        <Disclosure
-          summary={t('release.overview.passed', { count: String(passed.length) })}
-          testId="release.overview.passed.all"
-        >
-          <OverviewList
-            items={passed}
-            getKey={checkKey}
-            Row={CheckRow}
-            label={t('release.overview.passed', { count: String(passed.length) })}
-            limit={passed.length}
-            testId="release.overview.passed.list"
-          />
-        </Disclosure>
+      {confirm === null ? (
+        <Part name="checks" items={open} getKey={checkKey} Row={CheckRow} />
+      ) : (
+        <OpenChecks overview={overview} confirm={confirm} />
       )}
+      <Folded name="skipped" items={skipped} />
+      <Folded name="passed" items={passed} />
       {brings === null ? (
         <p className="m-0 text-sm text-gray-700" data-testid="release.overview.missing">
           {t('release.overview.missing')}
@@ -245,20 +271,12 @@ export function ReleaseOverview({ state }: { readonly state: OverviewState }) {
   );
 }
 
-/** The box that releases in spite of the open checks it names (module comment). */
-export function OpenChecks({
-  overview,
-  ticked,
-  disabled,
-  onTick,
-}: {
-  readonly overview: Overview;
-  readonly ticked: boolean;
-  readonly disabled: boolean;
-  readonly onTick: (exception: Exception | null) => void;
-}) {
+/** The box that releases in spite of the open checks it names, and the one list of them (module comment). */
+function OpenChecks({ overview, confirm }: { readonly overview: Overview; readonly confirm: Confirm }) {
   const { t } = useI18n();
   const id = useId();
+  const { exception, disabled, onTick } = confirm;
+  const ticked = covers(exception, overview);
   const items = overview.checks.filter((item) => overview.open.includes(item.name));
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="release.exception" data-ticked={String(ticked)}>

@@ -8,7 +8,9 @@ checks as long as GitHub itself does not require them.
   (`rules.checks.lifecycle_open`), the declared release gate and the contexts GitHub requires (`release.rules`).
   `state` is one word: `unread` (no fresh facts of the head), `unclear` (the facts name a failure, a wait or a gap the
   hub cannot name, or more than `MAX_OPEN` checks), `running`, `missing`, `red` or `green`. `open` names every check
-  that did not pass, by `label`, with its state.
+  that failed, is missing or runs, by `label`, with its state; the skipped ones, which GitHub takes as passed, only
+  where nothing else explains why the head did not pass (`unpassed`). With `wg` also why that workgroup's own merge
+  constraints hold the head (`Found.workgroup`, `constraints.hold_before_order`, the executor's own judgement).
 - **Refused** (`refusal`): the one reason why the release takes no approval as it stands, None when nothing holds it.
   The page's overview (`overview.view`) and the approval route (`admit`) ask the same function, so the page is never
   the only guard.
@@ -76,7 +78,7 @@ REQUIRED = "github_requires_checks"
 ADMIN = "admin"
 """The role of the organization that may give an exception (`rights.org_role`), set explicitly by an admin."""
 MAX_OPEN = 50
-"""The most checks one exception names (`hub.release_exception.checks`); more are `unclear`."""
+"""The most checks one exception names (`hub.release_exception.checks`, `unpassed`); more are `unclear`."""
 EXCEPTED = frozenset({constraints.NOT_GREEN, "checks", "release_gate"})
 """The blockers an exception lifts: the checks of the head in the words of the workgroup's criteria and of the merge
 assessment, whose `release_gate` is the commit status that sums the same checks up. Never another one."""
@@ -132,7 +134,7 @@ class Found:
     head: str
     state: str
     open: tuple[Check, ...] = ()
-    """Every check that did not pass, by name; only in a state of `OPEN`, and empty when none could be named."""
+    """The checks an exception names (`unpassed`); only in a state of `OPEN`, and empty when none could be named."""
     checks: tuple[Check, ...] = ()
     blockers: tuple[str, ...] = ()
     """The failing rules of the merge assessment other than the checks (`EXCEPTED`), then `merge`."""
@@ -144,6 +146,8 @@ class Found:
     """The facts of the head were fresh; False: nothing could be judged yet."""
     merge: tuple[str, ...] = ()
     """Why GitHub does not merge the head (`merge_word.reasons`), in place of `UNMERGEABLE`."""
+    workgroup: str | None = None
+    """Why the asking workgroup's own merge constraints hold the head, None when they do not or were not asked."""
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -270,12 +274,21 @@ def completed(
     return _sorted(found)
 
 
+def unpassed(items: Iterable[Check]) -> tuple[Check, ...]:
+    """The checks a person decides on: the failed, missing and running ones. GitHub takes a skipped check as passed, so
+    the skipped ones are named only when they are all there is."""
+    left = [item for item in items if item.state != "passed"]
+    return tuple(item for item in left if item.state != "skipped") or tuple(left)
+
+
 def _unexplained(states: Collection[str], facts: dict[str, Any], gate: object, absent: bool) -> bool:
-    """The facts say more than the named checks show: a failure, a wait or a gap no open check stands for, or workflow
-    runs that did not read. The hub never lets a person except what it cannot name."""
+    """The facts say more than the checks of the head show: a failure, a wait or a gap none of them stands for, or
+    workflow runs that did not read. The hub never lets a person except what it cannot name. `red_checks` counts no
+    skipped check, so only a failed one explains it; `checks` counts a skipped one as a failure."""
     words = (facts.get("checks"), gate)
     return (
         _lifecycle(facts).get("read") is False
+        or (facts.get("red_checks") is True and "failed" not in states)
         or ("failure" in words and not {"failed", "skipped"} & set(states))
         or (absent and "missing" not in states)
         or (facts.get("light_missing") is True and not _lifecycle(facts))
@@ -294,7 +307,7 @@ def _judged(items: Sequence[Check], facts: dict[str, Any], gate: object, failing
         return GREEN
     if not states:  # nothing to name: the state says why the release waits, and no exception can name it
         return MISSING if absent else RUNNING if waits else UNCLEAR
-    if len(states) > MAX_OPEN or _unexplained(states, facts, gate, absent):
+    if len(unpassed(items)) > MAX_OPEN or _unexplained(states, facts, gate, absent):
         return UNCLEAR
     return RUNNING if "running" in states else MISSING if "missing" in states else RED
 
@@ -308,9 +321,9 @@ def needed(items: Iterable[Check], known: github.Rules | None) -> tuple[str, ...
     return tuple(item.name for item in open_ if item.context in known.required)
 
 
-def read(connection: Connection, org: UUID, number: int, now: datetime) -> Found | None:
-    """What the hub holds of the current head (module docstring): four indexed statements; None for a pull request that
-    is not open or not kept."""
+def read(connection: Connection, org: UUID, number: int, now: datetime, wg: UUID | None = None) -> Found | None:
+    """What the hub holds of the current head (module docstring): four indexed statements, and with `wg` at most two
+    more for that workgroup's own constraints; None for a pull request that is not open or not kept."""
     repo = connection.execute(_REPO, (org, REPO)).fetchone()
     row = (
         None
@@ -323,7 +336,7 @@ def read(connection: Connection, org: UUID, number: int, now: datetime) -> Found
     rows = connection.execute(CHECKS, {"repo": repo[0], "head": head, "number": number}).fetchall()
     known = github.kept(connection, org, number, now)
     items = listed(rows, () if known is None else known.required)
-    pinned = Pinned("", REPO, number, BRANCH, head, engine.VERSION, 0, origin=ORIGIN, person=True)
+    pinned = Pinned("", REPO, number, BRANCH, head, engine.VERSION, 0, origin=ORIGIN, person=True, org=str(org))
     inputs, _origin = engine.inputs_of((ORIGIN, *row[:15]), pinned, now)
     if inputs.facts is None or row[5] is not True:
         return Found(head, UNREAD, checks=items, fresh=False)
@@ -338,26 +351,31 @@ def read(connection: Connection, org: UUID, number: int, now: datetime) -> Found
     if UNMERGEABLE in failing:
         merge = merge_word.reasons(kept, others=others, checks=bool(needed(items, known)), rules=known)
     method = found.provenance.get("merge_method")
+    held = None if wg is None else constraints.hold_before_order(connection, wg, pinned, now, green=state == GREEN)
     return Found(
         head,
         state,
-        open=tuple(item for item in items if item.state != "passed") if state in OPEN else (),
+        open=unpassed(items) if state in OPEN else (),
         checks=items,
         blockers=(*others, *(code for code in merge if code not in others)),
         merge=merge,
         method=method if isinstance(method, str) else None,
         rules=known,
+        workgroup=held,
     )
 
 
 def refusal(found: Found | None) -> str | None:
-    """The one reason why the head takes no approval without an exception, None when nothing holds it."""
+    """The one reason why the head takes no approval without an exception, None when nothing holds it: what no exception
+    lifts first - the head's own blockers, then the workgroup's constraints -, the checks last."""
     if found is None:
         return "not_open"
     if found.state == UNREAD:
         return "checks_unread"
     if found.blockers:
         return next((code for code in found.blockers if code in NAMED), BLOCKED)
+    if found.workgroup is not None:
+        return found.workgroup
     return None if found.state == GREEN else f"checks_{found.state}"
 
 
@@ -516,11 +534,14 @@ def _given(connection: Connection, request: Pinned) -> list[tuple[UUID, dict[str
 
 
 def _voided(connection: Connection, org: UUID, found: Found, given: list[tuple[UUID, dict[str, str]]]) -> str | None:
-    """Why the stored exceptions `given` no longer hold for the open checks of `found`, None while they do."""
+    """Why the stored exceptions `given` no longer hold for the open checks of `found`, None while they do. Where only
+    skipped checks are left of it, everything the person decided on passed, and GitHub takes a skipped one as
+    passed."""
     held = withheld(found, admin=all(rights.org_role(connection, org, person) == ADMIN for person, _checks in given))
     if held is not None:
         return held[0]
-    holds = found.open and all(covered(check, states) for _person, states in given for check in found.open)
+    left = [check for check in found.open if check.state != "skipped"]
+    holds = found.open and all(covered(check, states) for _person, states in given for check in left)
     return None if holds else MISMATCH
 
 

@@ -15,7 +15,9 @@ section 12).
   whether the asking person may except those checks (`exception`, `exception.withheld`). The hub's own tables only
   (ADR-1191).
 - **Refused** (`admit`): `POST .../release-approvals` asks the same reasons in the same order before it verifies the
-  passkey's signature, so nothing the page locks passes the hub.
+  passkey's signature, so nothing the page locks passes the hub. Both ask the merge constraints of the workgroup that
+  releases by the merge executor's own judgement (`exception.read` with the workgroup, `mergepolicy.constraints`), so no
+  approval is offered that the executor then refuses for them.
 """
 
 from __future__ import annotations
@@ -129,11 +131,18 @@ def _admin(connection: Connection, org: UUID, user: UUID) -> bool:
 
 
 def admit(
-    connection: Connection, org: UUID, release: Release, given: Mapping[str, str] | None, *, user: UUID, now: datetime
+    connection: Connection,
+    org: UUID,
+    wg: UUID,
+    release: Release,
+    given: Mapping[str, str] | None,
+    *,
+    user: UUID,
+    now: datetime,
 ) -> exception.Excepted | None:
-    """The exception the approval of `release` by `user` carries, None without one; refused with the page's own reason
-    otherwise (module docstring). `given`: the checks the person excepts with the states the page showed."""
-    found = exception.read(connection, org, release.pull, now)
+    """The exception the approval of `release` by `user` in `wg` carries, None without one; refused with the page's own
+    reason otherwise (module docstring). `given`: the checks the person excepts with the states the page showed."""
+    found = exception.read(connection, org, release.pull, now, wg)
     reason = _held(connection, org, _state(connection, org, release.pull), found, now)
     if reason is not None:
         raise HubError("conflict", detail={"reason": reason})
@@ -160,7 +169,7 @@ def view(connection: Connection, user: UUID, wg: UUID, *, repo: str, number: int
     row = _state(connection, org, number)
     if row is None or (row[2], row[3]) != (BRANCH, HEAD_BRANCH):
         raise HubError("not_found")
-    found = exception.read(connection, org, number, now)
+    found = exception.read(connection, org, number, now, wg)
     lock = _held(connection, org, row, found, now) or exception.refusal(found)
     current = _current(row)
     titles: dict[int, str] = {}

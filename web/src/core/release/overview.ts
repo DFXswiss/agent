@@ -72,7 +72,8 @@ export interface ReleaseOverview {
   readonly brings: Brings | null;
   readonly checks: readonly ReleaseCheck[];
   readonly checksState: ChecksState;
-  /** The checks that did not pass (failed, missing, running or skipped): an exception must name all of them. */
+  /** The checks an exception must name, all of them: the failed, missing and running ones, or the skipped ones where no
+   *  other check is open (GitHub takes a skipped check as passed). */
   readonly open: readonly string[];
   /** Null when something else than these checks holds the release. */
   readonly exception: Exceptable | null;

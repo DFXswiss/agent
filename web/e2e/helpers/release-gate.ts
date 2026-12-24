@@ -375,6 +375,17 @@ export function releasePull(target: string, org: string, head: string, tree: str
       `read_at) VALUES (${q(org)}, ${PULL}, ${q(head)}, ${q(BASE)}, ARRAY[2270], 1, '{"hub": [], "runner": []}', ` +
       `ARRAY[]::text[], now()) ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, read_at = now()`,
   );
+  // the default merge constraints of the target's workgroup as its person publishes them: without them the hub merges
+  // nothing for it (`merge_criteria`)
+  sql(
+    target,
+    `INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile, ` +
+      `checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by, published_at) ` +
+      `SELECT t.wg_id, t.org_id, COALESCE(e.scope_seq, 0), e.id, 0, 'review', false, 0, false, ARRAY[]::text[], 'user', ` +
+      `t.created_by, now() FROM hub.deploy_target t LEFT JOIN LATERAL (SELECT scope_seq, id FROM hub.event WHERE ` +
+      `scope_id = t.wg_id AND kind = 'settings.workgroup' ORDER BY scope_seq DESC LIMIT 1) e ON true WHERE ` +
+      `t.id = ${q(target)} ON CONFLICT (wg_id) DO NOTHING`,
+  );
 }
 
 /** Makes the trusted configuration in `dir` unsafe (the allowlist writable by others): the hub then trusts nothing. */
