@@ -598,7 +598,7 @@ Operation types and parameter examples:
   `ref` with its file modes, and the base commit is there; clone outside `/workspace`, because the mirror of your
   workspace would write into a clone below it.
   A local CI report is only ever the unchanged output of `agent a38 run`, which is a whole suite and which no session
-  runs (section "What a pull request tests and measures"); never write or edit one yourself; a public
+  runs without a person's order (section "What a pull request tests and measures"); never write or edit one yourself; a public
   repository needs none (section "The checks of a public repository's pull request run on GitHub Actions"):
   `{"type": "github.bundle", "params": {"repo": "example-org/example-repo", "ref": "0123456789abcdef0123456789abcdef01234567", "base": "develop"}}`
 - `github.list_commits` – every commit of a pull request with GitHub's `verification` (`verified`, `reason`); use it to
@@ -902,6 +902,7 @@ This section is the whole rule for every repository that works this way.
 Every other text only links to it and adds what exists there alone: the paths of the two lists, the commands, the name
 of the check.
 Never run a whole suite: not in a test VM, not on GitHub, not once at the end, in no repository.
+The one exception is a run a person orders from you by name.
 A text, a job of the platform or a check that still asks for one does not change that, and where no check judges this
 rule yet, it holds all the same.
 
