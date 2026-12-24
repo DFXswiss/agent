@@ -435,6 +435,44 @@ def test_a_new_task_of_the_private_organization_is_measured(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
+def test_a_new_task_of_the_private_organization_beside_a_private_only_device_is_measured(
+    keys: Keys, private_estate: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#2397: `POST /v1/tasks` in the private organization's workgroup while the scene's other device - which acts in
+    the private organization only, in none of the admin organizations - is online beside the scene's device. The
+    placement judges both candidates by the one rule of the decision (`agent_hub.scheduler.reach.admin_subscriptions`:
+    the rule per device, the volume bound over each device's set and the releases of the private organization and its
+    admin organizations at the volume bound of 180 candidates) and places every new main session on the scene's
+    device, where its decision has the source `shared` (`_each_decided_shared`); none is placed on the other device.
+    Every one of `TRIES` requests by the hub's own measure (`_hub_each`), held to `BOUND` each; the client's is printed
+    beside it."""
+    writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
+    other = keys.bill.scene.other_device
+    desk.online(other)
+    tasks: list[str] = []
+
+    def created() -> None:
+        response = desk.create(writer)
+        _ok(response)
+        tasks.append(str(response.json()["task"]["task_id"]))
+
+    found = _hub_each(created, caplog, after=_each_decided_shared(keys))
+    figure = max(hub for hub, _client in found)
+    placed = keys.rows(
+        "SELECT device_id::text, count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND depth = 0"
+        " GROUP BY device_id",
+        tasks,
+    )
+    print(
+        f"\nE-87 POST /v1/tasks (private organization, a private-only device beside): hub {figure * 1000:.1f} ms"
+        f" (slowest); placed {placed}; every request hub ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
+    )
+    assert placed == [(keys.device.id, TRIES)], placed
+    assert figure < BOUND, f"POST /v1/tasks beside a private-only device: slowest {figure * 1000:.1f} ms (hub)"
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
 def test_a_new_task_of_the_private_organization_before_the_signature_job(
     keys: Keys, private_cold: str, caplog: pytest.LogCaptureFixture
 ) -> None:
