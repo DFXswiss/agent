@@ -39,9 +39,8 @@ from tests.platform.hub.autofix.test_autofix_timing import figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
-from tests.platform.hub.monitoring.test_github_webhooks import create, create_app
+from tests.platform.hub.monitoring.test_github_webhooks import APP_ID, create, create_app
 from tests.platform.hub.monitoring.test_github_webhooks_kinds_timing import (
-    APP_ID,
     HOOKS,
     OTHER_ACTIVE,
     measured,
@@ -77,7 +76,8 @@ def develop_feed(device: UUID) -> Callable[..., dict[str, Any]]:
 
     def read(connection: Any, after: int | None, now: datetime, limit: int = store.FEED_LIMIT) -> dict[str, Any]:
         found = device_row.read(connection, device)
-        assert found is not None and found.kind == "platform"
+        assert found is not None
+        assert found.kind == "platform"
         top = connection.execute("SELECT COALESCE(max(seq), 0) FROM hub.github_delivery").fetchone()
         newest = connection.execute("SELECT max(epoch) FROM hub.platform_key").fetchone()
         events: list[dict[str, Any]] = []
@@ -141,7 +141,7 @@ def test_the_feed_answers_in_one_statement_at_production_volume(
         "page": {"after": str(newest[store.FEED_LIMIT])},
         "start": {},
     }
-    variants: dict[str, Callable[..., dict[str, Any]]] = {"develop": develop_feed(device.id), "one": store.feed}
+    variants: dict[str, Callable[..., dict[str, Any]]] = {"develop": develop_feed(UUID(device.id)), "one": store.feed}
     found, timer = measured(monkeypatch, watch)
     answers: dict[tuple[str, str], Any] = {}
     durations: dict[str, list[float]] = {}
@@ -170,8 +170,8 @@ def test_the_feed_answers_in_one_statement_at_production_volume(
                 print("statements per request", label, per_request[label], {t: n / CALLS for t, n in made.items()})
                 print("statement ms per request", label, round(held[label], 2))
     monkeypatch.undo()
-    for label, values in durations.items():
-        print("ms max/p99/median", label, [round(value, 1) for value in figures(values)])
+    for label, taken in durations.items():
+        print("ms max/p99/median", label, [round(value, 1) for value in figures(taken)])
     where, params = store._active(now)
     page = {**params, "after": newest[2], "limit": store.FEED_LIMIT}
     print("plan FEED steady", plan(owner, store.FEED.format(where=where), page))
