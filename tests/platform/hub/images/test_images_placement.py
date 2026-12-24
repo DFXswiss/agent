@@ -669,6 +669,31 @@ def test_an_image_build_is_not_placed_beside_a_start_granted_since_the_last_hear
     assert placing.row(later)[2] == first.id
 
 
+@pytest.mark.parametrize(("over_mib", "placed"), [(0, 1), (1, 0)], ids=["room_for_both", "one_mib_short"])
+def test_an_image_build_is_placed_beside_an_open_grant_where_the_room_holds_both(
+    placing: Placing, over_mib: int, placed: int
+) -> None:
+    """ML-15 beside ADR-1774 section 1 point 3: a build device reports its measured disk and its free RAM, so it may
+    hold several starts at once (`starts.several`, `starts._offering`) and an open grant on it keeps a build off only by
+    its RAM. The grant leaves exactly the build VM's RAM free (`room.has_room` with `room.booked_many`): the build is
+    placed beside it; one MiB more and it is not. The other device refused the build a moment ago, so only the device
+    with the grant can take it."""
+    first, second = placing.devices
+    need = vm_size.memory_mib(4, "M6", CAPACITY["vm_memory_budget_mib"])
+    _task, session = placing.desk.started()
+    now = placing.hub.clock()
+    granted = HOST_FREE - need + over_mib
+    placing.world.rows(GRANT, session, first.id, f"{1:016x}", granted, now, now + timedelta(minutes=2), now, first.id)
+    build_id = _row(placing, store.WAITING, cpus=4)
+    placing.world.rows(REFUSAL, second.id, placing.hub.clock(), build_id)
+    assert placing.place() == placed
+    if placed:
+        assert placing.row(build_id)[2] == first.id
+        assert placing.world.rows("SELECT memory_mib FROM hub.vm_image_build WHERE id = %s", build_id) == [(need,)]
+    else:
+        assert placing.row(build_id)[0] == "waiting"
+
+
 def _figures(placing: Placing, free_mib: int) -> dict[str, Any]:
     """The capacity of a heartbeat that measures `free_mib` free in the container and no growth at the hub's clock
     (DISK-MEASURED.md), with the time of the measurement (`diskroom.MEASURED_AT`)."""
@@ -774,24 +799,35 @@ PAUSED = (
 """Close a device for new sessions, as a platform operator does (`PUT /v1/platform/devices/{id}/pause`)."""
 DECERTIFIED = "UPDATE hub.device SET state = 'decertified' WHERE id = %s RETURNING id"
 """A device that is no longer active (`load.ASSIGNED`: `d.state = 'active'`)."""
+UNASSIGNED = (
+    "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE wg_id = %s AND device_id = %s RETURNING device_id"
+)
+"""A device unassigned from the workgroup (`load.current_sql`: `a.unassigned_seq IS NULL`)."""
+DISCONNECTED = "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s RETURNING device_id"
+"""A device whose connection ended (`load.current_sql`: `p.disconnected_at IS NULL`)."""
 
 
 def _closed(placing: Placing, device: Actor, how: str) -> None:
-    """Take `device` out of the workgroup's online candidates by `how`: `paused` or `decertified`."""
+    """Take `device` out of the workgroup's online candidates by `how`: `paused`, `decertified`, `unassigned` or
+    `disconnected`."""
     if how == "paused":
         placing.world.rows(PAUSED, placing.hub.clock(), str(uuid7()), device.id)
-    else:
+    elif how == "decertified":
         placing.world.rows(DECERTIFIED, device.id)
+    elif how == "unassigned":
+        placing.world.rows(UNASSIGNED, placing.desk.wg, device.id)
+    else:
+        placing.world.rows(DISCONNECTED, placing.hub.clock(), device.id)
 
 
-@pytest.mark.parametrize("how", ["paused", "decertified"])
+@pytest.mark.parametrize("how", ["paused", "decertified", "unassigned", "disconnected"])
 def test_a_device_closed_between_plan_and_lock_takes_no_build(
     placing: Placing, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
-    """The plan names both devices; a device paused by an operator, or no longer active, between the plan and the lock
-    - another connection, committed - is left out after the lock (`load.current` in `ranked_device` with `found`), as a
-    read of the candidates now would leave it out: the build goes to the other device, and once both are closed the
-    next build waits, marked tried."""
+    """The plan names both devices; a device paused by an operator, no longer active, unassigned from the workgroup or
+    disconnected between the plan and the lock - another connection, committed - is left out after the lock
+    (`load.current` in `ranked_device` with `found`), as a read of the candidates now would leave it out: the build
+    goes to the other device, and once both are closed the next build waits, marked tried."""
     first, second = placing.devices
     build_id = _row(placing, store.WAITING, cpus=4)
     ran = _between_plan_and_lock(monkeypatch, lambda: _closed(placing, first, how))

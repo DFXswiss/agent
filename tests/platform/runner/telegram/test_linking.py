@@ -25,7 +25,7 @@ from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, bridge, forms, inbound, linking, store, texts
 
 from ..credentials.kit import ALICE, WALL, ck, make_record, seal_request
-from .support import CHAT, LINKED_AT, MAIN, USER, Rig, bot_body, guest, message, refusal, run
+from .support import CHAT, LINKED_AT, MAIN, USER, Rig, bot_body, guest, message, page, refusal, run
 
 CODE = "ABCD2345"
 NEW_USER = 6001
@@ -116,6 +116,38 @@ def test_the_right_code_links_once(store_dsn: str, monkeypatch: pytest.MonkeyPat
         assert rig.hub.bodies(request_id) == [{"step": "done"}]
         assert [a["chat_id"] for a in accounts(rig) if a["user_id"] == NEW_USER] == [NEW_USER + 1]
         assert rig.bot.sent == [(NEW_USER, texts.NOTICE)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_code_behind_a_kept_message_links_and_the_new_chat_is_kept_too(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-706 section 4, amendment of 2026-12-24: a `/start <code>` does not wait behind a kept message; what the new
+    account writes after it is judged with the new record, kept, and handed over after the first message."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        await rig.state(MAIN, "stopped")
+        request_id = await open_link(rig)
+        rig.bot.updates = [
+            message(1, "first"),
+            message(2, f"/start {CODE}", user=NEW_USER, chat=NEW_USER),
+            message(3, "from the new chat", user=NEW_USER, chat=NEW_USER),
+        ]
+        assert await poll(rig) == 0.0
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_RUNNING)), (NEW_USER, texts.NOTICE)]
+        assert await states(rig) == {1: store.HELD, 2: store.ANSWERED}
+        for _ in range(2):
+            assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent[2:] == [(NEW_USER, texts.KEPT)]
+        assert await states(rig) == {1: store.HELD, 2: store.ANSWERED, 3: store.HELD}
+        await rig.state(MAIN, "idle")
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "first"), (MAIN, "from the new chat")]
+        assert (await row(rig)).update_offset == 4
 
     run(store_dsn, monkeypatch, body)
 
