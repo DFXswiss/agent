@@ -1529,9 +1529,11 @@ The job `capacity.rebalance` also moves idle main sessions where that makes the 
 its score (`core.judge`, the first failed point in this order): (1) **online** and not closed for new sessions
 (above); (2) **keys** - it holds the wraps it needs; (2a) **a subscription it opens** (task 01a29cae,
 `agent_hub.scheduler.reach`, `load.with_reach`): for a session whose access preference may reach a subscription
-(`auto` or `subscription`, also as the access kind of a pinned combination of the Claude family), a device that opens
+(`auto` or `subscription`, also as the access kind of a pinned combination of the Claude family; for a session of an
+admin's private organization also a pin to the second program's subscription, below), a device that opens
 none of the subscriptions the session may run on - the organization's released ones and the owner's own, for `auto`
-also the owner's own API key - is no candidate while another candidate that is online, holds the keys, meets the
+also the owner's own API key; for a session of an admin's private organization also those of the admin organizations
+served on that device, below - is no candidate while another candidate that is online, holds the keys, meets the
 minimum runner version, is paid and runs the task's model opens one (the session then waits for room there rather than
 fail on a device that opens none); a device opens a record when it holds its owner's key by the rule of the access
 decision (`eligibility.eligible_owners`) and its runner has not refused it since the device's current connection and
@@ -1542,6 +1544,24 @@ since the record's current version - in an order for a reason of the device (`ru
 record in the last 15 minutes (`runner.inbound_rejected` with the source `credential` and the target of the record:
 its ID, or `<owner>:<kind>` for the owner's own subscription or API key; e.g. `wrap_unauthorized`); a platform device
 that reports token files counts as one that opens one; when no candidate opens one, all stay as they are.
+For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.admin_subscriptions`), while the
+switch `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
+access decision reads it) and the workgroup's organization is private, the placement judges each candidate by device, by the one rule of the access decision: `shared.admin_orgs_by_device`
+(`ON_DEVICE` over all candidates in one statement) with the volume bound over each device's set
+(`shared.withheld_sets`, fail closed: a withheld set leaves the device with the private organization's own accesses).
+Each candidate then opens what the decision there may take: for a walk of the first program the releases of the
+private organization and of the admin organizations served on that device, and the owner's own records as above; for
+a task pinned to the second program's subscription the private organization's own record of the pinned kind, the
+record of each admin organization served on that device (`shared.admin_records`) and the owner's own record, without
+the operator's token files.
+The served records are read once over the private organization and the union of the organizations served on any
+candidate, with the volume bound over that union: when each device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the
+union is over it, the placement falls back to the private organization's own releases (fail closed, the former
+placement).
+When the rule serves no organization on any candidate, the session is judged as one of any organization (the second
+program not at all).
+Only while the switch is off are the statements the ones before (`load.ORG_OF`); while it is on, every session reads
+its workgroup's organization with whether it is private (`load.PRIVATE_ORG_OF`) instead.
 A new main session and the rescheduling of a waiting one (`load.decide`, `scheduler.reschedule`) ask only the device
 the choice without this point falls on (`load.choose_reaching`): only when it opens none are all candidates judged and
 the choice made again, so a device that opens none can stand among the eligible devices of a decision that chose
