@@ -102,8 +102,9 @@ Review records (switch `pull_records`; while `records_decide` is off the review 
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
 - A review record keeps the auto-merge class it confirms (`NewRecord.automerge_class`, migration
   `20261224090002_pull_record_automerge_class`), None for none, in a column of its row: written with the record and
-  answered with it (`Record.api`); no other read takes it yet, auto-merge still reads the confirmation line of the
-  review comment.
+  answered with it (`Record.api`); while `records_decide` is on, auto-merge takes it from the counted record of each
+  run (`agent_hub.automerge.review_columns`), and while it is off auto-merge reads the confirmation line of the review
+  comment.
 - Nothing compares a review record with a review comment (docs/platform/pull-request-records.md, "The one
   activation": one hard switch, no comparison phase). The columns `core_pull.record_agreed` and `record_differed` of
   migration `20261223190000_pull_record_agreement` are retired: no code writes or reads them, and they keep their

@@ -41,6 +41,11 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   `records_decide` is on, `build_due` reads the visual review records of the due heads in one statement and the build
   of a head that has some adds the fact `visual_carried` (`agent_hub.automerge.visual_carry`), which the review
   columns count (`review_columns`).
+- **Class by records** (docs/platform/pull-request-records.md, "What follows a record instead of a comment"): while
+  the switch `records_decide` is on, no review comment confirms a declared class: the build keeps a declared class
+  whose mechanical checks hold as `none` with `class_unconfirmed` and the class it owes (`head_class`, the fact
+  `class_owed`), and every decision on the kept facts takes the confirmations from the counted review records of the
+  head in the statement that reads the review columns (`review_columns.confirmed_class`).
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
@@ -606,23 +611,39 @@ async def classes_of(read: Any, repo: str, default: str) -> dict[str, paths.Chan
         return {}
 
 
+def _declared_name(repo: str, pull: Mapping[str, Any]) -> str | None:
+    """The class the pull request's text declares (`declared.declaration`); None for none or one out of form."""
+    found = declared.declaration(pull.get("body"), declared.layout_of(repo).name_re)
+    return found.name if isinstance(found, declared.Declaration) else None
+
+
 async def head_class(
     read: Any, repo: str, pull: Mapping[str, Any], head: str, default: str, *,
     files: list[dict[str, Any]] | None, migration_files: object, bodies: tuple[str | None, str | None],
-) -> tuple[str, str | None]:  # fmt: skip
-    """The class of the head and why a declared class does not hold (ADR-1276, correction of 2026-12-16): the class
-    the paths alone decide (`tests`, `markdown`; `automerge.change_class`), else the class the pull request's text
-    declares and the counted Review 1 and Review 2 comments of the head (`bodies`) confirm, with the hub's mechanical
-    checks (`declared.check`: `bugfix`, `feature_off`), else `none`. The hub judges no kind of change."""
+) -> dict[str, Any]:  # fmt: skip
+    """The facts `change_class` and `class_check` of the head (ADR-1276, correction of 2026-12-16): the class the paths
+    alone decide (`tests`, `markdown`; `automerge.change_class`), else the class the pull request's text declares and
+    the counted Review 1 and Review 2 comments of the head (`bodies`) confirm, with the hub's mechanical checks
+    (`declared.check`: `bugfix`, `feature_off`), else `none`, with the reason of a declared class that does not hold.
+    The hub judges no kind of change. While the switch `records_decide` is on (`review_columns.records`) no comment
+    confirms anything: a declared class whose mechanical checks hold is kept as `none` with `class_unconfirmed` and
+    owed (`review_columns.CLASS_OWED`), and only the counted review records of the head confirm it at the decision
+    (`review_columns.confirmed_class`); off, the facts are those from before the switch."""
     classes = await classes_of(read, repo, default)
     found = paths.change_class(paths_of(files), classes)
     if found != paths.NO_CLASS:
-        return found, None
+        return {"change_class": found, "class_check": None}
     changed = None if files is None else declared.changed_of(files)
-    confirmed = (declared.confirmation(bodies[0]), declared.confirmation(bodies[1]))
-    return await declared.check(
+    records = review_columns.records()
+    owed = _declared_name(repo, pull) if records else None
+    # with the records the confirmation step passes here and is owed to the records (`review_columns`), never a comment
+    confirmed = (owed, owed) if records else (declared.confirmation(bodies[0]), declared.confirmation(bodies[1]))
+    name, reason = await declared.check(
         read, repo, pull, head, changed=changed, classes=classes, migration_files=migration_files, confirmed=confirmed
     )
+    if records and owed is not None and reason is None and name == owed:
+        return {"change_class": paths.NO_CLASS, "class_check": "class_unconfirmed", review_columns.CLASS_OWED: owed}
+    return {"change_class": name, "class_check": reason}
 
 
 def _listed(section: object, key: str, absent: tuple[str, ...]) -> tuple[str, ...]:
@@ -815,8 +836,10 @@ async def build(
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
     facts["head_at"] = await head_time(read, repo, head, _obj(pull.get("head")).get("ref"), now)
     migration_files = await rules["migrations"].files(read, repo, base_ref, changed)
-    facts["change_class"], facts["class_check"] = await head_class(
-        read, repo, pull, head, default, files=files, migration_files=migration_files, bodies=guarded.bodies
+    facts.update(
+        await head_class(
+            read, repo, pull, head, default, files=files, migration_files=migration_files, bodies=guarded.bodies
+        )
     )
     facts.update(
         {
@@ -1190,8 +1213,8 @@ _KEPT_MANY = (
 _KEPT_MANY_RECORDED = (
     "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.checks_read, k.failure,"
     " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
-    " k.base, k.in_scope, k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head"
-    " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
+    " k.base, k.in_scope, k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head, k.review1_class,"
+    " k.review2_class FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
     " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
@@ -1206,8 +1229,8 @@ _KEPT_MANY_RECORDED = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
     " WHERE i.wg_id = w.wg AND i.epoch = w.epoch AND i.tag = w.tag ORDER BY i.at DESC, i.id DESC LIMIT 1) k ON true"
 )
-"""`_KEPT_MANY` with the review columns of each pull request (`review_columns.NAMED`, `Kept.reviews`), read only while
-the switch `records_decide` is on."""
+"""`_KEPT_MANY` with the review columns of each pull request and the classes their records confirm
+(`review_columns.NAMED`, `Kept.reviews`), read only while the switch `records_decide` is on."""
 
 
 def fresh(row: Sequence[Any], now: datetime) -> bool:
@@ -1294,13 +1317,17 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`agent_hub.mergepolicy.constraints.KeptCriteria`, ADR-1316 D-7; no device checks it since WP-29a) -, the hub's
     head key and facts key. With `records` (the switch `records_decide`), Review 1 and Review 2 are those of the pull
     request's review columns (`Kept.reviews`, `review_columns.words`; none read: both missing), never those the build
-    parsed from the comments, and the facts key follows them."""
+    parsed from the comments, the class the build owes holds only when the same records confirm it
+    (`review_columns.confirmed_class`), and the facts key follows them."""
     facts = dict(found.facts)
     for name in (REVIEW2_MODEL_READ, READY_HOLD):
         facts.pop(name, None)  # the Ready rule's alone: never part of auto-merge's key or decision
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")
         facts["review1"], facts["review2"] = reviewed
+        confirmed = review_columns.confirmed_class(facts.get(review_columns.CLASS_OWED), found.reviews)
+        if confirmed is not None:
+            facts["change_class"], facts["class_check"] = confirmed, None
     named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)
     head = head_key(found.repo_id, found.number, found.head_sha)

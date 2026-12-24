@@ -421,7 +421,9 @@ def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     assert "review" not in off.split(" FROM ", 1)[0]
     assert (
         on.replace(" " + review_columns.NAMED + ",", "").replace(
-            ", k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head", ""
+            ", k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head, k.review1_class,"
+            " k.review2_class",
+            "",
         )
         == off
     )

@@ -57,10 +57,18 @@ def visual_record(scene: Scene, visual: Visual = APPROVED, *, minutes: int = 1) 
     )
 
 
-def reviewed(writer: psycopg.Connection[Any], scene: Scene, *, second: str = "no_defect") -> None:
-    """The review records of both runs at `REVIEWED`, each with its review row (as `store.decide_review` writes it)."""
+def reviewed(
+    writer: psycopg.Connection[Any],
+    scene: Scene,
+    *,
+    second: str = "no_defect",
+    classes: tuple[str | None, str | None] = (None, None),
+) -> None:
+    """The review records of both runs at `REVIEWED`, each with its review row (as `store.decide_review` writes it);
+    `classes` the auto-merge class each record confirms."""
     for run, result in ((1, "no_defect"), (2, second)):
-        stored = store.insert_record(writer, review(scene, run=run, head=REVIEWED, at=NOW - timedelta(hours=1)))
+        given = review(scene, run=run, head=REVIEWED, at=NOW - timedelta(hours=1))
+        stored = store.insert_record(writer, replace(given, automerge_class=classes[run - 1]))
         defects = int(result == "defects")
         writer.execute(
             "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects,"
@@ -131,6 +139,108 @@ def test_a_review_of_exactly_the_head_still_decides(writer: psycopg.Connection[A
         (HEAD, scene.repo),
     )
     assert words(writer, scene) == ("defects", "clean")
+
+
+ON_HEAD = {
+    1: "UPDATE hub.core_pull SET review1_result = %s, review1_on_head = true WHERE repo_id = %s",
+    2: "UPDATE hub.core_pull SET review2_result = %s, review2_on_head = true WHERE repo_id = %s",
+}
+"""The review columns of a run as the record of the head writes them (`store.decide_review`)."""
+
+
+def own_record(
+    writer: psycopg.Connection[Any],
+    scene: Scene,
+    run: int,
+    cls: str | None,
+    *,
+    head: str = HEAD,
+    result: str = "no_defect",
+) -> None:
+    """A review record of `run` at `head` that confirms `cls`, its review row, and the run's columns on the head."""
+    stored = store.insert_record(writer, replace(review(scene, run=run, head=head), automerge_class=cls))
+    writer.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-one', %s, %s)",
+        (
+            uuid7(),
+            scene.org,
+            scene.repo,
+            NUMBER,
+            stored.record.id,
+            run,
+            head,
+            result,
+            int(result == "defects"),
+            NOW,
+            NOW,
+        ),
+    )
+    writer.execute(ON_HEAD[run], (result, scene.repo))
+
+
+def confirmed(writer: psycopg.Connection[Any], scene: Scene) -> tuple[str | None, str | None]:
+    """The classes the counted records of the head confirm, as the review columns read them."""
+    row = writer.execute(COLUMNS, (scene.repo, NUMBER)).fetchone()
+    assert row is not None
+    assert len(row) == review_columns.COUNT
+    return review_columns.confirmations(row)
+
+
+@pytest.mark.parametrize(
+    "classes", [("bugfix", "bugfix"), ("feature_off", "bugfix"), ("bugfix", None), (None, "tests"), (None, None)]
+)
+def test_each_run_confirms_the_class_of_its_record_of_exactly_the_head(
+    writer: psycopg.Connection[Any], scene: Scene, classes: tuple[str | None, str | None]
+) -> None:
+    """Both runs, a differing class and a missing class: each column names the class of the record that counts the
+    run, never another's; the class holds only when both name it (`confirmed_class`)."""
+    assert confirmed(writer, scene) == (None, None)  # no record yet
+    own_record(writer, scene, 1, classes[0])
+    assert confirmed(writer, scene) == (classes[0], None)
+    own_record(writer, scene, 2, classes[1])
+    assert confirmed(writer, scene) == classes
+    row = writer.execute(COLUMNS, (scene.repo, NUMBER)).fetchone()
+    holds = classes[0] is not None and classes[0] == classes[1]
+    assert review_columns.confirmed_class(classes[0], row) == (classes[0] if holds else None)
+
+
+def test_a_record_of_another_head_or_another_result_confirms_nothing(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """The records of an earlier head confirm nothing for the head, also while the columns name its runs; a record of
+    the head whose review row has another result than the columns does not count either."""
+    own_record(writer, scene, 1, "bugfix", head="c" * 40)
+    own_record(writer, scene, 2, "bugfix", head="c" * 40)
+    assert (confirmed(writer, scene), words(writer, scene)) == ((None, None), ("missing", "missing"))
+    own_record(writer, scene, 1, "bugfix", result="defects")
+    writer.execute("UPDATE hub.core_pull SET review1_result = 'no_defect' WHERE repo_id = %s", (scene.repo,))
+    assert confirmed(writer, scene) == (None, None)
+
+
+def test_a_carried_head_confirms_the_class_of_the_carried_reviews(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """ADR-1525: while the visual records carry both clean reviews of the reviewed head, the classes follow those same
+    records; a later rejection withdraws them with the reviews, and a record of exactly the head wins over the carry."""
+    reviewed(writer, scene, classes=("bugfix", "bugfix"))
+    approval = store.insert_visual(writer, visual_record(scene), APPROVED)
+    assert confirmed(writer, scene) == (None, None)  # no kept facts name the carry yet
+    kept(writer, scene, [{"base": REVIEWED, "record": str(approval.id)}])
+    assert confirmed(writer, scene) == ("bugfix", "bugfix")
+    own_record(writer, scene, 1, None)  # Review 1 of exactly the head confirms none
+    assert confirmed(writer, scene) == (None, "bugfix")
+    store.insert_visual(writer, visual_record(scene, REJECTED, minutes=2), REJECTED)
+    assert confirmed(writer, scene) == (None, None)
+
+
+def test_a_carried_head_whose_reviews_differ_confirms_no_class(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    reviewed(writer, scene, classes=("bugfix", None))
+    approval = store.insert_visual(writer, visual_record(scene), APPROVED)
+    kept(writer, scene, [{"base": REVIEWED, "record": str(approval.id)}])
+    assert confirmed(writer, scene) == ("bugfix", None)
+    row = writer.execute(COLUMNS, (scene.repo, NUMBER)).fetchone()
+    assert review_columns.confirmed_class("bugfix", row) is None
 
 
 def test_the_storage_of_the_kind(writer: psycopg.Connection[Any], scene: Scene) -> None:

@@ -195,6 +195,10 @@ class Facts:
     head_sha: str | None = None
     """The head in the clear, of the hub's own facts of a core repository (ADR-1316 P5, `hubfacts.facts_of`): the
     orders name it, so the device checks the head without a key of its own."""
+    class_owed: str | None = None
+    """The declared class whose mechanical checks hold in a build of the switch `records_decide`, owed the confirmation
+    of both counted review records (`review_columns.CLASS_OWED`): until they name it, `change_class` stays `none` with
+    `class_unconfirmed`; None in every other build. Read only by `review_columns.reviews_of`."""
 
 
 def classed(facts: Facts) -> bool:

@@ -179,14 +179,14 @@ def test_the_decision_is_the_executors_own_assessment_with_every_blocker() -> No
     assert (blocked.verdict, blocked.blockers) == (expected.verdict, engine.failing(expected))
 
 
-NO_RECORD = (None, None, None, None, None, 0, 0)
-"""The review columns of `decide._ROW_RECORDED` (from `decide.REVIEWS` on) without a review record, then the freeze
-column `z.frozen` and the freeze revision (0) of an organization without a freeze row, then the repository's revision
-(0, never changed)."""
-RECORDED = ("no_defect", True, "no_defect", True, None, 0, 0)
-"""The review columns of a clean Review 1 and Review 2 record of the head, then no freeze row and the repository's
-revision."""
-ONLY_REVIEW1 = ("no_defect", True, None, False, None, 0, 0)
+NO_RECORD = (None, None, None, None, None, None, None, 0, 0)
+"""The review columns of `decide._ROW_RECORDED` (from `decide.REVIEWS` on) without a review record and the classes
+their records confirm (none), then the freeze column `z.frozen` and the freeze revision (0) of an organization without
+a freeze row, then the repository's revision (0, never changed)."""
+RECORDED = ("no_defect", True, "no_defect", True, None, None, None, 0, 0)
+"""The review columns of a clean Review 1 and Review 2 record of the head that confirm no class, then no freeze row and
+the repository's revision."""
+ONLY_REVIEW1 = ("no_defect", True, None, False, None, None, None, 0, 0)
 """The review columns of a clean Review 1 record of the head and no Review 2, then no freeze row and the repository's
 revision."""
 

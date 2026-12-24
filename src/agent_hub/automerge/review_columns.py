@@ -25,10 +25,19 @@ Apart from that carry only a review of exactly the head counts, and nothing stan
 `one_review_authors` waives no Review 2 for a merge (ADR-1153, `agent_hub.automerge.conditions`); the Ready rule's
 waiver of a listed author stays where it is (`prflow.facts.fork_approval_allowed`, the kept fact `one_review_author`).
 
+The same records confirm the auto-merge class (`_CLASS1`, `_CLASS2`, `confirmed_class`;
+docs/platform/pull-request-records.md, "With the record deciding"): while the switch is on no review comment is
+posted, so the class a declared pull request needs from both reviews of the head (ADR-1276, `declared.check`) comes
+from the clear `automerge_class` of exactly the review record that decides each run - the record of exactly the head,
+or the carried record of the reviewed head while the carry counts the run -, never from a comment. A record without a
+class confirms none. The facts build keeps a declared class whose mechanical checks hold as unconfirmed with the class
+it owes (`hubfacts.head_class`, the kept fact `class_owed`), and the class holds only when both columns name it.
+
 `COLUMNS` are the expressions each of them reads in its own statement by the pull request's key (`p` the pull request),
-in the order `words` takes them; only the statements picked while the switch is on read them, the statements of the
-switch off are those from before it. `bind` keeps the switch for the parts that have no switches of their own at hand
-(auto-merge's decision), set at the hub's start (`agent_hub.app`); `records` reads it, from memory.
+in the order `words` and `confirmations` take them; only the statements picked while the switch is on read them, the
+statements of the switch off are those from before it. `bind` keeps the switch for the parts that have no switches of
+their own at hand (auto-merge's decision and the facts build), set at the hub's start (`agent_hub.app`); `records`
+reads it, from memory.
 """
 
 from __future__ import annotations
@@ -39,6 +48,7 @@ from typing import Any
 
 from agent_hub.automerge.conditions import Facts
 from agent_hub.features import RECORDS_DECIDE
+from agent_hub.records.lists import AUTOMERGE_CLASSES
 
 _RECORD_OF_HEAD = (
     " EXISTS (SELECT 1 FROM hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id WHERE x.repo_id = p.repo_id"
@@ -69,10 +79,36 @@ _RESULT2 = "CASE WHEN " + _ON_HEAD2 + " THEN p.review2_result WHEN " + _CARRIED2
 _RESULT2 = _RESULT2 + " ELSE p.review2_result END"
 _HELD1 = "(" + _ON_HEAD1 + " OR " + _CARRIED1 + ")"
 _HELD2 = "(" + _ON_HEAD2 + " OR " + _CARRIED2 + ")"
-COLUMNS = _RESULT1 + ", " + _HELD1 + ", " + _RESULT2 + ", " + _HELD2
-"""The four values `words` takes, in its order: each run's result, and its `on_head` only while a review record of
-exactly the head and run has a review row of that result, or while the visual baseline carry by the records keeps a
-run without defects of a reviewed head for it (`_CARRIED`, ADR-1525)."""
+_OWN_CLASS = (
+    "(SELECT x.automerge_class FROM hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id"
+    " WHERE x.repo_id = p.repo_id AND x.number = p.number AND x.head_sha = p.head_sha AND x.kind = 'review'"
+)
+"""The start of the class of the review record of exactly the head of `p` that `_ON_HEAD1` or `_ON_HEAD2` counts: one
+row at most (`pull_record_review` on `repo_id, number, head_sha, run` where `kind = 'review'`, and `core_review_record`
+by the record)."""
+_OWN_CLASS1 = _OWN_CLASS + " AND x.run = 1 AND v.result = p.review1_result)"
+_OWN_CLASS2 = _OWN_CLASS + " AND x.run = 2 AND v.result = p.review2_result)"
+_ONE_CLASS = (
+    "CASE WHEN min(x.automerge_class) = max(x.automerge_class) AND count(*) = count(x.automerge_class)"
+    " THEN min(x.automerge_class) END"
+)
+"""The class every carried review record of a run names, NULL when one of them names none or two name different
+classes: deterministic without an order, whatever the number of carried heads."""
+_CARRIED_CLASS = _CARRIED.replace(" EXISTS (SELECT 1 FROM", " (SELECT " + _ONE_CLASS + " FROM", 1)
+_CARRIED_CLASS1 = "(" + _CARRIED_CLASS + " AND x.run = 1))"
+_CARRIED_CLASS2 = "(" + _CARRIED_CLASS + " AND x.run = 2))"
+_CLASS1 = "CASE WHEN " + _ON_HEAD1 + " THEN " + _OWN_CLASS1
+_CLASS1 = _CLASS1 + " WHEN " + _CARRIED1 + " THEN " + _CARRIED_CLASS1 + " END"
+_CLASS2 = "CASE WHEN " + _ON_HEAD2 + " THEN " + _OWN_CLASS2
+_CLASS2 = _CLASS2 + " WHEN " + _CARRIED2 + " THEN " + _CARRIED_CLASS2 + " END"
+"""The auto-merge class each run's counted record confirms (module docstring): of the record of exactly the head while
+it counts the run (`_ON_HEAD1`, `_ON_HEAD2`), else of the carried records while the carry counts it (`_CARRIED1`,
+`_CARRIED2`), else NULL - the same records, in the same order, as `_HELD1` and `_HELD2`."""
+COLUMNS = _RESULT1 + ", " + _HELD1 + ", " + _RESULT2 + ", " + _HELD2 + ", " + _CLASS1 + ", " + _CLASS2
+"""The six values `words` and `confirmations` take, in their order: each run's result, and its `on_head` only while a
+review record of exactly the head and run has a review row of that result, or while the visual baseline carry by the
+records keeps a run without defects of a reviewed head for it (`_CARRIED`, ADR-1525); then the class each run's counted
+record confirms (`_CLASS1`, `_CLASS2`)."""
 NAMED = (
     _RESULT1
     + " AS review1_result, "
@@ -81,11 +117,18 @@ NAMED = (
     + _RESULT2
     + " AS review2_result, "
     + _HELD2
-    + " AS review2_on_head"
+    + " AS review2_on_head, "
+    + _CLASS1
+    + " AS review1_class, "
+    + _CLASS2
+    + " AS review2_class"
 )
 """`COLUMNS` with the names of the columns, for a subquery whose caller reads them by name
 (`agent_hub.automerge.hubfacts`)."""
-COUNT = 4
+COUNT = 6
+CLASS_OWED = "class_owed"
+"""The kept fact of a build while the switch is on (`hubfacts.head_class`): the declared class whose mechanical checks
+hold, kept as `none` with `class_unconfirmed` until both records confirm it (`confirmed_class`)."""
 
 _BOUND = [False]
 """The switch `records_decide` of this process (`bind`)."""
@@ -109,14 +152,42 @@ def _kept(result: object, on_head: object) -> str:
 
 
 def words(columns: Sequence[Any]) -> tuple[str, str]:
-    """Review 1 and Review 2 of the review columns (`COLUMNS`) in the words of the facts: `clean` or `defects` of
-    exactly the head, else `missing`. No waiver: a missing Review 2 stays missing."""
-    result1, on_head1, result2, on_head2 = columns
+    """Review 1 and Review 2 of the review columns (`COLUMNS`, its first four values) in the words of the facts:
+    `clean` or `defects` of exactly the head, else `missing`. No waiver: a missing Review 2 stays missing."""
+    result1, on_head1, result2, on_head2 = tuple(columns)[:4]
     return _kept(result1, on_head1), _kept(result2, on_head2)
 
 
+def _class(value: object) -> str | None:
+    return value if isinstance(value, str) and value in AUTOMERGE_CLASSES else None
+
+
+def confirmations(columns: Sequence[Any]) -> tuple[str | None, str | None]:
+    """The auto-merge class the counted Review 1 and Review 2 record confirm (`COLUMNS`, its fifth and sixth value),
+    each only while its run counts for the head (its `on_head`): None for a run without a counted record, a record
+    without a class and columns that carry none."""
+    found = tuple(columns)
+    if len(found) < COUNT:
+        return None, None
+    first = _class(found[4]) if found[1] is True else None
+    second = _class(found[5]) if found[3] is True else None
+    return first, second
+
+
+def confirmed_class(owed: object, columns: Sequence[Any] | None) -> str | None:
+    """The class the records confirm (module docstring): the class the build owes (`CLASS_OWED`) once both counted
+    records name it, which then holds without a reason; else None and nothing changes - the build kept it as `none`
+    with `class_unconfirmed`, so a class without its confirmations, also in a decision without the switch, fails
+    closed."""
+    if not isinstance(owed, str) or columns is None or confirmations(columns) != (owed, owed):
+        return None
+    return owed
+
+
 def reviews_of(facts: Facts, columns: Sequence[Any]) -> Facts:
-    """`facts` with Review 1 and Review 2 taken from the review columns (`words`): the record decides, not the comment
-    the build read."""
+    """`facts` with Review 1 and Review 2 taken from the review columns (`words`), and the class the build owes
+    confirmed by the same records (`confirmed_class`): the record decides, not the comment the build read."""
     first, second = words(columns)
-    return replace(facts, review1=first, review2=second)
+    found = replace(facts, review1=first, review2=second)
+    confirmed = confirmed_class(facts.class_owed, columns)
+    return found if confirmed is None else replace(found, change_class=confirmed, class_check=None)
