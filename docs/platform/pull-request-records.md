@@ -358,6 +358,12 @@ The details this concept left open, decided in its sense when the list was built
   The work runs before that audit row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
   The same field answers the to-do as it stands now when its work was done (also when the to-do was opened again since), else the refusal the facts give now; when they hold now, the work was refused for facts that changed since, and the answer is `params_invalid` with `first_refused`: the to-do stays open, and a new operation does it.
 - The list of a task and its writes are for members of the organization: support under a workgroup release finds no list (not found), and the read leaves no first access.
+- The to-dos of origin `order` come with the order itself: creating a task and its first prompt (`POST /v1/tasks`) may carry a list of to-dos, at most 20, each a sealed event `task.todo` of the new task whose `ref` is the to-do's ID, as a person's to-do.
+  The hub stores them in the transaction that creates the task, at positions 1 to n in the order of the list, written by the person who created the task; it reads only the clear headers and never parses the prompt, whose text stays sealed.
+  The bound of 20 keeps the creation within 100 ms by construction: one more statement each for the task's organization, its count and the to-dos, besides the events of their texts; a task gets more to-dos afterwards through the routes of a person.
+  A to-do ID that exists already refuses the whole creation (`todo_exists`), and a repetition of the creation names the same list.
+  A text of an order is read like a person's: the event `task.todo` whose `ref` is the to-do, by the author `created_by`.
+- Built: the hub part of the to-dos of an order, behind `task_todos` (pull request #2402; its statements in the inventory entry of the call, [V7](hub-call-inventory/V7.md)); the new-task form of the web client and `agent-platform task create` follow in their own pull requests.
 
 ### What a review does with the list
 

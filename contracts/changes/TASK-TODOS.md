@@ -45,3 +45,14 @@ They use existing codes (`400 request_invalid`, `403 forbidden`, `404 not_found`
 - A repeated `task.todo_done` with the same field answers what its own operation did: the to-do as it stands now when its work was done, else the refusal the facts give now; one whose work was refused for facts that hold now answers `todo` `{error: params_invalid, reason: first_refused}`: the to-do stays open.
 - A repeated `task.todo_add` whose work was refused answers that refusal as the facts give it now (`todo_exists`, `open_todos_limit`, else `first_refused`), never a to-do of its ID as its success.
 - Existing codes only; no new route, request field, kind or type.
+
+## The to-dos of an order (PR-2402)
+
+- `api/tasks-create.request.json` gains the optional `todos`: 1 to 20 sealed `task.todo` events of the new task (header `task` the new task, `ref` the to-do's ID, a UUIDv7 named once in the list), the task's first to-dos, stored with the origin `order` in the transaction that creates the task, at positions 1 to n in the order of the list and written by the creating person.
+- `api/tasks-create.response.json` gains `todos`: the event results of those events, after `events`, only when the request named the list.
+- `audit/task.create.json` gains the optional `todos`: the number of to-dos the creation stored (1 to 20), never a text.
+- A repetition of the creation names the same list: another list, or none where the first named one, is `409 id_conflict`; a to-do ID that exists already is `409 conflict` with `detail.reason` `todo_exists`, and nothing of the creation stays written.
+- A list out of form is `400 request_invalid` with its pointer (`/todos`, `/todos/<i>/header/<field>`).
+- While the switch `task_todos` is off, `todos` is refused like every unknown field of the body (`400 request_invalid` with the pointer of the body), as before this change, and every other answer and statement of the creation is unchanged.
+- Fixtures: `tasks-create.request/valid/todos.json`, `invalid/todos-empty.json`, `invalid/todos-not-an-event.json`; `tasks-create.response/valid/todos.json`; `audit/task.create/valid/todos.json`, `invalid/todos-zero.json`.
+- Existing codes only; no new route, kind or type.
