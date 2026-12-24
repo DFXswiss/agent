@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-24).
 It amends [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (a feature pull request keeps the web part of the job `check` only when it changes something that part reads).
 It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: the static checks of the web client and the TypeScript checks of the E2E harness no longer run for every pull request).
+It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 3 (the dispatch runs the web checks only for a pull request that changes what they read).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -33,6 +34,7 @@ It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: the st
 3. A fetch or a comparison that fails, or a branch without a merge base, runs every web check.
    The merge queue and a dispatch on `develop` or `main` always run every web check.
 4. The merge base needs develop's history, so the part fetches it without file contents, as `scripts/runner_raises.py` does for the platform tests.
+   It names develop by its full ref `refs/remotes/origin/develop`: git reads the short `origin/develop` as a tag or a local branch of that name first, so a head branch named `origin/develop` would be compared with itself and skip every web check.
 5. What a feature run leaves out still runs before the release: the jobs `web`, `vitest` and `e2e static` of `platform-web.yml` hold all of it.
    Today the release gate requires the three on the release head; this decision needs only that their results are required before the release, not where they run.
 6. No limit changes.
@@ -44,7 +46,8 @@ It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: the st
 - Two pull requests that each pass and break the web checks together show at the next pull request that changes a listed path or before the release, as already today without a merge queue.
 - A pull request that changes a listed path runs as much as before; on the slowest runner seen it is estimated at about 380 s of the 420 s.
 - The time of a shortened run on GitHub's runner is not measured yet; the estimate is 290 to 340 s on a runner as slow as that of run 51560514332.
-- `tests/platform/test_ci_start_rule.py` runs the part in a real shallow clone for each path and each failure, and derives the paths from the files of `web/` and `e2e/platform`, so a new read outside the list fails a test.
+- `tests/platform/test_ci_start_rule.py` runs the part in a real shallow clone for each path, each failure and each misleading name of a branch or tag.
+- `tests/platform/test_light_consistency.py`, a light test every pull request runs, derives the paths from the files of `web/` and `e2e/platform`, so a new read outside the list fails `check` of the pull request that adds it.
 
 ## Alternatives
 

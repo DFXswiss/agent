@@ -232,7 +232,9 @@ jobs:
       # Python checks of the E2E harness, whose mypy follows imports into src/ (ADR-2546). It compares with the merge
       # base, not with the tip of develop: what develop changed meanwhile was checked with the pull request that
       # brought it, and the merge result has develop's bytes at every path the branch did not change. So it fetches
-      # develop's history without file contents, as scripts/runner_raises.py does in the checkout. It fails closed: a
+      # develop's history without file contents, as scripts/runner_raises.py does in the checkout. It names develop by
+      # the full ref: git reads the short `origin/develop` as a tag or a branch of that name first, and the checkout
+      # makes a local branch of the head's name, so such a head would be compared with itself. It fails closed: a
       # fetch or a comparison that does not succeed runs everything, and so do the merge queue and a dispatch on
       # develop or main.
       #
@@ -286,7 +288,7 @@ jobs:
               && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \
               && git fetch --quiet --unshallow --no-tags --filter=blob:none \
                 origin +refs/heads/develop:refs/remotes/origin/develop \
-              && git diff --quiet --no-renames origin/develop...HEAD -- "${web_paths[@]}"; then
+              && git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "${web_paths[@]}"; then
               echo "the branch changes nothing the web checks read: only the Python checks of the E2E harness run"
               nice -n 19 make --output-sync=target PYTHON=python3 platform-static-e2e-py
               exit

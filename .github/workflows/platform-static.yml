@@ -1,8 +1,8 @@
 # Only light checks run automatically (owner decision of 2026-12-22, ADR-1998): every run of this job, a push to
 # develop, staging or main as well as a dispatch, runs the same Python lint and types with two mypy workers and nothing
-# else. The web and E2E static checks and the web consistency and UI tests left the push run: a feature pull request
-# gets them in the job `check` of platform-pr-check.yml, the release head on staging in platform-web.yml of the release
-# suites, which the release gate requires before main (jobs `web`, `vitest` and `e2e static`).
+# else. The web and E2E static checks and the web consistency and UI tests left the push run: a pull request that
+# changes what they read gets them in `check` of platform-pr-check.yml (ADR-2546), the release head on staging in
+# platform-web.yml of the release suites, which the release gate requires before main (jobs `web`, `vitest` and `e2e static`).
 # Platform static gate of every push to develop, staging and main (develop and staging are the heads of the release
 # pull requests) and of every pull request whose Review 1 comment names its head:
 # ruff (lint and format) and mypy over the platform paths and the migration series without a database

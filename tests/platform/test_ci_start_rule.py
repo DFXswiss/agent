@@ -7171,7 +7171,8 @@ since its merge base with develop runs only the Python checks of the E2E harness
 - the workflow: the part itself.
 
 The Python checks of the harness are not left out, since mypy follows the harness's imports into `src/`.
-`test_the_web_paths_cover_what_the_web_checks_read` derives the reads from the code."""
+`test_the_web_paths_cover_what_the_web_checks_read` of tests/platform/test_light_consistency.py, a light test, derives
+the reads from the code."""
 WEB_STATIC_E2E_PY = "make --output-sync=target PYTHON=python3 platform-static-e2e-py"
 """The one command of a web part whose branch changes nothing the web checks read."""
 WEB_STATIC_EQUAL = "the branch changes nothing the web checks read: only the Python checks of the E2E harness run\n"
@@ -7184,7 +7185,7 @@ WEB_STATIC_SKIP = (
     '  && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \\\n'
     "  && git fetch --quiet --unshallow --no-tags --filter=blob:none \\\n"
     "    origin +refs/heads/develop:refs/remotes/origin/develop \\\n"
-    '  && git diff --quiet --no-renames origin/develop...HEAD -- "${web_paths[@]}"; then\n'
+    '  && git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "${web_paths[@]}"; then\n'
     f'  echo "{WEB_STATIC_EQUAL.rstrip()}"\n'
     f"  nice -n 19 {WEB_STATIC_E2E_PY}\n"
     "  exit\n"
@@ -7192,7 +7193,8 @@ WEB_STATIC_SKIP = (
 )
 """How the web part decides. It compares with the merge base (`...`), not with the tip of develop as the launcher and
 the release build part do: develop moves in `web/` all the time, and what it changed there was checked with the pull
-request that brought it. `exit` hands on the code of the command before it."""
+request that brought it. It names develop by the full ref, which no branch or tag of a head can stand for
+(`test_no_name_of_a_branch_or_tag_stands_for_develop`). `exit` hands on the code of the command before it."""
 
 
 def _make_rule(makefile: str, target: str) -> tuple[str, tuple[str, ...]]:
@@ -7836,6 +7838,8 @@ WEB_STATIC_CALLS = [
     WEB_STATIC_STEP_RUN,
 ]
 """The commands of a web part that runs everything, in their order."""
+DEVELOP_REF = "refs/remotes/origin/develop"
+"""Where the web part fetches develop to, and the name it compares with."""
 
 
 def run_web_static(
@@ -7844,7 +7848,9 @@ def run_web_static(
     *,
     event: str = DISPATCH,
     changed: str = "docs/a.md",
-    ref: str = "refs/heads/feature",
+    branch: str = "feature",
+    tag: str | None = None,
+    ref: str | None = None,
     origin: bool = True,
     diff_error: bool = False,
     moved: str | None = None,
@@ -7852,8 +7858,9 @@ def run_web_static(
     fail: str = "",
 ) -> tuple[bool, int]:
     """Runs the part `web_static` of the step's `run` text alone, as `part` calls it, in a shallow clone (one commit,
-    as actions/checkout makes it) of a branch whose last two commits change `changed` and then `docs/b.md`. `moved`
-    is a file develop changes after the branch left it, `unrelated` gives the branch a history without a merge base,
+    as actions/checkout makes it, with a local branch of the same name) of the branch `branch`, whose last two commits
+    change `changed` and then `docs/b.md`, for a run on `ref` (without it, on that branch). `tag` is a tag of the head
+    in the clone. `moved` is a file develop changes after the branch left it, `unrelated` gives the branch a history without a merge base,
     `origin` False makes the fetch fail, `diff_error` makes `git diff` fail with exit 128, and a command whose call
     holds `fail` ends with 7. Returns whether every web check was called (False: only the Python checks of the E2E
     harness) and the part's exit code. What it printed is left in the file `stdout`."""
@@ -7862,7 +7869,8 @@ def run_web_static(
     _git(source, "init", "-q", "-b", "develop")
     for path in (*WEB_STATIC_FILES, "docs/a.md", "src/agent_hub/a.py", "scripts/other.py", "webhooks/a.py"):
         _commit(source, path, "one\n")
-    _git(source, "checkout", "-q", *(["--orphan"] if unrelated else ["-b"]), "feature")
+    if branch != "develop":
+        _git(source, "checkout", "-q", *(["--orphan"] if unrelated else ["-b"]), branch)
     _commit(source, changed, "two\n")
     _commit(source, "docs/b.md", "two\n")
     if moved is not None:
@@ -7872,7 +7880,9 @@ def run_web_static(
     _git(tmp_path, "clone", "-q", "--bare", str(source), str(remote))
     _git(remote, "config", "uploadpack.allowFilter", "true")
     work = tmp_path / "work"
-    _git(tmp_path, "clone", "-q", "--depth=1", "--branch=feature", f"file://{remote}", str(work))
+    _git(tmp_path, "clone", "-q", "--depth=1", f"--branch={branch}", f"file://{remote}", str(work))
+    if tag is not None:
+        _git(work, "tag", tag)
     if not origin:
         _git(work, "remote", "set-url", "origin", f"file://{tmp_path / 'missing.git'}")
     bin_dir = tmp_path / "bin"
@@ -7898,7 +7908,7 @@ def run_web_static(
     env = {
         **os.environ,
         "EVENT": event,
-        "REF": ref,
+        "REF": ref or f"refs/heads/{branch}",
         "FAIL": fail,
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
     }
@@ -7960,6 +7970,26 @@ def test_the_web_checks_run_for_their_paths_and_fail_closed(
 
 
 @pytest.mark.parametrize(
+    "named",
+    [
+        {"branch": "origin/develop"},
+        {"branch": "develop"},
+        {"branch": "remotes/origin/develop"},
+        {"tag": "develop"},
+        {"tag": "origin/develop"},
+        {"tag": "remotes/origin/develop"},
+        {"tag": "refs/remotes/origin/develop"},
+    ],
+)
+def test_no_name_of_a_branch_or_tag_stands_for_develop(tmp_path: Path, named: dict[str, Any]) -> None:
+    """The checkout makes a local branch of the head's name, and git reads a short name as a tag or a local branch
+    before a remote one. A head that changes `web/` runs every web check, whatever its branch or a tag is called."""
+    run = _web_static_step()["run"]
+    assert run_web_static(tmp_path, run, changed="web/src/a.ts", **named) == (True, 0)
+    assert (tmp_path / "stdout").read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize(
     ("case", "every_check"),
     [
         ({"fail": "platform-static-e2e-py"}, False),
@@ -7983,8 +8013,9 @@ def test_a_failing_command_fails_the_web_part_on_both_ways(
         ),
         (
             "diff-error-skips",
-            'git diff --quiet --no-renames origin/develop...HEAD -- "${web_paths[@]}"; then',
-            '{ git diff --quiet --no-renames origin/develop...HEAD -- "${web_paths[@]}" || [ $? -gt 1 ]; }; then',
+            'git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "${web_paths[@]}"; then',
+            "{ git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "
+            '"${web_paths[@]}" || [ $? -gt 1 ]; }; then',
             {"diff_error": True},
         ),
         (
@@ -7996,7 +8027,15 @@ def test_a_failing_command_fails_the_web_part_on_both_ways(
         ("develop-compares", '&& [ "$REF" != "refs/heads/develop" ]', "", {"ref": "refs/heads/develop"}),
         ("main-compares", '&& [ "$REF" != "refs/heads/main" ]', "", {"ref": "refs/heads/main"}),
         # only the last commit compared: an earlier change of the branch is not noticed
-        ("last-commit-only", "origin/develop...HEAD", "HEAD~1 HEAD", {"changed": "web/src/a.ts"}),
+        ("last-commit-only", f"{DEVELOP_REF}...HEAD", "HEAD~1 HEAD", {"changed": "web/src/a.ts"}),
+        # develop by its short name: git takes the branch or the tag of that name, which is the head itself
+        *(
+            (label, f"{DEVELOP_REF}...HEAD", "origin/develop...HEAD", {"changed": "web/src/a.ts", **named})
+            for label, named in (
+                ("short-name-branch", {"branch": "origin/develop"}),
+                ("short-name-tag", {"tag": "origin/develop"}),
+            )
+        ),
         # each path dropped from the comparison: a change of it is no longer noticed
         ("web-dropped", "web_paths=(web ", "web_paths=(", {"changed": WEB_STATIC_FILES[0]}),
         *(
@@ -8018,87 +8057,5 @@ def test_the_tests_of_the_web_checks_catch_each_mutation(
 def test_a_comparison_with_the_tip_of_develop_runs_the_web_checks_for_nothing(tmp_path: Path) -> None:
     """Why the part compares with the merge base: against the tip, a change develop took meanwhile counts as the
     branch's (run 51560514332 of a pull request that changes two Python tests)."""
-    mutated = _in_part(_web_static_step()["run"], "web_static", "origin/develop...HEAD", "origin/develop HEAD")
+    mutated = _in_part(_web_static_step()["run"], "web_static", f"{DEVELOP_REF}...HEAD", f"{DEVELOP_REF} HEAD")
     assert run_web_static(tmp_path, mutated, changed="src/agent_hub/a.py", moved="web/src/a.ts") == (True, 0)
-
-
-_TS_UP = re.compile(r"""['"`]((?:\.\./)*\.\.(?:/[^'"`\n]*)?)['"`]""")
-"""A string of a TypeScript or JavaScript file that is a path out of its own directory."""
-_TS_CWD = re.compile(r"""process\.cwd\(\),\s*['"`](\.\./[^'"`\n]+)['"`]""")
-"""A path out of `web/`, the working directory of the web tests."""
-_TS_JOINED = re.compile(r"""\bWEB(?:_DIR)?,\s*'\.\.'((?:,\s*'[^']+')+)""")
-"""The parts of a path joined to the parent of `web/` (`join(WEB_DIR, '..', 'contracts', 'common.json')`)."""
-WEB_NOT_READ = {
-    ".": {
-        "web/e2e/fixtures/env.ts",
-        "web/tests/core/notifications/work-kinds.test.ts",
-        "web/tests/ui/subscriptions-parity.test.tsx",
-    },
-    ".github/workflows/platform-web-e2e.yml": {"web/tests/scripts/e2e-shards.test.ts"},
-    "docs/platform/adr/1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md": {
-        "web/tests/core/pulls/address.test.ts"
-    },
-    "docs/platform/billing/price-list-2026-11-24.json": {
-        "e2e/platform/specs/e2e-46-billing.spec.ts",
-        "e2e/platform/specs/e2e-61-no-approval.spec.ts",
-    },
-    "docs/platform/spec/06-web.md": {"web/tests/ui/shell.test.tsx"},
-    "src/agent_hub/static": {"web/e2e/fixtures/env.ts", "web/scripts/build.mjs", "web/vite.config.ts"},
-    "tests/vectors/passkey.json": {"web/tests/core/net/signing.test.ts"},
-}
-"""The paths outside `WEB_STATIC_PATHS` that a file of `web/` or `e2e/platform` names, with these files. The web part
-reads none of them: they are read while a test runs that `check` does not run (the release suites run it), and
-`src/agent_hub/static` is where the build writes. A new entry belongs here only for such a file."""
-
-
-def _web_reads() -> dict[str, set[str]]:
-    """Every path of the repository outside `web/` and `e2e/platform` that a file below them names, with the files."""
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "web", "e2e/platform"], cwd=ROOT, check=True, capture_output=True, text=True
-    ).stdout
-    found: dict[str, set[str]] = {}
-    for name in listed.split("\0"):
-        if not name.endswith((".ts", ".tsx", ".mjs", ".js", ".json")):
-            continue
-        text = (ROOT / name).read_text(encoding="utf-8")
-        targets = [f"{Path(name).parent.as_posix()}/{up}" for up in _TS_UP.findall(text)]
-        targets += [f"web/{up}" for up in _TS_CWD.findall(text)]
-        targets += ["/".join(re.findall(r"'([^']+)'", joined)) for joined in _TS_JOINED.findall(text)]
-        for target in targets:
-            # a template is a path up to its first value (`../contracts/fixtures/${name}.json`)
-            path = os.path.normpath(target.split("${")[0])
-            if path.startswith("../") or path == "web" or path.startswith(("web/", "e2e/platform")):
-                continue
-            found.setdefault(path, set()).add(name)
-    return found
-
-
-def test_the_web_paths_cover_what_the_web_checks_read() -> None:
-    """The comparison may leave the web checks out only when nothing they read changed. So every path outside `web/`
-    and `e2e/platform` that one of their files names is one of `WEB_STATIC_PATHS` or lies below one, or is read only by
-    a test the job does not run (`WEB_NOT_READ`): a test of the light list that starts to read another file, or an
-    import tsc follows, fails this test."""
-    part = _part(_web_static_step()["run"], "web_static")
-    assert tuple(part.partition("web_paths=(")[2].partition(")")[0].split()) == WEB_STATIC_PATHS
-    for entry in WEB_STATIC_PATHS:
-        assert (ROOT / entry).exists(), entry
-    reads = _web_reads()
-
-    def outside(listed: tuple[str, ...]) -> dict[str, set[str]]:
-        return {
-            path: files
-            for path, files in reads.items()
-            if not any(path == entry or path.startswith(f"{entry}/") for entry in listed)
-        }
-
-    assert outside(WEB_STATIC_PATHS) == WEB_NOT_READ
-    for entry in ("contracts", "src/agent_platform/guide.md", "docs/platform/calm-pages-work-packages.md"):
-        assert outside(tuple(other for other in WEB_STATIC_PATHS if other != entry)) != WEB_NOT_READ, entry
-    tool = light_tool()
-    run = {f"web/{test}" for test in (*tool.listed()["web"], *tool.UI_TESTS)}
-    for path, files in WEB_NOT_READ.items():
-        assert files & run == set(), path
-        # tsc follows an import whatever test runs, so an imported file is always a listed path
-        for file in files:
-            text = (ROOT / file).read_text(encoding="utf-8")
-            assert not re.search(rf"""\b(?:from|import)\b\s*\(?\s*['"][./]*{re.escape(path)}['"]""", text), file
