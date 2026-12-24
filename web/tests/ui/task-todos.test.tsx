@@ -385,6 +385,21 @@ describe('the actions of a person', () => {
     expect(screen.getByTestId('todos.summary')).toHaveAttribute('data-open', '2');
   });
 
+  it("names a review's to-do in the question of the reopen by its run, finding and class (#2413)", async () => {
+    const t = await taskWorld();
+    const done = { repo: REPO, number: NUMBER, head_sha: HEAD, session_id: null, by: t.me.id };
+    const answer = todosAnswer([reviewTodo(TODO1, 1, { state: 'done', done })], 0);
+    t.client.on(TODOS, () => ({ ...answer, review_runs: { [R1]: 2 } }));
+    feature(t, true);
+    show(t);
+    fireEvent.click(await screen.findByTestId('todos.actions.more'));
+    fireEvent.click(screen.getByTestId('todos.reopen'));
+    expect(screen.getByTestId('todos.reopen.question')).toHaveTextContent(
+      'Open the to-do "Review 2 · finding 2 · Task to-do" again?',
+    );
+    expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`)).toHaveLength(0);
+  });
+
   it('drops a to-do only after the confirmation and says a changed to-do in words', async () => {
     const t = await taskWorld();
     serve(t, [todoRow(TODO1, 1)]);

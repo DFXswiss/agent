@@ -143,12 +143,13 @@ def _short(sha: str) -> str:
     return sha[:SHA_SHOWN]
 
 
-def text(order: Order, repo: str | None, number: int | None, *, classes: bool = False) -> str:
+def text(order: Order, repo: str | None, number: int | None, *, classes: bool = False, outside: bool = False) -> str:
     """The prompt of the job `order` (module docstring); a `hand_back` names the pull request as far as the hub can
     (`hand_back`). `classes` is the switch `finding_classes` (ADR-2294): the review prompts then name the classes of
-    finding (`CLASSES_PROMPT`)."""
+    finding (`CLASSES_PROMPT`). `outside` is `agent_hub.records.outside.on`: a hand-back then asks for the records of
+    a pull request outside the core repositories (`HAND_BACK_OUTSIDE`)."""
     if order.kind == machine.HAND_BACK:
-        return hand_back(order, repo, number)
+        return hand_back(order, repo, number, outside=outside)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
     return "\n".join((head, *_steps(order, cast(str, repo), cast(int, number), classes), END))
 
@@ -183,13 +184,25 @@ HAND_BACK_END = (
 """The job `hand_back` (ADR-1417, the addendum "The hand-back"): the one job of a pull request the task takes part in
 that the hub's machine does not drive; the session's brief says the same (images/harness/RULES.md, "Working mode:
 coordinator")."""
+HAND_BACK_OUTSIDE = (
+    "2a. Where its repository is one the organization does not list at all, its reviews are records only: give Review 1"
+    " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
+    " workflows run on their own triggers, and a person marks it ready (ask with human.question and the reason"
+    " reserved_approval once both records of the head exist without a merge blocker)."
+    " Where the platform answers review_record not_core, the review stays a comment."
+)
+"""The step a hand-back adds while the hub keeps pull requests outside the core repositories
+(`agent_hub.records.outside.on`, docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside
+the core repositories"); the session's rules say the same (images/harness/RULES.md, the block of
+`pull_records_all_repositories`)."""
 ROLES_SHOWN = 6
 """The involvement rows a hand-back names at most: the first row of each working role, of which there are six."""
 
 
-def hand_back(order: Order, repo: str | None, number: int | None) -> str:
+def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bool = False) -> str:
     """The prompt of a `hand_back` job: the pull request by its name where the hub ties it to a core repository, else
-    by the task's involvement rows - the ID of a device's row is that of its operation - and the reason."""
+    by the task's involvement rows - the ID of a device's row is that of its operation - and the reason; with `outside`
+    (`text`) also the step of the records outside the core repositories."""
     if repo is not None and number is not None:
         what = f"pull request {repo}#{number}" + (f" at head {_short(order.head)}" if order.head else "")
     else:
@@ -199,7 +212,8 @@ def hand_back(order: Order, repo: str | None, number: int | None) -> str:
     reason = cast(str, order.reason)
     first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
     head = HAND_BACK_HEAD.format(what=what, id=order.id)
-    return "\n".join((head, first, *HAND_BACK_STEPS[1:], HAND_BACK_END))
+    steps = (HAND_BACK_STEPS[1], HAND_BACK_OUTSIDE, *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
+    return "\n".join((head, first, *steps, HAND_BACK_END))
 
 
 FIX_REVIEW_STEPS = (

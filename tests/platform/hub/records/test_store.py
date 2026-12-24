@@ -841,8 +841,8 @@ def test_the_todos_of_an_order_of_a_new_task(writer: psycopg.Connection[Any], sc
 
 def test_every_answer_of_a_todo_names_the_text_event_of_an_order(writer: psycopg.Connection[Any], scene: Scene) -> None:
     """`text_event_id`, a column of the to-do's row (`TODO_COLUMNS`), is the event an order's creation stored for a
-    to-do of origin `order` - in the list, by key and in the answer of a write - and null for a person's, a session's
-    and a review's to-do."""
+    to-do of origin `order` - in the list, by key and in the answer of a write, also after a reopen - and null for a
+    person's, a session's and a review's to-do."""
     person = uuid7()
     order, event = uuid7(), uuid7()
     store.add_order_todos(writer, scene.org, scene.task, [(order, event)], by=person, now=NOW)
@@ -864,6 +864,8 @@ def test_every_answer_of_a_todo_names_the_text_event_of_an_order(writer: psycopg
     assert found.text_event == event
     dropped = store.drop_todo(writer, scene.org, scene.task, order, by=person, now=NOW)
     assert dropped.api()["text_event_id"] == str(event)
+    reopened = store.reopen_todo(writer, scene.org, scene.task, order, now=NOW)
+    assert (reopened.state, reopened.api()["text_event_id"]) == ("open", str(event))  # a reopen keeps the event
 
 
 # ------------------------------------------------------------------------------------------------------- reads

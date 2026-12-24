@@ -822,7 +822,7 @@ agent-platform automation save --org <org_id> --template <template> --name "Done
 agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
 agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules; figures: on, off, archived, live (not archived; null from an older hub); full_reason: live or stored
 agent-platform automation show --org <org_id> --rule <rule_id>
-agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks
+agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks; total: the hub's count (10001: more than 10000; null from an older hub)
 agent-platform automation archive --org <org_id> --rule <rule_id>
 agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
 agent-platform task offers --task SEC-12                      # the offers to start an agent on a task
