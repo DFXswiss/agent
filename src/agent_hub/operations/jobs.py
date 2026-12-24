@@ -19,21 +19,29 @@ booking's end. The sweep reads the state of the operations, so it is idempotent 
 failed pass; it runs after the expiries' commit and their frames and signals, without the audit lock
 (`agent_hub.macbooking.outbox` voids the booking of a request the runner ends, in the same outbox item).
 
-The job takes the global audit lock **before** it locks operation rows and skips operation rows another transaction
-holds (`FOR UPDATE SKIP LOCKED`), so it never waits for an operation row. The slot of an operation it locked can only
+The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
+the operations that wait for their decision or their start, and takes the global audit lock only when it found one
+(ADR-1191: every audited write of the hub waits for that lock). Under the lock it reads the found operations again by
+the same limits (`_expire`), since one may have started or ended meanwhile.
+
+It takes the audit lock **before** it locks operation rows and skips operation rows another transaction holds
+(`FOR UPDATE SKIP LOCKED`), so it never waits for an operation row. The slot of an operation it locked can only
 be held by a transaction that holds the audit lock (a registration claiming the slot) or that operation's row (the
-outbox base handler), so the job never waits in a cycle. At most `BATCH` operations expire per transaction; the job
-repeats until none is left.
+outbox base handler), so the job never waits in a cycle. At most `BATCH` operations expire per transaction, so other
+writers get the audit lock in between; the job repeats until none is left but those it skipped, which the next pass
+finds again.
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from agent_hub.attention import store as attention
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.jobs import Job
 from agent_hub.macbooking import store as mac_store
 from agent_hub.operations import reviews
@@ -44,8 +52,17 @@ from agent_hub.sessions.effects import Effects
 INTERVAL_SECONDS = 30.0
 RECEIVED_LIMIT = timedelta(minutes=10)
 ACCEPTED_LIMIT = timedelta(minutes=30)
-BATCH = 100
+BATCH = 10
+"""Operations (bookings) per transaction: every audited writer waits while the job expires them under the audit lock."""
 CODES = {"received": "hub_unreachable", "accepted": "timeout"}
+OVERDUE_SQL = (
+    "((state = 'received' AND created_at <= %(received)s) OR (state = 'accepted' AND decided_at <= %(accepted)s))"
+)
+"""An operation is overdue (`_limits`); the states are literals, so the partial index `operation_unstarted` serves it."""
+DUE_SQL = (
+    f"SELECT id FROM hub.operation WHERE {OVERDUE_SQL} AND id <> ALL(%(skipped)s::uuid[])"
+    " ORDER BY created_at, id LIMIT %(batch)s"
+)
 
 
 def void_bookings(context: Any) -> int:
@@ -67,17 +84,28 @@ def void_bookings(context: Any) -> int:
     return len(rows)
 
 
-def _expire_batch(context: Any) -> int:
-    now = context.clock()
+def _limits(now: datetime) -> dict[str, Any]:
+    return {"received": now - RECEIVED_LIMIT, "accepted": now - ACCEPTED_LIMIT}
+
+
+def _due(context: Any, now: datetime, skipped: Collection[UUID]) -> list[UUID]:
+    """The oldest `BATCH` overdue operations without those of `skipped`, read without a lock."""
+    with context.pool.connection() as connection:
+        rows = connection.execute(DUE_SQL, {**_limits(now), "skipped": list(skipped), "batch": BATCH}).fetchall()
+    return [row[0] for row in rows]
+
+
+def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
+    """Expire the operations of `due` that are still overdue under the audit lock and that no other transaction holds,
+    in one transaction (module docstring); those it expired."""
     effects = Effects()
     with context.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
         found = connection.execute(
             "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, github_identity, triggered_by"
-            " FROM hub.operation"
-            " WHERE (state = 'received' AND created_at <= %s) OR (state = 'accepted' AND decided_at <= %s)"
-            " ORDER BY created_at, id LIMIT %s FOR UPDATE SKIP LOCKED",
-            (now - RECEIVED_LIMIT, now - ACCEPTED_LIMIT, BATCH),
+            f" FROM hub.operation WHERE id = ANY(%(due)s) AND {OVERDUE_SQL}"
+            " ORDER BY created_at, id FOR UPDATE SKIP LOCKED",
+            {**_limits(now), "due": due},
         ).fetchall()
         for row in found:
             ref = replace(OperationRef(*row[:7]), github_identity=row[8], triggered_by=row[9])
@@ -100,17 +128,22 @@ def _expire_batch(context: Any) -> int:
                 state="expired",
             )
     effects.flush()
-    return len(found)
+    return {row[0] for row in found}
 
 
 def expire(context: Any) -> int:
     """Expire every overdue operation, then void the bookings of the ended `mac.request`s (module docstring); how many
     operations expired."""
     total = 0
+    skipped: set[UUID] = set()
     while True:
-        count = _expire_batch(context)
-        total += count
-        if count < BATCH:
+        now = context.clock()
+        due = _due(context, now, skipped)
+        if due:
+            expired = _expire(context, now, due)
+            total += len(expired)
+            skipped.update(set(due) - expired)  # each operation is tried once per pass, so the loop ends
+        if len(due) < BATCH:
             break
     while void_bookings(context) == BATCH:
         pass

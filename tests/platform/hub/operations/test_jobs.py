@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from collections.abc import Collection
+from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.jobs import Job
 from agent_hub.operations import jobs
 from agent_hub.registry import JOBS, concat_sequences
@@ -104,3 +108,59 @@ def test_expiry_runs_in_batches(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> No
     ops.hub.clock.advance(3600)
     assert _run(ops) == 3
     assert ops.desk.rows("SELECT state, count(*) FROM hub.operation GROUP BY state") == [("expired", 3)]
+
+
+def _run_beside(ops: Ops, statement: str, *params: object) -> int:
+    """A pass of the job while another transaction holds what `statement` locks; a pass that waits for it fails."""
+    with ThreadPoolExecutor(1) as executor, ops.hub.pool.connection() as holder:
+        with holder.transaction():
+            holder.execute(statement, params)
+            running = executor.submit(_run, ops)
+            done, _waiting = wait([running], timeout=10)
+        assert done, "the pass waited for the other transaction"
+        return running.result()
+
+
+def test_a_pass_without_an_overdue_operation_takes_no_audit_lock(ops: Ops) -> None:
+    """ADR-1191: every audited writer waits for that lock, so the search runs before it."""
+    _task, session = ops.session()
+    operation, _answer = ops.decide(session)
+    assert _run_beside(ops, "SELECT pg_advisory_xact_lock(%s)", AUDIT_LOCK) == 0
+    assert ops.state(operation) == "accepted"
+
+
+def test_an_operation_that_starts_after_the_search_does_not_expire(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The search holds no lock, so the job reads the found operations again under the audit lock."""
+    _task, session = ops.session()
+    started, _answer = ops.decide(session)
+    left, _answer = ops.decide(session)
+    ops.hub.clock.advance(30 * 60)
+    search = jobs._due
+
+    def start_after_the_search(context: Any, now: datetime, skipped: Collection[UUID]) -> list[UUID]:
+        found = search(context, now, skipped)
+        assert {str(operation) for operation in found} == {started, left}
+        ops.step(started, "executing")
+        return found
+
+    monkeypatch.setattr(jobs, "_due", start_after_the_search)
+    assert _run(ops) == 1
+    assert (ops.state(started), ops.state(left)) == ("executing", "expired")
+    assert [row[1] for row in ops.transitions(started)][-1] == "executing"
+
+
+def test_an_operation_another_transaction_holds_is_left_to_the_next_pass(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The held operation is the oldest and fills a batch of its own: the pass neither waits for it nor ends or repeats
+    on it, and expires the others."""
+    _task, session = ops.session()
+    held, _answer = ops.decide(session)
+    ops.hub.clock.advance(1)
+    others = [ops.decide(session)[0] for _ in range(2)]
+    ops.hub.clock.advance(30 * 60)
+    monkeypatch.setattr(jobs, "BATCH", 1)
+    assert _run_beside(ops, "SELECT id FROM hub.operation WHERE id = %s FOR UPDATE", held) == 2
+    assert [ops.state(operation) for operation in (held, *others)] == ["accepted", "expired", "expired"]
+    assert _run(ops) == 1
+    assert ops.state(held) == "expired"
