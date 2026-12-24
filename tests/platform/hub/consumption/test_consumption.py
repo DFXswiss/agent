@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -474,6 +475,38 @@ def test_the_context_share_needs_a_counter_and_a_window() -> None:
         None,
         0.25,
     )
+
+
+def test_the_totals_of_several_tasks_are_those_of_each_task(scene: Scene) -> None:
+    """`usage_totals_of` (the `session` frames of an outbox push, #2517) answers for several tasks in one query what
+    `usage_totals` answers for each: the sums over main sessions and subagents of every depth, and the context share
+    of the newest main session of each task - never of another task's newer main session, nor of a newer subagent."""
+    watch, hub = scene.watch, scene.hub
+    # a second task whose sessions interleave in time with the scene's: an older main session at half its window, the
+    # newest main session at a quarter, and a newer subagent whose window is full
+    other = add_task(watch)
+    old_main = add_session(watch, other, created=timedelta(minutes=55), ended=timedelta(minutes=35))
+    new_main = add_session(watch, other, created=timedelta(minutes=35), ended=None, state="working")
+    child = add_session(watch, other, created=timedelta(minutes=3), ended=None, parent=new_main, depth=1)
+    add_usage(hub, old_main, (4, 300, 30, 20, 10, 0), cost=40, basis="provider", model=OPUS, context=(100, 200))
+    add_usage(hub, new_main, (2, 200, 20, 0, 5, 0), cost=30, basis="list_price", model=OPUS, context=(50, 200))
+    add_usage(hub, child, (1, 100, 10, 0, 0, 0), cost=7, basis="provider", model=SONNET, context=(200, 200))
+    # a task whose only session has no counter yet, and one without any session
+    silent = add_task(watch)
+    add_session(watch, silent, created=timedelta(minutes=2), ended=None, state="working")
+    empty = add_task(watch)
+    tasks = [scene.task, other, silent, empty]
+    with hub.pool.connection() as connection:
+        each = {UUID(task): totals.usage_totals(connection, task) for task in tasks}
+        together = totals.usage_totals_of(connection, [UUID(task) for task in reversed(tasks)])
+    assert together == each
+    assert each[UUID(other)]["context_share"] == 0.25
+    assert (each[UUID(other)]["input_tokens"], each[UUID(other)]["cache_tokens"]) == (600, 35)
+    assert (each[UUID(other)]["value_micro_usd"], each[UUID(other)]["value_bases"]) == (77, ["list_price", "provider"])
+    assert each[UUID(scene.task)]["context_share"] == 0.0  # the scene's newest main session (the failed-over one)
+    assert each[UUID(silent)]["context_share"] is None
+    assert each[UUID(silent)]["updated_at"] is None
+    assert each[UUID(empty)] == each[UUID(silent)]
 
 
 def test_rights_and_the_read_log(scene: Scene) -> None:

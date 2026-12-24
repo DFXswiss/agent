@@ -591,6 +591,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["kind", "version"],
     },
+    "credential.reveal": {
+        "properties": {
+            "kind": [{"type": "string", "enum": ["kas"]}],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "owner_kind": [{"type": "string", "enum": ["org"]}],
+        },
+        "required": ["kind", "version", "owner_kind"],
+    },
     "credential.rotate": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -702,7 +710,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["order_id", "kind", "event", "fault"],
     },
-    "device.pause": {"properties": {}, "required": []},
+    "device.pause": {
+        "properties": {
+            "release": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+            "commit": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+        },
+        "required": [],
+    },
     "device.resume": {
         "properties": {
             "since": [
@@ -713,7 +727,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
-            ]
+            ],
+            "release": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+            "commit": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
         },
         "required": ["since"],
     },
@@ -3267,6 +3283,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.guest_links": {"properties": {}, "required": []},
     "read.device.launcher_orders": {"properties": {}, "required": []},
+    "read.device.images": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
     "read.device.mailboxes": {"properties": {}, "required": []},
     "read.device.model_credential": {"properties": {}, "required": []},
@@ -3361,6 +3378,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.invites": {"properties": {}, "required": []},
     "read.org.issue_types": {"properties": {}, "required": []},
     "read.org": {"properties": {}, "required": []},
+    "read.org.kas": {"properties": {}, "required": []},
     "read.org.log": {"properties": {}, "required": []},
     "read.org.main_agents": {"properties": {}, "required": []},
     "read.org.market_prices": {"properties": {}, "required": []},
@@ -3403,6 +3421,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.tasks.counts.status": {"properties": {}, "required": []},
     "read.org.topic.boards": {"properties": {}, "required": []},
     "read.org.topic.key": {"properties": {}, "required": []},
+    "read.org.topic.move": {"properties": {}, "required": []},
     "read.org.topic.timeline": {"properties": {}, "required": []},
     "read.org.topic.types": {"properties": {}, "required": []},
     "read.org.topic.work": {"properties": {}, "required": []},
@@ -3412,6 +3431,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
     "read.platform.build_rules": {"properties": {}, "required": []},
+    "read.platform.images": {"properties": {}, "required": []},
     "read.platform.central": {"properties": {}, "required": []},
     "read.platform.central_secrets": {"properties": {}, "required": []},
     "read.platform.enrollments": {"properties": {}, "required": []},
@@ -3682,6 +3702,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.logs": {"properties": {}, "required": []},
     "read.workgroup.mac_booking": {"properties": {}, "required": []},
+    "read.workgroup.merge_conditions": {"properties": {}, "required": []},
     "read.workgroup.merge_constraints": {"properties": {}, "required": []},
     "read.workgroup.merge_grants": {"properties": {}, "required": []},
     "read.workgroup.merge_orders": {"properties": {}, "required": []},
@@ -3780,6 +3801,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "created": [{"type": "boolean"}],
         },
         "required": ["topic_id", "trigger", "trigger_field", "state", "actions", "version", "created"],
+    },
+    "rule.switch": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["enabled", "disabled"]}],
+            "version": [{"type": "integer", "minimum": 2, "maximum": 1000000}],
+        },
+        "required": ["state", "version"],
     },
     "run_stream.close": {
         "properties": {
@@ -5160,6 +5188,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "numbered": [{"type": "integer", "minimum": 0, "maximum": 999999999}],
         },
         "required": ["adopted", "numbered"],
+    },
+    "topic.move_retry": {
+        "properties": {
+            "reason": [{"type": "string", "enum": ["attempts_exhausted"]}],
+            "generation": [{"type": "integer", "minimum": 2}],
+        },
+        "required": ["reason", "generation"],
     },
     "topic.types": {
         "properties": {

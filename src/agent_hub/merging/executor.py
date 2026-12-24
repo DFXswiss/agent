@@ -20,8 +20,8 @@
   once before the assessment and once after it; the second time also renews the lease, which must still hold, so the
   write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`). A request into `main` of
   `dfxswiss/agent` takes the release gate's check instead of the pull request's facts (ADR-1821 section 5,
-  `agent_hub.release.gate.check_merge`): origin `release`, two stored approvals of distinct fingerprints that verify
-  again over its text, each with its sealed signature entry delivered to the device's mailbox by its approving person,
+  `agent_hub.release.gate.check_merge`): origin `release`, a stored approval of an allowlisted key that verifies
+  again over its text, with its sealed signature entry delivered to the device's mailbox by its approving person,
   else `release_unapproved`; not expired, else `release_expired`; its head, base and merge tree still the hub's facts
   and no closure, merge or other head the reader recorded since the request was created, also when reverted since
   (`agent_hub.release.facts.moved_since`), else `release_stale` - never written.

@@ -193,6 +193,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
 
 Sizing: a work VM has N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 to 12 (every request names N as `cpus`, or a resource declaration does).
 The hub caps the cores of one work VM per device (`decisions.workvm.max_size`, ADR-820; 8 by default): a platform operator sets it with `PUT /v1/platform/decisions` (`{"field": "workvm.max_size", "value": 12, "scope": "device", "device_id": "<device>"}`).
+A value set for one device this way holds its test VMs too; the default does not: a test VM may have as many cores as the size table offers and the device physically has.
 The size of the session-VM warm pool and the golden is the hub's `decisions.vm_size` likewise.
 An older device configuration with `AGENT_RUNNER_WORKVM_MAX_CPUS`, `AGENT_RUNNER_WORKVM_MAX_SIZE`, `AGENT_RUNNER_VM_POOL_CPUS`, `AGENT_RUNNER_VM_CPUS` or `AGENT_RUNNER_VM_MEMORY_MIB` keeps starting: the values are not read, the daemon names them once at its start (`runner.config_moved`) and reports `runner.alert config_moved`; set the value at the hub and remove the variable.
 `AGENT_RUNNER_VM_DISK_GIB` is no longer read (`runner.config_ignored`): every VM has 15 GiB disk per core, and a golden built from now on has the disk of one package, which each clone grows.

@@ -16,9 +16,15 @@ section 4 `<area>/outbox.py:HANDLERS`, claimed as base handlers with `BASE_KINDS
   whose access is not reported yet counts when the cost is the provider's (`cost_basis = provider`, which only the
   platform's OpenRouter access reports, ADR-010), so a missing report cannot hide platform spend;
 - the `session` frame (row, newest transition, the counters as `usage` and the task's totals of the chat's usage strip
-  as `task_usage`, `agent_hub.consumption.totals.usage_totals`, computed once per item) is recorded for the org's
-  browsers that may read the workgroup, so task readers see the counters and the strip's figures live without a
-  read of their own.
+  as `task_usage`, `agent_hub.consumption.totals.usage_totals`) is sent to the org's browsers that may read the
+  workgroup, so task readers see the counters and the strip's figures live without a read of their own. It is built
+  after the commit of the push, once per session for all its `usage` items, in one transaction of five statements for
+  every session of the push (`frame_later`, ADR-1191): its reads never run under the push's locks, and a push of many
+  items of one session sends the one frame of its final counters.
+
+The handlers of one `usage` item - this one and the extensions of the billing, models and subscriptions areas - read
+the session row once (`agent_hub.outbox.base.session_facts`) and the pushing device's row once per push
+(`PushContext.device_row`).
 
 Strict `origin_seq` order and the receipts of the outbox make every delta count exactly once (a replay is `replayed`
 and runs no handler).
@@ -73,16 +79,16 @@ unless it lies earlier, and the time of the limit stays visible.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
-from typing import cast
+from typing import Any
 from uuid import UUID
 
-from agent_hub.consumption.totals import usage_totals
+from agent_hub.consumption.totals import usage_totals_of
 from agent_hub.costs import record as cost_record
 from agent_hub.errors import HubError
-from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
+from agent_hub.outbox.base import Handler, ItemContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
 from agent_hub.sessions import rows
+from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import accounts, history, need
 from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
@@ -153,7 +159,8 @@ def platform_work(model_access: str | None, cost_basis: str) -> bool:
 
 def handle_usage(item: ItemContext, body: UsageBody) -> None:
     """Add the delta to the session's counters and, for platform access, to the org's day (module docstring)."""
-    org_id, _wg, task, session = session_on_device(item, body.session_id)
+    facts = session_facts(item, body.session_id)
+    session = facts.id
     delta = body.delta
     item.connection.execute(
         UPSERT_COUNTER,
@@ -167,22 +174,48 @@ def handle_usage(item: ItemContext, body: UsageBody) -> None:
             item.now,
         ),
     )
-    row = item.connection.execute(
-        "SELECT model_access, model_id, created_at FROM hub.session WHERE id = %s", (session,)
-    ).fetchone()
-    access, session_model, created = cast(tuple[str | None, str | None, datetime], row)
-    model = body.model or session_model
+    model = body.model or facts.model_id
     if model:
         counts = (getattr(delta, name) for name in MODEL_COUNTERS)
         item.connection.execute(UPSERT_MODEL_COUNTER, (session, model, *counts))
-    at = cost_record.request_time(item.now, body.at, created)
+    at = cost_record.request_time(item.now, body.at, facts.created_at)
     cost_record.tokens(item.connection, session, at, model, delta)
-    if platform_work(access, body.cost_basis):
-        item.connection.execute(UPSERT_DAILY, (org_id, utc_day(item.now), item.device, delta.cost_micro_usd))
-    frame = rows.session_frame(item.connection, session)
-    usage = rows.usage_json(item.connection, session)
-    totals = usage_totals(item.connection, task)
-    item.effects.org_frame(org_id, "session", {**frame, "usage": usage, "task_usage": totals})
+    if platform_work(facts.model_access, body.cost_basis):
+        item.connection.execute(UPSERT_DAILY, (facts.org_id, utc_day(item.now), item.device, delta.cost_micro_usd))
+    frame_later(item, facts.org_id, facts.task_id, session)
+
+
+def frame_later(item: ItemContext, org: UUID, task: UUID, session: UUID) -> None:
+    """Leave the `session` frame of the item's session for after the commit (module docstring): the push collects
+    its sessions (`PushContext.session_frames`) and the first of its items' calls that runs builds the frames of all
+    of them at once (`publish_frames`), so a push of many `usage` items reads them once, outside its transaction and
+    its locks (ADR-1191). Every item leaves the call: a refused item's call is dropped with its savepoint, and the call
+    of any other item of the push still sends the frames."""
+    pending = item.push.session_frames
+    pending[session] = (org, task)
+    item.later.append(lambda context: publish_frames(context.pool, pending))
+
+
+def publish_frames(pool: Any, pending: dict[UUID, tuple[UUID, UUID]]) -> None:
+    """Build and send the `session` frames of `pending` - row, newest transition, counters and the task totals - in
+    one transaction of five statements for any number of sessions and tasks, then forget them; a later call of the
+    same push finds nothing left to send."""
+    if not pending:
+        return
+    wanted = dict(pending)
+    pending.clear()
+    sessions = list(wanted)
+    with pool.connection() as connection:
+        frames = rows.session_frames(connection, sessions)
+        usages = rows.usage_jsons(connection, sessions)
+        totals = usage_totals_of(connection, sorted({task for _org, task in wanted.values()}, key=str))
+    effects = Effects()
+    for session, (org, task) in wanted.items():
+        if frames[session]["session"] is None:
+            continue  # a session removed since the commit has no frame
+        data = {**frames[session], "usage": usages.get(session), "task_usage": totals[task]}
+        effects.org_frame(org, "session", data)
+    effects.flush()
 
 
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:

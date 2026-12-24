@@ -900,7 +900,7 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
 ## Addendum (2026-12-18): phase 3 for the six adopters, held runs released where the guard is gone
 
 The owner decided the hub-only merge on 2026-12-18 in the words "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!".
-The owner merged the retirement of the guard in `DFXswiss/app` (#2259), `DFXswiss/backend` (#7070), `DFXswiss/front-api` (#96), `DFXswiss/wallet-api` (#220), `DFXswiss/packages` (#382) and `DFXswiss/docs` (#171) himself.
+The owner merged the retirement of the guard in `DFXswiss/app` (#2259), `DFXswiss/front-api` (#96), `DFXswiss/wallet-api` (#220), `DFXswiss/packages` (#382), `DFXswiss/docs` (#171) and one private repository himself.
 None of them runs `a38-guard.yml` or `a38-pr-event.yml` any more, so nothing posts `A38 / report (<base>)` there.
 The week of both judging that section 8 step 6 asks was not held; the owner's order replaces it.
 
@@ -975,3 +975,15 @@ The owner's clarification of the same day: features keep working in every enviro
 - The hub's copy of the policy (`agent_hub.automerge.rules.policy`) leaves `environments` out and reads no switch, so it does not change.
 - Every other path that can reach a repository from DEV or STG acts through the records and credentials of that environment's hub; pull request #1781 lists them, and their configuration, credentials and deployments are the owner's to change (task #2184); this addendum changes none of them.
 - Rollback: revert #1792; the switch line alone changes no access.
+
+## Addendum (2026-12-24): phase 3 for the last three repositories with a guard workflow
+
+The hub takes over the function of the A38 guard, and no guard workflow runs for it any more.
+`DFXswiss/wdk-protocol-fiat-dfx`, `DFXswiss/agent-core` and one private repository still carried `a38-guard.yml`; their own pull requests remove it.
+
+- Policy: `a38.inline` and `a38.guard_removed` name the three repositories, in the runner's `approval-policy.json` and in the hub's copy (`agent_hub.automerge.rules.policy.SHIPPED`), as for the six adopters of the addendum of 2026-12-18.
+  The policy matches exact names only, so the private repository is named in those two files alone, as the private repository of the six adopters is; no document names it.
+  Without the entry, auto-merge reads the guard's status `A38 / report (<base>)` there (`guard_of`, `guard_source` `status`), which no workflow posts once the guard is removed, and a missing status holds the merge (`conditions._guard`); only a missing `agent/approval` of source `approval` holds nothing.
+- Inline assessment: the three repositories carry `.github/a38.json` and `.github/pr-guard.json` on their default branch, which the gate reads wherever its environment switch is on.
+- Held runs: the pull requests that remove the guard also set `workflow_approval.enabled` and `lifecycle.auto_ready` false in their `.github/pr-guard.json`, so the gate is the only approver of their held runs, as in the six adopters.
+- Rollback (section 9): take a repository out of both lists once its guard workflows are back.

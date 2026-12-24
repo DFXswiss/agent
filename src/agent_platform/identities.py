@@ -43,6 +43,10 @@ open).
   own-identity agent, ADR-082), all in one `PUT /v1/github-identities/{id}` with `key {epoch, wraps}`; the key is
   dropped afterwards. One retry after `version_conflict` or `epoch_stale` (another admin wrote meanwhile) with a fresh
   list; when the record's version did not change, the conflict was the epoch and the hub's `detail.expected` names it.
+  The new epoch seals no other record of the organization again: while the organization holds its KAS login whose
+  author left (no reader of the organization's key any more), the hub refuses it with `409 conflict` `org_rotate_first`
+  and stores nothing (ADR-418 as amended on 2026-12-23); the tool answers `hub_refused` with reason `org_rotate_first`
+  and the organization (`org_id`), whose `next` names the rotation by an admin who stays.
 - `rewrap_own` (`github rewrap`, and after every rotation of `CK`, `credkey`): own non-primary records under an epoch
   older than the newest own `CK` are re-sealed under it (same ID, version + 1, author the actor), opened with the
   re-signer's rule (`agent_platform.resign`: also a record an agent of the user wrote before its successor replaced it,
@@ -100,6 +104,9 @@ USER, ORG = "user", "org"
 SCOPES = ("org", "wg")
 GITHUB_SETTINGS_URL = "https://github.com/settings/applications"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
+ROTATE_FIRST = "org_rotate_first"
+"""The hub's reason for a company write refused while the organization's KAS login has an author that left (module
+docstring)."""
 MAX_EPOCH = 2**31 - 1
 
 
@@ -577,6 +584,12 @@ def _store_once(
     except PlatformError as error:
         if error.fields.get("hub_error") in CONCURRENT:
             raise _Conflict(expected, _expected(error)) from None
+        if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == ROTATE_FIRST:
+            # the organization's KAS login has an author that left: a new epoch would leave it unreadable (ADR-418 as
+            # amended on 2026-12-23), so an admin who stays rotates the key first
+            raise PlatformError(
+                "hub_refused", hub_error="conflict", status=409, reason=ROTATE_FIRST, org_id=org
+            ) from None
         raise
     if answer.get("version") != expected + 1:
         raise unverified("response_invalid")

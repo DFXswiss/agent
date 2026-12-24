@@ -1,5 +1,5 @@
-"""Release approvals of DFXswiss/agent (ADR-1821 sections 3 to 6): two approvals with distinct approval keys on the
-release pull request `staging` -> `main` are the single merge order.
+"""Release approvals of DFXswiss/agent (ADR-1821 sections 3 to 6): one approval with an allowlisted approval key on the
+release pull request `staging` -> `main` is the single merge order (`gate.REQUIRED` distinct keys).
 
 `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, a person in the browser, never a session:
 `403 mode_needs_instruction`) takes `{target, seq, text, proposal_sig, credential_id, signature}`: the release text the
@@ -32,7 +32,7 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
    approval of the request has it yet (`key_used`);
 10. the device's mailbox of `target` holds the sealed signature entry of this key over this request, stored by the
     approving person (`409 conflict`, `signature_undelivered`, `delivered`): the device has its approval before the hub
-    counts it, so no merge is ordered unless both approvals were delivered by their own persons (the owner's order,
+    counts it, so no merge is ordered unless every counted approval was delivered by its own person (the owner's order,
     device first).
 
 A retry after a lost reply - the caller's stored approval of the same request with the same credential and exactly the
@@ -43,10 +43,10 @@ A request whose facts moved (`not_open`, `stale_*`) or that expired becomes `voi
 hub observes it (`stale.sweep`, the job `release.facts`), and here, as defence in depth, in its own commit before
 the refusal; it keeps its approvals (E-66) and never counts again; the next proposal is a new text with a new nonce.
 A stored approval counts only while its key is still allowlisted and its approval passkey still active (`_counts`, at
-every count); the approval that makes two distinct counting fingerprints creates, in the same transaction, the one merge
-request of ADR-1660 for exactly the text's pull request, base `main` and head (`merging.requests`, origin `release`,
-the approving person and grant, linked as `merge_request_id`), and the request is `ordered`; with fewer it stays
-`open` and another allowlisted key may approve.
+every count); the approval that makes `gate.REQUIRED` distinct counting fingerprints creates, in the same
+transaction, the one merge request of ADR-1660 for exactly the text's pull request, base `main` and head
+(`merging.requests`, origin `release`, the approving person and grant, linked as `merge_request_id`), and the request
+is `ordered`; with fewer it stays `open` and another allowlisted key may approve.
 
 The approval that orders the merge also releases the sealed device request `review` of its body, in the same
 transaction, to the central executor: the approving person's GitHub approval of exactly this commit through their own
@@ -58,8 +58,7 @@ again after fixing the cause, with a new gesture and while the text is valid and
 again, the stored approvals still count, a key that approved already adds none, and a new merge request is ordered in
 the place of the refused one (`review`, "Again after a failure"), so nobody waits for another proposal of the device.
 
-Every write is one `pr.release_approval` audit
-row with no text, signature or key.
+Every write is one `pr.release_approval` audit row with no text, signature or key.
 
 `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): the newest `SHOWN` requests of that pull request
 in the workgroup, newest first. Every route reads the hub's own tables only (ADR-1191).
@@ -390,8 +389,8 @@ def _insert_request(
 def _order(
     connection: Connection, row: tuple[Any, ...], release: Release, *, grant: UUID, user: UUID, now: datetime
 ) -> tuple[Any, ...]:
-    """The second approval's merge order (module docstring), in the caller's transaction; an order given again is keyed
-    by the refused merge request it follows."""
+    """The merge order of the approval that completes the count (module docstring), in the caller's transaction;
+    an order given again is keyed by the refused merge request it follows."""
     key = release.request_id[:48] if row[7] is None else cast(UUID, row[7]).hex
     merge = requests.insert_release(
         connection,

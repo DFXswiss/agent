@@ -3,7 +3,7 @@ the person who just approved it with their approval passkey, through that person
 
 Only the central executor carries it out (rule E-62): a device no valid central certificate names - every runner device,
 of the platform or of an organization - answers `failed` `forbidden` before it reads anything (`central.role.current`,
-as `model.check` in `central_models.handlers`). The hub offers and stores the request for a central executor only; this
+as the handlers of `central_models` do). The hub offers and stores the request for a central executor only; this
 is the executor's own check. Such an answer carries no outcome: an approval by hand at GitHub still counts.
 
 The body (`contracts/requests/github.release_review.request.json`) is `{text, signature, key}`: the release text, the

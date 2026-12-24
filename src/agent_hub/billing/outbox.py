@@ -58,7 +58,7 @@ from agent_hub.billing import mac as booked_mac
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.outbox.base import Handler, ItemContext, session_on_device
+from agent_hub.outbox.base import Handler, ItemContext, session_facts
 from agent_hub.outbox.bodies import RuntimeBody, UsageBody
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.outbox import platform_work
@@ -129,9 +129,12 @@ def attributed(item: ItemContext, task: UUID | None, person: str | None) -> str 
     consumption of a task only the user's agent wrote to belongs to the user (11-agent-access.md section 6)."""
     if person is None or task is None:
         return None
-    user = acting_user(item.connection, UUID(person))
-    found = item.connection.execute(PROMPT_OF_PERSON, (task, user, user)).fetchone()
-    return None if found is None else str(user)
+    key = (task, person)
+    if key not in item.persons:  # once per item: the charge and the token use of a `usage` item ask the same
+        user = acting_user(item.connection, UUID(person))
+        found = item.connection.execute(PROMPT_OF_PERSON, (task, user, user)).fetchone()
+        item.persons[key] = None if found is None else str(user)
+    return item.persons[key]
 
 
 def book(
@@ -182,8 +185,8 @@ def book(
 
 
 def platform_device(item: ItemContext) -> bool:
-    row = item.connection.execute("SELECT kind FROM hub.device WHERE id = %s", (item.device,)).fetchone()
-    return row is not None and row[0] == "platform"
+    """The pushing device is a platform device, from its row read once per push (`PushContext.device_row`)."""
+    return item.push.platform_device()
 
 
 def device_class(item: ItemContext) -> str | None:
@@ -200,25 +203,19 @@ def device_class(item: ItemContext) -> str | None:
 
 def book_tokens(item: ItemContext, body: UsageBody) -> None:
     """The token charge of one `usage` item (module docstring)."""
-    ids = session_on_device(item, body.session_id)
+    facts = session_facts(item, body.session_id)  # read once for the item's handlers (`session_facts`)
     if not platform_device(item):
         return
-    row = cast(
-        tuple[str | None, str | None, datetime],
-        item.connection.execute(
-            "SELECT model_access, model_id, created_at FROM hub.session WHERE id = %s", (ids[3],)
-        ).fetchone(),
-    )
-    access, session_model, created = row
-    origin = body.access_origin or ("platform" if platform_work(access, body.cost_basis) else "own")
+    ids = (facts.org_id, facts.wg_id, facts.task_id, facts.id)
+    origin = body.access_origin or ("platform" if platform_work(facts.model_access, body.cost_basis) else "own")
     if origin == "own":
         return
-    at = max(measured(item, body.at), created)  # a request is never older than its session
+    at = max(measured(item, body.at), facts.created_at)  # a request is never older than its session
     version = prices.in_force(item.connection, at)
     if version is None:
         return
     kind = origin
-    model = body.model or session_model
+    model = body.model or facts.model_id
     counts = {name: getattr(body.delta, name) for name in COUNTS}
     amount = prices.token_charge(version.prices, kind, model, counts)
     quantity = {**counts, "model": model, "access": kind}

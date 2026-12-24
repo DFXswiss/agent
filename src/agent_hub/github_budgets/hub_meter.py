@@ -13,8 +13,9 @@ other - a throttled pull reader makes auto-merge wait `read_throttled` (`agent_h
   2026-12-22). The exit gives the lane (`LANE_OF_EXIT`), and a request with the App's JWT, which S0 names under the
   resource `app`, counts for the App's own bucket under `core`, the resource GitHub names for it;
 - GitHub's word (`reading`): an answer's rate headers (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`),
-  limit, remaining and reset of one answer together (a later reset replaces the word, within a window the answer with
-  the most used keeps it, an earlier window, an incomplete word and a `401` change nothing);
+  limit, remaining and reset of one answer together (within a window the answer with the most used keeps it; of two
+  live windows, which GitHub keeps overlapping, the one with the most used; once the kept window ended a later reset
+  replaces the word; an ended earlier window, an incomplete word and a `401` change nothing);
 - the holds (`held`): a request the client's guard refused (`throttled`, never sent, so S0 never sees it) or GitHub
   refused for its rate limit (`rate_limited`): one held request of the lane and the seconds until the time the guard
   waits for.
@@ -39,7 +40,8 @@ run in the hub's jobs, and the job writes one transaction per pass (ADR-1191).
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from agent_hub import github_calls
@@ -133,8 +135,10 @@ def counted_lanes(now: Counted, before: Counted) -> dict[tuple[str, str], dict[s
 class Meter:
     """The meter of the hub process (module docstring); safe for the hub's threads and its event loop."""
 
-    def __init__(self, calls: github_calls.Calls | None = None) -> None:
+    def __init__(self, calls: github_calls.Calls | None = None, wall: Callable[[], float] = time.time) -> None:
         self._lock = threading.Lock()
+        self._wall = wall
+        """The wall clock that tells whether the window of a kept word has ended (`reading`)."""
         self._budgets: dict[tuple[str, str], _Budget] = {}
         self._known: set[tuple[str, str]] = set()
         self._calls = github_calls.CALLS if calls is None else calls
@@ -154,11 +158,15 @@ class Meter:
         reset: int | None,
     ) -> None:
         """GitHub's word of one answer (module docstring); nothing without an identity. Limit, remaining and reset are
-        one answer's and stay together, as an hour keeps its word with the highest consumption (`store._PEAK`): a later
-        window replaces the word, within the same window the answer that shows the most used (`limit - remaining`, the
-        lowest remaining while the limit stays) keeps it, and an earlier window or an answer without a whole word
-        changes nothing - so an hour's `used` never takes the limit of one answer and the remaining of another (Review 2
-        of 0070dd5)."""
+        one answer's and stay together, as an hour keeps its word with the highest consumption (`store._PEAK`): within
+        the same window the answer that shows the most used (`limit - remaining`, the lowest remaining while the limit
+        stays) keeps it, and an answer without a whole word changes nothing - so an hour's `used` never takes the limit
+        of one answer and the remaining of another (Review 2 of 0070dd5). GitHub keeps two overlapping windows of one
+        budget (observed, not documented by GitHub), both count the same calls, and its answers name either in turn; the
+        one that binds is the one with the most used. So while the kept word's window is live, a word of the other
+        window, earlier or later, replaces it only when that window is live too and shows more used (or as much with a
+        higher limit); once the kept word's window ended, a later window replaces it and an earlier one changes
+        nothing, as before."""
         if identity is None:
             return
         with self._lock:
@@ -169,10 +177,17 @@ class Meter:
                 return  # no whole word
             if not (0 < limit <= COUNT_MAX and 0 <= remaining <= COUNT_MAX and reset <= TIMESTAMP_MAX):
                 return
-            if budget.reset is None or budget.limit is None or budget.remaining is None or reset > budget.reset:
+            if budget.reset is None or budget.limit is None or budget.remaining is None:
                 budget.limit, budget.remaining, budget.reset = limit, remaining, reset
-            elif reset == budget.reset and limit - remaining >= budget.limit - budget.remaining:
-                budget.limit, budget.remaining = limit, remaining
+            elif reset == budget.reset:
+                if limit - remaining >= budget.limit - budget.remaining:
+                    budget.limit, budget.remaining = limit, remaining
+            elif budget.reset > self._wall():  # the kept window is live: the other one only when it binds
+                used, before = limit - remaining, budget.limit - budget.remaining
+                if reset > self._wall() and (used > before or (used == before and limit > budget.limit)):
+                    budget.limit, budget.remaining, budget.reset = limit, remaining, reset
+            elif reset > budget.reset:
+                budget.limit, budget.remaining, budget.reset = limit, remaining, reset
 
     def headers(
         self, identity: str | None, headers: Mapping[str, str], *, default: str, status: int | None = None

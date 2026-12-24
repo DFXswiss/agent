@@ -110,8 +110,8 @@ While the switch `work_vm_one_core` is on, the development VM keeps exactly one 
 
 ## Amendment of 2026-12-22 (ADR-2054)
 
-While the switch `work_vm_one_core_all` is on, the test VM of `test.run` has exactly one core as well, by the owner's decision of 2026-12-22 ([KONZEPT E-97](../KONZEPT.md#e-97), [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md)).
-A larger `cpus` or declaration of a test run is refused with `vm_size_invalid` before its VM starts.
+This amendment held the test VM of `test.run` to one core; that was a wrong reading of the owner's words, corrected on 2026-12-24: a test VM may have more cores ([KONZEPT E-97](../KONZEPT.md#e-97), [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md)).
+A test run without a named number gets exactly 1 core; it gets more only by an explicit number, in `cpus` or in the resource declaration of its command.
 The example of `test.run` in the harness rules names no `cpus` any more, so a copied example is valid whatever the switch says (section 4 above).
 
 ## Amendment of 2026-12-23 (ADR-552)

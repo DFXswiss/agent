@@ -95,6 +95,9 @@ operator and reason - to change the reason, resume and pause again).
 Each change writes an audit row (`device.pause`,
 `device.resume {since}`, actor: the operator).
 
+A production rollout closes devices by itself, for its release request ([platform-release.md §1.3](platform-release.md#13-closing-the-devices-and-proving-their-release)): the overview then shows `by` null and `release`.
+Closing such a device yourself takes it over, and the rollout does not open it any more.
+
 **What changes.**
 The scheduler reads the switch on every placement (every hub, also after a restart) and counts the
 device exactly as an offline device: no new task, no follow-up after a stop, no next attempt after a refusal, no

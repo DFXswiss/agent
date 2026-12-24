@@ -42,6 +42,8 @@ while it is open (attached for the session, detached at its end).
   header, not a query parameter: an older hub refuses unknown query parameters but ignores unknown headers.
 - The same request names the runner version of this release in the header `Agent-Runner-Version` (`RUNNER_VERSION`,
   KONZEPT E-89): the hub gives no work to a device whose runner is below the version it expects.
+- The same request names the commit of the release directory the daemon runs from in the header `Agent-Runner-Commit`
+  (`RELEASE_COMMIT`; left out by a runner outside one), so a production rollout can prove what the device runs.
 - The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
   which an admin's client writes once while the device has none and the web shows while no label is known.
@@ -53,6 +55,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from importlib import resources
@@ -78,6 +81,7 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
+COMMIT_HEADER = "Agent-Runner-Commit"
 FROZEN_VERSION = 11
 """The runner version the frozen raises reach (`agent_hub.device.runner_version.RAISES`, whose highest number it equals,
 a test): the raises up to it keep their numbers; every later raise is one file of `RAISES_DIR` (ADR-1299, amendment of
@@ -120,6 +124,29 @@ the device may hand a check to the hub, which a runner without that raise file i
 device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
 this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
 7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
+_RELEASE_DIRECTORY = re.compile(r"[0-9a-f]{40}")
+
+
+def release_commit(module: Path) -> str | None:
+    """The commit of the release directory `module` (this file) lies in, from its path alone: a release is the worktree
+    `<base>/releases/<commit>/` its code is imported from (`scripts/release/runner_update.py`); None for a runner
+    installed another way (a checkout, the own-device package)."""
+    checkout = module.resolve().parents[3]
+    if checkout.parent.name != "releases" or _RELEASE_DIRECTORY.fullmatch(checkout.name) is None:
+        return None
+    return checkout.name
+
+
+RELEASE_COMMIT = release_commit(Path(__file__))
+"""The commit of the release this daemon runs, read once at import: a later switch of the link `current` changes only
+what the next daemon runs. A fact the runner only reports (rule E-76)."""
+
+
+def commit_headers(commit: str | None) -> dict[str, str]:
+    """The header `Agent-Runner-Commit` (none without a commit)."""
+    return {} if commit is None else {COMMIT_HEADER: commit}
+
+
 FEATURES = (
     "run.placed",
     "log.admit",
@@ -754,6 +781,7 @@ class WsClient:
                     **signed.headers,
                     FEATURES_HEADER: ",".join(self.announced),
                     VERSION_HEADER: str(RUNNER_VERSION),
+                    **commit_headers(RELEASE_COMMIT),
                     **named,
                 }
                 async with self.connect(self.url, headers) as socket:

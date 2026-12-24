@@ -559,6 +559,9 @@
     "agent_runner.workvm.sshagent": {
       "READY_SECONDS": "transport"
     },
+    "agent_runner.workvm.resultfiles": {
+      "COLLECT_SECONDS": "transport"
+    },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
       "POLL_SECONDS": "transport"

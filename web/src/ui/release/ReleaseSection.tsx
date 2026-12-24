@@ -4,22 +4,23 @@
 // invalid), and only to a person with a live release grant of `dfxswiss/agent` into `main` in that workgroup
 // (`useReleaseGrant`, `opensReleaseFlow`).
 //
-// - Fewer than two registered approval keys: the two key steps inline (`ApprovalKeys`), nothing else; no other page.
+// - No registered approval key: the key step inline (`ApprovalKeys`), nothing else; no other page.
 // - Then the workgroup's deploy target `agent-core/agent-hub`, the newest proposal its device signed for exactly this
 //   pull request (opened with the reader key, the device's signature checked, the text parsed strictly as
-//   `dfx-agent-release-v1`), every line of it, the compare `base...head`, and 0/2, 1/2 or 2/2 as the hub counted it
+//   `dfx-agent-release-v1`), every line of it, the compare `base...head`, and the approval as the hub counted it
 //   (`GET release-approvals`). A request the hub voided in the background (a replaced head, base or tree, a closed pull
 //   request, its expiry; ADR-1821 section 6) is shown void with the hub's reason and takes no approval, without a
 //   write to find it out; so is an expired one the hub has not voided yet. The device's next proposal is a new
-//   request, shown at 0/2.
-// - One button per approval: the gesture of one registered approval key that has not approved this request, over
+//   request, shown without an approval.
+// - One button: the gesture of one registered approval key that has not approved this request, over
 //   exactly the shown text; the signature goes to the device's mailbox and to the hub, which verifies it again. The
-//   second valid approval with a distinct key is the merge order: the card then says that the hub merges now, with the
+//   valid approval is the merge order: the card then says that the hub merges now, with the
 //   merge request's state. There is no second round for a request, with one exception (section 7): when its merge
 //   request was refused only for want of the GitHub approval, the person fixes the named cause and approves the same
 //   request again with one gesture ("Approve again") while it is valid. The page never signs by itself, and a sign-in is
-//   never an approval. A key is "registered", never "ready", since nobody here confirms that it is allowlisted; and the
-//   page never says that two devices or two people are needed - two distinct keys are.
+//   never an approval. A key is "registered", never "ready", since nobody here confirms that it is allowlisted; a key
+//   the hub refused as not allowlisted gives way to the person's next registered key.
+// - Once a request is ordered, the steps of its rollout as the target reports them (`RolloutSteps`, section 11).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { listTargets } from '../../core/deploy/targets';
@@ -52,6 +53,7 @@ import type { DeepLinkHit } from '../../core/pulls/deeplink';
 import type { PullRef } from '../../core/pulls/address';
 import { mergeRequestsOn } from '../../core/work/features';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
+import { Disclosure } from '../calm/Disclosure';
 import { OverviewList } from '../calm/Overview';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -61,8 +63,9 @@ import type { RowProps } from '../lists/WindowedList';
 import { PersonName } from '../merges/parts';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
-import { ApprovalKeys } from './ApprovalKeys';
+import { ApprovalKeys, QUIET } from './ApprovalKeys';
 import { useReleaseGrant } from './ReleaseCard';
+import { RolloutSteps } from './RolloutSteps';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
 
@@ -233,6 +236,8 @@ function Flow({
     setView({ kind: 'loading' });
     setAttempt((value) => value + 1);
   }, []);
+  // reads again with the page as it stands: the key area keeps its own notice
+  const refresh = useCallback(() => setAttempt((value) => value + 1), []);
   useEffect(() => {
     let live = true;
     const read = async (): Promise<View> => {
@@ -258,13 +263,18 @@ function Flow({
       live = false;
     };
   }, [app, org, wg, number, attempt]);
-  // the key steps report their count after every read: two registered keys open the approval
+  // the key step reports its count after every read: a registered key opens the approval
   const keyCount = useCallback(
     (count: number) => {
       if (count >= REQUIRED_KEYS) reread();
     },
     [reread],
   );
+
+  // the keys passed over (credential IDs), the latest last: refused by the hub as not allowlisted, or set aside by the
+  // person with "Use another key"; the next registered key is offered before them
+  const [passed, setPassed] = useState<readonly string[]>([]);
+  const passOver = useCallback((id: string) => setPassed((list) => [...list.filter((item) => item !== id), id]), []);
 
   // the approval signed by the person's gesture and not yet taken by the hub: kept in memory, sent again unchanged
   const [kept, setKept] = useState<Signed | null>(null);
@@ -299,6 +309,8 @@ function Flow({
       if (!unclear(cause)) {
         // the hub refused: the same bytes would be refused again
         setKept(null);
+        const { credentialId } = failed.signed.key;
+        if (reason === 'key_not_allowlisted') passOver(credentialId);
         setNotice({ kind: 'error', code: requestErrorCode(cause), reason });
         return;
       }
@@ -363,7 +375,7 @@ function Flow({
       {view.kind === 'keys' && (
         <>
           <p className="m-0 text-sm text-gray-800">{t('release.approve.keys')}</p>
-          <ApprovalKeys onCount={keyCount} />
+          <ApprovalKeys needed={REQUIRED_KEYS} onCount={keyCount} />
         </>
       )}
       {view.kind === 'no_target' && (
@@ -387,12 +399,29 @@ function Flow({
           open={open}
           view={view}
           busy={busy}
+          passed={passed}
           kept={kept !== null && kept.proposal.request.requestId === view.proposal.request.requestId ? kept : null}
           onApprove={(key) => void give(view, key)}
+          onPassOver={(key) => {
+            setNotice(null);
+            passOver(key.credentialId);
+          }}
           onResend={(signed) => void resend(view, signed)}
         />
       )}
       {notice !== null && <NoticeLine notice={notice} />}
+      <RolloutSteps
+        org={org}
+        wg={wg}
+        number={number}
+        refresh={`${attempt} ${view.kind === 'ready' ? (view.approval?.state ?? '') : ''}`}
+      />
+      {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
+        // the keys stay in reach once one is registered: a further key replaces a lost one
+        <Disclosure summary={t('release.keys.title')} testId="release.approve.keys">
+          <ApprovalKeys needed={REQUIRED_KEYS} onAdded={refresh} />
+        </Disclosure>
+      )}
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
         <button type="button" className={BUTTON} onClick={reread} disabled={busy} data-testid="release.approve.reload">
           {t('release.approve.reload')}
@@ -535,19 +564,22 @@ function Ready({
   open,
   view,
   busy,
+  passed,
   kept,
   onApprove,
+  onPassOver,
   onResend,
 }: {
   readonly org: string;
   readonly open: boolean;
   readonly view: Extract<View, { kind: 'ready' }>;
   readonly busy: boolean;
+  readonly passed: readonly string[];
   readonly kept: Signed | null;
   readonly onApprove: (key: ApprovalKey) => void;
+  readonly onPassOver: (key: ApprovalKey) => void;
   readonly onResend: (signed: Signed) => void;
 }) {
-  const { app } = useAppEnv();
   const { t } = useI18n();
   const { proposal, approval, keys } = view;
   const { request } = proposal;
@@ -559,14 +591,20 @@ function Ready({
   // withholds the approval with its reason; it never relabels the hub's state or count
   const renews = renewable(approval);
   const withheld = state !== 'open' && !renews ? null : !open ? 'not_open' : proposal.expired ? 'expired' : null;
-  // open with two counting approvals but no merge order (a withdrawn key allowlisted again): the hub orders only with a
+  // open with enough counting approvals but no merge order (a withdrawn key allowlisted again): the hub orders only with a
   // new approval, so nothing more is asked of anyone here - only a fresh proposal of the device can be released
   const stalled = state === 'open' && count >= REQUIRED_KEYS;
   const offered = state === 'open' && withheld === null && !stalled;
-  // the merge was refused only for want of the GitHub approval: the same request takes one more approval
-  const again = renews && withheld === null ? againKey(keys, approval!) : null;
-  const unused = unusedKeys(keys, approval);
-  const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
+  // the merge was refused only for want of the GitHub approval: the same request takes one more approval, with a key
+  // not passed over yet, else the one passed over longest ago
+  const byPassed = (list: readonly ApprovalKey[]) =>
+    [...list].sort((a, b) => passed.indexOf(a.credentialId) - passed.indexOf(b.credentialId));
+  const fresh = keys.filter((key) => !passed.includes(key.credentialId));
+  const again = renews && withheld === null ? (againKey(fresh, approval!) ?? byPassed(keys)[0] ?? null) : null;
+  // the key to approve with: one not passed over yet, else the one passed over longest ago (an operator may have
+  // allowlisted a refused one since)
+  const usable = byPassed(unusedKeys(keys, approval));
+  const next = usable[0];
   const merge = approval?.mergeRequest ?? null;
   // the approvals the hub stored for this request (at most the hub's bound): one row each of the shared list
   const given = (approval?.approvals ?? []).map((item): Given => ({ ...item, org }));
@@ -601,7 +639,7 @@ function Ready({
         data-state={state}
       >
         <StateLabel
-          label={t('release.approve.count', { count: String(count) })}
+          label={t(count >= REQUIRED_KEYS ? 'release.approve.given' : 'release.approve.missing')}
           ring={state === 'ordered' ? 'done' : state === 'void' ? 'cancel' : 'wait'}
           code={state}
           wrap
@@ -671,17 +709,32 @@ function Ready({
           {busy ? t('release.approve.working') : t('release.approve.again')}
         </button>
       )}
-      {kept === null && offered && count < REQUIRED_KEYS && unused.length > 0 && (
+      {kept === null && offered && next !== undefined && (
         <button
           type="button"
           className={PRIMARY}
           disabled={busy}
-          onClick={() => onApprove(unused[0]!)}
+          onClick={() => onApprove(next)}
           data-testid="release.approve.give"
-          data-credential={unused[0]!.credentialId}
+          data-credential={next.credentialId}
         >
-          {busy ? t('release.approve.working') : t(mine ? 'release.approve.second' : 'release.approve.first')}
+          {busy ? t('release.approve.working') : t('release.approve.give')}
         </button>
+      )}
+      {kept === null && offered && next !== undefined && usable.length > 1 && (
+        // several keys: which one the button asks for, numbered as in the operator's details, and the way to another
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700">
+          <span data-testid="release.approve.key">{t('release.keys.item', { n: keys.indexOf(next) + 1 })}</span>
+          <button
+            type="button"
+            className={QUIET}
+            disabled={busy}
+            onClick={() => onPassOver(next)}
+            data-testid="release.approve.other_key"
+          >
+            {t('release.approve.other_key')}
+          </button>
+        </div>
       )}
     </>
   );

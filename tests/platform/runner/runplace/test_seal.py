@@ -174,3 +174,26 @@ def test_a_result_that_is_no_object_is_refused() -> None:
     source = X25519PrivateKey.generate()
     sealed = hpke.seal(source.public_key().public_bytes_raw(), seal._result_info(fields()), body_json({"result": [1]}))
     refused("header_invalid", seal.open_result, source, fields(), sealed)
+
+
+def test_the_result_files_of_an_order_and_their_transfer() -> None:
+    """ADR-2488: `files` is optional in an order and checked when it is there; so are the transfer's keys."""
+    target = X25519PrivateKey.generate()
+    asked = {"paths": ["out"], "max_files": 5, "max_bytes": 100}
+    raw = target.public_key().public_bytes_raw()
+    sealed = seal.seal_order(raw, fields(), order(b"data", seal.new_key(), files=asked))
+    assert seal.open_order(target, fields(), sealed)["files"] == asked
+    wrong: Any
+    for wrong in (
+        [],
+        {**asked, "more": 1},
+        {**asked, "paths": "out"},
+        {**asked, "paths": [1]},
+        {**asked, "max_files": 0},
+    ):
+        with pytest.raises(CryptoError):
+            seal.seal_order(raw, fields(), order(b"data", seal.new_key(), files=wrong))
+    key = seal.new_key()
+    whole = {"key": b64u_encode(key), "archive": workspace(b"data")}
+    assert seal.check_transfer(whole) == (key, workspace(b"data"))
+    refused("header_invalid", seal.check_transfer, {"key": b64u_encode(key)})

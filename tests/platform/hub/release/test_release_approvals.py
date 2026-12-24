@@ -34,6 +34,8 @@ from tests.platform.hub.release.support import (
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.workitems.support import second_wg
 
+pytestmark = pytest.mark.usefixtures("two_keys")
+
 
 def _merge_requests(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
     return checkpoints.outbox.desk.rows(

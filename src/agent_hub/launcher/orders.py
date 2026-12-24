@@ -185,6 +185,15 @@ def platform_device(connection: Connection, device: UUID) -> bool:
     return row is not None and bool(row[0])
 
 
+def lock_queue(connection: Connection, device: UUID | str) -> bool:
+    """The device's queue lock of `enqueue` in the caller's transaction, taken only when free (the lock is re-entrant
+    within the transaction, so `enqueue` takes it again at once); False while another producer queues for the device.
+    A producer that must look at the device's queued orders before it queues one (`agent_hub.images.store._deletes`:
+    no delete of an image a queued start names) looks under it, so no order of another producer comes between."""
+    row = connection.execute(_LOCK, (device,)).fetchone()
+    return row is not None and bool(row[0])
+
+
 def checked_params(kind: str, params: Mapping[str, Any]) -> dict[str, Any]:
     """The parameters of an order of `kind` as a producer names them, checked by the contract (`models.PARAMS`) with
     the hub's `RESERVE_GIB` for a start, and returned without it (it is set when the order is served, `Order.params`);
