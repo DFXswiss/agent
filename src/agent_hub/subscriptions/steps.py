@@ -15,8 +15,9 @@ the read cuts at `until` will be the same function at `until` (slice 3).
   (without one: the end of the step that holds this one), each with the newest of these samples before its end - the
   only steps this sample can change, the gap after the sample before included, whose steps that sample wrote only up to
   the step that held it. A row takes only a sample that is not older than the one it holds (`UPSERT_RECORD`), and the
-  same sample with the same figures rewrites no row. No step older than its length keeps (`KEPT`, from the sample's
-  time) is written, and the record's steps older than that are removed (`EXPIRED_RECORD`).
+  same sample with the same figures rewrites no row. No step older than its length keeps (`KEPT`, from the time of
+  the record and owner's newest sample, `RECORD_LAST`, so a late sample writes at most 1,352 steps whatever its age)
+  is written, and the record's steps older than that are removed (`EXPIRED_RECORD`).
 - `write_file(connection, device, label, at, entry, replaced=...)`: the same per device and token file
   (`hub.operator_step`), with the read sample before it as well (a read sample beats a newer one never read) and the
   next read sample as the end of a read one's steps - without one, the step of the file's newest sample, as a read
@@ -109,6 +110,14 @@ RECORD_AFTER = (
 )
 """The record and owner's next sample after the bucket of `at`: where the steps of the sample end (one probe of one row
 of the same index)."""
+RECORD_LAST = (
+    "SELECT p.at FROM (SELECT s.credential_id, s.owner_id, s.at FROM hub.subscription_sample s"
+    " WHERE (s.credential_id, s.owner_id) <= (%(id)s, %(owner)s)"
+    " ORDER BY s.credential_id DESC, s.owner_id DESC, s.bucket DESC LIMIT 1) p"
+    " WHERE p.credential_id = %(id)s AND p.owner_id = %(owner)s"
+)
+"""The record and owner's newest sample, from which the steps they keep count (one probe of one row of the same
+index), read for a sample with a later one."""
 FILE_BEFORE = (
     "SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = %(device)s AND o.label = %(label)s"
     " AND o.bucket <= %(bucket)s AND o.at < %(at)s ORDER BY o.device_id DESC, o.label DESC, o.bucket DESC LIMIT 1"
@@ -337,8 +346,13 @@ def write_record(
     params = {"id": credential, "owner": owner, "at": at, "bucket": bucket_start(at)}
     before = connection.execute(RECORD_BEFORE, params).fetchone()
     after = connection.execute(RECORD_AFTER, params).fetchone()
-    rows = record_rows(before, at, values, None if after is None else after[0], horizon=at)
-    connection.execute(EXPIRED_RECORD, {"id": credential, **_expired(at)})
+    newest = at
+    if after is not None:
+        # a late sample: the steps the record and owner keep count from their newest sample
+        found = connection.execute(RECORD_LAST, params).fetchone()
+        newest = max(at, found[0]) if found is not None else at
+    rows = record_rows(before, at, values, None if after is None else after[0], horizon=newest)
+    connection.execute(EXPIRED_RECORD, {"id": credential, **_expired(newest)})
     connection.execute(UPSERT_RECORD, {"id": credential, "owner": owner, **rows})
 
 
@@ -402,15 +416,17 @@ def write_file(
     if before is not None and before[1]["fetched_at"] is None:
         before_read = connection.execute(FILE_BEFORE_READ, params).fetchone()
     after = connection.execute(FILE_AFTER_READ if read else FILE_AFTER, params).fetchone()
-    top = None
-    if read and after is None:
-        # no later read sample: this one is what `FileSeries.before` gives at every later step end, also over newer
-        # samples never read, up to the step of the newest sample
-        newest = connection.execute(FILE_LAST, params).fetchone()
-        top = max(_ms(at), _ms(newest[0])) if newest is not None else None
+    newest = at
+    if read or after is not None:
+        # a newer sample may exist: the steps the file keeps count from its newest sample
+        found = connection.execute(FILE_LAST, params).fetchone()
+        newest = max(at, found[0]) if found is not None else at
+    # without a later read sample, a read one is what `FileSeries.before` gives at every later step end, also over
+    # newer samples never read, up to the step of the newest sample
+    top = _ms(newest) if read and after is None else None
     after_at = None if after is None else after[0]
-    rows = file_rows(before, before_read, at, entry, after_at, horizon=at, top=top)
-    connection.execute(EXPIRED_FILE, {"device": device, "label": label, **_expired(at)})
+    rows = file_rows(before, before_read, at, entry, after_at, horizon=newest, top=top)
+    connection.execute(EXPIRED_FILE, {"device": device, "label": label, **_expired(newest)})
     connection.execute(UPSERT_FILE, {"device": device, "label": label, **rows})
     if replaced is not None:
         _reset_held(connection, params, replaced, before_read)
