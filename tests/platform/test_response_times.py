@@ -61,6 +61,25 @@ def test_an_older_or_equally_old_measurement_never_replaces_a_row(tmp_path: Path
     assert text == held
 
 
+def test_times_compare_at_the_milliseconds_the_file_keeps(tmp_path: Path) -> None:
+    """Review 1 of #2507 at 38862a2d: a line older than the row but in its millisecond never replaces it, and a
+    second feed of such a line reports nothing replaced."""
+    held = HEADER + "GET /v1/config,18.0,2026-12-24T08:58:08.537Z\n"
+    older = line("2026-12-24T08:58:08.537999999Z", "GET", "/v1/config", "1.0")
+    code, text, _ = run(tmp_path, held, older)
+    assert code == 0
+    assert text == held
+
+
+def test_of_two_lines_of_the_same_time_the_first_stays(tmp_path: Path) -> None:
+    lines = (
+        line("2026-12-24T10:00:00.100Z", "GET", "/v1/me", "3.0"),
+        line("2026-12-24T10:00:00.100400Z", "GET", "/v1/me", "4.0"),
+    )
+    _, text, _ = run(tmp_path, None, *lines)
+    assert text == HEADER + "GET /v1/me,3.0,2026-12-24T10:00:00.100Z\n"
+
+
 def test_the_newest_line_of_an_endpoint_wins_whatever_the_order_of_the_input(tmp_path: Path) -> None:
     lines = (
         line("2026-12-24T10:00:02.000Z", "GET", "/v1/me", "3.0"),

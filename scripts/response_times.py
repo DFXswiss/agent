@@ -57,7 +57,7 @@ class Row(NamedTuple):
 
 def timestamp(text: str) -> datetime | None:
     """The UTC time of an ISO-8601 timestamp with a time zone (`Z` or an offset), else None; digits of the fraction
-    beyond microseconds are cut."""
+    beyond milliseconds are cut."""
     text = FRACTION.sub(lambda found: "." + found.group(1)[:6], text, count=1)
     try:
         moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
@@ -65,7 +65,8 @@ def timestamp(text: str) -> datetime | None:
         return None
     if moment.tzinfo is None:
         return None
-    return moment.astimezone(UTC)
+    # the file keeps milliseconds, so times compare at milliseconds: an older line of the same millisecond never wins
+    return moment.astimezone(UTC).replace(microsecond=moment.microsecond // 1000 * 1000)
 
 
 def written(moment: datetime) -> str:
