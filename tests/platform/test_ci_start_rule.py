@@ -7221,7 +7221,7 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
     nothing these checks read runs only the Python checks of the E2E harness (`WEB_STATIC_SKIP`,
     `test_the_web_checks_run_for_their_paths_and_fail_closed` runs the part). A push run skips it: only light
     checks run automatically (owner decision of 2026-12-22, ADR-1998), and platform-web.yml runs them in an ordered
-    run of the heavy suites, whose result the releases require (ADR-2559). The push run of `static` runs Python lint
+    run of the heavy suites, whose result main requires (ADR-2559). The push run of `static` runs Python lint
     and types alone, the same work as on every other event."""
     steps = _pr_check_steps()
     step = _web_static_step()

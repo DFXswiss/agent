@@ -9,8 +9,8 @@
 # ADR-863, ADR-889: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh
 # workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request
 # event, no label (also not the label `ci`), no ready for review, no Review 1 comment and no push starts it, and none of
-# them starts a gate job either. The results a release needs come from an ordered run of all heavy suites on develop,
-# which calls this one (heavy-results.yml, ADR-2559).
+# them starts a gate job either. The results the release into main needs come from an ordered run of all heavy suites on
+# develop, which calls this one (heavy-results.yml), or singly from the pull request that touches a test (ADR-2559).
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel.
 #
 # A manual run is no pull request event, so `plan` (scripts/ci_plan.py over scripts/affected_tests.py) selects
@@ -22,7 +22,8 @@
 # `timing`; its other tests run in no part. Every other file runs in the job `realhub`, whose command and two workers are
 # those of a shard. An input of blanks alone fails in `plan`. Every limit holds in both. Such a run is no result
 # of the suite: `combine` fails in it, because the shards did not run, it posts no commit status, and its jobs give no
-# row of the result file (scripts/last_test_results.py). Its red check runs stay on the commit it ran on, so that commit is never a pull request's head.
+# row of the result file (scripts/last_test_results.py). Its red check runs stay on the commit it ran on, so that commit
+# is never a pull request's head.
 name: platform-runner
 # a storage comparison has a title of its own, so nobody takes it for a run of the suite
 run-name: ${{ inputs.storage_comparison && 'platform-runner storage comparison' || 'platform-runner' }}
