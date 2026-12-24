@@ -58,6 +58,10 @@ member in stream mode (`tarfile` `r|`, extended headers capped by `tarsafe.Cappe
   no member `.` or `./`), no excluded or skipped entry, the listed file present - or it is refused (`manifest_invalid`)
   before anything is written.
 
+`write_export(out, pieces)` writes a tar in the form of a guest export from pieces of other archives or from bytes, and
+`scan_export` answers a checked export with its data offsets: the archive of a run's result files and the workspace
+with the files of earlier runs (`workvm.resultfiles`, ADR-2488).
+
 Errors are `RunnerError` with the closed codes of `ERROR_CODES`: `workvm_sync_invalid` (name `archive_invalid`,
 `path_invalid`, `manifest_invalid`, `content_mismatch`, `prefix_invalid`) and `workvm_sync_too_large` (name
 `size_exceeded`).
@@ -65,6 +69,7 @@ Errors are `RunnerError` with the closed codes of `ERROR_CODES`: `workvm_sync_in
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -379,6 +384,55 @@ def read_files(tar_path: Path | str, paths: Sequence[str], limit: int) -> dict[s
 def is_git(path: str) -> bool:
     """A path with a `.git` segment (never exported nor mirrored)."""
     return _git(path)
+
+
+def scan_export(tar_path: Path | str) -> tuple[Export, dict[str, int]]:
+    """The checked export and the data offset of every file the archive holds."""
+    return _scan_export(tar_path)
+
+
+@dataclass(frozen=True)
+class Piece:
+    """One file of an export to write: its bytes, or where they lie in another archive."""
+
+    path: str
+    entry: FileEntry
+    source: Path | bytes
+    offset: int = 0
+
+
+def piece(path: str, data: bytes, *, mode: str | None) -> Piece:
+    """The piece of a file made here."""
+    return Piece(path, FileEntry(len(data), hashlib.sha256(data).hexdigest(), mode), data)
+
+
+def write_export(
+    out_path: Path | str, pieces: Sequence[Piece], *, skipped: Sequence[Mapping[str, str]] = (), excluded: int = 0
+) -> None:
+    """Write `pieces` as a tar in the form `read_export` checks; a piece whose bytes are not those of its entry is
+    `content_mismatch`, more than `MAX_BYTES` or `MAX_ENTRIES` is refused (`TOO_LARGE`) before anything is written."""
+    if len(pieces) > MAX_ENTRIES or sum(item.entry.size for item in pieces) > MAX_BYTES:
+        raise _too_large()
+    files = [
+        {"path": item.path, "size": item.entry.size, "sha256": item.entry.sha256}
+        | ({} if item.entry.mode is None else {"mode": item.entry.mode})
+        for item in pieces
+    ]
+    counted = {"excluded": excluded} if excluded else {}
+    manifest = _json_bytes({"files": files, "skipped": [dict(item) for item in skipped], **counted})
+    with contextlib.ExitStack() as opened:
+        sources: dict[Path, BinaryIO] = {}
+        for item in pieces:
+            if isinstance(item.source, Path) and item.source not in sources:
+                sources[item.source] = opened.enter_context(sealfile.open_read(item.source))
+        out = opened.enter_context(sealfile.open_write(out_path))
+        archive = opened.enter_context(tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT))
+        head = _info(EXPORT_MANIFEST, file=True, size=len(manifest), mode=MERGE_FILE_MODE, mtime=0)
+        archive.addfile(head, io.BytesIO(manifest))
+        for item in pieces:
+            info = _info(item.path, file=True, size=item.entry.size, mode=MERGE_FILE_MODE, mtime=0)
+            source = sources[item.source] if isinstance(item.source, Path) else io.BytesIO(item.source)
+            _copy_member(archive, source, info, item.offset, item.entry.sha256)
 
 
 # -- to_vm ---------------------------------------------------------------------------------------------------------

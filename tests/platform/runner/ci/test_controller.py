@@ -129,6 +129,14 @@ class FakeLink:
         self.fits: dict[int, bool] = {}
         self.first: dict[str, bool] = {}
         """The answer of `review` per head (default: the Review 1 comment was posted)."""
+        self.records = False
+        """Whether `review` answers that the review records decide (docs/platform/pull-request-records.md)."""
+        self.unread: str | None = None
+        """The reason `review` names for a hub answer the runner could not read (with `records`)."""
+        self.record = "missing"
+        """What `review` names of a head's record that does not count (with `records`; `area.record_of`)."""
+        self.action: bool | None = None
+        """What `starts` relays as `action` (the hub offers the start of checks); None: an answer without it."""
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.audits: list[dict[str, Any]] = []
         self.fail: dict[str, list[Exception]] = {}
@@ -141,6 +149,16 @@ class FakeLink:
         """The cores the runner gives a body that names `cpus` or a former `size`."""
         return int(body["cpus"]) if "cpus" in body else vm_size.from_old_name(str(body["size"]), self.vm_class)
 
+    def review(self, sha: str) -> dict[str, Any]:
+        """The answer of `review`: the comments decide (`first` per head), or the records with their count or the
+        reason a hub answer could not be read."""
+        first = self.first.get(sha, True)
+        if not self.records:
+            return {"first": first}
+        if self.unread is not None:
+            return {"first": False, "records": True, "record": "unread", "unread": self.unread}
+        return {"first": first, "records": True, "record": "clean" if first else self.record}
+
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
         self.calls.append((op, body))
         failing = self.fail.get(op)
@@ -152,7 +170,7 @@ class FakeLink:
         if op == "capacity":
             return {"fits": self.fits.get(self.cores(body), True)}
         if op == "review":
-            return {"first": self.first.get(body["sha"], True)}
+            return self.review(body["sha"])
         if op == "check":
             self.next_check += 1
             check_id = f"ck-{self.next_check:012x}"
@@ -164,7 +182,8 @@ class FakeLink:
             self.audits.append(body)
         if op == "report" and TIME.fullmatch(str(body.get("queued_at"))) is None:
             raise LinkRefused("request_invalid")  # as the runner's area refuses it (`area.TIME`)
-        return {}
+        # `starts` relays `action` only where a test names it; otherwise an answer without it, as an older runner's
+        return {"starts": [], "action": self.action} if op == "starts" and self.action is not None else {}
 
     def ops(self, name: str) -> list[dict[str, Any]]:
         return [body for op, body in self.calls if op == name]
@@ -1055,7 +1074,7 @@ def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> N
     _tick(control)
     assert link.ops("check") == []
     assert link.ops("capacity") == []
-    assert link.ops("review") == [{"repo": REPO, "sha": SHA}]  # once per tick for the head, not per check
+    assert link.ops("review") == [{"repo": REPO, "sha": SHA, "number": 7}]  # once per tick for the head, not per check
     assert _statuses(github, "agent/unit") == [("pending", "queued"), ("pending", HELD)]
     assert control.metrics.held == 2
     link.fail["review"] = [LinkDown("x")]
@@ -1073,13 +1092,14 @@ def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> N
     assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: {ROOM_4} since {SINCE}")
     reviews = len(link.ops("review"))
     _tick(control, poll=False)
-    assert len(link.ops("review")) == reviews  # a head with its Review 1 is not asked again
+    assert len(link.ops("review")) == reviews + 1  # every start asks the runner afresh (#2345); GitHub is not read
+    assert github.reviews == [(7, SHA)]
     text = control.metrics.render(list(control.heads.values()), 100.0)
     assert "agent_ci_checks_held_total 4" in text
     github.open = [Pull(7, NEW, "develop")]
     link.first[NEW] = False
     _tick(control)
-    assert link.ops("review")[-1] == {"repo": REPO, "sha": NEW}
+    assert link.ops("review")[-1] == {"repo": REPO, "sha": NEW, "number": 7}
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
 
 

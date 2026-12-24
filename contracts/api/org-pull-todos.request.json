@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pull-todos.request.json",
+  "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos request",
+  "description": "query parameters: before, the ID of the last to-do of the page before (next_before)",
+  "type": "object",
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "additionalProperties": false
+}

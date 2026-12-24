@@ -2,6 +2,24 @@
 // the first load (`Badge.tsx`) and the lazily loaded count of Home's card "Waiting for you" (`WaitingBadge.tsx`).
 import { badgeText } from '../../../core/attention/view';
 
+/**
+ * The mark of an entry whose number the hub is counting again (KEPT-COUNTS `counting`): no number, so neither an
+ * earlier one nor the nothing of zero. A grey dash on the badge's pill, the dash every figure shows that is not known
+ * yet (the counters, Home's tiles), never red; the counters' note (`CountingNote`) as its title and for screen readers.
+ */
+export function PendingCount({ phrase }: { readonly phrase: string }) {
+  return (
+    <span
+      className="ml-1 inline-flex h-[18px] min-w-5 items-center justify-center rounded-full border border-gray-400 bg-white px-1.5 font-mono text-[11px] font-semibold leading-none text-gray-600"
+      title={phrase}
+      data-testid="shell.badge.attention.counting"
+    >
+      <span aria-hidden="true">–</span>
+      <span className="sr-only">{phrase}</span>
+    </span>
+  );
+}
+
 /** The red count of an entry: the number, its phrase for screen readers; nothing while the number is zero. */
 export function RedCount({ count, phrase }: { readonly count: number; readonly phrase: string }) {
   if (count === 0) return null;

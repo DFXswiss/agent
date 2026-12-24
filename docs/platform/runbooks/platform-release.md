@@ -61,6 +61,7 @@ production the operator decides the next attempt, and every attempt needs the ap
     A broken connection can give `failed owner` or `failed checksum` once, so the commit is tried again on the next run and marked only when the same `failed <step>` repeats (then an alert).
     Where to look: `failed checksum` (the image lacks an applied migration, or a name or checksum differs) and `failed files: <rule>: <file> ...` (the image's migration files; the line names the rule and every file that breaks it, both files of a duplicate number): the commit, fixed by a new commit, never on the host; `failed config`: a variable of the host, or the new image's libpq is too old;
     `failed owner`: the owner connection or role, the host or the database
+    The plan runs no migration, so a migration's own refusal (`failed migrate: <message>`, SQLSTATE `HM001`) shows only in the step that applies the migrations: its message names the tables and counts a person settles before the migration can run.
 - #: 3
   - Step: only with a pending migration: a restore point, the physical copy of the running database (ADR-618 section 1)
   - Red means: nothing changed; the commit is not marked.
@@ -362,6 +363,7 @@ the administrator the release command signs in as (`sudo` names them), into the 
 there is not the pin `<V>` of the release's `images/versions.json` or, on a device of the legacy path (its login
 browser `<runner home>/ms-playwright` exists), when there is none - the plan then says `host=do` for that device
 alone; a stripped device without it stays without (`claude=absent`, rule E-62).
+The hub host has no npm: there the step writes the pinned native package to `/usr/local/bin/claude` instead ([central-executor.md §12](central-executor.md#12-update-with-every-release)).
 A host part that is red after a failed image build with exit 4 as well is named on its own line `release.host state=red reason=<reason>`, and the build's failure stays the red line.
 A host red with another exit code after a failed image build is the red line instead.
 A device has work VMs when the daemon's settings carry the retired quota setting or the volume of the slot homes is mounted at `/var/agent-workvm`; the release builds the work image and installs the work VM host part on both, never with a quota (#1855).
@@ -527,7 +529,13 @@ The daily backup and the organization exports
   - Action: read the install's lines in `/var/log/agent-runner-release.log` and act as work-vms.md §3 says for its reason; the next release that changes the device runs it again
 - Line: `reason=claude_pin_unreadable` / `claude_admin_unknown` / `claude_install` (phase `images`, exit 4)
   - Meaning: the release's `images/versions.json` names no version; `sudo` named no administrator (the release command signs in as root); or `npm install -g` failed or left another version in the daemon's `PATH`
-  - Action: the runner and the golden run; doctor warns `login_cli version_mismatch` until the next release installs it - sign in as an administrator, check `npm` in the daemon's `PATH` (runner-installation.md §1)
+  - Action: the runner and the golden run; doctor warns `login_cli version_mismatch` until the next release installs it - sign in as an administrator, check `npm` in the daemon's `PATH` (runner-installation.md §1).
+    The line before it says which: `release.host claude_install_output <npm's last output>` when `npm install -g` ended red, `release.host claude_found=<path|none> version=<version|none> wanted=<pin>` when the install ended green and the program the daemon's `PATH` finds first is another one (on the hub host the install goes to `/usr/local/bin/claude`, the first directory of the unit's `PATH`).
+  - On the hub host, which has no npm and takes the pinned native package ([central-executor.md §12](central-executor.md#12-update-with-every-release)): `claude_pin_unreadable` also means that `images/versions.json` names no `https` address or no SHA-256 of that package.
+    `claude_install_output` then holds what the new program answered instead of the pinned version, or the error of the write (`<error> errno=<n>`, for example a full disk); the program that was there stays, so free the disk or correct the pin and release again
+- Line: `reason=claude_download` / `claude_digest` / `claude_archive` (phase `images`, exit 4, the hub host only)
+  - Meaning: the native package `images/versions.json` pins could not be downloaded, is not the pinned one, or holds no program; the program that was there stays
+  - Action: the new runner runs; check the host's way to the package's address, or the pin of the release, then release again
 - Line: `reason=unexpected_<error>`
   - Meaning: a fault of the script or the device
   - Action: exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (after a green switch, in `all` or in `images`/`cleanup` while `current` is the release): the new release runs - run `images` and `cleanup` again on their own

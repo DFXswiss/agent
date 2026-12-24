@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from agent_cli import preconditions
+from agent_cli import coordinator_a38, preconditions
 from agent_cli.a38_guard import status_context_enforce
 from agent_cli.a38_review import (
     COMPLIANCE_PROMPT,
@@ -584,6 +584,75 @@ def test_unchanged_head_after_a_blocking_comment_reviews_the_rejected_dimension_
     assert parse_review_block(passing["payload"]["body"])["blocks_merge"] is False
     assert second["blocks_merge"] is False
     assert checkpoint(store, tid)["phase"] == "ci"
+
+
+def _validate_counted(body: str, head: str) -> dict[str, Any]:
+    """The guard's checks of a Review 2 comment while the switch finding_classes is on (ADR-2294)."""
+    declaration = parse_review_block(body)
+    assert validate_declaration(declaration, head=head, markdown_only=False, rules_bound=True, classes=True) == []
+    assert validate_visible(body, int(declaration["passes"]), classes=True) == []
+    assert validate_review_record(body, declaration, rules_bound=True) == []
+    return declaration
+
+
+def test_the_second_comment_counts_merge_blockers_while_the_switch_is_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The production incident of 2026-12-24 (ADR-2294): while the hub's switch finding_classes is on, the hub refuses
+    a Review 2 block that names `blocks_merge`, so the coordinator writes `merge_blockers` equal to `defects`."""
+    store, worker, fake = env(tmp_path, monkeypatch)
+    monkeypatch.setattr(coordinator_a38, "_FINDING_CLASSES", [True])
+    tid = "30000000-0000-4000-8000-000000000011"
+    task = seed_model_task(
+        store, worker, fake, tid, phase="a38_second_comment",
+        second={"quality": ("approved", None), "logic": ("approved", None)}, second_review_passes=1,
+    )
+    assert phase_second_comment(store, worker, task, fake) == [f"second A38 review comment posted on {fake.head[:7]}"]
+    body = comments(store)[0]["payload"]["body"]
+    assert "No defects." in body and '"merge_blockers":0' in body and '"defects":0' in body
+    assert "blocks_merge" not in body
+    assert _validate_counted(body, fake.head)["merge_blockers"] == 0
+    c = checkpoint(store, tid)
+    assert c["a38"]["second_comment"]["blocks_merge"] is False and c["phase"] == "ci"
+
+
+def test_a_blocking_second_comment_counts_its_defects_as_merge_blockers_while_the_switch_is_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, worker, fake = env(tmp_path, monkeypatch)
+    monkeypatch.setattr(coordinator_a38, "_FINDING_CLASSES", [True])
+    tid = "30000000-0000-4000-8000-000000000012"
+    task = seed_model_task(
+        store, worker, fake, tid, phase="a38_second_comment",
+        second={"quality": ("rejected", "Q-FINDING in the widget"), "logic": ("approved", None)},
+        first_comment={"head": fake.head},
+    )
+    assert phase_second_comment(store, worker, task, fake) == [
+        f"blocking second A38 review comment posted on {fake.head[:7]}; routing to implementer"
+    ]
+    body = comments(store)[0]["payload"]["body"]
+    assert "There are defects that must be fixed." in body
+    assert '"merge_blockers":1' in body and '"defects":1' in body and "blocks_merge" not in body
+    _validate_counted(body, fake.head)
+    c = checkpoint(store, tid)
+    assert c["a38"]["second_comment"]["blocks_merge"] is True and c["phase"] == "implement"
+
+
+def test_the_merge_signal_of_a_second_block_follows_the_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Off: the boolean `blocks_merge`. On: `merge_blockers` equal to `defects`; defects that do not block the merge
+    (a reviewer's mail with `blocks_merge` false) are to-dos of the review, so the block counts none."""
+    monkeypatch.setattr(coordinator_a38, "_FINDING_CLASSES", [False])
+    assert coordinator_a38._second_signal(2, True) == (2, {"blocks_merge": True})
+    assert coordinator_a38._second_signal(2, False) == (2, {"blocks_merge": False})
+    coordinator_a38.set_finding_classes(True)
+    assert coordinator_a38._second_signal(2, True) == (2, {"merge_blockers": 2})
+    assert coordinator_a38._second_signal(2, False) == (0, {"merge_blockers": 0})
+    assert coordinator_a38._second_signal(0, False) == (0, {"merge_blockers": 0})
+    blocks = coordinator_a38._declared_blocks
+    assert (blocks({"merge_blockers": 1}), blocks({"merge_blockers": 0})) == (True, False)
+    assert (blocks({"blocks_merge": True}), blocks({"blocks_merge": False})) == (True, False)
+    assert blocks({}) is None
+    assert blocks({"merge_blockers": True, "blocks_merge": False}) is False  # a boolean is no count
 
 
 def test_findings_cannot_break_the_review_format(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1526,7 +1595,7 @@ def test_render_refuses_a_record_that_does_not_render_and_a_comment_too_long(mon
         with pytest.raises(CoordinatorError, match="A38 review comment validation failed: record broken"):
             _render_review_comment(task, _declaration(), rules_bound=True)
     with monkeypatch.context() as patched:
-        patched.setattr(coordinator_a38, "validate_visible", lambda _body, _passes: ["visible broken"])
+        patched.setattr(coordinator_a38, "validate_visible", lambda _body, _passes, **_switch: ["visible broken"])
         with pytest.raises(CoordinatorError, match="A38 review comment validation failed: visible broken"):
             _render_review_comment(task, _declaration(), rules_bound=True)
     monkeypatch.setattr(coordinator_a38, "GITHUB_COMMENT_LIMIT", 100)

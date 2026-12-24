@@ -16,7 +16,8 @@ module names the sessions of each occasion:
   owner's live sessions (an own record serves nobody else), and for a further subscription the sessions on that
   record and - because a record that works again or a new one may serve them - the sessions that wait or have no
   access in an organization the one rule releases it for (`released_in`; a session that waits elsewhere is left to
-  `review`).
+  `review`) - with the switch `admin_private_accesses` also in an admin's private organization served for such an
+  organization (ADR-1907, `shared.admin_orgs_of` and `shared.admin_private_of`; the same for `unserved`).
   For a further subscription the record's write is also the change of its release
   (ADR-788 section 4: the use is sealed in the record and mirrored with it, trigger `release`): a session on a
   subscription that is no longer released for its organization is moved at once. A stored own subscription ends the
@@ -65,7 +66,7 @@ go to `notices`, which the caller publishes after its commit.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -74,6 +75,7 @@ import psycopg
 
 from agent_hub.config import HubConfig
 from agent_hub.credentials import records
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.models import access, limits, moves
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification, publish_rows
@@ -81,7 +83,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings as bound
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
-from agent_hub.subscriptions.shared import released_in
+from agent_hub.subscriptions.shared import admin_orgs_of, admin_private_of, released_in
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -239,10 +241,25 @@ def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> lis
     (`review`)."""
     orgs = [str(row[0]) for row in connection.execute(_WAITING_ORGS).fetchall()]
     platform = platform_state(connection, config.platform_root_key)
-    served = {
-        org for release in released_in(connection, orgs, platform) if release.id == record for org in release.orgs()
-    }
-    return _sessions(connection, _WAITING_IN, sorted(served))
+    released = released_in(connection, _asked(connection, orgs, config), platform)
+    served = {org for release in released if release.id == record for org in release.orgs()}
+    return _sessions(connection, _WAITING_IN, _with_private(connection, served, config))
+
+
+def _asked(connection: Connection, orgs: Sequence[str], config: HubConfig) -> list[str]:
+    """`orgs` (organizations with a session to look at) and the organizations an admin's private organization among
+    them is served for (ADR-1907, `shared.admin_orgs_of`, the reading without a device): a release for one of those may
+    serve such a session."""
+    on = config.features.enabled(ADMIN_PRIVATE_ACCESSES)
+    return sorted({*orgs, *admin_orgs_of(connection, orgs, on=on)})
+
+
+def _with_private(connection: Connection, served: Iterable[str], config: HubConfig) -> list[str]:
+    """The organizations `served` and the admins' private organizations served for one of them (ADR-1907,
+    `shared.admin_private_of`), sorted."""
+    found = set(served)
+    on = config.features.enabled(ADMIN_PRIVATE_ACCESSES)
+    return sorted(found | set(admin_private_of(connection, sorted(found), on=on)))
 
 
 def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> list[UUID]:
@@ -264,11 +281,12 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     files = any(key.startswith(limits.OPERATOR) for key in keys)
     if records or files:
         platform = platform_state(connection, config.platform_root_key)
-        released = released_in(connection, orgs, platform)
+        asked = _asked(connection, orgs, config)
+        released = released_in(connection, asked, platform)
         served = {org for release in released if str(release.id) in records for org in release.orgs()}
         if files and platform is not None:
-            served.update(org for org in orgs if platform.operator_subscribed(org))
-        found.update(_sessions(connection, _WITHOUT_IN, sorted(served)))
+            served.update(org for org in asked if platform.operator_subscribed(org))
+        found.update(_sessions(connection, _WITHOUT_IN, _with_private(connection, served, config)))
     return sorted(found)
 
 

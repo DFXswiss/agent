@@ -26,7 +26,15 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.hookdeliveries import HookLedger
 from agent_hub.deliveryledger import jobs, ledger, listing, sources, store
-from agent_hub.features import GITHUB_DELIVERY_LEDGER, Switches
+from agent_hub.features import (
+    FEATURES,
+    GITHUB_DELIVERY_LEDGER,
+    GITHUB_MIRROR,
+    GITHUB_MIRROR_CHECKS_MODEL,
+    Switches,
+)
+from agent_hub.ghmirror import figures, projector, rebuild
+from agent_hub.ghmirror import store as mirror_store
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_github_webhooks import NO_CONTRACT, PATH, create, repo, secret_of
@@ -34,6 +42,8 @@ from tests.platform.hub.monitoring.test_github_webhooks import NO_CONTRACT, PATH
 APP_ID = 6080269
 HOOK = f"app:{APP_ID}"
 SHA = "a" * 40
+ADDRESS = "https://hub.invalid" + PATH
+"""This hub's public webhook address in the scene; the double's App webhook posts there."""
 READING = 5000
 """The App budget the double's source states unless a test states another (`DoubleSource.left`)."""
 
@@ -54,6 +64,35 @@ class DoubleSource:
     """Called before each list answer (a slow GitHub, another process)."""
     kind: str = "app"
     hook: str = HOOK
+    sink: Callable[[str, Mapping[str, str], bytes], int] | None = None
+    """Where a redelivery posts (the hub's route in process, `Scene.sink`)."""
+    redeliveries: list[int] = field(default_factory=list)
+    """The attempts whose redelivery was asked (S1c)."""
+    redelivery_failure: str | None = None
+    """While set, every redelivery fails with this code before an answer (`listing.Failed`)."""
+    answer_headers: dict[str, str] = field(default_factory=dict)
+    """The headers of GitHub's answers to a redelivery (`Retry-After`, the rate headers), lower case."""
+    identity: str = HOOK
+    """The identity GitHub counts the source's requests against (S1c)."""
+    address_reads: int = 0
+    """The reads of the webhook's address (`GET /app/hook/config`)."""
+    address_failure: str | None = None
+    """While set, every read of the webhook's address fails with this code."""
+
+    def redeliver(self, attempt_id: int) -> listing.Answered:
+        self.redeliveries.append(attempt_id)
+        if self.redelivery_failure is not None:
+            raise listing.Failed(self.redelivery_failure)
+        assert self.sink is not None
+        status = self.hooks.redeliver(APP_ID, attempt_id, sink=self.sink, now=self.now())
+        return listing.answered(status, self.answer_headers, float(self.now()))
+
+    def address(self) -> str | None:
+        self.address_reads += 1
+        if self.address_failure is not None:
+            raise listing.Failed(self.address_failure)
+        found = self.hooks.hook(APP_ID)
+        return None if found is None else found.url
 
     def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
         if self.failure is not None:
@@ -86,8 +125,8 @@ class Scene:
     source: DoubleSource = field(init=False)
 
     def __post_init__(self) -> None:
-        self.hooks.configure(APP_ID, "https://hub.invalid" + PATH, self.secret)
-        self.source = DoubleSource(self.hooks, self.now)
+        self.hooks.configure(APP_ID, ADDRESS, self.secret)
+        self.source = DoubleSource(self.hooks, self.now, sink=self.sink)
 
     def now(self) -> int:
         return int(self.watch.hub.clock().timestamp())
@@ -115,9 +154,16 @@ class Scene:
             )
         return self.sink("", delivery.headers, delivery.body)
 
+    redeliver: bool = False
+    """Whether the passes ask for redeliveries (the switch `github_delivery_redelivery`, S1c)."""
+    address: str = ADDRESS
+    """This hub's public webhook address as the job names it (`sources.webhook_address`, S1c)."""
+
     def run(self) -> bool:
         context = self.watch.hub.app.state.hub
-        return ledger.pass_hook(context.pool, self.source, self.watch.hub.clock)
+        return ledger.pass_hook(
+            context.pool, self.source, self.watch.hub.clock, redeliver=self.redeliver, address=self.address
+        )
 
     def later(self, seconds: float = ledger.PASS_SECONDS) -> bool:
         self.watch.hub.clock.advance(seconds)
@@ -755,6 +801,81 @@ def test_the_route_lists_at_most_50_gaps_newest_first(scene: Scene) -> None:
     body = admin(scene.watch).browser.get("/v1/platform/github-mirror").json()
     assert len(body["gaps"]) == store.MAX_GAPS
     assert body["truncated"] is True
+
+
+def test_the_route_shows_the_mirror_s_figures_while_its_switch_is_on(scene: Scene) -> None:
+    """ADR-2032 S3a: beside the ledger the route answers the mirror's figures (`figures.Figures.as_dict`), the state of
+    a rebuild among them; the test hub has every switch on."""
+    scene.push()
+    scene.push(after="b" * 40)
+    operator = admin(scene.watch)
+    mirror = operator.browser.get("/v1/platform/github-mirror").json()["mirror"]
+    assert mirror == {
+        "position": 0,
+        "behind": scene.stored(),
+        "lag_seconds": 0.0,
+        "deliveries": [],
+        "deliveries_truncated": False,
+        "ties": [],
+        "reasons": [],
+        "differences": [],
+        "differences_found": [],
+        "rebuild": "none",
+    }
+    assert scene.stored() == 2
+    pool = scene.watch.hub.app.state.hub.pool
+    with pool.connection() as connection:
+        rebuild.request(connection, scene.watch.hub.clock())
+    assert operator.browser.get("/v1/platform/github-mirror").json()["mirror"]["rebuild"] == "requested"
+    with pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.gh_position SET seq = 2, rebuild_requested_at = NULL, replay_until = 2 WHERE name = 'projector'"
+        )
+        projector.count(connection, "skipped", "push", scene.watch.hub.clock(), by=2)  # the projector's COUNT
+    mirror = operator.browser.get("/v1/platform/github-mirror").json()["mirror"]
+    assert (mirror["position"], mirror["behind"], mirror["rebuild"]) == (2, 0, "replaying")
+    assert mirror["deliveries"] == [{"outcome": "skipped", "name": "push", "count": 2}]
+
+
+MIRROR_OFF = Switches("local", frozenset(FEATURES) - {GITHUB_MIRROR})
+
+
+@pytest.mark.parametrize("switches", [MIRROR_OFF], ids=["mirror-off"])
+def test_the_route_leaves_the_mirror_out_while_its_switch_is_off(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While `github_mirror` is off the key is absent and no statement of the mirror runs; the ledger answers as
+    before."""
+
+    def refused(connection: Any, now: Any) -> None:
+        raise AssertionError("a statement of the mirror ran while its switch is off")
+
+    monkeypatch.setattr(figures, "measure", refused)
+    scene.push()
+    response = admin(scene.watch).browser.get("/v1/platform/github-mirror")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "mirror" not in body
+    assert body["truncated"] is False
+
+
+CHECKS_OFF = Switches("local", frozenset(FEATURES) - {GITHUB_MIRROR_CHECKS_MODEL})
+
+
+@pytest.mark.parametrize("switches", [CHECKS_OFF], ids=["checks-off"])
+def test_the_route_keeps_s4_s_recorded_values_after_the_checks_switch_goes_off(scene: Scene) -> None:
+    """The switch `github_mirror_checks_model` decides what the projector takes, not what the route shows
+    (contracts/changes/ADR-2032-S4.md): a tie and an open reason of a check run recorded while it was on stay in the
+    answer's `mirror` after it went off, as long as `github_mirror` is on."""
+    scene.push()
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        now = scene.watch.hub.clock()
+        subject = mirror_store.Subject("check_run", 1, 7, "invented-org", SHA)
+        mirror_store.open_reason(connection, subject, "tie", 1, now)  # as the projector left it with the switch on
+        projector.count(connection, "tie", "gh_check_run", now)
+    response = admin(scene.watch).browser.get("/v1/platform/github-mirror")
+    assert response.status_code == 200, response.text
+    mirror = response.json()["mirror"]
+    assert mirror["ties"] == [{"table": "gh_check_run", "count": 1}]
+    assert mirror["reasons"] == [{"kind": "check_run", "cause": "tie", "count": 1}]
 
 
 def test_the_textfile_lines_show_the_health_and_the_counts(scene: Scene) -> None:

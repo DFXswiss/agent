@@ -87,6 +87,12 @@ DEVICE_HINTS = frozenset(
         "work.call",  # ML-18: join the calls stream of a placed work VM (agent_hub.workplace.stream)
     }
 )
+# An internal field of the `events` hint that is never sent to a device: `true` marks an event of a kind no device
+# consumes (`agent_hub.events.notify.HINTED_KINDS`). The process that holds the device's socket removes it, sends the
+# hint `{scope_id, scope_seq}` as before only to a runner that did not announce `agent_hub.device.features.SELF_PULL`
+# (read from the socket) and drops it for the others (`agent_hub.stream.service`). The frame stays `events` on the bus,
+# so a hub process of an earlier release decodes it and delivers the hint to every device as before.
+UNCONSUMED = "unconsumed"
 PUBLISHED_HINTS = DEVICE_HINTS - {"hello"}
 
 

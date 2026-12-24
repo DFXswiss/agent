@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["record_id", "uuid"],
+    ["org_id", "uuid"],
+    ["history_id", "bigint"],
+    ["epoch", "integer"],
+    ["sealed", "text"],
+    ["reason", "text"],
+    ["record_version", "integer"],
+    ["written_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["record_id", "org_id"],
+  "closed": [
+    ["reason", ["written", "login", "absent"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the current row of subscription_address per record and organization (ADR-1892 section 6c, migration",
+      "20261224090137_subscription_address_head), kept by the insert trigger of subscription_address"
+    ],
+    "primary_key": [
+      "one row per record and organization: every read of the current addresses probes it"
+    ],
+    "writer": [
+      "the trigger runs as the writer: it inserts the first row of a pair and replaces it with a newer one"
+    ]
+  }
+}

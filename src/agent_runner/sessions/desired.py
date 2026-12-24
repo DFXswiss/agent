@@ -80,7 +80,9 @@ class Desired:
     """The session's workgroup is a test workgroup (ADR-112): its task runs in a fresh VM of its own."""
     model_required: bool = False
     """`model_id_pref` is a required model: the model chosen for the task (the hub's `model_required`, ADR-641 section
-    2) or the `model_id` of a `subagent.request` (HOT-31). The hub orders only an access whose catalog allows that
+    2) or the model the hub decided for a `subagent.request` that named a `model_id` (HOT-31): that `model_id`, or the
+    base's model of Review 2 the hub put in its place (ADR-1882 amendment of 2026-12-23, `subagents.controller.
+    child_desired`, `subagents.remote.decided_model`). The hub orders only an access whose catalog allows that
     model, and the runner's check refuses any other (`model.ordered`); the session never runs silently on another
     model."""
     access: orders.Order | None = None

@@ -933,6 +933,9 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
         "overview": 1,
         "open_history": 1,
         "open_all": 1,
+        # the reads of the pull request records (`agent_hub.records.routes`), timed as well, are not made here
+        "records": 0,
+        "findings": 0,
     }
     found = desk.fleet.rows("SELECT action FROM hub.audit WHERE action LIKE %s", "read.org.pull%")
     actions = {row[0] for row in found}

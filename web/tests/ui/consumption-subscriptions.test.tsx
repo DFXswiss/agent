@@ -1,7 +1,8 @@
 // U-WEB-consumption (ADR-103 section 5, the owner's bug of 2026-12-04): every session row of the tab "Consumption"
-// names the Claude subscriptions that served it - an own record as "My subscriptions" names it (opened in the browser,
-// only when an own record served a session), another owner's further one as "Shared subscription (ID: …)" (ADR-703),
-// another person's own one as "Subscription of <person>" - with its tokens, its
+// names the Claude subscriptions that served it by their e-mail address (owner order of 2026-12-23) - an own record as
+// "My subscriptions" names it (opened in the browser, only when an own record served a session), another owner's one
+// by the address the hub returns with the entry sealed for the members, never by its owner, one without an address by
+// why with its ID - with its tokens, its
 // share of the session's tokens, its first and last use and the one in use now; a session on no subscription says so
 // with its access; the tokens no subscription holds; an older hub's answer says "not reported".
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -17,12 +18,18 @@ import { ConsumptionTab } from '../../src/ui/task-tabs/consumption/ConsumptionTa
 import { CHILD, consumptionBody, MAIN } from '../core/consumption/world';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { taskRow } from '../core/tasks/world';
+import { addresses, missingAddress, type WireAddress } from './addresses-world';
 import { mount, TASK, verified } from './chat-world';
 
 const NOW = Date.parse('2026-12-04T12:00:00.000Z');
 const SUB = '0190f000-0000-7000-8000-000000000601';
 const OTHER = '0190f000-0000-7000-8000-000000000602';
 const STRANGER = '0190f000-0000-7000-8000-0000000000c3';
+const PRIMARY = '0190f000-0000-7000-8000-000000000603';
+
+/** The addresses the hub returns with the served entries of the current world (`world`), by record ID; any other
+ *  one is not stored yet (`owner`). */
+let wire: Record<string, WireAddress> = {};
 
 const served = (id: string, owner: string, tokens: number, share: number, primary = false) => ({
   subscription_id: id,
@@ -37,6 +44,7 @@ const served = (id: string, owner: string, tokens: number, share: number, primar
   cache_write_tokens: 0,
   tokens,
   token_share: share,
+  address: wire[id] ?? missingAddress('owner'),
 });
 
 /** The answer with the subscriptions of the main session and of the subagent (undefined: none sent, an older hub). */
@@ -72,6 +80,13 @@ async function world(answer: (t: CredWorld) => unknown): Promise<CredWorld> {
   putTasks(t.store, [taskRow(t, { task_id: TASK, state: 'stopped' }) as TaskRow]);
   t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => answer(t));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  // the owner of the other subscription sealed its address for the organization's members; the hub returns it with
+  // each entry
+  wire = await addresses(t.store, t.org, {
+    [OTHER]: 'other-team@example.com',
+    // the stranger's own subscription serves sessions of the organization: its owner sealed its address there too
+    [PRIMARY]: 'strangers-own@example.com',
+  });
   mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
   return t;
 }
@@ -89,7 +104,10 @@ function line(session: string): HTMLElement {
   return open.querySelector('[data-testid="consumption.session.subscriptions"]') as HTMLElement;
 }
 
-beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ['Date'] }));
+beforeEach(() => {
+  wire = {};
+  vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+});
 afterEach(() => vi.useRealTimers());
 
 describe('the subscriptions of every session', () => {
@@ -107,14 +125,14 @@ describe('the subscriptions of every session', () => {
     );
     await waitFor(() =>
       expect(line(MAIN)).toHaveTextContent(
-        // an own record with the address of its account
-        'Team (claude@example.com) (in use now): 4,000 tokens (61.5%; input 4,000, output 0, cache read 0, cache write 0), requests: 3,',
+        // an own record by its address, its own name beside it
+        'claude@example.com (Team) (in use now): 4,000 tokens (61.5%; input 4,000, output 0, cache read 0, cache write 0), requests: 3,',
       ),
     );
     expect(line(MAIN)).not.toHaveTextContent(SUB);
     expect(line(MAIN)).toHaveAttribute('data-current', SUB);
-    // another owner's further subscription: by its ID, never by its owner (ADR-703)
-    expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER}): 2,000 tokens (30%;`);
+    // another owner's further subscription: by its sealed address, never by its owner (owner order of 2026-12-23)
+    expect(line(MAIN)).toHaveTextContent('other-team@example.com: 2,000 tokens (30%;');
     expect(line(MAIN)).toHaveTextContent('500 tokens without a subscription');
     expect(line(MAIN)).not.toHaveTextContent('now on no subscription');
     expect(line(CHILD)).toHaveTextContent(
@@ -133,7 +151,8 @@ describe('the subscriptions of every session', () => {
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('now on no subscription (API key)'));
     expect(line(MAIN)).not.toHaveTextContent('in use now');
     expect(line(CHILD)).toHaveTextContent('Subscriptions: not reported by the hub');
-    expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`);
+    // the address came sealed with the entry and is opened after the answer
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com'));
     expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
   });
 
@@ -150,34 +169,45 @@ describe('the subscriptions of every session', () => {
         undefined,
       ),
     );
-    await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`));
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com'));
     expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
     own = true;
     fireEvent.click(screen.getByTestId('consumption.reload'));
-    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Team (claude@example.com): 10 tokens'));
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('claude@example.com (Team): 10 tokens'));
     expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(1);
   });
 
-  it('names another owner’s further subscription by its ID, never by its owner, and another person’s own one by them', async () => {
-    const PRIMARY = '0190f000-0000-7000-8000-000000000603';
+  it('names another owner’s subscription and another person’s own one by its address, never by its owner', async () => {
+    const UNSTORED = '0190f000-0000-7000-8000-000000000604';
     await world(() =>
       body(
         {
           access: 'subscription',
           current: null,
-          served: [served(OTHER, STRANGER, 10, 0.5), served(PRIMARY, STRANGER, 10, 0.5, true)],
+          served: [
+            served(OTHER, STRANGER, 10, 0.4),
+            served(PRIMARY, STRANGER, 10, 0.4, true),
+            served(UNSTORED, STRANGER, 5, 0.2),
+          ],
           unattributed_tokens: 0,
         },
         undefined,
       ),
     );
-    // ADR-703: also one the list does not hold (no longer shared); ADR-103 section 3: the owner's
-    await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`));
-    expect(line(MAIN)).toHaveTextContent('Subscription of');
-    expect(line(MAIN)).not.toHaveTextContent(PRIMARY);
+    // the address the hub returned with the entry, opened with the organization's member key
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com: 10 tokens'));
+    // another person's own one: the address its owner sealed for the organizations it is a member of
+    expect(line(MAIN)).toHaveTextContent('strangers-own@example.com: 10 tokens');
+    // one whose owner stored no address yet: that fact, its ID and who stores it
+    expect(line(MAIN)).toHaveTextContent(
+      `Address not stored yet (subscription ${UNSTORED}) – the person who owns the subscription opens “My ` +
+        `subscriptions”`,
+    );
+    expect(line(MAIN)).not.toHaveTextContent('Subscription of');
+    expect(line(MAIN)).not.toHaveTextContent('Name not known yet');
   });
 
-  it('names an own record it cannot read "subscription" and a session that never started', async () => {
+  it('names an own record it cannot read by that fact and a session that never started', async () => {
     const t = await credWorld();
     setPhase(t.store, 'unlocked');
     t.client.on('GET /v1/me/subscriptions', () => {
@@ -188,7 +218,11 @@ describe('the subscriptions of every session', () => {
     t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => body(own, undefined));
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
     mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
-    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Subscriptions: subscription: 10 tokens (100%;'));
+    await waitFor(() =>
+      expect(line(MAIN)).toHaveTextContent(
+        `Subscriptions: Address not loaded (subscription ${SUB}) – reload the page.: 10 tokens (100%;`,
+      ),
+    );
     expect(line(MAIN)).toHaveTextContent('now on no subscription (not started)');
   });
 
@@ -204,7 +238,7 @@ describe('the subscriptions of every session', () => {
         { access: 'platform', current: null, served: [], unattributed_tokens: 0 },
       ),
     );
-    await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`));
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com'));
     // a running test run keeps the tab's clock ticking (`useMachines`)
     act(() =>
       putEvents(t.store, t.wg, [

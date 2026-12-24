@@ -1899,6 +1899,9 @@ def test_without_an_event_writer_nothing_is_written() -> None:
         boundary_ok=nothing,
         free_memory_mib=nothing,
         log=print,
+        guest_link=nothing,
+        guest_end=nothing,
+        guest_states=nothing,
     )
     identity = manager_module.Identity("o", "w", "t", "s")
     emitted: Any = deps.emit(identity, "workvm.state", {})
@@ -2130,6 +2133,9 @@ def test_the_warm_pool_is_off_without_the_hubs_word() -> None:
         boundary_ok=nothing,
         free_memory_mib=nothing,
         log=print,
+        guest_link=nothing,
+        guest_end=nothing,
+        guest_states=nothing,
     )
     assert deps.warm_pool() is False
     assert deps.warm_pool_unreadable() is False

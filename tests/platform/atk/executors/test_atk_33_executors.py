@@ -84,8 +84,7 @@ ROUTES = {
     "github.commit": (
         "GET /repos/{r}",
         "GET /repos/{r}/git/ref/heads/.+",
-        "GET /repos/{r}/git/commits/[0-9a-f]{40}",
-        "GET /repos/{r}/git/trees/[0-9a-f]{40}",
+        "GET /repos/{r}/git/trees/[0-9a-f]{40}",  # ADR-2032: the parent commit's tree, no read of the commit before it
         "POST /repos/{r}/git/blobs",
         "POST /repos/{r}/git/trees",
         "POST /repos/{r}/git/commits",

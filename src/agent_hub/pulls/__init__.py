@@ -13,7 +13,7 @@
 - `frames`: the live frame `pulls` (`{org_id}`) after a write that changed something (section 7).
 - `reader`: the job `pulls.read`, the pull reader and its reconciliation (sections 2 and 3), with `graphql` (its
   queries and the parsing of GitHub's answers), `rules` (the reader's own facts for `derive`: the newest review per
-  run, the one-review waiver and GitHub's rollup state `ci_of`), `store` (the writes and change rows) and
+  run and GitHub's rollup state `ci_of`), `store` (the writes and change rows) and
   `a38_reviews` (the hub's copy of the A38 review parser, section 5).
 
 The tables are those of migration `20261214110324_core_pulls` (section 4).

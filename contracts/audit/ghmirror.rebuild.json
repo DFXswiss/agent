@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/ghmirror.rebuild.json",
+  "title": "audit detail ghmirror.rebuild",
+  "description": "detail of audit rows with action ghmirror.rebuild: the operator asked the projector of the GitHub mirror to rebuild its tables from the stored deliveries (ADR-2032 S3a, `agent-hub ghmirror rebuild`): the position the projector had and whether a rebuild ran already. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "position": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "rebuilding": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "position",
+    "rebuilding"
+  ],
+  "additionalProperties": false
+}

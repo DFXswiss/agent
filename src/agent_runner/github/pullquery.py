@@ -4,8 +4,9 @@ A brief read of a pull request (`pulls._brief`) asked GitHub's REST API for the 
 while GitHub computes `mergeable` (`pulls.REREAD_DELAYS`) - and for the check runs and the combined status of its head
 (`merge.checks_of`): three to five requests on the `core` budget, which the organization's App installation shares
 with every other task. `brief` asks for the same facts with one query (`QUERY`, operation `BriefPull`) on GitHub's
-separate `graphql` budget (`GitHubClient.graphql_read`: a read of the operation's type, ADR-809 section 3), and again
-after the same delays while `mergeable` is unknown. The answer is the same as before:
+separate `graphql` budget (`GitHubClient.graphql_read`: a read of the operation's type, ADR-809 section 3). It asks
+once (ADR-2032): a `mergeable` GitHub still computes (`UNKNOWN`) is answered as null, never asked again in the same
+operation. The answer is the same as before:
 
 - the pull request in REST's form (`rest`): `number`, `title`, `state` (`MERGED` is REST's `closed`), `draft`,
   `html_url`, `mergeable` (`MERGEABLE` true, `CONFLICTING` false, `UNKNOWN` null), `mergeable_state` (GitHub's
@@ -177,19 +178,10 @@ async def _ask(client: GitHubClient, repo: str, number: int) -> tuple[dict[str, 
     return (node, errors) if isinstance(node, dict) else None
 
 
-async def brief(
-    client: GitHubClient, repo: str, number: int, delays: tuple[float, ...]
-) -> tuple[dict[str, Any], str | None] | None:
-    """The pull request in REST's form and the state of its head's checks (None: REST reads them) from the query,
-    asked again after each of `delays` (`pulls.REREAD_DELAYS`) while an open pull request's `mergeable` is unknown;
-    None when the query cannot answer (REST reads everything, module docstring)."""
+async def brief(client: GitHubClient, repo: str, number: int) -> tuple[dict[str, Any], str | None] | None:
+    """The pull request in REST's form and the state of its head's checks (None: REST reads them) from one query, an
+    unknown `mergeable` as null; None when the query cannot answer (REST reads everything, module docstring)."""
     asked = await _ask(client, repo, number)
-    for delay in delays:
-        pull = None if asked is None else rest(asked[0])
-        if pull is None or pull["state"] != "open" or pull["mergeable"] is not None:
-            break
-        await client.sleep(delay)
-        asked = await _ask(client, repo, number)
     pull = None if asked is None else rest(asked[0])
     if asked is None or pull is None:
         return None

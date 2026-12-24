@@ -1,0 +1,456 @@
+"""The CI controller takes the hub's starts of checks (step 2b of `agent_runner.ci.controller`,
+docs/platform/pull-request-records.md "The comments end"): a start the hub lists becomes an intent kept in the ledger;
+once its head is followed, its names are judged with the definition the controller follows the head with and the
+comment command's own rule (a named check, light or heavy; none: every heavy check); only an end the hub confirmed
+`taken` becomes the same pending command as a person's comment `/agent-ci run` and starts its checks once. An unknown
+outcome keeps the intent and asks the same end again, also after a restart; of two controllers only the one whose end
+the hub confirmed runs it; an intent whose end was never asked and that the hub no longer lists is dropped; an older
+runner without the operation switches the reading off.
+
+`Hub` stands for the hub's side as `agent_hub.cistart.store` keeps it - one conditional end of an open start, the same
+end again by the same device answered with the same state, every other end refused - behind the runner's operations
+`starts` and `start_end` (`StartsLink`)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner.ci import controller as controller_module
+from agent_runner.ci.controller import ALL_HEAVY, LEDGER, Controller, StartIntent, start_intent_of
+from agent_runner.ci.github import Commands, Order, Pull
+from agent_runner.ci.link import LinkDown, LinkRefused
+from agent_runner.ci.repos import Repository
+
+from .kit import REPO, SHA
+from .test_controller import DEFINITION, HEAVY_DEFINITION, NEW, FakeLink, _controller, _tick
+
+START = "01930000-0000-7000-8000-000000000001"
+OTHER = "01930000-0000-7000-8000-000000000002"
+
+
+@dataclass
+class Hub:
+    """The hub's starts (`agent_hub.cistart.store`): the listed ones and the end of each."""
+
+    starts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    ended: dict[str, tuple[str, str | None, str]] = field(default_factory=dict)
+    """Start ID -> `(state, reason, device)` of its one end."""
+    hidden: set[str] = field(default_factory=set)
+    """Open starts the hub no longer lists (its head was pushed over, its pull request closed, or it expired)."""
+
+    def listed(self) -> list[dict[str, Any]]:
+        gone = set(self.ended) | self.hidden
+        return [dict(item) for ident, item in self.starts.items() if ident not in gone]
+
+    def end(self, device: str, ident: str, outcome: str, reason: str | None) -> str:
+        state = "taken" if outcome == "taken" else "refused"
+        if ident not in self.starts:
+            raise LinkRefused("not_found")
+        if ident in self.ended:
+            if self.ended[ident] == (state, reason, device):
+                return state  # the same end again by the same device (a lost answer)
+            raise LinkRefused("ended")
+        if ident in self.hidden:
+            raise LinkRefused("ended")  # `409 conflict` with the derived reason, as the runner relays it
+        self.ended[ident] = (state, reason, device)
+        return state
+
+
+class StartsLink(FakeLink):
+    """The runner's CI area of one device with the hub's starts (`starts`, `start_end`)."""
+
+    def __init__(self, hub: Hub, device: str = "device-a") -> None:
+        super().__init__()
+        self.hub = hub
+        self.device = device
+        self.unknown = False
+        self.lose = 0
+        """How many of the next ends the hub takes but whose answer never comes back (`LinkDown`)."""
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op not in ("starts", "start_end"):
+            return await super().call(op, **body)
+        self.calls.append((op, body))
+        failing = self.fail.get(op)
+        if failing:
+            raise failing.pop(0)
+        if self.unknown:
+            raise LinkRefused("unknown_op")
+        if op == "starts":
+            return {"starts": self.hub.listed()}
+        state = self.hub.end(self.device, body["start_id"], body["outcome"], body["reason"])
+        if self.lose:
+            self.lose -= 1
+            raise LinkDown("ConnectionResetError")
+        return {"state": state}
+
+
+def start(ident: str = START, number: int = 7, sha: str = SHA, checks: tuple[str, ...] = ()) -> dict[str, Any]:
+    return {
+        "id": ident,
+        "repo": REPO.lower(),
+        "number": number,
+        "head_sha": sha,
+        "checks": list(checks),
+        "created_at": "2026-12-23T18:00:00.000Z",
+    }
+
+
+def _setup(
+    tmp_path: Path, hub: Hub | None = None, device: str = "device-a", definition: bytes = HEAVY_DEFINITION
+) -> tuple[Controller, StartsLink, Any, list[float], list[str]]:
+    control, _link, github, clock, logs = _controller(tmp_path)
+    link = StartsLink(hub or Hub(), device)
+    control.link = link
+    github.files["develop"] = definition
+    return control, link, github, clock, logs
+
+
+def _started(link: FakeLink) -> list[tuple[int, str, str]]:
+    return [(body["head"]["number"], body["head"]["sha"], body["check"]["name"]) for body in link.ops("check")]
+
+
+def _ticks(control: Controller, clock: list[float], count: int) -> None:
+    for _ in range(count):
+        _tick(control)
+        clock[0] += 10.0
+
+
+def _ledger(tmp_path: Path) -> dict[str, Any]:
+    return dict(json.loads((tmp_path / "spool" / LEDGER).read_text(encoding="utf-8")))
+
+
+TAKEN = {"start_id": START, "outcome": "taken", "reason": None}
+
+
+def test_a_start_becomes_an_intent_first_and_is_taken_once_its_head_is_followed(tmp_path: Path) -> None:
+    control, link, _github, clock, logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    _tick(control)
+    # the head was not followed when the start was read: an intent, kept in the ledger, and no end asked yet
+    assert link.ops("start_end") == []
+    assert control.start_intents == {START: StartIntent(REPO.lower(), 7, SHA, ())}
+    assert _ledger(tmp_path)["starts"] == [{"id": START, "repo": REPO.lower(), "number": 7, "sha": SHA, "names": []}]
+    clock[0] += 10.0
+    _tick(control)
+    assert link.ops("start_end") == [TAKEN]
+    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    assert "ci.start number=7 checks=heavy" in logs
+    assert control.start_intents == {}
+    assert "starts" not in _ledger(tmp_path)
+    _ticks(control, clock, 3)
+    assert len(link.ops("check")) == 2  # taken once, started once
+    assert len(link.ops("start_end")) == 1
+
+
+def test_a_named_light_check_starts_as_with_the_comment_also_on_a_draft_without_the_label(tmp_path: Path) -> None:
+    """ADR-889 section 2 point 5: a named check may be light, and a draft without `ci` runs it; the unnamed light
+    check does not start."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=DEFINITION)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    assert link.ops("start_end") == [{"start_id": START, "outcome": "taken", "reason": None}]
+    assert _started(link) == [(7, SHA, "lint")]
+
+
+def test_a_named_heavy_check_starts_alone(tmp_path: Path) -> None:
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    assert _started(link) == [(7, SHA, "lint")]
+
+
+def test_a_name_the_definition_does_not_hold_is_refused_unknown_check(tmp_path: Path) -> None:
+    control, link, _github, clock, logs = _setup(tmp_path)
+    link.hub.starts[START] = start(checks=("lint", "nonexistent"))
+    _ticks(control, clock, 3)
+    assert link.ops("start_end") == [{"start_id": START, "outcome": "refused", "reason": "unknown_check"}]
+    assert _started(link) == []
+    assert (REPO.lower(), 7) not in control.pending
+    assert "ci.start_ended number=7 reason=unknown_check" in logs
+    assert control.start_intents == {}
+
+
+def test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again(tmp_path: Path) -> None:
+    """The hub took the end but its answer was lost: nothing starts until the repeat, which the hub answers with the
+    same state, and then the checks start once."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    link.lose = 1
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN]
+    assert _started(link) == []
+    assert (REPO.lower(), 7) not in control.pending
+    assert control.start_intents[START].end == "taken"
+    assert _ledger(tmp_path)["starts"][0]["end"] == "taken"
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN, TAKEN]
+    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    assert control.start_intents == {}
+
+
+def test_a_confirmed_start_of_a_head_pushed_over_in_the_same_poll_is_dropped(tmp_path: Path) -> None:
+    """The hub took the end but its answer was lost; in the next poll the pull request has a newer head and a person's
+    comment command names it. The hub's confirmation of the repeat comes while the controller still follows the old
+    head: the start is dropped (the poll's list names another head, the hub reads it `not_the_head`), and the newer
+    head's comment command is kept and applied."""
+    control, link, github, clock, logs = _setup(tmp_path)
+    orders: list[Order] = []
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    control.commands = commands
+    link.hub.starts[START] = start()
+    link.lose = 1
+    _ticks(control, clock, 2)
+    assert link.hub.ended == {START: ("taken", None, "device-a")}
+    assert control.start_intents[START].end == "taken"
+    github.open = [Pull(7, NEW, "develop")]
+    orders.append(Order(1, 7, NEW, ("unit",), 2_000_100.0))
+    _ticks(control, clock, 3)
+    assert link.ops("start_end") == [TAKEN, TAKEN]
+    assert "ci.start_dropped number=7 reason=not_the_head" in logs
+    assert control.start_intents == {}
+    assert _started(link) == [(7, NEW, "unit")]
+
+
+def test_a_confirmed_start_of_a_closed_pull_request_is_dropped(tmp_path: Path) -> None:
+    control, link, github, clock, logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    link.lose = 1
+    _ticks(control, clock, 2)
+    github.open = []
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN, TAKEN]
+    assert "ci.start_dropped number=7 reason=not_open" in logs
+    assert (_started(link), control.start_intents) == ([], {})
+
+
+def test_after_a_restart_a_confirmed_start_runs_before_its_head_is_followed_also_on_a_draft(tmp_path: Path) -> None:
+    """The restarted controller follows no head yet when it settles the intent of its ledger (`_starts` runs before
+    `_pull`): the poll's list names the pull request at the start's head, so the hub's confirmation of the repeat
+    becomes the pending command, and the head - an unlabelled draft - is followed for it, as for a comment's command."""
+    hub = Hub()
+    hub.starts[START] = start()
+    first, link, _github, clock, _logs = _setup(tmp_path, hub)
+    link.lose = 1
+    _ticks(first, clock, 2)
+    assert _started(link) == []
+    again, relink, github, clock, logs = _setup(tmp_path, hub)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _ticks(again, clock, 3)
+    assert relink.ops("start_end") == [TAKEN]
+    assert "ci.start number=7 checks=heavy" in logs
+    assert _started(relink) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    assert again.start_intents == {}
+
+
+@pytest.mark.parametrize("failure", [LinkRefused("hub_unavailable"), LinkRefused("internal"), LinkDown("x")])
+def test_a_failed_end_keeps_the_intent(tmp_path: Path, failure: Exception) -> None:
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    link.fail["start_end"] = [failure]
+    _ticks(control, clock, 2)
+    assert _started(link) == []
+    assert START in control.start_intents
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN, TAKEN]
+    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+
+
+@pytest.mark.parametrize("code", ["ended", "not_found", "request_invalid"])
+def test_a_refusal_drops_the_intent_and_starts_nothing(tmp_path: Path, code: str) -> None:
+    """Another controller took it, it expired, its head was pushed over or its pull request closed (`ended`), the
+    device lost the workgroup (`not_found`), or the runner refused the request before the hub (`request_invalid`)."""
+    control, link, _github, clock, logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    link.fail["start_end"] = [LinkRefused(code)]
+    _ticks(control, clock, 2)
+    link.hub.hidden = {START}  # the hub lists it no more (its end was refused for one of these reasons)
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN]
+    assert _started(link) == []
+    assert control.start_intents == {}
+    assert f"ci.start_refused number=7 outcome=taken code={code}" in logs
+
+
+def test_a_restart_asks_the_end_again_and_never_takes_the_start_twice(tmp_path: Path) -> None:
+    """The controller stopped after the hub took its end but before the answer came: the restarted controller finds
+    the intent in the ledger, asks the same end again although the hub no longer lists the start, and the hub's answer
+    to its own repeat lets the checks start once."""
+    hub = Hub()
+    hub.starts[START] = start()
+    first, link, _github, clock, _logs = _setup(tmp_path, hub)
+    link.lose = 1
+    _ticks(first, clock, 2)
+    assert hub.ended == {START: ("taken", None, "device-a")}
+    assert _started(link) == []
+    again, relink, _github, clock, logs = _setup(tmp_path, hub)
+    _ticks(again, clock, 2)
+    assert relink.ops("start_end") == [TAKEN]
+    assert _started(relink) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    assert "ci.start number=7 checks=heavy" in logs
+    _ticks(again, clock, 2)
+    assert len(relink.ops("check")) == 2
+    assert again.start_intents == {}
+
+
+def test_a_restart_before_the_end_was_asked_takes_the_start_once(tmp_path: Path) -> None:
+    hub = Hub()
+    hub.starts[START] = start()
+    first, link, _github, clock, _logs = _setup(tmp_path, hub)
+    _tick(first)
+    assert link.ops("start_end") == []
+    again, relink, _github, clock, _logs = _setup(tmp_path, hub)
+    assert again.start_intents == {}  # loaded at the first poll
+    _ticks(again, clock, 3)
+    assert relink.ops("start_end") == [TAKEN]
+    assert _started(relink) == [(7, SHA, "unit"), (7, SHA, "lint")]
+
+
+def test_of_two_controllers_only_the_one_the_hub_confirmed_runs_the_start(tmp_path: Path) -> None:
+    """Both read the start; the second asks its end first but its answer is unknown, the first's end is confirmed,
+    and the second's repeat is refused: only the first runs the checks. A third that read it too but never asked drops
+    it once the hub no longer lists it."""
+    hub = Hub()
+    hub.starts[START] = start()
+    one, one_link, _github, one_clock, _logs = _setup(tmp_path / "one", hub, "device-a")
+    two, two_link, _github, two_clock, two_logs = _setup(tmp_path / "two", hub, "device-b")
+    three, three_link, _github, three_clock, _logs = _setup(tmp_path / "three", hub, "device-c")
+    for control, clock in ((one, one_clock), (two, two_clock), (three, three_clock)):
+        _ticks(control, clock, 1)  # each reads the start as an intent and follows its head
+    assert all(START in control.start_intents for control in (one, two, three))
+    two_link.fail["start_end"] = [LinkRefused("hub_unavailable")]
+    _ticks(two, two_clock, 1)
+    assert two.start_intents[START].end == "taken"
+    _ticks(one, one_clock, 2)
+    _ticks(two, two_clock, 2)
+    _ticks(three, three_clock, 2)
+    assert hub.ended == {START: ("taken", None, "device-a")}
+    assert _started(one_link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    assert (_started(two_link), _started(three_link)) == ([], [])
+    assert two_link.ops("start_end") == [TAKEN, TAKEN]
+    assert three_link.ops("start_end") == []
+    assert (two.start_intents, three.start_intents) == ({}, {})
+    assert "ci.start_refused number=7 outcome=taken code=ended" in two_logs
+
+
+def test_an_intent_the_hub_no_longer_lists_is_dropped_before_its_end_is_asked(tmp_path: Path) -> None:
+    """The hub decides the head and the open pull request: a start of a head the controller does not follow waits, and
+    once the hub no longer lists it (pushed over, closed, expired or ended elsewhere) it is dropped without an end."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start(sha=NEW)
+    link.hub.starts[OTHER] = start(OTHER, number=99)
+    _ticks(control, clock, 2)
+    assert set(control.start_intents) == {START, OTHER}
+    assert link.ops("start_end") == []
+    link.hub.hidden = {START, OTHER}
+    _ticks(control, clock, 1)
+    assert control.start_intents == {}
+    assert link.ops("start_end") == []
+    assert _started(link) == []
+
+
+def test_a_failed_read_keeps_the_intents_and_settles_them(tmp_path: Path) -> None:
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    _ticks(control, clock, 1)
+    link.fail["starts"] = [LinkDown("x"), LinkRefused("hub_unavailable")]
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN]
+    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+
+
+def test_a_start_that_does_not_fit_is_left_out(tmp_path: Path) -> None:
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts = {
+        "bad-id": start("bad-id"),
+        START: {**start(), "checks": "lint"},
+        OTHER: {**start(OTHER), "checks": [ALL_HEAVY]},
+    }
+    _ticks(control, clock, 2)
+    assert control.start_intents == {}
+    assert link.ops("start_end") == []
+
+
+def test_the_intents_are_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(controller_module, "ORDERS_SEEN_MAX", 1)
+    control, link, _github, _clock, _logs = _setup(tmp_path)
+    link.hub.starts = {START: start(sha=NEW), OTHER: start(OTHER, sha=NEW)}
+    _tick(control)
+    assert set(control.start_intents) == {OTHER}  # oldest out first
+
+
+def test_the_ledger_keeps_the_intents_that_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An intent of the ledger whose end was asked is asked again at once; one of a repository no longer served, or
+    that does not fit, is left out; the loaded intents are bounded as well."""
+    spool = tmp_path / "spool"
+    spool.mkdir(parents=True)
+    good = {"id": START, "repo": REPO.lower(), "number": 7, "sha": SHA, "names": ["lint"], "end": "taken"}
+    entries = [
+        good,
+        {**good, "id": OTHER, "repo": "other-org/other-repo"},  # a repository no longer served
+        {**good, "id": "bad"},
+        "no entry",
+    ]
+    (spool / LEDGER).write_text(json.dumps({"heads": [], "cancels": {}, "starts": entries}), encoding="utf-8")
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [{"start_id": START, "outcome": "taken", "reason": None}]
+    assert _started(link) == [(7, SHA, "lint")]
+    assert control.start_intents == {}
+    monkeypatch.setattr(controller_module, "ORDERS_SEEN_MAX", 0)
+    again, _relink, _github, _clock, _logs = _setup(tmp_path / "bounded")
+    ledger = {"heads": [], "cancels": {}, "starts": [good]}
+    (tmp_path / "bounded" / "spool" / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    again._load_ledger()
+    assert again.start_intents == {}
+
+
+@pytest.mark.parametrize(
+    ("entry", "found"),
+    [
+        ({"id": START, "repo": "A/B", "number": 1, "sha": SHA, "names": []}, StartIntent("a/b", 1, SHA, ())),
+        (
+            {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": ["x"], "end": "unknown_check"},
+            StartIntent("a/b", 1, SHA, ("x",), "unknown_check"),
+        ),
+        ({"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": [], "end": "refused"}, None),
+        ({"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": [ALL_HEAVY]}, None),
+        ({"id": 7, "repo": "a/b", "number": 1, "sha": SHA, "names": []}, None),
+        ({"id": START, "repo": "a/b", "number": 0, "sha": SHA, "names": []}, None),
+        ([START], None),
+    ],
+)
+def test_a_ledger_entry_of_a_start(entry: object, found: StartIntent | None) -> None:
+    read = start_intent_of(entry)
+    assert (None if read is None else read[1]) == found
+    if found is not None:
+        assert read is not None
+        assert start_intent_of(found.entry(read[0])) == read
+
+
+def test_an_older_runner_switches_the_reading_off(tmp_path: Path) -> None:
+    control, link, _github, clock, logs = _setup(tmp_path)
+    link.unknown = True
+    _ticks(control, clock, 2)
+    assert len(link.ops("starts")) == 1
+    assert logs.count("ci.starts_off reason=unknown_op") == 1
+    assert control.starts_on is False
+
+
+def test_without_starts_the_controller_works_as_before(tmp_path: Path) -> None:
+    """The hub's switch off: the runner answers no starts, and a heavy check starts on nothing but a comment."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    _ticks(control, clock, 2)
+    assert _started(link) == []
+    assert link.ops("start_end") == []
+    assert "starts" not in _ledger(tmp_path)

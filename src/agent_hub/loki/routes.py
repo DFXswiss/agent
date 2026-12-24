@@ -166,9 +166,9 @@ def _admit(context: HubContext, device: UUID, request: service.Request) -> Admis
 
 def _still_permitted(context: HubContext, admission: Admission) -> bool:
     """The hub knows of no session of the task that is resuming, outside the permitted access, on no known access or
-    with an open claim (`service.outside_anthropic`, ADR-775 section 3)."""
+    with an open claim (`service.outside_permitted`, ADR-775 section 3 as amended on 2026-12-23)."""
     with context.pool.connection() as connection:
-        return not service.outside_anthropic(connection, admission.operation.task_id)
+        return not service.outside_permitted(connection, admission.operation.task_id)
 
 
 def _finish(context: HubContext, admission: Admission, outcome: str, entries: int) -> None:
@@ -187,7 +187,7 @@ async def post_query(context: Context, principal: ActiveDevice, body: QueryReque
     try:
         outcome, entries, found = await run(cast(LokiLogin, context.config.loki), admitted)
         if outcome == "ok" and not await asyncio.to_thread(_still_permitted, context, admitted):
-            found = failed("rights_denied", service.NOT_ANTHROPIC)  # recorded `ok`: the store answered the hub
+            found = failed("rights_denied", service.NOT_PERMITTED)  # recorded `ok`: the store answered the hub
     finally:
         await asyncio.to_thread(_finish, context, admitted, outcome, entries)
     return found

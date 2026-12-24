@@ -185,6 +185,8 @@ scheduler per quota owner of the platform; a device of an organization keeps its
   A write of
   the platform to the repository ends this at once (`ResponseCache.written`, a write generation per repository; an
   answer that was on its way during the write is stale).
+  Amended on 2026-12-23 (#2272): a write of content (`quota.CONTENT_WRITES`) leaves the repository's own answer fresh; every other write of the platform to the repository still ends it (`ResponseCache.written` with the write's path).
+  Amended on 2026-12-23 (#2272): the answer of an empty repository (`size` 0) is never fresh (`quota.keeps`), because its first branch pushed becomes its default branch.
   The gates of `github.merge` and of an auto-merge attempt (`auto_merge_attempt`) always ask (`UNFRESH_KINDS`).
   Status of 2026-12-21 (WP-29a, RG-04): no device carries out an auto-merge attempt any more, so `auto_merge_attempt` is gone and `UNFRESH_KINDS` holds only `github.merge`.
   A
@@ -445,6 +447,9 @@ route nothing here, and the fresh windows stay ADR-798's (60 s for the checks of
 | `status` | the checks of its commit | yes |
 | `push` | everything of the repository (its own answer changes with every push) | no |
 | `pull_request`, `pull_request_review`, `issue_comment` | nothing (no fresh answer they change) | no |
+
+Amended on 2026-12-23 (#2272): a `push` ends everything of the repository but its own answer (`GET /repos/{r}`), since in a repository that holds a branch a push changes none of the fields its readers take.
+Amended on 2026-12-23 (#2272): an event about the repository's settings (`events.SETTINGS_EVENTS`) ends that answer; the feed brings none today, so for that answer the window is the bound.
 
 The response cache of section 4 keeps an event generation per repository and per commit's checks (`sha:<commit>`); an
 answer is fresh only while neither changed since its request (at most 100 000 scopes are counted; a dropped one counts

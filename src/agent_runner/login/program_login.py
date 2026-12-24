@@ -6,8 +6,9 @@ The hub sends `program.login` to the device that runs logins - the central execu
 device, as for `claude.login` - and every such device runs it here, a central executor too: the result is always the
 owner's record under the owner's key, never a central record (the central store answers `404` for this kind). An
 active admin's request may name an organization (`owner` in the sealed body, ADR-1882 as amended on 2026-12-21,
-`requests.service.ORG_KINDS`): the hub sends it only to a central executor that holds the organization's credential
-key (KONZEPT E-95, `agent_hub.requests.store.ORG_CENTRAL_KINDS`), the request service checks the
+`requests.service.ORG_KINDS`): the hub sends it to a device that holds the organization's credential key, as the
+organization's `claude.login` (ADR-1882 amendment of 2026-12-23, `agent_hub.requests.store.org_device`), the request
+service checks the
 admin and hands the handler the request as the organization's, without `owner` (`Flow.user` is the organization), and
 the login is stored as the organization's `openai_subscription` record under the organization's key. `model.login`
 stays only the central executor's (`central_models.handlers.model_login`, the held relay-only family). The login

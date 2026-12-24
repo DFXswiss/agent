@@ -1,0 +1,53 @@
+{
+  "description": "Endpoints added by ML-06, first part (contracts/changes/ML-06.md; feature guest_hub_link): a device asks for the link of a work VM it started and reads the state of its links; the guest of the VM signs in once with its single-use code and reports its health with its own key (ADR-2020 D-2020-7 and D-2020-9, 03-api.md section 6.1).",
+  "rights": [
+    "device",
+    "anon"
+  ],
+  "auth": [
+    "device",
+    "anon"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/guest-links",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/guest-links",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/guest-links/end",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/guest/enroll",
+      "rights": [
+        "anon"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/guest/health",
+      "rights": [
+        "anon"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

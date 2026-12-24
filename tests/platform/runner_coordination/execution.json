@@ -139,6 +139,10 @@
     "agent_runner.ci.placed": {
       "/v1/device/ci-placements": "execution:CI"
     },
+    "agent_runner.ci.starts": {
+      "/v1/device/ci-starts": "execution:CI",
+      "/v1/device/ci-starts/{}": "execution:CI"
+    },
     "agent_runner.contexts.checkpoint": {
       "/v1/device/contexts/{}/chunks/{}": "execution:session",
       "/v1/device/contexts/{}/commit": "execution:session"
@@ -175,6 +179,9 @@
     "agent_runner.enroll.platform": {
       "/v1/device/enroll": "execution:support"
     },
+    "agent_runner.github.a38_local_ci": {
+      "/v1/device/core-local-ci/{owner}/{name}/{number}?head={head}": "execution:support"
+    },
     "agent_runner.github.autofix": {
       "/v1/device/fix-orders": "execution:support"
     },
@@ -186,6 +193,9 @@
     },
     "agent_runner.github.hubpull": {
       "/v1/device/core-pulls/{owner}/{name}/{number}?session={session}": "execution:session"
+    },
+    "agent_runner.github.review_records": {
+      "/v1/device/core-reviews/{owner}/{name}/{head}": "execution:session"
     },
     "agent_runner.hostbridge.executors": {
       "/v1/device/host/request": "execution:session"
@@ -269,6 +279,9 @@
       "/v1/device/requests/{}": "execution:support",
       "/v1/device/requests/{}/{}": "execution:support"
     },
+    "agent_runner.rules.early_stop": {
+      "/v1/device/early-stop-rule": "execution:session"
+    },
     "agent_runner.rules.moved_target": {
       "/v1/device/moved-target-rule": "execution:session"
     },
@@ -306,12 +319,15 @@
       "/v1/device/sessions/{session}/browser/live": "execution:session"
     },
     "agent_runner.workvm.service": {
+      "/v1/device/guest-links": "execution:VM",
+      "/v1/device/guest-links/end": "execution:VM",
       "/v1/device/run-placements/cancel": "execution:VM",
       "/v1/device/work-start": "execution:VM"
     }
   },
   "github": {
     "agent_cli.a38_review": "execution:session",
+    "agent_cli.a38_visual": "execution:session",
     "agent_cli.readme_only": "execution:session",
     "agent_runner.central.buildrun": "credential",
     "agent_runner.ci.repos": "execution:CI",

@@ -1233,16 +1233,18 @@ def test_dfx_access_on_the_sessions_device(keys: Keys) -> None:
 
 
 def _private_org(keys: Keys, device: Actor) -> str:
-    """A private organization of `writer` in which the device acts."""
-    org, writer = new_id(), keys.bill.scene.writer.id
+    """A private organization of `writer` in which the device acts: assigned to its default workgroup."""
+    org, wg, writer = new_id(), new_id(), keys.bill.scene.writer.id
     keys.execute(
         "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
         " VALUES (%s, true, %s, %s, %s, 0, '')",
         org,
-        new_id(),
+        wg,
         writer,
         T0,
     )
+    keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", wg, org)
+    keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, device.id)
     keys.execute(
         "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 0),"
         " (%s, %s, 'device', 'device', 0)",

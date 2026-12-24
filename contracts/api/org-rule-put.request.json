@@ -2,6 +2,48 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-rule-put.request.json",
   "title": "PUT /v1/orgs/{org}/rules/{rule} request",
-  "description": "Body of PUT /v1/orgs/{org}/rules/{rule}: the whole rule (automation_rule_spec); an admin creates it under the client's ID or replaces it, and becomes its saver.",
-  "$ref": "objects.json#/$defs/automation_rule_spec"
+  "description": "Body of PUT /v1/orgs/{org}/rules/{rule}: the whole rule (the parts of automation_rule_spec, each as there); an admin creates it under the client's ID or replaces it, and becomes its saver. expected_version, optional: the version the caller read (0: a new rule), as the workflows and boards take theirs; another stored version is 409 version_conflict with detail.expected, the stored one (0: no rule of that ID), and nothing is written; absent: the rule is saved without this check (a client of before the version); a rule at the highest version (1000000, the CHECK automation_rule_version) is changed no more: a save that would change it is 409 conflict with detail.reason version_exhausted, nothing audited or written.",
+  "type": "object",
+  "properties": {
+    "topic_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "trigger": {
+      "$ref": "objects.json#/$defs/automation_trigger"
+    },
+    "condition": {
+      "$ref": "objects.json#/$defs/automation_condition"
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/automation_action"
+      },
+      "minItems": 1,
+      "maxItems": 10
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "expected_version": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    }
+  },
+  "required": [
+    "topic_id",
+    "trigger",
+    "condition",
+    "actions",
+    "enabled"
+  ],
+  "additionalProperties": false
 }

@@ -113,3 +113,9 @@ While the switch `work_vm_one_core` is on, the development VM keeps exactly one 
 While the switch `work_vm_one_core_all` is on, the test VM of `test.run` has exactly one core as well, by the owner's decision of 2026-12-22 ([KONZEPT E-97](../KONZEPT.md#e-97), [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md)).
 A larger `cpus` or declaration of a test run is refused with `vm_size_invalid` before its VM starts.
 The example of `test.run` in the harness rules names no `cpus` any more, so a copied example is valid whatever the switch says (section 4 above).
+
+## Amendment of 2026-12-23 (ADR-552)
+
+The exception for public repositories in section 2 is withdrawn ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), addendum): `test.run` takes a public repository, so its tests are refused in the development VM like those of a private one.
+Lint and formatting checks belong to `test.run` as well; the harness rules and the tool text say so, and the refusal covers the test programs of the hub's rule only.
+`agent a38 run` belongs in a test VM of `test.run` like every other test run; the hub's rule does not name it.

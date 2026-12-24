@@ -5,9 +5,10 @@ credential never leaves the runner.
 
 `github.checkout` gives a file tree without `.git` (the guest refuses `.git` paths, ATK-40), with the commit's execute
 bits since HOT-62 but no Git repository;
-the work VM has no credential and must not get one; but `agent a38 run` needs a clean Git checkout of the head that
-contains the base commit (`docs/a38.md`). A bundle is one regular file: it crosses the guest import and the work VM
-mirror like any other file, and `git clone` in the work VM makes the repository from it.
+no VM of the session has a credential and none must get one; but `agent a38 run`, which runs in the test VM of
+`test.run`, needs a clean Git checkout of the head that contains the base commit (`docs/a38.md`). A bundle is one
+regular file: it crosses the guest import and the mirror into a VM like any other file, and `git clone` there makes
+the repository from it.
 
 Pre-check: `GET /repos/{r}` (access; the default branch when `ref` is absent), then `ref` and the optional `base` are
 resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`); a base of another object format than the
@@ -82,9 +83,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             ref = info.get("default_branch")
             if not branch_valid(ref):
                 raise ops.invalid()
-        # `public`: the repository's tests run on GitHub Actions, never in a work VM (ADR-552)
-        public = info.get("private") is False
-        data: dict[str, Any] = {"head_sha": await _resolve(github, repo, str(ref)), "public": public}
+        data: dict[str, Any] = {"head_sha": await _resolve(github, repo, str(ref))}
         base = request.params.get("base")
         if base is not None:
             data["base_sha"] = await _resolve(github, repo, str(base))

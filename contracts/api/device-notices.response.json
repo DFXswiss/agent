@@ -22,7 +22,8 @@
               "coordinator",
               "pull",
               "supervision",
-              "moved_target"
+              "moved_target",
+              "early_stop"
             ]
           },
           "session_id": {
@@ -49,6 +50,12 @@
             "items": {
               "$ref": "../common.json#/$defs/uuid"
             }
+          },
+          "turn": {
+            "type": "integer",
+            "description": "Only a notice of the kind early_stop whose case names it (pull request #2310, contracts/changes/EARLY-STOP-TURN.md): the number of the turn the case's turn end ended in the reporting runner's count of the session's turns (session.stopped_early turn); the device hands the continuation only while that number is still the session's newest turn. Absent for a case a runner before #2310 reported; a device that knows the field holds such a continuation, an older device ignores the field. Absence and null differ (pull request #2335): null is out of form, and a device of #2335 also reads a turn on a notice of another kind as malformed and leaves that notice out (logged notice_invalid); the hub writes the field only on the kind early_stop.",
+            "minimum": 1,
+            "maximum": 2147483647
           }
         },
         "required": [

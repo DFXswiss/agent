@@ -51,9 +51,16 @@ Interface:
 
 * ``SessionFacts`` - the guest-side facts of blocks 3, 5 and 6 (``profile_name``: the name of the session's rights
   profile, None without one; ``brief``: the profile's ``brief``, None without one)
-* ``load_rules(path=RULES_FILE) -> Rules`` - text and ``harness_version``
-* ``render(rules, facts, context_markdown, personal_rules=None, skills=()) -> str`` - ``skills``: ``(name, SKILL.md
-  text)`` of every skill of the set
+* ``load_rules(path=RULES_FILE) -> Rules`` - text and ``harness_version`` (the SHA-256 of the file, whichever switches
+  are on)
+* ``switched(text, on=frozenset()) -> str`` - the rules as a session reads them while the switches ``on`` are on: a
+  block between ``<!-- switch: <condition> -->`` and ``<!-- switch end -->`` holds while every switch its condition
+  names is on and every ``!name`` is off (only ``RULE_SWITCHES``, blocks not nested); the marker lines never reach a
+  session, so with no switch on the text is that of the rules before the blocks (docs/platform/pull-request-records.md,
+  "The one activation")
+* ``render(rules, facts, context_markdown, personal_rules=None, skills=(), switches=frozenset()) -> str`` -
+  ``skills``: ``(name, SKILL.md text)`` of every skill of the set; ``switches``: the request's
+  ``harness.rule_switches``
 * ``context_markdown(org, workgroup, task, owner, rights, limits, github=None) -> str`` - block 2 in its documented
   form, every name collapsed to one line (``inline``)
 * ``write(path, text)`` - atomic write, root 0444, directory 0711
@@ -123,6 +130,16 @@ GITHUB_NOT_CONNECTED = (
     " platform asks the task owner to connect and then continues it. Do not explain what is missing and do not offer"
     " workarounds."
 )
+RULE_SWITCHES = frozenset(
+    {"pull_records", "finding_classes", "task_todos", "records_decide", "pull_records_all_repositories"}
+)
+"""The hub's switches the rules file states sentences by (``switched``; docs/platform/pull-request-records.md): the
+runner names those that are on in ``harness.rule_switches`` - ``pull_records_all_repositories`` only to a guest with the
+change RECORDS-ALL-RULES (``agent_runner.rules.switches``)."""
+SWITCH_LINE = re.compile(r"<!-- switch: (!?[a-z_]+(?: !?[a-z_]+)*) -->")
+"""The line that opens a block of the rules file: its lines hold while every named switch is on and every ``!name`` is
+off."""
+SWITCH_END = "<!-- switch end -->"
 NOTICE_PREFIX = "agent.dfx.swiss session notice: "
 """Start of a session notice (``contracts/mcp/objects.json#/$defs/session_notice``)."""
 FACTS_HEADING = "Current facts of this session (they replace the ones in your instructions):"
@@ -220,9 +237,9 @@ TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("get_subagent_result", "the result of a subagent session you requested", {"session_id": "<session id>"}),
     (
         "workvm_exec",
-        "run a command as root in your work VM (workspace mirrored to /workspace first; the tests of a public "
-        "repository run on GitHub Actions)",
-        {"command": "npm ci && npm test", "wait_seconds": 30},
+        "run a command as root in your work VM (workspace mirrored to /workspace first; tests, lint and formatting "
+        "checks run with test.run)",
+        {"command": "npm ci && npm run build", "wait_seconds": 30},
     ),
     ("workvm_output", "follow the output of a running job", {"job_id": "j-0123456789ab", "wait_seconds": 30}),
     ("workvm_kill", "stop a job of your work VM", {"job_id": "j-0123456789ab"}),
@@ -301,7 +318,45 @@ def load_rules(path: str = RULES_FILE) -> Rules:
         raise HarnessError(f"rules unreadable: {path}") from None
     if not text.strip():
         raise HarnessError(f"rules empty: {path}")
+    switched(text)  # a rules file whose switch blocks do not close is no rules file (HarnessError)
     return Rules(text=text, version=hashlib.sha256(data).hexdigest())
+
+
+def _condition(line: str) -> tuple[tuple[str, bool], ...] | None:
+    """The condition of a block's opening line, each switch with whether it must be on; None for another line.
+    `HarnessError` for a switch that is none of `RULE_SWITCHES` or one named twice."""
+    found = SWITCH_LINE.fullmatch(line)
+    if found is None:
+        return None
+    terms = tuple((term.lstrip("!"), not term.startswith("!")) for term in found.group(1).split(" "))
+    names = [name for name, _ in terms]
+    if not set(names) <= RULE_SWITCHES or len(set(names)) != len(names):
+        raise HarnessError(f"rules switch: {line}")
+    return terms
+
+
+def switched(text: str, on: frozenset[str] = frozenset()) -> str:
+    """``text`` as a session reads it while exactly the switches ``on`` are on: the lines of a block whose condition
+    holds stay, every other block and every marker line go (``SWITCH_LINE``, ``SWITCH_END``). Without a switch on it is
+    the text of every ``!name`` block; a text without markers comes back unchanged. ``HarnessError`` for a nested,
+    unclosed or unopened block or a switch none of ``RULE_SWITCHES`` names."""
+    kept: list[str] = []
+    block: tuple[tuple[str, bool], ...] | None = None
+    for line in text.split("\n"):
+        condition = _condition(line)
+        if condition is not None:
+            if block is not None:
+                raise HarnessError(f"rules switch nested: {line}")
+            block = condition
+        elif line == SWITCH_END:
+            if block is None:
+                raise HarnessError("rules switch end without a block")
+            block = None
+        elif block is None or all((name in on) == wanted for name, wanted in block):
+            kept.append(line)
+    if block is not None:
+        raise HarnessError("rules switch block not closed")
+    return "\n".join(kept)
 
 
 def _example(name: str, arguments: dict[str, Any]) -> str:
@@ -339,9 +394,11 @@ def render(
     context_markdown: str,
     personal_rules: str | None = None,
     skills: Sequence[tuple[str, str]] = (),
+    *,
+    switches: frozenset[str] = frozenset(),
 ) -> str:
-    """``RULES.md`` + the context block of this session + the organization's skills + the task owner's personal rules
-    (structure in the module docstring)."""
+    """``RULES.md`` as the switches ``switches`` state it (``switched``) + the context block of this session + the
+    organization's skills + the task owner's personal rules (structure in the module docstring)."""
     context = context_markdown.strip()
     if not context or len(context_markdown) > MAX_CONTEXT_CHARS or "\x00" in context:
         raise HarnessError("context_markdown")
@@ -349,7 +406,7 @@ def render(
         not personal_rules.strip() or len(personal_rules) > MAX_PERSONAL_RULES_CHARS or "\x00" in personal_rules
     ):
         raise HarnessError("personal_rules")
-    lines = [rules.text.rstrip("\n"), "", "# Context of this session", "", context, ""]
+    lines = [switched(rules.text, switches).rstrip("\n"), "", "# Context of this session", "", context, ""]
     lines += _session_block(facts)
     lines += ["", "## Platform tools", ""]
     lines += [f"- {purpose}: {_example(name, arguments)}" for name, purpose, arguments in TOOLS]
@@ -451,13 +508,15 @@ def context_markdown(
     task: tuple[str, str],
     owner: str,
     rights: str,
-    limits: tuple[int | None, int | None, int | None, int | None],
+    limits: tuple[int | None, ...],
     github: str | None = None,
 ) -> str:
     """Block 2 as RUN-04 sends it: ``org=(id, name)``, ``workgroup=(id, name, is_default)``, ``task=(id, title)``,
     ``owner`` display name, ``rights`` (``read``/``write``), ``limits`` = the subagent settings of the platform
-    (depth, running, total, runtime in seconds; 0 = no limit, None = unknown, ADR-088 section 2), ``github`` = the
-    task owner's GitHub login (None: not connected, with the rule to request GitHub operations anyway)."""
+    (depth, running, total, runtime in seconds; 0 = no limit, None = unknown, ADR-088 section 2; then optionally the
+    bounds on a subagent that waits for a device, E-92-V5: the live sessions of its task and the waiting subagents of
+    its parent's device, None or left out when the hub sends none), ``github`` = the task owner's GitHub login (None:
+    not connected, with the rule to request GitHub operations anyway)."""
     wg_id, wg_name, is_default = workgroup
     default = " (default workgroup)" if is_default else ""
     return "\n".join(
@@ -473,12 +532,13 @@ def context_markdown(
     )
 
 
-def subagent_limits(limits: tuple[int | None, int | None, int | None, int | None]) -> str:
-    """The subagent limits in words: ``unknown`` when any is unknown, 0 is no limit."""
-    depth, running, total, runtime = limits
+def subagent_limits(limits: tuple[int | None, ...]) -> str:
+    """The subagent limits in words: ``unknown`` when any of the first four is unknown, 0 is no limit; after them,
+    apart, the bounds on a subagent that waits for a device when the hub sends them (``waiting_bounds``)."""
+    depth, running, total, runtime = limits[:4]
     if depth is None or running is None or total is None or runtime is None:
         return "unknown"
-    return ", ".join(
+    words = ", ".join(
         [
             f"depth {depth}" if depth else "no depth limit",
             f"{running} running at a time" if running else "no limit of running subagents",
@@ -486,6 +546,20 @@ def subagent_limits(limits: tuple[int | None, int | None, int | None, int | None
             f"runtime at most {runtime} s" if runtime else "no runtime limit",
         ]
     )
+    task_live, device_waiting = (*limits[4:], None, None)[:2]
+    waiting = waiting_bounds(task_live, device_waiting)
+    return words if waiting is None else f"{words}; {waiting}"
+
+
+def waiting_bounds(task_live: int | None, device_waiting: int | None) -> str | None:
+    """The admission of a subagent that waits for a device in words (E-92-V5), None when the hub sends neither bound:
+    the live sessions of its task and the subagents that wait for the sessions of its parent's device."""
+    bounds: list[str] = []
+    if task_live is not None:
+        bounds.append(f"{task_live} live sessions of its task")
+    if device_waiting is not None:
+        bounds.append(f"{device_waiting} waiting subagents of its parent's device")
+    return f"a subagent waits for a device only below {' and '.join(bounds)}" if bounds else None
 
 
 def inline(value: str) -> str:

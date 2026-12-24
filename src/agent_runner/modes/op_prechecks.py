@@ -18,7 +18,12 @@ from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, Pre
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sync.runtime import SyncRuntime, runtime
 
-NOT_INSTRUCTED = "Only a person's instruction can switch on a mode; ask with human.question."
+NOT_INSTRUCTED = (
+    "Only a person's instruction can switch on a mode: work on without it and name in your last answer, as a remaining"
+    " point, that a person switches it on in the task page."
+)
+"""The refusal `mode_not_instructed` (ADR-098 section 3): the session works on and names the point instead of asking
+(ADR-2194, images/harness/RULES.md, "Working modes" point 2)."""
 
 
 async def mode_check(request: PrecheckRequest) -> PrecheckResult:

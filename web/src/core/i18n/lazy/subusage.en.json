@@ -57,7 +57,6 @@
   "detail.title": "Usage of a subscription",
   "detail.search": "Search people",
   "detail.gone": "There is no use of this subscription in this period that you may see.",
-  "foreign": "Subscription of {name}",
   "foreign.note": "Another person's subscription: you see your own use only.",
   "workspace.note": "A subscription of your workspace: you see the use of every member of your organizations who used it.",
   "span": "{since} to {until}",

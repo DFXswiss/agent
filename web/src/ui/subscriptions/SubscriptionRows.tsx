@@ -1,7 +1,7 @@
 // One subscription on the landing page of "My subscriptions" (rule E-30, KOR-68; calm pages ADR-796): the overview
 // level of the presentation whose three levels are on the full list (`SectionList`, `/subscriptions/all`). One line:
-// its name (another owner's subscription by its owner or a sentence, its ID behind the copy control: ADR-073,
-// ADR-703, ADR-754), whether it can be used in one word, the share that is left as a bar with "net x % free" in the
+// its e-mail address (every row alike, another owner's subscription too, its ID behind the copy control: owner order
+// of 2026-12-23, `title` of `texts.ts`), whether it can be used in one word, the share that is left as a bar with "net x % free" in the
 // locale's format, and the time to its reset (usable) or until it is usable again. A row in the state `needs`
 // (`rowState`) says what in its word (its status); with a need it says why in place of the time (the cause of the
 // hub's `need`, or of the one the browser builds for a token file that a device read and found not readable), without
@@ -23,6 +23,7 @@ import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import type { Tone } from '../calm/tone';
 import type { RowProps } from '../lists/WindowedList';
+import { AddressNote } from './AddressOutcomes';
 import { Bar } from './ProviderList';
 import { useTexts } from './texts';
 
@@ -82,7 +83,7 @@ export function useRowState(): (entry: Entry) => {
  *  with the one action the record asks its owner for and, for a shared one, "Copy ID". Every column orders the rows
  *  the page holds; without a choice they stand in the hub's order (least free first). */
 export function useOverviewColumns(): Column<OverviewEntry>[] {
-  const { t, locale, rowName, emailText, sharedText } = useTexts();
+  const { t, locale, title, detail } = useTexts();
   const stateOf = useRowState();
   return [
     {
@@ -92,21 +93,23 @@ export function useOverviewColumns(): Column<OverviewEntry>[] {
       sortable: true,
       cell: ({ entry }) => {
         const { row } = entry;
-        const shared = row.source === 'shared';
-        const name = shared ? sharedText(row) : rowName(row);
-        const email = shared ? null : emailText(row);
+        // the address (`title`), then the own name or use as its second line (`detail`)
+        const name = title(row);
+        const more = detail(row);
+        // below it, why its address was not stored for the members by this page's writes (`AddressNote`)
         return (
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 [overflow-wrap:anywhere]">
             <span data-testid="subscriptions.row.name">{name}</span>
-            {email !== null && email !== name && (
-              <span className="font-normal text-gray-600" data-testid="subscriptions.row.email">
-                {email}
+            {more !== null && more !== name && (
+              <span className="font-normal text-gray-600" data-testid="subscriptions.row.detail">
+                {more}
               </span>
             )}
+            <AddressNote id={row.key} testId="subscriptions.row.address" />
           </span>
         );
       },
-      sortValue: ({ entry }) => (entry.row.source === 'shared' ? sharedText(entry.row) : rowName(entry.row)),
+      sortValue: ({ entry }) => title(entry.row),
     },
     {
       id: 'state',
@@ -127,7 +130,7 @@ export function useOverviewColumns(): Column<OverviewEntry>[] {
       cell: ({ entry }) => {
         const figure = entry.account.figure;
         if (figure === null) return null;
-        const name = entry.row.source === 'shared' ? sharedText(entry.row) : rowName(entry.row);
+        const name = title(entry.row);
         return (
           <span data-testid="subscriptions.row.free" data-free={figure.freePercent}>
             <Meter
@@ -186,7 +189,7 @@ function RowWhen({ item }: { readonly item: OverviewEntry }) {
 /** The row menu: the one action the record asks its owner for ("Log in now", "Check now") and, for a shared
  *  subscription, "Copy ID" (its ID is never shown beside its name). */
 function RowActions({ item }: { readonly item: OverviewEntry }) {
-  const { t, rowName, sharedText } = useTexts();
+  const { t, title } = useTexts();
   const { row } = item.entry;
   const action = rowAction(row);
   const shared = row.source === 'shared';
@@ -205,18 +208,18 @@ function RowActions({ item }: { readonly item: OverviewEntry }) {
       onSelect: () => void navigator.clipboard.writeText(row.key).catch(() => undefined),
       testId: 'subscriptions.row.copy-id',
     });
-  return <RowMenu name={shared ? sharedText(row) : rowName(row)} items={items} testId="subscriptions.row.actions" />;
+  return <RowMenu name={title(row)} items={items} testId="subscriptions.row.actions" />;
 }
 
 export function OverviewRow({ item }: RowProps<OverviewEntry>) {
-  const { t, locale, rowName, emailText, sharedText } = useTexts();
+  const { t, locale, title, detail } = useTexts();
   const { row, account } = item.entry;
   const state = rowState(item.entry);
   const figure = account.figure;
   const shared = row.source === 'shared';
-  const name = shared ? sharedText(row) : rowName(row);
-  // the address its own record names, nothing without one (as the full list's row; `shownEmail`)
-  const email = shared ? null : emailText(row);
+  // the address (`title`) and the own name or use as its second line (as the full list's row)
+  const name = title(row);
+  const more = detail(row);
   const action = rowAction(row);
   // the platform logs it in again by itself: it is at work, nothing is wrong yet
   const tone = state === 'needs' && row.status === 'renewing' ? 'busy' : STATE_TONE[state];
@@ -233,11 +236,12 @@ export function OverviewRow({ item }: RowProps<OverviewEntry>) {
     >
       <span className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-1 font-medium [overflow-wrap:anywhere]">
         {shared ? <NameWithId name={name} id={row.key} testId="subscriptions.row.name" /> : name}
-        {email !== null && email !== name && (
-          <span className="font-normal text-gray-600" data-testid="subscriptions.row.email">
-            {email}
+        {more !== null && more !== name && (
+          <span className="font-normal text-gray-600" data-testid="subscriptions.row.detail">
+            {more}
           </span>
         )}
+        <AddressNote id={row.key} testId="subscriptions.row.address" />
       </span>
       <StateLabel label={label} tone={tone} testId="subscriptions.row.state" />
       {figure === null ? (

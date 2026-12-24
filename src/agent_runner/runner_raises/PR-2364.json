@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner ignores pull_records, task_todos, records_decide and finding_classes of the device state and never names harness.rule_switches, so while a switch is on its sessions read the session rules without the records"}

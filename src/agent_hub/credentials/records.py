@@ -32,9 +32,9 @@ kind outside `MULTI_KINDS` is primary). `put_record`, `get_record`, `delete_reco
 from before) address user-owned primary records: a create (`expected_version` 0) without a primary record stores a
 new primary record, and after the primary record is deleted they answer as if there were no record (no other record is
 promoted). `put_record`, `get_record` and `stored_epoch` with `owner_kind` `org` address the organization's primary
-record of a kind of `ORG_PRIMARY_KINDS` the same way, for a central executor that holds the organization's key (the
-device routes check `writes_for`, `holds` and the central certificate, KONZEPT E-95; any other kind of an organization
-is `403 forbidden` for the write).
+record of a kind of `ORG_PRIMARY_KINDS` the same way, for a device that holds the organization's key (the device
+routes check `writes_for` and `holds`, the rule of its first-program subscriptions, ADR-1882 amendment of 2026-12-23;
+any other kind of an organization is `403 forbidden` for the write).
 `put_identity` / `delete_identity` address one record of a kind in `MULTI_KINDS` by its ID (`make_primary` a `github`
 record) (`agent_hub.github`, `agent_hub.subscriptions`): a new user `github` record becomes primary only when
 the user has no primary record, a new `claude_subscription` record never (ADR-090 section 1: measure only until its
@@ -192,12 +192,14 @@ class Stored:
 class Change:
     """The outcome of a write: the version now stored, the devices that got a change notice and the recipients of
     the wraps stored with it (a company record's new key epoch); `stored` false for an idempotent repeat of the bytes
-    stored already, which writes no version (`put_record`)."""
+    stored already, which writes no version (`put_record`, `put_identity`); `record` the ID of the record a deletion
+    removed (`delete_record`), None otherwise."""
 
     version: int
     devices: tuple[UUID, ...]
     recipients: frozenset[str] = frozenset()
     stored: bool = True
+    record: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -351,6 +353,16 @@ def _insert(
     except psycopg.errors.UniqueViolation:
         raise HubError("id_conflict") from None
     return record_id
+
+
+def _created_under(connection: Connection, kind: str, record_id: UUID, now: datetime) -> None:
+    """A new subscription record ends every address stored under its ID (ADR-1892 section 6c): a caller names the ID of
+    a new record, so a record created under the ID of a deleted one never shows that record's address
+    (`agent_hub.subscriptions.addresses.clear_for_login`, one statement, in the transaction of the insert)."""
+    from agent_hub.subscriptions import addresses  # noqa: PLC0415 - the subscriptions area imports this module
+
+    if kind in addresses.KINDS:
+        addresses.clear_for_login(connection, record_id, now)
 
 
 def _update(
@@ -510,6 +522,7 @@ def put_record(
     user = Owner(owner, owner_kind)
     if stored is None:
         record_id = _insert(connection, owner=user, kind=kind, header=header, content=content, now=now, primary=True)
+        _created_under(connection, kind, record_id, now)
     elif str(stored.id) != header["id"]:
         raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
@@ -520,21 +533,14 @@ def put_record(
         _audit(connection, "telegram.status", author, now, target_kind="user", target_id=str(owner), detail=detail)
     version = cast(int, header["version"])
     _put_audit(connection, author, user, record_id=record_id, version=version, now=now, kind=kind)
-    # an organization's record is noticed only to the central executors that read it (`notices`, ADR-1882 decision 4)
-    devices = notices.note_change(
-        connection,
-        owner,
-        [kind],
-        now,
-        root_key=root_key,
-        except_device=author.device_id,
-        central_kinds=ORG_PRIMARY_KINDS if owner_kind == ORG else (),
-    )
+    # an organization's record is noticed to every holder of its key, as its first-program subscriptions (`notices`)
+    devices = notices.note_change(connection, owner, [kind], now, root_key=root_key, except_device=author.device_id)
     return Change(version=version, devices=tuple(devices))
 
 
 def delete_record(connection: Connection, *, owner: Author, kind: str, now: datetime, root_key: bytes) -> Change:
-    """Hard-delete the user's primary record of `kind` (`404 not_found` when there is none)."""
+    """Hard-delete the user's primary record of `kind` (`404 not_found` when there is none); the change names the
+    deleted record (`record`), whose row the deletion holds until the transaction ends."""
     lock_owner(connection, owner.id)
     row = connection.execute(
         f"DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s AND {_LEGACY} RETURNING id, version",
@@ -554,7 +560,7 @@ def delete_record(connection: Connection, *, owner: Author, kind: str, now: date
         detail={"kind": kind, "version": row[1], "owner_kind": USER},
     )
     devices = notices.note_change(connection, owner.id, [kind], now, root_key=root_key)
-    return Change(version=row[1], devices=tuple(devices))
+    return Change(version=row[1], devices=tuple(devices), record=UUID(str(row[0])))
 
 
 @dataclass(frozen=True)
@@ -729,7 +735,7 @@ def put_identity(
         if kind == GITHUB and github_app(connection, record_id) != app:
             raise HubError("request_invalid", detail={"pointers": ["/app"]})
         unchanged()
-        return Change(version=row[2], devices=())
+        return Change(version=row[2], devices=(), stored=False)
     current = 0 if row is None else row[2]
     if expected_version != current:
         raise HubError("version_conflict", detail={"expected": current})
@@ -739,6 +745,7 @@ def put_identity(
     if row is None:
         primary = login and _new_primary(connection, owner, kind)
         _insert(connection, owner=owner, kind=kind, header=header, content=content, now=now, primary=primary)
+        _created_under(connection, kind, record_id, now)
     else:
         if not login and _is_primary(connection, record_id):
             raise HubError("request_invalid", detail={"pointers": ["/login"]})
@@ -761,9 +768,16 @@ def delete_identity(
     wg: UUID | None = None,
 ) -> Change:
     """Hard-delete a record of a kind in `MULTI_KINDS`; what names it goes with it (foreign keys: defaults, readings,
-    mirrors), no other record becomes primary. `wg`: the workgroup of a `personal_rules` record, named in the audit."""
+    mirrors), no other record becomes primary. `wg`: the workgroup of a `personal_rules` record, named in the audit.
+    The caller authorized the deletion for the owner `identity` names, read before this owner's lock: the record goes
+    only while it still has that owner, else `404 not_found` - a transfer that moved it to another owner meanwhile
+    (`subscriptions.orgowned.put_item`, which holds the owners' locks) is never undone by a deletion authorized for the
+    former one."""
     lock_owner(connection, identity.owner.id, identity.owner.kind)
-    row = connection.execute("DELETE FROM hub.credential WHERE id = %s RETURNING version", (identity.id,)).fetchone()
+    row = connection.execute(
+        "DELETE FROM hub.credential WHERE id = %s AND owner_id = %s AND owner_kind = %s RETURNING version",
+        (identity.id, identity.owner.id, identity.owner.kind),
+    ).fetchone()
     if row is None:
         raise HubError("not_found")
     _audit(

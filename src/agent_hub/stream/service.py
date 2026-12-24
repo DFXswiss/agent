@@ -45,6 +45,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device import runner_version
+from agent_hub.device.features import SELF_PULL
 from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
@@ -57,7 +58,15 @@ from agent_hub.runplace import stream as runstream
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
-from agent_hub.stream.publish import BROWSER_LIVE_REF, CLOSE_KEYS, LIVE, Audience, Published, hint
+from agent_hub.stream.publish import (
+    BROWSER_LIVE_REF,
+    CLOSE_KEYS,
+    LIVE,
+    UNCONSUMED,
+    Audience,
+    Published,
+    hint,
+)
 from agent_hub.stream.sse import (
     BUFFER_FRAMES,
     HEARTBEAT,
@@ -272,8 +281,14 @@ class StreamService:
             return
         if item.audience.kind == "device":
             socket = self.devices.get(item.audience.id)
-            if socket is not None:
+            if socket is None:
+                return
+            if item.frame != "events" or UNCONSUMED not in item.data:
                 socket.offer(item.frame, item.data)
+            elif not socket.self_pull:
+                # a kind no device consumes: only a runner without `wait.self_pull` still waits for its hint, which
+                # it gets without the internal field, as before (`UNCONSUMED`)
+                socket.offer(item.frame, {key: value for key, value in item.data.items() if key != UNCONSUMED})
             return
         for stream in self._browsers(item.audience):
             stream.offer(item)
@@ -507,7 +522,8 @@ class StreamService:
             await asyncio.to_thread(self._transaction, presence.disconnect, device_id, self.instance, now, now)
             return
         await websocket.accept()
-        socket = DeviceSocket(device_id, websocket, now, buffer=self.hint_buffer)
+        self_pull = SELF_PULL in features
+        socket = DeviceSocket(device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull)
         previous = self.devices.get(device_id)
         self.devices[device_id] = socket
         socket.offer("hello", {"hub_time": format_time(now)})

@@ -1,0 +1,48 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["pull_id", "bigint"],
+    ["repository_id", "bigint"],
+    ["number", "integer"],
+    ["action", "text"],
+    ["at", "timestamp with time zone"],
+    ["actor_id", "bigint"],
+    ["actor_login", "text"],
+    ["detail", "text"],
+    ["seq", "bigint"],
+    ["written_at", "timestamp with time zone"],
+    ["source", "text"],
+    ["owner", "text"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "pull_id": 1212,
+    "repository_id": 7,
+    "number": 12,
+    "action": "opened",
+    "at": {"time": "now"},
+    "actor_id": 1,
+    "actor_login": "octocat",
+    "detail": null,
+    "seq": 1,
+    "written_at": {"time": "now"},
+    "source": "delivery",
+    "owner": "octo-org"
+  },
+  "notes": {
+    "columns": [
+      "an event of a GitHub pull request, stored once (ADR-2032 S3a, migration 20261222201947_github_mirror), under",
+      "the owner whose hook spoke for its delivery, null for an event of before (ADR-2032 S3b, migration",
+      "20261223224127_github_mirror_owner)"
+    ],
+    "append_only": [
+      "an event of a pull request is stored once and never changed: a second hook's copy is nothing (E-66, ADR-2032",
+      "S3a, migration 20261222201947_github_mirror)"
+    ],
+    "append_only_sample": [
+      "an opened pull request (ADR-2032 S3a, migration 20261222201947_github_mirror)"
+    ]
+  }
+}

@@ -198,8 +198,31 @@ def test_the_default_models_come_from_the_catalog_and_need_no_statement() -> Non
         config = SimpleNamespace(model_catalog=parse_model_catalog(catalog))
         return SimpleNamespace(state=SimpleNamespace(config=config, connection=None))
 
-    assert model_decisions.provide(request(document)) == {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"}
+    assert model_decisions.provide(request(document)) == {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-5"}
     assert model_decisions.provide(request(without)) is decisions.OMIT
+
+
+def test_the_guest_changes_of_the_models_come_from_the_catalog_and_need_no_statement() -> None:
+    """The amendment of decisions/CLI-355.md decision 9 (2026-12-23): `model_guest_changes` names each model of the
+    catalog whose entry has `requires_guest_change` with that change - the two 5.6 models need the golden of
+    `CLI-355-default-models` -, read from the hub's configuration (no statement, ADR-1191) and computed once with the
+    catalog; always sent, empty when no model names a change, so a runner of the amendment never misses it for a
+    catalog without such a model."""
+    document = json.loads((REPO_ROOT / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))
+    plain = json.loads(json.dumps(document))
+    for entry in plain["models"].values():
+        entry.pop("requires_guest_change", None)
+
+    def request(catalog: dict[str, Any]) -> Any:
+        config = SimpleNamespace(model_catalog=parse_model_catalog(catalog))
+        return SimpleNamespace(state=SimpleNamespace(config=config, connection=None))
+
+    assert model_decisions.guest_changes(request(document)) == {
+        "claude-opus-5-6": "CLI-355-default-models",
+        "claude-sonnet-5-6": "CLI-355-default-models",
+    }
+    assert model_decisions.guest_changes(request(plain)) == {}
+    assert model_decisions.FIELDS[model_decisions.GUEST_CHANGES] is model_decisions.guest_changes
 
 
 def test_compose_of_an_unknown_device_names_nothing(fleet: Fleet) -> None:
@@ -320,9 +343,10 @@ def test_the_registries_of_the_later_packages(fleet: Fleet) -> None:
     finally:
         for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS, OPERATION_DECISION_FIELDS):
             decisions.configure(point)
-    # as discovered: the fields of WP-00 and the first program's default models (decisions/CLI-355.md decision 9), no
-    # session or operation field yet
-    assert sorted(decisions.providers(DECISION_FIELDS)) == sorted([*decisions.FIELDS, model_decisions.FIELD])
+    # as discovered: the fields of WP-00, the first program's default models (decisions/CLI-355.md decision 9) and the
+    # guest changes of the models (its amendment of 2026-12-23), no session or operation field yet
+    found = sorted(decisions.providers(DECISION_FIELDS))
+    assert found == sorted([*decisions.FIELDS, model_decisions.FIELD, model_decisions.GUEST_CHANGES])
     assert dict(decisions.providers(SESSION_DECISION_FIELDS)) == {}
     assert dict(decisions.providers(OPERATION_DECISION_FIELDS)) == {}
 
