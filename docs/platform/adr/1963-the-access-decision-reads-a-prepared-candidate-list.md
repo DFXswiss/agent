@@ -73,7 +73,9 @@ The window from the commit until the worker is done, and a decision inside it, w
 The job `access.candidate_rows` reads every list and both modes of every organization a use names, outside any request, at the hub's start and then every minute, which builds every row whose versions or MAC do not hold; a failure of one organization is logged and leaves the others to it.
 What no write can build is left to it: every row after a rotation of the hub's key, and the first list of an organization and mode.
 Its first pass runs at start, before the hub serves its first request (`at_start`), so no request after a deploy, a restore or a restart judges a list the job could have built.
-The first plan made it a pass right after the start that never held the start up; then the first `POST /v1/tasks` of an admin's private organization built the three lists of its 180 candidates in the request (180 signature checks and three lists written) and took 97 to 123 ms by the hub's measure, against 54 to 91 ms for the requests after it (tr-a09b0f6ef0fb, 2026-12-24), so the pass moved before the first request (ADR-1191 section 4: work only the first request would pay belongs before the hub serves).
+The first plan made it a pass right after the start that never held the start up.
+Then the first `POST /v1/tasks` of an admin's private organization built the three lists of its 180 candidates in the request (180 signature checks and three lists written): 97 to 123 ms by the hub's measure, against 54 to 91 ms for the requests after it (tr-a09b0f6ef0fb, 2026-12-24).
+So the pass moved before the first request: work only the first request would pay belongs before the hub serves (ADR-1191 section 4).
 Only a pass that cannot read which lists exist stops the start, as every `at_start` job does.
 
 ### 3. The stored signature verdict

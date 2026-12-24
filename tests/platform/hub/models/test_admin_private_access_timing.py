@@ -508,6 +508,7 @@ def test_a_new_task_of_the_private_organization_before_the_signature_job(
         kinds.append(response.json()["task"]["combination"]["access_kind"])
 
     _only_scene_device(keys)
+
     def restarted() -> None:
         _restart(keys)
         _started(keys)  # what a start runs before it serves (`at_start`), not the signature job
