@@ -5,7 +5,7 @@ the code sleeps. No repository here is real."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -68,15 +68,16 @@ def push(repo: str) -> dict[str, Any]:
 
 def test_the_switch_is_on_only_when_the_device_state_names_it_true(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(events, "SCOPED", [False])
-    for state, on in [
+    cases: list[tuple[Mapping[str, Any] | None, bool]] = [
         ({"limits": {"keeper_event_scope": True}}, True),
         ({"limits": {"keeper_event_scope": "true"}}, False),
         ({"limits": {}}, False),
         ({}, False),
         (None, False),
-    ]:
+    ]
+    for state, on in cases:
         events.publish(state)
-        assert events.SCOPED == [on], state
+        assert [on] == events.SCOPED, state
 
 
 def test_a_round_woken_by_an_event_names_the_events_repository_and_a_tick_names_none(scoped: None) -> None:
