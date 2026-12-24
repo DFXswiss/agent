@@ -67,14 +67,14 @@ import {
 import { TaskKey } from '../../work/TaskName';
 import { TicketParts } from '../../work/TicketParts';
 import { useDirectory, useOrgView, useTitle, useTitles } from '../tasks/hooks';
-import { useProblemText } from '../tasks/QueryBar';
 import { useTopicView } from '../topics/context';
 import {
   boardSearch,
   chosenBoard,
-  type FilterState,
+  FilterNotice,
   filterQuery,
   LaneName,
+  laneCount,
   useBoardName,
   useBoardProfile,
   useColumnName,
@@ -150,7 +150,7 @@ function TopicBoard() {
   const [params] = useSearchParams();
   const boards = useTopicBoards(org, topic);
   const board = chosenBoard(boards.read, params.get('board'));
-  const profile = useBoardProfile(org, board?.id ?? null);
+  const { profile, settled } = useBoardProfile(org, board?.id ?? null);
   const boardName = useBoardName(board, profile);
   return (
     <Page
@@ -180,7 +180,7 @@ function TopicBoard() {
         />
       ) : (
         // a board of its own reads anew: its columns, lanes and moves are its own
-        <BoardBody key={board.id} board={board} profile={profile} boards={boards.read} />
+        <BoardBody key={board.id} board={board} profile={profile} settled={settled} boards={boards.read} />
       )}
     </Page>
   );
@@ -189,17 +189,20 @@ function TopicBoard() {
 function BoardBody({
   board,
   profile,
+  settled,
   boards,
 }: {
   readonly board: Board;
   readonly profile: BoardProfile | null;
+  readonly settled: boolean;
   readonly boards: ReturnType<typeof useTopicBoards>['read'];
 }) {
   const { org } = useTopicView();
   const [params, setParams] = useSearchParams();
   const { t } = useI18n();
-  const quick = useQuickFilters(org, profile);
+  const quick = useQuickFilters(org, profile, settled);
   const query = filterQuery(quick.state);
+  const noticeId = useId();
   const asked = params.get('lane');
   const lane = board.swimlane !== 'none' && asked !== null && asked !== '' ? asked : null;
   const reloads = useRef<Reloads>(new Map());
@@ -226,9 +229,9 @@ function BoardBody({
         {boards.status === 'ready' && boards.boards.boards.length > 1 && (
           <BoardChoice board={board} boards={boards.boards.boards} />
         )}
-        <QuickFilters quick={quick} />
+        <QuickFilters quick={quick} noticeId={noticeId} />
       </div>
-      <FilterNotice state={quick.state} />
+      <FilterNotice state={quick.state} id={noticeId} />
       {view === null ? (
         <ReadState read={read} failed="board.failed" loading="board.loading" testId="board.read" />
       ) : (
@@ -315,25 +318,39 @@ function BoardChoice({ board, boards }: { readonly board: Board; readonly boards
   );
 }
 
-/** The board's quick filters (module comment): the pinned ones as switches, the others behind "More filters". */
-function QuickFilters({ quick }: { readonly quick: ReturnType<typeof useQuickFilters> }) {
+/** The board's quick filters (module comment): the pinned ones as switches, the others behind "More filters". A switch
+ *  that is on stays pressed while its query is not applied - it is the choice of the address, and pressing it again
+ *  switches it off -, drawn with a dashed line and described by the notice that says why. */
+function QuickFilters({
+  quick,
+  noticeId,
+}: {
+  readonly quick: ReturnType<typeof useQuickFilters>;
+  readonly noticeId: string;
+}) {
   const { t } = useI18n();
   if (quick.filters.length === 0) return null;
   const pinned = quick.filters.filter((filter) => filter.pinned);
   const others = quick.filters.filter((filter) => !filter.pinned);
-  const button = (filter: (typeof quick.filters)[number]) => (
-    <button
-      key={filter.id}
-      type="button"
-      className="inline-flex min-h-11 items-center rounded border border-theme-border px-3 text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-pressed:border-theme-accent-border-strong aria-pressed:bg-theme-accent-surface aria-pressed:font-semibold md:min-h-9"
-      aria-pressed={quick.on.includes(filter.id)}
-      onClick={() => quick.toggle(filter.id)}
-      data-testid="board.filter"
-      data-filter={filter.id}
-    >
-      <span className="[overflow-wrap:anywhere]">{filter.name}</span>
-    </button>
-  );
+  const refused = quick.state.kind === 'refused';
+  const button = (filter: (typeof quick.filters)[number]) => {
+    const on = quick.on.includes(filter.id);
+    return (
+      <button
+        key={filter.id}
+        type="button"
+        className={`inline-flex min-h-11 items-center rounded border border-theme-border px-3 text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-pressed:border-theme-accent-border-strong aria-pressed:bg-theme-accent-surface aria-pressed:font-semibold md:min-h-9 ${on && refused ? 'border-dashed aria-pressed:bg-theme-surface' : ''}`}
+        aria-pressed={on}
+        aria-describedby={on && refused ? noticeId : undefined}
+        onClick={() => quick.toggle(filter.id)}
+        data-testid="board.filter"
+        data-filter={filter.id}
+        data-applied={on ? String(!refused) : undefined}
+      >
+        <span className="[overflow-wrap:anywhere]">{filter.name}</span>
+      </button>
+    );
+  };
   const switchedOthers = others.filter((filter) => quick.on.includes(filter.id)).length;
   return (
     <div
@@ -352,30 +369,6 @@ function QuickFilters({ quick }: { readonly quick: ReturnType<typeof useQuickFil
         </details>
       )}
     </div>
-  );
-}
-
-/** What the quick filters switched on do, when they are not simply applied. */
-function FilterNotice({ state }: { readonly state: FilterState }) {
-  const { t } = useI18n();
-  const problem = useProblemText(state.kind === 'refused' ? state.problem : null);
-  if (state.kind === 'pending') {
-    return (
-      <p className="text-sm text-theme-text-muted" role="status" data-testid="board.filters.pending">
-        {t('board.filters.pending')}
-      </p>
-    );
-  }
-  if (state.kind !== 'refused') return null;
-  return (
-    <p
-      className="text-sm text-theme-danger-text"
-      role="status"
-      data-testid="board.filters.refused"
-      data-reason={state.reason}
-    >
-      {state.reason === 'client' ? t('board.filters.client') : t('board.filters.problem', { problem: problem ?? '' })}
-    </p>
   );
 }
 
@@ -551,9 +544,7 @@ function LaneSection({
         <span className="[overflow-wrap:anywhere]">
           <LaneName org={org} swimlane={board.swimlane} lane={lane} />
         </span>
-        <span className="font-normal tabular-nums text-theme-text-muted">
-          {t('board.lane.count', { count: formatNumber(count, locale) })}
-        </span>
+        <span className="font-normal tabular-nums text-theme-text-muted">{laneCount(t, locale, count)}</span>
       </button>
       {open && <LaneBoard board={board} lane={lane} profile={profile} query={query} reloads={reloads} />}
     </>
@@ -774,6 +765,7 @@ function Column({
               drag={drag}
               above={at > 0 ? rows[at - 1]!.task_id : null}
               below={at < rows.length - 1 ? rows[at + 1]!.task_id : null}
+              moreBelow={at === rows.length - 1 && column.count > column.ids.length}
               person={row.assignee_id == null ? null : person(row.assignee_id)}
             />
           ))}
@@ -799,6 +791,7 @@ function Card({
   drag,
   above,
   below,
+  moreBelow,
   person,
 }: {
   readonly row: TaskRow;
@@ -807,6 +800,10 @@ function Card({
   /** The cards above and below it in its column (null: none), the anchors of its arrows. */
   readonly above: string | null;
   readonly below: string | null;
+  /** The last card shown of a column with more cards: the card below it is not on the board. The hub places a card
+   *  only before or after a task the request names (`POST /v1/tasks/rank`), and the board knows only the cards it
+   *  shows, so "Move down" stays off and says why. */
+  readonly moreBelow: boolean;
   readonly person: string | null;
 }) {
   const { t } = useI18n();
@@ -818,12 +815,14 @@ function Card({
   const busy = drag.state.phase === 'pending';
   const lifted = drag.state.phase === 'lifted' && drag.state.item === task;
   const words = drag.options.itemName(task);
+  const hiddenBelow = (step: 'up' | 'down', anchor: string | null) => step === 'down' && anchor === null && moreBelow;
   const arrow = (step: 'up' | 'down', anchor: string | null) => (
     <button
       ref={drag.control(step, task)}
       type="button"
       className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-theme-text-muted hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-disabled:opacity-40"
-      aria-label={t(`board.card.${step}`, { task: words })}
+      aria-label={t(hiddenBelow(step, anchor) ? 'board.card.down.hidden' : `board.card.${step}`, { task: words })}
+      title={hiddenBelow(step, anchor) ? t('board.card.down.hidden', { task: words }) : undefined}
       aria-disabled={anchor === null || busy || undefined}
       onClick={() => {
         if (anchor === null || busy) return;

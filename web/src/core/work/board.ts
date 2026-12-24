@@ -291,20 +291,20 @@ function withParams(path: string, ask: BoardAsk, zone: string | null): string {
   return text === '' ? path : `${path}?${text}`;
 }
 
-const boardBase = (org: string, board: string): string =>
-  `/v1/orgs/${encodeURIComponent(org)}/boards/${encodeURIComponent(board)}`;
+// every path written out whole: the client reads no board alone (`GET /v1/orgs/{org}/boards/{board}`), the boards of
+// the topic carry it (agent-parity.md names each route the client reads)
+const e = encodeURIComponent;
 
-export const boardsPath = (org: string, topic: string): string =>
-  `/v1/orgs/${encodeURIComponent(org)}/topics/${encodeURIComponent(topic)}/boards`;
+export const boardsPath = (org: string, topic: string): string => `/v1/orgs/${e(org)}/topics/${e(topic)}/boards`;
 
 export const viewPath = (org: string, board: string, ask: BoardAsk, zone: string | null): string =>
-  withParams(`${boardBase(org, board)}/view`, ask, zone);
+  withParams(`/v1/orgs/${e(org)}/boards/${e(board)}/view`, ask, zone);
 
 export const cardsPath = (org: string, board: string, column: string, ask: BoardAsk, zone: string | null): string =>
-  withParams(`${boardBase(org, board)}/columns/${encodeURIComponent(column)}/cards`, ask, zone);
+  withParams(`/v1/orgs/${e(org)}/boards/${e(board)}/columns/${e(column)}/cards`, ask, zone);
 
 export const lanesPath = (org: string, board: string, ask: BoardAsk, zone: string | null): string =>
-  withParams(`${boardBase(org, board)}/lanes`, ask, zone);
+  withParams(`/v1/orgs/${e(org)}/boards/${e(board)}/lanes`, ask, zone);
 
 // --- the reads ---
 

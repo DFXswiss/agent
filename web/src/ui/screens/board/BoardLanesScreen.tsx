@@ -5,7 +5,6 @@
 // request), each with the hub's count of its cards and the link that shows that lane as the board (`?lane=`).
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { formatNumber } from '../../../core/i18n';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { type Lane, LANES_PAGE, loadLanes, type Swimlane } from '../../../core/work/board';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
@@ -17,8 +16,11 @@ import { useTopicView } from '../topics/context';
 import {
   boardSearch,
   chosenBoard,
+  FilterNotice,
   filterQuery,
   LaneName,
+  laneCount,
+  noticed,
   useBoardName,
   useBoardProfile,
   useQuickFilters,
@@ -46,7 +48,7 @@ function Row({ item }: RowProps<Item>) {
         <LaneName org={org} swimlane={item.swimlane} lane={item.lane.key} />
       </Link>
       <span className="text-sm tabular-nums text-theme-text-muted" data-testid="board.lanes.count">
-        {t('board.lane.count', { count: formatNumber(item.lane.count, locale) })}
+        {laneCount(t, locale, item.lane.count)}
       </span>
     </div>
   );
@@ -73,16 +75,27 @@ function LanesList() {
   const [params] = useSearchParams();
   const boards = useTopicBoards(org, topic);
   const board = chosenBoard(boards.read, params.get('board'));
-  const profile = useBoardProfile(org, board?.id ?? null);
+  const { profile, settled } = useBoardProfile(org, board?.id ?? null);
   const boardName = useBoardName(board, profile);
-  const quick = useQuickFilters(org, profile);
+  const quick = useQuickFilters(org, profile, settled);
   const query = filterQuery(quick.state);
-  const [own, setRead] = useState<Read>({ status: 'loading', lanes: [], next: null });
+  const boardId = board?.id ?? null;
+  // the pages read belong to one board and one query: another one starts again from its first page
+  const readOf = `${boardId ?? ''} ${query === undefined ? '' : String(query)}`;
+  const [own, setRead] = useState<Read & { readonly of: string }>({
+    of: readOf,
+    status: 'loading',
+    lanes: [],
+    next: null,
+  });
   const [cursor, setCursor] = useState<{ readonly at: string | null; readonly attempt: number }>({
     at: null,
     attempt: 0,
   });
-  const boardId = board?.id ?? null;
+  if (own.of !== readOf) {
+    setRead({ of: readOf, status: 'loading', lanes: [], next: null });
+    setCursor({ at: null, attempt: 0 });
+  }
   const boardsFailed = boards.read.status === 'error' ? boards.read.code : null;
   // a failed read of the boards is the list's failure: "Try again" reads them again
   const read: Read = boardsFailed === null ? own : { ...own, status: 'error', code: boardsFailed };
@@ -90,14 +103,23 @@ function LanesList() {
     if (boardsFailed !== null || boardId === null || query === undefined) return;
     let live = true;
     loadLanes(app.tasks, org, boardId, { query, cursor: cursor.at, limit: LANES_PAGE }).then(
-      (page) => live && setRead((was) => ({ status: 'ready', lanes: [...was.lanes, ...page.lanes], next: page.next })),
+      (page) =>
+        live &&
+        setRead((was) =>
+          was.of !== readOf
+            ? was
+            : { of: readOf, status: 'ready', lanes: [...was.lanes, ...page.lanes], next: page.next },
+        ),
       (failure: unknown) =>
-        live && setRead((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at })),
+        live &&
+        setRead((was) =>
+          was.of !== readOf ? was : { ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at },
+        ),
     );
     return () => {
       live = false;
     };
-  }, [app, org, boardId, query, cursor, boardsFailed]);
+  }, [app, org, boardId, query, cursor, boardsFailed, readOf]);
   const readOn = () => {
     if (boardsFailed !== null) boards.reload();
     setRead((was) => ({ ...was, status: 'loading' }));
@@ -135,19 +157,24 @@ function LanesList() {
       onLoadMore={readOn}
       testId="board.lanes.page"
       rowAttributes={(item) => ({ 'data-testid': 'board.lanes.item', 'data-lane': item.lane.key })}
-      {...(read.status === 'error' &&
-        !failedFirst && {
-          intro: (
-            <p
-              className="text-sm text-theme-danger-text"
-              role="alert"
-              data-testid="board.lanes.failed"
-              data-code={read.code}
-            >
-              {t('board.failed', { reason: error(read.code).title })}
-            </p>
-          ),
-        })}
+      {...((noticed(quick.state) || (read.status === 'error' && !failedFirst)) && {
+        intro: (
+          <>
+            {/* a refused quick filter: the list is read without them, and says so (06-web.md section 12.1h) */}
+            <FilterNotice state={quick.state} />
+            {read.status === 'error' && !failedFirst && (
+              <p
+                className="text-sm text-theme-danger-text"
+                role="alert"
+                data-testid="board.lanes.failed"
+                data-code={read.code}
+              >
+                {t('board.failed', { reason: error(read.code).title })}
+              </p>
+            )}
+          </>
+        ),
+      })}
       empty={
         failedFirst ? (
           <FailedRead

@@ -27,7 +27,9 @@ import { useTopicView } from '../topics/context';
 import {
   boardSearch,
   chosenBoard,
+  FilterNotice,
   filterQuery,
+  noticed,
   useBoardName,
   useBoardProfile,
   useColumnName,
@@ -103,19 +105,31 @@ function ColumnList({ column }: { readonly column: string }) {
   const [params] = useSearchParams();
   const boards = useTopicBoards(org, topic);
   const board = chosenBoard(boards.read, params.get('board'));
-  const profile = useBoardProfile(org, board?.id ?? null);
+  const { profile, settled } = useBoardProfile(org, board?.id ?? null);
   const boardName = useBoardName(board, profile);
-  const quick = useQuickFilters(org, profile);
+  const quick = useQuickFilters(org, profile, settled);
   const query = filterQuery(quick.state);
   const lane = params.get('lane');
   const columnOf = board?.columns.find((item) => item.id === column) ?? null;
   const nameOf = useColumnName(org, profile);
-  const [own, setRead] = useState<Read>({ status: 'loading', ids: [], next: null, total: null });
+  const boardId = board?.id ?? null;
+  // the pages read belong to one board and one query: another one starts again from its first page
+  const readOf = `${boardId ?? ''} ${query === undefined ? '' : String(query)}`;
+  const [own, setRead] = useState<Read & { readonly of: string }>({
+    of: readOf,
+    status: 'loading',
+    ids: [],
+    next: null,
+    total: null,
+  });
   const [cursor, setCursor] = useState<{ readonly at: string | null; readonly attempt: number }>({
     at: null,
     attempt: 0,
   });
-  const boardId = board?.id ?? null;
+  if (own.of !== readOf) {
+    setRead({ of: readOf, status: 'loading', ids: [], next: null, total: null });
+    setCursor({ at: null, attempt: 0 });
+  }
   const boardsFailed = boards.read.status === 'error' ? boards.read.code : null;
   // a failed read of the boards is the list's failure: "Try again" reads them again
   const read: Read = boardsFailed === null ? own : { ...own, status: 'error', code: boardsFailed };
@@ -131,15 +145,22 @@ function ColumnList({ column }: { readonly column: string }) {
     }).then(
       (page) =>
         live &&
-        setRead((was) => ({ status: 'ready', ids: [...was.ids, ...page.ids], next: page.next, total: page.total })),
+        setRead((was) =>
+          was.of !== readOf
+            ? was
+            : { of: readOf, status: 'ready', ids: [...was.ids, ...page.ids], next: page.next, total: page.total },
+        ),
       // the cursor stays the one that failed: "Load more" (or "Try again" before the first page) reads it again
       (failure: unknown) =>
-        live && setRead((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at })),
+        live &&
+        setRead((was) =>
+          was.of !== readOf ? was : { ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at },
+        ),
     );
     return () => {
       live = false;
     };
-  }, [app, org, boardId, column, lane, query, cursor, boardsFailed]);
+  }, [app, org, boardId, column, lane, query, cursor, boardsFailed, readOf]);
   const readOn = () => {
     if (boardsFailed !== null) boards.reload();
     setRead((was) => ({ ...was, status: 'loading' }));
@@ -180,19 +201,24 @@ function ColumnList({ column }: { readonly column: string }) {
       onLoadMore={readOn}
       testId="board.page"
       rowAttributes={(row) => ({ 'data-testid': 'board.page.item', 'data-task': row.task_id })}
-      {...(read.status === 'error' &&
-        !failedFirst && {
-          intro: (
-            <p
-              className="text-sm text-theme-danger-text"
-              role="alert"
-              data-testid="board.page.failed"
-              data-code={read.code}
-            >
-              {t('board.failed', { reason: error(read.code).title })}
-            </p>
-          ),
-        })}
+      {...((noticed(quick.state) || (read.status === 'error' && !failedFirst)) && {
+        intro: (
+          <>
+            {/* a refused quick filter: the list is read without them, and says so (06-web.md section 12.1h) */}
+            <FilterNotice state={quick.state} />
+            {read.status === 'error' && !failedFirst && (
+              <p
+                className="text-sm text-theme-danger-text"
+                role="alert"
+                data-testid="board.page.failed"
+                data-code={read.code}
+              >
+                {t('board.failed', { reason: error(read.code).title })}
+              </p>
+            )}
+          </>
+        ),
+      })}
       empty={
         failedFirst ? (
           <FailedRead

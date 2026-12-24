@@ -5854,18 +5854,31 @@ The board is the hub's (`core/work/board.ts`): the client counts nothing of its 
 - **Swimlanes.**
   A board with a swimlane (person, epic or urgency) shows the heads of its columns and its first ten lanes, each with its name and the hub's count, closed by default (C6) and opened on request with its own columns, read with `lane=`.
   The lane of the cards without a value is named "Nobody", "No epic" or "No urgency".
+  A lane of a person is named by the person's name, of an urgency by its name, and of an epic by the epic's key and title.
+  Where the store does not hold the epic's row, it is read with `GET /v1/tasks/{task}` once per sign-in and epic, shared with the epic badge of a card (`ui/work/useEpic.ts`), and a failed read is not repeated: the lane then reads "An epic you cannot open" and names nothing of it (invariant 2).
+  A lane's count reads "1 card" or "{n} cards".
   "Show all {n} lanes" leads to the list of the lanes; `?lane=` shows one lane as the board, with "Show every lane".
 - **Quick filters.**
   The board's pinned quick filters stand as switches, the others behind "More filters ({n})"; the ones switched on are kept in `?qf=`.
   They are one query - each in parentheses, joined by `AND` -, resolved and split by the query module of §5.1a (WM-11), and only its hub part goes with every read of the board as `query`.
-  A filter whose query has a part only the browser could evaluate, an order or a problem is not applied, because the board's figures are the hub's: the page says so, and reads the board without it.
+  A filter whose query has a part only the browser could evaluate, an order or a problem is not applied, because the board's figures are the hub's: the board and both of its lists say so, and read without it.
+  A switch that is on stays pressed while its query is not applied, since it is the choice of the address and a press switches it off; it is drawn with a dashed line and described by that notice.
+  An address with `?qf=` reads nothing of the board or of its lists until the board's profile is read, so no part is read without the filters first; a list whose query changes starts again from its first page.
   The quick filters are edited on the configuration of a board (WM-19); this page links no configuration while that page does not exist.
 - **Moving a card** (a writer of the task's workgroup).
   The shared drag and drop of §12.3a with the columns as its places: the handle, by pointer, touch and keyboard, or "Move to …" moves a card to another column, the arrows "Move up" and "Move down" move it in its column.
   A move to another column is one `PUT /v1/tasks/{task}/fields`: the column's first status in its order that a move of the task leads to (`GET /v1/tasks/{task}/transitions`), else the column's first status, which the hub judges, with the card's place before the column's first card (`rank`).
   A move in its column is `POST /v1/tasks/rank` before or after its neighbour.
+  "Move down" of the last card shown in a column with more cards stays off and says why ("the cards below it are on the full list of the column"): the hub places a card only before or after a task the request names, and the board knows only the cards it shows.
   The card waits at its drop place with the pending mark, and the counts stay the hub's, until the hub answered; then every part of the board shown is read again, or the card stands at its old place with the refusal in words.
+  Each open lane moves its cards on its own, so two moves in two lanes may run side by side; a part of the board takes only its newest read, so the figures at the end are those of a read after the last answer.
   The focus stays on the control the move came from.
+- **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+  The page reads `GET /v1/orgs/{org}/topics/{topic}/boards` (not measured), `GET …/boards/{board}/view` (violation V21), `GET …/columns/{column}/cards` and `GET …/lanes` (violation V32) and `GET /v1/tasks/{task}/transitions` (not measured).
+  It reads the sealed names through `GET /v1/scopes/{scope}/events` (open in the hub-call inventory, held as M-PR2241) and an epic of a lane through `GET /v1/tasks/{task}` (violation V60).
+  A quick filter that names a task by its key has the key resolved by the query module through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (not measured), on the board and on both of its lists.
+  It writes with `PUT /v1/tasks/{task}/fields` (violation V39) and `POST /v1/tasks/rank` (not measured).
+  It never reads one board alone (`GET /v1/orgs/{org}/boards/{board}`).
 - **The full list of a column** `/o/:org/topics/:topic/board/columns/:column` (list id `topic.board.cards`, the sub-page shell): every card of the column in the hub's order, of the board, the lane and the quick filters of the address, read in pages of 50 (`GET …/columns/{column}/cards`, "Load more"), with a search over key and title.
 - **The list of the lanes** `/o/:org/topics/:topic/board/lanes` (list id `topic.board.lanes`, the sub-page shell): every lane of the board's swimlane in the hub's order with its count, read in pages of 50 (`GET …/lanes`), each leading to its lane on the board.
 - **The situation board.**
