@@ -105,8 +105,9 @@ bounded whatever the history; it never verifies a certificate or the platform lo
 job no longer verifies serves nothing after the next pass, and none serves longer than `FRESH_S` after the last
 verification. An executor whose newest channel cannot carry an image (no usable channel, `usable_channel` lists the
 conditions) serves nothing at once: the placement passes it over, the job sends its live builds back
-(`EXECUTOR_LOST`), its reports publish nothing, and the hub reports the channel as a warning, also while no image is
-published; an executor that reported no channel serves nothing either and is not reported.
+(`EXECUTOR_LOST`), its reports publish nothing, and the hub reports the channel as a warning once per change
+(`_unusable` says what a change is), also while no image is published; an executor that reported no channel serves
+nothing either and is not reported.
 
 **Reports** (`report`, `POST /v1/device/image-builds/{id}/report`): only from the build's device (`started`, `built`,
 `failed`) or its executor (`stored`, `refused`) while that executor serves images now (`serves`: an executor that
@@ -645,35 +646,38 @@ def address(channel: str | None, sha256: str) -> str | None:
 
 
 _UNUSABLE: dict[UUID, str] = {}
-"""The verified, online executors whose channel gives an image no address within the bound, with that channel, as this
-process last reported them (`_unusable`)."""
+"""The executors whose newest channel is no usable channel, with that channel, as this process last reported them
+(`_unusable`); at most `EXECUTORS_MAX` entries once the job's verification ran (`verify_executors` forgets the
+others)."""
 
 
-def _unusable(executor: UUID, channel: str, *, usable: bool) -> None:
-    """Report once per change, as a warning `images.address unusable`, that the channel of a verified, online executor
-    is no usable channel (`usable_channel`), which also ends its serving (`_carries`); its images are then named in no
-    start order and every read answers their address null. A usable channel again ends the report, so the next
-    unusable one is reported anew (as the runner logs a value of the hub it cannot use once per change)."""
-    if usable:
+def _unusable(executor: UUID, channel: str | None, *, usable: bool) -> None:
+    """Report once per change, as a warning `images.address unusable`, that the newest channel of a verified, online
+    executor is no usable channel (`usable_channel`), which also ends its serving (`_carries`); its images are then
+    named in no start order and every read answers their address null. The one memory of that report, for every
+    caller (`_carries`: the placement, the job's loss check and the reports; `Serving.address`: the reads): an unusable
+    channel other than the remembered one is reported and remembered, the same one again is not; a usable channel, no
+    channel (`None`) and an executor the job no longer verifies end the memory, so the next unusable channel is
+    reported anew (as the runner logs a value of the hub it cannot use once per change)."""
+    remembered = None if usable else channel
+    if remembered is None:
         _UNUSABLE.pop(executor, None)
-    elif _UNUSABLE.get(executor) != channel:
-        _UNUSABLE[executor] = channel
+    elif _UNUSABLE.get(executor) != remembered:
+        _UNUSABLE[executor] = remembered
         LOG.warning(
-            "images.address unusable executor=%s channel_length=%d bound=%d", executor, len(channel), ADDRESS_MAX
+            "images.address unusable executor=%s channel_length=%d bound=%d", executor, len(remembered), ADDRESS_MAX
         )
 
 
 def _carries(executor: UUID, channel: str | None) -> bool:
     """Whether `executor`'s newest reported `channel` can carry the transfer of an image (`usable_channel`): the one
     decision of `serving` and `serves`, so the placement, the loss check of the job and the executor's reports agree.
-    An executor without a usable channel serves no images; a reported channel that is not usable is reported
-    (`_unusable`), also while no published image names it; an executor that reported no channel is not reported."""
-    if channel is None:
-        return False
-    if usable_channel(channel) is None:
-        _unusable(executor, channel, usable=False)
-        return False
-    return True
+    An executor without a usable channel serves no images; every channel it observes goes to `_unusable`, so a reported
+    channel that is not usable is reported once per change, also while no published image names it, and an executor
+    that reported no channel is not reported."""
+    carries = usable_channel(channel) is not None
+    _unusable(executor, channel, usable=carries)
+    return carries
 
 
 @dataclass(frozen=True)
@@ -688,7 +692,7 @@ class Serving:
         that gives no address within the bound is reported (`_unusable`), never dropped in silence."""
         channel = self.channels.get(image.executor_id)
         found = address(channel, image.sha256)
-        if channel is not None:
+        if channel is not None:  # an executor this read did not observe keeps its memory (`serving` judged the others)
             _unusable(image.executor_id, channel, usable=found is not None)
         return found
 
@@ -701,8 +705,9 @@ def verify_executors(connection: Connection, *, root_key: bytes, now: datetime) 
     """The job's verification of the executors that keep images (module docstring, **Executors**), in the caller's
     transaction: the devices named in a valid central certificate by the verified platform log that announced
     `EXECUTOR_FEATURE` (`agent_hub.central.store.executors`, the one verification of the central area), recorded with
-    `now` at most `EXECUTORS_MAX` of them (the first by ID; a cut is logged), every other row dropped; the executors
-    recorded. Only the job calls it: a request reads the record (`serving`, `serves`) and verifies nothing itself."""
+    `now` at most `EXECUTORS_MAX` of them (the first by ID; a cut is logged), every other row dropped, and the reported
+    unusable channel of every other executor forgotten (`_unusable`); the executors recorded. Only the job calls it: a
+    request reads the record (`serving`, `serves`) and verifies nothing itself."""
     found = central._announced(connection, central.executors(connection, root_key), EXECUTOR_FEATURE)
     if len(found) > EXECUTORS_MAX:
         LOG.warning("images.executors cut found=%d bound=%d", len(found), EXECUTORS_MAX)
@@ -710,6 +715,8 @@ def verify_executors(connection: Connection, *, root_key: bytes, now: datetime) 
     if kept:
         connection.execute(_VERIFIED, (now, kept))
     connection.execute(_UNVERIFIED, (kept,))
+    for gone in set(_UNUSABLE).difference(kept):
+        _unusable(gone, None, usable=True)
     return kept
 
 

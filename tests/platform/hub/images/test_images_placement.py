@@ -1670,6 +1670,65 @@ def test_an_executor_that_reported_no_channel_takes_no_build_until_it_reports_on
     assert stored.json() == {"state": "published"}
 
 
+def test_each_change_to_an_unusable_channel_is_reported_once_without_a_published_image(
+    placing: Placing, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #2231 at 006a7b1: the memory of the warning `images.address unusable` (`store._unusable`) ends
+    whenever the placement or the job's loss check observes a usable channel or no channel, not only when an image is
+    read, so with no image published the sequence unusable A, usable B, unusable A is reported twice, a change from A
+    to another unusable channel C once more, and no warning repeats while the same unusable channel continues; no
+    channel (no row of `hub.central_channel`) is not reported and ends the memory, so A after it is reported anew."""
+    caplog.set_level(logging.WARNING, logger="agent_hub.images")
+    first, other = "https:///base", "https://archive.example/base?region=ch"
+
+    def channel(url: str | None) -> None:
+        placing.hub.clock.advance(1)
+        placing.renew()
+        if url is None:
+            placing.world.rows(
+                "DELETE FROM hub.central_channel WHERE executor_id = %s RETURNING executor_id", placing.executor.id
+            )
+        else:
+            placing.world.rows(CHANNEL_ROW, placing.executor.id, url, placing.hub.clock())
+
+    def reported() -> list[str]:
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "agent_hub.images" and record.getMessage().startswith("images.address unusable")
+        ]
+
+    def warning(url: str) -> str:
+        return f"images.address unusable executor={placing.executor.id} channel_length={len(url)} bound={ADDRESS_MAX}"
+
+    build_id = placing.order()["build"]["id"]
+    channel(first)
+    assert placing.place() == 0
+    assert placing.place() == 0  # the same unusable channel continues: no second warning
+    assert reported() == [warning(first)]
+    channel(CHANNEL)
+    assert placing.place() == 1  # usable: the placement takes the executor and ends the memory
+    assert placing.row(build_id)[3:] == (placing.executor.id, 1)
+    channel(first)
+    done = placing.run()  # the job's loss check observes A again: a change, reported anew
+    assert done is not None
+    assert done.lost == 1
+    assert placing.row(build_id)[:2] == ("waiting", store.EXECUTOR_LOST)
+    assert placing.place() == 0  # A continues: no duplicate
+    assert reported() == [warning(first), warning(first)]
+    channel(other)
+    assert placing.place() == 0  # A to C: one warning more
+    assert placing.place() == 0
+    assert reported() == [warning(first), warning(first), warning(other)]
+    channel(None)
+    assert placing.place() == 0  # no channel: not reported, the memory ends
+    assert reported() == [warning(first), warning(first), warning(other)]
+    channel(first)
+    assert placing.place() == 0
+    assert reported() == [warning(first), warning(first), warning(other), warning(first)]
+    assert placing.row(build_id)[4] == 1  # no attempt consumed while no usable channel was reported
+
+
 def _awake(placing: Placing) -> None:
     """Fresh heartbeats of the build devices and of the executor at the hub's clock, without the job's verification of
     the executors (`verify`)."""
