@@ -139,10 +139,9 @@ def step(
     The global audit lock comes before the task's row (`agent_hub.sessions.taskstate`, module docstring), only tried
     like the row (`TRY_AUDIT_LOCK`; None while another transaction holds it, decided on the next pass): the step audits
     its decision under the row, so it never waits for the audit lock while it holds the row, and waits for no lock."""
-    if not cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone())[0]:
-        return None
+    audit_taken = cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone())[0]
     tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"
-    if connection.execute(tried, (task_id,)).fetchone() is None:
+    if not audit_taken or connection.execute(tried, (task_id,)).fetchone() is None:
         return None
     task = cast(TaskRow, lock_task(connection, task_id))
     if guard and not reading.lock_pulls(connection, task_id):

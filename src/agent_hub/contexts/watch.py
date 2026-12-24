@@ -1025,8 +1025,9 @@ def _task_free(connection: Connection, task_id: UUID, *, write: bool, audit_trie
     lock a start or another write needs), else `FOR KEY SHARE` (what a kept notice needs) -: False when another
     transaction holds a lock that conflicts. Never `FOR UPDATE`. The report holds the audit lock by then, so a holder of
     a conflicting lock can only be a job that only tried the audit lock (`lock_task(..., audit_tried=True)`), and the
-    report never waits for it; the device reports the conflict again with its next tick. A writer's lock (`taskstate.ROW_LOCK`) and a key share do not
-    conflict, so a kept notice never waits for a writer and a start never waits for an insert that names the task.
+    report never waits for it; the device reports the conflict again with its next tick. A writer's lock
+    (`taskstate.ROW_LOCK`) and a key share do not conflict, so a kept notice never waits for a writer and a start never
+    waits for an insert that names the task.
 
     The global audit lock comes before the row, only tried (`TRY_AUDIT_LOCK`; False while another transaction holds
     it): the one lock order of `agent_hub.sessions.taskstate`, so a caller that goes on to `lock_task` and its audit
