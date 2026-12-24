@@ -344,22 +344,24 @@ def _file_steps(
     rows: list[summary.Row],
     span: history.Query,
     *,
+    origin: datetime,
     longest: int,
 ) -> dict[str, _Parts]:
     """The parts of the token files `rows` (a few of an operator's `files`, `file_sizes`) in `span`, in pieces of at
-    most `longest` seconds, by label; each organization's piece is read once per pass for the same files
+    most `longest` seconds, by label, each piece as the window from `origin` (its start) gives it
+    (`history.operator_label_rows`); each organization's piece is read once per pass for the same files
     (`_Scope.reads`)."""
     labels = [row.key.removeprefix("operator:") for row in rows]
     found = {label: _parts() for label in labels}
     for piece in pieces(span.since, span.until, span.step, longest):
         per_org = []
         for org in files.orgs:
-            key = (str(org), tuple(labels), piece.since, piece.until)
+            key = (str(org), tuple(labels), piece.since, piece.until, piece.step, origin)
             if key not in scope.reads:
                 listing = scope.devices.get(str(org), {})
                 parts = device_parts(listing, labels, history.steps_of(piece))
                 with transaction(context.pool) as connection:
-                    scope.reads[key] = history.operator_label_rows(connection, org, labels, piece, parts)
+                    scope.reads[key] = history.operator_label_rows(connection, org, labels, piece, parts, origin=origin)
             per_org.append(scope.reads[key])
         # the later entries up to the end of the whole span, not of the piece: a reset at exactly the piece's end is the
         # entry of its last step (`summary.course_of`)
@@ -531,8 +533,11 @@ class _Scope:
     done: Pass
     devices: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
     """Per granted organization of an operator the devices that list each token file (`history.file_devices`)."""
-    reads: dict[tuple[str, tuple[str, ...], datetime, datetime], list[tuple[Any, ...]]] = field(default_factory=dict)
-    """An organization's samples of a piece and a few token files, read once per pass for every operator shown them."""
+    reads: dict[tuple[str, tuple[str, ...], datetime, datetime, int, datetime], list[tuple[Any, ...]]] = field(
+        default_factory=dict
+    )
+    """An organization's samples of a piece (its span, step and the start of its window) and a few token files, read
+    once per pass for every operator shown them."""
     left: dict[tuple[str, int], datetime] = field(default_factory=dict)
     """Per series and step the start of a computation the pass left over its budget (`REDO`)."""
     last: datetime | None = None
@@ -637,7 +642,9 @@ def _advance_files(
             span = history.Query(start, window.until, window.step)
             computed: dict[str, tuple[datetime, _Parts, str]] = {
                 courses.file_series(user, label): (start, parts, scopes[label])
-                for label, parts in _file_steps(context, scope, rows, batch, span, longest=longest).items()
+                for label, parts in _file_steps(
+                    context, scope, rows, batch, span, origin=window.since, longest=longest
+                ).items()
             }
             _write(context, window, scope.now, computed)
             if fill:

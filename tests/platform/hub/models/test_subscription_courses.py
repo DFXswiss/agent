@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -394,13 +395,17 @@ def test_a_piece_reads_two_rows_of_a_token_file_per_device_and_step(keys: Keys) 
             assert files is not None
             assert files[0] > 0
             steps = history.steps_of(span)
-            params = history._params(span, org=org, labels=found.labels, steps=steps)
+            origin = span.since - timedelta(days=1)
+            params = history._params(span, org=org, labels=found.labels, steps=steps, origin=origin)
             pairs = _probes(connection, history.LABEL_SAMPLES, params)
             _one_row_per_probe(pairs, {"operator_sample_read", "operator_sample_pkey"}, files[0] * steps)
             # the sample before the piece: the same two probes per device and file, once (Review 1 of #2028 at
             # be38a4ba: `OPERATOR_BEFORE` read every sample of a device and file before the piece from the table)
             pairs = _probes(connection, history.LABEL_BEFORE, params)
             _one_row_per_probe(pairs, {"operator_sample_read", "operator_sample_pkey"}, files[0])
+            # and the sample before the whole span: one probe per device and file along the primary key
+            pairs = _probes(connection, history.LABEL_ORIGIN, params)
+            _one_row_per_probe(pairs, {"operator_sample_pkey"}, files[0])
 
 
 _COPY = (
@@ -467,14 +472,17 @@ def test_a_file_of_many_devices_is_read_in_parts_as_in_one_statement(
         assert len(devices) == 8
         for step in (300, 1800):
             window = courses.window(step, now)
-            for piece in [window, *prepared.pieces(window.since, window.until, step, step)][:6]:
-                one = history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], piece)
+            pieces = [window, *prepared.pieces(window.since, window.until, step, step)]
+            for piece in [*pieces[:6], *pieces[-3:]]:
+                one = history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], piece, origin=window.since)
                 parts = prepared.device_parts(listing, ["seat-b"], history.steps_of(piece))
                 assert parts is not None
                 assert all(len(part) * history.steps_of(piece) <= 3 or len(part) == 1 for part in parts)
                 by_three = [devices[0:3], devices[3:6], devices[6:]]
                 for chosen in (parts, by_three):
-                    found = history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], piece, chosen)
+                    found = history.operator_label_rows(
+                        connection, UUID(keys.org), ["seat-b"], piece, chosen, origin=window.since
+                    )
                     assert found == one, (step, piece, chosen)
             if step == 300:  # the choice is made across devices: steps of different devices' figures
                 whole = history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], window)
@@ -498,10 +506,10 @@ def test_no_statement_of_a_file_of_many_devices_reads_more_than_its_triples(
     calls: list[tuple[int, int, list[int] | None]] = []
     read = history.operator_label_rows
 
-    def counted(connection: Any, org: UUID, labels: list[str], piece: Any, parts: Any = None) -> Any:
+    def counted(connection: Any, org: UUID, labels: list[str], piece: Any, parts: Any = None, **more: Any) -> Any:
         sizes = None if parts is None else [len(part) for part in parts]
         calls.append((len(labels), history.steps_of(piece), sizes))
-        return read(connection, org, labels, piece, parts)
+        return read(connection, org, labels, piece, parts, **more)
 
     monkeypatch.setattr(history, "operator_label_rows", counted)
     run_pass(keys.hub)
@@ -952,13 +960,91 @@ def test_an_older_read_sample_of_one_device_wins_over_a_newer_unread_one_of_anot
     run_pass(keys.hub)
     _same_files_course(keys, _week_of(keys, names_of), names)
     piece = history.Query(end, end + timedelta(seconds=STEP), STEP)
+    origin = courses.window(STEP, keys.hub.clock()).since
     with keys.hub.pool.connection() as connection:
-        one = history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], piece)
+        one = history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], piece, origin=origin)
         parts = [[keys.issuer.id], [second]]
-        assert history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], piece, parts) == one
+        assert history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], piece, parts, origin=origin) == one
     assert [(row[1], row[2]["fetched_at"]) for row in one] == [
         (end - timedelta(minutes=55), format_time(end - timedelta(minutes=55)))
     ]
+
+
+def _before_the_window(keys: Keys, origin: datetime) -> None:
+    """seat-b before the window from `origin`: the issuer read it 20 minutes before at 40 % and reported it unread 15
+    minutes later, the second device read it 25 minutes before at 30 %; inside the window the issuer reads it two hours
+    after `origin` at 50 % and reports it unread 10 minutes later."""
+    second = keys.device.id
+    _put(keys, keys.issuer.id, "seat-b", origin - timedelta(minutes=20), 40)
+    _put(keys, keys.issuer.id, "seat-b", origin - timedelta(minutes=5), None)
+    _put(keys, second, "seat-b", origin - timedelta(minutes=25), 30)
+    _put(keys, keys.issuer.id, "seat-b", origin + timedelta(hours=2), 50)
+    _put(keys, keys.issuer.id, "seat-b", origin + timedelta(hours=2, minutes=10), None)
+
+
+def test_a_read_sample_from_before_the_window_never_enters_its_course(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    """Review 1 of #2028 at eb831da8: the sample before a piece came from a step without a start, so the newest read
+    sample of any device before the piece, also from before the whole window: the issuer's 40 % of 20 minutes before
+    it. The whole window starts with what `OPERATOR_BEFORE` gives it - per device its newest sample, the issuer's
+    unread one and the second device's 30 % - so its first step is 30 %. Before a piece the job now reads that sample
+    (`history.LABEL_ORIGIN`) and the choice of the window's steps before the piece (`history.LABEL_BEFORE` from the
+    window's start): the course equals the one computed from every sample over the whole window."""
+    names_of, names = _files_only(keys, owner, second=True)
+    span = courses.window(300, keys.hub.clock())
+    _before_the_window(keys, span.since)
+    _seat_a_from(keys, span.since - timedelta(minutes=30))
+    owner.execute("DELETE FROM hub.subscription_course_series")
+    run_pass(keys.hub)
+    query = {"names": names_of, "since": format_time(span.since), "until": format_time(span.until), "step": "300"}
+    _same_files_course(keys, query, names)
+
+
+def _plain_columns(columns: summary.Columns) -> tuple[bytes, list[float | None], list[float | None]]:
+    """`columns` comparable: no figure (NaN) as None."""
+
+    def plain(values: Any) -> list[float | None]:
+        return [None if math.isnan(value) else value for value in values]
+
+    return bytes(columns.codes), plain(columns.general), plain(columns.fable)
+
+
+def test_every_piece_split_of_a_token_file_gives_the_course_of_the_whole_window(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    """The same at the reads of the job: the window of step 300 cut into pieces of 1, 10, 100 and all its steps, read in
+    one statement and in parts of one device each (`history.operator_label_rows` from the window's start), gives per
+    step the parts of seat-b computed from every sample of the whole window at once (`history.operator_rows`)."""
+    _files_only(keys, owner, second=True)
+    now = keys.hub.clock()
+    window = courses.window(300, now)
+    _before_the_window(keys, window.since)
+    at = summary.ms_of(now)
+    org = UUID(keys.org)
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        rows = [
+            row
+            for row in summary.operator_file_rows(connection, UUID(keys.bill.meter.scene.writer.id), platform, now).rows
+            if row.key == "operator:seat-b"
+        ]
+        assert len(rows) == 1
+        whole = summary.course_of(summary.Inputs(rows, [], [history.operator_rows(connection, org, window)]), window)
+        [expected] = [_plain_columns(columns) for columns in summary.series_steps(whole, rows, window, at)]
+        assert expected[1][0] is not None  # the first step: the second device's 30 %
+        for longest in (300, 3000, 30_000, int((window.until - window.since).total_seconds())):
+            for parts in (None, [[keys.issuer.id], [keys.device.id]]):
+                codes = b""
+                general: list[float | None] = []
+                fable: list[float | None] = []
+                for piece in prepared.pieces(window.since, window.until, 300, longest):
+                    read = history.operator_label_rows(connection, org, ["seat-b"], piece, parts, origin=window.since)
+                    course = summary.course_of(summary.Inputs(rows, [], [read]), piece, later_until=window.until)
+                    [columns] = summary.series_steps(course, rows, piece, at)
+                    found = _plain_columns(columns)
+                    codes, general, fable = codes + found[0], general + found[1], fable + found[2]
+                assert (codes, general, fable) == expected, (longest, parts)
 
 
 def test_a_computation_left_on_a_series_no_pass_prepares_is_cleared(keys: Keys) -> None:
