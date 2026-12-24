@@ -320,6 +320,37 @@ describe('the organization a KAS login moves to', () => {
     expect(w.kas.stored).toBeNull();
   });
 
+  it('never moves to another organization when the chosen one stops being a target before "Move"', async () => {
+    const w = await kasWorld();
+    const second = await addOrg(w, false);
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    fireEvent.click(await target(second.org));
+    const move = screen.getByTestId('credentials.item.kas.move');
+    expect(move).toBeEnabled();
+    // a membership refresh: the user left the chosen organization, the first one stays the only team organization,
+    // which would be preselected without a choice
+    const profile = w.t.store.getState().me.profile!;
+    act(() => {
+      setProfile(w.t.store, { ...profile, orgs: meOrgs(profile).filter((item) => item.org_id !== second.org) });
+    });
+    await waitFor(() => expect(screen.queryByTestId(`credentials.item.kas.move.org.${second.org}`)).toBeNull());
+    // the choice stays shown and empty, and "Move" waits for a new one
+    const choice = screen.getByTestId('credentials.item.kas.move.org');
+    expect(choice).toHaveAttribute('data-chosen', '');
+    expect(await target(w.t.org)).not.toBeChecked();
+    expect(move).toBeDisabled();
+    fireEvent.click(move);
+    expect(w.t.client.calls.some((call) => call.target.endsWith('/kas/move'))).toBe(false);
+    expect(w.kas.stored).toBeNull();
+    // a new explicit choice moves it there
+    fireEvent.click(await target(w.t.org));
+    expect(move).toBeEnabled();
+    fireEvent.click(move);
+    await waitFor(() => expect(w.kas.stored).not.toBeNull());
+    expect(second.moves).toEqual([]);
+  });
+
   it('moves to the private organization only when it is chosen explicitly', async () => {
     const w = await kasWorld();
     // the user is admin of no team organization: only its private one
@@ -539,6 +570,27 @@ describe('every state of the card and the move', () => {
     expect(await screen.findByTestId('orgkas.unverifiable')).toBeInTheDocument();
     expect(screen.getByTestId('orgkas.edit')).toHaveTextContent('Replace KAS login');
     expect(screen.queryByTestId('orgkas.reveal')).toBeNull();
+  });
+
+  it('says that the read failed with "Reload" when only the key read fails, never "replace or delete it"', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    let failures = 1;
+    w.t.client.on('GET /v1/wraps', () => {
+      if (failures > 0) {
+        failures -= 1;
+        throw new HubError('unavailable', 503);
+      }
+      return { wraps: w.t.hub.wraps };
+    });
+    show(w);
+    const failed = await screen.findByTestId('orgkas.load-failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('orgkas.unverifiable')).toBeNull();
+    expect(page()).not.toContain('Replace or delete it');
+    fireEvent.click(within(failed).getByTestId('orgkas.reload'));
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(`Login ${KAS.login}, version 1`);
+    expect(screen.queryByTestId('orgkas.load-failed')).toBeNull();
   });
 
   it('names a key the admin lacks because the admin who made its epoch left, also on a store', async () => {

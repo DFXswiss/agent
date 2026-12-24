@@ -4498,6 +4498,7 @@ German addresses the person as "du" and says "Session".
     Among several team organizations the choice "Organization" - one radio per organization in the shared searchable `Picker` (`ui/lists/Picker.tsx`, at most `PICKER_LIMIT` rows, a search field beyond that, "Search organizations") - starts with none chosen, and "Move to the organization" waits for the choice.
     The names of every target are read (the profiles of all of them, as the task dashboard names all organizations, `useDirectories`), not only of the rows shown, so the search reaches each target.
     A private organization is listed, marked as the user's private one, only as an explicit choice and never preselected.
+    A chosen organization that stops being a target before "Move to the organization" (a refreshed membership) is no fallback to the preselected one: the choice is shown again with none chosen, and the move waits for a new choice.
   - A refusal: `move-exists` for `409 conflict` `exists` ("This organization held a KAS login of its own when you moved yours, so nothing was moved.", in the past tense, so it stays true once that login is deleted; the user's own record stays), `move-conflict` for `version_conflict` (nothing was moved; reload and try again), else "Moving failed: {reason}".
     After a move the list and the organization's cards are read again.
 
@@ -4508,6 +4509,8 @@ It is the shared overview of a calm landing page (`Overview` with `OverviewList`
 With more organizations "Show all {n}" leads to the full list `/subscriptions/access/kas` (`OrgKasAllPage`, the shared `FullListPage` with the windowed list `settings.kas`, the way back "Model access").
 It has the same rows in a window of 50 that shows the further ones on request ("{n} more entries – show") and "Search organizations" over the names: every organization is reachable in the window and by its name, since the names of every organization are read, not only of the rows shown.
 It shows only while the hub has `org_kas` and `org_subscriptions` on (`kasAdminOrgs`); nobody else sees anything of it.
+The full list is a route only then: `/subscriptions/access/kas` is a route of `org_subscriptions` whose one page names `org_kas` (`ORG_SUBSCRIPTIONS_ROUTE`, `ORG_KAS_ROUTE` of `core/work/features.ts`), and the router leaves out a route without an element of its own whose children were all left out (`servedRoutes`),
+so with either switch off its address is the not-found page and its chunk is never loaded.
 The open cards join the section's refresh (`useFreshReload`: the interval of the subscription list, the return to the page and every reconnect of the live channel) and read their record again; the full list refreshes its open cards alike.
 The organization is named from its verified log, a private organization marked as the user's private one.
 The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS login?"
@@ -4517,12 +4520,13 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
   - "Login {login}, version {version}, changed {time}" with the kit's time label (ADR-796 C7) and the version in the locale's format (C10: "12,345", German "12.345");
   - a record that does not open: "The stored KAS login cannot be opened here ({reason})." with "Replace or delete it.";
   - a record under an epoch above every one this admin holds (`ORG_KEY_MISSING`): "The KAS login could not be loaded:" with the text `credentials.orgkas.key-missing` (below), not "Replace or delete it.";
-  - a failed read: "The KAS login could not be loaded: {reason}".
+  - a failed read: "The KAS login could not be loaded: {reason}" with "Reload", which reads the card again; a failed request of the hub after the record was read (its key wraps or the log not answered) is such a failed read, never a record that does not open.
 - Actions (ADR-796 C13, the menu "More actions for the KAS login"): without a login the primary action "Store KAS login"; with one "Show password" (or "Hide password" while it is shown), "Replace KAS login" in the menu and "Delete" apart in red.
 - "Store KAS login" and "Replace KAS login" open a form of "Login" and "Password", the password never prefilled.
   A malformed entry is `credentials.orgkas.invalid` (the login's characters and length, the password's length).
   It sends `PUT /v1/orgs/{org}/kas`: sealed under the organization's newest epoch, author the user, the stored record ID kept, one retry after a concurrent write.
   A reservation of a running takeover of the agent tool in the stored record (`takeover`, ADR-418 as amended) is kept while its `until` lies ahead and dropped once it passed; it is never shown.
+  A record that does not open here keeps none; a failed request of the hub while the stored record is opened fails the store, which then sends nothing.
   A failure is "Storing failed: {reason}", a success "The KAS login is stored for the organization." while the card shows the version read after the store (it ends with another one, as the note of a refused delete).
 - An organization without a credential key yet gets its first key epoch from the admin's store or move (`ensureOrgKey`, as the agent tool's `ensure_key`).
 - "Show password": the reveal is bound to the record the card shows (its ID and version): when the stored record is another one or another version it is refused before any report, and the card reads the record again; when a refresh reads another record or version, a password shown or on its way is hidden, so the login, version and password on the card always belong to one record.

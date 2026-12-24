@@ -84,7 +84,8 @@ def test_every_command_has_a_purpose_an_example_of_the_guide_and_words_that_find
 
 def test_every_command_named_by_an_error_is_found_first() -> None:
     names = {command for command, _parser in commands()}
-    spans = [span for text in [*errors.NEXT.values(), *errors.NEXT_FOR_REASON.values()] for span in _spans(text)]
+    texts = [*errors.NEXT.values(), *errors.NEXT_FOR_REASON.values(), *errors.NEXT_FOR_ORG.values()]
+    spans = [span for text in texts for span in _spans(text)]
     named = [span.removeprefix("agent-platform ") for span in spans if span.startswith("agent-platform ")]
     named = [span for span in named if not span.startswith("<")]
     assert "device assign" in " ".join(named)

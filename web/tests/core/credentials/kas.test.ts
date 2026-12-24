@@ -6,8 +6,48 @@ import { isCredentialKind, summarize, validBody } from '../../../src/core/creden
 import { KINDS } from '../../../src/core/crypto/credential';
 
 const BODY = { login: 'w0000000', password: 'kas-password-secret' };
+const FIXTURES: Record<string, unknown> = import.meta.glob('../../../../contracts/fixtures/credentials/kas/*/*.json', {
+  eager: true,
+  import: 'default',
+});
+const TAKEOVER = { by: '0190f000-0000-7000-8000-0000000000a1', run: '0190f000-0000-7000-8000-0000000000a2' };
 
 describe('the KAS login', () => {
+  it('agrees with every fixture of the contract, as the agent tool does', () => {
+    const fixtures = Object.entries(FIXTURES);
+    expect(fixtures.map(([path]) => path.replace(/^.*\//, ''))).toEqual(
+      expect.arrayContaining([
+        'takeover-leap-day.json',
+        'takeover-leap-day-of-a-century.json',
+        'takeover-february-30.json',
+        'takeover-april-31.json',
+        'takeover-leap-day-of-no-leap-year.json',
+        'takeover-year-zero.json',
+      ]),
+    );
+    for (const [path, instance] of fixtures) {
+      expect(validBody('kas', instance), path).toBe(path.includes('/valid/'));
+    }
+  });
+
+  it("takes a reservation's end only on a real calendar date", () => {
+    for (const until of ['2028-02-29T00:00:00.000Z', '2000-02-29T23:59:59.999Z', '2026-12-31T23:59:59.999Z']) {
+      expect(validBody('kas', { ...BODY, takeover: { ...TAKEOVER, until } }), until).toBe(true);
+    }
+    for (const until of [
+      '2026-02-30T12:00:00.000Z',
+      '2026-02-29T12:00:00.000Z',
+      '2100-02-29T12:00:00.000Z',
+      '2026-04-31T12:00:00.000Z',
+      '2026-13-01T12:00:00.000Z',
+      '2026-12-23T24:00:00.000Z',
+      '0000-01-01T00:00:00.000Z',
+      '2026-12-23T12:00:00Z',
+    ]) {
+      expect(validBody('kas', { ...BODY, takeover: { ...TAKEOVER, until } }), until).toBe(false);
+    }
+  });
+
   it('is a known kind', () => {
     expect(KINDS).toContain('kas');
     expect(isCredentialKind('kas')).toBe(true);

@@ -742,4 +742,53 @@ describe('the reservation of a running takeover of the agent tool (contracts/cre
     await seedOrgKas(w, { ...KAS, takeover: { by: w.cara.id, until: live.until } }, { author: w.cara, version: 5 });
     expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'params_invalid' });
   });
+
+  it('is never dropped by a store whose first read of the keys fails: nothing is sent, and the next store keeps it', async () => {
+    const w = await kasWorld();
+    const live = {
+      by: w.cara.id,
+      run: '0190f000-0000-7000-8000-0000000000e1',
+      until: new Date(w.t.context.now() + 600_000).toISOString(),
+    };
+    await seedOrgKas(w, { ...KAS, takeover: live }, { author: w.cara });
+    let failures = 1;
+    w.t.client.on('GET /v1/wraps', () => {
+      if (failures > 0) {
+        failures -= 1;
+        throw new HubError('unavailable', 503);
+      }
+      return { wraps: w.t.hub.wraps };
+    });
+    const error = await failure(putOrgKas(w.t.context, w.t.org, OTHER_KAS));
+    expect(error).toBeInstanceOf(HubError);
+    expect(requestErrorCode(error)).toBe('unavailable');
+    expect(w.t.client.of(`PUT ${base(w)}`)).toEqual([]); // no replacement without the reservation
+    expect(await bodyOf(w.key, w.kas.stored!.record, w.cara)).toEqual({ ...KAS, takeover: live });
+    expect(await putOrgKas(w.t.context, w.t.org, OTHER_KAS)).toBe(2);
+    expect(await bodyOf(w.key, w.kas.stored!.record, w.t.me)).toEqual({ ...OTHER_KAS, takeover: live });
+  });
+});
+
+describe('a failed read of the hub is no unreadable record', () => {
+  it('throws the failure of the key read after a successful read of the record, never unverifiable', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    let failures = 1;
+    w.t.client.on('GET /v1/wraps', () => {
+      if (failures > 0) {
+        failures -= 1;
+        throw new HubError('unavailable', 503);
+      }
+      return { wraps: w.t.hub.wraps };
+    });
+    const error = await failure(loadOrgKas(w.t.context, w.t.org));
+    expect(error).toBeInstanceOf(HubError);
+    expect(requestErrorCode(error)).toBe('unavailable');
+    expect(w.t.client.of(`GET ${base(w)}`)).toHaveLength(1); // the record was read; only the keys were not
+    // the next read, whose key read is answered, shows the login
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login, version: 1 });
+    // a record that does not open here stays unverifiable with its code
+    await seedOrgKas(w, KAS, { key: Secret.random(), version: 2 });
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', version: 2 });
+  });
 });

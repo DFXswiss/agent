@@ -59,15 +59,14 @@ organization (the hub answers both alike), or a hub before the routes.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from agent_platform import orgsubs, relay, subscriptions, vnc
 from agent_platform.account import Account, unverified
 from agent_platform.credentials import read_record, valid_kas
-from agent_platform.errors import PlatformError
+from agent_platform.errors import PlatformError, for_org
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.reader import excluded
@@ -94,17 +93,6 @@ def live(body: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(held, dict):
         return None
     return held if parse_time(str(held["until"])) > clock() else None
-
-
-@contextmanager
-def for_org(org: str) -> Iterator[None]:
-    """Every failure of a command of `org` names it (`org_id`), so the `next` of the failure names `--org <org_id>`
-    (`errors.PlatformError.to_json`) and never resolves to another organization of the caller."""
-    try:
-        yield
-    except PlatformError as error:
-        error.fields.setdefault("org_id", org)
-        raise
 
 
 def move_next(org: str | None) -> str:
@@ -252,13 +240,11 @@ def _write(account: Account, org: str, epoch: int, part: str, body: dict[str, An
 
 def _kept(account: Account, org: str, record: object) -> dict[str, Any]:
     """The reservation of a running takeover in the record a store replaces, while it lasts (`live`): the new login
-    keeps it, so the run that holds it is not overtaken by a second one; nothing of a record that does not open here."""
-    try:
-        _version, _header, body = opened(account, org, record)
-    except PlatformError:
-        return {}
-    held = live(body)
-    body.clear()
+    keeps it, so the run that holds it is not overtaken by a second one; nothing of a record that does not open here
+    (`_held_by_run`: a refusal of the record itself). A failed read of the hub - the log, the wraps, the hub
+    unreachable - is no such record: it fails the store, which sends nothing, as a delete does, so a live reservation is
+    never dropped because of a passing failure."""
+    held = _held_by_run(account, org, record)
     return {} if held is None else {TAKEOVER: dict(held)}
 
 
@@ -288,12 +274,12 @@ def store(account: Account, args: Any, password: str) -> dict[str, Any]:
         # the organization's KAS login never in a session (module docstring; `relay.ORG_KAS_IN_SESSION`)
         raise PlatformError("not_in_session")
     org = resolve_org(account, getattr(args, "org", None))
-    body = {"login": args.login.strip(), "password": password.removesuffix("\n")}
-    if not valid_kas(body):
-        body.clear()
-        raise PlatformError("invalid_argument", reason="kas")
-    login = body["login"]
     with for_org(org):
+        body = {"login": args.login.strip(), "password": password.removesuffix("\n")}
+        if not valid_kas(body):
+            body.clear()
+            raise PlatformError("invalid_argument", reason="kas")
+        login = body["login"]
         try:
             try:
                 result = _store(account, org, body)

@@ -47,7 +47,13 @@ path with the switch off as before.
    of the hub, no call of the provider); it lasts `RESERVATION` and is extended once less than `RENEW_BELOW` is left.
    When the record holds no reservation of this run - it was deleted, stored anew without it, or another run took it
    over after it ran out (and maybe released it already) -, no further subscription is taken over and every one left
-   is reported `failed` `takeover_lost` with `password_replaced` false. It is released at the end of the run, also after
+   is reported `failed` `takeover_lost` with `password_replaced` false. When that read or the renewal fails itself (the
+   hub refuses or does not answer, the record does not open), the run stops the same way: every subscription left is
+   `failed` `reservation_check_failed` with the error's code and `password_replaced` false, and the subscriptions done
+   before keep their results in the report of point 5. The run works at the provider with the login of exactly the
+   body its reservation was written into (also after the write was read again), never with one opened before: a
+   login another admin replaced, or deleted and stored anew, while the device was chosen is the one reserved and
+   used. It is released at the end of the run, also after
    a refusal or a failure (a release that fails ends at `until`). The computers compare an `until` another computer
    wrote with their own clock: the margin of `RENEW_BELOW` over the longest subscription (more than ten minutes)
    assumes clocks that differ by less (ADR-418). No database transaction is open across the provider's call: every
@@ -97,7 +103,7 @@ from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.credentials import read_record, valid_kas
 from agent_platform.devicereq import submit, wait
-from agent_platform.errors import PlatformError
+from agent_platform.errors import PlatformError, for_org
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.kas import Kas, KasError, MailAccount
@@ -115,6 +121,8 @@ subscription leaves more than ten minutes, the margin for the clocks of two comp
 docstring, point 4)."""
 RUNNING = orgkas.RUNNING
 LOST = "takeover_lost"
+CHECK_FAILED = "reservation_check_failed"
+"""The result of every subscription left once the check or renewal of the reservation failed (`_work`)."""
 _ACQUIRE, _CHECK, _RENEW, _RELEASE = "acquire", "check", "renew", "release"
 
 
@@ -131,6 +139,10 @@ class Reservation:
         self.run = uuid7()
         self.version = 0
         self.until = orgkas.clock()
+        self.kas: Kas | None = None
+        """The KAS login of exactly the body whose reservation `PUT` succeeded (`acquire`, also after its read again):
+        the run works at the provider with this login and no other - one another admin stored, replaced or deleted and
+        stored anew before the reservation is never mixed with the one it reserved (module docstring, point 4)."""
 
     def _write(self, until: str | None, step: str) -> None:
         """One `step` on the record as the hub holds it now: `_ACQUIRE` writes this run's reservation until `until`,
@@ -161,6 +173,9 @@ class Reservation:
             if until is not None:
                 body[orgkas.TAKEOVER] = {"by": self.account.actor, "run": self.run, "until": until}
             self.version = orgkas.write_body(self.account, self.org, header, version, body)
+            if step == _ACQUIRE:
+                # the login of the body just reserved, never one opened before it (`kas`)
+                self.kas = Kas(body["login"], body["password"])
         finally:
             body.clear()
 
@@ -178,9 +193,12 @@ class Reservation:
         self._try(format_time(until), step)
         self.until = until
 
-    def acquire(self) -> None:
-        """Takes the reservation, before the subscriptions and mail accounts are read (module docstring, point 4)."""
+    def acquire(self) -> Kas:
+        """Takes the reservation, before the subscriptions and mail accounts are read (module docstring, point 4); the
+        KAS login of the body it reserved (`kas`)."""
         self._until(_ACQUIRE)
+        assert self.kas is not None  # set by the write that succeeded
+        return self.kas
 
     def renew(self) -> None:
         """Before every subscription: the record is read and its reservation must still be this run's (`hub_refused`
@@ -461,7 +479,7 @@ def from_kas(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     org = _org(account, args)
     if org is None:
         return _with_login(account, args, None)
-    with orgkas.for_org(org):
+    with for_org(org):
         return _with_login(account, args, org)
 
 
@@ -490,7 +508,11 @@ def _work(
     """Point 4 of the module docstring for every matched subscription. On the organization's path the run holds the
     reservation of the organization's login (`held`, taken by `_run` before the plan) and checks before each
     subscription that it is still its own (`Reservation.renew`); when it is lost, no further subscription is taken over
-    and every one left is reported (`failed` `takeover_lost`, nothing sent for it)."""
+    and every one left is reported (`failed` `takeover_lost`, nothing sent for it). When the check or the renewal itself
+    fails - the hub refuses or does not answer, the record does not open -, the run cannot tell whether it still holds
+    the reservation: it stops the same way, every one left is `failed` `reservation_check_failed` with the error's code
+    and `password_replaced` false, and the results of the subscriptions already done stay in the report
+    (`kas_incomplete`), so a password the provider replaced already is never lost from it."""
     if held is None:
         device, keys, _side = subscriptions._device(account, args.device, parallel=True, org=org)
         target: tuple[str, Any] = (device, keys)
@@ -501,12 +523,22 @@ def _work(
             try:
                 held[1].renew()
             except PlatformError as error:
-                if error.fields.get("reason") != LOST:
-                    raise
+                failure = {"reason": LOST} if error.fields.get("reason") == LOST else _check_failure(error)
                 for _entry, left, _mail in work[index:]:
-                    left.update(result="failed", reason=LOST, password_replaced=False)
+                    left.update(result="failed", **failure, password_replaced=False)
                 return
         row.update(_take_over(account, kas, target, entry, mail=mail, seconds=args.wait, org=org))
+
+
+def _check_failure(error: PlatformError) -> dict[str, Any]:
+    """The result of a subscription left when the reservation's check or renewal failed (`_work`): the error's code,
+    the hub's code and the reason when it names them (codes only, never a secret)."""
+    found: dict[str, Any] = {"reason": CHECK_FAILED, "error": error.code}
+    for field, name in (("hub_error", "hub_error"), ("reason", "error_reason")):
+        value = error.fields.get(field)
+        if isinstance(value, str):
+            found[name] = value
+    return found
 
 
 def _run(account: Account, args: Any, kas: Kas, org: str | None) -> dict[str, Any]:
@@ -519,10 +551,18 @@ def _run(account: Account, args: Any, kas: Kas, org: str | None) -> dict[str, An
         return _plan(account, args, kas, org, None)
     device, keys, _side = subscriptions._device(account, args.device, parallel=True, org=org)
     reservation = Reservation(account, org)
-    reservation.acquire()
     try:
-        return _plan(account, args, kas, org, ((device, keys), reservation))
+        # the provider is called with the login of the body the reservation was written into, never with `kas`, opened
+        # before the device was chosen: another admin may have replaced, or deleted and stored anew, the login since
+        reserved = reservation.acquire()
     finally:
+        kas.password = ""
+        kas.token = None
+    try:
+        return _plan(account, args, reserved, org, ((device, keys), reservation))
+    finally:
+        reserved.password = ""
+        reserved.token = None
         reservation.release()
 
 

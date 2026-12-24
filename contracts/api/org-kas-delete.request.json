@@ -11,8 +11,8 @@
     },
     "version": {
       "type": "string",
-      "pattern": "^[1-9][0-9]{0,15}$",
-      "description": "query parameter text: the record's version"
+      "pattern": "^(?:[1-9][0-9]{0,14}|[1-8][0-9]{15}|900[0-6][0-9]{12}|90070[0-9]{11}|90071[0-8][0-9]{10}|900719[0-8][0-9]{9}|9007199[01][0-9]{8}|90071992[0-4][0-9]{7}|900719925[0-3][0-9]{6}|9007199254[0-6][0-9]{5}|90071992547[0-3][0-9]{4}|9007199254740[0-8][0-9]{2}|90071992547409[0-8][0-9]|900719925474099[01])$",
+      "description": "query parameter text: the record's version, a decimal from 1 to 9007199254740991 (the largest safe integer, as the hub accepts; above it 400 request_invalid)"
     }
   },
   "required": ["record_id", "version"],

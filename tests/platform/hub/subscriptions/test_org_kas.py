@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+import jsonschema
 import pytest
 
 from agent_hub.crypto.encoding import b64u_decode, canonical
@@ -317,12 +318,17 @@ def test_a_delete_removes_only_the_record_the_client_showed(desk: Any) -> None:
     assert _named(studio) == anew
     assert len(studio.audit("credential.delete")) == 1
     named = f"?record_id={anew[0]}"
-    for query in ("", named, "?version=1", "?record_id=x&version=1", f"{named}&version=0", f"{named}&version=x"):
+    above = f"{named}&version=9007199254740992"
+    for query in ("", named, "?version=1", "?record_id=x&version=1", f"{named}&version=0", f"{named}&version=x", above):
         # sent as a client that breaks the contract would send it
         malformed = admin.browser.delete(_url(studio, query), extensions={"contract": False})
         assert (malformed.status_code, malformed.json()["error"]) == (400, "request_invalid"), query
-    too_large = admin.browser.delete(_url(studio, f"{named}&version=9007199254740992"), extensions={"contract": False})
-    assert too_large.status_code == 400
+    # the contract refuses exactly what the hub refuses: the first version above the largest safe integer is no
+    # request of the contract, the largest one is and reaches the version check (no opt-out)
+    with pytest.raises(jsonschema.ValidationError, match="does not match"):
+        admin.browser.delete(_url(studio, above))
+    largest = admin.browser.delete(_url(studio, f"{named}&version=9007199254740991"))
+    assert (largest.status_code, largest.json()) == (409, {"error": "version_conflict", "detail": {"expected": 1}})
     assert _named(studio) == anew
     assert _delete(admin, studio, anew).status_code == 200
     [first, last] = studio.audit("credential.delete")

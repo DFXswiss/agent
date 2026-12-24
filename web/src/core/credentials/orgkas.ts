@@ -9,7 +9,8 @@
 //   switch off nothing of this module is shown or called.
 // - `loadOrgKas`: `GET /v1/orgs/{org}/kas`, opened with the organization's key: the login, version and time of the last
 //   change - never the password, which this function drops. `none` without a record, `unverifiable` with its code
-//   when it does not open here (its delete stays possible).
+//   when it does not open here (its delete stays possible); a failed request of the hub (`HubError`: the wraps or the
+//   log not answered) is thrown, as by every other read of this module, and is never taken for such a record.
 // - `putOrgKas`: seals a body under the organization's newest epoch (author the user, version + 1, the stored record
 //   ID kept), `PUT /v1/orgs/{org}/kas` with `expected_version`; one retry after a concurrent write. A reservation of
 //   a running takeover of the agent tool in the stored record (`takeover`, `contracts/credentials/kas.json`) is kept
@@ -173,24 +174,39 @@ async function openOrgKas(
   return { header: checked, body };
 }
 
-/** The organization's KAS login as an admin sees it (module comment): never the password. */
+/** The opened record, or the code of a record that does not verify or open here (`RequestError` of `refuse`, a crypto
+ *  failure of the record). A failed request of the hub - the wraps or the log not answered, the hub unreachable
+ *  (`HubError`) - says nothing about the record and is thrown, as the delete does (`liveTakeover`): the caller reports
+ *  the failed read, never an unreadable record. */
+async function openedOrCode(
+  context: RequestsContext,
+  org: string,
+  found: Fetched,
+): Promise<{ readonly header: Fields; readonly body: KasBody } | { readonly code: string }> {
+  try {
+    return await openOrgKas(context, org, found.record, await orgKeys(context, org));
+  } catch (error) {
+    if (error instanceof HubError) throw error;
+    return { code: requestErrorCode(error) };
+  }
+}
+
+/** The organization's KAS login as an admin sees it (module comment): never the password. A failed request of the hub
+ *  is thrown (`openedOrCode`), so the page shows its failed read with a retry, never `unverifiable`. */
 export async function loadOrgKas(context: RequestsContext, org: string): Promise<OrgKas> {
   const found = await fetchOrgKas(context, org);
   if (found === null) return { status: 'none', org };
   const updatedAt = found.updated_at;
-  try {
-    const opened = await openOrgKas(context, org, found.record, await orgKeys(context, org));
-    return {
-      status: 'stored',
-      org,
-      recordId: opened.header.id as string,
-      login: opened.body.login,
-      version: opened.header.version as number,
-      updatedAt,
-    };
-  } catch (error) {
-    return { status: 'unverifiable', org, code: requestErrorCode(error), updatedAt, ...named(found) };
-  }
+  const opened = await openedOrCode(context, org, found);
+  if ('code' in opened) return { status: 'unverifiable', org, code: opened.code, updatedAt, ...named(found) };
+  return {
+    status: 'stored',
+    org,
+    recordId: opened.header.id as string,
+    login: opened.body.login,
+    version: opened.header.version as number,
+    updatedAt,
+  };
 }
 
 /** The organization's newest key, which new versions are sealed under; the first epoch for an organization without
@@ -229,19 +245,18 @@ function signer(context: RequestsContext): {
 
 /** The reservation of a running takeover of the agent tool in the record a store replaces, while its `until` lies ahead
  *  (`contracts/credentials/kas.json`, `takeover`): the new login keeps it, so the run that holds it is not overtaken by
- *  a second one; one that ran out is dropped, and a record that does not open here keeps nothing. */
+ *  a second one; one that ran out is dropped, and a record that does not open here keeps nothing. A failed request of
+ *  the hub is thrown (`openedOrCode`): the store sends nothing then, so a live reservation is never dropped because of
+ *  a passing failure. */
 async function keptTakeover(
   context: RequestsContext,
   org: string,
   stored: Fetched,
 ): Promise<Pick<KasBody, 'takeover'>> {
-  try {
-    const opened = await openOrgKas(context, org, stored.record, await orgKeys(context, org));
-    const held = opened.body.takeover;
-    return held !== undefined && Date.parse(held.until) > context.now() ? { takeover: held } : {};
-  } catch {
-    return {};
-  }
+  const opened = await openedOrCode(context, org, stored);
+  if ('code' in opened) return {};
+  const held = opened.body.takeover;
+  return held !== undefined && Date.parse(held.until) > context.now() ? { takeover: held } : {};
 }
 
 async function putOnce(context: RequestsContext, org: string, given: KasBody): Promise<number> {
@@ -317,14 +332,9 @@ export class KasTakeoverRunning extends RequestError {
 /** The reservation of a running takeover in a record while its `until` lies ahead, null without one; a record that does
  *  not open here shows none (the takeover's reservation cannot be read). */
 async function liveTakeover(context: RequestsContext, org: string, found: Fetched): Promise<KasTakeover | null> {
-  let body: KasBody;
-  try {
-    body = (await openOrgKas(context, org, found.record, await orgKeys(context, org))).body;
-  } catch (error) {
-    if (error instanceof HubError) throw error;
-    return null;
-  }
-  const held = body.takeover;
+  const opened = await openedOrCode(context, org, found);
+  if ('code' in opened) return null;
+  const held = opened.body.takeover;
   return held !== undefined && Date.parse(held.until) > context.now() ? held : null;
 }
 

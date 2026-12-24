@@ -80,7 +80,7 @@ from agent_platform import relay, subaddresses, subscriptions
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
-from agent_platform.errors import PlatformError
+from agent_platform.errors import PlatformError, for_org
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.identities import fetch_identity, list_identities
@@ -717,8 +717,14 @@ def key_behind(account: Account, org: str, used: int) -> bool:
 
 
 def org_rotate(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    """`subscriptions org-rotate` (module docstring)."""
+    """`subscriptions org-rotate` (module docstring); every failure names the organization (`for_org`), so the command
+    of its `next` - for example the rotation by an admin who stays of `org_key_missing` - names `--org` with it."""
     org = uuid_argument(args.org)
+    with for_org(org):
+        return _org_rotate(account, org)
+
+
+def _org_rotate(account: Account, org: str) -> dict[str, Any]:
     try:
         keys, opened = with_keys(account, org, lambda keys: (keys, _org_records(account, org, keys)))
     except subscriptions.Unverifiable as error:

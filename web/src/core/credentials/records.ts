@@ -338,9 +338,10 @@ export interface KasTakeover {
 export const KAS_LOGIN_MAX = 32;
 export const KAS_PASSWORD_MAX = 1024;
 const KAS_LOGIN_RE = new RegExp(`^[a-z0-9]{1,${KAS_LOGIN_MAX}}$`);
-const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-/** The field `takeover` of `contracts/credentials/kas.json`. */
+/** The field `takeover` of `contracts/credentials/kas.json`; its `until` a header time that is a real calendar date
+ *  (`isHeaderTime`, i.e. `parseTime`, as the agent tool's `parse_time` and the contract's pattern of `takeover.until`
+ *  take it: no February 30, February 29 only in a leap year). */
 const isKasTakeover = (value: unknown): value is KasTakeover =>
   isRecord(value) &&
   keysAre(value, ['by', 'run', 'until']) &&
@@ -349,8 +350,7 @@ const isKasTakeover = (value: unknown): value is KasTakeover =>
   typeof value.run === 'string' &&
   UUID7_RE.test(value.run) &&
   typeof value.until === 'string' &&
-  TIME_RE.test(value.until) &&
-  Number.isFinite(Date.parse(value.until));
+  isHeaderTime(value.until);
 
 export const isKasBody = (value: unknown): value is KasBody =>
   isRecord(value) &&

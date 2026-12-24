@@ -2669,10 +2669,17 @@ run the command again once it ended (`credentials show-kas --org <org_id>` names
 without ending frees the login at `until`); `failed` `takeover_lost` - the run checks before every subscription that
 the reservation is still its own, and the login was deleted, stored anew or taken over by another run meanwhile: nothing
 was sent for that subscription or any after it; run the command again.
+`failed` `reservation_check_failed` (with `error` and `hub_error`) - that check or the renewal itself failed (the hub
+did not answer, or the record did not open): the run stopped before that subscription, nothing was sent for it or any
+after it, and the subscriptions before keep their results in the report (`store_failed` included); run the command
+again.
+The run works at the provider with the login it reserved: one another admin replaced or stored anew before the
+reservation is the one it uses.
 The reservation lasts thirty minutes and is extended before a subscription once less than twenty-five are left; the
 computers compare its time with their own clocks, so keep them synchronised.
-A refusal of a command of one organization names it (`org_id`) and `--org <org_id>` in its `next`: run the follow-up
-exactly so, never without `--org`, which would take another organization of your user.
+A refusal of a command of one organization names it (`org_id`) and puts `--org` with it into every command of its
+`next` (also `kas_refused`, `kas_incomplete` and the `org_key_missing` of `subscriptions org-rotate`): run the
+follow-up exactly so, never without `--org`, which would take another organization of your user.
 On a hub without `org_kas` the KAS login is your user's own as before (`credentials set-kas`, `credentials list`
 shows the login only): nothing of the organization's is stored, moved or shown.
 An organization's KAS login stored while the switch was on stays stored all the same: every rotation seals it again, a

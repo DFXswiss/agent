@@ -410,9 +410,14 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
         <p className="text-sm text-gray-600">{t('credentials.orgkas.intro')}</p>
       </Disclosure>
       {load.kind === 'loading' && <p data-testid="orgkas.loading">{t('credentials.orgkas.loading')}</p>}
+      {/* a failed read of the hub (also of the key wraps after the record was read, `loadOrgKas`): its reason and
+          "Reload", as the shared read state (06-web.md section 9), never "replace or delete it" */}
       {load.kind === 'error' && (
         <p role="alert" className="text-sm text-red-800" data-testid="orgkas.load-failed" data-code={load.code}>
-          {t('credentials.orgkas.load-failed', { reason: reason(load.code) })}
+          {t('credentials.orgkas.load-failed', { reason: reason(load.code) })}{' '}
+          <button type="button" className="min-h-11 underline" onClick={reload} data-testid="orgkas.reload">
+            {t('app.error.reload')}
+          </button>
         </p>
       )}
       {found?.status === 'none' && <p data-testid="orgkas.none">{t('credentials.orgkas.none')}</p>}
@@ -669,8 +674,9 @@ export function OrgKasLogins({ round, now }: { readonly round: number; readonly 
 
 /** The full list of the organizations' KAS logins (`KAS_ALL_PATH`; ADR-796 C3 and C4): every organization the user is
  *  an active admin of as the row of the overview, in the shared `FullListPage` with its windowed list `settings.kas`
- *  (a window, "Load more" on request) and a search over the names, which are read for every organization. The open
- *  cards are read again with the subscription list's refresh, as on the landing page. */
+ *  (a window, "{n} more entries – show" on request) and a search over the names, which are read for every
+ *  organization. The open cards are read again with the subscription list's refresh, as on the landing page. Its route
+ *  exists only while the hub has `org_subscriptions` and `org_kas` on (the feature handles of its route). */
 export function OrgKasAllPage() {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -752,9 +758,13 @@ export function KasMove({ opens, onMoved }: { readonly opens: boolean; readonly 
   const [chosen, setChosen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  const org = chosen !== null && orgs.includes(chosen) ? chosen : targets.preselected;
-  // a choice is shown unless the only target is the one team organization
-  const choice = !(orgs.length === 1 && targets.preselected !== null);
+  // "no choice yet" takes the preselected organization; an explicit choice that is no target any more (the user lost
+  // that role meanwhile) is never replaced by another organization: "Move" waits for a new choice, so the login never
+  // goes to an organization the user did not choose
+  const lost = chosen !== null && !orgs.includes(chosen);
+  const org = chosen === null ? targets.preselected : lost ? null : chosen;
+  // a choice is shown unless the only target is the one team organization and nothing was chosen that is gone
+  const choice = lost || !(orgs.length === 1 && targets.preselected !== null);
   const names = useOrgNames(orgs);
   const own = useMemo(() => new Set(targets.private), [targets]);
   const items = useMemo(

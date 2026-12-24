@@ -7,7 +7,8 @@ A record of an organization stored while the switch was on stays stored: it is l
 ## API (`api/`)
 - New `GET /v1/orgs/{org}/kas` (`org-kas-get`, read log `read.org.kas`): the organization's sealed `kas` record and `updated_at`, for every active admin and an admin's agent that is not paired to a platform session; `404 not_found` without one and for anybody else.
 - New `PUT /v1/orgs/{org}/kas` (`org-kas-put`): `{record, expected_version}` -> `{version}`, an active admin (its identity or its own-identity agent, never a device) stores or replaces it, sealed under the organization's current credential key epoch, author the caller; audit `credential.put` with `owner_kind` `org`.
-- New `DELETE /v1/orgs/{org}/kas` (`org-kas-delete`): the query parameters `record_id` and `version` of the record the client showed, both required (`400 request_invalid` otherwise); another stored record or version is `409 version_conflict` with `detail.expected`, nothing deleted or audited; audit `credential.delete` with `owner_kind` `org`.
+- New `DELETE /v1/orgs/{org}/kas` (`org-kas-delete`): the query parameters `record_id` and `version` of the record the client showed, both required, `version` a decimal from 1 to 9007199254740991 as the hub takes it (`400 request_invalid` otherwise); another stored record or version is `409 version_conflict` with `detail.expected`, nothing deleted or audited;
+  audit `credential.delete` with `owner_kind` `org`.
   A tool or web client that names neither (none exists outside this pull request, since the route is new) gets `400 request_invalid` and deletes nothing.
   The tool and the web refuse to delete a record that opens on them and holds a live reservation of a takeover (`kas_takeover_running` with `until`) before they send it; the hub never reads the sealed body and does not check it.
   A record that does not open on the client (for example `org_key_missing`) is deleted by the ID and version in its header, because its reservation cannot be read; the run that held it stops at its next subscription with `takeover_lost`.
@@ -30,9 +31,11 @@ A record of an organization stored while the switch was on stays stored: it is l
 - An optional field `takeover` `{by, run, until}` (two UUIDv7 and a time): the reservation of the organization's login by one running `subscriptions mailbox --from-kas`, written with the record's versioned `PUT` (`expected_version`), so of two admins only one holds it.
   No secret, never shown with the password; a store by the tool or the web keeps one whose `until` lies ahead and drops one that passed; it keeps none of a record that does not open on the client, and the run that held it stops at its next subscription with `takeover_lost`.
   A client from before refuses a body with it (`params_invalid`), which the condition of switching `org_kas` on already excludes (every admin's tool and the web client updated first).
+  Its `until` is a real calendar date (no February 30, February 29 only in a leap year), the same set the tool's `parse_time` and the web's `parseTime` take; the fixtures of `credentials/kas` hold the boundary dates, and the tool's and the web's tests read them.
 
 ## Web (`06-web.md` section 8.2)
 - The organizations' KAS logins on `/subscriptions/access` are the shared overview (a compact row per organization that opens its card, at most ten) with "Show all {n}" to the new full list `/subscriptions/access/kas` (the windowed list `settings.kas`, contracts `enums/ui-views.json`).
+  The full list is a route only while both `org_subscriptions` and `org_kas` are on; otherwise its address is the not-found page.
 
 ## Common (`common.json`)
 - The error detail `reason` takes `org_owned`, `human_only` and `org_rotate_first`.
@@ -51,7 +54,10 @@ A record of an organization stored while the switch was on stays stored: it is l
   A live reservation of another run is `hub_refused` `kas_takeover_running` with `until` before anything reaches the provider, and a run that lost its reservation marks the remaining subscriptions `failed` `takeover_lost` (nothing sent for them).
   `delete-kas` names the record it read by ID and version and is refused with `kas_takeover_running` while a run holds a record that opens on the caller (one that does not open is deleted by its header, above).
   `show-kas` names a running one (`kas.takeover {by, until}`); new tool reasons `kas_takeover_running` and `takeover_lost`.
-- Every refusal of a command of one organization carries `org_id`, and its `next` names `--org <that organization>` in every command of it (`errors.PlatformError.to_json` fills `<org_id>`); `own_kas.next` and `must_move`'s `next` name `move-kas --org <org>`.
+  A check or renewal of the reservation that fails itself stops the run as well: the remaining subscriptions are `failed` `reservation_check_failed` (with `error`, `hub_error`, `error_reason` as given, `password_replaced` false), the ones before keep their results, and the run ends as `kas_incomplete` (new row reason `reservation_check_failed`).
+  The provider is called with the login of the body the reservation was written into.
+- Every refusal of a command of one organization carries `org_id`, and its `next` names `--org <that organization>` in every command of it (`errors.PlatformError.to_json` fills `<org_id>`; `kas_refused` and `kas_incomplete` take a text with `--org` inside each command, `errors.NEXT_FOR_ORG`; `subscriptions org-rotate` names its organization in its own refusals too);
+  `own_kas.next` and `must_move`'s `next` name `move-kas --org <org>`.
 - With the switch off (or against an older hub) every answer, `next` text and error of the tool's existing commands is the one of before, with the two exceptions below; only the new commands and `--org` answer `org_kas_off`.
 - The first exception, whatever the switch says (ADR-1892, open questions; `agent_platform.orgsubs`): when an epoch of the organization's key lies above every epoch the admin holds, `subscriptions org-rotate` answers `hub_refused` `org_key_missing` instead of `epoch_stale`, `author_not_writer` or `version_conflict`.
   In that case `subscriptions org` (a row's `unverifiable`), `subscriptions login`, `mailbox`, `rename`, `note`, `logout` and `use` with `--id` (`hub_refused`) and `subscriptions transfer --back` (an item's `failed` reason) name such a subscription `org_key_missing` instead of `epoch_stale` or `author_not_writer`, with a hint of its own; everything else is as before.

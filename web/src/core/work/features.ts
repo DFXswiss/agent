@@ -234,6 +234,15 @@ export const taskTodosOn = (state: StoreState): boolean => featureOn(state.confi
 /** The `handle` of the route of the full to-do list of a task. */
 export const TODOS_ROUTE: FeatureHandle = { feature: TASK_TODOS };
 
+/** The subscriptions owned by an organization (ADR-1892): the switch the organization's KAS login needs, since an
+ *  admin's organizations come from it (`adminOrgIds` of `core/subscriptions/orgs.ts`, which also names the switch). */
+export const ORG_SUBSCRIPTIONS_ROUTE: FeatureHandle = { feature: 'org_subscriptions' };
+
+/** The organization's KAS login (ADR-418 as amended on 2026-12-23, `core/credentials/orgkas.ts`, which also names the
+ *  switch): its full list `/subscriptions/access/kas` is a route of `ORG_SUBSCRIPTIONS_ROUTE` whose one child names
+ *  this, so it exists only while both are on (`servedRoutes` of `ui/router.tsx`). */
+export const ORG_KAS_ROUTE: FeatureHandle = { feature: 'org_kas' };
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;

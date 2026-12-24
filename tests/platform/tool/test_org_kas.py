@@ -26,6 +26,7 @@ from agent_platform import (
     commands,
     credentials,
     devicereq,
+    errors,
     identities,
     kas,
     kas_mailbox,
@@ -956,7 +957,10 @@ def test_the_remaining_admins_lose_the_key_when_the_admin_who_made_its_epoch_lea
     hint = str(no_rotation.value.to_json()["next"])
     assert "passes it on" in hint
     assert "removed or demoted" in hint
-    assert "an admin who stays runs `agent-platform subscriptions org-rotate --org <org_id>` before" in hint
+    # the rotation's own refusal names its organization in the command (`for_org`), never the placeholder
+    assert no_rotation.value.fields["org_id"] == hub.org
+    assert f"an admin who stays runs `agent-platform subscriptions org-rotate --org {hub.org}` before" in hint
+    assert "<org_id>" not in hint
 
 
 def _mixed(hub: Hub) -> tuple[Person, Person]:
@@ -1076,6 +1080,29 @@ def test_the_hint_of_a_missing_organization_key_holds_with_the_switch_on_and_off
     assert hint != str(PlatformError("hub_refused", reason="another_reason").to_json()["next"])
     assert "kas" not in hint.lower()
     assert "subscriptions org-rotate --org <org_id>" in hint
+
+
+def test_the_kas_failures_of_an_organization_name_it_inside_their_commands() -> None:
+    """`kas_refused` and `kas_incomplete` of an organization's path put the resolved `--org` into every command they
+    name (`errors.NEXT_FOR_ORG`), never in a remark beside it; the user's own path names no organization; a text for
+    the failure's reason still comes first."""
+    org = OTHER_ORG
+    refused_org = str(PlatformError("kas_refused", reason="kas_password_incorrect", org_id=org).to_json()["next"])
+    assert f"`agent-platform credentials show-kas --org {org}`" in refused_org
+    assert f"`agent-platform credentials set-kas --org {org} --login <login>`" in refused_org
+    incomplete = str(PlatformError("kas_incomplete", failed=1, subscriptions=[], org_id=org).to_json()["next"])
+    assert f"`agent-platform subscriptions mailbox --from-kas --org {org} --id <subscription_id>`" in incomplete
+    for step in (refused_org, incomplete):
+        assert "<org_id>" not in step
+        assert "(the organization's" not in step
+    own = str(PlatformError("kas_refused", reason="kas_password_incorrect").to_json()["next"])
+    assert "`agent-platform credentials set-kas --login <login>`" in own
+    assert "--org" not in own
+    assert "`agent-platform subscriptions mailbox --from-kas --id <subscription_id>`" in str(
+        PlatformError("kas_incomplete").to_json()["next"]
+    )
+    reasoned = PlatformError("hub_refused", reason="kas_takeover_running", org_id=org).to_json()["next"]
+    assert reasoned == errors.NEXT_FOR_REASON[("hub_refused", "kas_takeover_running")].replace("<org_id>", org)
 
 
 # --- the move ---
@@ -1980,6 +2007,88 @@ def test_set_kas_keeps_a_running_reservation_and_the_dry_run_takes_none(hub: Hub
     assert (hub.org_record["header"]["version"], "takeover" in _kas_body(hub, alice)) == (version, False)
 
 
+def test_a_failed_read_of_the_keys_never_drops_a_live_reservation(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new login while another run holds the stored one: the first read of the caller's key wraps is not answered,
+    so the record cannot be opened for a passing reason - the store fails with the hub's code and sends no replacement
+    (never one without the reservation); the next store, whose read succeeds, keeps the reservation."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice, PASSWORD)
+    held = _reserve(hub, carol, timedelta(minutes=10))
+    assert hub.org_record is not None
+    version = hub.org_record["header"]["version"]
+    put = ("alice", "PUT", f"/v1/orgs/{hub.org}/kas")
+    puts = hub.calls.count(put)
+    real = hub.call
+    failures = [refused("unavailable")]
+
+    def first_read_unanswered(caller: Person, method: str, path: str, body: Any = None) -> Json:
+        if (method, path) == ("GET", "/v1/wraps") and failures:
+            raise failures.pop()
+        return real(caller, method, path, body)
+
+    monkeypatch.setattr(hub, "call", first_read_unanswered)
+    with pytest.raises(PlatformError) as failed:
+        store(alice, "KASCANARY-new-login-password")
+    assert (failed.value.code, failed.value.fields["hub_error"]) == ("hub_refused", "unavailable")
+    assert failed.value.fields["org_id"] == hub.org
+    assert (hub.org_record["header"]["version"], hub.calls.count(put)) == (version, puts)  # nothing sent
+    assert _kas_body(hub, alice)["takeover"] == held
+    assert store(alice, "KASCANARY-new-login-password")["version"] == version + 1
+    body = _kas_body(hub, alice)
+    assert (body["password"], body["takeover"]) == ("KASCANARY-new-login-password", held)
+
+
+def test_every_failure_of_an_organizations_command_line_names_that_organization(
+    hub: Hub, kas_api: KasFake, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Every command of the organization's KAS login that fails for a reason of the organization, run through the
+    tool's command line (`cli.run`) with `--org`: the printed failure names `org_id` and its `next` holds no
+    `<org_id>` to fill in - the resolved organization stands in every command it names (the rotation's own
+    `org_key_missing`, `kas_refused` and the reservation's refusal included)."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    caller = [alice]
+    monkeypatch.setattr(commands.Context, "account", lambda _self, _args: caller[0])
+    monkeypatch.setattr(upkeep, "around", lambda _account, run: run())
+
+    def failed(*argv: str, stdin: str = "") -> tuple[str | None, str]:
+        out = io.StringIO()
+        code = cli.run([*argv, "--org", hub.org], {"AGENT_PLATFORM_HOME": str(tmp_path)}, io.StringIO(stdin), out)
+        found = json.loads(out.getvalue())
+        assert (code, found["ok"], found["org_id"]) == (1, False, hub.org), (argv, found)
+        step = str(found["next"])
+        assert "<org_id>" not in step, (argv, step)
+        _no_secret(out.getvalue())
+        return found.get("reason"), step
+
+    assert failed("credentials", "set-kas", "--login", "NOT-A-LOGIN", stdin=SECRET)[0] == "kas"
+    for command in ("show-kas", "reveal-kas", "delete-kas"):
+        reason, step = failed("credentials", command)
+        assert (reason, step.count(f"--org {hub.org}")) == ("org_kas_missing", 2), command
+    reason, step = failed("subscriptions", "mailbox", "--from-kas", "--all-missing", "--dry-run")
+    assert (reason, step.count(f"--org {hub.org}")) == ("org_kas_login_missing", 2)
+    store(alice)  # a password the mocked provider refuses
+    reason, step = failed("subscriptions", "mailbox", "--from-kas", "--all-missing", "--dry-run")
+    assert reason == "kas_password_incorrect"
+    assert f"`agent-platform credentials show-kas --org {hub.org}`" in step
+    assert f"`agent-platform credentials set-kas --org {hub.org} --login <login>`" in step
+    _own_record(alice)
+    reason, step = failed("credentials", "move-kas")
+    assert (reason, f"credentials delete-kas --org {hub.org}" in step) == ("org_kas_exists", True)
+    _reserve(hub, carol, timedelta(minutes=10))
+    reason, step = failed("credentials", "delete-kas")
+    assert (reason, f"credentials show-kas --org {hub.org}" in step) == ("kas_takeover_running", True)
+    # the rotation's own refusal: the admin who made the only epoch is demoted, alice holds no key of it
+    hub.org_record = None
+    hub.keys.clear()
+    hub.wraps.clear()
+    store(carol)
+    hub.demote("carol")
+    reason, step = failed("subscriptions", "org-rotate")
+    assert (reason, f"subscriptions org-rotate --org {hub.org}" in step) == ("org_key_missing", True)
+    for command in ("show-kas", "reveal-kas"):
+        assert failed("credentials", command)[0] == "org_key_missing", command
+
+
 def test_every_hint_of_an_organizations_command_names_that_organization(hub: Hub) -> None:
     """A private organization beside a team organization, and several team organizations: a refusal of a command of
     one organization names that organization (`org_id`) and `--org <it>` in every command of its `next`, so a
@@ -2044,30 +2153,107 @@ def test_the_reservation_reads_again_after_a_concurrent_write_and_never_removes_
     assert _kas_body(hub, alice)["takeover"] == taken[0]
 
 
-def test_a_renewal_the_hub_does_not_answer_ends_the_run_with_its_failure(
-    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("change", ["replaced", "deleted_and_stored_anew"])
+def test_the_run_works_with_the_login_it_reserved_never_one_opened_before(
+    hub: Hub,
+    kas_api: KasFake,
+    boundary: list[tuple[str, Json, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
 ) -> None:
-    """A renewal that fails for another reason than a lost reservation is the run's failure: nothing further is taken
-    over, and the release is tried all the same (a failed release ends at `until`)."""
+    """While the run chooses its device - after it opened the login, before it reserves it -, another admin replaces
+    login A by B, or deletes A and stores B anew: the run reserves B and works at the provider with B alone (every
+    call of the provider names B, the mailbox names B's IMAP host); A is never sent."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice, "KASCANARY-old-login-password")  # login A, which the mocked provider does not take
+    _org_subscription(hub, alice, "ada@example.org")
+    replacement = "w0000001"
+    kas_api.login = replacement  # the provider takes only login B with its password
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    chosen = subscriptions._device
+
+    def device_then_changed(*args: Any, **kwargs: Any) -> Any:
+        found = chosen(*args, **kwargs)
+        if change == "deleted_and_stored_anew":
+            hub.org_record = None
+        orgkas.store(cast(Any, carol), _args(login=replacement), PASSWORD + "\n")
+        return found
+
+    monkeypatch.setattr(subscriptions, "_device", device_then_changed)
+    done = kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    assert (done["subscriptions"][0]["result"], done["kas_login"]) == ("set_checked", replacement)
+    assert {params["kas_login"] for _method, params in kas_api.calls} == {replacement}
+    assert "KASCANARY-old-login-password" not in json.dumps(kas_api.calls)
+    stored = _org_body(hub, done["subscriptions"][0]["subscription_id"], alice)
+    assert stored["mailbox"]["imap_host"] == f"{replacement}.kasserver.com"
+    assert "takeover" not in _kas_body(hub, alice)  # released
+    _no_secret(json.dumps(done))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [("set_checked", True), ("set_checked", False), ("store_failed", True), ("store_failed", False)],
+    ids=["done-renewal", "done-check", "store_failed-renewal", "store_failed-check"],
+)
+def test_a_reservation_check_the_hub_does_not_answer_keeps_every_result_in_the_report(
+    hub: Hub,
+    kas_api: KasFake,
+    boundary: list[tuple[str, Json, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[str, bool],
+) -> None:
+    """The read before the second subscription (a renewal, or a check while enough of the reservation is left) is not
+    answered: the run stops there - nothing further is sent to the provider -, the first subscription keeps its result
+    (also `store_failed` with `password_replaced` true, the warning about a password the provider replaced already),
+    the second is `failed` `reservation_check_failed` with the hub's code and `password_replaced` false, and the
+    command fails with the complete `kas_incomplete` report, whose `next` names the organization; the release is tried
+    all the same (a failed release ends at `until`)."""
+    first, renewal = case
     alice = person(hub, "alice")
     store(alice, PASSWORD)
-    for email in ("ada@example.org", "ben@example.org"):
-        _org_subscription(hub, alice, email)
+    rids = [_org_subscription(hub, alice, email) for email in ("ada@example.org", "ben@example.org")]
     kas_api.accounts = [mail_account("m0000001", "ada@example.org"), mail_account("m0000002", "ben@example.org")]
+    planned = kas_mailbox.from_kas(cast(Any, alice), _dry(), cast(Any, None))["subscriptions"]
+    order = [row["subscription_id"] for row in planned]
+    assert set(order) == set(rids)
     now = [datetime(2026, 12, 23, 12, 0, tzinfo=UTC)]
     monkeypatch.setattr(orgkas, "clock", lambda: now[0])
     original = kas.Kas.set_password
 
     def set_then_unanswered(self: Any, mail: Any, password: str) -> None:
         original(self, mail, password)
-        now[0] += timedelta(minutes=6)
+        now[0] += timedelta(minutes=6 if renewal else 1)  # 24 or 29 minutes left: a renewal or a check
+        if first == "store_failed":
+            _org_mailbox(hub, order[0], alice)  # another admin set a mailbox meanwhile: the store fails
         hub.kas_answer = refused("unavailable")
 
     monkeypatch.setattr(kas.Kas, "set_password", set_then_unanswered)
     with pytest.raises(PlatformError) as failed:
         kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
-    assert (failed.value.fields.get("hub_error"), failed.value.fields["org_id"]) == ("unavailable", hub.org)
-    assert hub.events.count("provider") == 1
+    error = failed.value
+    assert (error.code, error.fields["failed"], error.fields["org_id"]) == (
+        "kas_incomplete",
+        1 if first == "set_checked" else 2,
+        hub.org,
+    )
+    rows = {row["subscription_id"]: row for row in _rows(error)}
+    assert [row["subscription_id"] for row in _rows(error)] == order
+    done, left = rows[order[0]], rows[order[1]]
+    if first == "set_checked":
+        assert done["result"] == "set_checked"
+    else:
+        assert (done["result"], done["reason"], done["password_replaced"]) == ("failed", "store_failed", True)
+    assert (left["result"], left["reason"], left["password_replaced"]) == ("failed", "reservation_check_failed", False)
+    assert (left["error"], left["hub_error"]) == ("hub_refused", "unavailable")
+    assert hub.events.count("provider") == 1  # nothing sent for the second subscription
+    replaced = planned[0]["mail_login"]
+    assert kas_api.passwords.keys() == {replaced}
+    step = str(error.to_json()["next"])
+    assert f"agent-platform subscriptions mailbox --from-kas --org {hub.org} --id <subscription_id>" in step
+    assert "reservation_check_failed" in step
+    assert "<org_id>" not in step
+    _no_secret(json.dumps(error.to_json()))
+    assert kas_api.passwords[replaced] not in json.dumps(error.to_json())
 
 
 def test_a_reservation_of_another_form_is_no_kas_body() -> None:
@@ -2077,6 +2263,28 @@ def test_a_reservation_of_another_form_is_no_kas_body() -> None:
     shapes: list[object] = [[], {**held, "extra": 1}, {**held, "by": "x"}, {**held, "run": 7}, {**held, "until": "x"}]
     for bad in shapes:
         assert not credentials.valid_kas({**plain, "takeover": bad}), bad
+
+
+KAS_FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "credentials" / "kas"
+
+
+def test_the_tool_accepts_exactly_the_kas_bodies_of_the_contract() -> None:
+    """Contract, tool and web client take the same set (the web's `kas.test.ts` reads the same fixtures): a
+    reservation's `until` is a real calendar date - February 29 of 2028 and of 2000, never February 30, April 31,
+    February 29 of 2100 or the year 0."""
+    found = sorted(KAS_FIXTURES.glob("*/*.json"))
+    assert {path.stem for path in found} >= {
+        "takeover-leap-day",
+        "takeover-leap-day-of-a-century",
+        "takeover-february-30",
+        "takeover-april-31",
+        "takeover-leap-day-of-no-leap-year",
+        "takeover-year-zero",
+    }
+    for path in found:
+        body = json.loads(path.read_text(encoding="utf-8"))
+        accepted = isinstance(body, dict) and credentials.valid_kas(body)
+        assert accepted == (path.parent.name == "valid"), path.name
 
 
 def _taken_over(hub: Hub, who: Person, *, released: bool) -> None:
