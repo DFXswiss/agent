@@ -76,7 +76,7 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
   every pass. The builds go by `_RANK`, the least recently built first within a rank: a live merge request, then a
   pull request that may be finished by the reader's own rows (both reviews clean at the head, no failed check) or was
-  taken out of draft, one whose clean Review 1 waits for its light checks, a moved head, any other change, and last the rebuilds of facts that merely aged. At the start of
+  taken out of draft, a moved head, any other change, and last the rebuilds of facts that merely aged. At the start of
   each pass the reader builds up to `URGENT_PER_PASS` of the first ranks (`urgent`), then, after its own reads, up to
   `PER_PASS` of all (incident of 2026-12-22: least recently built first alone, about two builds a minute for 360 open
   pull requests that nearly all changed, left a finished pull request in a queue of an hour - agent#1980 built
@@ -963,12 +963,6 @@ _CHANGED = (
 """The kept facts are not those of the pull request as the reader holds it now - none, another head, or a change of
 the pull request, its checks or its review comments since the build - rather than only older than `REBUILD_S`; the
 `coalesce` makes a row without `source_read_at` changed, so the order never meets a NULL."""
-_AWAITS_LIGHT = (
-    "(p.review1_on_head AND p.review1_result = 'no_defect'"
-    " AND (f.head_sha IS DISTINCT FROM p.head_sha OR (f.facts ->> 'light_missing') = 'true'))"
-)
-"""A clean Review 1 of exactly the current head whose light checks did not run yet as far as the kept facts say: the next
-step of the pull request is the hub's (`agent_hub.prflow.start`), so its facts do not wait behind changed drafts."""
 _FAILED = "(f.failure IS NOT NULL AND f.built_at >= GREATEST(p.read_at, p.changed_at) AND f.built_at >= %(stale)s)"
 """The last build failed after the reader's newest change and is younger than `REBUILD_S`: built again only as aged
 facts are, never first in every pass (a failing build keeps the old head, so it would look changed for ever)."""
@@ -979,14 +973,12 @@ _UNMERGEABLE = (
 its current state, or a failed check."""
 _RANK = (
     f"(CASE WHEN {_FAILED} THEN 6 WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
-    f" WHEN {_FINISHED} OR ({_AWAITS_LIGHT} AND {_CHANGED}) THEN 2"
-    f" WHEN f.head_sha IS DISTINCT FROM p.head_sha THEN 3 WHEN {_CHANGED} THEN 4"
+    f" WHEN {_FINISHED} THEN 2 WHEN f.head_sha IS DISTINCT FROM p.head_sha THEN 3 WHEN {_CHANGED} THEN 4"
     f" WHEN {_UNMERGEABLE} THEN 6 ELSE 5 END)"
 )
 """The order of the builds (module docstring, "Due"): 0 a live merge request; 1 a pull request that may be finished
 (`_FINISHED`) or was taken out of draft (`_READIED`) whose kept facts are not current; 2 one that may be finished whose
-facts merely aged, or one with a clean Review 1 whose light checks did not run yet (`_AWAITS_LIGHT`) and whose facts
-are not current; 3 a moved head; 4 any other change; 5 facts that merely aged; 6 the aged facts of a pull request
+facts merely aged; 3 a moved head; 4 any other change; 5 facts that merely aged; 6 the aged facts of a pull request
 that cannot be merged anyway (`_UNMERGEABLE`) and a build that failed since the last change (`_FAILED`). Ranks up to
 `URGENT_RANK` are built first in every pass of the reader, before its queued reads (`build_due` with `urgent`)."""
 URGENT_RANK = 2
