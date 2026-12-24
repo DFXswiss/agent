@@ -128,28 +128,6 @@ const answer = (
   merge_request: merge,
 });
 
-/** A merge request of the release as the hub answers it. */
-const mergeOf = (actor: string, state: string, why: string | null) => ({
-  id: '0193002d-0000-7000-8000-0000000000c1',
-  repo: 'dfxswiss/agent',
-  number: 2274,
-  base: 'main',
-  head_sha: '2'.repeat(40),
-  actor_kind: 'user',
-  actor_id: actor,
-  origin: 'release',
-  grant_id: '0193002d-0000-7000-8000-000000000081',
-  order_id: null,
-  policy_version: null,
-  idempotency_key: `release-${'a'.repeat(48)}`,
-  attempts: 1,
-  ended_at: ['queued', 'running'].includes(state) ? null : '2026-12-19T10:01:00.000Z',
-  state,
-  reason: why,
-  created_at: '2026-12-19T10:00:00.000Z',
-  updated_at: '2026-12-19T10:01:00.000Z',
-});
-
 describe('the release action', () => {
   it('shows the signed request; one approval is the merge order', async () => {
     const made = await setup();
@@ -778,7 +756,27 @@ describe('an ordered request whose key counts no more', () => {
     const made = await setup();
     await made.propose();
     const requestId = await requestIdOf(releaseText());
-    const merge = state && mergeOf(made.t.me.id, state, why);
+    const ended = state !== null && !['queued', 'running'].includes(state);
+    const merge = state && {
+      id: '0193002d-0000-7000-8000-0000000000c1',
+      repo: 'dfxswiss/agent',
+      number: 2274,
+      base: 'main',
+      head_sha: '2'.repeat(40),
+      actor_kind: 'user',
+      actor_id: made.t.me.id,
+      origin: 'release',
+      grant_id: '0193002d-0000-7000-8000-000000000081',
+      order_id: null,
+      policy_version: null,
+      idempotency_key: `release-${'a'.repeat(48)}`,
+      attempts: 1,
+      ended_at: ended ? '2026-12-19T10:01:00.000Z' : null,
+      state,
+      reason: why,
+      created_at: '2026-12-19T10:00:00.000Z',
+      updated_at: '2026-12-19T10:01:00.000Z',
+    };
     // as the hub answers it: the reason of a refused or failed merge request, else why the stored approval lapsed
     made.hub.approvals.push({
       ...answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id }], 'ordered', merge),
@@ -1070,57 +1068,6 @@ describe('what the release brings and what locks the click', () => {
     fireEvent.click(screen.getByTestId('release.approve.give'));
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
     expect(bodies.map((body) => body.exception)).toEqual([RED]);
-  });
-
-  /** The page of a release whose merge the hub refused because of its checks, approved before with the first key. */
-  async function refused(change: Record<string, unknown>, renewable = true) {
-    const made = await setup({ keys: 1 });
-    await made.propose();
-    const requestId = await requestIdOf(releaseText());
-    const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
-    const given = [{ fingerprint: print, person_id: made.t.me.id }];
-    const merge = (state: string, why: string | null) => mergeOf(made.t.me.id, state, why);
-    const ended = answer(requestId, given, 'ordered', merge('refused', 'assessment_failed'));
-    made.hub.approvals.push({ ...ended, reason: 'assessment_failed', renewable });
-    made.hub.overview = () => releaseOverview(change);
-    const bodies: Record<string, unknown>[] = [];
-    made.hub.approve = (body) => {
-      bodies.push(body);
-      return { ...answer(requestId, given, 'ordered', merge('queued', null)), renewable: false };
-    };
-    inApp(made.t, made.auth.credentials, null);
-    await screen.findByTestId('release.overview');
-    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
-    return bodies;
-  }
-
-  it('lets an admin approve again with the exception after a merge refused for its checks', async () => {
-    const bodies = await refused(failing);
-    expect(screen.getByTestId('release.approve.state')).toHaveTextContent('it can be approved again');
-    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red');
-    fireEvent.click(screen.getByTestId('release.exception.tick'));
-    expect(screen.getByTestId('release.approve.give')).toHaveTextContent('Approve again with your approval key');
-    fireEvent.click(screen.getByTestId('release.approve.give'));
-    await waitFor(() =>
-      expect(screen.getByTestId('release.approve.state')).toHaveTextContent('merges this pull request'),
-    );
-    expect(bodies.map((body) => body.exception)).toEqual([RED]);
-    expect(screen.queryByTestId('release.approve.give')).toBeNull();
-  });
-
-  it('approves again without an exception once the checks passed, and never where the hub takes none', async () => {
-    const bodies = await refused({});
-    fireEvent.click(screen.getByTestId('release.approve.give'));
-    await waitFor(() => expect(bodies).toHaveLength(1));
-    expect('exception' in bodies[0]!).toBe(false);
-    cleanup();
-    await refused({ ...failing, exception: { reason: 'exception_not_admin', checks: [] } });
-    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'exception_not_admin');
-    cleanup();
-    await refused({}, false);
-    expect(screen.getByTestId('release.approve.state')).toHaveTextContent('ended the merge without merging');
-    expect(screen.queryByTestId('release.approve.give')).toBeNull();
-    expect(screen.queryByTestId('release.locked')).toBeNull();
   });
 
   it('takes the tick away with a further red check', async () => {

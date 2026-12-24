@@ -26,8 +26,7 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
    GitHub's merge with exactly the text's parents and tree (`stale_tree`); and for a stored request what the reader
    recorded since its creation (`facts.moved_since`): a closure or merge (`not_open`) or another head (`stale_head`),
    also when it is reverted now;
-7. the request is still open, not ordered (`request_ordered`), or its merge request was refused because of its checks
-   (`exception.renewable`): then the same text may be approved again;
+7. the request is still open, not ordered (`request_ordered`);
 8. `credential_id` is an active approval passkey of the caller (`400 credential_invalid`), and `signature` verifies
    over exactly the text with its point, the platform's RP ID and exact origin, UP, UV, no AT/ED, no crossOrigin
    (`401 signature_invalid`, `gate.verify_approval`);
@@ -49,14 +48,8 @@ A stored approval counts only while its key is still allowlisted and its approva
 every count); the approval that makes `gate.REQUIRED` distinct counting fingerprints creates, in the same
 transaction, the one merge request of ADR-1660 for exactly the text's pull request, base `main` and head
 (`merging.requests`, origin `release`, the approving person and grant, linked as `merge_request_id`), and the request
-is `ordered`; with fewer it stays `open` and another allowlisted key may approve.
-
-When that merge request was refused because of its checks, a person approves the same request again, with a new gesture
-and while the text is valid and nothing moved: every check above runs again, the stored approvals still count, a key
-that approved already adds none (its new exception joins its stored approval), and a new merge request is ordered in
-the place of the refused one, so nobody waits for another proposal of the device.
-
-Every write is one `pr.release_approval` audit row with no text, signature or key.
+is `ordered`; with fewer it stays `open` and another allowlisted key may approve. Every write is one
+`pr.release_approval` audit row with no text, signature or key.
 
 `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): the newest `SHOWN` requests of that pull request
 in the workgroup, newest first. Every route reads the hub's own tables only (ADR-1191).
@@ -95,7 +88,7 @@ _COLUMNS = "id, request_id, org_id, wg_id, number, state, reason, merge_request_
 _BY_TEXT = f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND request_id = %s FOR UPDATE"
 """The request of a text in a workgroup, locked (a module constant, so the row-lock scan sees the table it locks)."""
 _APPROVALS = (
-    "SELECT a.release_id, a.fingerprint, a.person_id, a.at, a.signature, p.credential_id IS NOT NULL, a.id"
+    "SELECT a.release_id, a.fingerprint, a.person_id, a.at, a.signature, p.credential_id IS NOT NULL"
     " FROM hub.release_approval a LEFT JOIN hub.approval_passkey p ON p.credential_id = a.credential_id"
     " AND p.user_id = a.person_id AND p.retired_at IS NULL WHERE a.release_id = ANY(%s) ORDER BY a.at, a.id"
 )
@@ -182,8 +175,8 @@ def counting(connection: Connection, ids: list[UUID]) -> dict[UUID, int]:
     """The number of stored approvals of each request that count now (`_counts`), one indexed statement."""
     found: dict[UUID, int] = dict.fromkeys(ids, 0)
     if ids:
-        for row in connection.execute(_APPROVALS, (ids,)).fetchall():
-            found[row[0]] += int(_counts(row[1], row[5]))
+        for release, fingerprint, _person, _at, _signature, active in connection.execute(_APPROVALS, (ids,)).fetchall():
+            found[release] += int(_counts(fingerprint, active))
     return found
 
 
@@ -195,7 +188,7 @@ def _views(connection: Connection, rows: list[tuple[Any, ...]]) -> list[dict[str
     found: dict[UUID, list[dict[str, Any]]] = {cast(UUID, row[0]): [] for row in rows}
     counting: dict[UUID, int] = dict.fromkeys(found, 0)
     lapsed: dict[UUID, str | None] = dict.fromkeys(found)
-    for release, fingerprint, person, at, _signature, active, _id in connection.execute(
+    for release, fingerprint, person, at, _signature, active in connection.execute(
         _APPROVALS, (list(found),)
     ).fetchall():
         found[release].append({"fingerprint": fingerprint, "person_id": str(person), "at": format_time(at)})
@@ -219,15 +212,9 @@ def _views(connection: Connection, rows: list[tuple[Any, ...]]) -> list[dict[str
                 "state": row[5],
                 "reason": _reason(row, merge, lapsed[row[0]]),
                 "merge_request": merge,
-                "renewable": merge is not None and _renews(merge),
             }
         )
     return views
-
-
-def _renews(merge: dict[str, Any]) -> bool:
-    """Whether the ordered request of `merge` (`requests.view`) takes one more approval (`exception.renewable`)."""
-    return exception.renewable(merge["state"], [line["code"] for line in merge["blockers"] or ()])
 
 
 KEY_NOT_ALLOWLISTED = "key_not_allowlisted"
@@ -307,17 +294,15 @@ def _given(
     fingerprint: str,
     *,
     user: UUID,
-    renews: bool,
 ) -> list[tuple[Any, ...]]:
     """Steps 9 and 10 after the key's checks: the request's stored approvals, refusing the same key with another
     signature (`key_used`; a repetition was answered before every other check), a request no longer open
     (`request_ordered`) and an approval whose sealed signature entry the approving person `user` did not store in the
-    device's mailbox (`signature_undelivered`, device first; an entry another member stored never counts). The first two
-    refuse nothing when the approval `renews` a request whose merge was refused because of its checks."""
+    device's mailbox (`signature_undelivered`, device first; an entry another member stored never counts)."""
     given = [] if row is None else connection.execute(_APPROVALS, ([row[0]],)).fetchall()
-    if not renews and any(item[1] == fingerprint for item in given):
+    if any(item[1] == fingerprint for item in given):
         raise HubError("conflict", detail={"reason": "key_used"})
-    if not renews and row is not None and row[5] != "open":
+    if row is not None and row[5] != "open":
         raise HubError("conflict", detail={"reason": "request_ordered"})
     if not delivered(connection, body.target, release.request_id, fingerprint, user):
         raise HubError("conflict", detail={"reason": "signature_undelivered"})
@@ -378,9 +363,7 @@ def _insert_request(
 def _order(
     connection: Connection, row: tuple[Any, ...], release: Release, *, grant: UUID, user: UUID, now: datetime
 ) -> tuple[Any, ...]:
-    """The merge order of the approval that completes the count (module docstring), in the caller's transaction;
-    an order given again is keyed by the refused merge request it follows."""
-    key = release.request_id[:48] if row[7] is None else cast(UUID, row[7]).hex
+    """The merge order of the approval that completes the count (module docstring), in the caller's transaction."""
     merge = requests.insert_release(
         connection,
         org=cast(UUID, row[2]),
@@ -391,7 +374,7 @@ def _order(
         head=release.head,
         actor=user,
         grant=grant,
-        key=f"release-{key}",
+        key=f"release-{release.request_id[:48]}",
         now=now,
     )
     done = connection.execute(
@@ -442,18 +425,14 @@ def approve(
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
         raise HubError("forbidden", detail={"reason": "key_not_allowlisted"})
-    merge = {} if row is None or row[7] is None else _merge_views(connection, [row[7]])
-    renews = any(_renews(item) for item in merge.values())
-    given = _given(connection, row, body, release, fingerprint, user=user, renews=renews)
+    given = _given(connection, row, body, release, fingerprint, user=user)
     if row is None:
         row = _insert_request(connection, org=org, wg=wg, body=body, release=release, user=user, now=now)
-    if not renews:
-        exception.same(connection, row[0], len(given), excepted)
-    again = next((item[6] for item in given if item[1] == fingerprint), None)
-    approval = again or UUID(uuid7(int(now.timestamp() * 1000)))
-    connection.execute(  # an approval given again with the same key adds none: the stored one stays and still counts
+    exception.same(connection, row[0], len(given), excepted)
+    approval = UUID(uuid7(int(now.timestamp() * 1000)))
+    connection.execute(
         "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
-        " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (release_id, fingerprint) DO NOTHING",
+        " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             approval,
             row[0],

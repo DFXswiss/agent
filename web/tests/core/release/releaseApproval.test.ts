@@ -234,8 +234,6 @@ describe('approval requests', () => {
       reason: 'key_not_allowlisted',
     });
     expect(approvalOf(request()).reason).toBeNull();
-    expect(approvalOf(request()).renewable).toBe(false); // a hub before the field
-    expect(approvalOf(request({ renewable: true })).renewable).toBe(true);
     client.on(`GET /v1/workgroups/${WG}/release-approvals`, () => ({}));
     expect(await failure(() => listApprovals(context, WG, 2274))).toBe('unavailable');
   });
@@ -249,7 +247,6 @@ describe('approval requests', () => {
     ['a count above the approvals', request({ count: 2 })],
     ['a negative count', request({ count: -1 })],
     ['a reason out of form', request({ reason: 'Not A Code' })],
-    ['a renewable that is no boolean', request({ renewable: 'yes' })],
     ['another state', request({ state: 'merged' })],
     ['a merge request out of form', request({ merge_request: { id: 'x' } })],
     ['an approval that is no object', request({ approvals: [null] })],

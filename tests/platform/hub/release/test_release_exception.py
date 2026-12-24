@@ -590,149 +590,19 @@ def test_every_approval_of_a_release_excepts_the_same_checks(release: Release) -
     assert len(release.stored()) == 1
 
 
-@pytest.mark.usefixtures("two_keys")
-def test_as_many_counting_approvals_as_a_release_needs_must_except_the_checks(release: Release) -> None:
-    """With a threshold of two keys, the exception of a key retired since no longer counts, and one alone is too few."""
+def test_an_approval_without_the_exception_takes_it_away(release: Release) -> None:
+    """Every approval of a release must name the same checks: a stored one without them leaves nothing excepted."""
     release.order()
     keep(release.checkpoints)
     assert _excepted(release, _pinned(release), "checks")
     desk = release.checkpoints.outbox.desk
     desk.execute(
-        "UPDATE hub.approval_passkey SET retired_at = %s WHERE credential_id ="
-        " (SELECT credential_id FROM hub.release_approval ORDER BY at, id LIMIT 1)",
-        release.checkpoints.outbox.hub.clock(),
+        "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
+        " signature, at) SELECT %s, release_id, org_id, wg_id, person_id, credential_id,"
+        " 'SHA256:' || repeat('Z', 43), signature, at FROM hub.release_approval LIMIT 1",
+        uuid7(),
     )
     assert not _excepted(release, _pinned(release), "checks")
-
-
-# --- approved again after a merge refused because of its checks ---
-
-
-def _shown(release: Release) -> dict[str, Any]:
-    """The release request as the page reads it (`GET .../release-approvals`)."""
-    wg = release.checkpoints.scene.wg
-    asked = {"repo": "DFXswiss/agent", "number": NUMBER}
-    status, body = error(release.writer.browser.get(f"/v1/workgroups/{wg}/release-approvals", params=asked))
-    assert status == 200, body
-    [request] = body["requests"]
-    return dict(request)
-
-
-def _merges(release: Release) -> list[str]:
-    return [row[0] for row in release.checkpoints.outbox.desk.rows("SELECT state FROM hub.merge_request ORDER BY id")]
-
-
-def _turned_red(release: Release) -> None:
-    """Approved while everything was green; the checks turned red before the merge, which the executor refused."""
-    checkpoints = release.checkpoints
-    _green(checkpoints)
-    assert release.give()[1]["state"] == "ordered"
-    assert _shown(release)["renewable"] is False  # its merge request is live
-    red_checks(checkpoints)
-    blockers = _refused(release)[1]
-    assert set(blockers) <= exception.RENEWABLE and "checks" in blockers
-    checkpoints.outbox.hub.clock.advance(1)
-
-
-def test_an_admin_approves_a_release_again_that_was_refused_for_its_checks(release: Release) -> None:
-    """Red without the change: the same key answered `key_used` and any other `request_ordered`, so the person waited
-    for another proposal of the device."""
-    _turned_red(release)
-    shown = _shown(release)
-    assert (shown["state"], shown["renewable"]) == ("ordered", True)
-    status, body = release.give()  # no other rule than for the first approval
-    assert (status, body["detail"]) == (409, {"reason": "checks_red"})
-    status, body = release.give(exception=list(RED))
-    assert status == 200, body
-    assert (body["state"], body["count"], len(body["approvals"]), body["renewable"]) == ("ordered", 1, 1, False)
-    assert len(release.stored()) == 1
-    writer, _rows = release.run()
-    assert [(head, method) for _id, head, method in writer.calls] == [(HEAD, "merge")]
-    assert sorted(_merges(release)) == ["merged", "refused"]
-    status, body = release.give(exception=list(RED))  # merged: nothing takes an approval any more
-    assert (status, body["detail"]) == (409, {"reason": "key_used"})
-
-
-def test_another_persons_key_gives_the_exception_the_first_approval_lacks(release: Release) -> None:
-    org_role(release.checkpoints, release.writer.id, "member")
-    _turned_red(release)
-    status, body = release.give(1, exception=list(RED))
-    assert (status, body["detail"]) == (403, {"reason": exception.NOT_ADMIN})
-    org_role(release.checkpoints, release.writer.id, "admin")
-    status, body = release.give(1, exception=list(RED))
-    assert (status, body["state"], body["count"]) == (200, "ordered", 2), body
-    assert len(release.run()[0].calls) == 1
-
-
-def test_a_new_exception_takes_the_place_of_the_one_a_further_red_check_voided(release: Release) -> None:
-    release.order()
-    check(release.checkpoints, "e2e", "failure", id=9)
-    pull_facts(release.checkpoints, **RED_FACTS)
-    assert _refused(release)[1][0] == exception.MISMATCH
-    release.checkpoints.outbox.hub.clock.advance(1)
-    status, body = release.give(exception=[*RED, "platform / e2e"])
-    assert status == 200, body
-    assert [len(row[4]) for row in release.stored()] == [2, 3]
-    assert len(release.run()[0].calls) == 1
-
-
-def test_checks_that_passed_since_the_refusal_need_no_exception(release: Release) -> None:
-    org_role(release.checkpoints, release.writer.id, "member")
-    _turned_red(release)
-    _green(release.checkpoints)
-    assert release.give()[0] == 200
-    assert len(release.run()[0].calls) == 1
-    assert release.stored() == []
-
-
-@pytest.mark.parametrize("held", ["a required check still runs", "GitHub still computes the merge"])
-def test_a_release_refused_while_something_still_ran_is_approved_again(checkpoints: Checkpoints, held: str) -> None:
-    """The request ends with the reason `assessment_failed`; its blockers say that it was the checks or GitHub's word."""
-    release = Release(checkpoints)
-    _green(checkpoints)
-    assert release.give()[1]["state"] == "ordered"
-    if held.startswith("GitHub"):
-        pull_facts(checkpoints, mergeable=False)  # as the reader keeps `mergeable` null
-    else:
-        overview_row(checkpoints, required=("unit",))
-        check(checkpoints, "unit", None, status="in_progress")
-        pull_facts(checkpoints, gate="pending", checks="pending")
-    reason, blockers = _refused(release)
-    assert reason == "assessment_failed"
-    assert set(blockers) <= exception.RENEWABLE
-    assert _shown(release)["renewable"] is True
-    checkpoints.outbox.hub.clock.advance(1)
-    _green(checkpoints)
-    status, body = release.give()
-    assert (status, body["state"]) == (200, "ordered"), body
-    assert len(release.run()[0].calls) == 1
-
-
-def test_a_release_refused_for_another_rule_is_not_approved_again(release: Release) -> None:
-    release.order()
-    pull_facts(release.checkpoints, **RED_FACTS, changes_requested=True)
-    assert "changes_requested" in _refused(release)[1]
-    pull_facts(release.checkpoints, **RED_FACTS)
-    assert _shown(release)["renewable"] is False
-    assert release.give(exception=list(RED))[1]["detail"]["reason"] == "key_used"
-    assert release.give(1, exception=list(RED))[1]["detail"]["reason"] == "request_ordered"
-
-
-@pytest.mark.parametrize(
-    ("state", "blockers", "expected"),
-    [
-        ("refused", ["checks", "release_gate"], True),
-        ("refused", ["not_mergeable"], True),
-        ("refused", [exception.REQUIRED, "checks"], True),
-        ("refused", ["checks", "draft"], False),
-        ("refused", [], False),
-        ("refused", None, False),
-        ("failed", ["checks"], False),
-        ("queued", ["checks"], False),
-    ],
-)
-def test_only_a_refusal_for_the_checks_is_renewable(state: str, blockers: list[str] | None, expected: bool) -> None:
-    assert exception.renewable(state, blockers) is expected
 
 
 def test_old_facts_make_the_release_wait(release: Release) -> None:

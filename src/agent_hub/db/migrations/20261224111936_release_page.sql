@@ -11,8 +11,7 @@
 -- keeps its code (`rules_error`). Overwritten by the job `release.overview`; the four times are bump columns.
 --
 -- `release_exception` is an admin's deliberate exception for the checks of exactly one head that did not pass, given with
--- a verified passkey approval and written in its transaction (an approval given again after a merge refused because of
--- its checks adds a further one to its stored approval; the newest counts): the approval, the release request, the person,
+-- exactly one verified passkey approval and written in its transaction: the approval, the release request, the person,
 -- the head, the checks the hub held as not passed then (`checks`, each `name` and `state`), and what justified it: the
 -- person's role in the organization (`role`) and the read of GitHub's rules (`rules_read_at`). Append-only.
 --
@@ -45,7 +44,7 @@ CREATE TABLE hub.release_overview (
 
 CREATE TABLE hub.release_exception (
   id           uuid        PRIMARY KEY,
-  approval_id  uuid        NOT NULL REFERENCES hub.release_approval (id),
+  approval_id  uuid        NOT NULL UNIQUE REFERENCES hub.release_approval (id),
   release_id   uuid        NOT NULL REFERENCES hub.release_request (id),
   org_id       uuid        NOT NULL,
   wg_id        uuid        NOT NULL,

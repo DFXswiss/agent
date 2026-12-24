@@ -96,9 +96,9 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
   - the key is an active approval key of the approving person, who holds a live release grant;
   - the key's fingerprint is a line of the receiving device's own allowlist for the target, and the target is the one real production target, both read from the trusted configuration of section 10; a registered key that is not allowlisted never counts;
   - the signature verifies over exactly the request text with that key's P-256 point, the RP ID of the platform, the exact origin `https://agent.dfx.swiss`, user presence and user verification, no `crossOrigin` and no extension;
-  - no approval with the same key fingerprint exists for the request (section 12 names the one exception).
+  - no approval with the same key fingerprint exists for the request.
 - The number of distinct counting keys a release needs is one, held in one constant at the hub (`gate.REQUIRED`), one in the web client and one in the agent tool.
-- The action shows whether the approval is given; there is no second round for the same request, except after a merge refused because of its checks (section 12).
+- The action shows whether the approval is given; there is no second round for the same request.
 - With several registered keys the page names the one it asks for, and the person can use another one.
 - When the hub refuses a key as not allowlisted, the page offers the person's next registered key.
 - A login, an enrollment or a session's act is never an approval, and the platform never signs by itself.
@@ -240,20 +240,15 @@ A person may release with checks that did not pass where a GitHub admin could me
   - The page names each of these checks with its state; the admin ticks one box, and the approval carries the names.
   - An admin is a person with the active role `admin` of the organization the release's workgroup belongs to, which another admin sets explicitly in the signed membership log.
     No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else sees no box, and the hub refuses with `exception_not_admin`.
-  - The hub accepts the exception only with the verified approval of section 4 in the same transaction, and only when the list names every check it holds as not passed for exactly this head; as many counting approvals as section 4 asks for must except them.
+  - The hub accepts the exception only with the verified approval of section 4 in the same transaction, and only when the list names every check it holds as not passed for exactly this head; every approval of one release must except the same checks.
     A named check that passed meanwhile needs no exception and is not stored.
   - GitHub answers `unstable` instead of `clean` for a head it merges although a check it does not require did not pass; the hub keeps that word, and only there `not_mergeable` counts as the checks' own blocker.
     A conflict, a missing review and every other answer stay blockers of their own.
   - What the hub cannot name one by one (`checks_unclear`), checks it has not read (`checks_unread`) and every blocker that is no check are never excepted.
   - It keeps the exception append-only (`hub.release_exception`) and writes the audit row `pr.release_exception`: who, when, the head, the checks with their states, the role and the time of the read of GitHub's rules that justified it.
   - The executor lets the checks pass only for a merge request of origin `release` into `main` of DFXswiss/agent, only for exactly that head and only while every check that did not pass is one of the named ones.
-  - It asks again right before its write: a further check that did not pass, a new head, a person who gave an exception and is no admin any more, a check GitHub requires by then, and rules that no longer read refuse the merge.
+  - It asks again right before its write: a further check that did not pass, a new head, an approver who is no admin any more, a check GitHub requires by then, and rules that no longer read refuse the merge.
   - Where GitHub answers something else than `unstable` or `clean`, the excepted checks are not what holds the merge, since GitHub requires none of them: the executor then names `not_mergeable` alone.
-- A merge refused because of its checks is no dead end: it does not use the release request up.
-  - While the text is valid and nothing moved, a person approves the same request again on the page with one new gesture: an admin with the exception for what is open now, or any person who may release once the checks passed.
-  - Every check of the first approval runs again; a key that approved the request already may do so, and its stored approval still counts once.
-  - That approval orders a new merge request; a refusal for any other rule than the checks and GitHub's word on the merge stays final.
-  - The other way on, a new proposal, was not taken: only the target makes one, on its own schedule, and it would hold the same head, base and tree.
 - Which checks GitHub itself requires on `main` is a fact the hub reads in the background, no assumption: the job `release.overview` reads all rules of the rulesets for the branch and the classic branch protection every pass and keeps the names with the time of the read (`hub.release_overview`).
   - A check that did not pass and that GitHub requires takes no exception (`github_requires_checks`, with its name); GitHub takes a skipped one as passed, and so does the hub.
   - Without a read of the last three minutes, the limit of the other release facts, no exception holds (`github_rules_unread`); an answer that does not say what the classic protection requires counts as no read.
