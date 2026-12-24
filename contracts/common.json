@@ -1191,7 +1191,21 @@
         "telegram.link",
         "model.check",
         "model.login",
-        "program.login"
+        "program.login",
+        "github.release_review"
+      ]
+    },
+    "release_review_outcome": {
+      "description": "what came of a github.release_review (ADR-1821 section 7): given - the approving review of exactly the released commit stands; else why the device wrote none",
+      "type": "string",
+      "enum": [
+        "given",
+        "review_not_connected",
+        "review_no_access",
+        "review_refused",
+        "review_stale",
+        "review_invalid",
+        "review_unreachable"
       ]
     },
     "stored_request_kind": {
@@ -1210,6 +1224,7 @@
         "model.check",
         "model.login",
         "program.login",
+        "github.release_review",
         "github.pull_status"
       ]
     },

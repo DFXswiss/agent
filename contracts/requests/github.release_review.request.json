@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/github.release_review.request.json",
+  "title": "device request body github.release_review",
+  "description": "Plaintext body of the device request kind github.release_review inside the HPKE ciphertext (04-crypto.md section 4.5, ADR-1821 section 7): the release text dfx-agent-release-v1 the person approved, the armored WebAuthn SSHSIG of that approval (namespace dfx-deploy-prd) and the approval key's uncompressed P-256 point. The device verifies all of it itself before it submits the person's own approving review of exactly the text's head. The browser hands the envelope in with the release approval; no other route takes the kind.",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16384
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{87}$"
+    }
+  },
+  "required": [
+    "text",
+    "signature",
+    "key"
+  ],
+  "additionalProperties": false
+}

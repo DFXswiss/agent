@@ -44,6 +44,8 @@ NO_CONTRACT = {"contract": False}
         (["github.ways", "login.program"], ["program_login"]),
         (["github.ways", "subscriptions", "login.cli_missing", "login.program"], ["program_login"]),
         (["github.ways", "subscriptions", "login.program"], ["subscription_login", "program_login"]),
+        # the GitHub approval of a release (ADR-1821 section 7): only by its own announcement
+        (["github.ways", "github.release_review"], ["release_review"]),
     ],
 )
 def test_what_a_device_can_serve(features: list[str], expected: list[str]) -> None:

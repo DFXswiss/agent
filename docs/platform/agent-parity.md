@@ -483,10 +483,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - State: n/a
 - Action: release-request-show
   - Screen: screens/github-pull (the card "Production release" of the release pull request `staging` -> `main` of DFXswiss/agent: the newest proposal of the release target checked as the gate checks it and the hub's state of its approvals, ADR-1821)
-  - Command: `release request --wg --pull` (the release target, its newest proposal for the pull request opened with the reader key, the device's signature and the text checked as the client checks them, and the hub's state, count and reason as answered)
+  - Command: `release request --wg --pull` (the release target, its newest proposal for the pull request opened with the reader key, the device's signature and the text checked as the client checks them, and the hub's state, count and reason as answered, with the merge request's reason while the GitHub approval is missing)
   - State: done
 - Action: release-approve
-  - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub, ADR-1821 section 4)
+  - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub together with the sealed request for the person's GitHub approval, whose state the card shows, ADR-1821 sections 4 and 7)
   - Command: (none: an approval is the person's gesture with their own approval key over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
   - State: n/a
 - Action: deploy-request-show

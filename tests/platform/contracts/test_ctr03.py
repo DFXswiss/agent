@@ -65,6 +65,7 @@ SPEC_REQUEST_KINDS = (
     " terminal.attach telegram.link"
     " model.check model.login"  # ADR-1027: central executors only, model.login held until the owner decides
     " program.login"  # the second program's login, routed like claude.login (the owner decision of 2026-12-14)
+    " github.release_review"  # the GitHub approval of a release, only with its approval (ADR-1821 section 7)
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {

@@ -217,6 +217,19 @@ def test_a_release_needs_its_gate() -> None:
     assert (unread.passes, unread.reasons) == (False, ("release_gate",))
 
 
+def test_a_release_the_approvals_ordered_passes_only_into_main() -> None:
+    """ADR-1821 section 5: the release approval is the person's order (origin `release`), so the verdict `person` of the
+    release stage passes. Red on the old state: only `api` passed, so every approved release ended
+    `assessment_failed`."""
+    facts = release_facts(APP)
+    found = assessor(row(stored(facts, "success"), origin="release", head_ref="staging")).assess(request("main"))
+    assert (found.passes, found.method) == (True, "merge")
+    held = assessor(row(stored(facts, "pending"), origin="release", head_ref="staging")).assess(request("main"))
+    assert (held.passes, held.reasons) == (False, ("release_gate",))
+    feature = assessor(row(stored(UNREAD_FACTS), origin="release")).assess(request())
+    assert (feature.passes, feature.reasons) == (False, ("person",))
+
+
 def test_a_release_of_the_hubs_own_path_never_passes() -> None:
     facts = release_facts(APP)
     found = assessor(row(stored(facts, "success"), origin="auto_merge", head_ref="staging")).assess(request("main"))
@@ -472,7 +485,7 @@ CASES = [
 """Heads of the feature stage (classed, unclassed, red) and of a release (its gate passed, held)."""
 
 
-@pytest.mark.parametrize("origin", ["api", "merge_order", "auto_merge", "coordinator"])
+@pytest.mark.parametrize("origin", ["api", "merge_order", "auto_merge", "coordinator", "release"])
 @pytest.mark.parametrize(("head_ref", "base", "facts", "gate"), CASES)
 def test_the_stored_decision_answers_as_the_executors_own_assessment(
     origin: str, head_ref: str, base: str, facts: Any, gate: str | None
@@ -516,6 +529,8 @@ def test_with_decided_a_merge_order_passes_a_person_verdict_only_in_the_feature_
     refused = engine.judged(release, request("main"), engine.ORDER, None)
     assert (refused.passes, refused.reasons, refused.blockers) == (False, ("person",), ("person",))
     assert engine.judged(release, request("main"), engine.PERSON, None).passes is True
+    assert engine.judged(release, request("main"), engine.RELEASE, None).passes is True
+    assert engine.judged(feature, request(), engine.RELEASE, None).passes is False
     assert engine.judged(feature, request(), "auto_merge", None).passes is False
     moved = engine.judged(feature, request(head="c" * 40), engine.PERSON, None)
     assert (moved.passes, moved.reasons) == (False, ("person",))

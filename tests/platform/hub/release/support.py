@@ -339,11 +339,13 @@ def approve(
     signature: str | None = None,
     wg: Any = None,
     deliver: bool = True,
+    review: Any = None,
 ) -> tuple[int, Any]:
     """`POST .../release-approvals` by `actor` (an actor of the scene or an agent client): the device proposes
     `release` first unless `seq` and `proposal_sig` are given, and the key's sealed signature entry goes into the
     device's mailbox first unless `deliver` is false (the order of the web client, device first), stored by the
-    approving person (an agent client: the scene's writer, whose agent it is in these suites)."""
+    approving person (an agent client: the scene's writer, whose agent it is in these suites). `review` is the sealed
+    `github.release_review` handed in with it."""
     if seq is None or proposal_sig is None:
         seq, proposal_sig = device.propose(release)
     if deliver and _parses(release):
@@ -356,6 +358,8 @@ def approve(
         "credential_id": authenticator.credential_id,
         "signature": signature or authenticator.approve(release),
     }
+    if review is not None:
+        body["review"] = review
     client = getattr(actor, "browser", actor)
     return error(client.post(path(checkpoints, wg), json=body))
 

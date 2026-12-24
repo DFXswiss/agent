@@ -752,6 +752,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.release_review",
                         "github.pull_status",
                     ],
                 }
@@ -778,6 +779,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.release_review",
                         "github.pull_status",
                     ],
                 }
@@ -804,6 +806,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.release_review",
                         "github.pull_status",
                     ],
                 }
@@ -830,6 +833,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.release_review",
                         "github.pull_status",
                     ],
                 }
@@ -856,6 +860,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.release_review",
                         "github.pull_status",
                     ],
                 }
@@ -974,27 +979,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["position", "rebuilding"],
     },
-    "github_owner.request": {
-        "properties": {
-            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
-            "confirmed": [{"type": "boolean"}],
-        },
-        "required": ["owner", "confirmed"],
-    },
-    "github_owner.confirm": {
-        "properties": {
-            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
-            "confirmed": [{"type": "boolean"}],
-        },
-        "required": ["owner", "confirmed"],
-    },
-    "github_owner.end": {
-        "properties": {
-            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
-            "confirmed": [{"type": "boolean"}],
-        },
-        "required": ["owner", "confirmed"],
-    },
     "github.default": {
         "properties": {
             "scope": [{"type": "string", "enum": ["org", "wg"]}],
@@ -1063,6 +1047,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "github_hook.retire": {
         "properties": {"owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}]},
         "required": ["owner"],
+    },
+    "github_owner.confirm": {
+        "properties": {
+            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
+            "confirmed": [{"type": "boolean"}],
+        },
+        "required": ["owner", "confirmed"],
+    },
+    "github_owner.end": {
+        "properties": {
+            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
+            "confirmed": [{"type": "boolean"}],
+        },
+        "required": ["owner", "confirmed"],
+    },
+    "github_owner.request": {
+        "properties": {
+            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
+            "confirmed": [{"type": "boolean"}],
+        },
+        "required": ["owner", "confirmed"],
     },
     "hook.denied": {
         "properties": {
@@ -1956,10 +1961,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "review_record": [{"type": "string", "enum": ["accepted", "decides", "not_core", "not_kept"]}],
-            "notice_record": [{"type": "string", "enum": ["accepted", "not_core", "not_kept"]}],
-            "release_record": [{"type": "string", "enum": ["accepted", "alone", "not_core", "not_kept"]}],
-            "task_todo": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
-            "task_todo_refused": [{"type": "boolean"}],
             "local_ci_record": [
                 {
                     "type": "string",
@@ -1975,6 +1976,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
+            "notice_record": [{"type": "string", "enum": ["accepted", "not_core", "not_kept"]}],
+            "release_record": [{"type": "string", "enum": ["accepted", "alone", "not_core", "not_kept"]}],
+            "task_todo": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+            "task_todo_refused": [{"type": "boolean"}],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
@@ -2497,10 +2502,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "local_ci_record": [
-                {
-                    "type": "string",
-                    "enum": ["ci_facts", "not_kept", "stale_head", "not_linked", "local_ci_recorded"],
-                }
+                {"type": "string", "enum": ["ci_facts", "not_kept", "stale_head", "not_linked", "local_ci_recorded"]}
             ],
             "notice_record": [{"type": "string", "enum": ["notice_facts", "not_worker"]}],
             "release_record": [
@@ -3255,8 +3257,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.context": {"properties": {}, "required": []},
     "read.device.core_local_ci": {"properties": {}, "required": []},
     "read.device.core_pull": {"properties": {}, "required": []},
-    "read.device.core_reviews": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
+    "read.device.core_reviews": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.early_stop_rule": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},

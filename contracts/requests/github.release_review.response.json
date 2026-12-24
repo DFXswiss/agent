@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/github.release_review.response.json",
+  "title": "device response body github.release_review",
+  "description": "Plaintext body of the device's one final response to github.release_review (ADR-1821 section 7): what came of the review, and the GitHub login that gave it. outcome is the same code the device posts beside the sealed response (api/device-request-responses.request.json). failed: the request ended before the handler decided.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        },
+        "outcome": {
+          "$ref": "../common.json#/$defs/release_review_outcome"
+        },
+        "login": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{1,39}$"
+        }
+      },
+      "required": [
+        "step",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

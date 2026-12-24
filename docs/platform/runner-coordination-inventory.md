@@ -77,6 +77,7 @@ The kinds of the runner's registry (`<area>/requests.py:HANDLERS`).
 |---|---|---|
 | `telegram.link` | `telegram/requests.py` | P12 |
 | `github.connect` | `github/requests.py` | credential |
+| `github.release_review` | `github/requests.py` | credential |
 | `claude.login` | `login/requests.py` | credential |
 | `program.login` | `login/requests.py` | credential |
 | `credential.check` | `login/requests.py` | credential |

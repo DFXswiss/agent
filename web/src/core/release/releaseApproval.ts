@@ -28,7 +28,9 @@ import type { RequestsContext } from '../requests/client';
 import { type Entry, type Listed, openEntry, postSignature, readEntries, signatureEntry } from '../deploy/mailbox';
 import { NS_PROPOSAL, signedData, verifyDeviceSignature, wrapAssertion } from '../deploy/sshsig';
 import type { DeployTarget } from '../deploy/targets';
+import type { Envelope } from '../crypto/request';
 import type { ApprovalKey } from './approvalKeys';
+import { type GithubApproval, githubApprovalOf } from './releaseReview';
 import {
   checkTime,
   parseRelease,
@@ -180,6 +182,8 @@ export interface ApprovalRequest {
   readonly count: number;
   readonly state: ApprovalState;
   readonly mergeRequest: MergeRequest | null;
+  /** The GitHub approval the ordering approval released (ADR-1821 section 7); null without one. */
+  readonly githubApproval: GithubApproval | null;
   /** Why the hub counts fewer approvals than it stored, or why the request is void (for example a key withdrawn
    *  from the target's allowlist leaves it open at 1/2); null when the hub names none. */
   readonly reason: string | null;
@@ -191,6 +195,8 @@ export function approvalOf(value: unknown): ApprovalRequest {
   const { request_id: id, pull, approvals, count, state } = value;
   const merge = value.merge_request ?? null;
   const reason = value.reason ?? null;
+  const github = githubApprovalOf(value.github_approval);
+  if (github === undefined) return invalid();
   if (!(reason === null || (typeof reason === 'string' && /^[a-z_]{1,40}$/.test(reason)))) return invalid();
   if (typeof id !== 'string' || !REQUEST_ID.test(id) || !Number.isSafeInteger(pull) || (pull as number) < 1) {
     return invalid();
@@ -222,6 +228,7 @@ export function approvalOf(value: unknown): ApprovalRequest {
     count: count as number,
     state: state as ApprovalState,
     mergeRequest: merge as MergeRequest | null,
+    githubApproval: github,
     reason: reason as string | null,
   };
 }
@@ -275,6 +282,8 @@ export interface Signed {
   readonly signature: string;
   readonly entry: Entry;
   readonly stored: number | null;
+  /** The sealed GitHub approval (`releaseReview.sealReview`) once sealed, null when no device can give it. */
+  readonly review?: Envelope | null;
 }
 
 /** The person's gesture over exactly the shown text with exactly `input.key`, wrapped and sealed (module comment).
@@ -318,12 +327,18 @@ export const UNDELIVERED = 'signature_undelivered';
 /** Sends a kept approval: the sealed entry to the device's mailbox (`POST .../signatures`, skipped once stored), then
  *  the same signature to the hub (`POST release-approvals`). Answers the hub's request; any failure rejects with
  *  `SendFailed` carrying what was stored - after `signature_undelivered` the entry counts as not stored, so the next
- *  send posts the same entry again (the mailbox answers a repeat with its `seq`). */
-export async function send(context: Context, signed: Signed): Promise<ApprovalRequest> {
+ *  send posts the same entry again (the mailbox answers a repeat with its `seq`). `seal` seals the GitHub approval of
+ *  the same act once, after the gesture; a retry hands the same envelope in again. */
+export async function send(
+  context: Context,
+  signed: Signed,
+  seal: (signed: Signed) => Promise<Envelope | null> = () => Promise.resolve(null),
+): Promise<ApprovalRequest> {
   let current = signed;
   try {
     if (current.stored === null) current = { ...current, stored: await postSignature(context, current.entry) };
-    const { proposal, key, signature } = current;
+    if (current.review === undefined) current = { ...current, review: await seal(current) };
+    const { proposal, key, signature, review } = current;
     const answer = await context.client.request('POST', approvalsPath(current.wg), {
       body: {
         target: proposal.target.id,
@@ -332,6 +347,7 @@ export async function send(context: Context, signed: Signed): Promise<ApprovalRe
         proposal_sig: proposal.sig,
         credential_id: key.credentialId,
         signature,
+        ...(review && { review }),
       },
     });
     const request = approvalOf(isPlainObject(answer) && 'request' in answer ? answer.request : answer);

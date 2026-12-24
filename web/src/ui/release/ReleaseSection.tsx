@@ -22,7 +22,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { listTargets } from '../../core/deploy/targets';
 import { mergeErrorReason } from '../../core/merges/api';
-import { reasonKey } from '../../core/merges/model';
+import { isLive, reasonKey } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { type ApprovalKey, loadApprovalKeys, releaseKeyCount, REQUIRED_KEYS } from '../../core/release/approvalKeys';
 import {
@@ -41,6 +41,7 @@ import {
   UNDELIVERED,
   unusedKeys,
 } from '../../core/release/releaseApproval';
+import { type GithubApproval, sealReview } from '../../core/release/releaseReview';
 import { HubError } from '../../core/net/signedFetch';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import type { DeepLinkHit } from '../../core/pulls/deeplink';
@@ -267,7 +268,7 @@ function Flow({
   /** Sends a kept approval; after an unclear answer the hub's own state decides what the page shows. */
   const deliver = async (ready: Extract<View, { kind: 'ready' }>, signed: Signed) => {
     try {
-      const approval = await send(app.tasks, signed);
+      const approval = await send(app.tasks, signed, (made) => sealReview(app.tasks, made));
       setKept(null);
       setView({ ...ready, approval });
       setNotice({ kind: 'done' });
@@ -469,6 +470,49 @@ function ApprovalRow({ item }: RowProps<Given>) {
   );
 }
 
+/** The GitHub approval of the ordered release (ADR-1821 section 7): waiting, given with its time, or not given with
+ *  what the person does; without a request for one the person approves at GitHub. */
+function GithubLine({
+  found,
+  pull,
+  shown,
+  merged,
+}: {
+  readonly found: GithubApproval | null;
+  readonly pull: number;
+  /** The reason the card shows already: never the same sentence twice. */
+  readonly shown: string | null;
+  readonly merged: boolean;
+}) {
+  const { t } = useI18n();
+  const state = found?.state ?? 'none';
+  const byHand = !merged && (state === 'none' || state === 'refused');
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="release.approve.github" data-state={state}>
+      <p className="m-0 flex flex-wrap gap-x-2 text-sm text-gray-800">
+        <span>{t(`release.approve.github.${state}`)}</span>
+        {state === 'given' && <TimeLabel at={Date.parse(found!.at!)} testId="release.approve.github.at" />}
+      </p>
+      {byHand && found !== null && found.reason !== shown && (
+        <p className="m-0 text-sm text-amber-900" data-testid="release.approve.github.reason" data-reason={found.reason}>
+          <ReasonWords code={found.reason!} />
+        </p>
+      )}
+      {byHand && (
+        <a
+          className={LINK}
+          href={`https://github.com/${RELEASE_REPOSITORY}/pull/${pull}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="release.approve.github.open"
+        >
+          {t('release.approve.github.open')}
+        </a>
+      )}
+    </div>
+  );
+}
+
 function Ready({
   org,
   open,
@@ -561,6 +605,14 @@ function Ready({
               ? t('release.approve.merge.waiting')
               : t('release.approve.merge', { state: t(`merge.state.${merge.state}`) })}
           </p>
+        )}
+        {state === 'ordered' && (merge === null || isLive(merge) || approval!.githubApproval !== null) && (
+          <GithubLine
+            found={approval!.githubApproval}
+            pull={request.pull}
+            shown={reason}
+            merged={merge?.state === 'merged'}
+          />
         )}
         {given.length > 0 && (
           <OverviewList

@@ -43,6 +43,7 @@
     "mailbox.check": "credential",
     "process.profile": "execution:support",
     "program.login": "credential",
+    "github.release_review": "credential",
     "terminal.attach": "execution:session",
     "vnc.open": "execution:session"
   },

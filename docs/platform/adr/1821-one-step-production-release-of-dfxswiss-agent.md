@@ -118,8 +118,26 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 - The ruleset of `main` (21100936) requires a merge commit and one approving GitHub review; the executor merges with a merge commit, and GitHub refuses the write while the review is missing.
 - Implementation choice D-1: every existing GitHub approval and every ruleset stays in live operation as it is.
 - A qualifying approving review of a person with write access on the current head is respected; on such a ready pull request the second approval is the final action, and the person presses nothing else.
-- While the review or another protection is missing, the page says so; the executor's assessment refuses the merge as ADR-1660 section 5 says (`approvals_missing`), and nothing is written.
-- The platform never bypasses a ruleset, never submits a review of its own, never uses a personal token and never changes a live rule.
+- While the review or another protection is missing, the page says so, and nothing is written.
+- The platform never bypasses a ruleset, never submits a review of its own, never uses the account of an operator or of an App for a review and never changes a live rule or the number of required approvals.
+
+**Amendment of 2026-12-24, the owner's decision:** the approval GitHub requires for `main` is part of the one release button.
+The act of the person who approves the release with their approval passkey also gives that person's GitHub approval of exactly the released commit; it replaces for this one review the rule that the platform submits none.
+
+- The browser seals a device request `github.release_review` with the release text, the approval's signature and the approval key to a device that may read the person's credentials (the central executor first), and hands it in with the approval (`review` of `POST /v1/workgroups/{wg}/release-approvals`).
+- The hub stores it, and thereby releases it, only in the transaction in which that approval was verified and ordered the merge; a refused approval and an approval that does not order the merge release nothing, and no other route takes the kind.
+- The device trusts nothing of the hub or the body.
+  It refuses a request that the person's own identity did not sign (an agent, a session), parses the text strictly, verifies the passkey signature over exactly this text for the RP ID and origin of its own configured hub, and checks the expiry.
+  It then reads at GitHub that the person's connected account may write the repository and that the pull request is open from `staging` into `main` at exactly the text's head.
+- Only then it submits one review `APPROVE` with that head as its commit, through the person's own connected GitHub account; an App's record and the operator's account are never used.
+  An approval of the account that stands on this head already is the result; after an unclear answer everything is read again before another write; no other review is changed or dismissed.
+- The device cannot see the target's allowlist; the hub checked the key against it before it released the request, and the executor and the target check it again.
+- The hub cannot open the device's answer, so the device posts the outcome beside it as one code (`given`, or why it wrote none); the hub keeps it in `hub.release_review` and reads the pull request's facts anew after `given`.
+- The executor puts a request of origin `release` whose only failing criterion is `approvals_missing` back to `queued` with the reason `github_approval_pending`, for at most 30 minutes from its creation, without an attempt.
+  It does the same while nothing fails but the ordered review has no outcome yet, since the assessment does not count GitHub approvals where the workgroup asks for none.
+  A definite failure of the device ends the request with its reason (`review_not_connected`, `review_no_access`, `review_refused`, `review_stale`, `review_invalid`, `review_unreachable`), and the page says in one sentence what the person does.
+  A request no device answered (`review_unanswered`) is not definite: the wait goes on, and an approval a person gives at GitHub by hand counts.
+- Where no device can serve, the approval orders the merge without the request, and the page asks the person to approve at GitHub.
 - A required status check that only the App of DFX Agent may set could be added later; it may only be added beside the existing protections, never replace one, and is no part of this decision.
 
 ### 8. The authorization for the target
@@ -169,7 +187,7 @@ A target a workgroup member created through the Agent API never authorizes itsel
 
 ## Consequences
 
-- A person who holds a release grant releases production of DFXswiss/agent with two confirmations on a release pull request whose GitHub review exists.
+- A person who holds a release grant releases production of DFXswiss/agent with two confirmations on the release pull request; the approval that orders the merge also gives the person's GitHub review.
 - A release grant alone, a single approval, an expired, stale or replayed approval, and any automatic path never merge `main`.
 - A merge that does not produce exactly the approved parents and tree never deploys.
 - The target keeps its own trust: its allowlist, its own fetch of `main` and its own verification decide.
@@ -178,6 +196,9 @@ A target a workgroup member created through the Agent API never authorizes itsel
 
 - **A post-merge deploy approval (ADR-849 as built for the other repositories):** the owner wants the approvals before the merge and no step after it.
 - **The hub's own GitHub review on the release pull request:** a review that no person gave, which the owner excludes.
+  The review of section 7 (amendment of 2026-12-24) is not that: the person gives it with their verified passkey approval, through their own account, for exactly that commit.
+- **A second step at GitHub for the person:** the state before 2026-12-24; the owner wants one button.
+- **Sending the person's GitHub token to the hub:** the hub never holds it; a device that may read the credential writes the review.
 - **A ruleset bypass for the App:** excluded by the owner.
 - **Counting the signatures at the hub only:** the target would trust the hub; it verifies the original signatures itself.
 

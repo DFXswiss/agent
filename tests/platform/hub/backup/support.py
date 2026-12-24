@@ -1080,6 +1080,12 @@ class Estate:
                 (new_id(), release_id, org, wg, writer.id, now),
             ),
             (
+                # the GitHub approval a release approval ordered (ADR-1821 section 7)
+                "INSERT INTO hub.release_review (release_id, org_id, wg_id, request_id, merge_request_id, person_id,"
+                " device_id, outcome, outcome_at, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'given', %s, %s)",
+                (release_id, org, wg, new_id(), new_id(), writer.id, new_id(), now, now),
+            ),
+            (
                 "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head,"
                 " tree, read_at, read_error, error_at) VALUES (%s, 1830, repeat('c', 40), repeat('b', 40),"
                 " repeat('e', 40), repeat('b', 40), repeat('c', 40), repeat('d', 40), %s, 'http_502', %s)",
