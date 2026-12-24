@@ -403,5 +403,5 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
 
 Decision point 4 no longer holds for the newest head of `staging` in `DFXswiss/agent`: by the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) section 8, the release gate dispatches each heavy suite that has no run at that head, once per head, in every judging run (`workflow_run`, comment, pull request, dispatch on main and schedule events).
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): point 4 holds for every head again, and no release needs a heavy run on its head; a person orders the heavy suites on a commit of `develop`.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): point 4 holds for every head again, and no release needs a heavy run on its head; a whole suite starts only when a person orders it.
 Every other branch keeps point 4.

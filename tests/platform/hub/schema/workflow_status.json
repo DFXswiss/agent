@@ -11,5 +11,14 @@
     ["move_to", "uuid"],
     ["archive_noted_at", "timestamp with time zone"]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"]
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["workflow_status_archive_noted", "O", ["row", "before", "insert", "update"], "workflow_status_archive_noted"]
+  ],
+  "notes": {
+    "triggers": [
+      "the note of an archive by a writer that records no move of its tasks (`archive_noted_at`), such as the previous",
+      "hub code (migration 20261223205700_topic_move)"
+    ]
+  }
 }

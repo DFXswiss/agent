@@ -216,6 +216,12 @@
       "Meter.fallback": "format",
       "ResponseCache.fallback": "format"
     },
+    "agent_runner.github.release_review": {
+      "GRANT_S": "transport",
+      "LIMIT_S": "transport",
+      "PAUSE_S": "transport",
+      "WRITE_S": "transport"
+    },
     "agent_runner.github.watch": {
       "Link.candidate_key": "format"
     },
@@ -460,6 +466,9 @@
       "MAX_POLL_TIMEOUT_S": "bound",
       "POLL_MARGIN_S": "transport",
       "TIMEOUT_S": "transport"
+    },
+    "agent_runner.telegram.inbound": {
+      "KEPT_MAX_S": "physics"
     },
     "agent_runner.telegram.mirror": {
       "TYPING_SHOWN_S": "transport"

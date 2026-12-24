@@ -59,6 +59,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.recorder import unchanged
+from agent_hub.automerge import release_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -106,6 +107,15 @@ REASON_TEXTS: dict[str, str] = {
     "facts_pending": "The hub had no fresh facts of this head within 30 minutes.",
     "checks_not_green": "Not every check of exactly this head is green.",
     "approvals_missing": "Fewer approving GitHub reviews of this head than the workgroup asks for.",
+    "github_approval_pending": "The release waits for the GitHub approval of its commit.",
+    "review_not_connected": "The approving person has no own GitHub account connected; connect it, then approve again.",
+    "review_no_access": "The approving person's GitHub account has no write access; grant it, then approve again.",
+    "review_refused": "GitHub refused the approving review; another person with write access approves again.",
+    "review_stale": "The release pull request moved before its GitHub approval; approve the new release.",
+    "review_invalid": "The device could not verify the release approval; approve this release again.",
+    "review_unreachable": "GitHub did not answer the approving review; approve this release again.",
+    "review_facts_missing": "The hub had no fresh facts of the pull request in time; approve this release again.",
+    "review_unanswered": "No device gave the GitHub approval in time; approve this release again.",
     "github_refused": "GitHub refused the merge.",
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
@@ -124,7 +134,15 @@ def blocker_lines(codes: object) -> list[dict[str, str]] | None:
     """`blockers` as the routes answer it: per code `{code, text}`, one line per blocker; None without blockers."""
     if not isinstance(codes, (list, tuple)) or not codes:
         return None
-    return [{"code": str(code), "text": BLOCKER_TEXTS.get(str(code), UNKNOWN_TEXT)} for code in codes]
+    return [{"code": str(code), "text": _text(str(code))} for code in codes]
+
+
+def _text(code: str) -> str:
+    """The sentence of one code; a rule of the base the hub does not know (`release_hold.RULE`) is named."""
+    if code.startswith(release_hold.RULE):
+        kind = code.removeprefix(release_hold.RULE)
+        return f"The base has a protection rule the hub does not know ({kind}); it does not merge past it."
+    return BLOCKER_TEXTS.get(code, UNKNOWN_TEXT)
 
 
 _LIST = (

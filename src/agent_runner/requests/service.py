@@ -121,11 +121,13 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
     "vnc.open": "id",
     "process.profile": ("vm", "target"),
     "terminal.attach": "window",
+    "github.release_review": "text",
 }
 """The body field (or fields) that name the slot of a root of the kind (module docstring point 3); a
 `process.profile` takes the process it profiles, so captures of different targets run side by side (ADR-465); a
 `terminal.attach` the window on the person's computer, so several windows run side by side and a reconnect of one
-window replaces its former connection (ADR-544)."""
+window replaces its former connection (ADR-544); a `github.release_review` the release text, so the reviews of two
+releases never replace each other (ADR-1821)."""
 
 
 def expiry(kind: str) -> float:
@@ -302,10 +304,19 @@ class Flow:
     async def sleep(self, seconds: float) -> None:
         await self.service.sleep(seconds)
 
-    async def respond(self, body: Mapping[str, object], *, final: bool = False, to: FollowUp | None = None) -> None:
-        """Send one response (to the root, or to a follow-up of this flow); `final` ends the flow's chain."""
+    async def respond(
+        self,
+        body: Mapping[str, object],
+        *,
+        final: bool = False,
+        to: FollowUp | None = None,
+        outcome: str | None = None,
+    ) -> None:
+        """Send one response (to the root, or to a follow-up of this flow); `final` ends the flow's chain. `outcome`
+        goes to the hub as a plain code beside the sealed response (only a `github.release_review`, ADR-1821 section
+        7)."""
         target = to.request if to is not None else self.request
-        await self.service.respond(target, body, final=final)
+        await self.service.respond(target, body, final=final, outcome=outcome)
         if final:
             self.finished = True
 
@@ -756,7 +767,9 @@ class RequestService:
 
     # --- responses ---------------------------------------------------------------------------------------------
 
-    async def respond(self, request: Incoming, body: Mapping[str, object], *, final: bool) -> None:
+    async def respond(
+        self, request: Incoming, body: Mapping[str, object], *, final: bool, outcome: str | None = None
+    ) -> None:
         """Encrypt, sign and send the next response to `request` (`RequestClosed` when the hub refuses it).
 
         The number is stored before sending. A number used up without reaching the hub (cancellation or a crash during
@@ -783,7 +796,7 @@ class RequestService:
                 )
                 seq = int(cast(tuple[int], await cur.fetchone())[0])
             try:
-                await self.send(request.id, self.seal(request, body, seq=seq, final=final))
+                await self.send(request.id, self.seal(request, body, seq=seq, final=final), outcome=outcome)
             except RequestClosed as closed:
                 expected = closed.expected_seq
                 if expected is None or not 1 <= expected < seq:
@@ -794,7 +807,7 @@ class RequestService:
                         "UPDATE runner.device_request SET last_seq = %s, updated_at = now() WHERE id = %s",
                         (expected, request.id),
                     )
-                await self.send(request.id, self.seal(request, body, seq=expected, final=final))
+                await self.send(request.id, self.seal(request, body, seq=expected, final=final), outcome=outcome)
             if final:
                 await self.mark(request, ANSWERED)
                 self.locks.pop(request.id, None)
@@ -823,12 +836,22 @@ class RequestService:
         with the request's end. Its number counts no response (`last_seq` stays); `RequestClosed` as for `respond`."""
         await self.send(request.id, self.seal(request, body, seq=frame, final=False), path="picture")
 
-    async def send(self, request_id: str, envelope: Mapping[str, object], *, path: str = "responses") -> None:
+    async def send(
+        self,
+        request_id: str,
+        envelope: Mapping[str, object],
+        *,
+        path: str = "responses",
+        outcome: str | None = None,
+    ) -> None:
         target = f"/v1/device/requests/{request_id}/{path}"
+        posted: dict[str, object] = {"envelope": dict(envelope)}
+        if outcome is not None:
+            posted["outcome"] = outcome
         attempt = 0
         while True:
             try:
-                await self.sync.client.request("POST", target, {"envelope": dict(envelope)})
+                await self.sync.client.request("POST", target, posted)
                 return
             except HubRefusal as refusal:
                 expected = refusal.detail.get("expected_seq") if refusal.code == "seq_conflict" else None

@@ -495,6 +495,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_request", "wg_id = ANY(%(wgs)s)"),
     TableRule("release_approval", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("release_fact", "org_id = %(org)s"),
+    # the GitHub approval each release approval ordered (20261224102037_release_review)
+    TableRule("release_review", "wg_id = ANY(%(wgs)s)"),
+    TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
     TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
@@ -846,6 +849,8 @@ EXCLUDED: Mapping[str, str] = {
     "gh_check_run": _MIRROR_EXCLUDED,
     "gh_status": _MIRROR_EXCLUDED,
     "gh_workflow_run": _MIRROR_EXCLUDED,
+    "gh_review": _MIRROR_EXCLUDED,
+    "gh_review_thread": _MIRROR_EXCLUDED,
     "gh_sync_reason": (
         "the projector's reasons for the mirror's objects (ADR-2032 S3a): no org's data; a restored hub's projector"
         " records them again"

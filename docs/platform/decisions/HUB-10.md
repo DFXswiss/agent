@@ -36,6 +36,10 @@ ADR-030 (receipts, handler chains).
    a deadlock with a concurrent `POST /v1/events` is then possible and resolved by PostgreSQL (one side gets `503`, the
    runner retries).
    Accepted because it only happens for pushes that contain refused events.
+   Amended by #2616 (ADR-1191): the early items of a push run before this call (`agent_hub.outbox.process.early_items`), the `metrics` items before which the push holds only events, `runtime` and `metrics` items.
+   Their handler is the only writer of its rows (`metric_sample`, `metric_latest`, `device_vm_queue`, `test_vm`, `workvm_assignment`) and keeps only the samples of entities the pushing device owns, so no other push writes a row it writes; it takes no org row, scope head, audit lock, task or session row, so the lock order stays and no cycle arises.
+   A `runtime` item stays after the call: its `cost_hour` row has no device in its key and is written by the `runtime` items of every device, also by those that must follow the audit lock (the charges of a platform device, the Mac bookings), so an early one would wait for a scope head while holding a row its holder writes.
+   A reseal before an early item rolls the early items and the call back together, and the push then runs as before: events first.
 8. **Content refusal vs. server failure.**
    A `HubError` with a status below 500 (including `401 signature_invalid` of a
    bad event signature), a body that breaks its contract (`request_invalid`) and a value the database refuses as data

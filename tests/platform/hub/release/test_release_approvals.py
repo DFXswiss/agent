@@ -308,6 +308,7 @@ def test_a_session_never_approves_and_the_local_agent_cannot_either(checkpoints:
             approvals.Approval(device.target, 1, release, "x", key.credential_id, "x"),
             now=checkpoints.outbox.hub.clock(),
             rp=gate.relying_of(checkpoints.outbox.hub.config),
+            root_key=checkpoints.outbox.hub.config.platform_root_key,
             session=True,
         )
     assert refused.value.code == "mode_needs_instruction"
