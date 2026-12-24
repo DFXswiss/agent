@@ -17,10 +17,23 @@
 -- Both tables are derived like those of `20261223094944_task_counts_kept` (`agent_hub.storage.history` class 3c): no
 -- export carries them, the job is their only writer, a count that falls to zero stays a row with zero.
 --
--- Rollout. Additive: three nullable columns (no rewrite), two new tables, the mark function replaced. Every workgroup
--- starts again under its next generation (`building`): its requests take the present read until the job has counted
--- it with the new dimensions, so no request reads a count without them. The previous hub code neither reads nor writes
--- the new columns and tables, and its writes are marked. IDs, codes and numbers only.
+-- The writer of the kept counts (Review 2 of #2239, finding 1). The previous release's job keeps the counts of part 1
+-- only: on this schema it would set a workgroup `ready` without its counts per person and topic, and after a rollback
+-- its fold moves the watermark past changes of a person or topic it never counts per dimension. This release's job
+-- names itself in every transaction that writes its state (`set_config('agent_hub.task_counts', 'by', true)`,
+-- `agent_hub.tasks.kept`); `task_count_writer` sets `hub.task_count_job.by_stale` when any other code inserts the job's
+-- or a workgroup's row or moves the fold (`watermark`, `round_xmin`, `round_cursor`) or a backfill (`state`,
+-- `generation`, `cursor_at`, `cursor_id`, `since_xmin`, `built`) - the previous release during a rollout, after a
+-- rollback, or a hand. While it is set, no request reads the counts per person and topic (the present read answers),
+-- and the next step of this release's job starts every workgroup again under its next generation and clears it. The
+-- counts of part 1 stay read: the previous release keeps them as this one does.
+--
+-- Rollout. Additive: three nullable columns of `hub.task_count_key` and one column with a constant default of
+-- `hub.task_count_job` (no rewrite), two new tables, the mark function replaced, one trigger function on two tables.
+-- Every workgroup starts again under its next generation (`building`, before the trigger exists): its requests take
+-- the present read until this release's job has counted it with the new dimensions. The previous hub code neither reads
+-- nor writes the new columns and tables, its writes of tasks are marked, and its writes of the job's state set
+-- `by_stale`. IDs, codes and numbers only.
 
 ALTER TABLE hub.task_count_key ADD COLUMN owner_id uuid NULL, ADD COLUMN assignee_id uuid NULL,
   ADD COLUMN topic_id uuid NULL;
@@ -66,5 +79,25 @@ CREATE TABLE hub.task_count_by_closed (
 
 UPDATE hub.task_count_wg SET state = 'building', generation = generation + 1, cursor_at = NULL, cursor_id = NULL,
   since_xmin = NULL, built = 0;
+
+ALTER TABLE hub.task_count_job ADD COLUMN by_stale boolean NOT NULL DEFAULT false;
+
+CREATE FUNCTION hub.task_count_writer() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF current_setting('agent_hub.task_counts', true) IS DISTINCT FROM 'by' THEN
+    IF TG_TABLE_NAME = 'task_count_job' THEN
+      NEW.by_stale := true;
+    ELSE
+      UPDATE hub.task_count_job SET by_stale = true WHERE id = 1 AND NOT by_stale;
+    END IF;
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.task_count_writer() FROM PUBLIC;
+CREATE TRIGGER task_count_job_writer BEFORE INSERT OR UPDATE OF watermark, round_xmin, round_cursor
+  ON hub.task_count_job FOR EACH ROW EXECUTE FUNCTION hub.task_count_writer();
+CREATE TRIGGER task_count_wg_writer BEFORE INSERT OR UPDATE OF state, generation, cursor_at, cursor_id, since_xmin, built
+  ON hub.task_count_wg FOR EACH ROW EXECUTE FUNCTION hub.task_count_writer();
 
 GRANT SELECT, INSERT, UPDATE ON hub.task_count_by, hub.task_count_by_closed TO {writer};

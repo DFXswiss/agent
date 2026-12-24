@@ -36,6 +36,12 @@ of `subject` summed per person in SQL (`counted_people`). IDs are kept as stored
 request (it gets its user when it is confirmed, which marks no task). The drift check reads these rows in pages of
 `CHECK_PAGE`.
 
+**The writer** (Review 2 of #2239, finding 1). The previous release's job keeps the counts of part 1 only. Every
+transaction of this job that writes its state names it (`WRITER_SQL`); a write of the fold's or a backfill's state by
+any other code sets `hub.task_count_job.by_stale` (the trigger `task_count_writer`). While it is set, the reads of the
+counts per person and topic and the drift check answer None in the same statement that reads them (`_BY_TRUSTED`), and
+the next step of this job starts every workgroup again (`restart`), which clears it.
+
 A step that fails is rolled back whole; the job counts the failed steps in a row (`attempts`, the error's class) and
 waits `BACKOFF_SECONDS` before the next pass. Nothing is deleted (rule E-66): a count that falls to zero stays a row.
 The job runs whatever a feature switch says (ADR-1191 section 6: a repair is never behind one).
@@ -97,6 +103,13 @@ XMIN_SQL = "SELECT pg_catalog.pg_snapshot_xmin(pg_catalog.pg_current_snapshot())
 """The oldest transaction still running in the statement's snapshot: every transaction below it has ended."""
 CLUSTER_SQL = "(pg_catalog.pg_control_system()).system_identifier"
 """The system identifier of the database cluster: transaction numbers compare only within one cluster."""
+WRITER_SQL = "SELECT pg_catalog.set_config('agent_hub.task_counts', 'by', true)"
+"""This release's job names itself as the writer of the kept counts for its transaction (migration
+`20261223162335_task_counts_by`, `task_count_writer`): a write of the job's or a workgroup's state without it - by the
+previous release, which does not keep the counts per person and topic - sets `by_stale`."""
+_BY_TRUSTED = "NOT EXISTS (SELECT 1 FROM hub.task_count_job j WHERE j.id = 1 AND j.by_stale)"
+"""The counts per person and topic were kept by this release's job alone since it last started them; a condition of
+part 0 of every read of them, so it holds in the read's own snapshot."""
 
 KEY_SQL = (
     "t.state, t.status, t.urgency, COALESCE(a.category, ''), COALESCE(a.reason, ''),"
@@ -299,10 +312,12 @@ def _read_sql(source: str | None, *, slots: bool) -> str:
         " LEFT JOIN hub.task_attention a ON a.task_id = t.id LEFT JOIN hub.task_count_key k ON k.task_id = t.id"
         " LEFT JOIN hub.task_count_wg g ON g.wg_id = t.wg_id LIMIT %(pending)s)"
     )
+    # the counts per person and topic (and the drift check, which compares them) only while this release kept them
+    trusted = f" AND {_BY_TRUSTED}" if source is not None or slots else ""
     parts = [
         _part(
             0,
-            "FROM hub.task_count_wg g WHERE g.wg_id = ANY(%(wgs)s)",
+            f"FROM hub.task_count_wg g WHERE g.wg_id = ANY(%(wgs)s){trusted}",
             n="count(*) FILTER (WHERE g.state = 'ready')",
         ),
         _part(1, f"{main} {_MAIN_GROUP}", **{**_MAIN_COLUMNS, "n": total}),
@@ -581,7 +596,7 @@ def counted_people(
         " SELECT 0, NULL::uuid, count(*) FILTER (WHERE g.state = 'ready'), NULL::bigint, "
         + ", ".join("NULL::bigint" for _ in WORK_STATES)
         + _PEOPLE_TAIL
-        + " FROM hub.task_count_wg g WHERE g.wg_id = ANY(%s)"
+        + f" FROM hub.task_count_wg g WHERE g.wg_id = ANY(%s) AND {_BY_TRUSTED}"
         " UNION ALL SELECT 1, "
         + _PERSON.format(s="s.value::uuid")
         + f", sum(s.n)::bigint, sum(s.active)::bigint{totals}"
@@ -673,42 +688,47 @@ export carries no kept count at all (`agent_hub.backup.tables.EXCLUDED`)."""
 def _job(connection: Connection, now: datetime | None = None) -> Job:
     """The job's row under its lock, entered at the first pass with the watermark at that snapshot and this cluster's
     identifier: no workgroup is `ready` before it, and a backfill folds every task marked since it began
-    (`build_step`). A row of another cluster (`_FOREIGN_SQL`) starts the kept counts again (`restart`)."""
+    (`build_step`). A row of another cluster (`_FOREIGN_SQL`), or one another writer moved (`by_stale`, the module
+    docstring's writer), starts the kept counts again (`restart`)."""
+    connection.execute(WRITER_SQL)
     connection.execute(
         f"INSERT INTO hub.task_count_job (id, watermark, cluster) VALUES (1, ({XMIN_SQL}), {CLUSTER_SQL})"
         " ON CONFLICT (id) DO NOTHING"
     )
     found = connection.execute(
-        f"SELECT watermark, round_xmin, round_cursor, attempts, failed_at, {_FOREIGN_SQL} FROM hub.task_count_job"
-        " WHERE id = 1 FOR UPDATE"
+        f"SELECT watermark, round_xmin, round_cursor, attempts, failed_at, {_FOREIGN_SQL}, by_stale"
+        " FROM hub.task_count_job WHERE id = 1 FOR UPDATE"
     ).fetchone()
     row = cast(tuple[Any, ...], found)
-    if row[5]:
-        restart(connection, now)
+    if row[5] or row[6]:
+        restart(connection, now, reason="foreign" if row[5] else "writer")
         return _job(connection, now)
     return Job(*row[:5])
 
 
-def restart(connection: Connection, now: datetime | None) -> int:
+def restart(connection: Connection, now: datetime | None, *, reason: str = "foreign") -> int:
     """Start the kept counts again in the caller's transaction, which holds the job's row: the watermark at this
-    snapshot's `xmin` and this cluster's identifier, no round, and every workgroup `building` under its next generation
-    (its counts set to zero by the first step of its backfill). Logged as `tasks.counts_foreign`; the workgroups started
-    again."""
+    snapshot's `xmin` and this cluster's identifier, no round, the counts per person and topic this release's again
+    (`by_stale` cleared), and every workgroup `building` under its next generation (its counts set to zero by the first
+    step of its backfill). Logged as `tasks.counts_<reason>` (`foreign`: another cluster's; `writer`: another code
+    wrote the job's state); the workgroups started again."""
+    connection.execute(WRITER_SQL)
     connection.execute(
         f"UPDATE hub.task_count_job SET watermark = ({XMIN_SQL}), cluster = {CLUSTER_SQL}, round_xmin = NULL,"
-        " round_cursor = NULL WHERE id = 1"
+        " round_cursor = NULL, by_stale = false WHERE id = 1"
     )
     found = connection.execute(
         "UPDATE hub.task_count_wg SET state = %s, generation = generation + 1, cursor_at = NULL, cursor_id = NULL,"
         " since_xmin = NULL, built = 0, started_at = %s",
         (BUILDING, now),
     )
-    LOG.warning("tasks.counts_foreign restarted=%d", found.rowcount)
+    LOG.warning("tasks.counts_%s restarted=%d", reason, found.rowcount)
     return found.rowcount
 
 
 def register(connection: Connection, now: datetime) -> int:
     """Enter every workgroup without a row as `building` (one made after the migration); how many."""
+    connection.execute(WRITER_SQL)
     found = connection.execute(
         "INSERT INTO hub.task_count_wg (wg_id, state, generation, started_at) SELECT w.id, %s, 1, %s FROM hub.wg w"
         " WHERE NOT EXISTS (SELECT 1 FROM hub.task_count_wg g WHERE g.wg_id = w.id) ON CONFLICT (wg_id) DO NOTHING",
@@ -911,6 +931,7 @@ def build_step(connection: Connection, now: datetime) -> bool:
     new generation counts again); every step counts at most `BUILD_STEP` tasks along `task_wg` (the newest first)
     after the cursor; the step that finds fewer folds every task of the workgroup marked since `since_xmin` and sets
     it `ready`. Whether a backfill step was made."""
+    connection.execute(WRITER_SQL)
     found = connection.execute(
         "SELECT wg_id, generation, cursor_at, cursor_id, since_xmin FROM hub.task_count_wg WHERE state = %s"
         " ORDER BY wg_id LIMIT 1 FOR UPDATE",
@@ -1141,6 +1162,7 @@ def check(context: Any) -> UUID | None:
     if differing is None:
         return None
     with transaction(context.pool) as connection:
+        connection.execute(WRITER_SQL)
         if differing:
             LOG.warning("tasks.counts_drift keys=%d generation=%d", differing, generation)
             connection.execute(
