@@ -185,3 +185,34 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 
 - The same for a dispatch on `develop` and `main`: the parts left out would be required at no head of these branches, so the condition does not hold.
 - A higher `extended` limit: the owner kept the limits.
+
+## Amendment of 2026-12-24: the platform consistency tests of the push run do less work
+
+### Context
+
+- After the launcher check left the push run, the job `check` took 225 s on `develop` (run 51555578349, limit 300 s) and 231 s on `staging` (run 51555144266, limit 240 s), of which the tests took 178 and 176 s.
+- A push run has no step it does not need: it sets up no Node, runs no `npm ci` and copies no tree; what it runs beside the tests is the checkout, the JSON and Markdown checks, the Python setup with its package cache and the install.
+- The tests run in four processes on the four processors of the runner (`-n 4 --dist=loadfile`), the longest files first.
+  A test takes about 2.7 times as long there as alone on one idle processor (76.23 s against 30.95 s for the hygiene scan), so the run is bound by the work, not by its distribution.
+- Measured on one idle processor (test runs `tr-308d2ca8a1f7` and `tr-8e6e9ccf8f42`): the list takes 233 s, 192 s of it in the tests and their fixtures and the rest in collecting and reporting 18 821 tests, 13 190 of them in `guest/test_schema.py`.
+
+### Decision
+
+1. The work of the longest tests is reduced where a measurement names it, with every assertion kept and no test removed, skipped or split.
+2. `test_hygiene.py`: the scan runs a pattern only on a text that holds a literal part of it, computes one name digest per candidate of a text instead of two per token, and remembers up to 400 000 candidates it showed to be no name.
+   `reference_findings` keeps the scan without these steps in the test file, and the tests compare the two.
+3. `test_prerequisites.py` parses the hub and the runner once for its three tests instead of three times, and `test_agent_person_parity.py` parses and walks a module once for its two rules instead of twice.
+4. `hub/outbox/test_cut_transition_schema.py` no longer discovers the handler chains before and after each of its 690 tests: they compare a body model with a contract schema and read no chain.
+5. No limit, no job, no trigger, no worker count and no budget sum changes, and the workflow file is unchanged.
+
+### Consequences
+
+- The push run does less work in its tests; by how much on GitHub's runner is read from the first push runs after the merge.
+- The goal of 180 s for the job is not reached by these steps alone: they remove between a tenth and a sixth of the work of the tests.
+- What is left is spread over many tests: on one idle processor no single test but the hygiene scan takes more than 7 s.
+
+### Alternatives
+
+- Fewer, larger tests in `guest/test_schema.py`, whose 13 190 tests cost more in collecting and reporting than in checking: not done, because it changes the number of tests, which the owner's order excludes.
+- Another worker count or distribution mode: not done, because its effect cannot be measured outside GitHub's runner.
+- A package cache of the whole environment instead of the install: not done without the step times of a push run, which are not measured.
