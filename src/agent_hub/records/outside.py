@@ -72,7 +72,7 @@ BY_HEAD: LiteralString = (
     "SELECT id, number, head_sha FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND head_sha = %s LIMIT %s"
 )
 """The rows of the repository of the organization whose head is the given one (one range of `pull_record_pull_head`,
-migration `20261224090002_pull_record_pull_head`), cut at the given number of rows."""
+migration `20261224090004_pull_record_pull_head`), cut at the given number of rows."""
 REVIEWS: LiteralString = (
     "SELECT run, blockers, models, at FROM hub.pull_record WHERE pull_id = %s AND head_sha = %s AND run IN (1, 2)"
     " AND kind = 'review'"

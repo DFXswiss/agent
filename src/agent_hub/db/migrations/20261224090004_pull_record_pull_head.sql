@@ -1,4 +1,4 @@
--- 20261224090002_pull_record_pull_head: the pull requests outside the core repositories by their head, for the device's read of the review facts of a head (docs/platform/pull-request-records.md, "Order of the work", last step)
+-- 20261224090004_pull_record_pull_head: the pull requests outside the core repositories by their head, for the device's read of the review facts of a head (docs/platform/pull-request-records.md, "Order of the work", last step)
 -- requires: 20261223213000_pull_record_pull
 --
 -- `GET /v1/device/core-reviews/{owner}/{name}/{head}` without a number answers, outside the listed coordinated core

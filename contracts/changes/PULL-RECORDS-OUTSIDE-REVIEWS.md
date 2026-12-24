@@ -18,7 +18,7 @@ While the switch is off every answer stays exactly as it was.
 
 ## Hub
 
-- Migration `20261224090002_pull_record_pull_head` adds the index `pull_record_pull_head` (`org_id`, `repo`, `head_sha`) for the read without a number.
+- Migration `20261224090004_pull_record_pull_head` adds the index `pull_record_pull_head` (`org_id`, `repo`, `head_sha`) for the read without a number.
 - The statements are `agent_hub.records.outside.LISTED`, `BY_NUMBER`, `BY_HEAD` and `REVIEWS`, each one probe of a key or one bounded index range.
 
 ## Compatibility
