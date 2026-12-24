@@ -94,6 +94,10 @@ export function UnitNote({ range }: { readonly range: boolean }) {
 }
 
 const NO_ITEMS: readonly PersonOverallItem[] = [];
+/** The people the landing page shows (ADR-796 C2, C3): with ten rows of the long display names of the volume data set
+ *  the page measured 1 390 px on the desktop, over its 1 385; every person is on the full list one link away ("Show all
+ *  {n}"). */
+export const PEOPLE_SHOWN = 8;
 const SECONDARY = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
 
 export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
@@ -142,7 +146,7 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
         </p>
       )}
       {answer !== null && items.length > 0 && (
-        <Overview figures={figures} total={items.length} allTo={people} testId="subusage.overview">
+        <Overview figures={figures} total={items.length} limit={PEOPLE_SHOWN} allTo={people} testId="subusage.overview">
           {/* the people as a collapsible section with its lock (`calm/Disclosure.tsx`): open, as the page is about
               them (the owner's decision of 2026-12-11), the figures and "Show all" in sight while closed; the usage
               carries no warning, so nothing reopens it by itself */}
@@ -159,6 +163,7 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
                 items={items}
                 getKey={personOverallKey}
                 Row={PersonOverallRow}
+                limit={PEOPLE_SHOWN}
                 label={t('subusage.people.list')}
                 rowAttributes={personOverallAttributes}
                 testId="subusage.list"

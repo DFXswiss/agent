@@ -671,7 +671,7 @@ Clear columns only; every text is a sealed event.
 | `POST /v1/tasks/{task}/todos/{todo}/reopen` | a done or dropped to-do open again, and the task's count | the task, its count and the to-do, each by key |
 
 - The indexes of these ranges do not name the organization, so each read first compares the organization of the row that owns the range, read by key, and reads no range of another organization: that read answers nothing after one row by key.
-- The stored decision is the row of `hub.core_pull_decision` with its blockers (`blockers`), written by the job `evaluation.decide` behind the switch `e93_agent_db_authority`.
+- The stored decision is the row of `hub.core_pull_decision` with its blockers (`blockers`) and the outcome of each rule (`rules`), written by the job `evaluation.decide` behind the switch `e93_agent_db_authority`.
   While the switches `pull_decision_read` and `e93_agent_db_authority` are both on, the answer of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` carries it as the field `decision`, read by its key in that route's one statement, with that route's contract, right `org:member` and read log `read.org.pull`.
   With either off, the answer has no `decision`: without `e93_agent_db_authority` nothing keeps the rows fresh ([ADR-1869](adr/1869-e93-agent-db-authority-implementation.md)).
   Until the decision carries the conditions of a single merge request (ADR-1869 section 3: origin, the workgroup's kept constraints, grant, freeze, scope and pin), the page words a stored `merge` as "the pull request's own rules pass", never as "can merge".

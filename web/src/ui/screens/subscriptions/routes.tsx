@@ -5,8 +5,10 @@
 // list `/subscriptions/usage/all` and the page of one subscription `/subscriptions/usage/:subscription` (calm pages,
 // ADR-796: a full list is a sub-page of its landing page), and the pages of the settings registry "Manage
 // subscriptions" (`/subscriptions/manage`, with its full list `/subscriptions/manage/all`) and "Model access"
-// (`/subscriptions/access`); all loaded lazily like the other screens.
+// (`/subscriptions/access`, with the full list of the organizations' KAS logins `/subscriptions/access/kas`); all
+// loaded lazily like the other screens.
 import type { RouteObject } from 'react-router-dom';
+import { ORG_KAS_ROUTE, ORG_SUBSCRIPTIONS_ROUTE } from '../../../core/work/features';
 import { lazyScreen } from '../../lazy/screen';
 
 const SubscriptionsScreen = lazyScreen(() => import('./SubscriptionsScreen'), 'SubscriptionsScreen');
@@ -28,6 +30,7 @@ const SubscriptionManagerAll = lazyScreen(
   'SubscriptionManagerAll',
 );
 const AccessPage = lazyScreen(() => import('../../settings/SettingsScreen'), 'AccessPage');
+const OrgKasAllPage = lazyScreen(() => import('../../settings/sections/credentials/OrgKas'), 'OrgKasAllPage');
 
 export const routes: RouteObject[] = [
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
@@ -40,4 +43,11 @@ export const routes: RouteObject[] = [
   { path: '/subscriptions/manage', element: <ManagePage /> },
   { path: '/subscriptions/manage/all', element: <SubscriptionManagerAll /> },
   { path: '/subscriptions/access', element: <AccessPage /> },
+  // behind two switches: `org_subscriptions` (the admin's organizations) and `org_kas`; with either off the address is
+  // the not-found page and the chunk is never loaded (`servedRoutes`)
+  {
+    path: '/subscriptions/access/kas',
+    handle: ORG_SUBSCRIPTIONS_ROUTE,
+    children: [{ index: true, element: <OrgKasAllPage />, handle: ORG_KAS_ROUTE }],
+  },
 ];

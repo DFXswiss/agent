@@ -2,16 +2,16 @@
 go had taken it, whatever changes of the configuration come before the job (`agent_hub.workflows.store.final_status`).
 
 - The three cases of the review: a chain of archives, a topic given another workflow twice, and an archive of a
-  status of a workflow a topic has just left - each with `MOVE_MAX = 1`, so every task but one waits for the job.
+  status of a workflow a topic has just left - the request moves no task (inventory V-PR2190-b) and a step of the job
+  one (`BATCH = 1`), so every task waits for the job.
 - A seeded property test: random sequences of saves of workflows (archives with successors, archives taken back),
   changes of a topic's workflow with mappings, status changes of tasks and steps of the job, compared after every
   operation with a model that makes every move at once.
 - A request that takes back the archive of a status whose tasks still wait is refused (`409 conflict`, `moving`).
-- A step of the job waits for a change of the configuration that holds the organization's lock, and then moves by
-  the configuration that change left.
-- The guards of the review's mutation report: an archived transition between two live statuses allows no move; one
-  request moves at most `MOVE_MAX` tasks over all the statuses it archives or maps; a status change is timed with
-  the hub's clock.
+- A step of the job never moves by a change of the configuration that runs: it gives the move back while the change
+  holds the topic's configuration rows, and the next step moves by the configuration that change left.
+- The guards of the review's mutation report: an archived transition between two live statuses allows no move; a
+  request moves no task over all the statuses it archives or maps; a status change is timed with the hub's clock.
 """
 
 from __future__ import annotations
@@ -25,11 +25,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub.boards import view
-from agent_hub.workflows import jobs, store
-from tests.platform.hub.lock_waits import until_waiting
+from agent_hub.workflows import moves, store
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import (
+    UNANNOUNCED,
     Flow,
     assign,
     audited,
@@ -50,12 +50,13 @@ def _context(desk: Desk) -> Any:
 
 
 def _drain(desk: Desk) -> int:
-    """Run the job until it has nothing left; the number of steps."""
-    steps = 0
-    while jobs.moves(_context(desk)):
-        steps += 1
-        assert steps < 1000
-    return steps
+    """Run the job until no move runs; the number of passes."""
+    passes = 0
+    while desk.rows("SELECT 1 FROM hub.topic_move WHERE state = 'running'"):
+        moves.run(_context(desk))
+        passes += 1
+        assert passes < 1000
+    return passes
 
 
 def _flow(desk: Desk, count: int) -> tuple[Flow, list[str]]:
@@ -115,9 +116,9 @@ def _held(desk: Desk, tasks: list[str]) -> list[str | None]:
 
 @pytest.fixture
 def one(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A request moves one task and a step of the job one task."""
-    monkeypatch.setattr(store, "MOVE_MAX", 1)
-    monkeypatch.setattr(jobs, "PASS_STEPS", 1)
+    """A step of the job moves one task, a pass makes one step (a request moves none)."""
+    monkeypatch.setattr(moves, "BATCH", 1)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
 
 
 # --------------------------------------------------------------------------------------------- the review's cases
@@ -129,6 +130,8 @@ def test_a_chain_of_archives_ends_at_the_last_successor(desk: Desk, one: None) -
     assert assign(desk, subject, flow.id).status_code == 200
     tasks = _tasks(desk, subject, a, 3)
     assert _archive(flow, a, b).status_code == 200
+    assert _held(desk, tasks) == [a, a, a]
+    moves.run(_context(desk))
     assert sorted(_held(desk, tasks), key=str) == sorted([a, a, b], key=str)
     assert _archive(flow, b, c).status_code == 200
     # the archive of B takes over what pointed to B: the successor of A is C now
@@ -179,7 +182,9 @@ def test_the_moves_of_a_waiting_task_are_answered_from_its_final_status(desk: De
     assert assign(desk, subject, first.id).status_code == 200
     tasks = _tasks(desk, subject, s1, 2)
     assert assign(desk, subject, second.id, {s1: s2}).status_code == 200
-    (waiting,) = [task for task in tasks if stored(desk, task)[1] == s1]
+    # the request moved no task: both wait for the job
+    assert [stored(desk, task)[1] for task in tasks] == [s1, s1]
+    waiting = tasks[0]
     read = desk.scene.reader.browser.get(f"/v1/tasks/{waiting}/transitions").json()
     assert (read["workflow_id"], read["status_id"]) == (second.id, s2)
     assert [row["to_status_id"] for row in read["transitions"]] == [s3]
@@ -316,7 +321,7 @@ def test_every_sequence_ends_where_a_move_in_one_go_ends(desk: Desk, one: None, 
             assert answer.status_code == 200, answer.text
             model.task[task] = target
         else:
-            jobs.moves(_context(desk))
+            moves.run(_context(desk))
         with desk.hub.pool.connection() as connection:
             for task, wanted in model.task.items():
                 subject_id, held = desk.rows("SELECT topic_id, status_id FROM hub.task WHERE id = %s", task)[0]
@@ -332,6 +337,8 @@ def test_every_sequence_ends_where_a_move_in_one_go_ends(desk: Desk, one: None, 
                 ).fetchall()
                 assert keyed, (seed, _step, action)
                 assert all(old == new for _task, old, new in keyed), (seed, _step, action, keyed)
+            # a task holds a gone status only while a move of its topic that names it runs (inventory V-PR2190-b)
+            assert connection.execute(UNANNOUNCED, (desk.org,)).fetchall() == [], (seed, _step, action)
     _drain(desk)
     for task, wanted in model.task.items():
         assert stored(desk, task)[1] == wanted
@@ -341,52 +348,69 @@ def test_every_sequence_ends_where_a_move_in_one_go_ends(desk: Desk, one: None, 
 # ------------------------------------------------------------------------------------------------------ concurrency
 
 
-def test_a_step_of_the_job_waits_for_a_change_of_the_configuration(desk: Desk, one: None) -> None:
-    """The job takes the organization's lock of the configuration before it reads where tasks go (the same first
-    lock a change of the configuration takes; then workflow rows, then task rows), so it never moves by a
-    configuration a request is still changing and the two cannot wait for each other in a circle."""
+def _job_beside_a_change(desk: Desk, flow: Flow, write: Any) -> list[int]:
+    """One pass of the job while a change of `flow` runs - the organization's lock of the configuration and the
+    workflow's row `FOR UPDATE`, as `store.put_workflow` takes them first, and what `write` writes under them -: the
+    pass must end while the change still holds them. The counts of the pass."""
+    moved: list[int] = []
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.CONFIG_LOCK, desk.org))
+        connection.execute("SELECT 1 FROM hub.workflow WHERE id = %s FOR UPDATE", (flow.id,))
+        write(connection)
+        worker = threading.Thread(target=lambda: moved.append(moves.run(_context(desk))))
+        worker.start()
+        worker.join(timeout=10.0)
+        finished = not worker.is_alive()
+    worker.join(timeout=10.0)
+    assert finished, "the step waited for the change of the configuration"
+    return moved
+
+
+def test_a_step_of_the_job_never_moves_by_a_change_of_the_configuration_that_runs(desk: Desk, one: None) -> None:
+    """A step holds the configuration it reads - the topic's row of `hub.topic_workflow` and its workflow's row, `FOR
+    SHARE NOWAIT`, the rows every change of where its tasks go holds `FOR UPDATE` -, so it never moves by a
+    configuration a request is still changing: while the change holds the workflow's row the step gives the move back
+    for later (`busy`, no failure, without waiting - and never the organization's lock, which every configuration
+    request of the organization takes), and the next step moves by the committed change."""
     flow, (a, b, c) = _flow(desk, 3)
     subject = topic(desk)
     assert assign(desk, subject, flow.id).status_code == 200
     tasks = _tasks(desk, subject, a, 2)
     assert _archive(flow, a, b).status_code == 200
-    moved: list[int] = []
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.CONFIG_LOCK, desk.org))
-        # what a change of the configuration writes while it holds the lock: B goes to C
+
+    def write(connection: Any) -> None:
+        # what a change of the configuration writes while it holds the row: B goes to C
         connection.execute("UPDATE hub.workflow_status SET move_to = %s WHERE id = %s", (c, a))
-        worker = threading.Thread(target=lambda: moved.append(jobs.moves(_context(desk))))
-        worker.start()
-        until_waiting(desk.hub.pool, what="the step")  # not a fixed sleep (`lock_waits`)
-        assert worker.is_alive()  # the step waits for the change
-    worker.join(timeout=10.0)
-    assert not worker.is_alive()
-    assert moved == [1]
-    assert sorted(_held(desk, tasks), key=str) == sorted([b, c], key=str)
+
+    assert _job_beside_a_change(desk, flow, write) == [0]
+    assert _held(desk, tasks) == [a, a]
+    assert desk.rows("SELECT state, attempts FROM hub.topic_move WHERE topic_id = %s", subject) == [("running", 0)]
+    desk.hub.clock.advance(moves.BUSY_SECONDS)
+    assert moves.run(_context(desk)) == 1
+    assert sorted(_held(desk, tasks), key=str) == sorted([a, c], key=str)
 
 
-def test_a_step_moves_nothing_where_the_change_it_waited_for_left_nothing_to_do(desk: Desk, one: None) -> None:
-    """The step found its group before it took the lock; the change it waited for took the archive back (written
-    here as such a change writes it while it holds the lock): the tasks stand in their final status, and the step
-    moves none of them."""
+def test_a_step_moves_nothing_where_the_change_it_gave_way_to_left_nothing_to_do(desk: Desk, one: None) -> None:
+    """The step found its move before the change; the change took the archive back (written here as such a change
+    writes it while it holds the workflow's row): the step gave way, and the next one finds the tasks in their final
+    status and moves none of them."""
     flow, (a, b) = _flow(desk, 2)
     subject = topic(desk)
     assert assign(desk, subject, flow.id).status_code == 200
     tasks = _tasks(desk, subject, a, 2)
     assert _archive(flow, a, b).status_code == 200
-    moved: list[int] = []
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.CONFIG_LOCK, desk.org))
-        worker = threading.Thread(target=lambda: moved.append(jobs.moves(_context(desk))))
-        worker.start()
-        until_waiting(desk.hub.pool, what="the step")  # not a fixed sleep (`lock_waits`)
-        assert worker.is_alive()
+
+    def write(connection: Any) -> None:
         connection.execute(
             "UPDATE hub.workflow_status SET archived_at = NULL, archived_by = NULL, move_to = NULL WHERE id = %s", (a,)
         )
-    worker.join(timeout=10.0)
-    assert moved == [0]
-    assert sorted(_held(desk, tasks), key=str) == sorted([a, b], key=str)
+
+    assert _job_beside_a_change(desk, flow, write) == [0]
+    desk.hub.clock.advance(moves.BUSY_SECONDS)
+    assert moves.run(_context(desk)) == 0
+    assert _held(desk, tasks) == [a, a]
+    # the status is a live one again: the move found nothing to do and ended
+    assert desk.rows("SELECT state, statuses FROM hub.topic_move WHERE topic_id = %s", subject) == [("done", [])]
 
 
 # --------------------------------------------------------------------------------------- the guards of the review
@@ -412,8 +436,7 @@ def test_an_archived_transition_between_two_live_statuses_allows_no_move(desk: D
     assert fields(desk, task, {"status_id": b}).status_code == 200
 
 
-def test_one_request_moves_at_most_its_share_over_every_status(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(store, "MOVE_MAX", 2)
+def test_a_request_moves_no_task_over_every_status(desk: Desk) -> None:
     flow, (a, b, c) = _flow(desk, 3)
     subject = topic(desk)
     assert assign(desk, subject, flow.id).status_code == 200
@@ -423,7 +446,7 @@ def test_one_request_moves_at_most_its_share_over_every_status(desk: Desk, monke
         if row["status_id"] in (a, b):
             row["archived"], row["move_to"] = True, c
     assert flow.put().status_code == 200
-    assert _held(desk, tasks).count(c) == 2
+    assert _held(desk, tasks) == [a, a, b, b]
     _drain(desk)
     assert _held(desk, tasks) == [c] * 4
     # the same for a change of the topic's workflow with two statuses held
@@ -433,7 +456,7 @@ def test_one_request_moves_at_most_its_share_over_every_status(desk: Desk, monke
     assert assign(desk, second, old.id).status_code == 200
     held = _tasks(desk, second, x, 2) + _tasks(desk, second, y, 2)
     assert assign(desk, second, new.id, {x: p, y: q}).status_code == 200
-    assert sum(1 for found in _held(desk, held) if found in (p, q)) == 2
+    assert _held(desk, held) == [x, x, y, y]
     _drain(desk)
     assert _held(desk, held) == [p, p, q, q]
 

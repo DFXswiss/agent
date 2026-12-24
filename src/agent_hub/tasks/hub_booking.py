@@ -5,7 +5,8 @@ The first slice compares the hub's outcome of every covered link with the booked
 `hub.pr_link_outcome_compare`, the daily counts of `hub.pr_link_outcome_compare_day`). This slice books it: while the
 switch `pr_outcomes_book` of `src/agent_hub/features.json` is on, the comparison's pass books the hub's outcome of each
 covered link of an open task whose kind is not `same` (`book`, `hub_outcomes.bookable`: never over a booked merge the
-hub does not show), at most `hub_outcomes.BOOK_MAX` tried a pass. The comparison keeps running
+hub does not show; only from a current reader's row, `hub_outcomes.current`), at most `hub_outcomes.BOOK_MAX` tried a
+pass. The comparison keeps running
 beside it: booking runs inside its pass, which the switch `pr_outcomes_book` runs by itself, also while
 `pr_outcomes_compare` is off. While the switch is off nothing is booked here and the device's report books
 the outcome as before (`agent_hub.tasks.completion.report`), the fallback.
@@ -15,7 +16,8 @@ settle_watched`: the task row, then the link, then the audit):
 
 - the link's own task is locked and the link read again under the lock; a closed task (also the closed task of a link
   an open task adopted) is not booked, nor a link whose outcome the hub may no longer book (`hub_outcomes.bookable`:
-  meanwhile the same, or a merge the hub does not show);
+  meanwhile the same, or a merge the hub does not show), nor one booked otherwise since the pass decided (a device's
+  report in between, `hub_outcomes` "Current": the pass books only from a reader's row current against the booking);
 - the link takes the hub's outcome at GitHub's time (`merged_at`, `closed_at`), or no outcome for a pull request the hub
   shows open again (a reopen); `outcome_seen_at` keeps the time the hub first saw the same outcome, else the time of
   the booking;
@@ -77,8 +79,12 @@ _KEEP = (
 docstring)."""
 
 
-def book(connection: Connection, key: Key, hub: Outcome, now: datetime, effects: Effects) -> bool:
-    """Book the hub's outcome `hub` of the link `key` (module docstring, "One booking"); whether it was booked."""
+def book(
+    connection: Connection, key: Key, hub: Outcome, now: datetime, effects: Effects, *, over: Outcome | None = None
+) -> bool:
+    """Book the hub's outcome `hub` of the link `key` (module docstring, "One booking"); whether it was booked. `over`:
+    the booked outcome the pass decided over (`hub_outcomes.Decision.over`); a link booked otherwise since is not
+    booked."""
     found = connection.execute(_TASK, key).fetchone()
     if found is None:
         return False
@@ -88,7 +94,7 @@ def book(connection: Connection, key: Key, hub: Outcome, now: datetime, effects:
     if row is None:
         return False
     session_id, org_id, state, outcome, at, unreported = row
-    if state == "closed" or not bookable(hub, (outcome, at)):
+    if state == "closed" or not bookable(hub, (outcome, at)) or (over is not None and over != (outcome, at)):
         return False
     wg_id, epoch, tag = key
     values = {"outcome": hub[0], "at": hub[1], "now": now, "wg": wg_id, "epoch": epoch, "tag": tag}

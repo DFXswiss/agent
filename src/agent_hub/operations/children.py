@@ -127,6 +127,7 @@ def child_device(
     *,
     requested_model: str | None = None,
     runtime: str | None = None,
+    needs: str | None = None,
 ) -> UUID | placement.Waits | None:
     """The device of the child of a `subagent.request` the registration is about to accept (module docstring), decided
     before the decision is written; None while the task's model is chosen and the parent's device has not announced
@@ -143,7 +144,14 @@ def child_device(
     if setting and placement.outdated_for_setting(connection, parent.device_id):
         return None
     return placement.device_for(
-        connection, task, parent.device_id, now, binding.online_window(), setting=setting, runtime=runtime
+        connection,
+        task,
+        parent.device_id,
+        now,
+        binding.online_window(),
+        setting=setting,
+        runtime=runtime,
+        needs=needs,
     )
 
 

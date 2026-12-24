@@ -6,6 +6,9 @@ import { isLive, type MergeRequest } from './model';
 
 /** The time between two reads of a live request. */
 export const FOLLOW_MS = 5000;
+/** The time between two reads of an open pull request without a live request: the hub starts its merge by itself, so
+ *  the card looks for it and for changed conditions. */
+export const WATCH_MS = 30_000;
 
 /** In how many milliseconds the view reads `request` again, or null: never for an ended one or a hidden page. */
 export function nextReadIn(request: Pick<MergeRequest, 'state'> | null, visible: boolean): number | null {

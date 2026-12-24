@@ -244,14 +244,15 @@ export function pageOf(answer: unknown, after: number): { entries: Listed[]; mor
 
 const enc = encodeURIComponent;
 
-/** Every entry of a target from the start, page by page while `more`, at most `MAX_PAGES` pages; `cut` when more
- *  entries exist than one read follows. */
+/** Every entry of a target above `from` (absent: from the start), page by page while `more`, at most `MAX_PAGES` pages;
+ *  `cut` when more entries exist than one read follows. */
 export async function readEntries(
   context: Pick<RequestsContext, 'client'>,
   target: string,
+  from = 0,
 ): Promise<{ entries: Listed[]; cut: boolean }> {
   const entries: Listed[] = [];
-  let after = 0;
+  let after = from;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const answer = await context.client.request(
       'GET',

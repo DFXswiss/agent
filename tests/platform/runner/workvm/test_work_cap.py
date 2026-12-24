@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
@@ -126,11 +127,10 @@ def test_the_sentences_are_printable_and_actionable() -> None:
         assert text.isascii()
         assert text.isprintable()
         assert len(text) <= 1024
-    for with_run in (False, True):
-        line = harness_line(1, run=with_run)
-        assert "A cpus other than 1 is refused with vm_size_invalid" in line  # the guest's code for an explicit cpus
-        assert "declaration (agent-resources) above 1 is refused as well (params_invalid of workvm_exec" in line
-        assert "cpus above 1 for workvm_exec" not in line
+    line = harness_line(1)
+    assert "A cpus other than 1 is refused with vm_size_invalid" in line  # the guest's code for an explicit cpus
+    assert "declaration (agent-resources) above 1 is refused as well (params_invalid of workvm_exec" in line
+    assert "cpus above 1 for workvm_exec" not in line
 
 
 # -- the session context -----------------------------------------------------------------------------------------------
@@ -321,11 +321,146 @@ def test_the_exemption_follows_the_hubs_scopes_never_a_callers_input(world: Worl
     world.run(body)
 
 
-# -- every work VM, test.run included (ADR-2054) -----------------------------------------------------------------------
+# -- the test VM of test.run is no work VM (#2481) ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("params", "cpus"), [({}, 1), ({"cpus": 1}, 1), ({"cpus": 2}, 2), ({"cpus": 4}, 4), ({"cpus": 8}, 8)]
+)
+def test_a_test_run_gets_the_cores_it_names_under_the_cap(world: World, params: dict[str, Any], cpus: int) -> None:
+    """The hub caps the work VMs (`ONE`): a test run gets the cores it names, 1 core when it names none."""
+    world.workspace = {}
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await runs_for(capped(vms)).execute(ctx({"kind": "unit", "command": "make", **params}))
+
+    result = world.run(body)
+    assert (result["state"], result["resources"]["cpus"]) == ("passed", cpus)
+
+
+def test_a_test_run_gets_the_cores_its_script_declares_under_the_cap(world: World) -> None:
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await runs_for(capped(vms)).execute(ctx({"kind": "unit", "command": "bash ci.sh"}))
+
+    assert world.run(body)["resources"]["cpus"] == 8
+
+
+def sized(world: World, **changes: Any) -> None:
+    world.workspace = {}
+    world.settings = manager_module.Settings(**{**world.settings.__dict__, **changes})
+
+
+async def sizes(vms: WorkVms) -> list[tuple[int, int]]:
+    """The cores and the RAM of every VM the runner recorded, also one that ended."""
+    async with vms.deps.db.connection() as conn:
+        cursor = await conn.execute("SELECT cpus, memory_mib FROM runner.workvm ORDER BY created_at")
+        return [(int(row[0]), int(row[1])) for row in await cursor.fetchall()]
+
+
+@pytest.mark.parametrize(("vm_class", "cpus", "memory_mib"), [("M6", 12, 24_576), ("M5", 16, 49_152)])
+def test_the_default_limit_of_the_device_holds_no_test_run(
+    world: World, vm_class: str, cpus: int, memory_mib: int
+) -> None:
+    """More than the device's default of 8 cores is granted where the device physically has them, with the RAM of the
+    size table; every other VM keeps the limit."""
+    sized(world, vm_class=vm_class, run_max_cpus=cpus)
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], str, list[tuple[int, int]]]:
+        capped(vms, None)
+        result = await runs_for(vms).execute(ctx({"kind": "unit", "command": "make", "cpus": cpus}))
+        with pytest.raises(OperationFailed) as caught:
+            await vms.check_new(session(), cpus=cpus)
+        return result, caught.value.code, await sizes(vms)
+
+    result, other, recorded = world.run(body)
+    assert result["state"] == "passed"
+    assert result["resources"]["cpus"] == cpus
+    assert recorded == [(cpus, memory_mib)]
+    assert other == "limit_exceeded"
+
+
+@pytest.mark.parametrize("largest", [8, 4])  # what the device has, or what a person limited it to
+@pytest.mark.parametrize("declared", [False, True])
+def test_a_test_run_above_the_device_names_its_largest_size(world: World, largest: int, declared: bool) -> None:
+    """More cores than the device gives are refused at once with the largest size it gives; no VM starts."""
+    sized(world, run_max_cpus=largest)
+    params: dict[str, Any] = {"command": "make", "cpus": 12}
+    if declared:
+        world.workspace = {"ci.sh": DECLARED.replace(b"cpus=8 memory=16GiB", b"cpus=12")}
+        params = {"command": "bash ci.sh"}
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        with pytest.raises(OperationFailed) as caught:
+            await runs_for(capped(vms)).execute(ctx({"kind": "unit", **params}))
+        return caught.value
+
+    failed = world.run(body)
+    assert failed.code == "limit_exceeded"
+    assert f"at most {largest} CPU cores" in str(failed.message)
+    assert RULE not in str(failed.message)
+    assert live(world) == []
+    assert world.started == []
+
+
+# -- the default is 1 core, more only by an explicit number (the owner's rule of 2026-12-24, KONZEPT E-97) -------------
+
+
+@pytest.mark.parametrize("vm_class", ["M6", "M5"])
+@pytest.mark.parametrize("cap", [None, ONE])
+@pytest.mark.parametrize("script", [None, b"#!/bin/bash\nmake -j8\n"])
+def test_a_test_run_without_a_number_gets_exactly_one_core(
+    world: World, vm_class: str, cap: work_cap.Cap | None, script: bytes | None
+) -> None:
+    """Neither `cpus` nor a declaration: 1 core and its 2 GiB, however large and free the device is."""
+    sized(world, vm_class=vm_class, max_cpus=16, run_max_cpus=max(vm_size.offered(vm_class)))
+    if script is not None:
+        world.workspace = {"ci.sh": script}
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], list[tuple[int, int]]]:
+        command = "make" if script is None else "bash ci.sh"
+        result = await runs_for(capped(vms, cap)).execute(ctx({"kind": "unit", "command": command}))
+        return result, await sizes(vms)
+
+    result, recorded = world.run(body)
+    assert result["resources"]["cpus"] == 1
+    assert recorded == [(1, 2048)]
+
+
+@pytest.mark.parametrize("source", ["request", "declaration"])
+@pytest.mark.parametrize("cpus", [3, 5, 9])
+def test_a_number_that_is_no_size_is_refused_never_rounded(world: World, source: str, cpus: int) -> None:
+    sized(world, run_max_cpus=12)
+    params: dict[str, Any] = {"command": "make", "cpus": cpus}
+    if source == "declaration":
+        world.workspace = {"ci.sh": f"#!/bin/bash\n# agent-resources: cpus={cpus}\n".encode()}
+        params = {"command": "bash ci.sh"}
+
+    async def body(vms: WorkVms) -> str:
+        with pytest.raises(OperationFailed) as caught:
+            await runs_for(capped(vms)).execute(ctx({"kind": "unit", **params}))
+        return caught.value.code
+
+    assert world.run(body) == "vm_size_invalid"
+    assert world.started == []
+
+
+def test_without_the_hubs_default_no_other_number_is_taken(world: World) -> None:
+    sized(world, run_max_cpus=12)
+
+    async def body(vms: WorkVms) -> str:
+        capped(vms).deps.default_cpus = lambda: None
+        with pytest.raises(OperationFailed) as caught:
+            await runs_for(vms).execute(ctx({"kind": "unit", "command": "make"}))
+        return caught.value.code
+
+    assert world.run(body) == "vm_size_invalid"
+    assert world.started == []
+
+
+# -- an older hub that still names the scope `run` ---------------------------------------------------------------------
 
 ALL = work_cap.Cap(1, frozenset({*SCOPES, RUN_SCOPE}))
-"""The cap while the switch `work_vm_one_core_all` is on: the hub names the scope `run` as well
-(`agent_hub.sessions.work_cap.ALL_WORK_SCOPES`)."""
+"""The cap an older hub names while its switch `work_vm_one_core_all` is on: the scope `run` as well (before #2481)."""
 RULE = "owner decision of 2026-12-22, KONZEPT E-97, ADR-2054"
 
 
@@ -339,48 +474,26 @@ def test_the_scopes_of_every_work_vm_come_from_the_device_state() -> None:
 
 def test_no_sentence_offers_a_larger_work_vm() -> None:
     """The owner's decision of 2026-12-22 ("grössere arbeits vm dürfen gar nicht angeboten werden"): no sentence points
-    to test.run or anything else for more cores, whether the hub caps the scope `run` yet or not; each names the rule
-    and the open decision."""
+    to more cores for a work VM; each refusal names the rule and that tests run in a test VM."""
     refused = work_cap.refusal(1, "cpus 4 asks for 4")
     drain = work_cap.drain(1, "wvm-0123abcd", 4)
-    line = harness_line(1, run=True)
-    for text in (refused, drain, line, harness_line(1)):
+    for text in (refused, drain, harness_line(1)):
         assert "keeps its sizes" not in text
         assert "need more cores" not in text
         assert text.isascii()
         assert text.isprintable()
         assert len(text) <= 1024
-    for text in (refused, drain, line):
+    for text in (refused, drain):
         assert RULE in text
-        assert "open decision of the owner" in text
+        assert text.endswith(work_cap.CLOSING)
     assert "cpus 4 asks for 4" in refused
-    assert "test.run" in line
-    assert "cpus=1" in line
-    assert work_cap.tests(1) in refused
+    assert "cpus=1" in refused
 
 
-def test_the_line_names_test_run_only_while_the_hub_caps_it() -> None:
-    """Review 1 of 90ebe23: the context line names `test.run` as capped only while the hub names the scope `run`;
-    without it the line names the ordinary work VMs alone, as ADR-1836 did, and still offers no larger VM."""
-    ordinary, every = harness_line(1), harness_line(1, run=True)
-    assert "test.run" not in ordinary
-    assert "workvm.request and the platform browser) has exactly 1 CPU core" in ordinary
-    assert "workvm.request, test.run and the platform browser) has exactly 1 CPU core" in every
-    assert RULE not in ordinary
-    assert RULE in every
-
-
-@pytest.mark.parametrize(("cap", "run"), [(ONE, False), (ALL, True)], ids=["ordinary", "every"])
-def test_a_session_learns_the_rule_the_hub_names(world: World, cap: work_cap.Cap, run: bool) -> None:
-    async def body(vms: WorkVms) -> str:
-        context = SimpleNamespace()
-        install(context, vms)
-        capped(vms, cap)
-        request: dict[str, Any] = {"harness": {"context_markdown": "Context.\n"}}
-        await amender.amend(context, session(), request)
-        return str(request["harness"]["context_markdown"])
-
-    assert world.run(body) == "Context.\n" + harness_line(1, run=run)
+def test_the_line_names_the_work_vms_alone() -> None:
+    line = harness_line(1)
+    assert "test.run" not in line
+    assert "workvm.request and the platform browser) has exactly 1 CPU core" in line
 
 
 @pytest.mark.parametrize("cpus", [2, 4, 8, 12])

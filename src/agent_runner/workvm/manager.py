@@ -350,6 +350,8 @@ MIRRORING = (
 )
 SIZE_LIMIT = "This work VM size is above the limit of the device."
 """`limit_exceeded` of a size the device does not give: a requested size, or what a resource declaration needs."""
+TEST_SIZE_LIMIT = "This test VM size is above the limit of the device."
+"""`SIZE_LIMIT` for the test VM of a `test.run`, which is no work VM (ADR-2054, corrected on 2026-12-24)."""
 IMPLICIT_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
 VOLUME_TOOLS = frozenset({"workvm_exec", "workvm_browse", "workvm_sync"})
 """The tools that write in the VM: the task volume is opened before each of them (`open_volume`)."""
@@ -472,7 +474,7 @@ class Settings:
     """Slot accounts (isolation units; their number follows what the admission admits, `accounts.slot_count`), not a
     limit."""
     max_cpus: int
-    """The cores of the largest work VM of the device (`decisions.workvm.max_size`)."""
+    """The cores of the largest work VM of the device (`decisions.workvm.max_size`); see `run_max_cpus`."""
     idle_seconds: int
     queue_seconds: int
     ssh_port_base: int
@@ -487,6 +489,14 @@ class Settings:
     vm_class: str = vm_size.DEFAULT_CLASS
     """`Config.vm_class`: the class of the device (`vm.device_class`); every work, test, browser, login and CI VM and
     every pool entry gets the RAM and disk of its row of that class (`sizes`)."""
+    run_max_cpus: int | None = None
+    """The cores of the largest test VM of a `test.run`: what the device physically has, or fewer where a person limited
+    this one device (`service.run_max_cpus`); None: `max_cpus`."""
+
+    def largest(self, scope: str) -> int:
+        """The cores of the largest VM of `scope`: the test VM of a `test.run` has a bound of its own, every other VM
+        the device's `max_cpus` (ADR-2054 as corrected on 2026-12-24)."""
+        return self.run_max_cpus if scope == RUN_SCOPE and self.run_max_cpus is not None else self.max_cpus
 
     @property
     def sizes(self) -> Mapping[int, tuple[int, int, int]]:
@@ -833,6 +843,9 @@ class Deps:
     reports_purpose: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
     """The hub takes the purpose of a work VM in its metric samples (`report_vm_purpose` of the desired state,
     ADR-1836 section 4); default: no."""
+    reports_assignment: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
+    """The hub takes the assignment of a work VM in its metric samples (`report_vm_assignment` of the desired state,
+    contracts/changes/FLEET-ASSIGNMENT.md); default: no."""
     run_lifetime: Callable[[], lifetime.Policy | None] = field(default_factory=lambda: _no_run_lifetime)
     """The hub's lifetime of a test or CI VM (`lifetime.of` of the desired state, ADR-1849); None: the hub names none
     and nothing changes; `lifetime.PolicyMissing` for a value in another form (`WorkVms.run_lifetime`)."""
@@ -1277,6 +1290,11 @@ class WorkVms:
         self.claimed: set[str] = set()
         """The VMs of `enlarged` whose first job is being started by a call: a concurrent job is not the first one."""
         self.volumes = TaskVolumes()  # the task volumes of the VMs (ADR-776 section 4)
+        self.ci_checks: dict[str, Mapping[str, str]] = {}
+        """Per CI VM whose check runs now: the check it carries (`check_id`, `check`, and `sha` when the controller
+        named the head), set by the CI area when the VM is ready and removed when the check ended or the VM went
+        (`agent_runner.ci.area`; the samples report it, `metrics.workvm.assignment_of`). In memory: after a restart
+        the work VM reconciliation deletes the CI VMs left over, so no entry outlives its VM."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
@@ -1294,6 +1312,11 @@ class WorkVms:
         self.busy_port_slots: set[int] = set()
         """The slots whose SSH port was found taken (`_slot_port_free`): logged once each until the port is free."""
         self._count_in_admission()
+
+    def executing(self, workvm_id: str) -> bool:
+        """A job runs in the VM now: a job of a work VM call or `test.run` (`runs`), or the check of a CI VM
+        (`ci_checks`). Read by the samples (`metrics.workvm.assignment_of`)."""
+        return workvm_id in self.ci_checks or any(run.workvm_id == workvm_id for run in self.runs.values())
 
     def _count_in_admission(self) -> None:
         """The active work, browser and test VMs count for the order of the kinds in the device's admission; the
@@ -1622,18 +1645,23 @@ class WorkVms:
         `test.run` sizes itself with its scope `run`) is held to the cap: more cores, from the call's `cpus` or from a
         resource declaration, are `vm_size_invalid` with the sentence that names each source and its cores.
         `any_class`: a placed run (rule E-92, ADR-1776), sized by every class's table and the largest size of all, never
-        by this device's class or cores limit - the hub judges the targets'."""
+        by this device's class or cores limit - the hub judges the targets'. The sentences of a test VM (`run`) name the
+        sizes of the class table, those of a work VM only its 1 core (ADR-2054)."""
+        test_vm = scope == RUN_SCOPE
         try:
             settings = self.deps.settings
             if any_class:
                 choice = resources.choose(need, requested, max_cpus=vm_size.MAX_CPUS, vm_class=None)
             else:
-                choice = resources.choose(need, requested, max_cpus=settings.max_cpus, vm_class=settings.vm_class)
+                choice = resources.choose(
+                    need, requested, max_cpus=settings.largest(scope), vm_class=settings.vm_class, test_vm=test_vm
+                )
         except resources.TooLarge as error:
-            raise OperationFailed("limit_exceeded", message=_ascii(f"{SIZE_LIMIT} {error}")) from None
+            limit = TEST_SIZE_LIMIT if test_vm else SIZE_LIMIT
+            raise OperationFailed("limit_exceeded", message=_ascii(f"{limit} {error}")) from None
         except vm_size.VmSizeInvalid as error:
             # a size, RAM or disk that is not one of the table of the device's class (ADR-1085 D15)
-            raise OperationFailed(error.code, message=error.work_message) from None
+            raise OperationFailed(error.code, message=error.message if test_vm else error.work_message) from None
         if choice is not None:
             cap = self.work_cap(scope)
             if cap is not None and choice.cpus > cap.cpus:
@@ -1766,15 +1794,18 @@ class WorkVms:
         """The organization's credit for a new VM (`credit_exhausted`), the one check of a placed run here."""
         self._check_credit(session)
 
-    async def check_new(self, session: LocalSession, *, cpus: int, wait: bool = True) -> str:
+    async def check_new(self, session: LocalSession, *, cpus: int, wait: bool = True, scope: str = "task") -> str:
         """The formal checks of a new VM (credit, its cores - a size of the table of the device's class,
-        `vm_size_invalid`, and at most the device's `decisions.workvm.max_size`, `limit_exceeded` -, availability);
-        returns the ready image. There is no number of VMs per task, organization or owner: the free resources decide
-        (`_fits`, ADR-075 addendum 2). `wait`: see `_ready_image` (False inside a tool call)."""
+        `vm_size_invalid`, and at most the largest the device gives a VM of `scope` (`Settings.largest`),
+        `limit_exceeded` -, availability); returns the ready image. There is no number of VMs per task,
+        organization or owner: the free resources decide (`_fits`, ADR-075 addendum 2). `wait`: see `_ready_image`
+        (False inside a tool call)."""
         self._check_credit(session)
         _cores(cpus, self.deps.settings.vm_class)
-        if cpus > self.deps.settings.max_cpus:
-            raise OperationFailed("limit_exceeded", message=SIZE_LIMIT)
+        largest = self.deps.settings.largest(scope)
+        if cpus > largest:
+            text = SIZE_LIMIT if scope != RUN_SCOPE else f"{TEST_SIZE_LIMIT} It gives one at most {largest} CPU cores."
+            raise OperationFailed("limit_exceeded", message=text)
         return await self._ready_image(wait=wait)
 
     async def obtain_login(self, request_id: str) -> WorkVm:
@@ -1817,7 +1848,7 @@ class WorkVms:
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
         `_ready_image`). An ordinary scope is held to the hub's cap first (`within_cap`, ADR-1836)."""
         self.within_cap(scope, cpus)
-        image = await self.check_new(session, cpus=cpus, wait=wait)
+        image = await self.check_new(session, cpus=cpus, wait=wait, scope=scope)
         vm = await self._obtain(
             session,
             image,
@@ -3330,6 +3361,7 @@ class WorkVms:
         self.alerted.discard(vm.id)
         self.unavailable.discard(vm.id)
         self.volumes.forget(vm.id)
+        self.ci_checks.pop(vm.id, None)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             # not settled (a VM not running, or beyond the slots): it ends with the VM all the same
             self._end(job_id, Ended(vm.id, vm.task_id, "deleted", reason, by))
