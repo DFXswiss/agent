@@ -88,7 +88,6 @@ def gate(ctx: Any, key: str = "installation:31") -> RateGate:
 
 def seen(budget: quota.Budget, remaining: int = 4000, *, reset: float = 3600.0) -> quota.Budget:
     budget.limit, budget.remaining, budget.reset, budget.seen = 6750, remaining, reset, 990.0
-    budget.opened(reset)
     return budget
 
 
@@ -172,6 +171,34 @@ def test_the_answer_is_kept_and_the_scheduler_goes_by_it() -> None:
     assert budget.hold("read", SESSION, NOW) == 60.0
     assert budget.hold("write", SESSION, NOW) is None
     assert ctx.log.getvalue() == ""
+
+
+def test_the_hub_s_floor_of_the_fair_share_is_kept_and_an_older_hub_s_answer_still_holds() -> None:
+    """ADR-1051 addendum of 2026-12-23: the hub names `fair` in its floors; an older hub does not, and an executor
+    older than the floor ignores it (it reads `read` and `background`). A `fair` that is no number is left out: the
+    fair share then holds as before, the rest of the view is kept."""
+    hub = Hub()
+    hub.answer = answer(
+        floors={"read": 1500, "fair": 2600, "background": 4000},
+        following={"read": 3000, "fair": 5000, "background": 6000},
+    )
+    ctx = context(hub)
+    budget = seen(gate(ctx).budget("core"))
+    asyncio.run(budgets.report(ctx))
+    assert budget.shared is not None
+    assert budget.shared.floors == {"read": 1500, "fair": 2600, "background": 4000}
+    assert budget.shared.following == {"read": 3000, "fair": 5000, "background": 6000}
+    found = budget.basis(NOW)
+    assert found is not None
+    assert found.floors == {"read": 1500.0, "fair": 2600.0, "background": 4000.0}
+    for broken in (-1, "2600", None, True):
+        hub.answer = answer(floors={"read": 1500, "fair": broken, "background": 4000})
+        asyncio.run(budgets.report(ctx))
+        assert budget.shared is not None
+        assert budget.shared.floors == {"read": 1500, "background": 4000}, broken
+        again = budget.basis(NOW)
+        assert again is not None
+        assert again.floors == {"read": 1500.0, "background": 4000.0}
 
 
 @pytest.mark.parametrize(

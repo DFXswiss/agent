@@ -323,6 +323,7 @@
 - names: `agent_runner.github.pulls:read_pull`, `agent_runner.github.pulls:REREAD_DELAYS`
 - kind: retry-policy, threshold
 - decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on.
+- since ADR-2032: `github.get_pull_request` reads once and passes a null `mergeable` on; only the conflict watch reads again.
 - inputs: GitHub's answer.
 - hub knows today: nothing.
 - two devices differ: negligible (three counted requests instead of one).
@@ -402,6 +403,8 @@
 - names: `agent_runner.github.quota:fresh_for`, `agent_runner.github.quota:keeps`, `agent_runner.github.quota:ResponseCache.fresh`, `agent_runner.github.quota:ResponseCache.written`, `agent_runner.github.quota:FRESH_REPO_S`, `agent_runner.github.quota:FRESH_CHECKS_S`, `agent_runner.github.quota:UNFRESH_KINDS`
 - kind: threshold, local-state, measure-decide
 - decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates (`github.merge`, an auto-merge attempt) always ask.
+  Since 2026-12-23 (#2272) a write of content (`quota.CONTENT_WRITES`) by this daemon does not end the reuse of the repository's answer.
+  Since 2026-12-23 (#2272) the answer of an empty repository (`size` no int above 0) is never reused, for an App's answer too.
 - inputs: the daemon's cache and write generations, the device's clock.
 - hub knows today: nothing.
 - two devices differ: a write from another device does not end the freshness here: a pre-check sees the repository and a session sees checks up to 300 s / 60 s old.

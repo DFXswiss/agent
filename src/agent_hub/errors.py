@@ -123,6 +123,7 @@ DETAIL_KEYS = frozenset(
         "pointers",
         "expected_seq",
         "expected",
+        "transfer_id",
         "candidates_available",
         "devices",
         "quota",

@@ -985,6 +985,8 @@ The recommendation flips (research 2 §7):
 - to **no macOS VM at all**, if almost nothing remains after the split;
 - to **stop**, if the legal review denies 2B(iii) for the installation type.
 
+The concept of macOS VMs for iOS release builds on any runner device, which takes up this recommendation, is proposed in [ADR-2240](../adr/2240-a-macos-vm-as-a-further-vm-kind.md) (2026-12-23).
+
 ## 9. Security
 
 ### 9.1 GitHub guidance [GH-SECURE]
@@ -2200,10 +2202,13 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}`, not `ci` (reserved for the aggregate `agent/ci`, step 6;
    status context `agent/<name>`), `command` up to 4096
    characters, `cpus` the CPU cores of the check's VM, one of the sizes of the package catalogue, which gives its RAM and disk (§7.2; required, no
-   default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–21600 (default 3600),
+   default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–5280 (default 3600),
    `cwd` a relative path without `..`.
+   5280 is the work time of the check's VM (13-work-vm.md §12.2b, ADR-1849): a larger value makes the file invalid, and
+   the status `error` on `agent/ci` names the pointer and the limit (`timeout_seconds above 5280, the work time of a CI
+   VM (ADR-1849)`); the check never starts with a limit it cannot keep.
    While the switch `run_vm_lifetime` is on, `timeout_seconds` is cut to what is left of the lifetime of the check's VM
-   (13-work-vm.md §12.2b, ADR-1849), and a check that limit ended is `timed_out` with the reason `lifetime`.
+   after its start, transfer and setup, and a check that limit ended is `timed_out` with the reason `lifetime`.
    A check without `cpus`, with a size the catalogue does not have or with the former key `size` makes the file invalid with the
    code `vm_size_invalid`: the status `error` on `agent/ci` names the pointer, the code and the short reason (a status
    keeps 140 characters), the controller's log the pointer and the code.

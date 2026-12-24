@@ -98,10 +98,19 @@ CARRIER = {
     "mac_booking": "mac.request",
     "review_once": "github.comment",
     "ready_target": "github.update_pull_request",
+    # PR-2279: without it the hub answers no page address
+    "pull_page": "github.create_pull_request",
     # ADR-538 section 4b point 1: a credential operation is executed by the session's device without the hand-over
     "handover": "github.commit",
     "boot_key": "github.commit",
     "boot_sig": "github.commit",
+    # pull-request-records.md: without the clear facts of a record the hub stores none and decides as before
+    "review_record": "review.verdict",
+    "local_ci_record": "github.comment",
+    "notice_record": "github.update_pull_request",
+    "release_record": "github.comment",
+    "visual_record": "review.verdict",
+    "visual_comment": "github.comment",
 }
 """For every `OPTIONAL` and `GATED` field, a type whose registration carries it."""
 WINDOW = sorted(name for name, fact in compat.FACTS.items() if fact.when_missing in (compat.OPTIONAL, compat.GATED))

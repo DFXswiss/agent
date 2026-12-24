@@ -285,7 +285,7 @@ and the pull request through the API, check out no code of it and build or test 
   - Reason: point 2
 - Workflow: `ci-cancel.yml`, `ci-cancel-nothing.yml`
   - Before: -
-  - Now: one run on every push but to the merge queue's `gh-readonly-queue/**` (ADR-1458) and on every close of a pull request, one job per target in its group, the called job skipped (ADR-957; six workflows before)
+  - Now: one run on every push but to the merge queue's `gh-readonly-queue/**` (ADR-1458) and on every close of a pull request, one chain of called links, one per target in its group, the last called job skipped (ADR-957 and its addendum "One canceller row"; six workflows before)
   - Reason: point 3
 - Workflow: `a38-pr-event.yml`
   - Before: every pull request event
@@ -297,7 +297,7 @@ and the pull request through the API, check out no code of it and build or test 
   - Reason: point 4
 - Workflow: `platform-release-source.yml`
   - Before: every pull request into staging or main
-  - Now: unchanged
+  - Now: every pull request into staging or main but on `ready_for_review`, and the dispatch of the release automation for each release pull request it opens, whose result stands as the commit status `release source branch` (addendum of ADR-943)
   - Reason: deviation 1
 - Workflow: `auto-release-pr.yaml`
   - Before: push to develop/staging, by hand
@@ -347,9 +347,13 @@ The CI controller uses the guard's count, which compares numeric user IDs, so it
 
 **Deviations.**
 
-1. `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads only event facts;
+1. `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads the facts of the pull request fresh from GitHub and checks out nothing;
    gated or skipped, the required job would report success and let such a pull request pass into STG or production.
    Removing its runner would need a commit status posted by a schedule sweep instead, which this change does not build.
+   GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the release automation starts the check right after it opened a release pull request, by a dispatch on the head branch with the pull request's number;
+   the dispatched run fails when the pull request's head is no longer the commit it checks.
+   GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` evaluate.
+   Marking a release pull request ready for review starts no run of the check: the result of its head stands already.
 2. `platform-guest-linux.yml` has no group of its own: `platform-runner` calls it (a called workflow runs in the
    caller's group, which the canceller of `platform-runner` cancels); a direct manual run of it alone is a person's
    decision.
@@ -480,6 +484,7 @@ One after the other they took 120 s on GitHub's runner and pushed the job to 326
 So the target runs five independent checks with `make -j4` (lint, format and types of `web/`, the JavaScript and Python checks of `e2e/platform`).
 The heavy suite `platform-web` keeps running the checks of `web/` as part of its whole run; for `e2e/platform` this step is the only CI run.
 Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push to develop, staging or main runs none of these checks any more; the release head gets them in `platform-web` of the release suites (jobs `web`, `vitest` and the new `e2e static`), which the release gate requires before main.
+Changed by [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): `check` runs them for a feature PR that changes what they read, and only the Python checks of `e2e/platform` for every other.
 The gate's path lists stay the same and `tests/platform/test_ci_start_rule.py` checks the division of work and the Makefile recipe.
 
 ## Addendum: the release gate starts the heavy suites of the newest staging head

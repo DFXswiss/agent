@@ -26,7 +26,8 @@ ADR-854), the A38 guard's code the order of 11 December changed so that the plat
 `AGENTS.md` included, whose sentence the owner removed that day, and the classes of auto-merge
 (`.github/auto-merge.json`; `ORDERED_AUTO_MERGE_FILES`), and the guard's
 classifier of a later head with the toolbox command of the reduced review that the order of 14 December added
-(`ORDERED_REDUCED_REVIEW_FILES`, ADR-1193).
+(`ORDERED_REDUCED_REVIEW_FILES`, ADR-1193), and the guard's reader of the hub's local CI records that the order of
+23 December on the pull request records added (`ORDERED_RECORD_FILES`).
 """
 
 from __future__ import annotations
@@ -61,6 +62,8 @@ PLATFORM_PREFIXES = (
     "web/",
     # the repository's own native bindings (AUTH-02: native/opaque, the OPAQUE binding of 04-crypto.md section 1)
     "native/",
+    # the launcher of a runner device, the one program on its macOS (ADR-2020, package ML-04)
+    "launcher/",
     "e2e/platform/",
     ".github/workflows/platform-",
 )
@@ -82,8 +85,9 @@ PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json"
 # `tests/test_pr_lifecycle.py`). When the owner's rule allowed no CI before Review 1 (ADR-902), the gate
 # that dispatches the light checks after a Review 1 comment and the cancellers of a newer commit came as new workflows
 # (`.github/workflows/ci-*.yml`, under the names the owner gave); the owner's order of 11 December to cut the runs
-# per head made the six cancellers one workflow with one run per push (ADR-957; the six files are deleted). These files
-# may change; the rest of the legacy side stays untouched.
+# per head made the six cancellers one workflow with one run per push (ADR-957; the six files were deleted, and their
+# names return as the called links of one chain, ADR-957, addendum "One canceller row", whose files the CI workflow
+# table `docs/ci-workflows.md` links one by one). These files may change; the rest of the legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
         ".github/workflows/ci-after-review-1.yml",
@@ -95,6 +99,7 @@ ORDERED_CI_FILES = frozenset(
         ".github/workflows/ci-cancel-platform-web-e2e.yml",
         ".github/workflows/ci-cancel-platform-web.yml",
         ".github/workflows/ci-cancel-test.yml",
+        "docs/ci-workflows.md",
         "tests/test_pr_lifecycle.py",
         ".github/a38.json",
         ".github/pr-guard.json",
@@ -262,6 +267,10 @@ ORDERED_REDUCED_REVIEW_FILES = frozenset(
         "tests/test_a38_review.py",
     }
 )
+# The guard's reader of the hub's local CI records, which the owner's order of 23 December on the pull request records
+# added (docs/platform/pull-request-records.md, "The local CI record", #2347): it writes each record as the report
+# comment the guard's own report gate judges, with its tests. These may change as well.
+ORDERED_RECORD_FILES = frozenset({"src/agent_cli/local_ci_gate.py", "tests/test_local_ci_gate.py"})
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -489,6 +498,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
             | ORDERED_A38_INLINE_FILES
             | ORDERED_AUTO_MERGE_FILES
             | ORDERED_REDUCED_REVIEW_FILES
+            | ORDERED_RECORD_FILES
         ):
             continue
         if path in agent_paths and path in core_paths:

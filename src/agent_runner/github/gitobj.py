@@ -19,6 +19,7 @@ repository (the parent, the commit of a checkout). The empty tree differs per fo
 
 `build_tree(files)` builds the root tree SHA of a flat mapping `path -> (mode, sha)` of leaf entries (the form of a
 recursive tree listing of the Git Data API, `flatten(listing)`), `trees(files)` every tree SHA by directory path.
+`listing_root(listing, fmt)` is the root tree SHA such a listing describes with its subtrees as listed.
 """
 
 from __future__ import annotations
@@ -48,7 +49,17 @@ EMPTY_TREES = {
 }
 EMPTY_TREE = EMPTY_TREES[SHA1]
 CHUNK = 1024 * 1024
-_LISTING_TYPES = {FILE_MODE: "blob", EXEC_MODE: "blob", LINK_MODE: "blob", SUBMODULE_MODE: "commit"}
+LISTED_TREE_MODE = "040000"
+"""The mode of a subtree as GitHub's trees API lists it (git writes `TREE_MODE`; `flatten` takes both)."""
+_LISTING_TYPES = {
+    FILE_MODE: "blob",
+    EXEC_MODE: "blob",
+    LINK_MODE: "blob",
+    SUBMODULE_MODE: "commit",
+    TREE_MODE: "tree",
+    LISTED_TREE_MODE: "tree",
+}
+"""The type a listed entry must name for its mode; a mode outside this table is no git mode."""
 
 Files = Mapping[str, tuple[str, str]]
 """Leaf entries by repository path: `(mode, sha)`."""
@@ -157,7 +168,8 @@ def _listing_path(value: object) -> str:
 def flatten(listing: Iterable[object], fmt: str | None = None) -> dict[str, tuple[str, str]]:
     """The leaf entries of a recursive tree listing (`GET /repos/{r}/git/trees/{sha}?recursive=1`, member `tree`);
     subtrees are implied by the paths. Anything outside the git format is a `ValueError`, and so is an entry whose ID
-    is not of the repository's object format `fmt` (when given)."""
+    is not of the repository's object format `fmt` (when given): every entry names a git mode as a string and the type
+    that mode demands (`_LISTING_TYPES`), so a missing mode or type never passes as a match of two absent values."""
     found: dict[str, tuple[str, str]] = {}
     for item in listing:
         if not isinstance(item, dict):
@@ -167,13 +179,43 @@ def flatten(listing: Iterable[object], fmt: str | None = None) -> dict[str, tupl
             raise ValueError("tree sha")
         if fmt is not None and object_format(sha) != fmt:
             raise ValueError("tree sha of another object format")
-        if kind == "tree" and mode in (TREE_MODE, "040000"):
-            _listing_path(item.get("path"))
-            continue
-        if not isinstance(mode, str) or _LISTING_TYPES.get(mode) != kind:
+        if not isinstance(mode, str) or mode not in _LISTING_TYPES:
             raise ValueError("tree mode")
+        if not isinstance(kind, str) or kind != _LISTING_TYPES[mode]:
+            raise ValueError("tree entry type")
         path = _listing_path(item.get("path"))
+        if kind == "tree":
+            continue
         if path in found:
             raise ValueError("duplicate tree path")
         found[path] = (mode, sha)
     return found
+
+
+def listing_root(listing: Iterable[object], fmt: str) -> str:
+    """The root tree ID a complete recursive tree listing (member `tree`, not truncated) describes, from its entries as
+    listed: every subtree with its listed ID, also one without entries, which `flatten` and `build_tree` leave out.
+    The ID of each listed subtree must be the ID of its listed entries. What `flatten` refuses, a path listed twice, an
+    entry whose directory is not listed and a subtree of another ID are a `ValueError`."""
+    items = list(listing)
+    leaves = flatten(items, fmt)
+    subtrees: dict[str, str] = {}
+    for item in items:
+        if isinstance(item, dict) and item.get("type") == "tree":
+            path = _listing_path(item.get("path"))
+            if path in subtrees or path in leaves:
+                raise ValueError("duplicate tree path")
+            subtrees[path] = str(item.get("sha"))
+    children: dict[str, list[tuple[str, str, str]]] = {"": []}
+    children.update({path: [] for path in subtrees})
+    entries = [(path, mode, sha) for path, (mode, sha) in leaves.items()]
+    entries += [(path, TREE_MODE, sha) for path, sha in subtrees.items()]
+    for path, mode, sha in entries:
+        directory, _, name = path.rpartition("/")
+        if directory not in children:
+            raise ValueError("tree entry outside a listed tree")
+        children[directory].append((mode, name, sha))
+    for directory, found in children.items():
+        if directory and tree_sha(found, fmt) != subtrees[directory]:
+            raise ValueError("tree sha of a subtree")
+    return tree_sha(children[""], fmt)

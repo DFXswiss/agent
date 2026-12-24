@@ -81,7 +81,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 
-from agent_runner import hub_binding
+from agent_runner import bulkio, hub_binding
 from agent_runner.github import quota, ready_shapes, vendor_names
 from agent_runner.httpshare import tls_context
 
@@ -99,6 +99,10 @@ MAX_REFUSAL_BYTES = 64 * 1024
 """How much of a refused Git fetch's body is read for its classification (`upload_pack`)."""
 MAX_BODY_BYTES = 16 * 1024 * 1024
 """Upper bound of a JSON answer (pages of at most 100 items; pull-request patches are bounded by GitHub)."""
+LARGE_ANSWER_BYTES = 1024 * 1024
+"""A kept answer of an object named by its SHA of at least this many bytes - the size of one piece of the pool's file
+work (`bulkio.PIECE_BYTES`) - is parsed in the `bulkio` pool (`request`): the recursive tree listing of a whole
+repository (about 9 MB for 36 000 entries). Ordinary answers of a few KiB are parsed in place, without the pool."""
 RATE_WAIT_MAX_S = 60.0
 DEFAULT_RETRY_AFTER_S = quota.DEFAULT_WAIT_S
 RETRY_AFTER_MAX_S = 3600.0
@@ -328,6 +332,30 @@ def _held() -> bool:
     ADR-1051 section 5): not while a query with a REST fallback runs (`_NO_WAIT`) - it fails at once and its caller
     reads with REST now, so nobody waits for it."""
     return not _NO_WAIT.get()
+
+
+class _NoteKept:
+    """The context of `note_kept`: it never swallows an exception."""
+
+    def __init__(self) -> None:
+        self.note: Any = None
+        self.kept: tuple[Any, Any] | None = None
+
+    def __enter__(self) -> None:
+        self.note = quota.NOTE.get()
+        self.kept = None if self.note is None else (self.note.seconds, self.note.transient)
+
+    def __exit__(self, kind: type[BaseException] | None, _error: BaseException | None, _trace: object) -> None:
+        if kind is not None and issubclass(kind, GitHubError) and self.note is not None and self.kept is not None:
+            self.note.seconds, self.note.transient = self.kept
+
+
+def note_kept() -> _NoteKept:
+    """A request whose failure another request replaces (`GitHubClient.graphql_try`, `pull_text._named`): its
+    `GitHubError` leaves the running step's note (`quota.Note`) as it was - the wait for a reset or the transient
+    failure belongs to a request the replacement makes unnecessary, so it never makes the step wait or count as
+    transient; the replacement's own failure notes its own."""
+    return _NoteKept()
 
 
 @dataclass
@@ -585,6 +613,20 @@ class GitHubClient:
         if self._token is not None:
             self._read_token, self._token_key = token, cache_key
 
+    def kept(self, path: str, params: Mapping[str, str | int]) -> bytes | None:
+        """The kept answer of a `GET` of an object named by its SHA (`quota.immutable`; `path` below the API URL), as
+        GitHub sent it (not parsed), without a request and without counting one; None when this client keeps none."""
+        key, fixed = self._cache_key("GET", self.api_url + path, params)
+        found = self.cache.get(key) if key is not None and fixed else None
+        return None if found is None or found.etag is not None else found.raw
+
+    def keep(self, path: str, params: Mapping[str, str | int], raw: bytes) -> None:
+        """Keep `raw` as the answer of a `GET` of an object named by its SHA (`quota.immutable`; `path` below the API
+        URL), which never changes: `request` gives it to this client's later reads without a request (`cached`)."""
+        key, fixed = self._cache_key("GET", self.api_url + path, params)
+        if key is not None and fixed:
+            self.cache.put(key, quota.Cached(200, raw, (), None, at=self.wall()))
+
     async def aclose(self) -> None:
         self._token = self._read_token = None
         await self._client.aclose()
@@ -628,8 +670,9 @@ class GitHubClient:
         await self.sleep(wait)
 
     def _note_limit(self, headers: httpx.Headers, resource: str = "core") -> float | None:
-        """Update the budget of the answer's resource; close its gate on `x-ratelimit-remaining: 0`. The seconds
-        until the reset (None when not exhausted)."""
+        """Update the budget of the answer's resource by GitHub's word, as far as it keeps it (`quota.Budget.note`: a
+        word of another live window only when it shows more used); close its gate on `x-ratelimit-remaining: 0`,
+        whichever window says it. The seconds until the reset (None when not exhausted)."""
         named = headers.get("x-ratelimit-resource", "")
         budget = self.gate.budget(named if named in quota.RESOURCES else resource)
         limit, remaining = (
@@ -638,10 +681,7 @@ class GitHubClient:
         )
         reset = _header_number(headers, "x-ratelimit-reset")
         if limit is not None and remaining is not None:
-            budget.limit, budget.remaining = limit, remaining
-            budget.reset = None if reset is None else float(reset)
-            budget.seen = self.wall()
-            budget.opened(budget.reset)
+            budget.note(limit, remaining, None if reset is None else float(reset), self.wall())
         if remaining != 0:
             return None
         until = float(reset) if reset is not None else self.wall() + DEFAULT_RETRY_AFTER_S
@@ -777,7 +817,9 @@ class GitHubClient:
         resource, endpoint, relative = resource_of(target), self._endpoint(method, target), self._relative(target)
         repo = quota.repo_of(relative)
         if write:
-            self.cache.written(repo)  # no answer of the repository kept before this write is fresh any more
+            # no answer of the repository kept before this write is fresh any more; its own answer stays after a write
+            # of content (`quota.content_write`)
+            self.cache.written(repo, relative)
         if write and (repo is not None or url is not None):
             # a write that changes something at GitHub (a repository, a GraphQL mutation; not an App token's mint):
             # the step's further reads finish it in the write lane (ADR-798, Review 2)
@@ -786,11 +828,16 @@ class GitHubClient:
         cached = None if key is None else self.cache.get(key)
         if cached is not None and cached.etag is None:
             self.count(resource, endpoint, "cached")
-            return _from_cache(cached)
+            if len(cached.raw) < LARGE_ANSWER_BYTES:
+                return _from_cache(cached)
+            # the recursive tree listing of a whole repository (`commit.own_listing`): parsed in the `bulkio` pool,
+            # never in the event loop's thread
+            return await bulkio.run(_from_cache, cached)
         kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
         if kept is not None:
             return kept
-        generation, scope = self.cache.generation(repo), quota.scope_of(relative)
+        scope = quota.scope_of(relative)
+        generation = self.cache.generation(repo, scope)
         touched = self.cache.touched(repo, scope)
         ask = _Ask(
             method,
@@ -813,10 +860,13 @@ class GitHubClient:
                 response, _ = await self._asked(ask)
             finally:
                 if write:  # again at its end: a read begun while the write was on its way is stale as well
-                    self.cache.written(repo)
+                    self.cache.written(repo, relative)
             return response
-        # a read after a write or an event never joins one from before it
-        flight = (key[0], f"{key[1]}#{generation}#{touched[0]}.{touched[1]}")
+        # a read after a write or an event never joins one from before it: the flight counts every write and every event
+        # of the repository, also for the repository's own answer, which a write of content leaves fresh (#2272) - a
+        # joined read bypasses `quota.keeps`, and an empty repository's answer changes with its first branch
+        writes, events = self.cache.generation(repo), self.cache.touched(repo, None)[0]
+        flight = (key[0], f"{key[1]}#{generation}.{writes}#{touched[0]}.{touched[1]}.{events}")
         joined = self.flights.joined(flight)
         if joined is not None:
             shared = await asyncio.shield(joined)
@@ -946,15 +996,10 @@ class GitHubClient:
         as it was: the wait for the `graphql` reset, or GitHub's failure of the query, belongs to a request the REST
         fallback replaces, so it never makes the step wait for that reset or count as transient - the fallback's own
         failure notes its own."""
-        note = quota.NOTE.get()
-        kept = None if note is None else (note.seconds, note.transient)
         token = _NO_WAIT.set(True)
         try:
-            return await self.graphql_read(query, variables)
-        except GitHubError:
-            if note is not None and kept is not None:
-                note.seconds, note.transient = kept
-            raise
+            with note_kept():
+                return await self.graphql_read(query, variables)
         finally:
             _NO_WAIT.reset(token)
 
@@ -1010,8 +1055,8 @@ class GitHubClient:
             response = await self._client.send(request, stream=True)
             try:
                 self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                exhausted = self._note_limit(response.headers)  # first: the request counts in the window it names
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
-                exhausted = self._note_limit(response.headers)
                 self._owned(quota.owner_of(self._relative(str(request.url)), b""))
                 if response.status_code in REDIRECTS:
                     location = response.headers.get("location", "")
@@ -1050,8 +1095,8 @@ class GitHubClient:
             response = await self._client.send(request, stream=True)
             try:
                 self.count("core", self._endpoint("GET", self.api_url + path), "counted")
+                exhausted = self._note_limit(response.headers)  # first: the request counts in the window it names
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
-                exhausted = self._note_limit(response.headers)
                 self._owned(quota.owner_of(self._relative(str(request.url)), b""))  # by the owner's hook (ADR-2032 S0)
                 if response.status_code in REDIRECTS:
                     location = response.headers.get("location", "")

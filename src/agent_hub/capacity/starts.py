@@ -69,12 +69,13 @@ WORK-DISK.md alone, which hold no reservation) holds one open grant at a time, a
 not count several grants against its disk. Before, every device held one open grant at a time - each held 10 to 15 s
 while its VM booted -, so a device with room for many work VMs started one at a time (production 2026-12-22).
 
-The one-core rule of every work VM (ADR-2054, the switch `work_vm_one_core_all`): while it is on, a
-ticket of the kind `work`, or of the kind `run` of a placed test run (ADR-1776: the test VM of one `test.run` is under
-the cap), above `agent_hub.sessions.work_cap.start_cap` ends at once with `impossible` and the reason
-`cap`, whatever the device asks; the kind `ci` is judged as before. A run none of whose attempts started yet is
-refused so, with its live attempt; a run that started keeps its course and an ended one its outcome (`_run_started`:
-the rule holds before the test VM starts, as on the session's own device).
+The one-core rule of the work VMs (ADR-2054, the switch `work_vm_one_core_all`): while it is on, a
+ticket of the kind `work` above `agent_hub.sessions.work_cap.start_cap` ends at once with `impossible` and the reason
+`cap`, whatever the device asks; the kinds `ci` and `run` are judged as before. The test VM of a `test.run` is not
+under the rule (the wrong reading of the owner's words corrected on 2026-12-24): its start on the session's own device
+has the kind `work` as well, so a larger ticket is judged as before while the session has an accepted or executing
+`test.run` the asking device registered (`_test_running`). The runner itself holds the session's other VMs to the cap
+(`work_cap_scopes` of the device state).
 
 Room elsewhere (ADR-2020 D-2020-14, ML-18 of docs/platform/runner-host-inventory.md): every judgement that gives no
 grant records on the ticket whether another eligible device of the task passed the tests a grant there would need
@@ -804,13 +805,11 @@ def _close(
     now: datetime,
     *,
     operation: UUID | None = None,
-    unstarted: bool = False,
 ) -> dict[str, Any]:
     """End the caller's own open ticket `key` (session, ticket, caller, kind) and its grant; a run ticket only with the
-    operation it is bound to (`409 id_conflict` otherwise, `_dispatch_run`). `unstarted`: end a run's live attempt
-    only while it has not started (the one-core rule, `dispatch`). A ticket of the kind `work` also ends its placement
-    that has not started (`work.close`), whether the switch `work_vm_anywhere` is on or off, so a placement made while
-    it was on is never left live behind a closed ticket."""
+    operation it is bound to (`409 id_conflict` otherwise, `_dispatch_run`). A ticket of the kind `work` also ends its
+    placement that has not started (`work.close`), whether the switch `work_vm_anywhere` is on or off, so a placement
+    made while it was on is never left live behind a closed ticket."""
     if key[3] == "work":
         return work.close(db, key, now)
     if key[3] == "run":
@@ -831,24 +830,25 @@ def _close(
             "UPDATE hub.run_placement p SET state='cancelled',reason='operation_ended',ended_at=%s"
             " FROM hub.work_start w WHERE p.work_start=w.seq"
             " AND w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
-            " AND p.state IN ('placed','accepted','running')" + (" AND p.started_at IS NULL" if unstarted else ""),
+            " AND p.state IN ('placed','accepted','running')",
             (now, *key),
         )
     return {"state": "closed"}
 
 
-RUN_STARTED = "SELECT 1 FROM hub.run_placement WHERE operation_id=%s AND started_at IS NOT NULL LIMIT 1"
-"""Whether an attempt of the run's operation started (the unique partial index `run_placement_operation_started`)."""
+TEST_RUNNING = (
+    "SELECT 1 FROM hub.operation WHERE task_id=%s AND session_id=%s AND device_id=%s AND type='test.run'"
+    " AND state IN ('accepted','executing') LIMIT 1"
+)
+"""Whether the session has a `test.run` its device may start a test VM for: the states of `runplace.LIVE_OPERATION`,
+as literals so the partial index of the running operations of a task (`operation_task_running`) serves it."""
 
 
-def _run_started(db: room.Connection, req: Request) -> bool:
-    """A run whose test VM already runs its job, or ran it, is past the one-core rule of ADR-2054: the rule holds
-    before the VM starts, as for a run on the session's own device (`agent_runner.workvm.testrun`), so a switch that
-    comes on while a larger run is in flight ends nothing that started and leaves an ended attempt its outcome
-    (`runplace.ended_outcome`). Read only for a run above the cap; every other start runs no statement more."""
-    if req.kind != "run" or req.operation_id is None:
-        return False
-    return db.execute(RUN_STARTED, (req.operation_id,)).fetchone() is not None
+def _test_running(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> bool:
+    """A larger start of the kind `work` may be the test VM of a `test.run` on the session's own device, which the
+    one-core rule does not cap (module docstring). Read only for a start above the cap; every other start runs no
+    statement more."""
+    return db.execute(TEST_RUNNING, (task_id, req.session_id, device)).fetchone() is not None
 
 
 def _owner(db: room.Connection, device: UUID, req: Request) -> tuple[UUID, str | None]:
@@ -1118,15 +1118,11 @@ def dispatch(  # noqa: PLR0911, PLR0912 - closed, refused, run, placed and today
         # from before the switch went off
         raise HubError("request_invalid")
     cap = work_cap.start_cap(switches, req.kind)
-    if cap is not None and req.cpus > cap:
-        # ADR-2054 (module docstring, "The one-core rule"): a constant comparison before any row of the task or
-        # session is taken; the caller's own open ticket of the size, one from before the switch, ends as a close
-        # (a placed run's live attempt with it, but never one that started, ADR-1776). The close comes first: it
-        # locks an attempt that has not started, so a target's `started` report waits for it and then finds the
-        # attempt ended; a start that committed before it is read after it (`_run_started`), and that run goes on
-        _close(db, key, now, operation=req.operation_id, unstarted=True)
-        if not _run_started(db, req):
-            return work_cap.start_refused(req.cpus, cap)
+    if cap is not None and req.cpus > cap and not _test_running(db, device, req, task_id):
+        # ADR-2054 (module docstring, "The one-core rule"): judged before any row of the task or session is taken; the
+        # caller's own open ticket of the size, one from before the switch, ends as a close
+        _close(db, key, now)
+        return work_cap.start_refused(req.cpus, cap)
     if placed:
         unjudged = work.unjudged(db, device, req, now, task_id=task_id)
     elif req.kind == "run":
@@ -1353,14 +1349,15 @@ def source_max(db: room.Connection, device: UUID) -> int | None:
 
 def impossible(max_mib: int | None, need: int, cpus: int) -> dict[str, Any]:
     """The answer `impossible` with the reason `disk` (module docstring): the disk the size needs and the most the
-    session's device gives one VM, and a message that says what the requester can do."""
+    session's device gives one VM, and a message that says what the requester can do; it says VM, since the start may be
+    that of a work VM or of a test VM."""
     most = "" if max_mib is None else f"; its device gives one VM at most {max_mib // 1024} GiB"
     return {
         "state": IMPOSSIBLE,
         "reason": DISK,
         "need_mib": need,
         "max_mib": max_mib,
-        "message": f"A work VM of {cpus} cores needs {need // 1024} GiB of disk, which no device this session may use"
+        "message": f"A VM of {cpus} cores needs {need // 1024} GiB of disk, which no device this session may use"
         f" can ever hold{most}. Ask for fewer cores.",
     }
 
@@ -1381,7 +1378,7 @@ def waited(max_mib: int | None, need: int, cpus: int, age: timedelta, reason: st
         "reason": WAIT,
         "need_mib": need,
         "max_mib": max_mib,
-        "message": f"A work VM of {cpus} cores waited {int(age.total_seconds())} s for {what} and no device this"
+        "message": f"A VM of {cpus} cores waited {int(age.total_seconds())} s for {what} and no device this"
         " session may use came free. Ask for fewer cores, end work VMs you no longer need, or ask again later.",
     }
 

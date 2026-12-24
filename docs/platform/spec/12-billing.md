@@ -65,6 +65,18 @@ field says USD.
 - The list of the packages is `docs/platform/billing/price-list-2026-12-14.json`: 0.072 USD per package hour, a dedicated Mac at 12 packages (0.864 USD per hour) and at least 24 hours (20.736 USD), tokens and factors unchanged.
   The price (ADR-1085 D11): a Mac mini M6 (CHF 1299 = USD 1511.78 at 1.1638) and a year of electricity (613.2 kWh at CHF 0.265 = CHF 162.50 = USD 189.12) cost USD 1700.89; over the 26280 package-hours of a year at 25 % utilisation that is 0.0647, divided by 0.9 for the 10 % referral 0.0719, rounded up to 0.072 (check: 26280 × 0.072 × 0.9 = 1702.94).
   It names no `valid_from`: no hub puts it in force, which stays a separate order.
+- `docs/platform/billing/price-list-2026-12-22.json` is that list with every model the example catalog
+  (`contracts/model-catalog.example.json`, the hub's catalog of a release) offers through DFX access and that list
+  lacked, each at the catalog's price: the two models of 2026-12-22, `claude-opus-5-6` and `claude-sonnet-5-6` (the
+  provider's list prices, the same as their 5.5 models), and ten older models of `access.subscription.allowed`
+  (`claude-fable-5-1`, `claude-fable-5`, `claude-opus-5`, `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`,
+  `claude-opus-4-5`, `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-haiku-4-5`), so `price-list add` takes it
+  (`missing_models` finds none; the list of 2026-12-14 lacks twelve).
+  Everything else is as 2026-12-14, also the prices of the models it kept, where they differ from the catalog, and it
+  names no `valid_from` either (test
+  `test_the_list_of_2026_12_22_lacks_no_dfx_model_and_prices_the_added_ones_as_the_catalog`).
+  Billing is off and no list is in force: this list is added only with the owner's order to switch billing on, or
+  where a list is already in force; a release of the catalog adds no list.
 - Real cost and computed cost stay apart (owner decision of 2026-12-14): not charged never means not computed.
   The real cost is the charge against the credit above (an M6 Lima VM: packages × `per_package_hour`; a dedicated Mac: `mac_packages` × `per_package_hour`; an M5 Lima VM and every org device: 0).
   The computed cost is the USD equivalent at the market prices (`hub.market_price`, ADR-477 section 7) that `agent_hub.consumption.outbox` records for every valid `runtime` item of every device, class and VM kind, charged or not.

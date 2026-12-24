@@ -248,6 +248,7 @@ The review follows item 4:
    A newer well-formed second-run comment with `blocks_merge` false clears that.
    A comment that does not parse, whose declaration or human record is invalid (including a missing prompt or a missing record), whose visible sentence does not match `blocks_merge`, whose pass-run titles do not name one shared non-empty model, or whose `blocks_merge` is not that boolean paired with a counted `defects`,
    does not clear an older blocking comment and does not itself return the pull request to draft.
+   While the switch `finding_classes` is on, as on agent.dfx.swiss, that block names the integer `merge_blockers`, equal to `defects`, and no `blocks_merge` key: read `blocks_merge` true as `merge_blockers` >= 1 and false as `merge_blockers` 0 ([Review completion](a38.md#review-completion), [ADR-2294](platform/adr/2294-three-classes-of-finding-and-the-merge-condition.md)).
    The guard does not judge that model name and does not keep a list of names.
    Two review comments are required before Ready.
    Absence of a well-formed second-run comment fails Ready with `second review comment missing`.
@@ -309,6 +310,9 @@ The workflow for a head that only refreshes screenshot baselines after both revi
 7. The light checks of the new head must run and pass, as for every head (next section).
 
 The carry ends with the next push: a head with new baselines needs a new visual review, and a head with any other change needs both code reviews.
+
+While the hub's switches `pull_records` and `pull_records_visual_review` are on, the review session gives its verdict with `review.verdict` and the field `visual` that `agent a38 visual-record` prints, and the hub stores it as a record of kind `visual_review`; the comment of step 5 is still posted.
+While `records_decide` and `pull_records_visual_review` are on, the record alone counts: the hub refuses the comment (`visual_recorded`), and step 6 reads the newest record of the two heads instead ([pull-request-records.md](platform/pull-request-records.md#the-visual-review-as-a-record)).
 
 #### Starting the light checks of a carried head
 

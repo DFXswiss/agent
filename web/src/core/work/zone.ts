@@ -46,10 +46,43 @@ export function zoneRefused(error: unknown): boolean {
 
 /** The zones the hub refused at `/tz` in this page (`markRefused`): it answered for the UTC day instead. */
 const REFUSED = new Set<string>();
+/** Who is told of a newly refused zone (`onRefused`), and how many zones were refused (`refusedCount`). */
+const LISTENERS = new Set<() => void>();
+let refusals = 0;
 
-/** Remembers that the hub refused `zone` and answered the read again for the UTC day (WM-11). */
+/** Remembers that the hub refused `zone` and answered the read again for the UTC day (WM-11); a zone refused for the
+ *  first time is told to the listeners (`onRefused`). */
 export function markRefused(zone: string): void {
+  if (REFUSED.has(zone)) return;
   REFUSED.add(zone);
+  refusals += 1;
+  for (const listener of LISTENERS) listener();
+}
+
+/** Listens for a newly refused zone (the form of `useSyncExternalStore`); returns the end of the listening. */
+export function onRefused(listener: () => void): () => void {
+  LISTENERS.add(listener);
+  return () => {
+    LISTENERS.delete(listener);
+  };
+}
+
+/** How many zones the hub refused in this page (the snapshot of `onRefused`). */
+export const refusedCount = (): number => refusals;
+
+/**
+ * Whether a read names the browser's own zone (WM-25a): the zone the browser reports has the hub's form (`ZONE`) and
+ * the hub did not refuse it. Only then is a day the hub evaluates the day of the browser's clock, which the table shows;
+ * else `browserZone` names UTC or the hub reads for the UTC day.
+ */
+export function ownZone(reported: () => unknown = reportedZone): boolean {
+  let name: unknown;
+  try {
+    name = reported();
+  } catch {
+    return false;
+  }
+  return typeof name === 'string' && ZONE.test(name) && !REFUSED.has(name);
 }
 
 /**

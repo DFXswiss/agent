@@ -131,6 +131,35 @@ export function releaseText(pull = 2274, change: Record<string, string> = {}): s
 
 export const requestIdOf = async (text: string): Promise<string> => toHex(await sha256(utf8(text)));
 
+export const COMMIT = '0123456789abcdef0123456789abcdef01234567';
+export const BASE = 'fedcba9876543210fedcba9876543210fedcba98';
+
+/** A production deploy request of the gate (`dfx-deploy-approval-v1`, ADR-849 section 3.3) in its order, valid from
+ *  one hour before `NOW` for 24 hours, with lines replaced by `change` (`null` drops a line). */
+export function approvalText(change: Record<string, string | null> = {}, artifacts = ['source']): string {
+  const head: Record<string, string | null> = {
+    repository: 'example-org/service',
+    environment: 'prd',
+    branch: 'main',
+    target: 'host-a/api/service',
+    commit: COMMIT,
+    base: BASE,
+    rollback: 'no',
+  };
+  const tail: Record<string, string | null> = {
+    issued: '2026-12-19T09:00:00Z',
+    'not-after': '2026-12-20T09:00:00Z',
+    nonce: '9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f',
+  };
+  const lines = (fields: Record<string, string | null>) =>
+    Object.entries({ ...fields, ...Object.fromEntries(Object.entries(change).filter(([key]) => key in fields)) })
+      .filter(([, value]) => value !== null)
+      .map(([key, value]) => `${key} ${value}`);
+  return ['dfx-deploy-approval-v1', ...lines(head), ...artifacts.map((item) => `artifact ${item}`), ...lines(tail)]
+    .join('\n')
+    .concat('\n');
+}
+
 /** A header of `kind` for the target. */
 export function header(kind: EntryHeader['kind'], meta: Record<string, string>, target = TARGET): EntryHeader {
   return { v: 1, id: uuid7(NOW), target, kind, ts: '2026-12-19T09:00:05.000Z', meta, enc_alg: ENC_ALG };

@@ -78,6 +78,16 @@ The write log's first rows of the two routes of placed work VMs (ML-18, second p
 `20261222222426_work_placement`) wait the same way; the routes write no audit row of their own (their record is
 `hub.work_placement` with its history).
 
+So do the write log's first rows of the four `POST` routes of the guest's own link to the hub (ML-06, first part;
+`GUEST_LINK_ROUTES`: `POST /v1/device/guest-links`, `.../end`, `POST /v1/guest/enroll` and `/health`, the check
+widened in migration `20261223113814_guest_link`); the routes write no audit row of their own (their record is
+`hub.guest_link` with the history of its enrollment).
+
+The write log's first rows of the report of a build of an image and of the operator's order of one (ADR-2020 D-2020-8,
+ML-05; `IMAGE_ROUTES`: `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds`, the check
+widened in migration `20261223114500_vm_images`) wait the same way; the routes write no audit row of their own (their
+record is `hub.vm_image_build` and `hub.vm_image` with their history).
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
 """
@@ -136,7 +146,26 @@ CI_PLACEMENT_ROUTES = tuple(
 `20261222210500_audit_wait_ci_placement`): no row of their own, only their write log rows wait here."""
 WORK_PLACEMENT_ROUTES = (("POST", "/v1/device/work-placements/report"), ("POST", "/v1/device/work-placements/cancel"))
 """The routes of placed work VMs whose write log rows wait here (ML-18, second part; `agent_hub.workplace.routes`)."""
-ROUTES = (ROUTE, HEAD_READ_ROUTE, *LAUNCHER_ROUTES, *CI_PLACEMENT_ROUTES, *WORK_PLACEMENT_ROUTES)
+GUEST_LINK_ROUTES = (
+    ("POST", "/v1/device/guest-links"),
+    ("POST", "/v1/device/guest-links/end"),
+    ("POST", "/v1/guest/enroll"),
+    ("POST", "/v1/guest/health"),
+)
+"""The routes of the guest's own link to the hub whose write log rows wait here (ML-06, first part;
+`agent_hub.guestlink.routes`, migration `20261223113814_guest_link`)."""
+IMAGE_ROUTES = (("POST", "/v1/device/image-builds/{id}/report"), ("POST", "/v1/platform/image-builds"))
+"""The routes of the images of the VMs whose write log rows wait here (ADR-2020 D-2020-8, ML-05; `agent_hub.images`,
+migration `20261223114500_vm_images`)."""
+ROUTES = (
+    ROUTE,
+    HEAD_READ_ROUTE,
+    *LAUNCHER_ROUTES,
+    *CI_PLACEMENT_ROUTES,
+    *WORK_PLACEMENT_ROUTES,
+    *GUEST_LINK_ROUTES,
+    *IMAGE_ROUTES,
+)
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""
 _ACTIONS = sorted(

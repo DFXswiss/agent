@@ -130,8 +130,6 @@ def test_up_to_date_touches_nothing(store_dsn: str, start_github: Any, tmp_path:
         assert op.state == "succeeded", op.answer
         assert op.result is not None
         assert (op.result["up_to_date"], op.result["conflicts"], op.result["files"]) == (True, [], 0)
-        assert op.checked is not None
-        assert op.checked["data"]["public"] is False  # ADR-552: a private repository keeps its tests in the work VMs
         assert not root_of(r, sid).exists()
         assert await prep_of(r, sid) is None
         params = {"repo": REPO, "branch": "feature", "message": "Merge.", "merge": True}
@@ -161,6 +159,9 @@ def test_workspace_protection(store_dsn: str, start_github: Any, tmp_path: Path)
         assert "README.md" in message
         assert "extra.txt" in message
         assert "discard: true" in message
+        # ADR-084, KOR-48: deleting uncommitted work needs the person's agreement, asked as a reserved approval
+        agreed = "only after the person agreed to drop them: ask with human.approval and the reason reserved_approval"
+        assert agreed in message
         assert (root / "README.md").read_text() == "mine\n"  # nothing replaced
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1, "discard": True})
         assert op.state == "succeeded", op.answer

@@ -3,10 +3,13 @@
 
 The hub sends them in the field `decisions` of `GET /v1/device/state` (`agent_hub.device.decisions`): `vm_size`
 `{cpus, memory_mib, disk_gib}`, `idle` `{session_s, vm_s, workvm_s, workvm_keep_stopped_s, browser_s, mac_s,
-mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`, `workvm` `{max_size}`, `context` `{interval_s,
-workspace_mib, transcript_mib, wait_s}`, `log_max_mib`, `browser` `{live_max_kbps, search_url}`,
-`guest_operator_root` and `default_models` `{opus, sonnet}` (the first program's default models, decisions/CLI-355.md
-decision 9; `agent_runner.sessions.start.model_body`). The device holds no default for any of them: `require(field)`
+mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`, `workvm` `{max_size,
+max_size_by_person}`, `context` `{interval_s, workspace_mib, transcript_mib, wait_s}`, `log_max_mib`,
+`browser` `{live_max_kbps, search_url}`, `guest_operator_root`, `default_models` `{opus, sonnet}` (the first program's
+default models, decisions/CLI-355.md decision 9; `agent_runner.sessions.start.model_body`) and `model_guest_changes`
+`{model_id: change}` (the guest change
+a VM's golden must hold for the first program to know a model, the amendment of decision 9 of 2026-12-23; one leaf,
+the whole object, `{}` when no model needs one). The device holds no default for any of them: `require(field)`
 names the value of the last verified device state, by its dotted name (`idle.session_s`), and raises `DecisionMissing`
 (`decision_missing <field>`) when the hub named none - for the whole section (`decision_missing decisions`: no device
 state yet, or one without the field from an older hub) or for one leaf. A value outside the form the hub's contract
@@ -35,6 +38,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from agent_guest import contract_version
 from agent_runner.errors import RunnerError
 
 FIELD = "decisions"
@@ -79,6 +83,7 @@ LEAVES: Mapping[str, Leaf] = {
     "pool.session": _integer(0, 1),
     "pool.workvm": _integer(0, 16),
     "workvm.max_size": _integer(1, 16),
+    "workvm.max_size_by_person": Leaf("boolean"),
     "context.interval_s": _integer(30, 86_400),
     "context.workspace_mib": _integer(0, 999_999_999),
     "context.transcript_mib": _integer(1, 999_999_999),
@@ -89,6 +94,7 @@ LEAVES: Mapping[str, Leaf] = {
     "guest_operator_root": Leaf("boolean"),
     "default_models.opus": Leaf("model_id"),
     "default_models.sonnet": Leaf("model_id"),
+    "model_guest_changes": Leaf("model_changes"),
 }
 """Every leaf the device reads, with the form of the contract (`contracts/api/device-state.response.json`)."""
 TOGETHER = (
@@ -99,6 +105,8 @@ TOGETHER = (
 program's default models are its Opus and its Sonnet model, never one alone (decisions/CLI-355.md decision 9)."""
 _MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model ID of the contract (`contracts/common.json#/$defs/model_id`)."""
+MODEL_CHANGES_MAX = 64
+"""The most models `model_guest_changes` names (the contract's `maxProperties`)."""
 
 
 class DecisionMissing(RunnerError):
@@ -117,6 +125,18 @@ def _fits(leaf: Leaf, value: object) -> bool:
         return type(value) is int and leaf.low <= value <= leaf.high
     if leaf.kind == "model_id":
         return isinstance(value, str) and _MODEL_ID_RE.fullmatch(value) is not None
+    if leaf.kind == "model_changes":
+        return (
+            isinstance(value, Mapping)
+            and len(value) <= MODEL_CHANGES_MAX
+            and all(
+                isinstance(model, str)
+                and _MODEL_ID_RE.fullmatch(model) is not None
+                and isinstance(change, str)
+                and contract_version.NAME_RE.fullmatch(change) is not None
+                for model, change in value.items()
+            )
+        )
     return isinstance(value, str) and search_url(value)
 
 

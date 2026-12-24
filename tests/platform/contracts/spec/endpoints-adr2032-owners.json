@@ -1,0 +1,37 @@
+{
+  "description": "Endpoints of ADR-2032 package S3b: an organization's request of the mapping of a GitHub owner, its confirmation by a platform operator and its end (03-api.md section 4.17).",
+  "rights": [
+    "org:admin",
+    "platform:operator",
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/github-owners/{owner}",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.17"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/github-owners/{owner}/confirm",
+      "rights": [
+        "platform:operator"
+      ],
+      "section": "4.17"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/orgs/{org}/github-owners/{owner}",
+      "rights": [
+        "user"
+      ],
+      "section": "4.17"
+    }
+  ]
+}

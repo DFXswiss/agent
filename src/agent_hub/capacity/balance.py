@@ -24,7 +24,8 @@ after it; while it rests it counts on no device.
 6. both devices announced `capacity.move` (`room.for_moves`), the target is one of the scheduler's eligible
    candidates for the task (organization, keys, credit, model, program, minimum runner version, fresh load score,
    no strain point of its own: `room.plan`) and has room for the task beside everything booked there (`room.pick`'s
-   test, `room.has_room` with `room.booked_mib`).
+   test, `room.has_room` with `room.booked_mib` and, with the switch `central_images` on, the RAM of the live image
+   builds read again under the lock, `room.with_image_memory`).
 
 **When it moves - never oscillating** (`improves`): only when the target's share once it takes the session is
 strictly smaller than the source's share now (`occupancy.after(target) < source / weight`). For equal devices that is
@@ -209,11 +210,14 @@ def consider(
     if not _movable(connection, task_id, session_id, now):
         return False
     counted = fleet(connection, devices, locked=True)
-    pairs = [
+    kept = [
         (placement, item)
         for placement, item in zip(chosen.candidates, chosen.judged, strict=True)
         if placement.device_id in counted.units
     ]
+    # the plan judged its candidates before the lock: the image builds' RAM is read again under it, as the bookings
+    fresh = room.with_image_memory(connection, [item for _placement, item in kept])
+    pairs = [(placement, item) for (placement, _plan), item in zip(kept, fresh, strict=True)]
     # weighed over the source and its targets only, as the scheduler weighs the candidates of one decision
     current = scoped(counted, devices, [source.device_id, *(placement.device_id for placement, _item in pairs)])
     pairs.sort(key=lambda pair: current.order_key(pair[0].device_id))

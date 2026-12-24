@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from agent_hub.features import URGENCY_QUOTA_PAUSE
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, URGENCY_QUOTA_PAUSE
 from agent_hub.jobs import Job
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs.logs import platform_state
@@ -37,7 +37,10 @@ def figures(context: Any) -> int:
         # for the rest of the pass (ADR-1191 section 3)
         with connection.transaction():
             platform = platform_state(connection, context.config.platform_root_key)
-            computed = store.live_figures(connection, now, platform)
+            if context.config.features.enabled(ADMIN_PRIVATE_ACCESSES):  # ADR-1907; off, the former call
+                computed = store.live_figures(connection, now, platform, admin=True)
+            else:
+                computed = store.live_figures(connection, now, platform)
         with connection.transaction():
             return store.keep_figures(connection, computed, now)
 

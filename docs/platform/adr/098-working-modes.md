@@ -197,6 +197,8 @@ The rule of §2 (a mode whose direct needs are off is refused with
   comments, mails or the model's own idea therefore never switches a mode on.
   When the wish is unclear (which mode,
   which settings), the session asks with `human.question`.
+  Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): the refusal now tells the session to work on without the mode and to name in its last answer, as a remaining point, that a person switches it on in the task page
+  (`agent_runner.modes.op_prechecks.NOT_INSTRUCTED`); an unclear wish the session decides from the words of the instruction and the catalogue, switching on only a mode whose request it can quote, and `mode_needs` no longer sends it to ask (`agent_runner.modes.executors`).
 - **Agents that run inside a platform session** (the main orchestrator on platform hardware, ADR-082 §6) are
   sessions: the hub refuses `PUT /v1/tasks/{id}/modes/…` from an agent whose pairing belongs to a session
   (`mode_needs_instruction`), so they use `task.mode` with the quote like every session.

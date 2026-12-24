@@ -1,10 +1,13 @@
 """U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each, their task
 links (`timing_links`) and 500,000 changes, a reader who ignores 500 of them; the p95 of 200 calls of each read route
 (the list with `task=none`, the ignore list and the feed with `ignored=0` and `ignored=1` included) stays below 100 ms
-in the hub's process, on a real PostgreSQL. Each call is a member's signed request through the hub app, as the route
-tests make it: the signature and rights check, the worker thread, the read audit, the statement and the JSON encoding
-of the answer are all inside the measured time (the client's contract validation of the answer is not, it is no part
-of the hub)."""
+in the hub's process, on a real PostgreSQL. Each pull request has a stored decision (`hub.core_pull_decision`), which
+one pull request reads by its key while `pull_decision_read` and `e93_agent_db_authority` are on, as in the test hub,
+and four A38 review comments; every seeded task has main and subagent sessions. Every single request of one pull
+request stays below 100 ms as well.
+Each call is a member's signed request through the hub app, as the route tests make it: the signature and rights
+check, the worker thread, the read audit, the statement and the JSON encoding of the answer are all inside the
+measured time (the client's contract validation of the answer is not, it is no part of the hub)."""
 
 from __future__ import annotations
 
@@ -31,7 +34,16 @@ CHANGES, IGNORED = 10, 10
 `ignores.IGNORE_MAX`)."""
 LATE_MS = 100_000_000
 """The changes of the ignored pull requests come after every other one (the worst case of the feed of only them)."""
+OLD_CHECKS = 10
+"""Checks of an older head of each pull request (500,000 rows of `hub.core_check` beside the 20 of the current head per
+repository): one pull request reads the 20 of its head among them by the index of its key."""
+REVIEWS, MAINS, SUBAGENTS = 4, 4, 2
+"""A38 review comments per pull request (two of each run, 200,000 rows in all, `hub.core_review`), main sessions per
+seeded task (the newest still working while the task is open, 8,000 rows) and subagent sessions per main session
+(16,000 rows, `hub.session`): the `living` probe of the responsible task reads real sessions."""
 P95_SECONDS = 0.100
+SLOWEST_SECONDS = 0.100
+"""Every single request of one pull request (owner's rule of ADR-1191: percentiles never excuse a request)."""
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 CLASSES = "ARRAY['waiting','draft','conflict','red','merge_ready','superseded','release']"
 SEED = f"""
@@ -63,6 +75,41 @@ INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)
 SELECT {V7}, %(org)s, %(user)s, p.id, %(now)s FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number <= {IGNORED};
 {LINKS}
 """
+ROUTE_SEED = f"""
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
+SELECT {V7}, %(org)s, r.id, md5(r.id::text || '-' || n) || substr(md5(n::text), 1, 8), 'check_run', 'ci', 'check-' || k,
+  'completed', 'success', 100 + k, %(now)s
+FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n CROSS JOIN generate_series(1, {OLD_CHECKS}) k
+WHERE r.org_id = %(org)s;
+INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers, rule_version,
+  assessed_at, facts_built_at, source_changed_at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.head_sha, CASE WHEN p.merge_ready THEN 'merge' ELSE 'wait' END,
+  CASE WHEN p.merge_ready THEN ARRAY[]::text[] ELSE ARRAY['ci_pending', 'review1_missing'] END, 'mergepolicy/1',
+  %(now)s, %(now)s, %(now)s
+FROM hub.core_pull p WHERE p.org_id = %(org)s;
+INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author, at,
+  read_at)
+SELECT {V7}, %(org)s, p.repo_id, p.number, p.number * 100 + k, CASE WHEN k <= {REVIEWS} / 2 THEN 1 ELSE 2 END,
+  p.head_sha, CASE WHEN k %% 2 = 1 THEN 'defects' ELSE 'no_defect' END, CASE WHEN k %% 2 = 1 THEN 2 ELSE 0 END,
+  'reviewer-' || k, %(now)s - ({REVIEWS} - k) * interval '1 hour', %(now)s
+FROM hub.core_pull p CROSS JOIN generate_series(1, {REVIEWS}) k WHERE p.org_id = %(org)s;
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, ended_at)
+SELECT {V7}, t.id, t.org_id, t.wg_id, t.owner_id, 0,
+  CASE WHEN s = {MAINS} AND t.state <> 'closed' THEN 'working' ELSE 'stopped' END,
+  %(now)s - ({MAINS} - s) * interval '1 day',
+  CASE WHEN s = {MAINS} AND t.state <> 'closed' THEN NULL
+    ELSE %(now)s - ({MAINS} - s) * interval '1 day' + interval '1 hour' END
+FROM hub.task t CROSS JOIN generate_series(1, {MAINS}) s
+WHERE t.org_id = %(org)s AND t.id::text LIKE '01a2742f-%%';
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at, ended_at)
+SELECT {V7}, m.task_id, m.org_id, m.wg_id, m.owner_id, m.id, 1, 'stopped', m.created_at + k * interval '1 minute',
+  m.created_at + k * interval '2 minutes'
+FROM hub.session m CROSS JOIN generate_series(1, {SUBAGENTS}) k
+WHERE m.org_id = %(org)s AND m.depth = 0 AND m.task_id::text LIKE '01a2742f-%%'
+"""
+"""What only this test adds to `SEED` (which the timing tests of the merge decisions and the auto-fix reuse, at the
+volume they were measured at): the older heads' checks, the stored decisions, the review comments and the sessions
+that the statement of one pull request reads."""
 SEEDED = (
     "hub.core_repo",
     "hub.core_branch",
@@ -72,6 +119,9 @@ SEEDED = (
     "hub.task",
     "hub.core_pull_task",
     "hub.core_pull_ignore",
+    "hub.core_pull_decision",
+    "hub.core_review",
+    "hub.session",
 )
 """The tables `SEED` writes (with `timing_links`): `quiet` vacuums and analyzes them as the server's superuser, waits
 for autovacuum and takes a checkpoint before the first timed call. ADR-1191 section 2 measures the hub's own work per
@@ -82,7 +132,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "pulls": ("", {}),
     "pulls of one repository and class": ("", {"repo": "dfxswiss/repo-25", "class": "conflict"}),
     "ignored pulls": ("", {"ignored": "1"}),
-    "pull": ("/dfxswiss/repo-25/500", {}),
+    # 501, not a multiple of `NO_TASK_EVERY`: it has a responsible task, so its statement reads the task's sessions
+    "pull": ("/dfxswiss/repo-25/501", {}),
     "pulls without a task": ("", {"task": "none"}),
     "changes": ("/changes", {}),
     "changes ignored=1": ("/changes", {"ignored": "1"}),
@@ -121,7 +172,7 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
     # clock are more than the 600 a session may make per minute (`agent_hub.http.limits`), so that limit is raised.
     monkeypatch.setitem(limits.PER_MINUTE, "session", ((len(ROUTES) + 1) * CALLS) * 2)
     now = desk.hub.clock()
-    for statement in SEED.split(";"):
+    for statement in (SEED + ";" + ROUTE_SEED).split(";"):
         if statement.strip():
             params = {"org": desk.scene.org, "user": desk.scene.reader.id, "now": now} if "%(" in statement else None
             owner.execute(statement, params)
@@ -134,7 +185,12 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
     assert len(call(desk, *ROUTES["pulls"], contract=True)["pulls"]) == read.PULLS_MAX
     assert {item["class"] for item in call(desk, *ROUTES["pulls of one repository and class"])["pulls"]} == {"conflict"}
     assert len(call(desk, *ROUTES["ignored pulls"], contract=True)["pulls"]) == REPOS * IGNORED
-    assert len(call(desk, *ROUTES["pull"], contract=True)["checks"]) == 20
+    one = call(desk, *ROUTES["pull"], contract=True)
+    assert (len(one["checks"]), len(one["reviews"])) == (20, REVIEWS)
+    assert one["task"] is not None  # its `living` read the newest main session of the task
+    # the test hub has `pull_decision_read` and `e93_agent_db_authority` on: the one statement also reads the stored
+    # decision by its key (501 is of the class `merge_ready`)
+    assert (one["decision"]["verdict"], one["decision"]["on_head"]) == ("merge", True)
     none = call(desk, *ROUTES["pulls without a task"], contract=True)
     assert not none["more"]
     assert {item["task"] is None for item in none["pulls"]} == {True}
@@ -156,4 +212,12 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
     maxima = {name: round(max(values) * 1000, 1) for name, values in durations.items()}
     print("per request, the maximum in ms:", maxima)
     job_summary(f"`routes/test_pulls_read_timing.py` (hub routes), per request the maximum in ms: {maxima}")
+    one_pull = sorted(durations["pull"])
+    print(
+        "pull, median / p95 / slowest in ms:",
+        round(statistics.median(one_pull) * 1000, 1),
+        round(measured["pull"] * 1000, 1),
+        round(one_pull[-1] * 1000, 1),
+    )
     assert all(value < P95_SECONDS for value in measured.values()), measured
+    assert one_pull[-1] < SLOWEST_SECONDS, maxima["pull"]

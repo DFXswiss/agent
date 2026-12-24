@@ -1,7 +1,7 @@
 """GitHub Actions: the logs of failed jobs and the re-run of a run (ADR-552; 03-api.md section 9; 05-runner.md
 section 12.1).
 
-Since ADR-552 the tests of a public repository run only on GitHub's runners. The log of a job needs a sign-in at
+The checks of a public repository's pull request run on GitHub's runners (ADR-552). The log of a job needs a sign-in at
 GitHub (its web page and the log endpoints), and so does a re-run; these two types give a session both with the token
 the platform already uses for the task's GitHub operations.
 

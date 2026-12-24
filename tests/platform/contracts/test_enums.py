@@ -116,6 +116,7 @@ SPEC_OPERATION_ERRORS = (
     " merge_release_base"  # ADR-695 addendum of 2026-12-14 (contracts/changes/MERGE-RELEASE-BASE.md)
     " runner_outdated"  # the hub's compatibility window (contracts/changes/RUNNER-OUTDATED.md)
     " params_lost"  # ADR-538 section 4b point 1, the hand-over of a registration (contracts/changes/ADR-538.md)
+    " question_needs_reason"  # ADR-2194, the question rule (contracts/changes/QUESTION-RULE.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -186,6 +187,7 @@ SPEC_OUTBOX_AUDIT = (
     " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
     " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
+    " session.stopped_early"  # #2194, the early-stop check (contracts/changes/EARLY-STOP.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -266,6 +268,11 @@ report of the device of the hosted orchestrator, which sends higher counters alo
 record with the same bot set the state back to `unchecked`. The read `read.me.telegram` comes from INDEX.json."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
+# ADR-2032 S3a (contracts/changes/ADR-2032-S3a.md): the operator asks the projector to rebuild the GitHub mirror.
+ADR2032_S3A_AUDIT = "ghmirror.rebuild"
+# ADR-2032 S3b (contracts/changes/ADR-2032-S3b.md): an organization asks for a GitHub owner, an operator confirms it,
+# either ends it.
+ADR2032_S3B_AUDIT = "github_owner.request github_owner.confirm github_owner.end"
 # ADR-608: a linked pull request's new conflict, the session told of it, the session started for it.
 ADR608_AUDIT = "pr.conflict"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.
@@ -334,6 +341,8 @@ WM09_AUDIT = "task.due"
 # ADR-906 section 8 (contracts/changes/WM-14.md): an admin saved or archived a rule, a rule's action offered to start
 # an agent on a task, a person answered the offer; the reads come from INDEX.json.
 WM14_AUDIT = "rule.put rule.archive task.offer task.offer_answer"
+# contracts/changes/work-put-versions.md: an admin switched a rule on or off alone
+RULE_SWITCH_AUDIT = "rule.switch"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -468,6 +477,8 @@ SPEC_EVENT_MATRIX = [
     ("milestone.item", "wg", "user", "wg_write"),
     # ADR-906 section 9 (contracts/changes/WM-16b.md)
     ("task.worklog", "wg", "user", "wg_write"),
+    # pull-request-records.md, "The to-do list of a task" (contracts/changes/TASK-TODOS.md)
+    ("task.todo", "wg", "user", "wg_write"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -535,6 +546,7 @@ SPEC_EVENT_KINDS = (
     " pr.fix_instruction"  # ADR-1088 section 10 (contracts/changes/PR-AUTO-FIX.md)
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
+    " task.todo"  # pull-request-records.md (contracts/changes/TASK-TODOS.md)
     " rule.profile"  # ADR-906 section 8 (contracts/changes/WM-14.md)
 )
 
@@ -635,6 +647,9 @@ ADR1516_AUDIT = "org.pull_overview"
 overview."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
+PR_LINK_SAME_AUDIT = "pr.same"
+"""contracts/changes/PR-LINK-SAME.md: a device or a member named the tags of one pull request under several epochs, and
+the hub marked a link with the oldest link of that pull request."""
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
 """A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
 (ADR-1106)."""
@@ -658,6 +673,9 @@ the free subscription quota of its organization was low, and released it."""
 ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
 """The hub decided a case of the moved-target check, or a device reported its answer delivered or a matched turn end
 (ADR-1316 P9b, contracts/changes/ADR-1316-P9b.md)."""
+EARLY_STOP_AUDIT = "session.early_stop session.stopped_early"
+"""The hub decided a case of the early-stop check, or a device reported its continuation delivered or an early stop
+(#2194, contracts/changes/EARLY-STOP.md)."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
@@ -687,6 +705,13 @@ FOLLOW_RETRY_AUDIT = "task.follow_retry"
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
+TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop task.todo_reopen"
+"""A person or a session added a to-do to a task or marked it done, or a person dropped it or opened it again
+(pull-request-records.md, "The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from
+INDEX.json."""
+CI_START_AUDIT = "pr.ci_start"
+"""A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
+(pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

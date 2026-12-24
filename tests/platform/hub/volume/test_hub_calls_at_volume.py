@@ -1,7 +1,7 @@
 """A test that meets the requirement of ADR-1191 section 7 in part: it fails when a single request of a route of its
 table, or a statement behind it, takes longer than 100 ms, measured as section 2 says, at a volume like production's
 (rule E-87). Missing for the whole requirement: a workflow that runs it in CI, on a dedicated runner (CONTRIBUTING);
-the other routes (it measures 10 of the inventory's 519 route rows); a failure for the listed calls (`KNOWN_OVER`
+the other routes (it measures a subset of the inventory's route rows); a failure for the listed calls (`KNOWN_OVER`
 decides no verdict); cold cells with an empty page cache; and the tables its scene leaves empty ("The scene of a call").
 
 **The scene** (`scene.py`): one template task built through the hub's own helpers and copied in SQL to `TASKS` tasks,
@@ -52,6 +52,7 @@ request each, `agent_hub.http.timing`, probed on 2026-12-16), in the order the c
 | V12 | - | as `reader`: `wg`'s tasks by newest activity | `restore_activity`, page |
 | V16 | - | `wg`'s newest tasks (`WG_PAGE`) | `assert_created_page`: copies with histories |
 | V27 | - | the writer's host bridge | - |
+| V33 (2) | operations of `page_session` (`other_device`, made after V16) | `hub.core_repo` (`PAGE_REPOS`) | - |
 | V7 | tasks and sessions in `wg` (`LAST`) | `wg` and its devices | - |
 | all | the presence of every device (`online`) | - | `assert_online` |
 
@@ -73,6 +74,11 @@ of read in `scene.py`, "The copy and how it differs"):
 - V12 and V16: `wg`'s tasks (their pages); on no rows per-task probes for each listed task (`pr_link`, `task_key`,
   `task_mode`, `monitor`, `work_log`; V12 also `task_pin`, and point lookups of `operation` and `agent`).
 - V27: its user; on no rows `host_bridge` and `host_release` per user.
+- V33 (#2279, two rows, `Call.case`): the registration of a `github.create_pull_request` and of a
+  `github.update_pull_request` that changes the text, each naming `pull_page` with the switch `pull_page_link` on (the
+  tests' hub has every feature on): its task and session, and one probe of `hub.core_repo` (`pullpage.COORDINATED`)
+  among `PAGE_REPOS` rows; the task and session are made on `other_device` when the first of these rows is prepared,
+  after V12 and V16 read their pages, so no page they assert changes.
 - V7: `wg` - every device of it (42: the scene's two and the 40 of `scene.fleet`, which carry every session of the
   scene, asserted) with its sessions, its failed starts and the workgroup's VMs (the scheduler,
   `agent_hub.scheduler.load.decide`), the writer's rights; on no rows 20 tables, among them ranges over the
@@ -129,6 +135,7 @@ until the owner decides on it.
 
 **Adding a call** is one row of `CALLS`: its inventory entry, the method and route template as the timing labels the
 request, and how to send it (with an unmeasured preparation where the call needs one, such as a prompt to withdraw).
+Two rows of one route name their case (`Call.case`), which only names the row; the hub's figures are the route's.
 
 Marked `volume`: not collected by the shards or the `timing` parts of the platform suite (`tests/platform/conftest.py`
 deselects it unless `-m` names it); it runs alone with `make platform-volume` (CONTRIBUTING, "Heavy test suites").
@@ -160,6 +167,7 @@ from tests.platform import hub_call_inventory as inventory
 from tests.platform import test_volume_known_over as known_check
 from tests.platform.hub.conftest import HubDatabase, SignedClient
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.tasks.support import Desk
@@ -198,6 +206,23 @@ STARTS_TASKS = starts.TASKS_MAX
 """The tasks V12's page lists (`agent_hub.sessions.starts.TASKS_MAX`)."""
 WG_PAGE = 50
 """The tasks V16 asks for (`limit`)."""
+PAGE_REPO = "invented-org/invented-core"
+"""The listed, coordinated repository of the organization the two rows of #2279 name (`pull_page`)."""
+PAGE_REPOS = 54_001
+"""The rows of `hub.core_repo` among which the two rows of #2279 probe one (F-PR2279 of the inventory): 2,000 listed
+and 2,000 unlisted repositories of the organization, 50,000 of 50 other organizations and `PAGE_REPO`."""
+PAGE_SEED = (
+    "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, unlisted_at, reader, reconcile_seconds, private,"
+    " coordinated) SELECT gen_random_uuid(), CASE WHEN n <= 4000 THEN %(org)s::uuid ELSE o.id END,"
+    " CASE WHEN n <= 4000 THEN 'invented-org/repo-' || n ELSE 'other-org/repo-' || n END, %(now)s,"
+    " CASE WHEN n > 2000 AND n <= 4000 THEN %(now)s ELSE NULL END, 'ok', 60, false, true"
+    " FROM generate_series(1, 54000) AS n"
+    " JOIN (SELECT k, gen_random_uuid() AS id FROM generate_series(0, 49) AS k) AS o ON o.k = n %% 50",
+    "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private, coordinated)"
+    " VALUES (gen_random_uuid(), %(org)s::uuid, %(repo)s, %(now)s, 'ok', 60, false, true)",
+    "ANALYZE hub.core_repo",
+)
+"""`PAGE_REPOS` rows of `hub.core_repo`, written once before the first request of the two rows of #2279."""
 BASELINE_N = 200
 """Statements of each kind of the machine baseline (module docstring, "The machine baseline")."""
 BASELINE_TRIVIAL = "SELECT 1"
@@ -333,6 +358,8 @@ class Bench:
     declared: Declared | None = None
     """The state the reading calls assert before each request, taken after the scene was built (`declare`)."""
     states: Iterator[str] = field(default_factory=lambda: iter(["working", "idle"] * 1000))
+    page_session: str | None = None
+    """The session of the two rows of #2279 (V33): made on `other_device` when the first of them is prepared."""
 
     @property
     def expect(self) -> Declared:
@@ -453,6 +480,33 @@ class Bench:
         item = self.outbox.transition(self.own.origin_seq, self.own.v2_session, next(self.states))
         return self.outbox.push(item, device=device)
 
+    @property
+    def ops(self) -> Ops:
+        return Ops(self.outbox, self.outbox.fleet)
+
+    def page_request(self, op_type: str) -> Any:
+        """The registration of a pull request write that names `pull_page` (#2279), built unmeasured; the first one
+        writes `PAGE_SEED` and makes the rows' own task and session on `other_device` (module docstring, the table)."""
+        if self.page_session is None:
+            values = {"org": self.desk.org, "now": self.desk.hub.clock(), "repo": PAGE_REPO}
+            with self.desk.hub.pool.connection() as connection:
+                for statement in PAGE_SEED:
+                    connection.execute(statement, values if "%(" in statement else None)
+            assert self.one("SELECT count(*) FROM hub.core_repo") >= PAGE_REPOS, "the repositories were not written"
+            _task, self.page_session = self.ops.session(self.desk.scene.other_device)
+        return self.ops.request(
+            self.page_session, op_type, device=self.desk.scene.other_device, pull_page={"repo": PAGE_REPO}
+        )
+
+    def page_create(self) -> Any:
+        return self.page_request("github.create_pull_request")
+
+    def page_update(self) -> Any:
+        return self.page_request("github.update_pull_request")
+
+    def register_page(self, prepared: Any) -> httpx.Response:
+        return self.ops.register(prepared, device=self.desk.scene.other_device)
+
     def queue(self, _prepared: Any) -> httpx.Response:
         return self.writer.get(f"/v1/tasks/{self.template.task}/queue")
 
@@ -492,6 +546,14 @@ class Bench:
     def check_state(self, _prepared: Any, response: httpx.Response) -> None:
         found = len(response.json()["sessions"])
         assert found == self.expect.state_sessions, f"V1 listed {found} sessions, not the batch's"
+        # #2279: measured with the switch `pull_page_link` on (the tests' hub has every feature on)
+        assert response.json()["limits"]["pull_page_link"] is True, "V1 was measured with the page line's switch off"
+
+    def check_page(self, _prepared: Any, response: httpx.Response) -> None:
+        answer = response.json()
+        assert answer["state"] == "accepted", f"V33 (#2279) was not accepted: {answer}"
+        found = answer.get("pull_page", {}).get("prefix", "")
+        assert found.endswith(f"/github/{PAGE_REPO}/pull/"), f"V33 (#2279) named no page address: {answer}"
 
     def check_outbox(self, _prepared: Any, response: httpx.Response) -> None:
         answers = [(item["status"], item.get("error")) for item in response.json()["results"]]
@@ -547,10 +609,17 @@ class Call:
     check: Callable[[Bench, Any, httpx.Response], None] | None = None
     """The answer of each request, checked after its figures are taken (unmeasured): the call took the path its row
     measures, not a refusal or a shorter answer inside a 200 (module docstring, "The measure")."""
+    case: str = ""
+    """The case of a route measured in more than one row (module docstring, "Adding a call"): it names the row only."""
+
+    @property
+    def label(self) -> str:
+        """The route as the hub's timing labels its requests and owns their statements."""
+        return f"{self.method} {self.route}"
 
     @property
     def name(self) -> str:
-        return f"{self.method} {self.route}"
+        return f"{self.label} ({self.case})" if self.case else self.label
 
 
 CALLS = (
@@ -586,6 +655,24 @@ CALLS = (
         check=Bench.check_tasks,
     ),
     Call("V27", "GET", "/v1/me/host", Bench.host, check=Bench.check_host),
+    Call(
+        "V33",
+        "POST",
+        "/v1/device/operations",
+        Bench.register_page,
+        Bench.page_create,
+        check=Bench.check_page,
+        case="creation with pull_page",
+    ),
+    Call(
+        "V33",
+        "POST",
+        "/v1/device/operations",
+        Bench.register_page,
+        Bench.page_update,
+        check=Bench.check_page,
+        case="change of the text with pull_page",
+    ),
     Call("V7", "POST", "/v1/tasks", Bench.new_task, check=Bench.check_new_task),
 )
 """The calls in the order they are measured (`measured_in_order`); V7 is the last row (`LAST`)."""
@@ -673,7 +760,7 @@ class Cell:
         for figures in routes:
             self.requests += figures.count
             self.over += figures.over
-        owned = [s for s in found.statements if s.owner == call.name or s.owner.startswith(f"{call.name} (")]
+        owned = [s for s in found.statements if s.owner == call.label or s.owner.startswith(f"{call.label} (")]
         for statement in owned:
             self.statements += statement.count
             self.statements_over += statement.over

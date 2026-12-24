@@ -22,6 +22,10 @@ Concept: [Idee 32](../KONZEPT.md#k-idee-32),
    That is one bit taken from content and unreliable; dropped.
    Instead Claude Code's own asking tool
    (`AskUserQuestion`), recognized by name, becomes a `human.question` operation.
+   Changed by [ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23), where the switch `work_through` is on: a question to a person names one reason of
+   a closed list, so `AskUserQuestion`, which carries none, is denied for a session whose start held the hub's question
+   rule; and the guest derives one signal from a turn's final text - the kind of an early stop, never the text - which
+   the hub uses to continue the session within a bound.
 5. **Questions count only in the main session's last turn** (design review): an agent that carries on after asking
    starts a new turn, so its earlier question no longer shows; a refused operation counts only when no later operation
    of the same type succeeded.

@@ -9,6 +9,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   `POST /v1/device/requests/{id}/responses` (encrypted response parts; the state changes write `device_request.*`), and
   `PUT /v1/device/contexts/{object}/chunks/{index}` (sealed chunks of a context checkpoint, possibly thousands per
   checkpoint; the commit writes `session.context_saved`, a quota refusal `session.context_refused`, ADR-072),
+  `PUT /v1/subscriptions/{id}/addresses` (the sealed address of a subscription for the members of its organizations,
+  ADR-1892 section 6c: each write appends its rows to `hub.subscription_address` - its own record, append-only for the
+  writer, with the record, the organization, the epoch, the author and the time -, and every client that opens the
+  record writes it again where it is due),
   `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (sealed chunks of a file attached to a prompt, up to
   32 per file; the commit writes `attachment.stored`, ADR-109),
   `POST /v1/device/sessions/{session}/browser/live` (the latest live frame of a watched platform browser, up to five
@@ -44,6 +48,12 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   and reason in `hub.work_placement` (its own record, never deleted, every change of state kept by its history
   trigger), and a target reports every live placement every 30 seconds, so an audit row each would only repeat that
   table;
+* it is a report of a build of an image of the VMs or the operator's order of one (ADR-2020 D-2020-8, ML-05, switch
+  `central_images`): `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds` keep each build's
+  order, state, device, executor, digest and size in `hub.vm_image_build` and each published image in `hub.vm_image`
+  (their own record, never deleted, every change of a build's state and placement and of an image's retirement kept by
+  their history triggers), so an audit row each would only repeat those tables. Their write log rows wait for their
+  place in the chain while another transaction holds the audit lock (`agent_hub.audit.readwait.IMAGE_ROUTES`);
 * it is a step of the operation protocol of a handed-over operation (ADR-538 section 4b): the route of a pre-check, the
   pre-check request, a value of the central executor, a receiver's read and take of it and a request for re-delivery
   (`POST /v1/device/central-checks/route`, `POST /v1/device/central-checks`, `POST /v1/device/central-transfers/answer`,
@@ -59,7 +69,14 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   target, state, cancel, claim time, placement time or VM size in `hub.row_history`), and the controller polls a
   placement every few seconds, so an audit row each would only repeat that table. Their write log rows wait for their
   place in the chain while another transaction holds the audit lock (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`), so
-  no request of them waits.
+  no request of them waits;
+* it is a step of the guest's own link to the hub (ML-06, switch `guest_hub_link`, `agent_hub.guestlink`): a device's
+  request for the link of a work VM it started and its end of the links of a VM it deleted, the guest's one sign-in
+  with its single-use code and its health report (`POST /v1/device/guest-links`, `.../end`, `POST /v1/guest/enroll`,
+  `POST /v1/guest/health`) are kept in `hub.guest_link` (its own record, never deleted, the enrollment and the end
+  kept in `hub.row_history`), and every work VM reports every 30 seconds, so
+  an audit row each would only repeat that table. Their write log rows wait for their place in the chain while another
+  transaction holds the audit lock (`agent_hub.audit.readwait.GUEST_LINK_ROUTES`), so no request of them waits.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -78,12 +95,19 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/launcher/report"),
         ("POST", "/v1/device/work-placements/report"),
         ("POST", "/v1/device/work-placements/cancel"),
+        ("POST", "/v1/device/guest-links"),
+        ("POST", "/v1/device/guest-links/end"),
+        ("POST", "/v1/guest/enroll"),
+        ("POST", "/v1/guest/health"),
+        ("POST", "/v1/device/image-builds/{id}/report"),
+        ("POST", "/v1/platform/image-builds"),
         ("POST", "/v1/device/requests/{id}/responses"),
         ("POST", "/v1/community/join"),
         ("PUT", "/v1/community/read"),
         ("PUT", "/v1/direct-messages/read"),
         ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
         ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
+        ("PUT", "/v1/subscriptions/{id}/addresses"),
         ("POST", "/v1/device/sessions/{session}/browser/live"),
         ("POST", "/v1/device/requests/{id}/picture"),
         ("POST", "/v1/telemetry/ui"),

@@ -9,12 +9,14 @@ import json
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from agent_hub import vm_size
-from agent_hub.billing import prices
+from agent_hub.billing import cli, prices
+from agent_hub.config import HubConfig, parse_model_catalog
 from tests.platform.hub.billing.support import Bill, package_list, price_list
 from tests.platform.hub.orgs.support import new_id
 
@@ -164,6 +166,46 @@ def test_the_list_of_2026_12_14_is_valid_and_names_no_start() -> None:
     # token prices and factors as in the list of 2026-11-24
     assert new["tokens"] == old["tokens"]
     assert prices.runtime_charge(parsed, _held(12), HOUR_MS) == 12 * PER
+
+
+def test_the_list_of_2026_12_22_lacks_no_dfx_model_and_prices_the_added_ones_as_the_catalog() -> None:
+    """The list of 2026-12-14 with every model the example catalog (the hub's catalog of a release) offers through DFX
+    access and that list lacked - `claude-opus-5-6`, `claude-sonnet-5-6` and ten older models: the list lacks no DFX
+    model of the catalog (`cli.missing_models` finds none, so `agent-hub billing price-list add` takes it), and each
+    of the twelve added models stands at its catalog price. The models kept from 2026-12-14 keep their prices, also
+    where the catalog names another price; no start of its own, everything else unchanged."""
+    new = json.loads((REPO / "docs/platform/billing/price-list-2026-12-22.json").read_text(encoding="utf-8"))
+    before = json.loads((REPO / "docs/platform/billing/price-list-2026-12-14.json").read_text(encoding="utf-8"))
+    catalog = json.loads((REPO / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))
+    parsed = prices.parse(new)
+    assert parsed.valid_from is None
+    config = cast(HubConfig, SimpleNamespace(model_catalog=parse_model_catalog(catalog)))
+    assert cli.missing_models(config, parsed) == []
+    added = cli.missing_models(config, prices.parse(before))
+    assert added == sorted(
+        [
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "claude-fable-5-1",
+            "claude-fable-5",
+            "claude-opus-5",
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-opus-4-6",
+            "claude-opus-4-5",
+            "claude-sonnet-5",
+            "claude-sonnet-4-6",
+            "claude-haiku-4-5",
+        ]
+    )
+    assert set(parsed.models) == set(prices.parse(before).models) | set(added)
+    for model in added:
+        assert new["tokens"]["models"][model] == catalog["models"][model]["price_per_mtok"]
+    kept = {key: value for key, value in new["tokens"]["models"].items() if key not in added}
+    assert {**new["tokens"], "models": kept} == before["tokens"]
+    assert {key: value for key, value in new.items() if key not in ("tokens", "note")} == {
+        key: value for key, value in before.items() if key not in ("tokens", "note")
+    }
 
 
 def _scene(bill: Bill, document: dict[str, Any]) -> str:
