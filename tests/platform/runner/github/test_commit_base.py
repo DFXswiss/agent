@@ -74,7 +74,8 @@ def test_a_commit_on_a_branch_another_session_pushed_to_is_refused_until_it_chec
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """Two sessions check out `feature`; the first pushes. The second's commit would undo that push (its workspace
-    lacks the change), with or without `paths`: refused, the branch unchanged; checked out again, it commits on top."""
+    lacks the change), with or without `paths`: refused, the branch unchanged; after the step the refusal names - a
+    checkout of the head by its SHA - it commits on top."""
     github = start_github(world=world())
     feature = repo(github).refs["refs/heads/feature"]
 
@@ -84,12 +85,12 @@ def test_a_commit_on_a_branch_another_session_pushed_to_is_refused_until_it_chec
         (await on(r, second, "feature") / "notes.txt").write_text("from the second\n")
         head = (await made(r, first, "feature"))["commit_sha"]
         await pushed(r, first, "feature", head)
-        said = commit.MOVED.format(branch="feature", head=head, directory=DIR, base=feature)
-        assert await moved(r, second, "feature") == said
+        said = await moved(r, second, "feature")
         assert await moved(r, second, "feature", paths=["notes.txt"]) == said
-        assert "github.checkout with ref feature" in said
+        assert said == commit.MOVED.format(branch="feature", head=head, directory=DIR, base=feature)
+        assert f"github.checkout with ref {head}" in said
         assert repo(github).refs["refs/heads/feature"] == head
-        (await on(r, second, "feature") / "notes.txt").write_text("from the second\n")
+        (await on(r, second, head) / "notes.txt").write_text("from the second\n")
         result = await made(r, second, "feature")
         assert result["parent_sha"] == head
         after = files_of(github, result["commit_sha"])
@@ -179,9 +180,8 @@ def test_a_session_restored_at_the_tip_commits_and_one_restored_behind_it_is_ref
         await pushed(r, sid, "feature", head)
         other = advance(github, "feature", {"other.txt": "pushed elsewhere\n"})
         (root / README).write_text("restored again\n")
-        assert await moved(r, sid, "feature") == commit.MOVED.format(
-            branch="feature", head=other, directory=DIR, base=head
-        )
+        said = await moved(r, sid, "feature")
+        assert said == commit.MOVED.format(branch="feature", head=other, directory=DIR, base=head)
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -234,5 +234,36 @@ def test_a_commit_after_a_rebase_stands_on_the_new_head(store_dsn: str, start_gi
         fork = github.double.world.repo("octo-user", "hello-mine")
         assert fork is not None
         assert fork.objects.commit(later["commit_sha"]).parents == (head,)
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK), token=READER)
+
+
+def test_the_step_of_the_refusal_reaches_a_fork_branch_through_the_repository(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """On the fork route the branch is in the fork, which a checkout of the repository cannot name by the branch; the
+    head the refusal names is a commit of the fork network, which the repository answers by its SHA (the double shares
+    the fork's objects with it, as GitHub's network does). Checked out so, the next commit to the fork branch passes."""
+    github = start_github(world=reader_world())
+    main = repo(github).refs["refs/heads/main"]
+
+    async def body(r: R10) -> None:
+        first, second = await r.session(1), await r.session(2)
+        branched = await r.run(first, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"})
+        assert branched.state == "succeeded", branched.answer
+        (await on(r, first, "main") / README).write_text("from the first\n")
+        (await on(r, second, "main") / "notes.txt").write_text("from the second\n")
+        head = (await made(r, first, "work"))["commit_sha"]
+        await pushed(r, first, "work", head)
+        said = await moved(r, second, "work")
+        assert said == commit.MOVED.format(branch="work", head=head, directory=DIR, base=main)
+        (await on(r, second, head) / "notes.txt").write_text("from the second\n")
+        result = await made(r, second, "work")
+        assert result["parent_sha"] == head
+        fork = github.double.world.repo("octo-user", "hello-mine")
+        assert fork is not None
+        files = fork.objects.files(fork.objects.commit(result["commit_sha"]).tree)
+        assert fork.objects.blob(files[README].sha) == b"from the first\n"
+        assert fork.objects.blob(files["notes.txt"].sha) == b"from the second\n"
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK), token=READER)

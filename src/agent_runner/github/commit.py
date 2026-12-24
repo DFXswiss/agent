@@ -214,8 +214,9 @@ MERGE_OUTDATED = (
 )
 MOVED = (
     "The branch {branch} is at {head} at GitHub, but the workspace directory {directory} stands on {base}: a commit"
-    " would undo the commits in between, so nothing was written. Next step: copy your changes aside, check the branch"
-    " out again (github.checkout with ref {branch}) and make them there; github.checkout replaces the directory."
+    " would be built against a head the workspace does not hold, so nothing was written. Next step: copy your changes"
+    " aside, check that head out (github.checkout with ref {head}) and make them there; github.checkout replaces the"
+    " directory."
 )
 
 
@@ -369,8 +370,10 @@ async def on_base(
     log: Callable[[str], None] | None,
 ) -> None:
     """The branch's `head` at GitHub must be a commit the session's workspace directory stands on (module docstring,
-    step 1; `gittree.stands_on`), else `non_fast_forward` before anything is written: the commit would undo the
-    commits in between. Without a recorded state of the directory the commit goes on, with a log line. A merge commit's
+    step 1; `gittree.stands_on`), else `non_fast_forward` before anything is written: the commit would be built against
+    a head the workspace does not hold. A checkout of that head by its SHA (the step the refusal names) records it as
+    the directory's base on both routes, also for a commit of a fork (GitHub answers it through the repository by its
+    SHA). Without a recorded state of the directory the commit goes on, with a log line. A merge commit's
     workspace stands on its preparation's head (`merge_outdated` else); the parent of a branch that does not exist yet
     (`named` false) is the checkout's commit itself."""
     if prep is not None:
