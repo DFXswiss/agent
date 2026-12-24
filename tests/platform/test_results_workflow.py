@@ -392,6 +392,39 @@ def test_a_commit_that_is_not_on_develop_is_refused(tmp_path: Path, origin: dict
 
 # --- the job `enter` ------------------------------------------------------------------------------------------------
 
+
+def read_blob(repo: Path) -> tuple[subprocess.CompletedProcess[str], str]:
+    output = repo / "output"
+    output.touch()
+    env = {"RESULTS": RESULTS, "GITHUB_OUTPUT": str(output)}
+    done = bash(step("enter", "The result file the pull request replaces")["run"], repo, env)
+    return done, output.read_text(encoding="utf-8")
+
+
+def test_the_blob_is_the_one_of_the_committed_result_file(tmp_path: Path) -> None:
+    file = tmp_path / RESULTS
+    file.parent.mkdir(parents=True)
+    file.write_text(f"{HEADER}\n", encoding="utf-8")
+    git(tmp_path, "init", "--quiet")
+    git(tmp_path, "add", RESULTS)
+    git(tmp_path, "commit", "--quiet", "-m", "results")
+    blob = git(tmp_path, "hash-object", RESULTS)
+    # the file of the commit counts, not the one in the directory
+    file.write_text("changed\n", encoding="utf-8")
+    done, output = read_blob(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert output == f"blob={blob}\n"
+
+
+def test_a_blob_git_cannot_name_fails_the_step(tmp_path: Path) -> None:
+    git(tmp_path, "init", "--quiet")
+    git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "no result file")
+    done, output = read_blob(tmp_path)
+    assert done.returncode != 0
+    assert RESULTS in done.stderr
+    assert output == ""
+
+
 FAKE_ENTRY = """import json, sys
 with open("call", "w") as call:
     json.dump(sys.argv[1:], call)

@@ -146,7 +146,11 @@ jobs:
           persist-credentials: false
       - name: The result file the pull request replaces
         id: blob
-        run: echo "blob=$(git rev-parse "HEAD:$RESULTS")" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          # assigned first: a failure inside `echo` would not fail the step
+          blob=$(git rev-parse "HEAD:$RESULTS")
+          echo "blob=$blob" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
