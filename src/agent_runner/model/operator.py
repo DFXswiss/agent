@@ -34,13 +34,15 @@ runner log and the metrics.
 - **Shared subscriptions** (KOR-69, ADR-090 section 3): further Claude subscriptions of users that the desired state
   lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`) - **only the
   records an access order of this device names** (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5)
-  **and the records its live sessions are bound to** (the gateway of such a session holds the record's token, so
-  its sealed use is checked for as long as it does - also without an order): a listed record nobody is ordered onto
-  and no session runs on is never opened. The record is fetched and verified like every record of its
-  owner (`credentials.subscriptions`) and used only for a session of an organization that both the hub releases it
-  for - `orgs` of its row, the one rule of the hub's list and of the placement (ADR-788; a row without valid `orgs`
-  releases nothing for a new session, `Pool.former`) - and its **sealed** `use` allows - `orgs` names it, or `pool`
-  and the owner holds the platform role `operator` while the organization may use the operator's pool by the rule of
+  **and the records its live sessions are bound to or hold as their installed holder** (`_installed`: the gateway of
+  such a session may hold the record's token - a binding is written before a delivery and proves none, so the holder
+  a session's row keeps counts as well -, and its sealed use is checked for as long as it may - also without an
+  order): a listed record nobody is ordered onto, bound to or holds is never opened. The record is fetched and
+  verified like every record of its owner (`credentials.subscriptions`) and used only for a session of an
+  organization that both the hub releases it for - `orgs` of its row, the one rule of the hub's list and of the
+  placement (ADR-788; a row without valid `orgs` releases nothing for a new session, `Pool.former`) - and its
+  **sealed** `use` allows - `orgs` names it, or `pool` and the owner holds the platform role `operator` while the
+  organization may use the operator's pool by the rule of
   the token files (`allows`). The hub names an organization for the pool only while the verified platform log grants
   it, so an organization the environment list alone grants gets the token files only (ADR-788 section 2 c). A record
   without a token, without a use or that does not open is no entry. A session bound to an entry that is no longer
@@ -272,6 +274,15 @@ class Pool:
     def serves(self, org_id: str | None) -> bool:
         """The organization may use the files or a shared subscription of the pool."""
         return self.allows(org_id) or any(self.allowed(name, org_id) for name in self.shared)
+
+    def releases_nothing(self, org_id: str | None) -> bool:
+        """Every entry of the pool has ended for a session of `org_id`, whichever it may hold: a complete list was read
+        (not `partial`, no row without valid `orgs`) that releases no shared entry for the organization, and the
+        organization may use no token file (`allows`). The verified end for a gateway whose entry is not known (an
+        unknown holder with only its origin on the pool, `model.gateways._origin_ended`); never a guess."""
+        if self.released is None or self.partial or self.unknown or self.allows(org_id):
+            return False
+        return not any(org_id in orgs for orgs in self.released.values())
 
     def allows(self, org_id: str | None) -> bool:
         """The organization may use the pool: by its latest `org_operator_subscriptions` in the verified platform log,
@@ -600,13 +611,6 @@ def _desired(context: Any) -> Mapping[str, Any] | None:
 
     service = running_service(context)
     return None if service is None else service.env.desired
-
-
-def list_absent(context: Any) -> bool:
-    """The desired state carries no list of shared subscriptions (absent, not empty; `listed_shared` None): the hub
-    told nothing about which entry is released, so the evidence to withdraw a holder that is not known is missing
-    (`gateways._list_missing`). The same desired state `refresh_shared` reads (`Pool.released` None after it)."""
-    return listed_shared(_desired(context)) is None
 
 
 def ensure(context: Any, *, held: bool = False) -> Pool | None:

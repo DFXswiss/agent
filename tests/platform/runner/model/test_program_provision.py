@@ -500,6 +500,9 @@ def test_a_renewal_under_the_organizations_order_keeps_the_label_its_start_store
         choice=selection.Choice(access="subscription", model_id="m"), credential={}, stamp=stamp, label="subscription"
     )
     asyncio.run(ordered._resolved(env, desired(), given, found))
+    # the guest confirmed the delivery: the proposed stamp is installed (`sessions.start.Starter._provision`)
+    kept = access.provisions(env.context)
+    kept.stamps[desired().session_id] = kept.proposed.pop(desired().session_id)
     session = SimpleNamespace(id=desired().session_id, model_access="subscription")
     asyncio.run(gateways.taken(env, session, stamp, (desired(), given), None))  # type: ignore[arg-type]
     assert [args[1] for args in remembered] == ["subscription", "subscription"]
@@ -668,8 +671,10 @@ def test_a_renewal_under_the_organizations_order_opens_its_record_in_place(
 
 
 def _switch_env(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
-    """A direct-path environment of a running second-program session (no relay) for the switches below."""
-    from agent_runner.model import gateways  # noqa: PLC0415
+    """A direct-path environment of a running second-program session (no relay) for the switches below. The session
+    was never on the first program's pool: the store keeps no binding and no origin for it
+    (`gateways._pool_evidence`, which a holder that is not known asks)."""
+    from agent_runner.model import gateways, operator  # noqa: PLC0415
 
     async def family(_env: Any, _session: Any) -> str:
         return provision.OPENAI
@@ -677,6 +682,14 @@ def _switch_env(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     async def relayed(_env: Any, _desired: Any) -> bool:
         return False
 
+    async def no_binding(_context: Any, _session_id: str) -> str | None:
+        return None
+
+    async def no_origin(_context: Any, _session_id: str) -> bool:
+        return False
+
+    monkeypatch.setattr(operator, "stored_binding", no_binding)
+    monkeypatch.setattr(operator, "used_pool", no_origin)
     monkeypatch.setattr(ordered, "_relayed", relayed)
     monkeypatch.setattr(gateways, "family_of_session", family)
     env = SimpleNamespace(

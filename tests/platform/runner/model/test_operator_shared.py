@@ -647,8 +647,10 @@ def test_a_waiting_subagent_is_checked_on_the_entry_its_gateway_holds_never_on_i
     it. Its row holds entry `A` (`entry`), or no known holder (`unknown`: a change from `A` to `B` whose delivery was
     never confirmed), and its binding names `B`, whose release stands. The installed `A` is checked
     (`gateways._waiting`): kept while its sealed use allows the organization, taken away once the owner seals a use
-    without it (`ENDED`). An unknown holder is withdrawn (`HOLDER_UNKNOWN`): the guest may still hold `A`, which no
-    check reaches. Red before: the binding `B` was checked, and the subagent kept the token of `A`."""
+    without it (`ENDED`). For an unknown holder the one entry known for it, the bound `B`, is tested; its release
+    stands, so the gateway keeps what it holds (`bound_holder_unknown_kept`): only an order or a verified end of a
+    release takes it away (the owner's decision on #2371). Red before: the binding `B` was checked for the known holder
+    `A`, and the subagent kept the token of `A`."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         context = env.context
@@ -667,14 +669,15 @@ def test_a_waiting_subagent_is_checked_on_the_entry_its_gateway_holds_never_on_i
         async def waits() -> Any:
             return await gateways._without_access(cast(Any, senv), session, order)
 
-        assert await waits() == (gateways.KEEP if holder == "entry" else gateways.HOLDER_UNKNOWN)
+        assert await waits() == gateways.KEEP
         hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [OTHER]}), owner=ALICE, version=2,
                 record_id=held)  # fmt: skip
         await subscriptions.sync_owner(context, ALICE)
         log = context.log.getvalue
         if holder == "unknown":
-            assert await waits() == gateways.HOLDER_UNKNOWN
-            assert f"bound_holder_unknown session_id={SID} seq=2" in log()
+            assert await waits() == gateways.KEEP
+            assert f"bound_holder_unknown_kept session_id={SID} seq=2" in log()
+            assert "shared_release_ended" not in log()
             return
         assert await waits() == gateways.ENDED
         assert f"shared_release_ended session_id={SID} file={name} seq=2" in log()
@@ -751,7 +754,7 @@ def test_what_the_gateway_holds_is_answered_in_one_place(store_dsn: str, kept: s
 
 RESTARTED = [
     ("waiting", "entry", gateways.ENDED),
-    ("waiting", "unknown", gateways.HOLDER_UNKNOWN),
+    ("waiting", "unknown", gateways.ENDED),
     ("waiting", "own", gateways.KEEP),
     ("waiting", "none", gateways.KEEP),
     ("renewal", "entry", gateways.ENDED),
@@ -768,7 +771,7 @@ def test_a_restarted_daemon_without_a_pool_checks_a_held_shared_entry_against_th
     store: the hub's complete list of shared subscriptions is empty now. A session whose row holds the shared entry `A`
     (`entry`), or whose holder is unknown while the store binds it to `A` (`unknown`), makes the pool
     (`operator.ensure`, `gateways._pool_evidence`) and has the list evaluated against `A`: a waiting subagent loses it
-    (`ENDED`; `HOLDER_UNKNOWN` for the unknown holder, `gateways._waiting`), and so does a session without an order
+    (`ENDED`, also for the unknown holder: a verified end, `gateways._waiting`), and so does a session without an order
     (`ENDED` through `bound_target` or `_unknown_bound`). A session that never held a shared entry - its owner's own
     record (`own`) or no known holder and no binding (`none`) - makes no pool and keeps what it holds (`KEEP`). Red
     before: without a pool `_waiting` kept `A`, and the renewal took the path of the owner's own record."""
@@ -799,7 +802,7 @@ def test_a_restarted_daemon_without_a_pool_checks_a_held_shared_entry_against_th
 
 
 @pytest.mark.parametrize("path", ["waiting", "renewal"])
-def test_a_move_off_the_pool_interrupted_before_its_delivery_withdraws_the_session_after_a_restart(
+def test_a_move_off_the_pool_interrupted_before_its_delivery_withdraws_the_session_once_every_release_ended(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
     """Review 2 of #2371 at 1b197332, finding 2, through the real `bind`, `unbind`, `before_delivery` and store: a
@@ -807,9 +810,10 @@ def test_a_move_off_the_pool_interrupted_before_its_delivery_withdraws_the_sessi
     (`_ordered_entry`) and clears its holder before the delivery (`access.before_delivery`); the daemon stops before
     the guest took it, so the guest may still hold `A`. A fresh daemon (no pool, no token directory) whose list of
     shared subscriptions is empty now finds neither holder nor binding, but the session's origin on the pool
-    (`runner.operator_origin`, kept by `unbind`, `operator.used_pool`): it makes the pool and withdraws the session
-    (`HOLDER_UNKNOWN`) while its order waits and without an order. Red before: `_shared_held` was false and the
-    gateway kept `A` (`KEEP`) although its release ended."""
+    (`runner.operator_origin`, kept by `unbind`, `operator.used_pool`): it makes the pool, and since the list releases
+    nothing for the organization any more - a verified end of whatever entry the guest may hold
+    (`operator.Pool.releases_nothing`) - withdraws the session (`ENDED`) while its order waits and without an order.
+    Red before: `_shared_held` was false and the gateway kept `A` (`KEEP`) although its release ended."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         context = env.context
@@ -834,10 +838,10 @@ def test_a_move_off_the_pool_interrupted_before_its_delivery_withdraws_the_sessi
             found = await gateways._without_access(cast(Any, senv), session, orders.parse(given))
         else:
             found = await gateways._subscription_target(cast(Any, senv), session, None)
-        assert found == gateways.HOLDER_UNKNOWN
+        assert found == gateways.ENDED
         assert operator.pool_for(context) is not None
-        line = "bound_holder_unknown" if path == "waiting" else "pool_holder_unknown"
-        assert f"{line} session_id={SID}" in context.log.getvalue()
+        assert f"shared_release_ended session_id={SID}" in context.log.getvalue()
+        assert "holder_unknown_kept" not in context.log.getvalue()
 
     run(store_dsn, body)
 
@@ -920,19 +924,20 @@ def test_a_held_shared_entry_is_kept_while_the_desired_state_carries_no_list(
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("listed", ["absent", "complete"])
+@pytest.mark.parametrize("listed", ["absent", "complete", "ended"])
 @pytest.mark.parametrize("path", ["bound", "origin", "waiting"])
-def test_an_unknown_holder_on_a_running_daemon_is_kept_while_the_desired_state_carries_no_list(
+def test_an_unknown_holder_on_a_running_daemon_is_kept_until_a_verified_end_of_its_release(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, path: str, listed: str
 ) -> None:
-    """Review 2 of #2371 at aadebc80, finding 1, over the real store and the real `refresh_shared`: a running daemon
-    whose pool read the shared entry `A` keeps that pool, and the holder of a subagent's gateway is no longer known (a
-    change whose delivery was not confirmed). The session is still bound to `A` (`bound`), only its origin on the pool
-    is kept (`origin`), or its order waits without an access (`waiting`). While the desired state carries no list of
-    shared subscriptions (`absent`) the evidence is missing: the gateway keeps what it holds (`KEEP`,
-    `pool_unknown_kept`), as a fresh daemon does, and nothing is withdrawn. A complete list that still names `A`
-    (`complete`) withdraws the unknown holder (`HOLDER_UNKNOWN`). Red before: the running daemon withdrew it on all
-    three paths."""
+    """Review 2 of #2371 at aadebc80, finding 1, and the owner's decision on #2371, over the real store and the real
+    `refresh_shared`: a running daemon whose pool read the shared entry `A` keeps that pool, and the holder of a
+    subagent's gateway is no longer known (a change whose delivery was not confirmed). The session is still bound to
+    `A` (`bound`), only its origin on the pool is kept (`origin`), or its order waits without an access (`waiting`).
+    Without an order only a verified end of a release takes the access away: while the desired state carries no list
+    of shared subscriptions (`absent`) and while the complete list still names `A` (`complete`) the gateway keeps what
+    it holds (`KEEP`, `..._holder_unknown_kept`) and nothing is withdrawn; a complete list that releases nothing for
+    the organization any more (`ended`) withdraws it on every path (`ENDED`). Red before: the running daemon withdrew
+    it on all three paths with the list absent, and with a complete list that still named `A`."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         context = env.context
@@ -952,6 +957,8 @@ def test_an_unknown_holder_on_a_running_daemon_is_kept_while_the_desired_state_c
         await access.keep_held(SimpleNamespace(context=context), SID, None)
         if listed == "absent":
             senv.desired = {"subscriptions": {"api": 6}, "sessions": [entry]}
+        if listed == "ended":
+            senv.desired = {"subscriptions": {"api": 6, "shared": []}, "sessions": [entry]}
         found: Any
         if path == "waiting":
             found = await gateways._without_access(cast(Any, senv), session, orders.parse(given))
@@ -959,13 +966,14 @@ def test_an_unknown_holder_on_a_running_daemon_is_kept_while_the_desired_state_c
             found = await gateways._subscription_target(cast(Any, senv), session, None)
         log = context.log.getvalue()
         assert operator.pool_for(context) is pool
-        if listed == "absent":
-            assert found == gateways.KEEP
-            assert f"pool_unknown_kept session_id={SID}" in log
-            assert "holder_unknown" not in log
+        assert "holder_unknown session_id" not in log  # never withdrawn for the unknown holder itself
+        if listed == "ended":
+            assert found == gateways.ENDED
+            assert f"shared_release_ended session_id={SID}" in log
             return
-        assert found == gateways.HOLDER_UNKNOWN
-        assert "pool_unknown_kept" not in log
+        assert found == gateways.KEEP
+        assert f"holder_unknown_kept session_id={SID}" in log
+        assert "shared_release_ended" not in log
 
     run(store_dsn, body)
 
@@ -1021,6 +1029,63 @@ def test_a_token_that_lapses_while_the_refresh_reads_another_record_is_never_han
             await ordered.entry(senv, desired, orders.Order(3, "subscription", orders.SHARED, record))
         assert refused.value.reason == orders.TOKEN_EXPIRED
         assert (name in pool.uses, pool.ended(name, ORG)) == (True, False)
+
+    run(store_dsn, body)
+
+
+def test_a_bound_renewal_decides_on_one_refresh_never_on_two(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2371 at 3ddfc199, finding 1, through the real records, the real `refresh_shared` and the real
+    store: while the renewal of a session bound to the shared entry `A` reads the session's organizations
+    (`hosted.of_session`), another refresh starts with a new list, and the owner has sealed a new version of `A`
+    whose use no longer names the session's organization. That refresh has published its list but not yet read `A`
+    when the organizations are known. `bound_target` reads the organizations before its own refresh and consumes the
+    refreshed pool without an await in between: it waits for the other refresh and decides on one complete view, the
+    ended release (`ENDED`). Red before: it decided on the new list with the former use of `A` and put `A` again."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        name = "sub-" + record
+        rows = [{"subscription_id": record, "owner_id": ALICE, "orgs": [ORG]}]
+        senv = renewing(monkeypatch, context, rows, {"session_id": SID})
+        session = await holding(env, "entry:" + name, depth=1)
+        pool = await operator.refreshed(context)
+        assert pool is not None
+        await operator.bind(context, pool, SID, name)
+        real_entry, real_orgs = operator._shared_entry, hosted.of_session
+        entered, gate, held = asyncio.Event(), asyncio.Event(), [True]
+        second: list[asyncio.Task[None]] = []
+
+        async def at_the_barrier(*args: Any) -> bool:
+            if second and held:
+                entered.set()
+                await gate.wait()
+            return await real_entry(*args)
+
+        async def of_session(found: Any, item: Any) -> frozenset[str]:
+            if not second:
+                hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [OTHER]}), owner=ALICE, version=2,
+                        record_id=record)  # fmt: skip
+                await subscriptions.sync_owner(context, ALICE)
+                new = {"subscription_id": record, "owner_id": ALICE, "orgs": [ORG, OTHER]}
+                senv.desired = {**senv.desired, "subscriptions": {"api": 6, "shared": [new]}}
+                second.append(asyncio.create_task(operator.refresh_shared(context, pool)))
+                await entered.wait()
+            return await real_orgs(found, item)
+
+        monkeypatch.setattr(operator, "_shared_entry", at_the_barrier)
+        monkeypatch.setattr(hosted, "of_session", of_session)
+        decided = asyncio.create_task(gateways.bound_target(cast(Any, senv), cast(Any, session), name))
+        # the other refresh has published its list and waits at the barrier before it reads `A` (the owner's new
+        # version is synced through the real store first, so this waits for the barrier, never for a number of ticks)
+        await asyncio.wait_for(entered.wait(), timeout=30)
+        assert (pool.released, decided.done()) == ({name: frozenset({ORG, OTHER})}, False)
+        held.clear()
+        gate.set()
+        assert await decided == gateways.ENDED
+        await second[0]
+        assert pool.uses[name].orgs == frozenset({OTHER})
+        assert f"shared_release_ended session_id={SID} file={name}" in context.log.getvalue()
 
     run(store_dsn, body)
 

@@ -21,7 +21,8 @@ This is the only way a session of this device gets a model access:
     organization's subscription, `shared`, opened with the organization's key on this device like the organization's
     first-program subscriptions, `_program_org`, ADR-1882 amendment of 2026-12-23);
   * `shared`: only the ordered record is opened for it (`operator.refresh_shared`: besides the ordered records only
-    those a live session is bound to, whose sealed use is checked while it runs); the row of `subscriptions.shared`
+    those a live session is bound to or holds as its installed holder, `operator._installed` - a binding alone proves
+    no delivery -, whose sealed use is checked while its gateway may hold the token); the row of `subscriptions.shared`
     names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
     one of its owner), the sealed use of the record allows that organization, the record verifies and its token is
     current;
