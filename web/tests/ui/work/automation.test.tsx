@@ -870,7 +870,7 @@ describe('a rule archived between the two reads of a full list', () => {
     expect(asked).toEqual({ live: 2, archived: 2 });
   });
 
-  it('reads again at most once, however often the figures differ, and never shows a rule twice', async () => {
+  it('reads again at most once, however often the figures differ, and then shows no list', async () => {
     const t = await world();
     const gone = id(7);
     const asked = interleaved(t, (archived, n) =>
@@ -882,11 +882,57 @@ describe('a rule archived between the two reads of a full list', () => {
         : { rules: [rule(t, id(1)), rule(t, gone)], figures: { enabled: 2, disabled: 0, archived: 0, live: 2 } },
     );
     mount(t, `${org(t)}/all`);
-    await loaded();
-    await waitFor(() => expect(asked).toEqual({ live: 2, archived: 2 }));
+    expect(await screen.findByTestId('automation.org.all.read.failed')).toHaveAttribute(
+      'data-code',
+      'rules_inconsistent',
+    );
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(asked).toEqual({ live: 2, archived: 2 });
-    expect(shown()).toEqual([id(1), gone]);
+    expect(screen.queryAllByTestId('automation.org.all.item')).toHaveLength(0);
+  });
+
+  /** Rule A archived across the first two reads (the live ones read before, the archived ones after), rule B across
+   *  the second two (the archived ones read before, the live ones after): the second pair names neither B row and its
+   *  figures differ again; a third pair, read on request, agrees. */
+  function twoArchives(t: World) {
+    const [a, b] = [id(7), id(8)];
+    const gone = (ref: string) => rule(t, ref, { state: 'archived', archived_at: AT });
+    const three = { enabled: 3, disabled: 0, archived: 0, live: 3 };
+    const two = { enabled: 2, disabled: 0, archived: 1, live: 2 };
+    const one = { enabled: 1, disabled: 0, archived: 2, live: 1 };
+    const asked = interleaved(t, (archived, n) => {
+      if (n === 0)
+        return archived
+          ? { rules: [gone(a)], figures: two }
+          : { rules: [rule(t, id(1)), rule(t, a), rule(t, b)], figures: three };
+      if (n === 1) return archived ? { rules: [gone(a)], figures: two } : { rules: [rule(t, id(1))], figures: one };
+      return archived ? { rules: [gone(a), gone(b)], figures: one } : { rules: [rule(t, id(1))], figures: one };
+    });
+    return { a, b, asked };
+  }
+
+  it('publishes no list whose second reads differ again, says so calmly, and reads it again on request', async () => {
+    const t = await world();
+    const { a, b, asked } = twoArchives(t);
+    mount(t, `${org(t)}/all`);
+    const failed = await screen.findByTestId('automation.org.all.read.failed');
+    expect(failed).toHaveAttribute('data-code', 'rules_inconsistent');
+    expect(failed).toHaveTextContent('The rules changed while they were read');
+    // B is in neither answer of the second pair: no list is shown as complete
+    expect(screen.queryAllByTestId('automation.org.all.item')).toHaveLength(0);
+    expect(asked).toEqual({ live: 2, archived: 2 });
+    fireEvent.click(within(failed).getByTestId('automation.org.all.read.reload'));
+    await waitFor(() => expect(shown()).toEqual([id(1), a, b]));
+    expect(asked).toEqual({ live: 3, archived: 3 });
+  });
+
+  it('says a list it could not read consistently in German', async () => {
+    const t = await world();
+    twoArchives(t);
+    mount(t, `${org(t)}/all`, 'de');
+    expect(await screen.findByTestId('automation.org.all.read.failed')).toHaveTextContent(
+      'Die Regeln haben sich beim Lesen geändert',
+    );
   });
 });
 
