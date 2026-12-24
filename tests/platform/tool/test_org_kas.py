@@ -62,6 +62,8 @@ SECRET = "KASCANARY-org-password-77"
 """The organization's KAS password: only the explicit reveal prints it."""
 SUB = "claude_subscription"
 OTHER_ORG = "01930001-0000-7000-8000-00000000beef"
+BOTH: Json = {"org_kas": True, "org_subscriptions": True}
+"""The switches of a hub with the organization's KAS login on: it needs both (`orgkas.org_kas_on`)."""
 
 
 def _builder() -> v.LogBuilder:
@@ -90,7 +92,8 @@ class Hub:
         self.builder = builder
         self.log = verify_log(builder.entries, v.sig_pk("alice"))
         self.org = self.log.state.org
-        self.features: Json = {"org_kas": True}
+        self.features: Json = dict(BOTH)
+        """The switches of `GET /v1/config`: the organization's KAS login is on exactly while both are on (`on`)."""
         self.keys: dict[int, tuple[bytes, set[str]]] = {}
         """Epoch -> the organization's key and the recipients of the wraps the tool sent for it (`_rotate`): for the
         test's own checks only; a person's keys come from the signed wraps (`Person.org_cred_keys`)."""
@@ -141,6 +144,11 @@ class Hub:
         return max(self.keys, default=0)
 
     @property
+    def on(self) -> bool:
+        """The hub's rule (`agent_hub.credentials.routes.org_kas_on`): both switches on."""
+        return all(self.features.get(name) is True for name in BOTH)
+
+    @property
     def admins(self) -> set[str]:
         """The active admins by the verified log: the hub's right `org:admin`."""
         state = self.log.state
@@ -165,6 +173,8 @@ class Hub:
         if path.startswith("/v1/orgs/") and not (path.startswith(base) and caller.user_id in self.admins):
             raise refused("not_found")
         if path.startswith(f"{base}/kas"):
+            if not self.on:  # the routes answer `404` while either switch is off
+                raise refused("not_found")
             if self.session:
                 raise refused("forbidden", reason="human_only")
             return self._kas(caller, method, path.removeprefix(f"{base}/kas"), body)
@@ -189,7 +199,7 @@ class Hub:
                 raise refused("not_found")
             return {"record": self.own[caller.user_id]}
         if (method, path) == ("PUT", "/v1/me/credentials/kas"):
-            if self.features.get("org_kas"):
+            if self.on:
                 raise refused("forbidden", reason="org_owned")
             self.own[caller.user_id] = body["record"]
             return {"version": body["record"]["header"]["version"]}
@@ -1322,7 +1332,7 @@ def test_credentials_list_keeps_its_rows_when_the_profile_cannot_be_read(
     before = creds.credentials_list(cast(Any, alice))
     assert [row["kind"] for row in before["credentials"]] == ["kas"]
     assert "must_move" not in before["credentials"][0]
-    hub.features = {"org_kas": True}
+    hub.features = dict(BOTH)
     monkeypatch.setattr(alice, "me", failing)
     assert creds.credentials_list(cast(Any, alice)) == before  # the rows of before, nothing raised
     assert reads == ["me"]
@@ -1436,8 +1446,16 @@ def test_every_own_kas_hint_names_a_step_the_caller_can_take(
 # --- the switch off and an older hub ---
 
 
-def test_switched_off_the_tool_behaves_as_before(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
-    hub.features = {}
+OFFS = pytest.mark.parametrize(
+    "off", [{}, {"org_kas": True, "org_subscriptions": False}], ids=["org-kas-off", "org-subscriptions-off"]
+)
+"""The two ways the organization's KAS login is off: `org_kas` off, and `org_kas` on with `org_subscriptions` off - the
+latter behaves exactly as the former (`orgkas.org_kas_on`, the one rule of hub, tool and web)."""
+
+
+@OFFS
+def test_switched_off_the_tool_behaves_as_before(hub: Hub, monkeypatch: pytest.MonkeyPatch, off: Json) -> None:
+    hub.features = dict(off)
     alice = person(hub, "alice")
     written: list[str] = []
 
@@ -1469,7 +1487,7 @@ def test_switched_off_the_tool_behaves_as_before(hub: Hub, monkeypatch: pytest.M
         kas_mailbox.from_kas(cast(Any, alice), dry, cast(Any, None))
     assert named.value.fields["reason"] == "org_kas_off"
     # a hub with the switch on but without the routes (or no admin): a clean `not_found`
-    hub.features = {"org_kas": True}
+    hub.features = dict(BOTH)
     with pytest.raises(PlatformError) as old:
         orgkas.show(cast(Any, person(hub, "bob", role="member")), _args())
     assert old.value.fields["reason"] == "org_kas_missing"
@@ -1617,7 +1635,7 @@ def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_befor
         return real(caller, method, path, body)
 
     monkeypatch.setattr(hub, "call", no_config)
-    hub.features = {"org_kas": True}
+    hub.features = dict(BOTH)
     listed: list[Json] = [{"kind": "kas", "status": "verified", "login": KAS_LOGIN}]
     orgkas.mark_own(cast(Any, alice), listed)
     assert listed == [{"kind": "kas", "status": "verified", "login": KAS_LOGIN}]
@@ -1634,15 +1652,30 @@ def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_befor
 
 @pytest.mark.parametrize(
     "config",
-    [{"features": None}, {"features": ["org_kas"]}, {"features": {"org_kas": "true"}}, {"features": {"org_kas": 1}}],
-    ids=["features-null", "features-list", "org_kas-text", "org_kas-number"],
+    [
+        {"features": None},
+        {"features": ["org_kas"]},
+        {"features": {"org_kas": "true"}},
+        {"features": {"org_kas": 1}},
+        {"features": {"org_kas": True, "org_subscriptions": "true"}},
+        {"features": {"org_kas": False, "org_subscriptions": None}},
+    ],
+    ids=[
+        "features-null",
+        "features-list",
+        "org_kas-text",
+        "org_kas-number",
+        "org_subscriptions-text",
+        "org_subscriptions-null",
+    ],
 )
 def test_a_malformed_switch_never_selects_the_users_own_path(
     hub: Hub, kas_api: KasFake, monkeypatch: pytest.MonkeyPatch, config: Json
 ) -> None:
-    """Only an absent `features`, an absent `org_kas` or `false` is off (`contracts/api/config.response.json`); a
-    present malformed value is `response_invalid` before any owner is chosen: `set-kas` writes no credential and
-    `--from-kas` reaches no provider, although the caller still holds a personal KAS login that would open."""
+    """Only an absent `features`, an absent `org_kas` or `org_subscriptions` or `false` is off
+    (`contracts/api/config.response.json`); a present malformed value of either is `response_invalid` before any owner
+    is chosen: `set-kas` writes no credential and `--from-kas` reaches no provider, although the caller still holds a
+    personal KAS login that would open."""
     alice = person(hub, "alice")
     _own_record(alice, PASSWORD)
     own = hub.own[alice.user_id]
@@ -1662,10 +1695,19 @@ def test_a_malformed_switch_never_selects_the_users_own_path(
     assert hub.calls == [("alice", "GET", "/v1/config")] * 2  # nothing after the switch's read
     assert (kas_api.calls, hub.own[alice.user_id], hub.org_record) == ([], own, None)
     # absent and false stay off: the user's own login as before
-    offs: list[Json] = [{}, {"features": {}}, {"features": {"org_kas": False}}]
+    offs: list[Json] = [
+        {},
+        {"features": {}},
+        {"features": {"org_kas": False}},
+        {"features": {"org_kas": True}},
+        {"features": {"org_kas": True, "org_subscriptions": False}},
+        {"features": {"org_kas": False, "org_subscriptions": True}},
+    ]
     for off in offs:
         config = off
         assert orgkas.org_kas_on(cast(Any, alice)) is False
+    config = {"features": dict(BOTH)}
+    assert orgkas.org_kas_on(cast(Any, alice)) is True
 
 
 def test_a_refusal_of_the_hub_names_its_reason() -> None:
@@ -1954,13 +1996,19 @@ def test_a_transfer_back_after_the_password_changed_writes_nothing_into_the_user
     assert "mailbox" not in _own_body(hub, ada, target)
 
 
+@OFFS
 def test_switched_off_the_takeover_of_the_users_own_subscription_is_the_one_of_before(
-    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+    hub: Hub,
+    kas_api: KasFake,
+    boundary: list[tuple[str, Json, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    off: Json,
 ) -> None:
-    """With `org_kas` off the user's own KAS login takes the user's own subscriptions over as before: no second read of
-    the record before the provider's password changes, the write under the record's current owner without a pinned
-    owner, a mailbox another writer set meanwhile replaced as before, and the answer without any organization field."""
-    hub.features = {}
+    """With `org_kas` off (or on with `org_subscriptions` off) the user's own KAS login takes the user's own
+    subscriptions over as before: no second read of the record before the provider's password changes, the write under
+    the record's current owner without a pinned owner, a mailbox another writer set meanwhile replaced as before, and
+    the answer without any organization field."""
+    hub.features = dict(off)
     alice = person(hub, "alice")
     _own_record(alice, PASSWORD)
     rid = _own_subscription(alice, "cy@example.org")

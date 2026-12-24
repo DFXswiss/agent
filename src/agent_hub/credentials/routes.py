@@ -91,11 +91,12 @@ reads the owner's record of a workgroup when it holds the owner's `CK` (`404 not
 has no record of that workgroup). After a committed change the noticed devices get `credentials {owner_id}`; a write or
 delete writes the account notification `credential_changed` (target `personal_rules`).
 
-**The organization's KAS login (the owner decision of 2026-12-23, ADR-418 and ADR-1892 as amended).** While the switch
-`org_kas` is on, the KAS login is the organization's (`agent_hub.credentials.orgkas`): the routes `/v1/orgs/{org}/kas`
-serve every active admin of the organization (`404 not_found` for anybody else, an unknown or malformed organization,
-and while the switch `org_subscriptions`, whose wraps give the admins the organization's key, is off), and a user's
-`PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned` - a user's record from before stays readable,
+**The organization's KAS login (the owner decision of 2026-12-23, ADR-418 and ADR-1892 as amended).** The
+organization's KAS login is on exactly while both switches `org_kas` and `org_subscriptions` (whose wraps give the
+admins the organization's key) are on (`org_kas_on`); with either off everything is as with `org_kas` off. While it is
+on, the KAS login is the organization's (`agent_hub.credentials.orgkas`): the routes `/v1/orgs/{org}/kas` serve every
+active admin of the organization (`404 not_found` for anybody else, an unknown or malformed organization, and while it
+is off), and a user's `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned` - a user's record from before stays readable,
 deletable and rotated with the user's `CK` until its owner moves it (`POST /v1/orgs/{org}/kas/move`). The reveal route
 admits only the person's own identity, never an agent with its own identity or one paired to a session (`403
 forbidden` with reason `human_only`, the rule of `vnc.human_only`). A write, delete or move by the caller's agent
@@ -265,7 +266,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
     subscription = found_kind == records.SUBSCRIPTION
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
-    if found_kind == records.KAS and context.config.features.enabled(ORG_KAS):
+    if found_kind == records.KAS and org_kas_on(context):
         # the KAS login is the organization's (module docstring): no user stores or replaces one any more
         raise HubError("forbidden", detail={"reason": "org_owned"})
 
@@ -540,11 +541,19 @@ class RevealBody(BaseModel):
     version: Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
 
 
+def org_kas_on(context: HubContext) -> bool:
+    """Whether the organization's KAS login is on: exactly while both switches `org_kas` and `org_subscriptions` are
+    on (module docstring; `org_subscriptions` gives the admins the organization's key). With either off the user's own
+    `kas` record is stored as before and the routes of the organization's login answer `404`."""
+    features = context.config.features
+    return features.enabled(ORG_KAS) and features.enabled(ORG_SUBSCRIPTIONS)
+
+
 def _org_kas(context: HubContext, org: str) -> UUID:
     """The organization of a route of its KAS login: `404 not_found` for a malformed one and while the switch
-    `org_subscriptions` is off (no admin holds the organization's key then)."""
+    `org_subscriptions` is off (no admin holds the organization's key then; the route's `feature` covers `org_kas`)."""
     found = path_id(org)
-    if not context.config.features.enabled(ORG_SUBSCRIPTIONS):
+    if not org_kas_on(context):
         raise HubError("not_found")
     return found
 

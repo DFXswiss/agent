@@ -2,9 +2,9 @@
 
 The KAS login of the mail provider belongs to the organization, not to a person: an organization holds one `kas`
 record sealed under its credential key, which every active admin reads (and the admins' agents, ADR-1892). While the
-hub's switch `org_kas` is on (`features.org_kas` of `GET /v1/config`; a hub without the field counts as off, a
-malformed field is `response_invalid` before any owner is chosen, `org_kas_on`), the
-commands below address that record; while it is off, `credentials set-kas` stores the user's own record exactly as
+hub's switches `org_kas` and `org_subscriptions` are both on (`features` of `GET /v1/config`; a hub without a field
+counts it as off, a malformed field is `response_invalid` before any owner is chosen, `org_kas_on`; "the switch" below
+means both), the commands below address that record; while it is off, `credentials set-kas` stores the user's own record exactly as
 before, and the other commands and `set-kas --org` answer `hub_refused` with `org_kas_off`. Whatever the switch says,
 the subscription commands name an organization's record under an epoch above every one the caller holds
 `org_key_missing`, and the `next` of `not_in_session` names the refusals of this module; with the switch off,
@@ -92,6 +92,9 @@ from agent_runner.crypto.log.wraps import cred_readers
 
 KIND = "kas"
 FEATURE = "org_kas"
+SUBSCRIPTIONS_FEATURE = "org_subscriptions"
+"""The second switch the organization's KAS login needs (`org_kas_on`): its wraps give the admins the organization's
+key, and the hub's routes of the login answer `404` while it is off."""
 MOVE = "agent-platform credentials move-kas"
 TAKEOVER = "takeover"
 """The optional field of the organization's record that reserves it for one run of `subscriptions mailbox --from-kas`
@@ -158,22 +161,24 @@ def _team_admin(me: dict[str, Any]) -> bool:
 
 
 def org_kas_on(account: Account) -> bool:
-    """Whether the hub has the switch `org_kas` on (`features.org_kas` of its signed `GET /v1/config`). Off only as the
-    contract allows it (`contracts/api/config.response.json`): `features` absent (a hub before the switches),
-    `org_kas` absent (a hub before the feature) or `false`. A present `features` that is no object, or an `org_kas`
-    that is no boolean, is `unverified` `response_invalid`: unlike the other switches of the tool (`work.enabled`),
-    this one chooses the owner - the organization or the user's own login - so a malformed answer must never select
-    the user's own path."""
+    """Whether the organization's KAS login is on at the hub: exactly while both switches `org_kas` and
+    `org_subscriptions` are on (`features` of its signed `GET /v1/config`, one read), since the organization's routes
+    answer `404` while `org_subscriptions` is off and the hub keeps the user's own path then (ADR-418 as amended).
+    Each switch is off only as the contract allows it (`contracts/api/config.response.json`): `features` absent (a hub
+    before the switches), the field absent (a hub before the feature) or `false`. A present `features` that is no
+    object, or a present `org_kas` or `org_subscriptions` that is no boolean, is `unverified` `response_invalid`:
+    unlike the other switches of the tool (`work.enabled`), these choose the owner - the organization or the user's
+    own login - so a malformed answer must never select the user's own path."""
     answer = account.call("GET", "/v1/config")
     if "features" not in answer:
         return False
     features = answer["features"]
     if not isinstance(features, dict):
         raise unverified("response_invalid")
-    value = features.get(FEATURE, False)
-    if not isinstance(value, bool):
+    values = [features.get(name, False) for name in (FEATURE, SUBSCRIPTIONS_FEATURE)]
+    if any(not isinstance(value, bool) for value in values):
         raise unverified("response_invalid")
-    return value
+    return all(values)
 
 
 def require_on(account: Account) -> None:
