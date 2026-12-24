@@ -269,7 +269,12 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
   A page of the comparison share-locks the projector's row, so a rebuild's start waits for the page in flight and no page reads tables being cleared.
   Amended on 2026-12-23 (S3a, #2110, after the second review's fourth pass): a reason of a failed delivery names the newest failing delivery of its object and cause - a later failure supersedes the open one, which is closed and replaced by one at the later delivery -, so a replay's repair of an earlier delivery never closes it.
   A delivery that fails again in the replay keeps its object's reason open or opens one when the object has none of that cause; only a reason of kind `delivery` is not recorded again.
-  A replayed delivery that applies without error repairs its object's reasons up to its own `seq` when its fact is new, newer or no change, and a `label` `created` repairs its label's; a tie repairs nothing.
+  A replayed delivery that applies without error repairs its object's reasons up to its own `seq` when its fact is new or newer, and a `label` `created` repairs its label's; a tie repairs nothing.
+  Corrected on 2026-12-24 (follow-up of the second review of #2256): a replayed fact that changes nothing repairs only the reasons of its own delivery (`store.REPAIR_OWN`), so a stale fact that arrived later never closes the reason of another delivery that still fails.
+  Corrected on 2026-12-24 (second review of #2432): a `label` `created` whose label is held already changes nothing and repairs only the reasons of its own delivery as well.
+  A delivery that fails again in the replay while the open reason of its object and cause names a later delivery, which the replay has not reached, gets a reason of its own beside that one (`store.SUPERSEDE`: one at the replayed delivery opened unless it has one, the later one's kept).
+  The later delivery's repair of itself so leaves the earlier failure its reason, and a later delivery whose replay ends in a tie or a refused time keeps its own.
+  The object then has two open reasons of the cause until a newer fact closes the earlier one or the later delivery fails again and supersedes it.
 
 ### 4.2 The projector
 
@@ -902,6 +907,20 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
 - Removes: the fact reads of every row [runner-operations.md](github-request-inventory/runner-operations.md) assigns to S9, and of its rows assigned to S6, with a verdict (a), (b) or (c) by key or by event; the direct reads of O-8, the content, the tokens and the writes stay.
 - Stays as the fallback until O-4 is decided: the direct read for a fact that is not current, for an incomplete table and for a text no delivery holds.
 - Switch: `github_mirror_sessions`.
+- Amended on 2026-12-23 (S9a, #2255): the read interface is settled once, before any route is built, in [session-reads.md](github-request-inventory/session-reads.md); S9 is built in the slices S9a (that page) and S9b to S9e, each after the packages whose tables it serves.
+  Every slice that builds a route waits for S5, and beyond it S9b waits for S3c and S6, S9c for S3b-2 and S3c and S9e for S4; a slice bundles routes for building only, and each route has a switch of its own.
+- Amended on 2026-12-23 (S9a, #2255): the read routes are one per kind of read, not one per operation type, because the same fact read stands in several operation types (R-027, R-106 and R-119 all read `GET /repos/{r}/pulls/{n}`); each route names the operation types and rows it serves.
+  The kinds are a pull request, the comments, a list of pull requests, an issue, a list of issues, the reviews, a commit, a run and the runs of a head.
+- Amended on 2026-12-23 (S9a, #2255): the contracts of the planned read routes enter `contracts/api/` with the slice that builds each route, since every row of `contracts/api/INDEX.json` names a built route; until then their fields and sources are those of session-reads.md section 2.
+- Amended on 2026-12-23 (S9a, #2255): S9 has no comparison phase; the line "Compared" above is not built, and a route answers from the mirror only while its facts are current and its table is complete for the repository, else `kept` false, and the operation reads GitHub (session-reads.md section 1).
+- Amended on 2026-12-23 (S9a, #2255): the fact reads inside writing operations, which the line "Changes" names, stay reads at GitHub; the routes serve only operations that write nothing on GitHub (session-reads.md section 2).
+- Amended on 2026-12-24 (S9a, #2255): the one switch `github_mirror_sessions` of the line "Switch" above is replaced by one switch per read route, so each replacement is switched on and off alone (session-reads.md sections 2 and 4).
+  The planned switches are `github_mirror_read_pull`, `github_mirror_read_comments`, `github_mirror_read_pulls`, `github_mirror_read_issue`, `github_mirror_read_issues`, `github_mirror_read_reviews`, `github_mirror_read_commit`, `github_mirror_read_run` and `github_mirror_read_runs`.
+- Amended on 2026-12-24 (S9a, #2255): S5 is a prerequisite of every read route, since only GitHub's own installation facts prove that the operation's installation holds the repository and the permission of the read.
+  Without those proofs a route answers `kept` false with the reason `access` and returns no fact (session-reads.md section 1).
+  S5 keeps an installation's permissions and its suspension for that proof, which its lines above do not name yet.
+- Amended on 2026-12-24 (S9a, #2255): of the rows assigned to S6 that the line "Removes" above names, the commit list of `github.list_commits` (R-093) gets no route in S9b to S9e.
+  It stays a read at GitHub until an amendment of session-reads.md plans its route and switch on the list S6 keeps.
 
 ### S10: waiting for checks and the CI controller
 
@@ -951,19 +970,20 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   Each figure below is derived from these counts as the most `core` requests an hour a step removes; a step that relieves only `graphql` is not built for now, because the bottleneck is `core`.
   Ending with the records, in no package of this plan: the review facts of merged pull requests (B-035, R-061), about 390, (487 + 269 + 259 + 147 + 130 + 269) / 4, one pull request read per merged pull taken from its 269 comment reads.
 
-  1. The conflict watch reads the title and text the hub asks for from the round's query (#2442), `core`: at most about 498, (1 902 + 91) / 4, an upper bound until the split by caller is measured.
+  1. The conflict watch reads the title and text the hub asks for from the round's query (#2442, merged), `core`: at most about 498, (1 902 + 91) / 4, an upper bound until the split by caller is measured.
   2. The outcome rounds' state from the hub (switch `rounds_from_hub`, B-032), `core`: about 144, (1 114 - 2 x 269) / 4; the code caps it at 240 per device.
-  3. S9b to S9e on the routes of #2255, for the ref read of `github.commit` (R-083), `core`: about 129, (290 + 226) / 4.
-  4. The first read of `github.update_pull_request` from the hub's facts (switch `hub_pull_facts`), `core`: at most about 128, 1 025 / 2 / 4; it requires first the correction of the hub's hand-off after a push to a base branch, which marked the rows of the pull requests on that base as read without reading them (#2427).
-  5. S11, the remaining device rounds, `core` and `graphql`: about 115 after step 1, (2 454 - 1 902 - 91) / 4, plus the reads of B-032 that step 2 leaves (a close, a link the hub does not serve, `watch.served_outcome`); it needs the whole mirror.
+  3. The first read of `github.update_pull_request` from the hub's facts (switch `hub_pull_facts`), `core`: at most about 128, 1 025 / 2 / 4; it requires first the correction of the hub's hand-off after a push to a base branch, which marked the rows of the pull requests on that base as read without reading them (#2427).
+  4. S11, the remaining device rounds, `core` and `graphql`: about 115 after step 1, (2 454 - 1 902 - 91) / 4, plus the reads of B-032 that step 2 leaves (a close, a link the hub does not serve, `watch.served_outcome`); it needs the whole mirror.
+
+  - The ref read of `github.commit` (R-083) stays a read at GitHub, as every read of a writing operation (session-reads.md section 1).
+  - S5 is a prerequisite before every S9 route; S6 is a prerequisite of S8 to S11 and removes nothing by itself; S8 is not built for now, since it needs S6; S10 is not built for now, since it needs the whole mirror, and B-056 and B-057 stay with it; S12 is not built, since it removes nothing at once.
 
   - Not built: the batched read of the merge state (#2385, closed without merge), because it saves only `graphql` requests and the full read H-11 it replaced makes only GraphQL requests.
   - Not built for now: S7, because the pull reader and its reconciliation (H-10, H-11) read only with GraphQL.
-  - Not built: the installation scope from deliveries (#2251): 0 on the installation's `core`, because its rows count against the App's own bucket; deferred with the comparison drafts.
+  - Not built: the installation scope from deliveries (#2251), deferred with the comparison drafts; of its rows, H-03, H-09 and R-025 count against the installation's `core`.
   - Not built, each with its reason in ADR section 9: the event-scoped watch rounds, `github.update_pull_request` without R-062, `github.push` without R-090 and `github.commit` without R-085.
   - Not avoidable: the comparison R-090 of `github.push`, one per push (517 for 517), which also gives the verification of every pushed commit.
   - Proposal, not built: the hub's answer names the merged head, the base and the rule decision of a merged pull request of a core repository, at most about 170, (269 + 142 + 269) / 4, the reads of B-033 and B-034, which stay with the records.
-  - Proposal, not built: after the session's own push the pushed tip is the next commit's parent instead of R-083, at most about 129, since min(531, 517) bounds the 516 reads; these are the reads of step 3, and it changes behaviour.
   - Of S10 the moves of B-060 to B-065 and B-067 to B-070 are dropped and B-056 and B-057 stay; of S11 the move of B-035 is dropped; S12 has no row of the parts.
   - The concept adds one `PATCH` of the link line per created pull request and one dispatch per light workflow and head.
 

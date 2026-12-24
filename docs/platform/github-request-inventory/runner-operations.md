@@ -239,7 +239,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-082 | src/agent_runner/github/bundle.py | bundle | git | `POST <web>/{r}.git/git-upload-pack` (a fetch of protocol version 2) | `github.bundle` executor | Once per operation; never cached. | no lane, no budget | The pack of the head and the base. | Content of fixed SHAs. |
 | R-083 | src/agent_runner/github/commit.py | _parent | REST | `GET /repos/{src}/git/ref/heads/{branch}` | Pre-check of `github.commit` | Once; ETag only. | write, `github.commit`, core | The parent commit, which is the branch head. | Now; a stale head makes a wrong parent. |
 | R-084 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/commits/{sha}` | Commit pre-check, also for the merge parent | Not sent since #2313 (note 22). | write, `github.commit`, core | The parent's tree SHA. | None; immutable. |
-| R-085 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/trees/{parent}?recursive=1` | Same | Once per commit and key, then cached (note 22). | write, `github.commit`, core | The parent's tree (the answer's `sha`) and file list. | None; immutable. |
+| R-085 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/trees/{parent}?recursive=1` | Same | Once per commit and key, then cached (note 22). | write, `github.commit`, core | The parent's file list and its tree, the one the listed entries make. | None; immutable. |
 | R-086 | src/agent_runner/github/commit.py | _blob | REST | **WRITE** `POST /repos/{r}/git/blobs` | Commit executor, rebase (the keeper until ADR-1316 P9a) | One per binary or oversized file; texts go inline. | write, calling type, core | Stores a blob. | A write. |
 | R-087 | src/agent_runner/github/commit.py | _tree | REST | **WRITE** `POST /repos/{r}/git/trees` | Same (`upload_tree`) | One, or two when the inline tree is refused. | write, calling type, core | The new tree. | A write. |
 | R-088 | src/agent_runner/github/commit.py | _create | REST | **WRITE** `POST /repos/{r}/git/commits` | `github.commit` executor | Once. | write, `github.commit`, core | `commit_sha`. | A write. |
@@ -858,6 +858,8 @@ A row that ends gets no new work in any package; its verdict and package above s
 - R-050 to R-052: end; the label `ci` around a Review 1 comment, replaced by nothing.
 - R-055, R-056: end; replaced by the Review 1 record (`label_ci`).
 - R-061: ends; `review_rule.facts` takes the hub's records first.
+- R-058: ends for a pull request in the records' scope; it serves only the start of the CI gate the hub no longer orders there (B-028).
+- R-067: ends for a pull request in the records' scope; `pull_update.start_gate` sends nothing while the records decide.
 - R-053: ends in part; only the post of a review or report comment ends.
 
 ### Counts

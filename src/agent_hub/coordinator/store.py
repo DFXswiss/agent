@@ -86,6 +86,7 @@ from agent_hub.features import (
     Switches,
 )
 from agent_hub.modes import store as modes
+from agent_hub.records import hub_records, kinds
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
@@ -453,11 +454,14 @@ def _facts_of(
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
     # the reader reads the repository: a judgement can come, only for the newest one (`own`)
     reads = own and pull[19] == "ok" and pull[20] is None
+    # the record decides and the comments end (docs/platform/pull-request-records.md, "When the comments end"): the
+    # jobs ask for records, the hub writes no label `ci` and no review comment, and the candidates are records
+    records = switches is not None and switches.enabled(RECORDS_DECIDE)
     found_runs: frozenset[int] = frozenset()
     if reads and ((carry_on and not private) or scope_on):
         from . import carry  # noqa: PLC0415 - the carry-over reads this module
 
-        found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author))
+        found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author, records=records))
     # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
     carriable = found_runs if carry_on and not private else frozenset()
     newest = newest_main(connection, task_id)
@@ -494,9 +498,9 @@ def _facts_of(
         branch=str(pull[22]),
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
-        # the record decides and the comments end (docs/platform/pull-request-records.md, "When the comments end"):
-        # the jobs ask for records, and the hub writes no label `ci` and no review comment
-        records=switches is not None and switches.enabled(RECORDS_DECIDE),
+        records=records,
+        # the closing record alone counts (owner decision of 2026-12-23, `agent_hub.records.hub_records`)
+        records_decide=kinds.decides(switches, "closing"),
         review2_unread=unread,
         # ADR-1882 second amendment of 2026-12-23: the base's model where the pull request's task cannot start the
         # preferred one, read only once the head has a Review 1 (a `review_2` job comes only after a clean one)
@@ -977,11 +981,36 @@ def step(
     base = after.json(now) if after != before or swapped or not stored else stored
     state = {**base, OTHERS: others_after} if others_after else base
     modes.keep_hub_driver(connection, task, MODE, state, now=now)
+    _closing_records(connection, task.id, decisions, switches, now)
     # the audit rows of every pull request of the decision last, after every read and the write
     for detail in rows:
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, main[2] if main is not None and told else None)
+
+
+def _closing_records(
+    connection: Connection, task_id: UUID, decisions: list[Decision], switches: Switches | None, now: datetime
+) -> None:
+    """The hub's closing record of each new closing job of the pass (`agent_hub.records.hub_records.closing`), in the
+    transaction that keeps the job, while `pull_records` and `pull_records_closing` are on: one statement per new
+    closing job, at most one per pull request of the task; a head that has its closing record already gets none."""
+    if not kinds.stored(switches, "closing"):
+        return
+    for item in decisions:
+        order, was = item.after.order, item.before.order
+        new = order is not None and order.kind == machine.CLOSING and (was is None or was.id != order.id)
+        if new and item.after.repo is not None and item.after.number is not None:
+            closing = cast(machine.Order, order)
+            hub_records.closing(
+                connection,
+                task=task_id,
+                repo=item.after.repo,
+                number=item.after.number,
+                head=closing.head,
+                carried=closing.carried,
+                at=now,
+            )
 
 
 _ENTERED = (

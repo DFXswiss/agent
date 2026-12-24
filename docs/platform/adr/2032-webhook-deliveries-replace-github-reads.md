@@ -267,22 +267,24 @@ Each figure is derived from the measured counts as the most `core` requests an h
 
 The review facts of merged pull requests (B-035, R-061) end with the records, about 390, in no package of this plan.
 
-1. The conflict watch reads the title and text the hub asks for from the round's query (#2442): `core`, at most about 498, an upper bound until the split by caller is measured.
+1. The conflict watch reads the title and text the hub asks for from the round's query (#2442, merged): `core`, at most about 498, an upper bound until the split by caller is measured.
 2. The outcome rounds' state from the hub (switch `rounds_from_hub`): `core`, about 144; the code caps it at 240 per device.
-3. S9b to S9e, for the ref read of `github.commit`: `core`, about 129.
-4. The first read of `github.update_pull_request` from the hub's facts (switch `hub_pull_facts`): `core`, at most about 128; it requires first the correction of the hub's hand-off after a push to a base branch, which marked the rows of the pull requests on that base as read without reading them (#2427).
-5. S11, the remaining device rounds: `core` and `graphql`, about 115 after step 1, plus the reads of B-032 that step 2 leaves (a close, a link the hub does not serve); it needs the whole mirror.
+3. The first read of `github.update_pull_request` from the hub's facts (switch `hub_pull_facts`): `core`, at most about 128; it requires first the correction of the hub's hand-off after a push to a base branch, which marked the rows of the pull requests on that base as read without reading them (#2427).
+4. S11, the remaining device rounds: `core` and `graphql`, about 115 after step 1, plus the reads of B-032 that step 2 leaves (a close, a link the hub does not serve); it needs the whole mirror.
+
+The ref read of `github.commit` (R-083) stays a read at GitHub, as every read of a writing operation ([session-reads.md](../github-request-inventory/session-reads.md), section 1).
+S5 is a prerequisite before every S9 route; S6 is a prerequisite of S8 to S11 and removes nothing by itself; S8 is not built for now, since it needs S6; S10 is not built for now, since it needs the whole mirror, and B-056 and B-057 stay with it; S12 is not built, since it removes nothing at once.
 
 Not built:
 
 - The batched read of the merge state (#2385, closed without merge): it saves only `graphql` requests, and the full read H-11 it replaced makes only GraphQL requests.
 - S7 for now: the pull reader and its reconciliation read only with GraphQL.
-- The installation scope from deliveries (#2251): 0 on the installation's `core`, because its rows count against the App's own bucket; deferred with the comparison drafts.
+- The installation scope from deliveries (#2251): deferred with the comparison drafts; of its rows, H-03, H-09 and R-025 count against the installation's `core`.
 - A round of the conflict watch that reads only the repositories its events named (`keeper_event_scope`): a covered link is read nowhere already, and which uncovered links a round reads the hub cannot prescribe while they stay sealed to it.
 - `github.update_pull_request` without its first read R-062: it saves at most one request per update, and the meter cannot show how many.
 - `github.push` without the comparison R-090 and `github.commit` without the parent's tree listing R-085: neither saves a request, and the comparison is one per push and also gives the verification of every pushed commit.
 
-Proposals, not built: the hub's answer names the merged head, the base and the rule decision of a merged pull request (B-033, B-034, which stay with the records), at most about 170; after the session's own push the pushed tip is the next commit's parent, at most about 129, the reads of step 3, which changes behaviour.
+Proposal, not built: the hub's answer names the merged head, the base and the rule decision of a merged pull request (B-033, B-034, which stay with the records), at most about 170.
 
 Of S10 the moves of B-060 to B-065 and B-067 to B-070 are dropped, and B-056 and B-057 stay in S10; of S11 the move of B-035 is dropped; S12 has no row of the plan's parts.
 

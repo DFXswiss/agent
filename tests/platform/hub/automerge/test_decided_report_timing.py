@@ -20,6 +20,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import review_columns
 from agent_hub.merging import policy
 from tests.platform.hub.autofix.test_autofix_timing import figures
 from tests.platform.hub.automerge import reasons_timing as rt
@@ -57,7 +58,8 @@ def test_the_report_that_decides_many_links_stays_below_100_ms(
     numbers = [candidates[index] for index in positions]
     tags = [TAG if index == 0 else rt.tag_of(index) for index in positions]
     values = {"org": org, "numbers": numbers, "repo": rt.REPO}
-    kept = {name: value for name, value in facts().items() if name not in LINK_ONLY}
+    # kept as a build of the hub keeps them, with the mark of the switch `records_decide` while it is on
+    kept = {name: value for name, value in facts().items() if name not in LINK_ONLY} | review_columns.mark()
     owner.execute(PASSING, {**values, "facts": Jsonb(kept), "at": hub.clock()})
     item = merge_item(None)
     body = {"items": [item] + [{**item, "tag": rt.tag_of(index)} for index in range(1, rt.CANDIDATES)]}

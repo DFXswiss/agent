@@ -619,7 +619,6 @@ Notes to the verdicts:
 Amended on 2026-12-24 (#2403): with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md) on, the rows below end; a row ends only where the code on develop proves it or that concept names its replacement, and every other row stays.
 A row that ends gets no new work in any package; its verdict and package above stay as the record of what held.
 
-- H-32: ends; replaced by the review records of the head and the class each confirms.
 - H-40: ends; the carry by records reads no poster (`visual_copy.cover_recorded`).
 - H-59: ends; replaced by the review record of the older head (`carry.review2_counts`).
 

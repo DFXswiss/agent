@@ -162,6 +162,8 @@ TABLES = {
         "held_holder",
         # 20261223201504_session_held_access (ADR-1882 amendment): the access kind of that holder's credential
         "held_access",
+        # 20261224013500_session_held_holder_backfill (#2371): the mark of a holder the upgrade guessed
+        "held_backfilled",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at
