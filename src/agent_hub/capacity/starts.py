@@ -442,7 +442,16 @@ def _move(
     their bookings, the search ends and the start stays where it is. The targets it may weigh are read together first
     (`_weigh`: a fixed number of statements, whatever the devices and the moves booked there)."""
     found = _targets(
-        db, task, source=source, eligible=eligible, stays=stays, need=need, now=now, online=online, read=read, reads=reads
+        db,
+        task,
+        source=source,
+        eligible=eligible,
+        stays=stays,
+        need=need,
+        now=now,
+        online=online,
+        read=read,
+        reads=reads,
     )
     if found is None:
         return False
