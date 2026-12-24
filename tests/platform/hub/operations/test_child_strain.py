@@ -2,9 +2,9 @@
 (ADR-1284): its work VMs would start and wait in the parent device's queue.
 
 Every test runs with the hub switch `child_anywhere` off and on (`anywhere`): off, the placement before ML-17
-(`placement._beside_parent`; in these scenes of an unbound task whose devices take a remote child, the parent's device
-keeps the child on a tie and is the fallback without room); on (rule E-92), the parent's device is judged like any
-other and without room no device is named (`placement.Waits`)."""
+(`placement._beside_parent`, stated in the module docstring of `agent_hub.operations.placement`, section "The switch",
+and in `docs/platform/spec/03-api.md` section 4.6.2); on (rule E-92), the parent's device is judged like any other and
+without room no device is named (`placement.Waits`)."""
 
 from __future__ import annotations
 

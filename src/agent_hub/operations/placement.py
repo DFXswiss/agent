@@ -55,14 +55,14 @@ everything above holds while the hub switch is on (`src/agent_hub/features.json`
 off, `device_for` takes the decision of before it (`_beside_parent`, its bookings read at once, below) and never
 answers `Waits`:
 
-- the candidates and their order are the same, but the parent's device keeps the child while it is a candidate with
-  room that is not strained (`room_key` is `NOT_STRAINED`) and is as little occupied as the best other candidate with
-  room (`balance_key`: the strain, the occupancy once it takes the child, then - by ML-22 - the free figure; a tie
-  keeps the child with its parent);
-- else the first other candidate with room whose runner announced `capacity.move`; with none, the parent's device -
-  also a full one - except below the minimum runner version or for a child with its own program (None);
-- a bound child (`_bound`) and a parent without `capacity.move` stay with the parent's device, under the same two
-  exceptions; before all of it the denials of `_beside_parent` (the task's model, `model.access_order`).
+- None first when the parent's device does not run the task's chosen model (`outdated_parent`) or, for the
+  subagent setting, has not announced `model.access_order` (`outdated_for_setting`); a bound child (`_bound`) and a
+  parent without `capacity.move` stay with the parent's device, except below the minimum runner version
+  (`below_minimum`) or for a child of its own program (ADR-1882), both None;
+- else the parent's device - never a candidate for a child of its own program - keeps the child while it is a
+  candidate with room, not strained (`room_key`) and its `balance_key` (strain, occupancy once it takes the child, by
+  ML-22 the free figure; a tie keeps it) is at most that of the first other candidate with room whose runner announced
+  `capacity.move`, which takes it otherwise; with none the parent's device, also a full one, or None in both cases.
 
 The sweep places a first child that waits without a device only while the switch is on
 (`agent_hub.scheduler.reschedule`); off, no such child is created, and one left from a time the switch was on is
@@ -416,17 +416,17 @@ def _beside_parent(
     setting: bool,
     runtime: str | None,
 ) -> UUID | None:
-    """`device_for` while the switch `child_anywhere` is off (module docstring, "The switch"): the decision before
-    ML-17, unchanged, with the bookings of every eligible candidate read at once (`with_room`) instead of once per
-    candidate - a bound task or a parent without `capacity.move` keeps the child beside its parent, else the order
-    of the module docstring's section "The switch" and of `docs/platform/spec/03-api.md` section 4.6.2 decides the
-    device; None whenever the parent's device does not run the task's chosen model (`outdated_parent`) or, for a child
-    that takes the subagent setting (`setting`), has not announced `model.access_order` (`outdated_for_setting`): the
-    request is refused. `runtime`: the child runs another program than its task (a review subagent of the second
-    program, ADR-1882, `agent_hub.agents.review_child`) and goes only to another device that announced that program's
-    runtime and takes a remote child (`capacity.move`), never to the parent's device (ADR-1882, amendment "the reviewer
-    never starts on its parent's device" of 2026-12-21: the parent's runner would start it without its program), else
-    None."""
+    """`device_for` while the switch `child_anywhere` is off: the decision before ML-17, unchanged, with the bookings of
+    every eligible candidate read at once (`with_room`) instead of once per candidate.
+
+    The decision - when the parent's device keeps the child, when another device takes it and when the request is
+    refused (None) - is stated once, in the module docstring's section "The switch" and in
+    `docs/platform/spec/03-api.md` section 4.6.2; this docstring does not restate it.
+
+    `setting`: the child takes the subagent setting (`outdated_for_setting` applies). `runtime`: the child runs another
+    program than its task (a review subagent of the second program, ADR-1882, `agent_hub.agents.review_child`): only
+    devices that announced that program's runtime and take a remote child (`capacity.move`) are its candidates, never
+    the parent's device, whose runner would start it without its program (ADR-1882, amendment of 2026-12-21)."""
     if outdated_parent(connection, task, parent_device):
         return None
     if setting and outdated_for_setting(connection, parent_device):
