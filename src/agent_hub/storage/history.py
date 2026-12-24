@@ -1113,6 +1113,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
             " starts without a row and the hub's first start fills again",
         ),
+        "subscription_step_fill": (
+            "cursor",
+            "one row, the cursor of the one-time backfill of the step tables, written by the job's first pass and moved"
+            " by each step (subscriptions.fill_steps, 20261224090006_subscription_step_fill); no row: the backfill has"
+            " not started; not exported, so a restore starts without a row and the hub fills again",
+        ),
         "audit_verify": (
             "cursor",
             "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"

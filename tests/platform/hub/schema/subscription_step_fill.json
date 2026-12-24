@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["record_id", "uuid"],
+    ["record_bucket", "timestamp with time zone"],
+    ["records_done", "boolean"],
+    ["device_id", "uuid"],
+    ["label", "text"],
+    ["file_bucket", "timestamp with time zone"],
+    ["done", "boolean"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the cursor of the one-time backfill of the step tables (migration 20261224090006_subscription_step_fill)"
+    ]
+  }
+}
