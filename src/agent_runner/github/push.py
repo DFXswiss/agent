@@ -58,9 +58,9 @@ RENAMED = ("filename", "previous_filename")
 async def check(request: PrecheckRequest) -> PrecheckResult:
     repo = str(request.params["repo"])
     async with access.client(request) as github:
-        info, routed = await access.writable(github, repo)
-        if routed is not None:
-            await _merge_here(request, github, repo, info)
+        info, routed = await access.writable(
+            github, repo, first=lambda found: _merge_here(request, github, repo, found)
+        )
         url = ops.text(info.get("html_url"), ops.URL_RE)
         workflows = github.company_app is not None and await _workflows(github, repo, request.params, info)
     data: dict[str, Any] = {"html_url": url} if routed is None else {"html_url": url, "fork": routed}
@@ -68,11 +68,13 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
 
 
 async def _merge_here(request: PrecheckRequest, github: GitHubClient, repo: str, info: Mapping[str, Any]) -> None:
-    """A push that would go to the acting identity's fork: a merge commit the task made in the repository itself (its
-    `github.commit` result has a `merge_parent` and no `fork`) belongs on the pull request's branch there, so it needs
-    an identity that writes the repository (`identity.WriterNeeded`). Decided from the commit's result, not from the
-    session's preparation: also after the session moved to another device or checked out again, and for a merge commit
-    of another session of the task."""
+    """A push of an identity that may only read the repository, before its way through a fork is looked for: a merge
+    commit the task made in the repository itself (its `github.commit` result has a `merge_parent` and no `fork`)
+    belongs on the pull request's branch there, so it needs an identity that writes the repository
+    (`identity.WriterNeeded`). Decided from the commit's result, not from the session's preparation: also after the
+    session moved to another device or checked out again, and for a merge commit of another session of the task."""
+    if fork.app_writes_itself(github) or fork.may_push(info):
+        return
     session, sha = request.session, str(request.params["commit_sha"])
     made = await results.commit_result(
         request.context,

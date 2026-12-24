@@ -160,6 +160,17 @@ async def acted(
     return None if row is None or row[0] is None else str(row[0])
 
 
+async def in_repository(conn: AsyncConnection[Any], prep_id: str) -> bool:
+    """The preparation's head is a branch of the repository itself, not of a fork (the pre-check data of its
+    `github.merge_base`, `fork`); False when that operation is not known here."""
+    cur = await conn.execute(
+        "SELECT checked->'data'->>'fork' IS NULL FROM runner.operation WHERE id = %s AND checked IS NOT NULL",
+        (prep_id,),
+    )
+    row = await cur.fetchone()
+    return row is not None and row[0] is True
+
+
 async def committed(conn: AsyncConnection[Any], prep_id: str, commit_sha: str) -> None:
     await conn.execute(
         "UPDATE runner.merge_prep SET state = %s, commit_sha = %s WHERE id = %s AND state = %s",

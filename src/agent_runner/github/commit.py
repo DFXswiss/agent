@@ -13,7 +13,8 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
    of them the commit goes on as before, with the log line `commit_base_unknown`. A merge commit's workspace stands on
    its preparation's head, and the commit acts with the preparation's identity (`identity.resolve`, #2596):
    `merge_outdated` with `MERGE_NOT_PREPARED` when the session has no pending preparation for the branch, with
-   `MERGE_MOVED` when the branch is not at the preparation's head where the commit goes.
+   `MERGE_MOVED` when the branch is not at the preparation's head where the commit goes. The merge commit of a head in
+   the repository itself never goes to a fork (`_merge_here`, `identity.WriterNeeded`).
    `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the one the listed entries make, every subtree as
    listed, `gitobj.listing_root`; GitHub names the commit in the answer's `sha`, and one that is neither the commit nor
    that tree is `upstream_error`) and the parent's files (a truncated listing is `size_exceeded`); the
@@ -837,6 +838,24 @@ async def _prepared(request: PrecheckRequest, repo: str, branch: str) -> merge_p
     return found
 
 
+async def _merge_here(
+    request: PrecheckRequest,
+    github: GitHubClient,
+    repo: str,
+    info: Mapping[str, Any],
+    prep: merge_prep.Prep | None,
+) -> None:
+    """The merge commit of a head in the repository itself is made there: an identity that may only read the repository
+    is `identity.WriterNeeded` before a fork is looked for or created (`merge_base.writes_here`), whether the session
+    named it or the preparation's own identity may no longer act."""
+    if prep is None:
+        return
+    async with store_session(request.context.pool) as conn:
+        here = await merge_prep.in_repository(conn, prep.id)
+    if here:
+        await merge_base.writes_here(github, repo, info, prep.number)
+
+
 def _not_prepared(found: merge_prep.Prep | None, branch: str) -> str:
     """Why the session's preparation `found` cannot be committed to `branch`, with the next step
     (`MERGE_NOT_PREPARED`)."""
@@ -923,7 +942,9 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
     trailers(str(request.params["message"]), attribution["co_authors"], listed="co_authors" in request.params)
     prep = await _prepared(request, repo, branch)
     async with access.client(request) as github:
-        _, routed = await access.writable(github, repo)
+        _, routed = await access.writable(
+            github, repo, first=lambda info: _merge_here(request, github, repo, info, prep)
+        )
         # the branch lives where the commit goes: the fork of an identity that may only read (HOT-33), the
         # repository itself while that fork is still to be created
         source = repo if routed is None or routed["repo"] is None else str(routed["repo"])

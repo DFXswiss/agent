@@ -430,7 +430,7 @@
 - kind: choose, rank, fallback, local-state
 - decides: which identity acts: parameter, for a merge commit and its push the identity of the prepared merge, session choice, task choice, workgroup default, organization default, signing-first preference, own primary, operator's account; and which failures hold the operation versus fail it.
   For a `github.merge_base` whose head is in the repository itself, an own or operator's identity that may only read the repository is replaced by the signing one that writes it.
-  The same holds for the `github.push` of a merge commit made in the repository itself.
+  The same holds for the merge commit of such a head and for its `github.push`.
 - inputs: `runner.github_selection` and `runner.github_default` (copies of hub state from the desired state), the device's identity and credential cache, the membership book, whether records open with the keys this device holds.
 - hub knows today: the choices, defaults and enablement (it is their source: `agent_hub/github/device_state.py`, `agent_hub/github/identities.py`), and the outcome (`github_identity` in the registration, `agent_hub/operations/register.py`); it cannot see whether a record opens.
 - two devices differ: with different caches, key epochs or a stale desired state the same operation acts with different GitHub accounts: commits, pull requests and comments of one task under different accounts; a security and attribution difference.

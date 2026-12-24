@@ -346,10 +346,11 @@ Section 3 therefore changes in three points:
    Without such an identity it is `repo_read_only` too, and the message names what a person can grant.
 2. `github.commit` with `merge: true` and the `github.push` of that merge commit act with the identity the session's preparation was made with, right after their own parameter `github_identity` and before the session's and the task's choice and the defaults, while H may still use it and it opens; otherwise the order of section 3 goes on.
    The preparation is that of a `github.merge_base` whose identity was chosen by the same rules, so no identity acts here that H could not have named.
-3. The `github.push` of a merge commit that was made in the repository itself never goes to a fork.
-   The session may have no preparation of that commit: it moved to another device or checked out again after the commit, or another session of the task made it.
-   When the resolved identity may then only read the repository, the push takes the identity that writes it, or is refused `repo_read_only`, by the rules of point 1.
-   Where the commit was made is read from the signed result of its `github.commit`, on whichever device it ran.
+3. The merge commit of a head in the repository itself and its `github.push` never go to a fork.
+   The preparation's identity does not act when it was taken back or another one is named as `github_identity`.
+   For the push the session may also have no preparation of the commit: it moved to another device or checked out again after the commit, or another session of the task made it.
+   When the resolved identity may then only read the repository, the operation takes the identity that writes it, or is refused `repo_read_only`, by the rules of point 1 and before a fork is looked for or created.
+   Where the pushed commit was made is read from the signed result of its `github.commit`, on whichever device it ran.
 
 A pull request whose head is on the task's own branch of the identity's fork is prepared, committed and pushed in the fork as before.
 

@@ -6,7 +6,7 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
 
 1. `GET /repos/{r}` (access: `access.repository`); `GET /repos/{r}/pulls/{n}` (`404` -> `not_found`): open and not
    merged (else `merge_unsupported`); then where a write goes (`fork.route`, as `access.writable`). The head in the
-   same repository needs an identity that writes the repository itself, not only through its fork (`_writes_here`):
+   same repository needs an identity that writes the repository itself, not only through its fork (`writes_here`):
    without a choice the resolution takes such a one and the pre-check runs again with it, else `repo_read_only` with
    the next step (`identity.WriterNeeded`, #2596); the merge commit and its push act with the identity of the
    preparation. Or the head in the fork the writes of the acting identity go to (`fork.route`, HOT-33) with a head
@@ -253,10 +253,10 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     return found
 
 
-async def _writes_here(github: GitHubClient, repo: str, info: Mapping[str, Any], number: int) -> None:
+async def writes_here(github: GitHubClient, repo: str, info: Mapping[str, Any], number: int) -> None:
     """A head in the repository itself (module docstring, step 1): the acting identity writes the repository, not only
-    through its fork (`fork.route`), else `identity.WriterNeeded`. The merge commit of `github.commit` would otherwise
-    be built on the branch of the same name in that fork, and never reach the pull request."""
+    through its fork (`fork.route`), else `identity.WriterNeeded`. The merge commit of `github.commit`, which asks the
+    same (`commit._merge_here`), would otherwise be built in that fork, and never reach the pull request."""
     if fork.app_writes_itself(github) or fork.may_push(info):
         return
     login = await fork.login(github)
@@ -544,7 +544,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         async with _named(request, github, "GET", f"/repos/{repo}/pulls/{number}"):
             pull = await _pull(github, repo, number)
         if "fork" not in pull:
-            await _writes_here(github, repo, info, number)
+            await writes_here(github, repo, info, number)
         routed = await fork.route(github, repo, info)
         if "fork" in pull:
             await _own_fork(request, routed, pull)

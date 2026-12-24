@@ -639,7 +639,7 @@ covers that.
   - Where: `src/agent_runner/github/identity.py` `resolve` (685), `_explicit` (418), `_default` (439), `primary` (460), `resolved` (761)
   - Decides: which identity acts: parameter, for a merge commit and its push the identity of the prepared merge, session choice, task choice, workgroup default, organization default, signing-first preference, own primary, operator's account; and which failures hold the operation versus fail it.
     For a `github.merge_base` whose head is in the repository itself, an own or operator's identity that may only read the repository is replaced by the signing one that writes it.
-    The same holds for the `github.push` of a merge commit made in the repository itself.
+    The same holds for the merge commit of such a head and for its `github.push`.
   - Package: WP-26
 - ID: GA-31
   - Risk: high

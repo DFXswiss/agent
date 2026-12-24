@@ -65,9 +65,10 @@ by a default is never replaced, and without such a record nothing can write the 
 with the next step, before the workspace changes. (b) `github.commit` with `merge: true` and the `github.push` of that
 commit act, after their own parameter and before every other step, with the identity the session's preparation was made
 with (`_prepared`, `merge_prep.acted`) while H may still use it and it opens; else the order goes on as above. (c) The
-push of a merge commit made in the repository itself never goes to a fork: where the session has no preparation of it
-(it moved to another device, checked out again, or another session of the task made the commit) and the order gives an
-identity that may only read the repository, the pre-check of `github.push` raises `WriterNeeded` as in (a).
+merge commit of a head in the repository itself and its push never go to a fork: where the preparation's identity does
+not act (it was taken back, another one is named, or for the push the session has no preparation of the commit: it
+moved to another device, checked out again, or another session of the task made it) and the order gives an identity
+that may only read the repository, the pre-checks of both raise `WriterNeeded` as in (a).
 
 Nothing usable is `github_not_connected` (held; `KEY_MISSING` when H's own record exists but this device holds no `CK`
 to open it yet, ADR-470) - on a device that may receive H's credential key (`waiting_helps`, `receives`: the verified
@@ -771,9 +772,8 @@ async def _writer(request: PrecheckRequest, found: Resolved, needed: WriterNeede
 async def _prepared(request: PrecheckRequest, book: OrgBook, user: str) -> Resolved | None:
     """The identity the session's preparation was made with, for its merge commit and the push of that commit (module
     docstring, "One identity per prepared merge"); None for every other operation, without such a preparation, or when
-    H may no longer use the record or it does not open (the order goes on: a merge commit whose branch is elsewhere in
-    a fork is `merge_outdated`, and the push of one made in the repository never goes to a fork,
-    `push._merge_here`)."""
+    H may no longer use the record or it does not open (the order goes on: the merge commit of a head in the
+    repository and its push never go to a fork, `commit._merge_here`, `push._merge_here`)."""
     context, operation, params = request.context, request.operation, request.params
     merging = operation.type == "github.commit" and params.get("merge") is True
     if not merging and operation.type != "github.push":

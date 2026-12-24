@@ -34,9 +34,9 @@ PREPARE = {"repo": REPO, "number": 1}
 MERGE = {"repo": REPO, "branch": "feature", "message": "Merge main into feature.", "merge": True}
 
 
-def forked_world() -> dict[str, Any]:
+def forked_world(**forks: bool) -> dict[str, Any]:
     """`reader_world` with the organization's GitHub App, which may write the repository."""
-    data, found = reader_world(), app_world()
+    data, found = reader_world(**forks), app_world()
     data["apps"] = found["apps"]
     data["installations"].append(found["installations"][-1])
     return data
@@ -46,7 +46,7 @@ def moved_on(github: GitHub) -> tuple[str, str]:
     """`feature` of the repository moves past the fork's, and `main` conflicts with it; the head and the base tip."""
     head = advance(github, REPO, "feature", {"later.txt": "later\n"})
     tip = advance(github, REPO, "main", {APP_FILE: "x = 3\n"})
-    assert refs(github, FORK)[BRANCH] != head
+    assert refs(github, FORK).get(BRANCH) != head
     return head, tip
 
 
@@ -150,6 +150,7 @@ def test_a_moved_branch_and_a_missing_preparation_are_refused_with_their_own_mes
         op = await r.run(sid, "github.commit", MERGE)
         assert refused(op) == "merge_outdated"
         assert message(op) == commit._not_prepared(None, "feature")
+        ok(await r.run(sid, "github.checkout", {"repo": REPO, "ref": "feature"}), "github.checkout")
         ok(await r.run(sid, "github.merge_base", PREPARE), "github.merge_base")
         (root_of(r, sid) / APP_FILE).write_text("x = 4\n")
         now = advance(github, REPO, "feature", {"other.txt": "other\n"})
@@ -157,6 +158,12 @@ def test_a_moved_branch_and_a_missing_preparation_are_refused_with_their_own_mes
         assert refused(op) == "merge_outdated"
         moved = commit.MERGE_MOVED.format(branch="feature", prepared=head, source=REPO, state=f"is at {now}")
         assert message(op) == moved
+        there = github.double.world.repo("octo-org", "hello")
+        assert there is not None
+        del there.refs[BRANCH]
+        op = await r.run(sid, "github.commit", MERGE)
+        assert refused(op) == "merge_outdated"
+        assert f"in {REPO}, where this commit goes, the branch does not exist now" in message(op)
 
     run10(store_dsn, github, tmp_path, body, token=READER)
 
@@ -166,7 +173,7 @@ def test_an_account_chosen_for_the_task_is_never_replaced_and_the_refusal_names_
 ) -> None:
     """The task's own choice may only read the repository: `github.merge_base` is `repo_read_only` before the
     workspace changes and names the record that may write it; the preparation made with that record is committed and
-    pushed with it, without naming it again. A commit that names the reader reads its fork: refused, naming the fork."""
+    pushed with it, without naming it again. A commit and a push that name the reader are refused the same way."""
     github = start_github(world=forked_world())
     head, _tip = moved_on(github)
 
@@ -186,14 +193,9 @@ def test_an_account_chosen_for_the_task_is_never_replaced_and_the_refusal_names_
         (root_of(r, sid) / APP_FILE).write_text("x = 4\n")
         named = {**MERGE, "github_identity": reader}
         op = await r.run(sid, "github.commit", named)
-        assert refused(op) == "merge_outdated"
-        assert f"in {FORK}, where this commit goes, the branch is at {refs(github, FORK)[BRANCH]} now" in message(op)
-        mine = github.double.world.repo("octo-user", "hello-mine")
-        assert mine is not None
-        del mine.refs[BRANCH]
-        op = await r.run(sid, "github.commit", named)
-        assert refused(op) == "merge_outdated"
-        assert f"in {FORK}, where this commit goes, the branch does not exist now" in message(op)
+        assert refused(op) == "repo_read_only"
+        assert f"the head branch of pull request #1 is in {REPO} itself" in message(op)
+        assert message(op).endswith(identity.USE_WRITER.format(identity=company, login=BOT))
 
         made = await r.run(sid, "github.commit", MERGE)
         sha = ok(made, "github.commit")["commit_sha"]
@@ -236,16 +238,18 @@ def test_without_an_account_that_may_write_the_repository_nothing_is_prepared(
     run10(store_dsn, github, tmp_path, body, token=READER)
 
 
-@pytest.mark.parametrize("case", ["preparation gone", "another session", "another device"])
+@pytest.mark.parametrize("case", ["preparation gone", "another session", "another device", "no fork possible"])
 def test_the_push_of_a_merge_commit_reaches_the_pull_request_without_its_preparation(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     """The session lost the preparation after the commit (a checkout, a move to another device), or another session of
     the task pushes: the merge commit made in the repository goes to the pull request's branch there, never to the own
-    account's fork. On another device the commit's result is the attested one of the device that made it."""
-    github = start_github(world=forked_world())
+    account's fork. On another device the commit's result is the attested one of the device that made it. A repository
+    that allows no fork, of which the own account has none, does not refuse the push either."""
+    forks = case != "no fork possible"
+    github = start_github(world=forked_world(fork_exists=forks, allow=forks))
     moved_on(github)
-    stale = refs(github, FORK)[BRANCH]
+    stale = refs(github, FORK).get(BRANCH)
 
     async def body(r: R10) -> None:
         kit, company, sid = await started(r)
@@ -278,7 +282,7 @@ def test_the_push_of_a_merge_commit_reaches_the_pull_request_without_its_prepara
         pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "feature", "commit_sha": sha})
         assert "fork" not in ok(pushed, "github.push")
         assert acted(pushed) == company
-        assert (refs(github, REPO)[BRANCH], refs(github, FORK)[BRANCH]) == (sha, stale)
+        assert (refs(github, REPO)[BRANCH], refs(github, FORK).get(BRANCH)) == (sha, stale)
 
     run10(store_dsn, github, tmp_path, body, token=READER)
 
@@ -298,7 +302,7 @@ def test_a_writer_that_lost_its_right_meanwhile_is_refused(
 
     async def body(r: R10) -> None:
         _kit, company, sid = await started(r)
-        monkeypatch.setattr(merge_base, "_writes_here", reads_only)
+        monkeypatch.setattr(merge_base, "writes_here", reads_only)
         op = await r.run(sid, "github.merge_base", PREPARE)
         assert refused(op) == "repo_read_only"
         assert message(op) == "It may only read." + identity.NO_WRITER
@@ -313,7 +317,7 @@ def test_a_preparation_whose_identity_the_hub_refuses_now_is_not_committed_in_th
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """The record of the preparation's identity is no longer cached and the hub refuses it: the order goes on with the
-    own account, whose fork is not at the prepared head."""
+    own account, which may only read the repository, and no other account may write it."""
     github = start_github(world=forked_world())
     moved_on(github)
 
@@ -324,18 +328,21 @@ def test_a_preparation_whose_identity_the_hub_refuses_now_is_not_committed_in_th
             await conn.execute("DELETE FROM runner.github_identity_cache WHERE id = %s", (company,))
         kit.hub.refusals[company] = (403, {"error": "forbidden"})
         op = await r.run(sid, "github.commit", MERGE)
-        assert refused(op) == "merge_outdated"
-        assert f"in {FORK}, where this commit goes" in message(op)
+        assert refused(op) == "repo_read_only"
+        assert message(op).endswith(identity.NO_WRITER)
+        assert not [path for path in writes(github) if "/repos/" in path]  # only the App's token requests
 
     run10(store_dsn, github, tmp_path, body, token=READER)
 
 
+@pytest.mark.parametrize("fork_exists", [True, False])
 def test_an_identity_no_longer_enabled_does_not_commit_the_merge_it_prepared(
-    store_dsn: str, start_github: Any, tmp_path: Path
+    store_dsn: str, start_github: Any, tmp_path: Path, fork_exists: bool
 ) -> None:
     """The preparation's identity acts only while the task owner may use it: taken back from the workgroup, the order
-    of the resolution goes on (the own account, whose fork is not at the prepared head)."""
-    github = start_github(world=forked_world())
+    of the resolution goes on with the own account, which may only read the repository. The merge commit goes neither
+    to its fork nor to one created for it."""
+    github = start_github(world=forked_world(fork_exists=fork_exists))
     moved_on(github)
 
     async def body(r: R10) -> None:
@@ -349,7 +356,8 @@ def test_an_identity_no_longer_enabled_does_not_commit_the_merge_it_prepared(
         assert found == [company, None, None]
         await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)
         op = await r.run(sid, "github.commit", MERGE)
-        assert refused(op) == "merge_outdated"
-        assert f"in {FORK}, where this commit goes" in message(op)
+        assert refused(op) == "repo_read_only"
+        assert message(op).endswith(identity.NO_WRITER)
+        assert not [path for path in writes(github) if "/repos/" in path]  # only the App's token requests
 
     run10(store_dsn, github, tmp_path, body, token=READER)
