@@ -977,7 +977,8 @@ rule yet, it holds all the same.
   gate reads the fresh results of the heavy tests instead (ADR-2559 of DFXswiss/agent).
   ADR-1929 of DFXswiss/agent makes one exception for the checks of the platform CI controller: on the head of a
   release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`, that
-  is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, once per head.
+  is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, one after the
+  other, once per head.
   That is a start of the platform itself, which no session asks for, and DFXswiss/agent never has such an entry (its
   ADR-2559).
   Do not start them there by hand again, except a re-run a person asks for (a check that ended `error`, or any after

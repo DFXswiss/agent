@@ -1016,21 +1016,34 @@ def test_within_a_rank_the_head_accepted_first_takes_the_room_first(tmp_path: Pa
     assert _started(link) == [4]  # listed second by GitHub, accepted first
 
 
-def test_ten_pull_requests_pushed_at_once_start_every_check_in_the_first_tick(tmp_path: Path) -> None:
+def test_ten_pull_requests_pushed_at_once_start_their_checks_in_the_first_tick(tmp_path: Path) -> None:
     """The acceptance case of ADR-817 against the controller: ten reviewed heads with four checks each - the suites of
-    this repository's `.agent/ci.json`, its heavy ones ordered by hand (ADR-889) - all start in the tick after the poll
-    that found them, as long as the device admits them; nothing waits for another pull request."""
+    this repository's `.agent/ci.json`, its heavy ones ordered by hand (ADR-889). In the tick after the poll that found
+    them each head starts its light check and its first heavy one, as long as the device admits them, and each next
+    heavy one in the tick that sees the one before it ended; nothing waits for another pull request."""
     pulls = [Pull(number, f"{number:040x}", "develop") for number in range(1, 11)]
     control, link, github, _clock = _scarce(tmp_path, 1000, pulls)
     github.files["develop"] = (Path(__file__).resolve().parents[4] / ".agent/ci.json").read_bytes()
     _by_hand(control, github)
     _tick(control)
-    assert sorted(_started(link)) == sorted([number for number in range(1, 11) for _ in range(4)])
-    assert control.metrics.pickup == [0.0, 40]
-    assert {body["check"]["name"] for body in link.ops("check")} == {"platform", "legacy", "static", "web"}
-    text = control.metrics.render(list(control.heads.values()), 100.0)
-    assert "agent_ci_checks_waiting 0" in text
-    assert "agent_ci_checks_running 40" in text
+    expected = {"platform", "static"}
+    for number_of_heavy, following in enumerate(("legacy", "web", None), start=1):
+        started = sorted((body["head"]["number"], body["check"]["name"]) for body in link.ops("check"))
+        assert started == sorted((number, name) for number in range(1, 11) for name in expected)
+        assert control.metrics.pickup == [0.0, 10 * (number_of_heavy + 1)]
+        text = control.metrics.render(list(control.heads.values()), 100.0)
+        waiting = 10 * (3 - number_of_heavy)
+        assert f"agent_ci_checks_waiting {waiting}\n" in text
+        assert f'agent_ci_checks_waiting_by_reason{{reason="heavy"}} {waiting}\n' in text  # and for nothing else
+        assert "agent_ci_checks_running 20\n" in text  # per head its light check and one heavy one
+        if following is None:
+            break
+        for head in control.heads.values():
+            [heavy] = [run for run in head.runs if run.check.heavy and run.state == "running"]
+            link.finish(str(heavy.check_id))
+        _tick(control, poll=False)
+        expected.add(following)
+    assert expected == {"platform", "legacy", "static", "web"}
 
 
 def test_checks_of_one_size_ask_for_capacity_once_and_a_failed_status_is_posted_again(tmp_path: Path) -> None:
@@ -1124,6 +1137,9 @@ def test_a_review_1_comment_posted_on_another_device_is_read_from_github(tmp_pat
     clock[0] += control.config.poll_seconds
     _tick(control, poll=False)
     assert "ci.review_found number=7 source=github" in logs
+    assert [body["check"]["name"] for body in link.ops("check")] == ["unit"]
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)  # the comment releases both; the second heavy one starts once the first ended
     assert [body["check"]["name"] for body in link.ops("check")] == ["unit", "lint"]
 
 
@@ -1186,16 +1202,17 @@ def test_the_setting_aggregate_reports_one_status_per_head_until_every_check_pas
     assert _statuses(github, "agent/ci") == [("pending", HELD)]
     link.first[SHA] = True
     _tick(control, poll=False)
-    assert _statuses(github, "agent/ci")[-1] == ("pending", "2 of 2 running")
+    first = f"1 of 2 running, 1 queued: another heavy check of this pull request runs since {SINCE}"
+    assert _statuses(github, "agent/ci")[-1] == ("pending", first)
     link.finish("ck-000000000001")
-    _tick(control, poll=False)
+    _tick(control, poll=False)  # `unit` passed, and `lint` started in the same tick
     assert _statuses(github, "agent/ci")[-1] == ("pending", "1 of 2 running, 1 passed")
     link.finish("ck-000000000002")
     _tick(control, poll=False)
     _tick(control, poll=False)
     assert _statuses(github, "agent/ci") == [
         ("pending", HELD),
-        ("pending", "2 of 2 running"),
+        ("pending", first),
         ("pending", "1 of 2 running, 1 passed"),
         ("success", "2 of 2 passed"),
     ]
@@ -2161,17 +2178,19 @@ def test_every_state_of_a_check_is_reported_once_for_the_page_of_its_head(tmp_pa
     _tick(control, poll=False)
     assert _reports(link)[2:] == [
         ("unit", "running", None, "ck-000000000001"),
-        ("lint", "running", None, "ck-000000000002"),
+        ("lint", "queued", None, None),  # one heavy check of a pull request at a time
     ]
     link.finish("ck-000000000001")
-    link.finish("ck-000000000002", "timed_out", reason=None)
     _tick(control, poll=False)
     assert _reports(link)[4:] == [
         ("unit", "passed", None, "ck-000000000001"),
-        ("lint", "timed_out", None, "ck-000000000002"),
+        ("lint", "running", None, "ck-000000000002"),
     ]
+    link.finish("ck-000000000002", "timed_out", reason=None)
     _tick(control, poll=False)
-    assert len(link.ops("report")) == 6  # nothing is reported twice
+    assert _reports(link)[6:] == [("lint", "timed_out", None, "ck-000000000002")]
+    _tick(control, poll=False)
+    assert len(link.ops("report")) == 7  # nothing is reported twice
     assert {body["run"] for body in link.ops("report")} == {head.run}
     assert control.page_of(head) == f"https://agent.test/tasks/{PR_TASK}?tab=ci&run={head.run}"
 
@@ -2253,7 +2272,12 @@ def test_a_runner_that_is_away_is_asked_again_and_a_refused_report_is_not_repeat
     link.fail["report"] = [LinkDown("x")]
     _tick(control, poll=True)
     assert _reports(link)[:2] == [("unit", "held", None, None), ("unit", "running", None, "ck-000000000001")]
-    assert [state for _check, state, *_ in _reports(link)] == ["held", "running", "running"]  # unit, then both
+    # unit, then both: `lint`, heavy as well, waits for the end of `unit`
+    assert [(check, state) for check, state, *_ in _reports(link)] == [
+        ("unit", "held"),
+        ("unit", "running"),
+        ("lint", "queued"),
+    ]
     link.fail["report"] = [LinkRefused("request_invalid")]
     link.finish("ck-000000000001")
     _tick(control, poll=False)
@@ -2636,8 +2660,11 @@ def test_a_check_ordered_again_names_githubs_quota_until_its_archive_is_fetched(
 
     control.commands = commands
     _tick(control)
-    assert [body["check"]["name"] for body in link.ops("check")] == ["unit", "lint"]
+    assert [body["check"]["name"] for body in link.ops("check")] == ["unit"]
     link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert [body["check"]["name"] for body in link.ops("check")] == ["unit", "lint"]  # one after the other
     link.finish("ck-000000000002", "error", reason="vm_lost", duration_ms=0, summary=None)
     clock[0] += 10.0
     _tick(control, poll=False)

@@ -298,7 +298,7 @@ branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused
 `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_link_failures_total{op}`,
 `agent_ci_checks_waiting_by_reason{reason}` (`WAITS`), `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (only checks
-whose Review 1 comment was found, ADR-817), `agent_ci_poll_age_seconds`,
+whose Review 1 comment was found, ADR-817; a heavy check only from its turn), `agent_ci_poll_age_seconds`,
 `agent_ci_pickup_seconds_{sum,count}` (queued -> started), `agent_ci_check_seconds_{sum,count}`,
 `agent_ci_github_requests_total{type,endpoint,outcome}` (every GitHub request of the controller by the runner's
 endpoint rule and outcome, `quota.Meter`, ADR-2032 S0); and
@@ -390,7 +390,8 @@ WAITS = (WAIT_BEHIND, WAIT_ROOM, WAIT_RUNNER, WAIT_GITHUB, WAIT_OWNER, WAIT_HEAV
 """Why a queued check that may start (its Review 1 comment is there, no label is missing) did not start on a tick
 (`Run.waiting`, module docstring "queued"): a check of an earlier pull request waits for room first, the device has no
 room for its VM, the runner does not answer or refuses the look, the head's archive is not there (GitHub), the head has
-no owner. Its status names it, and `agent_ci_checks_waiting_by_reason` counts it."""
+no owner, another heavy check of the pull request runs (`Head.waits_turn`). Its status names it, and
+`agent_ci_checks_waiting_by_reason` counts it."""
 AUDIT_UNSENT_MAX = 1000
 """At most this many audit rows the runner has not taken wait to be sent again (`Controller.unsent`); a new one drops
 the oldest (`ci.audit_dropped`)."""
@@ -669,6 +670,12 @@ class Run:
     wait_at: float | None = None
     """When (the controller's clock) the shown text of `waiting` last changed: another reason replaces it only a
     `poll_seconds` later, so a reason that changes on every tick posts no status on every tick (GitHub's budget)."""
+    turn_at: float | None = None
+    """When (the controller's clock) the heavy check last waited for another heavy check of its pull request
+    (`Head.waits_turn`): its wait for room counts from then (`Metrics.render`), since before it needed none."""
+    unsure: bool = False
+    """The last `check` call of the queued check got no answer (`Controller._start`): the runner may run it already, so
+    no other heavy check of the pull request starts until the call, made again under the same key, was answered."""
     held_wait: bool = False
     """`waiting` is the runner's reason of a held check whose Review 1 read the runner did not answer
     (`Controller._hold`): once the check is released, the reason is gone at once and its next wait counts anew."""
@@ -769,6 +776,17 @@ class Head:
         that is a draft without the label `ci` again (ADR-889 rule 1); one a person's manual command named is not
         paused. (A heavy run no command ordered exists only through that release rule.)"""
         return run.state == "queued" and not run.ordered and not self.light
+
+    def waits_turn(self, run: Run) -> bool:
+        """A heavy check waits while another heavy check of the pull request runs, or may run because the runner did
+        not answer its start (`Run.unsure`; a paused one is not started again, so nothing waits for it, and two such
+        checks never wait for each other)."""
+        return run.check.heavy and any(
+            other.state == "running"
+            or (other.state == "queued" and other.unsure and not run.unsure and not self.paused(other))
+            for other in self.runs
+            if other is not run and other.check.heavy
+        )
 
     def facts(self) -> dict[str, Any]:
         """The head as the runner gives it to a check's command (`AGENT_CI_*`, `area.head_env`)."""
@@ -1155,7 +1173,8 @@ class Metrics:
         # ADR-817: only checks that may start wait for room - every check, light or heavy, once its head's Review 1
         # comment was found (ADR-902), counted from the later of its queueing and the finding. A held or paused check
         # waits for the review or the label, not for the platform; one the hub's schedule queued again waits out its
-        # backoff (`Run.not_before`) and counts only from its end (Review 2 of #1061: the alert of ci-queue.yaml).
+        # backoff (`Run.not_before`) and counts only from its end (Review 2 of #1061: the alert of ci-queue.yaml). A
+        # heavy check behind another one of its pull request waits for its turn and counts only from it (`Run.turn_at`).
         room = max(
             (
                 now
@@ -1163,6 +1182,7 @@ class Metrics:
                     run.queued_at,
                     head.reviewed_at if head.reviewed_at is not None else run.queued_at,
                     run.not_before if run.not_before is not None else run.queued_at,
+                    run.turn_at if run.turn_at is not None else run.queued_at,
                 )
                 for head in heads
                 for run in head.runs
@@ -2994,8 +3014,12 @@ class Controller:
                     run.want = ("pending", "queued")  # Review 1 or the label is there: it waits for capacity only
                 if run.not_before is not None and self.clock() < run.not_before:
                     continue  # the hub's schedule queued it again: it waits out its backoff, holding no room
-                if run.check.heavy and any(other.check.heavy and other.state == "running" for other in head.runs):
+                turn = head.waits_turn(run)
+                if run.waiting is not None and (run.waiting[0] == WAIT_HEAVY) is not turn:
+                    self._unwait(run)  # its turn came or went: the other reason is shown at once, with its own since
+                if turn:
                     # at most one at a time per pull request; it holds no room the heads after it need
+                    run.turn_at = self.clock()
                     self._wait(run, WAIT_HEAVY, "another heavy check of this pull request runs")
                 elif ahead is not None:
                     self.metrics.deferred += 1
@@ -3196,6 +3220,7 @@ class Controller:
         if url is None:
             fits.pop(cpus)  # this check takes the room: the next one asks again
         check = run.check
+        run.unsure = False
         try:
             answer = await self._call(
                 "check",
@@ -3216,6 +3241,7 @@ class Controller:
         except LinkDown as error:
             # the runner is away or did not answer in time: asked again on the next tick under the same key, which joins
             # a check the runner did take meanwhile (the area joins a key that runs or ran)
+            run.unsure = True
             self._wait(run, WAIT_RUNNER, runner_text("check", error))
             return None
         except LinkRefused as refused:
