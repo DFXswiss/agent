@@ -13,8 +13,8 @@ commit the files came from and which blob each path had there:
   recorded state); `pushed` false - the object is on GitHub, no branch names it yet. When neither is
   known, `record_unknown` records the commit with `UNKNOWN` as its tree: it is the directory's reference all the same,
   and a checkpoint naming it counts nothing (`Tip.known`) - never every file of the directory as changed.
-- `record_push`: the pushed commit becomes the directory's base, with its branch; `record_rebase` likewise for the
-  head `github.rebase` moved the branch to.
+- `record_push`: the pushed commit becomes the directory's base, with its branch. A head `github.rebase` moved the
+  branch to is none: the directory still holds the files from before it, until a `github.checkout` of that head.
 - `stands_on`: the commits the directory's workspace state stands on, which a commit's branch head must be
   (`agent_runner.github.commit`).
 - `bases`: the newest pushed row of every directory of a session; `tips` adds the newest unpushed commit after it: the
@@ -158,24 +158,11 @@ async def record_push(conn: AsyncConnection[Any], session_id: str, branch: str, 
     return cur.rowcount
 
 
-async def record_rebase(
-    conn: AsyncConnection[Any], session_id: str, *, old: str, new: str, branch: str, files: Mapping[str, str]
-) -> None:
-    """`github.rebase` moved `branch` from `old` to `new` (`files`: its tree): `new` is the base of every directory of
-    the session that recorded `old`, as a push of it would make it; nothing for a session that recorded no `old`."""
-    await conn.execute(
-        "INSERT INTO runner.git_tree (session_id, dir, commit_sha, repo, branch, files, pushed)"
-        " SELECT session_id, dir, %s, repo, %s, %s, true FROM runner.git_tree WHERE session_id = %s AND commit_sha = %s"
-        " ON CONFLICT (session_id, dir, commit_sha) DO UPDATE SET branch = EXCLUDED.branch, files = EXCLUDED.files,"
-        " pushed = true, updated_at = now()",
-        (new, branch, encode(files), session_id, old),
-    )
-
-
 async def stands_on(conn: AsyncConnection[Any], session_id: str, directory: str) -> list[str]:
     """The commits the workspace state of `directory` stands on, newest first (`commit.on_base`): its newest pushed
-    row - a checkout, a pushed commit, a rebase - and a commit of it not pushed yet when that one is newer, which was
-    made on that row; empty while the runner recorded no pushed row of it (a session restored without references)."""
+    row - a checkout or a pushed commit, never a head of `github.rebase` - and a commit of it not pushed yet when that
+    one is newer, which was made on that row; empty while the runner recorded no pushed row of it (a session restored
+    without references)."""
     cur = await conn.execute(
         "SELECT DISTINCT ON (pushed) commit_sha, pushed, updated_at FROM runner.git_tree"
         " WHERE session_id = %s AND dir = %s ORDER BY pushed, updated_at DESC, commit_sha",

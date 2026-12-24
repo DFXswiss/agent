@@ -1,0 +1,6 @@
+{
+  "summary": "The result of github.rebase that moved the branch may name note, the github.checkout of the new head the next github.commit needs, since the workspace still holds the files from before the rebase (ADR-2032).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_github_rebase"
+  ]
+}

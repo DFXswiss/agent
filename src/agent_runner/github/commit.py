@@ -6,9 +6,10 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 1. `GET /repos/{r}` (access); the parent = the head of `branch` at GitHub now (`GET /repos/{r}/git/ref/heads/{b}`),
    or - when the branch does not exist - the commit of the session's latest checkout of the repository
    (`checkout.base_sha`; none -> `not_found`). Outside a merge commit the head must be a commit the workspace
-   directory stands on (`on_base`: its newest checkout, pushed commit or rebase, or an own commit made on it and not
-   pushed yet, `gittree.stands_on`), else `non_fast_forward` naming both commits, with or without `paths`: the plan
-   below is the workspace against the head, so a head moved past it would be undone; while the runner recorded none
+   directory stands on (`on_base`: its newest checkout or pushed commit, or an own commit made on it and not pushed
+   yet, `gittree.stands_on`), else `non_fast_forward` naming both commits, with or without `paths`: the plan below is
+   the workspace against the head, so a head moved past it would be undone - also the head of `github.rebase`, whose
+   result names the checkout of it as the next step (`rebase.CHECKOUT_NEXT`); while the runner recorded none
    of them the commit goes on as before, with the log line `commit_base_unknown`. A merge commit's workspace stands on
    its preparation's head (`merge_outdated` else). `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the
    one the listed entries make, every subtree as listed, `gitobj.listing_root`; GitHub names the commit in the answer's

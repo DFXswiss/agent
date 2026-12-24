@@ -4,8 +4,10 @@ pipeline against the GitHub double and the real guest file code.
 - A branch another session pushed to after this session's checkout: refused `non_fast_forward` with and without
   `paths`, naming both commits and the next step, before anything is written; after a new checkout it commits.
 - The normal flows go on: a session at the tip after its own push and its own commit not pushed yet, the first commit of
-  a new branch (the checkout's commit), a session restored at the tip, a commit after `github.rebase` and after a merge
-  commit of `github.merge_base`. A new branch whose tip is newer than the checkout is refused like a moved branch.
+  a new branch (the checkout's commit), a session restored at the tip and a commit after a merge commit of
+  `github.merge_base`. A new branch whose tip is newer than the checkout is refused like a moved branch.
+- After `github.rebase` the commit is refused, with and without `paths`, until a checkout of the new head, which the
+  rebase's result names (ADR-2032: an intended new refusal, the workspace lacks what the rebase brought).
 - Without a recorded state of the directory the commit goes on as before, with the log line `commit_base_unknown`.
 """
 
@@ -18,7 +20,7 @@ from typing import Any
 import pytest
 
 from agent_runner.contexts import gittree
-from agent_runner.github import commit, gitobj
+from agent_runner.github import commit, gitobj, rebase
 
 from .conftest import REPO
 from .run10_kit import R10, refused, run10, world
@@ -208,9 +210,13 @@ def test_a_commit_after_a_merge_commit_of_merge_base_stands_on_it(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_commit_after_a_rebase_stands_on_the_new_head(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    """`github.rebase` moves the fork branch without touching the workspace; the new head is the base of the directory
-    that pushed the old one (`gittree.record_rebase`), so the next commit goes on top of it."""
+def test_a_commit_after_a_rebase_is_refused_until_the_new_head_is_checked_out(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """`github.rebase` moves the fork branch without touching the workspace, and its result names the checkout of the
+    new head as the next step. The workspace lacks what the rebase brought from the upstream, so the next commit would
+    remove it: refused with and without `paths`, the branch unchanged. After the checkout of the new head by its SHA
+    the commit passes on top of it, and the upstream's change stays in its tree."""
     github = start_github(world=reader_world())
 
     async def body(r: R10) -> None:
@@ -226,14 +232,23 @@ def test_a_commit_after_a_rebase_stands_on_the_new_head(store_dsn: str, start_gi
         assert rebased.state == "succeeded", rebased.answer
         assert rebased.result is not None
         head = rebased.result["new_sha"]
-        async with r.ok.env.pool.connection() as conn:
-            assert await gittree.stands_on(conn, sid, DIR) == [head]
+        assert rebased.result["note"] == rebase.CHECKOUT_NEXT.format(head=head)
+        assert f"github.checkout with ref {head}" in rebased.result["note"]
         (root / "notes.txt").write_text("after the rebase\n")
-        later = await made(r, sid, "work", paths=["notes.txt"])
-        assert later["parent_sha"] == head
+        said = await moved(r, sid, "work")
+        assert await moved(r, sid, "work", paths=["notes.txt"]) == said
+        assert said == commit.MOVED.format(branch="work", head=head, directory=DIR, base=mine)
         fork = github.double.world.repo("octo-user", "hello-mine")
         assert fork is not None
+        assert fork.refs["refs/heads/work"] == head
+        (await on(r, sid, head) / "notes.txt").write_text("after the rebase\n")
+        later = await made(r, sid, "work")
+        assert later["parent_sha"] == head
         assert fork.objects.commit(later["commit_sha"]).parents == (head,)
+        files = fork.objects.files(fork.objects.commit(later["commit_sha"]).tree)
+        assert fork.objects.blob(files["upstream.txt"].sha) == b"one\n"
+        assert fork.objects.blob(files[README].sha) == b"changed in the fork\n"
+        assert fork.objects.blob(files["notes.txt"].sha) == b"after the rebase\n"
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK), token=READER)
 
