@@ -29,7 +29,7 @@ import json
 import random
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -181,85 +181,114 @@ def _largest(owner: str, shape: timing.Shape) -> float:
     return max(found)
 
 
-def test_the_placements_of_a_decision_are_counted_within_100_ms(
-    keys: Keys, estate: tuple[str, list[str], datetime, str]
-) -> None:
-    session, records, now, name = estate
-    volume = VOLUMES[name]
+@dataclass
+class Measured:
+    """The figures of one volume (module docstring), by label: client durations, the hub's largest, the server's
+    execution time, the rows sent to the hub and the tables read whole."""
+
+    figures: dict[str, list[float]] = field(default_factory=dict)
+    hub: dict[str, float] = field(default_factory=dict)
+    server: dict[str, float] = field(default_factory=dict)
+    rows: dict[str, int] = field(default_factory=dict)
+    scanned: dict[str, list[str]] = field(default_factory=dict)
+
+
+def _measure(connection: Any, session: str, records: list[str], now: datetime, name: str) -> Measured:
+    """The read before and after the change at the volume `name`. The read before is measured at the volume like
+    production's only: at 100,000 sessions it is the statement this change repairs and may reach the bound on a slow
+    machine, which would fail the statement budget; the answers of both are compared there as well."""
     owner = f"access-placed-{name}"
-    # the read before the change is measured at the volume like production's: at 100,000 sessions it is the statement
-    # this change repairs and may reach the bound on a slow machine, which would fail the statement budget
-    measure_before = name == "production"
     readings = _readings(now, len(records))
     wanted = list(zip(records, readings, strict=True))
     since = [(key, at) for key, at in wanted if at is not None]
     probation = {records[2]: now - timedelta(hours=2)}  # one record on probation: its newest running placement
-    figures: dict[str, list[float]] = {}
-    server: dict[str, float] = {}
-    rows: dict[str, int] = {}
-    with keys.hub.pool.connection() as connection:
+    found = Measured()
 
-        def before() -> None:
-            # the read before the change and the decision's counting of its rows in Python (`old_answers`)
-            old_answers(connection, session, records, readings, [probation.get(records[2])])
+    def before() -> None:
+        # the read before the change and the decision's counting of its rows in Python (`old_answers`)
+        old_answers(connection, session, records, readings, [probation.get(records[2])])
 
-        def after() -> None:
-            live = access.placements(connection, session, records, probation)
-            access.counted(connection, session, live, wanted)
+    def after() -> None:
+        live = access.placements(connection, session, records, probation)
+        access.counted(connection, session, live, wanted)
 
-        hub: dict[str, float] = {}
-        if measure_before:
-            with timing.attributed(owner + "-before"):
-                figures["before: read and count in Python"] = _timed(before)
-                figures[f"before: a pass of {PASS} runs (total)"] = [sum(_timed(before, PASS))]
-            hub["before: OLD_PLACED"] = _largest(owner + "-before", timing.shape_of(OLD_PLACED))
-            server["before: OLD_PLACED"], _scanned = _server(connection, OLD_PLACED, (records, session))
-            rows["before: OLD_PLACED"] = len(connection.execute(OLD_PLACED, (records, session)).fetchall())
-        with timing.attributed(owner):
-            figures["after: PLACED and PLACED_SINCE"] = _timed(after)
-            figures[f"after: a pass of {PASS} runs (total)"] = [sum(_timed(after, PASS))]
-        hub["after: access.PLACED"] = _largest(owner, timing.shape_of(access.PLACED))
-        hub["after: access.PLACED_SINCE"] = _largest(owner, timing.shape_of(access.PLACED_SINCE))
-        placed_args = (records, [probation.get(key) for key in records], records, session)
-        since_args = ([key for key, _at in since], [at for _key, at in since], session)
-        server["after: access.PLACED"], scanned_live = _server(connection, access.PLACED, placed_args)
-        server["after: access.PLACED_SINCE"], scanned_since = _server(connection, access.PLACED_SINCE, since_args)
-        rows["after: access.PLACED"] = len(connection.execute(access.PLACED, placed_args).fetchall())
-        rows["after: access.PLACED_SINCE"] = len(connection.execute(access.PLACED_SINCE, since_args).fetchall())
-        if measure_before:
-            # the same answers at the volume, for the readings and the probation of the decision
-            sinces = [None, probation[records[2]]]
-            assert new_answers(connection, session, records, readings, sinces) == old_answers(
-                connection, session, records, readings, sinces
-            )
-    # the whole decision of a session over these candidates, every statement of it in the hub's measure
-    with timing.attributed(owner + "-decide"):
-        figures["access.decide (start)"] = _timed(lambda: _decide(keys, session, now))
-    decided = [item for item in timing.TIMINGS.snapshot().statements if item.owner.endswith(owner + "-decide")]
+    statements = {
+        "before: OLD_PLACED": (OLD_PLACED, (records, session)),
+        "after: access.PLACED": (access.PLACED, (records, [probation.get(key) for key in records], records, session)),
+        "after: access.PLACED_SINCE": (
+            access.PLACED_SINCE,
+            ([key for key, _at in since], [at for _key, at in since], session),
+        ),
+    }
+    if name == "production":
+        with timing.attributed(owner + "-before"):
+            found.figures["before: read and count in Python"] = _timed(before)
+            found.figures[f"before: a pass of {PASS} runs (total)"] = [sum(_timed(before, PASS))]
+        found.hub["before: OLD_PLACED"] = _largest(owner + "-before", timing.shape_of(OLD_PLACED))
+    else:
+        del statements["before: OLD_PLACED"]
+    with timing.attributed(owner):
+        found.figures["after: PLACED and PLACED_SINCE"] = _timed(after)
+        found.figures[f"after: a pass of {PASS} runs (total)"] = [sum(_timed(after, PASS))]
+    found.hub["after: access.PLACED"] = _largest(owner, timing.shape_of(access.PLACED))
+    found.hub["after: access.PLACED_SINCE"] = _largest(owner, timing.shape_of(access.PLACED_SINCE))
+    connection.execute(access.NO_JIT)  # as `counted` runs it
+    for label, (statement, params) in statements.items():
+        found.server[label], found.scanned[label] = _server(connection, statement, params)
+        found.rows[label] = len(connection.execute(statement, params).fetchall())
+    if name == "production":
+        # the same answers at the volume, for the readings and the probation of the decision
+        sinces = [None, probation[records[2]]]
+        assert new_answers(connection, session, records, readings, sinces) == old_answers(
+            connection, session, records, readings, sinces
+        )
+    return found
+
+
+def _report(name: str, records: list[str], found: Measured, decided: list[timing.StatementFigures]) -> None:
+    volume = VOLUMES[name]
     print(
         f"\nE-87 volume {name}: {volume.sessions} sessions, {volume.live} live, {sum(volume.candidates)} orders on the"
         f" {len(records)} candidates (largest {max(volume.candidates)})"
         + "".join(
-            f"\nE-87 {name} {label}: client {max(found) * 1000:.1f} ms (slowest); every call ms"
-            f" {[round(value * 1000, 1) for value in found]}"
-            for label, found in figures.items()
+            f"\nE-87 {name} {label}: client {max(values) * 1000:.1f} ms (slowest); every call ms"
+            f" {[round(value * 1000, 1) for value in values]}"
+            for label, values in found.figures.items()
         )
-        + "".join(f"\nE-87 {name} {label}: hub {value * 1000:.2f} ms (largest)" for label, value in hub.items())
-        + "".join(f"\nE-87 {name} {label}: server {value * 1000:.2f} ms" for label, value in server.items())
-        + "".join(f"\nE-87 {name} {label}: {count} rows to the hub" for label, count in rows.items())
+        + "".join(f"\nE-87 {name} {label}: hub {value * 1000:.2f} ms (largest)" for label, value in found.hub.items())
+        + "".join(
+            f"\nE-87 {name} {label}: server {value * 1000:.2f} ms, read whole {found.scanned[label]}"
+            for label, value in found.server.items()
+        )
+        + "".join(f"\nE-87 {name} {label}: {count} rows to the hub" for label, count in found.rows.items())
         + "".join(
             f"\nE-87 {name} decide statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:100]}"
-            for item in sorted(decided, key=lambda found: -found.largest)[:5]
+            for item in sorted(decided, key=lambda item: -item.largest)[:5]
         )
     )
+
+
+def test_the_placements_of_a_decision_are_counted_within_100_ms(
+    keys: Keys, estate: tuple[str, list[str], datetime, str]
+) -> None:
+    session, records, now, name = estate
+    with keys.hub.pool.connection() as connection:
+        found = _measure(connection, session, records, now, name)
+    # the whole decision of a session over these candidates, every statement of it in the hub's measure
+    owner = f"access-placed-{name}-decide"
+    with timing.attributed(owner):
+        found.figures["access.decide (start)"] = _timed(lambda: _decide(keys, session, now))
+    decided = [item for item in timing.TIMINGS.snapshot().statements if item.owner.endswith(owner)]
+    _report(name, records, found, decided)
+    figures, hub, server, rows, scanned = found.figures, found.hub, found.server, found.rows, found.scanned
     assert rows["after: access.PLACED"] == len(records)
-    assert rows["after: access.PLACED_SINCE"] == len(since)
+    assert rows["after: access.PLACED_SINCE"] == len([at for at in _readings(now, len(records)) if at is not None])
     # the live sessions always come from `session_live`; at the small volume like production's the planner may read the
     # orders whole and hash them (a few milliseconds), at 100,000 sessions it reads them by key per live session
-    assert "session" not in scanned_live, scanned_live
+    assert "session" not in scanned["after: access.PLACED"], scanned
     if name == "growth":
-        assert scanned_live == [], scanned_live
-    assert scanned_since == [], scanned_since
+        assert scanned["after: access.PLACED"] == [], scanned
+    assert scanned["after: access.PLACED_SINCE"] == [], scanned
     assert max(figures["after: PLACED and PLACED_SINCE"]) < BOUND, figures
     assert max(figures["access.decide (start)"]) < BOUND, figures
     assert hub["after: access.PLACED"] < BOUND, hub
