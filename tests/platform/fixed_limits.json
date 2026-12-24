@@ -2658,6 +2658,9 @@
    "MAX_SKEW": "time",
    "SEEN_LIMIT": "answer"
   },
+  "src/agent_hub/prflow/dispatch.py": {
+   "LIMIT": "page"
+  },
   "src/agent_hub/prflow/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -2821,6 +2824,9 @@
   }
  },
  "slices": {
+  "src/agent_hub/prflow/dispatch.py": {
+   "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
+  },
   "src/agent_hub/prflow/ready.py": {
    "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
   },
