@@ -72,7 +72,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import disk, room
 from agent_hub.central import buildrule
 from agent_hub.central import store as central_store
-from agent_hub.centralbuilds.store import refusal_hold
+from agent_hub.centralbuilds.store import ranked_device, refusal_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
@@ -856,6 +856,55 @@ def test_the_second_build_of_a_pass_counts_the_disk_of_the_first_without_reading
     assert placing.row(builds[0])[:3] == ("placed", None, first.id)
     assert placing.row(builds[1])[:2] == ("waiting", None)
     assert _checked(placing, builds[1])
+
+
+def test_a_placed_image_counts_only_on_a_device_already_read(placing: Placing, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Reads.placed_image` while the hub counts the image builds: on a device the call read, the build's disk counts
+    in its work and image disk and its RAM in its image RAM; on a device the call has not read it changes nothing, and
+    that device's later read is the one of the database (`diskroom.reservations`), never a figure made up here."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    first, second = (str(device.id) for device in placing.devices)
+    now = placing.hub.clock()
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        reads = diskroom.Reads(connection, now)
+        before = reads.of([first])[first]
+        reads.placed_image(second, 100, 200)
+        reads.placed_image(first, 100, 200)
+        counted = dataclasses.replace(
+            before, work_mib=before.work_mib + 100, image_mib=before.image_mib + 100, image_memory_mib=200
+        )
+        assert before.image_memory_mib == 0
+        assert reads.of([first])[first] == counted
+        assert reads.of([second]) == diskroom.reservations(connection, [second], now)
+
+
+def test_a_placed_image_counts_nothing_while_the_hub_counts_no_image_build(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Reads.placed_image` with the switch `central_images` off (`occupancy.counting_images` false): the reservation
+    of a device the call read stays the one read, as a read again would count no image build either."""
+    monkeypatch.setitem(occupancy._bound, "central_images", False)
+    first = str(placing.devices[0].id)
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        reads = diskroom.Reads(connection, placing.hub.clock())
+        before = reads.of([first])[first]
+        reads.placed_image(first, 100, 200)
+        assert reads.of([first])[first] == before
+
+
+def test_a_ranking_sized_by_the_held_builds_needs_the_reads_of_its_lock(placing: Placing) -> None:
+    """`ranked_device` with `sized` (the images' placement) and without `reads` is refused with a ValueError before it
+    reads anything: the disk reservations of the caller's hold of the placement lock are never read anew per call."""
+    with placing.hub.pool.connection() as connection, pytest.raises(ValueError, match="sized goes only with the reads"):
+        ranked_device(
+            connection,
+            placing.desk.wg,
+            4,
+            store.DEVICE_FEATURE,
+            now=placing.hub.clock(),
+            online_seconds=placing.hub.config.device_online_seconds,
+            sized={},
+        )
 
 
 def test_work_placed_between_plan_and_lock_ranks_the_devices_by_their_counts_after_the_lock(

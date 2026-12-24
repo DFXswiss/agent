@@ -492,9 +492,8 @@ def current(
     """Of `found`, a plan of `candidates` read before the caller's placement lock, the candidates that are still online
     candidates of the workgroup after it (`current_sql`, one statement): a device paused, retired, removed from the
     organization, unassigned from the workgroup or disconnected between the plan and the lock is left out, as a read of
-    `candidates` now would leave it out or count it offline (`agent_hub.images.store.place_pass`)."""
-    if not found:
-        return found
+    `candidates` now would leave it out or count it offline (`agent_hub.images.store.place_pass`, which ranks only plans
+    with candidates)."""
     params = {"wg": wg_id, "ids": [item.device_id for item in found], "after": online_after(now, online_seconds)}
     kept = {str(row[0]) for row in connection.execute(current_sql(run=run), params).fetchall()}
     return [item for item in found if item.device_id in kept]

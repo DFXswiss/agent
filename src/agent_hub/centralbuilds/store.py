@@ -520,10 +520,9 @@ def ranked_device(
     and the lock counts. The reported figures of a candidate are the plan's: while the hub counts the image builds, a
     heartbeat between the plan and the lock that changed a stamped disk figure makes that device take none in this call
     (`Reserved.measured` in `capacity.disk.judge`). Without `found` (the central builds, `device_for`) the candidates
-    are read here, after the caller's lock, as before. `reads` (with `sized`, the images' placement): the disk
-    reservations of the caller's hold of the placement lock, read once per device for all the builds it ranks
-    (`diskroom.Reads`, its own placed builds counted with `Reads.placed_image`); without it each call reads them
-    anew."""
+    are read here, after the caller's lock, as before. `reads` (required with `sized`, the images' placement, else a
+    ValueError): the disk reservations of the caller's hold of the placement lock, read once per device for all the
+    builds it ranks (`diskroom.Reads`, its own placed builds counted with `Reads.placed_image`)."""
     from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     taken = placed or {}
@@ -531,7 +530,7 @@ def ranked_device(
     blocked: set[str] = set()
     run = sized is not None
     if run and reads is None:
-        reads = diskroom.Reads(connection, now)
+        raise ValueError("sized goes only with the reads of the caller's hold of the placement lock")
 
     def room(candidate: Any) -> bool:
         if sized is not None:
