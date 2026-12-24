@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscription is titled with its address, sealed for the organization's members).
 Amended again 2026-12-23 (section 6c): the address travels sealed in the record's addresses instead of an event, which replaces the event, the writers, the checks and the reads of section 6b.
+Amended 2026-12-24 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section 1: the store admits several subscriptions of the second program per organization).
 Section 6b amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
 The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
 
@@ -43,6 +44,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - The owner of a `claude_subscription` record is a user (`owner_kind = user`, as today) or an organization (`owner_kind = org`, `owner_id` the organization).
 - The check `credential_org_check` of `hub.credential` admits `claude_subscription` next to `github` for an organization's record.
   *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"): the migration `20261221215857_org_program_subscription` widens it further to at most one primary `openai_subscription` record of the organization; the rule "never primary" below holds for its `claude_subscription` records.*
+  *Amended 2026-12-24 by ADR-1882 (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): the migration `20261224093007_org_program_subscriptions` admits further `openai_subscription` records of the organization, never primary like its `claude_subscription` records; no route creates one.*
   *Amended 2026-12-23 (owner decision on the KAS login, below): the migration `20261223083109_org_kas` admits one primary `kas` record of the organization as well.*
 - An organization's subscription is never primary and has the same body, the same API objects and the same mirrors (`hub.subscription_use`, `hub.subscription_quota`, the usage and history rows keyed by the record ID) as a user's further subscription.
 - The record keeps its ID when it moves to the organization, so every reading, limit, usage row and history entry of it stays attached.

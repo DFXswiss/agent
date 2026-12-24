@@ -136,6 +136,7 @@ LISTED = {
         "tests/platform/test_event_bounds.py",
         "tests/platform/test_fixed_limits.py",
         "tests/platform/test_guide_source.py",
+        "tests/platform/test_heavy_results_check.py",
         "tests/platform/test_hub_call_inventory.py",
         "tests/platform/test_hygiene.py",
         "tests/platform/test_import_boundaries.py",
