@@ -423,6 +423,7 @@ The order: a live merge request; a pull request that may be finished by the read
 Before, the least recently built came first, about two builds a minute for 360 open pull requests: a finished pull request waited an hour and more for facts of its current state.
 Amendment of 2026-12-24 (#2576): every change comes before every rebuild of facts that merely aged, also those of a finished pull request, which had filled every pass while dozens of finished pull requests were open.
 The order is now: a live merge request; a finished or readied pull request whose facts are not current; any other change, also a pull request without a build; a finished one whose facts merely aged; aged facts; and last the aged facts of a pull request that cannot be merged and a build that failed after the last change.
+Amendment of 2026-12-24 (#2599): within the other changes a head without facts - no build yet, or a moved head - comes first, because a push to the base changes every open pull request at once and a new head must not wait behind those.
 Each pass builds the changes first, then up to 24 of all after its reads, four at once, and each build takes the next due pull request when it starts.
 A pull request that cannot be merged as it is is built again after eight minutes instead of five.
 A build that failed after the last change is not built again for a minute (`hubfacts.FAILED_RETRY_S`), so the second call of a pass does not read it again.
