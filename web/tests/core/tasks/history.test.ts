@@ -205,7 +205,12 @@ describe('the audit rows', () => {
     const RUN = '0190f000-0000-7000-8000-0000000000d2';
     const rows = [
       // a rule's change is the hub's row, which names the rule and its run (ADR-906 section 8)
-      audit(1, 'task.fields', { status: 'completed', rule_id: RULE, run_id: RUN }, { actor_id: null, actor_kind: 'hub' }),
+      audit(
+        1,
+        'task.fields',
+        { status: 'completed', rule_id: RULE, run_id: RUN },
+        { actor_id: null, actor_kind: 'hub' },
+      ),
       audit(2, 'task.fields', { urgency: 'high', rule_id: RULE }),
       audit(3, 'task.fields', { urgency: 'low', rule_id: 'not-an-id' }, { actor_id: null, actor_kind: 'hub' }),
       audit(4, 'task.close', {}, { actor_id: null, actor_kind: 'hub' }),

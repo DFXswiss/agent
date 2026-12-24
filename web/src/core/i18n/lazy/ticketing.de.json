@@ -30,6 +30,8 @@
   "history.platform": "Die Plattform",
   "history.device": "Ein Ausführungsgerät",
   "history.agent": "Ein Agent",
+  "history.rule": "Regel „{name}“",
+  "history.rule.unnamed": "Eine Regel",
   "history.unrecorded": "nicht erfasst",
   "history.locked": "gesperrt",
   "history.change": "{field}: {old} → {new}",

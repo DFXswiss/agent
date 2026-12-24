@@ -312,6 +312,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
   // the task page in two columns (work management, WM-08)
+  // WM-15b: the full list of the runs on a task is the WindowedList task.rule-runs
+  'src/ui/screens/task/work/AutomationField.tsx': {
+    count: 1,
+    reason: 'the newest five runs of the rules on a task (calm pages C3); every run is on its sub-page',
+  },
   'src/ui/screens/task/work/ChoiceMenu.tsx': {
     count: 1,
     reason: 'the types a topic offers (at most 105, the hub bound of a topic list: five built-in and own types)',

@@ -308,8 +308,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # deploy request and its sub-page of every approval key (ADR-849 section 7); and the automation rules (WM-15a): the
     # organization's page and its full list, the page of a rule and the full list of its runs, and a topic's view
     # "Automation" with its full list, routes of work management as well; and the sub-page of every start of checks of a
-    # pull request in one workgroup (its section "Heavy checks")
-    assert len(SPA_ROUTES) == 126
+    # pull request in one workgroup (its section "Heavy checks"); and the full list of the runs of the rules on a task
+    # (WM-15b), a route of work management as well
+    assert len(SPA_ROUTES) == 127
     assert {
         "/o/{org}/settings/automation",
         "/o/{org}/settings/automation/all",
@@ -319,6 +320,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/o/{org}/topics/{topic}/automation/all",
     } <= set(SPA_ROUTES)
     assert {"/o/{org}/t/{task}/watchers", "/o/{org}/t/{task}/worklogs"} <= set(SPA_ROUTES)
+    assert "/o/{org}/t/{task}/rule-runs" in SPA_ROUTES
     assert {"/o/{org}/topics", "/o/{org}/topics/all", "/o/{org}/topics/{topic}"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics/{topic}/timeline", "/o/{org}/topics/{topic}/timeline/all"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics/{topic}/settings", "/o/{org}/topics/{topic}/settings/types"} <= set(SPA_ROUTES)
