@@ -566,7 +566,9 @@ def test_a_judgement_is_kept_only_at_its_head_and_once_per_run(ops: Ops) -> None
 
 def _record(ops: Ops, ids: tuple[str, str, str], run: int, head: str, *, blockers: int, at: datetime) -> str:
     """A review record of `head` (its task and session of `ids`, with the repository) with its review row, as
-    `agent_hub.records.store.decide_review` writes it while `records_decide` is on; the record's ID."""
+    `agent_hub.records.store.decide_review` writes it while `records_decide` is on; the record's ID. As there, the
+    review row names the model only for Review 2 and marks it read (constraints `core_review_model`,
+    `core_review_model_read` of `20261221172108_core_review_model`)."""
     task, session, repo = ids
     record = str(uuid7())
     ops.desk.execute(
@@ -587,7 +589,7 @@ def _record(ops: Ops, ids: tuple[str, str, str], run: int, head: str, *, blocker
     )
     ops.desk.execute(
         "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, model,"
-        " author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'model-a', 'dev-one', %s, %s)",
+        " model_read, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, 'dev-one', %s, %s)",
         str(uuid7()),
         ops.desk.org,
         repo,
@@ -597,6 +599,7 @@ def _record(ops: Ops, ids: tuple[str, str, str], run: int, head: str, *, blocker
         head,
         "defects" if blockers else "no_defect",
         blockers,
+        "model-a" if run == 2 else None,
         at,
         at,
     )

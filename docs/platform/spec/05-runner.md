@@ -2199,7 +2199,9 @@ A row without it gets no line.
   accepted (`succeeded`/`duplicate` with `files_changed` above 0, `pending` without `allow_empty`), is a change of that
   repository; the empty initial commit, a refused, denied or failed commit and a push are not.
   The first change of a
-  repository for which no pull request of the session's task is known to the guest (a `github.create_pull_request` of
+  repository for which no pull request of the session's task is known to the guest (a repository the start's
+  `pull_repos` named - the hub's open core pull requests of the task, guest change `PULL-REPOS`, added by
+  `agent_guest.draftpr.seed` when the guest accepts a create or a resume - or a `github.create_pull_request` of
   the task that `succeeded` or was a `duplicate`, recorded per task in `guest_meta`; the branch does not matter) gets
   the journal record `session.pr_missing {since, at}` once per task and repository, and a main session gets the
   instruction to open the draft now - in the same hook answer, for a commit in the answer of that
