@@ -234,7 +234,8 @@ jobs:
           overwrite: true
 
   open:
-    # the one job that writes: it checks out nothing and runs no code of the tested commit
+    # the one job that may write contents and pull requests (the suites write commit statuses alone): it checks out
+    # nothing and runs no code of the tested commit
     name: open the pull request
     needs: [commit, enter]
     if: ${{ !cancelled() && needs.enter.result == 'success' }}
@@ -263,6 +264,8 @@ jobs:
           import unicodedata
 
           FILE, VERDICT, MOST = "entered/test-results.csv", "entered/verdict.txt", 20_000_000
+          # control and format characters (bidi overrides, zero-width ones), line and paragraph separators
+          UNSEEN = {"Cc", "Cf", "Zl", "Zp"}
 
 
           def refuse(why):
@@ -291,8 +294,8 @@ jobs:
               text = content.decode("utf-8")
           except UnicodeDecodeError:
               refuse("it is not UTF-8")
-          if any(unicodedata.category(character) == "Cc" for character in set(text) - {"\n"}):
-              refuse("it holds a control character")
+          if any(unicodedata.category(character) in UNSEEN for character in set(text) - {"\n"}):
+              refuse("it holds a control or invisible character")
           *lines, rest = text.split("\n")
           if rest or not lines:
               refuse("its last line has no end")
@@ -320,6 +323,10 @@ jobs:
           verdict=$(head -c 1000 entered/verdict.txt | head -n 1 | LC_ALL=C tr -cd 'A-Za-z0-9 .,:;()/_+-' | cut -c -140)
           # through the API, so GitHub signs the commit
           gh api "repos/$GH_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$COMMIT" > /dev/null
+          # From here on this run has a branch of its own: when it ends without its pull request, the branch goes.
+          opened=""
+          trap '[ -n "$opened" ] || gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$branch" \
+            || echo "::warning::the branch $branch of this run was not deleted"' EXIT
           base64 -w0 entered/test-results.csv > "$RUNNER_TEMP/content"
           jq -n --arg message "Enter the heavy test results of develop ${COMMIT:0:8} (run $GITHUB_RUN_ID)." \
             --arg branch "$branch" --arg sha "$BLOB" --rawfile content "$RUNNER_TEMP/content" \
@@ -352,17 +359,22 @@ jobs:
             "- The summary of the run names each heavy test run that did not pass; its report names the tests." \
             "" \
             "</details>" > "$RUNNER_TEMP/body.md"
-          url=$(gh pr create --repo "$GH_REPO" --draft --base develop --head "$branch" --title "$title" \
-            --body-file "$RUNNER_TEMP/body.md")
+          # the API needs no checkout
+          jq -n --arg title "$title" --arg head "$branch" --rawfile body "$RUNNER_TEMP/body.md" \
+            '{$title, $head, base: "develop", draft: true, $body}' > "$RUNNER_TEMP/pull.json"
+          url=$(gh api "repos/$GH_REPO/pulls" --input "$RUNNER_TEMP/pull.json" --jq .html_url)
+          opened=yes
           echo "Opened $url" | tee -a "$GITHUB_STEP_SUMMARY"
-          # One open pull request of this kind: its file holds the results of the newest run. Only one that this
-          # workflow opened is closed - its author, its branch and its title say so -, and its branch goes with it.
+          # The pull requests of older runs are closed, never one of a newer run: this may be a re-run of an older
+          # one, so the numbers of the run and the attempt in the branch decide. Only one that this workflow opened
+          # is closed - its author, its branch and its title say so -, and its branch goes with it.
           gh api --paginate --slurp "repos/$GH_REPO/pulls?state=open&base=develop&per_page=100" \
             | jq -r --arg repo "$GH_REPO" --arg own "$branch" \
               --arg new '^[0-9a-f]{8} - Heavy test results of develop \(run [0-9]+\)$' \
               --arg old '^Heavy test results of develop [0-9a-f]{8} \(run [0-9]+\)$' '.[][]
-              | select(.user.login == "github-actions[bot]" and .head.repo.full_name == $repo and .head.ref != $own)
+              | select(.user.login == "github-actions[bot]" and .head.repo.full_name == $repo)
               | select(.head.ref | test("^heavy-results/[0-9]+-[0-9]+$"))
+              | select(([.head.ref, $own] | map([scan("[0-9]+") | tonumber])) as [$other, $this] | $other < $this)
               | select(.title | test($new) or test($old))
               | "\(.number) \(.head.ref)"' > "$RUNNER_TEMP/open"
           while read -r number head; do
