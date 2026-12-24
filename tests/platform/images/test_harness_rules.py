@@ -398,7 +398,7 @@ MANDATORY = [
     "## What a pull request tests and measures",
     "This section is the whole rule for every repository that works this way.",
     "Never run a whole suite: not in a test VM, not on GitHub, not once at the end, in no repository.",
-    "(`run,last_run,duration_seconds,cpu_cores,result`)",
+    "(`test,last_run,duration_seconds,cpu_cores,result`)",
     "(`endpoint,duration_ms,measured_at`)",
     "A time of 0, or none, means never run or never measured, and such a row is due.",
     "Values come only from a real run and only through the repository's script, never by hand or estimated.",

@@ -910,7 +910,7 @@ A text, a job of the platform or a check that still asks for one does not change
 rule yet, it holds all the same.
 
 - **The two lists.**
-  A repository keeps one row per test run (`run,last_run,duration_seconds,cpu_cores,result`) and one per endpoint
+  A repository keeps one row per test run (`test,last_run,duration_seconds,cpu_cores,result`) and one per endpoint
   (`endpoint,duration_ms,measured_at`), times in UTC.
   A time of 0, or none, means never run or never measured, and such a row is due.
   Values come only from a real run and only through the repository's script, never by hand or estimated.
