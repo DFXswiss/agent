@@ -57,7 +57,8 @@ export interface MergeTarget {
   /** Whether the base is a release base (ADR-1660 section 1), whose conditions are those of a release. */
   readonly release: boolean;
   /** When it was merged, null while it is not or the hub does not say. */
-  readonly mergedAt: string | null;}
+  readonly mergedAt: string | null;
+}
 
 const invalid = (): never => {
   throw new HubError('unavailable', 200);
@@ -128,7 +129,8 @@ export async function loadTarget(
     draft: row.draft,
     readAt: (row.read_at as string | null | undefined) ?? null,
     release: isReleaseBase(row.base),
-    mergedAt: (row.merged_at as string | null | undefined) ?? null,  };
+    mergedAt: (row.merged_at as string | null | undefined) ?? null,
+  };
 }
 
 /** Every condition of the hub's merge of the pull request, from its stored assessment. */
