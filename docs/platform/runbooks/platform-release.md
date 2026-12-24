@@ -527,7 +527,8 @@ The daily backup and the organization exports
   - Action: read the install's lines in `/var/log/agent-runner-release.log` and act as work-vms.md §3 says for its reason; the next release that changes the device runs it again
 - Line: `reason=claude_pin_unreadable` / `claude_admin_unknown` / `claude_install` (phase `images`, exit 4)
   - Meaning: the release's `images/versions.json` names no version; `sudo` named no administrator (the release command signs in as root); or `npm install -g` failed or left another version in the daemon's `PATH`
-  - Action: the runner and the golden run; doctor warns `login_cli version_mismatch` until the next release installs it - sign in as an administrator, check `npm` in the daemon's `PATH` (runner-installation.md §1)
+  - Action: the runner and the golden run; doctor warns `login_cli version_mismatch` until the next release installs it - sign in as an administrator, check `npm` in the daemon's `PATH` (runner-installation.md §1).
+    The line before it says which: `release.host claude_install_output <npm's last output>` when `npm install -g` ended red, `release.host claude_found=<path|none> version=<version|none> wanted=<pin>` when the install ended green and the program the daemon's `PATH` finds first is another one (on the hub host the install goes to `--prefix /usr/local`, the first directory of the unit's `PATH`)
 - Line: `reason=unexpected_<error>`
   - Meaning: a fault of the script or the device
   - Action: exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (after a green switch, in `all` or in `images`/`cleanup` while `current` is the release): the new release runs - run `images` and `cleanup` again on their own

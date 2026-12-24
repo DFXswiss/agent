@@ -4563,6 +4563,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "orchestrator": [{"type": "boolean", "enum": [True]}],
             "handling": [{"type": "string", "enum": ["todo", "session", "orchestrator"]}],
+            "todos": [{"type": "integer", "minimum": 1, "maximum": 20}],
         },
         "required": ["origin"],
     },

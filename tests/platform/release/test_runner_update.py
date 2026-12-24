@@ -2663,6 +2663,8 @@ class FakeHubHost(FakeDevice):
         self.machine = "aarch64"
         self.labels = {IMAGE: PLAYWRIGHT, NEW_IMAGE: NEW_PLAYWRIGHT}
         """The label `agent.login.playwright` of each image in the service account's rootless engine."""
+        self.screens = {IMAGE: "window", NEW_IMAGE: "window"}
+        """The label `agent.login.screen` of each image (`window`: its browser runs with a window)."""
         self.playwright = PLAYWRIGHT
         self.docker_rc = 0
         self.executables = {PG_CTL}
@@ -2694,7 +2696,7 @@ class FakeHubHost(FakeDevice):
             self.root_npm.append(argv)
             if self.npm_rc == 0 and self.npm_installs:
                 self.claude = argv[-1].rpartition("@")[2]
-            return ru.Done(self.npm_rc)
+            return ru.Done(self.npm_rc, "", "npm ERR! code EACCES\n" if self.npm_rc else "")
         return super().run(argv)
 
     def systemctl(self, args: list[str]) -> Any:  # noqa: PLR0911 - one answer per systemctl command
@@ -2727,10 +2729,13 @@ class FakeHubHost(FakeDevice):
             assert "DOCKER_HOST=unix:///run/user/1500/docker.sock" in argv
             image = argv[-1]
             assert argv[argv.index("docker") :] == [
-                "docker", "image", "inspect", "--format", '{{index .Config.Labels "agent.login.playwright"}}', image,
+                "docker", "image", "inspect", "--format",
+                '{{index .Config.Labels "agent.login.playwright"}}|{{index .Config.Labels "agent.login.screen"}}',
+                image,
             ]  # fmt: skip
             self.inspected.append(image)
-            return ru.Done(self.docker_rc, f"{self.labels.get(image, '')}\n" if self.docker_rc == 0 else "", "")
+            shown = f"{self.labels.get(image, '')}|{self.screens.get(image, '')}\n"
+            return ru.Done(self.docker_rc, shown if self.docker_rc == 0 else "", "")
         if ru.PLAYWRIGHT_VERSION in argv:  # the `login` extra's Playwright of the release
             return ru.Done(0, self.playwright)
         return super().runner(argv)
@@ -2849,6 +2854,24 @@ def test_a_login_image_of_another_playwright_stops_the_switch_before_anything_ch
     assert not any(call[:2] == ["systemctl", "stop"] or "drain" in call for call in hub_host.calls)
     hub_host.labels[IMAGE], hub_host.docker_rc, hub_host.playwright = PLAYWRIGHT, 0, PLAYWRIGHT
     hub_host.plist.write_text(text, encoding="utf-8")
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
+    assert current(hub_host) == NEW
+
+
+@pytest.mark.parametrize("screen", ["", "none"])
+def test_a_login_image_with_a_headless_browser_stops_the_switch_before_anything_changes(
+    hub_host: FakeHubHost, screen: str
+) -> None:
+    """2026-12-24: an image built before its browser got a window runs a headless browser, whose check for humans the
+    provider repeats after every answer; the runner refuses it (`image_screen`), so the switch is red before the drain
+    and nothing changed (exit 1). With an image of the release it goes."""
+    hub_host.screens[IMAGE] = screen
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 1
+    assert hub_host.lines[-1] == "release.red phase=all reason=login_image_stale exit=1"
+    assert f"release.switch login_image_screen={screen or 'none'} wanted=window" in hub_host.lines
+    assert (current(hub_host), hub_host.started) == (OLD, OLD)
+    assert not any(call[:2] == ["systemctl", "stop"] or "drain" in call for call in hub_host.calls)
+    hub_host.screens[IMAGE] = "window"
     assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
     assert current(hub_host) == NEW
 
@@ -3064,15 +3087,35 @@ def test_the_hub_host_gets_claude_code_at_the_pin_as_root(hub_host: FakeHubHost)
     hub_host.claude = None
     assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
     assert "release.host workvm=not_installed claude=installed_2.1.0 program=not_pinned" in stripped(hub_host)
+    # into the prefix whose `bin` the unit's `PATH` searches first, whatever npm's own global prefix is
     assert hub_host.root_npm == [
-        ["/usr/bin/env", "PATH=/usr/bin", "npm", "install", "-g", f"{ru.CLAUDE_PACKAGE}@2.1.0"]
+        [
+            "/usr/bin/env",
+            "PATH=/usr/bin",
+            "npm",
+            "install",
+            "-g",
+            "--prefix",
+            "/usr/local",
+            f"{ru.CLAUDE_PACKAGE}@2.1.0",
+        ]
     ]
     assert not any(call[:2] == ["sudo", "-u"] and call[2] != "runner" for call in hub_host.calls)  # no administrator
-    # a failed install is a red host part (exit 4): the new runner runs
+    # a failed install is a red host part (exit 4): the new runner runs, and the log says what npm said
     hub_host.claude, hub_host.npm_rc = None, 1
     assert on_hub_host(hub_host, "all", "--commit", OTHER) == 4
+    assert hub_host.lines[-2] == "release.host claude_install_output npm ERR! code EACCES"
     assert hub_host.lines[-1] == "release.red phase=all reason=claude_install exit=4"
     assert current(hub_host) == OTHER
+
+
+def test_an_install_the_path_does_not_find_names_the_program_it_finds(hub_host: FakeHubHost) -> None:
+    """2026-12-24: two releases ended red `claude_install` while the doctor of the hub host still found 2.1.330 - npm
+    installed, and the daemon's `PATH` found another `claude` first. The red now names which program and version."""
+    hub_host.claude, hub_host.npm_installs = "2.0.9", False
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 4
+    assert hub_host.lines[-2] == "release.host claude_found=/opt/bin/claude version=2.0.9 wanted=2.1.0"
+    assert hub_host.lines[-1] == "release.red phase=all reason=claude_install exit=4"
 
 
 def test_the_hub_host_follows_a_pinned_linux_build_of_the_second_program(hub_host: FakeHubHost) -> None:

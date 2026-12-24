@@ -1787,6 +1787,8 @@ audit row.
     `pull_id` NULL → `pull_record_pull` (migration `20261223213000_pull_record_pull`): a review's to-do of a pull request outside the core repositories names its row instead of `repo_id`; CHECK `task_todo_item_review` names exactly one of the two for a review's to-do, none otherwise; index (`pull_id`, `id`) WHERE `pull_id` IS NOT NULL (`task_todo_item_outside`).
     `done_pull_id` NULL → `pull_record_pull` (same migration): a to-do done in a pull request outside the core repositories names its row instead of `done_repo_id`, the head checked against the row's head and the row's task the to-do's task.
     CHECK `task_todo_item_done` names exactly one of the two with number and head for `done`, none otherwise; the trigger `task_todo_item_history` watches the column as well.
+    `text_event_id` uuid NULL (migration `20261224004804_todo_text_event`): for a to-do of origin `order`, the ID of the event `task.todo` the task's creation stored as its text (`POST /v1/tasks`, switch `task_todos`), set at the insert and never changed; CHECK `task_todo_item_text_event` allows it only for `order`.
+    A to-do of origin `order` has as `created_by` the signing author of its creation (the person, or the person's agent with its own identity), the author of its text's event; the responsible person is the task's `owner_id`.
 - Table: `core_pull_ignore` **(new, ADR-1035 amendment 1 as ADR-1137 re-keys it)**
   - Columns: `id` PK, `org_id`, `user_id`, `core_pull_id` → `core_pull`, `created_at`, `removed_at` NULL, `removed_by` NULL (both or neither)
   - Keys: UNIQUE (`user_id`, `core_pull_id`) WHERE `removed_at` IS NULL

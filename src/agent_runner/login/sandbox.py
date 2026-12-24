@@ -13,7 +13,8 @@ Every automatic login drives its own browser, nothing is shared between logins:
   on the central executor's Linux host, removed with the login; the page calls are those of `ProcessSandbox`.
 
 Both answer the same calls: `goto`, `evaluate` (the JSON text of a script's value), `type` and `click` at a CSS
-selector, `click_at` a viewport point, `picture` (the viewport as JPEG, at most `IMAGE_BYTES`, or None) and `observe`
+selector, `click_at` a viewport point, `picture` (the visual viewport without scrollbars, the `view` of
+`pages.CLASSIFY`, as JPEG, at most `IMAGE_BYTES`, or None) and `observe`
 (a script's value and the picture of the same moment, one helper call in the login VM). Every
 failure is `SandboxError` with a short reason (never a page text or secret); the automation treats it as
 `browser_failed`.
@@ -225,6 +226,22 @@ def load_playwright(factory: Callable[[], Callable[[], Any]] | None) -> Callable
     return starter
 
 
+VIEW_SCRIPT = "[visualViewport.width, visualViewport.height]"
+"""The visual viewport in CSS pixels without scrollbars (`pages.CLASSIFY`'s `view`)."""
+
+
+def _view(found: object, viewport: Any) -> tuple[int, int]:
+    """The whole CSS pixels of the visual viewport; the page's viewport when the page answered no size."""
+    if (
+        isinstance(found, list)
+        and len(found) == 2
+        and all(isinstance(item, (int, float)) and not isinstance(item, bool) and item >= 1 for item in found)
+    ):
+        return int(found[0]), int(found[1])
+    size = viewport or {"width": 0, "height": 0}
+    return int(size["width"]), int(size["height"])
+
+
 class ProcessSandbox:
     """One headless Chromium process with its own profile (module docstring)."""
 
@@ -271,11 +288,15 @@ class ProcessSandbox:
         await self._do(self.page.mouse.click(x, y))
 
     async def picture(self) -> Picture | None:
-        size = self.page.viewport_size or {"width": 0, "height": 0}
+        """The visual viewport as JPEG: the area `pages.CLASSIFY` names as `view`, to which the owner's click is scaled.
+        A browser with a window (the login container's, 2026-12-24) draws scrollbars on a page that scrolls; a picture
+        of the whole viewport would hold them and the click would land beside its point."""
+        width, height = _view(await self._do(self.page.evaluate(VIEW_SCRIPT)), self.page.viewport_size)
+        clip = {"x": 0, "y": 0, "width": width, "height": height} if width > 0 and height > 0 else None
         for quality in QUALITIES:
-            data: bytes = await self._do(self.page.screenshot(type="jpeg", quality=quality))
+            data: bytes = await self._do(self.page.screenshot(type="jpeg", quality=quality, clip=clip))
             if len(data) <= IMAGE_BYTES:
-                return Picture(int(size["width"]), int(size["height"]), data)
+                return Picture(width, height, data)
         return None
 
     async def observe(self, script: str) -> tuple[str, Picture | None]:
