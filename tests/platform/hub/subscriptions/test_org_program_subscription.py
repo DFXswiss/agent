@@ -115,7 +115,7 @@ def test_an_admin_logs_the_organizations_subscription_in_on_any_device_of_its_ke
     assert (refused.status_code, refused.json()["error"]) == (403, "device_not_assigned")
     # every admin's list carries it, the sealed record itself
     listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
-    assert listed["program_records"] == [{"kind": KIND, "record": renewed}]
+    assert [(row["kind"], row["record"]) for row in listed["program_records"]] == [(KIND, renewed)]
     # the same request never writes another kind of the organization
     key = studio.desk.record(
         studio.org_actor, "openai_api_key", epoch=1, author=scene.device, key=studio.org_key(1), body={"key": "k"}
@@ -340,7 +340,7 @@ def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_
     ]
     assert admin.browser.get(f"/v1/me/credentials/{KIND}").status_code == 404
     listed = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
-    assert listed["program_records"] == [{"kind": KIND, "record": moved}]
+    assert [(row["kind"], row["record"]) for row in listed["program_records"]] == [(KIND, moved)]
     # every holder of the organization's key reads it now
     read = desk.client(studio.scene.other_device).get(f"/v1/device/credentials/{studio.org}/{KIND}")
     assert (read.status_code, read.json()) == (200, {"record": moved})
@@ -1244,7 +1244,7 @@ def test_a_deletion_that_waited_for_a_transfer_of_its_record_is_refused(desk: An
     )
 
     def delete(connection: Any) -> Any:
-        identity = orgowned.manageable(connection, UUID(record_id), UUID(admin.id), enabled=True)
+        identity = orgowned.manageable(connection, UUID(record_id), UUID(admin.id), enabled=True, programs=True)
         actor = records.Author(id=UUID(admin.id), kind="user", sig_public=b"")
         return records.delete_identity(
             connection, identity, actor=actor, now=studio.hub.clock(), root_key=studio.hub.config.platform_root_key
@@ -2046,8 +2046,9 @@ def test_a_further_subscription_is_reserved_once_and_its_deletion_ends_one_item(
 
 
 def _further_program(studio: Studio) -> str:
-    """A further record of the second program's subscription the organization owns, written past the hub: the store
-    admits it (the migration `20261224093007_org_program_subscriptions`), and no route creates one."""
+    """A further record of the second program's subscription the organization owns, written past the hub
+    (the migration `20261224093007_org_program_subscriptions` admits it; the routes that make one are tested in
+    `test_org_program_manage.py`)."""
     record = _record(studio, studio.scene.device)
     header = record["header"]
     with studio.hub.pool.connection() as connection, connection.transaction():
@@ -2084,10 +2085,9 @@ def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> N
     assert pending == 3
 
 
-def test_no_route_creates_or_moves_a_further_record_of_the_second_program(desk: Any) -> None:
-    """The store admits an organization's further record of the second program, the routes do not make one: a login
-    whose record names another ID than the organization's record is refused, as is a job that names a further one; the
-    organization's record stays its one primary record."""
+def test_a_login_without_a_subscription_and_a_transfer_know_the_primary_record_alone(desk: Any) -> None:
+    """A login that names no subscription writes the organization's primary record as before: a record of another ID is
+    refused. A job that names a further record is refused as well: a transfer moves the primary one alone."""
     studio = Studio(desk)
     admin = studio.scene.admin
     _first_key(studio)

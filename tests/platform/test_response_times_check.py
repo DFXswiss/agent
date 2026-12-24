@@ -98,6 +98,7 @@ def test_it_passes_with_every_route_measured_and_says_until_when(
         (f"{B},0,{FRESH}", "unreadable"),
         (f"{B},fast,{FRESH}", "unreadable"),
         (f"{B},3.0,yesterday", "unreadable"),
+        (f"{B},3.0,0001-01-01T00:00:00+01:00", "unreadable"),
         (f"{B},3.0,{FRESH},more", "unreadable"),
         (f"{B},3.0,{FRESH}\n{B},3.0,{FRESH}", "unreadable"),
     ],
@@ -166,6 +167,15 @@ def test_the_message_fits_a_commit_status_with_every_reason() -> None:
     names = [f"GET /{number}" for number in range(999)]
     verdict = check.Verdict(NOW, 999, dict.fromkeys(check.REASONS, names), NOW, dict.fromkeys(names, "101.0"), [])
     assert len(check.message(verdict)) <= check.MESSAGE
+    many = check.Verdict(NOW, 9999, dict.fromkeys(check.REASONS, names * 2), NOW, dict.fromkeys(names, "101.0"), [])
+    assert len(check.message(many)) == check.MESSAGE
+
+
+def test_a_verdict_that_cannot_be_written_is_not_judged(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    judged(root, *ROWS)
+    capsys.readouterr()
+    assert check.main(["--root", str(root), "--json", str(root / "gone" / "out.json")], NOW) == 2
+    assert capsys.readouterr().out.startswith("Not judged: ")
 
 
 def test_it_judges_the_repository_alone_without_the_project() -> None:

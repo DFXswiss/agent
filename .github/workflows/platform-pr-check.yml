@@ -9,7 +9,7 @@
 # checks and the web consistency and UI tests run here for the merge queue and for a pull request that changes what
 # they read (ADR-2546; the Python checks of the E2E harness for every pull request); a push runs none of them
 # (only light checks run automatically, ADR-1998), and develop gets them in platform-web.yml of an ordered run of the
-# heavy suites, of which both releases require a fresh pass (ADR-2559). The check of the launcher (`make
+# heavy suites, of which the release into main requires a fresh pass (ADR-2559). The check of the launcher (`make
 # launcher-check`, ADR-2020: format, vet, its Go tests and its darwin build) runs here for the merge queue and for a
 # pull request that changes what the check reads, and no push runs it (ADR-1998, amendment of 2026-12-24): develop
 # gets it in the job `e2e static` of platform-web.yml.
@@ -19,7 +19,7 @@
 # develop (ADR-1458) always, so a pull request that crosses the budget cannot be merged. A dispatch on staging runs
 # what the push run of staging runs (ADR-1998, amendment of 2026-12-24). A push runs no release build
 # check (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the job `web` of
-# platform-web.yml, of which both releases require a fresh pass (ADR-2559), and every release build runs
+# platform-web.yml, of which the release into main requires a fresh pass (ADR-2559), and every release build runs
 # build-check.mjs itself and refuses a build that fails it (web/scripts/build.mjs), so no environment deploys such a
 # build. The heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an
 # explicit manual start, and no release needs one on its head (ADR-2559).
@@ -284,8 +284,8 @@ jobs:
 
   # The web part: on a feature run and in the merge queue the web and E2E static checks and the web and UI tests. A
   # push needs no web part (ADR-1998), and neither does a dispatch on staging (amendment of 2026-12-24): an ordered run
-  # of the heavy suites runs them on develop (platform-web.yml), and both releases require a fresh pass of its jobs
-  # `web`, `vitest` and `e2e static` (ADR-2559). A dispatch on develop or main runs this part, as a feature run and
+  # of the heavy suites runs them on develop (platform-web.yml), and the release into main requires a fresh pass of its
+  # jobs `web`, `vitest` and `e2e static` (ADR-2559). A dispatch on develop or main runs this part, as a feature run and
   # the queue do. The job runs on every run of the light
   # check and never stands skipped: the release gate judges every job of the run, and a skipped job is no `success`.
   # Its second step decides in bash, with case, whether the run needs its work; where not, every later step is skipped
@@ -459,17 +459,17 @@ jobs:
   # roots of images/launcher its Go tests read, the guards of tests/platform/launcher, the script that runs the guard
   # of the build, the Makefile and this workflow); a run of the merge queue of develop always runs it on the merge
   # result, and a dispatch on develop or main always runs it. An ordered run of the heavy suites runs `make
-  # launcher-check` on develop, in the job `e2e static` of platform-web.yml, of which both releases require a fresh
-  # pass (ADR-2559). The part runs the guard of tests/platform/launcher that reads the launcher's build itself,
+  # launcher-check` on develop, in the job `e2e static` of platform-web.yml, of which the release into main requires a
+  # fresh pass (ADR-2559). The part runs the guard of tests/platform/launcher that reads the launcher's build itself,
   # right after the build (`scripts/light_consistency.py launcher`).
   #
   # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A dispatch
   # skips them only when the branch changes neither the web client nor a file its build reads. A run of the merge
   # queue of develop (merge_group, ADR-1458) always runs them on the merge result, and a dispatch on develop or main
   # always runs them (on develop the comparison would compare the tip with itself). A push skips them (ADR-1998):
-  # develop gets the same `npm ci` and `npm run build:check` in the job `web` of platform-web.yml, of which both
-  # releases require a fresh pass (ADR-2559), and every release build runs build-check.mjs itself and refuses a failing
-  # build (web/scripts/build.mjs).
+  # develop gets the same `npm ci` and `npm run build:check` in the job `web` of platform-web.yml, of which the release
+  # into main requires a fresh pass (ADR-2559), and every release build runs build-check.mjs itself and refuses a
+  # failing build (web/scripts/build.mjs).
   build:
     name: release build
     # the condition of the light jobs (the job `platform`); the second step decides whether the run needs this part

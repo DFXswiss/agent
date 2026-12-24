@@ -2,8 +2,8 @@
 # develop, staging or main as well as a dispatch, runs the same Python lint and types with two mypy workers and nothing
 # else. The web and E2E static checks and the web consistency and UI tests left the push run: a pull request that
 # changes what they read gets them in `check` of platform-pr-check.yml (ADR-2546), develop in platform-web.yml (jobs
-# `web`, `vitest` and `e2e static`) of an ordered run of the heavy suites, of which both releases require a fresh pass
-# (ADR-2559).
+# `web`, `vitest` and `e2e static`) of an ordered run of the heavy suites, of which the release into main requires
+# a fresh pass (ADR-2559).
 # Platform static gate of every push to develop, staging and main (develop and staging are the heads of the release
 # pull requests) and of every pull request whose Review 1 comment names its head:
 # ruff (lint and format) and mypy over the platform paths and the migration series without a database

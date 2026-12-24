@@ -33,7 +33,7 @@ import pytest
 import yaml
 
 from tests.platform import dispatch_status
-from tests.platform.test_heavy_results_check import ROWS, B, Repository
+from tests.platform.test_heavy_results_check import GROUP, ROWS, Repository
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -213,11 +213,13 @@ if paginate:
 
 
 FAKE_CHECK = r"""
-import json, os, sys
+import json, os, sys, time
 with open(os.environ["FAKE_STATE"]) as state:
     heavy = json.load(state)["heavy"]
 with open(os.environ["FAKE_CALLS"], "a") as calls:
     calls.write(json.dumps(["heavy_results_check.py", *sys.argv[1:]]) + "\n")
+sys.stdout.flush()
+time.sleep(heavy.get("sleep", 0))
 if heavy["verdict"] is not None:
     with open(sys.argv[sys.argv.index("--json") + 1], "w") as verdict:
         json.dump(heavy["verdict"], verdict)
@@ -338,11 +340,11 @@ VALID_UNTIL = in_hours(40)
 def heavy_passed(hours: float | None = None) -> dict[str, Any]:
     """The heavy results check passed; its oldest run gets too old in `hours` (default: at `VALID_UNTIL`)."""
     valid_until = VALID_UNTIL if hours is None else in_hours(hours)
-    message = f"All 5 heavy tests passed within 72 h; valid until {valid_until}"
+    message = f"All 5 heavy test runs passed within 72 h; valid until {valid_until}"
     return {"code": 0, "verdict": {"verdict": "passed", "message": message}}
 
 
-def heavy_failed(message: str = "Heavy tests: 1 failed: test_one") -> dict[str, Any]:
+def heavy_failed(message: str = "Heavy test runs: 1 failed: unit/one") -> dict[str, Any]:
     return {"code": 1, "verdict": {"verdict": "failed", "message": message}}
 
 
@@ -361,7 +363,7 @@ def staging_pull(**changes: Any) -> dict[str, Any]:
 
 def staging_status(state: str = "success", hours: float | None = 40, **changes: str) -> dict[str, str]:
     """The status `heavy results check` on the head of the release pull request develop -> staging."""
-    text = "Heavy tests: 1 failed: test_one" if hours is None else heavy_passed(hours)["verdict"]["message"]
+    text = "Heavy test runs: 1 failed: unit/one" if hours is None else heavy_passed(hours)["verdict"]["message"]
     return {"sha": OTHER, "context": STAGING_CONTEXT, "state": state, "description": text, "target_url": "x", **changes}
 
 
@@ -488,6 +490,7 @@ def run_release_gate(
     run_url: str = RUN_URL,
     gate_runs: list[dict[str, Any]] | None = None,
     order_wait: str = "0",
+    judge_seconds: str = "150",
     expect: str = "green",
     script: str | None = None,
     summary_path: str | None = "",
@@ -543,6 +546,7 @@ def run_release_gate(
         "RUN_ID": run_id,
         "RUN_URL": run_url,
         "ORDER_WAIT_SECONDS": order_wait,
+        "JUDGE_SECONDS": judge_seconds,
         "POLL_SECONDS": "0",
         "RETRY_SECONDS": "0",
     }
@@ -792,9 +796,9 @@ client (`npm ci` and
 
 
 def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_static_checks() -> None:
-    """Each job of platform-web.yml has a required row in the result file (`jobs` of the definition), runs the moved
-    checks and is called by an ordered run (`heavy-results.yml`), so every check that left the automatic push run of
-    `static` passed on develop within 72 hours before a release (ADR-1998, ADR-2559)."""
+    """Each job of platform-web.yml has a required row in the result file (a run of the definition with a `job`),
+    runs the moved checks and is called by an ordered run (`heavy-results.yml`), so every check that left the automatic
+    push run of `static` passed on develop within 72 hours before a release (ADR-1998, ADR-2559)."""
     workflow = yaml.safe_load((WORKFLOWS / "platform-web.yml").read_text(encoding="utf-8"))
     jobs = {job.get("name", key): job for key, job in workflow["jobs"].items()}
     key_of = {job.get("name", key): key for key, job in workflow["jobs"].items()}
@@ -836,11 +840,13 @@ def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_stat
 
 
 def required_jobs(workflow: str) -> list[str]:
-    """The jobs of a heavy suite with a row of their own in the result file."""
+    """The jobs of a heavy suite that are a run of their own, so each has a row in the result file."""
     definition = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))
-    [suite] = [suite for suite in definition["suites"] if suite["workflow"] == workflow]
-    jobs: list[str] = suite["jobs"]
-    return jobs
+    [suite] = [suite["name"] for suite in definition["suites"] if suite["workflow"] == workflow]
+    used = {run["kind"] for run in definition["runs"]}
+    return [
+        kind["job"] for kind in definition["kinds"] if kind["suite"] == suite and kind["job"] and kind["name"] in used
+    ]
 
 
 def _launcher_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1048,7 +1054,7 @@ EVENTS_OF_THE_GATE = ["pull_request", "issue_comment", "workflow_run", "schedule
 def test_red_results_hold_the_gate_and_start_nothing(tmp_path: Path, event: str) -> None:
     """ADR-2559: the gate starts no heavy suite, on no event and not as a fallback; it reads the results at the head,
     and without fresh passes the merge stays held. No request besides its own statuses is sent."""
-    text = "Heavy tests: 3 too old, 1 not in the file: test_one"
+    text = "Heavy test runs: 3 too old, 1 not in the file: unit/one"
     choices: tuple[list[dict[str, Any]] | None, ...] = (None, [])
     for pulls in choices:
         run = run_release_gate(
@@ -1106,11 +1112,12 @@ def test_a_check_that_breaks_never_passes(tmp_path: Path, heavy: dict[str, Any])
     [
         {**heavy_passed(), "code": 1},
         {"code": 0, "verdict": heavy_failed()["verdict"]},
-        {"code": 0, "verdict": {"verdict": "passed", "message": "All 5 heavy tests passed within 72 h"}},
+        {"code": 0, "verdict": {"verdict": "passed", "message": "All 5 heavy test runs passed within 72 h"}},
+        {"code": 0, "verdict": {"verdict": "passed", "message": "All passed; valid until 2026-02-30T09:00:00Z"}},
         heavy_passed(-0.01),
         heavy_passed(-1),
     ],
-    ids=["code", "verdict", "no-time", "just-reached", "past"],
+    ids=["code", "verdict", "no-time", "impossible-time", "just-reached", "past"],
 )
 def test_a_green_verdict_needs_code_verdict_and_a_time_ahead(tmp_path: Path, heavy: dict[str, Any]) -> None:
     assert run_release_gate(tmp_path, heavy=heavy).final() == "failure"
@@ -1120,10 +1127,38 @@ def test_a_green_gate_turns_red_once_the_results_are_too_old(tmp_path: Path) -> 
     """The next judgement of the same head, here the schedule's, replaces the older `success`."""
     first = run_release_gate(tmp_path, heavy=heavy_passed(0.1))
     assert first.final() == "success"
-    text = "Heavy tests: 5 too old: test_one"
+    text = "Heavy test runs: 5 too old: unit/one"
     later = run_release_gate(tmp_path / "later", heavy=heavy_failed(text), existing=_existing(first), event="schedule")
     assert later.final() == "failure"
     assert later.description() == f"{HEAVY}: {text}"
+
+
+def test_a_check_that_takes_too_long_ends_a_green_status(tmp_path: Path) -> None:
+    """The run ends the check itself and posts `pending`: one that its job's limit kills would post nothing, and the
+    older `success` would stand past the end of the 72 hours."""
+    first = run_release_gate(tmp_path)
+    assert first.final() == "success"
+    slow = {**heavy_passed(), "sleep": 60}
+    later = run_release_gate(tmp_path / "later", heavy=slow, existing=_existing(first), judge_seconds="0", expect="red")
+    assert later.final() == "pending"
+    assert "release gate: judge_all broke: TimeoutExpired" in later.output
+
+
+def limits(value: object) -> tuple[int, int]:
+    """The two numbers of an expression of the gate: for the `pull_request` event and for every other one."""
+    found = re.fullmatch(r"\$\{\{ github\.event_name == 'pull_request' && (\d+) \|\| (\d+) \}\}", str(value))
+    assert found, value
+    return int(found[1]), int(found[2])
+
+
+def test_the_check_ends_before_the_limit_of_the_job() -> None:
+    """The check still has time after the longest wait for an older run, and the job has time for its setup and the
+    statuses."""
+    job = workflows()["platform-release-gate.yml"]["jobs"]["gate"]
+    env = step_env()
+    names = (env["ORDER_WAIT_SECONDS"], env["JUDGE_SECONDS"], job["timeout-minutes"])
+    for wait, judge, minutes in zip(*map(limits, names), strict=True):
+        assert wait + 20 <= judge <= 60 * minutes - 20
 
 
 def test_the_report_of_red_results_is_in_the_summary(tmp_path: Path) -> None:
@@ -1137,15 +1172,15 @@ def test_the_report_of_red_results_is_in_the_summary(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("hours", "row", "state", "text"),
     [
-        (1, None, "success", "All 5 heavy tests passed within 72 h"),
-        (1, "1.000,4,fail", "failure", "1 failed: test_two"),
-        (1, "", "failure", "1 without a result: test_two"),
-        (72, "1.000,4,pass", "failure", "1 too old: test_two"),
-        (71.9, "1.000,4,pass", "success", "All 5 heavy tests passed within 72 h"),
-        (-1, "1.000,4,pass", "failure", "1 run in the future: test_two"),
-        (1, "missing", "failure", "1 not in the file: test_two"),
+        (1, None, "success", "All 5 heavy test runs passed within 72 h"),
+        (1, "1.000,4,fail", "failure", "1 failed: unit/group"),
+        (1, "0,0,,", "failure", "1 never ran: unit/group"),
+        (72, "1.000,4,pass", "failure", "1 too old: unit/group"),
+        (71.9, "1.000,4,pass", "success", "All 5 heavy test runs passed within 72 h"),
+        (-1, "1.000,4,pass", "failure", "1 run in the future: unit/group"),
+        (1, "missing", "failure", "1 not in the file: unit/group"),
     ],
-    ids=["fresh", "failed", "skipped", "72-hours", "just-below-72-hours", "future", "missing"],
+    ids=["fresh", "failed", "never-ran", "72-hours", "just-below-72-hours", "future", "missing"],
 )
 def test_the_gate_with_the_real_check_on_a_real_commit(
     tmp_path: Path, hours: float, row: str | None, state: str, text: str
@@ -1154,11 +1189,11 @@ def test_the_gate_with_the_real_check_on_a_real_commit(
     source = Repository(tmp_path / "DFXswiss" / "agent.git", tmp_path)
     run_at = f"{datetime.now(UTC) - timedelta(hours=hours):%Y-%m-%dT%H:%M:%SZ}"
     fresh = in_hours(-1)
-    source.rows = {name: f"{fresh},1.000,4,pass" if run != ",,," else run for name, run in ROWS.items()}
+    source.rows = dict.fromkeys(ROWS, f"{fresh},1.000,4,pass")
     if row == "missing":
-        del source.rows[B]
+        del source.rows[GROUP]
     elif row is not None:
-        source.rows[B] = f"{run_at},{row or '1.000,4,'}"
+        source.rows[GROUP] = row if row == "0,0,," else f"{run_at},{row}"
     head = source.commit()
     runs, jobs = green_runs(head)
     run = run_release_gate(
@@ -1240,8 +1275,9 @@ def test_no_event_judges_develop_to_staging_or_sets_it_green(tmp_path: Path, exi
         assert heavy_calls(run) == [], event
 
 
-def test_a_green_check_without_a_time_is_ended(tmp_path: Path) -> None:
-    existing = [staging_status(description="All heavy tests passed")]
+@pytest.mark.parametrize("text", ["", "; valid until 2026-13-45T99:00:00Z"], ids=["none", "impossible"])
+def test_a_green_check_without_a_time_is_ended(tmp_path: Path, text: str) -> None:
+    existing = [staging_status(description=f"All heavy tests passed{text}")]
     run = run_release_gate(tmp_path, pulls=[], staging=[staging_pull()], existing=existing)
     assert [status["state"] for status in staging_posts(run)] == ["failure"]
 
@@ -2234,13 +2270,13 @@ def test_only_a_person_starts_the_check_of_develop_to_staging() -> None:
 
 
 CHECK_GH = r"""
-import json, os, sys
+import json, os, subprocess, sys
 args = sys.argv[1:]
 if "-X" not in args:
-    print(os.environ["FAKE_HEAD"])
-    sys.exit(0)
-with open(os.environ["FAKE_LOG"], "w") as log:
-    log.write(json.dumps([args[args.index("-X") + 2], *[args[i + 1] for i, arg in enumerate(args) if arg == "-f"]]))
+    sys.exit(subprocess.run(["jq", "-r", args[args.index("--jq") + 1], os.environ["FAKE_PULLS"]]).returncode)
+with open(os.environ["FAKE_LOG"], "a") as log:
+    fields = [args[i + 1] for i, arg in enumerate(args) if arg == "-f"]
+    log.write(json.dumps([args[args.index("-X") + 2], *fields]) + "\n")
 """
 
 
@@ -2251,14 +2287,27 @@ with open(os.environ["FAKE_LOG"], "w") as log:
         (heavy_failed(), "failure"),
         (UNREAD, "error"),
         ({**heavy_failed(), "code": 0}, "error"),
+        ({"code": 1, "verdict": None}, "error"),
+        ({**heavy_passed(), "sleep": 60}, "error"),
         (None, None),
     ],
-    ids=["green", "red", "unread", "contradiction", "no-pull-request"],
+    ids=["green", "red", "unread", "contradiction", "broken", "too-slow", "no-pull-request"],
 )
 def test_the_manual_check_posts_its_verdict_on_the_head_of_develop_to_staging(
     tmp_path: Path, heavy: dict[str, Any] | None, state: str | None
 ) -> None:
-    run = workflows()[CHECK_FILE]["jobs"]["check"]["steps"][-1]["run"]
+    """It posts `pending` first, so a run that is killed leaves no older green status. The pull request of a fork whose
+    branch is named develop as well is never the release pull request."""
+    job = workflows()[CHECK_FILE]["jobs"]["check"]
+    run = job["steps"][-1]["run"]
+    [limit] = re.findall(r"^timeout (\d+) python3 ", run, re.MULTILINE)
+    assert int(limit) + 30 <= 60 * job["timeout-minutes"]
+    if heavy and "sleep" in heavy:
+        run = run.replace(f"timeout {limit} ", "timeout 1 ")
+    fork = staging_pull(head={"sha": HEAD, "ref": "develop", "repo": {"full_name": "someone/agent"}})
+    gone = staging_pull(head={"sha": HEAD, "ref": "develop", "repo": None})
+    pulls = [fork, gone, *([staging_pull()] if heavy else [])]
+    (tmp_path / "pulls.json").write_text(json.dumps(pulls), encoding="utf-8")
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "heavy_results_check.py").write_text(FAKE_CHECK, encoding="utf-8")
     (tmp_path / "state.json").write_text(json.dumps({"heavy": heavy}), encoding="utf-8")
@@ -2271,7 +2320,7 @@ def test_the_manual_check_posts_its_verdict_on_the_head_of_develop_to_staging(
         "FAKE_STATE": str(tmp_path / "state.json"),
         "FAKE_CALLS": str(tmp_path / "calls"),
         "FAKE_LOG": str(tmp_path / "log"),
-        "FAKE_HEAD": OTHER if heavy else "",
+        "FAKE_PULLS": str(tmp_path / "pulls.json"),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
         "REPO": REPO,
         "SERVER": "https://github.com",
@@ -2283,12 +2332,21 @@ def test_the_manual_check_posts_its_verdict_on_the_head_of_develop_to_staging(
         assert not (tmp_path / "log").exists()
         assert "there is no open release pull request develop -> staging" in done.stdout
         return
-    assert json.loads((tmp_path / "log").read_text(encoding="utf-8")) == [
-        f"repos/{REPO}/statuses/{OTHER}",
-        f"state={state}",
-        f"context={STAGING_CONTEXT}",
-        f"description={heavy['verdict']['message']}",
-        f"target_url={RUN_URL}",
+    judged = heavy["verdict"] is not None and "sleep" not in heavy
+    message = (
+        heavy["verdict"]["message"] if judged else f"this head could not be judged; start the {STAGING_CONTEXT} again"
+    )
+    texts = {"pending": f"judging this head; start the {STAGING_CONTEXT} again if this stays", state: message}
+    posts = [json.loads(line) for line in (tmp_path / "log").read_text(encoding="utf-8").splitlines()]
+    assert posts == [
+        [
+            f"repos/{REPO}/statuses/{OTHER}",
+            f"state={posted}",
+            f"context={STAGING_CONTEXT}",
+            f"description={text}",
+            f"target_url={RUN_URL}",
+        ]
+        for posted, text in texts.items()
     ]
     [call] = [json.loads(line) for line in (tmp_path / "calls").read_text(encoding="utf-8").splitlines()]
     assert call[:5] == ["heavy_results_check.py", "--commit", OTHER, "--url", "https://github.com/DFXswiss/agent.git"]
@@ -2377,7 +2435,7 @@ def test_the_gate_runs_on_every_event_that_can_change_an_item() -> None:
     names = [workflows()[name]["name"] for name in LIGHT]
     assert on["workflow_run"] == {"workflows": names, "types": ["requested", "in_progress", "completed"]}
     assert on["workflow_dispatch"] is None
-    # the fallback for a delayed or dropped event: the schedule judges the head again within about 15 minutes, off
+    # the fallback for a delayed or dropped event: the schedule judges the head again, often only after hours, off
     # the full hour, when GitHub delays schedules most (ADR-1065 sections 8 and 11)
     assert on["schedule"] == [{"cron": "7,22,37,52 * * * *"}]
     condition = normal(data["jobs"]["gate"]["if"])
@@ -2414,6 +2472,7 @@ MUTATIONS = (
     ("unread-results-pass", '"pending" if verdict["verdict"] == "error"', '"success" if verdict["verdict"] == "error"'),
     ("time-of-the-results-ignored", ' and outdated(verdict["message"]) is False', ""),
     ("broken-check-judged", "if done.returncode not in (0, 1, 2) or", "if False and"),
+    ("slow-check-not-ended", ", timeout=max(left, 1),", ","),
     ("results-of-another-commit", '"--commit", head,', '"--commit", "HEAD",'),
     ("end-ignored", ">= end\n", ">= end.replace(year=end.year + 1)\n"),
     ("reserve-before-the-end", "(timezone.utc) >= end\n", "(timezone.utc).timestamp() >= end.timestamp() - 43200\n"),
@@ -2591,6 +2650,12 @@ def results_past_their_time_fail(tmp_path: Path, script: str) -> bool:
 @scenario
 def broken_check_is_red(tmp_path: Path, script: str) -> bool:
     return _gate(tmp_path, script, heavy={**heavy_failed(), "code": 3}, expect="red").final() == "pending"
+
+
+@scenario
+def slow_check_is_ended(tmp_path: Path, script: str) -> bool:
+    slow = {**heavy_passed(), "sleep": 4}
+    return _gate(tmp_path, script, heavy=slow, judge_seconds="0", expect="red").final() == "pending"
 
 
 @scenario
@@ -3007,6 +3072,7 @@ MUTATION_SCENARIO = {
     "unread-results-pass": "unread_results_are_pending",
     "time-of-the-results-ignored": "results_past_their_time_fail",
     "broken-check-judged": "broken_check_is_red",
+    "slow-check-not-ended": "slow_check_is_ended",
     "results-of-another-commit": "results_are_read_at_the_head",
     "end-ignored": "old_green_check_is_ended",
     "reserve-before-the-end": "fresh_green_check_stays",

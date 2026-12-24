@@ -9,8 +9,10 @@
 # job the static steps took 1.5 to 2.5 minutes before Vitest, which leaves less than the runners' spread in speed:
 # run 50208265573 on staging (2026-12-18) was about 35 % slower in every step and was cancelled at 9 minutes after
 # all 9343 tests had passed in 406 s. The Playwright suite against the real hub with the merged browser
-# coverage gate is platform-web-e2e.yml, also only by hand. The results a release needs come from an ordered run of all
-# heavy suites on develop, which calls both (heavy-results.yml, ADR-2559).
+# coverage gate is platform-web-e2e.yml, also only by hand. An ordered run of all heavy suites on develop calls both
+# (heavy-results.yml, ADR-2559); what a pull request runs says
+# "What a pull request tests and measures":
+# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 # Since the owner decision of 2026-12-22 (ADR-1998) it is also where develop gets the web and E2E static checks, the
 # web consistency and UI tests and the release build checks that no automatic push run of platform-static or
 # platform-pr-check runs any more: `web` runs `npm ci` and `npm run build:check` (the commands of `make
@@ -237,8 +239,8 @@ jobs:
     # The static checks of the E2E harness (e2e/platform: ESLint, Prettier, tsc, Ruff, mypy --strict), the part of
     # `make platform-static-web` that the jobs `web` and `vitest` do not cover. Only light checks run automatically
     # (owner decision of 2026-12-22, ADR-1998): a feature pull request gets them in the job `check` of
-    # platform-pr-check.yml, develop here, in an ordered run of the heavy suites, and both releases require a fresh
-    # pass of this job (its row in docs/platform/test-results.csv, ADR-2559).
+    # platform-pr-check.yml, develop here, in an ordered run of the heavy suites, and the release into main requires
+    # a fresh pass of this job (its row in docs/platform/test-results.csv, ADR-2559).
     name: e2e static
     runs-on: ubuntu-latest
     permissions:
@@ -299,8 +301,8 @@ jobs:
       # The check of the launcher (ADR-2020; scripts/launcher/check.sh: format, vet, its Go tests and its darwin
       # build with the pinned Go of scripts/launcher/go.sh, so no Go setup step). No push runs it (ADR-1998, amendment
       # of 2026-12-24): a feature pull request gets it in the job `check` of platform-pr-check.yml, develop here,
-      # in an ordered run of the heavy suites, and both releases require its fresh pass (ADR-2559). It took 68 to 87 s
-      # as a step of `check`.
+      # in an ordered run of the heavy suites, and the release into main requires its fresh pass (ADR-2559). It
+      # took 68 to 87 s as a step of `check`.
       - run: make launcher-check
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status

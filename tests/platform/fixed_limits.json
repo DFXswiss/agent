@@ -950,6 +950,7 @@
   },
   "src/agent_hub/stream/browser.py": {
    "LIMITER": "page",
+   "SWEEP_LIMIT": "page",
    "limit": "page"
   },
   "src/agent_hub/stream/bus.py": {
@@ -3221,7 +3222,7 @@
    "/properties/addresses/maxItems": "open",
    "/properties/owner_requests/properties/count/maximum": "open",
    "/properties/owner_requests/properties/subscriptions/maxItems": "open",
-   "/properties/program_records/maxItems": "integer",
+   "/properties/program_records/maxItems": "open",
    "/properties/records/maxItems": "open",
    "/properties/subscriptions/maxItems": "open"
   },

@@ -498,7 +498,7 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
     [
         # develop has no rule file: no ruleset of develop requires a check (the correction of ADR-1921, owner order of
         # 2026-12-21; tests/platform/test_develop_merge_gate.py keeps it so)
-        ("staging", ["check", "static", "release source branch", "heavy results check"]),
+        ("staging", ["check", "static", "release source branch"]),
         ("main", ["check", "static", "release source branch", "release gate"]),
     ],
 )
