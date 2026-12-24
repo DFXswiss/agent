@@ -94,6 +94,9 @@
     "agent_guest.sandbox.selftest": {
       "TIMEOUT": "transport"
     },
+    "agent_guest.run_timeout": {
+      "MAX_SECONDS": "format"
+    },
     "agent_guest.schema": {
       "_Walk.choice": "format"
     },

@@ -48,3 +48,22 @@ The gap was the bound: `test.run` accepted `timeout_seconds` up to 86400 and its
 - After a restart of the runner, runs still `running` end `error` (`restart`) and their VMs go as before; while the volume of the slot homes is away that reconciliation is held (HOT-25), and such a VM stays until the volume is back.
 - The bound needs the runner process: a device that is off stops its VMs with it.
 - The one-core rule of the ordinary work VMs and the routing of tests to test VMs are ADR-1836 and ADR-1594 with their own switches (`work_vm_one_core`, `tests_in_run_vm`); this decision neither needs nor changes them.
+
+## Addendum of 2026-12-24: a request asks for no more than its VM lives
+
+The owner's order after the activation: a `timeout_seconds` above what the VM lives is a promise that is not kept.
+
+1. **One maximum.**
+   `timeout_seconds` of a `test.run`, of a check of `.agent/ci.json` and of a central build rule is at most 5280: the bound less both windows (`agent_hub.sessions.run_lifetime.TIMEOUT_MAX_SECONDS`).
+   It holds whether the switch is on or off.
+   The guest and runner (`agent_guest.run_timeout.MAX_SECONDS`, `agent_runner.ci.definition.TIMEOUT_MAX`), the merge gate's copy, the build rule format and the contracts hold the same literal, which tests keep equal to the hub's.
+2. **Refused, never cut.**
+   A larger `test.run` is `params_invalid` at the guest and again at the runner, with one sentence that names the limit (`agent_guest.run_timeout.SENTENCE`).
+   A larger check makes `.agent/ci.json` invalid, and its status names the limit.
+   A larger build rule is `build_rule_invalid` at the hub and the central executor, and the operator CLI names the limit before it signs.
+3. **Stored records stay readable.**
+   The stored parameters and events of a run keep 86400, the build orders of the device state 21600 and the sealed order of a placed run 86400, so records and requests from before this addendum still read; the bound cuts such a value as before.
+   A build rule stored with a larger value stays listed, and the executor refuses to build it until a new version is stored; production held two rules, both 3600 s, when this was decided.
+4. **Older guests and runners.**
+   An older guest's contract takes up to 86400 and forwards a larger value, which the runner refuses with the same sentence.
+   An older runner takes it and cuts the job to the VM's life, as decided above.
