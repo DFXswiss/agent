@@ -9,11 +9,14 @@ commit the files came from and which blob each path had there:
   rows of the directory go (the directory was replaced).
 - `record_commit`: a commit made from the directory, its tree = the parent's tree with the commit's entries applied -
   the parent's row, else the parent's tree as GitHub lists it (`parent_files`: the parent is the head of the branch at
-  GitHub, which the runner need not have recorded - the base moved before the branch was made, a branch of another
-  ref, a push of another session); `pushed` false - the object is on GitHub, no branch names it yet. When neither is
+  GitHub, which the runner need not have recorded - the head a merge commit's preparation took, a directory without a
+  recorded state); `pushed` false - the object is on GitHub, no branch names it yet. When neither is
   known, `record_unknown` records the commit with `UNKNOWN` as its tree: it is the directory's reference all the same,
   and a checkpoint naming it counts nothing (`Tip.known`) - never every file of the directory as changed.
-- `record_push`: the pushed commit becomes the directory's base, with its branch.
+- `record_push`: the pushed commit becomes the directory's base, with its branch. A head `github.rebase` moved the
+  branch to is none: the directory still holds the files from before it, until a `github.checkout` of that head.
+- `stands_on`: the commits the directory's workspace state stands on, which a commit's branch head must be
+  (`agent_runner.github.commit`).
 - `bases`: the newest pushed row of every directory of a session; `tips` adds the newest unpushed commit after it: the
   reference a checkpoint carries instead of the workspace (`gitpart.Reference`, ADR-072 addendum 2026-12-12) and the
   tree its unsaved files are counted against (`gitpart.UnsavedCount`). `adopt_references` writes the references of a
@@ -153,6 +156,23 @@ async def record_push(conn: AsyncConnection[Any], session_id: str, branch: str, 
         (branch, session_id, commit),
     )
     return cur.rowcount
+
+
+async def stands_on(conn: AsyncConnection[Any], session_id: str, directory: str) -> list[str]:
+    """The commits the workspace state of `directory` stands on, newest first (`commit.on_base`): its newest pushed
+    row - a checkout or a pushed commit, never a head of `github.rebase` - and a commit of it not pushed yet when that
+    one is newer, which was made on that row; empty while the runner recorded no pushed row of it (a session restored
+    without references)."""
+    cur = await conn.execute(
+        "SELECT DISTINCT ON (pushed) commit_sha, pushed, updated_at FROM runner.git_tree"
+        " WHERE session_id = %s AND dir = %s ORDER BY pushed, updated_at DESC, commit_sha",
+        (session_id, directory),
+    )
+    newest = {bool(row[1]): (str(row[0]), row[2]) for row in await cur.fetchall()}
+    base, head = newest.get(True), newest.get(False)
+    if base is None:
+        return []
+    return [head[0], base[0]] if head is not None and head[1] >= base[1] else [base[0]]
 
 
 async def bases(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = True) -> list[Base]:

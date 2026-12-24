@@ -364,6 +364,10 @@ def test_the_merge_of_a_fork_head_checks_and_writes_in_the_fork(
         # an earlier commit of the fork branch changed the protected file (a session never writes it)
         advance(github, FORK, "work", {"CLAUDE.md": rules.replace("five", "five by head")})
         root = await checked_out(r, sid)
+        # the fork branch moved past the checkout: a commit goes on only while the runner knows no state of the
+        # directory (`commit.on_base`), as for a session restored without its references
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.git_tree WHERE session_id = %s", (sid,))
         (root / README).write_text("changed in the fork\n")
         made = ok(
             await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Change."}), "github.commit"
