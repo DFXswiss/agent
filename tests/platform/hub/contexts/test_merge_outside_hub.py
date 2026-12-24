@@ -56,6 +56,7 @@ from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.mergepolicy.corpus import feature_facts
 from tests.platform.hub.mergepolicy.test_engine import APP, stored
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
 
 BASE = "develop"
 READ: dict[str, Any] = {**CLEAN, "draft": False, "head_ref": "feature/outside", "default_branch": APP.default_branch}
@@ -262,6 +263,39 @@ def test_the_executor_reads_the_head_base_and_state_of_the_row(ops: Ops) -> None
         ops.desk.execute(f"UPDATE hub.pull_record_pull SET {change}")
         with ops.hub.pool.connection() as connection:
             assert executor._facts(connection, request) == reason
+
+
+@pytest.mark.parametrize("coordinated", [False, True], ids=["overview", "coordinated"])
+def test_a_listed_repository_is_never_outside_for_the_executor(ops: Ops, coordinated: bool) -> None:
+    """`PULL` and `OUTSIDE_PULL` never both answer for one repository: once the organization lists it - for the overview
+    only (ADR-1516 section 2) or coordinated - a request of the origin `OUTSIDE` finds no facts, as the other modules
+    outside the core leave such a repository out (`outside.listed`); `PULL` answers only for a coordinated one."""
+    ready(ops)
+    built(ops)
+    wg = ops.desk.rows("SELECT wg_id FROM hub.pull_record_pull")[0][0]
+
+    def pull(connection: Any, *, outside: bool) -> requests.Pull | None:
+        return requests.pull(connection, org=ops.desk.org, wg=wg, repo=REPO.lower(), number=NUMBER, outside=outside)
+
+    with ops.hub.pool.connection() as connection:
+        found = pull(connection, outside=True)
+    assert found is not None
+    assert found.head_sha == HEAD
+    if coordinated:
+        ops.desk.execute(
+            "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, coordinated)"
+            " VALUES (%s, %s, %s, now(), true)",
+            new_id(),
+            ops.desk.org,
+            REPO.lower(),
+        )
+    else:
+        overview(ops)
+    with ops.hub.pool.connection() as connection:
+        assert pull(connection, outside=True) is None
+        # no row of `hub.core_pull` is kept for it here, so `PULL` finds none either; for an overview repository it
+        # never answers (`coordinated` false), whatever the reader keeps
+        assert pull(connection, outside=False) is None
 
 
 @pytest.mark.parametrize(("switches", "admitted"), [(ON, True), (HUB_OFF, False)], ids=["on", "off"])

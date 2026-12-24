@@ -149,12 +149,13 @@ the overview (`coordinated` false, ADR-1516 section 2) or an unknown number."""
 OUTSIDE_PULL = (
     "SELECT p.state, p.merge_base, p.head_sha, p.wg_id = %(wg)s FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.repo = %(repo)s AND p.number = %(number)s AND p.merge_base IS NOT NULL"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s"
-    " AND r.unlisted_at IS NULL)"
 )
 """`PULL` of a pull request outside the core repositories (origin `OUTSIDE`): the state the hub's own read keeps, the
 base of its last build of the facts (`agent_hub.records.outside_merge`), the head and whether the row's workgroup is the
-request's (`pull_record_pull_key`); no row once the organization lists the repository (`core_repo_listed_name`)."""
+request's (`pull_record_pull_key`). `pull` reads it only for a repository the organization does not list, decided as
+every module of the records outside the core decides it (`agent_hub.records.outside.listed`, `core_repo_listed_name`):
+a listed coordinated repository is `PULL`'s, and one listed for the overview only (`coordinated` false, ADR-1516
+section 2) is neither's, as the read, the Ready, the light checks and the build outside the core leave it out too."""
 
 
 @dataclass(frozen=True)
@@ -169,7 +170,13 @@ class Pull:
 
 def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int, outside: bool = False) -> Pull | None:
     """The facts of `repo#number` as the hub's reader keeps them (`OUTSIDE_PULL` for a request of origin `OUTSIDE`);
-    None when the organization has no such pull request."""
+    None when the organization has no such pull request. A request of origin `OUTSIDE` has none once the organization
+    lists the repository, coordinated or for the overview (`OUTSIDE_PULL`), so `PULL` and `OUTSIDE_PULL` never both
+    answer for one repository."""
+    from agent_hub.records import outside as records_outside  # noqa: PLC0415 - the records area imports this module
+
+    if outside and records_outside.listed(connection, org, repo) is not None:
+        return None
     statement = OUTSIDE_PULL if outside else PULL
     row = connection.execute(statement, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
     return None if row is None else Pull(str(row[0]), str(row[1]), str(row[2]), bool(row[3]))
