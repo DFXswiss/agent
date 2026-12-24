@@ -108,12 +108,12 @@ Line numbers refer to `develop` ffdd2a3 (the package is the same at f6e0f80, whe
 - adr538: P4, P7
 - risk: high
 
-### TG-07  The device keeps an undelivered text for sixty passes and then gives up
+### TG-07  The device keeps an undelivered text until its age ends it
 - where: `src/agent_runner/telegram/inbound.py` `_prompt` (401), `_not_ready` (420), `_hand_over` (464), `_refused` (483), `_hold` (497); `src/agent_runner/telegram/bridge.py` `_settle_updates` (245); `src/agent_runner/telegram/store.py` `mark` (285)
 - names: `agent_runner.telegram.bridge:HOLD_S`, `agent_runner.telegram.inbound:MAX_HOLDS`, `agent_runner.telegram.inbound:KEEP`, `agent_runner.telegram.inbound:_hold`, `agent_runner.telegram.inbound:_refused`, `agent_runner.telegram.inbound:_not_ready`
 - kind: retry-policy, threshold, fallback, local-state
-- decides: that a text waits while the session is paused, starting or on an older guest, that it is offered again every 5 s and at most 60 times, which refusals keep it and which end it, that an unknown outcome is handed over again, and that one waiting update stops the batch behind it;
-  since 2026-12-11 also which state of the orchestrator's connection ends a text at once with a fixed text instead of waiting (`_judge`: the hub's view names nothing on its way, an `open` pairing, or a live pairing that is not the row's; `_first_prompt`: a session in `prompt_delivering` without a prompt on its way).
+- decides: that a text waits while the session is paused, starting or on an older guest, that it is offered again every 5 s, after 60 times every 30 s with a word to its chat, until it is 23 hours old (`KEPT_MAX_S`, since 2026-12-24), which refusals keep it and which end it, that an unknown outcome is handed over again, and that one waiting update stops the batch behind it;
+  since 2026-12-11 also which state of the orchestrator's connection gets a fixed text at once instead of a silent wait (`_judge`: the hub's view names nothing on its way, an `open` pairing, or a live pairing that is not the row's; `_first_prompt`: a session in `prompt_delivering` without a prompt on its way).
 - inputs: the local session state, the pairing row, the guest's features, the guest's answer, the attempts in `runner.telegram_update`, the hub's view of the orchestrator's connection (`GET /v1/device/sessions/{id}/orchestrator`), the open rows of `runner.prompt_delivery` and the task's recent prompts not routed yet (`queue.unrouted_recent`).
 - hub knows today: accepted prompts and a repeat it refuses as `prompt_taken`; no held or abandoned text.
 - two devices differ: attempts live on the device, so a text that moves to another device starts at zero; other constants give up sooner or later.
@@ -129,7 +129,7 @@ Line numbers refer to `develop` ffdd2a3 (the package is the same at f6e0f80, whe
 - decides: that a paused session is resumed for a waiting text, not during the device's backoff, not while a credit or model pause holds it, and a `resuming` session only while the resumer's in-memory count names a failed attempt.
 - inputs: the local session state, the deliverer's backoff, the resumer's attempts in memory, the local pause check.
 - hub knows today: the resulting state change of the session; not why or by which rule.
-- two devices differ: after a restart the count is gone and the bridge no longer resumes, so the same text gets "not delivered" on one device and is delivered on another.
+- two devices differ: after a restart the count is gone and the bridge no longer resumes, so the same text waits on one device and is delivered on another.
 - verdict: moves
 - why: resuming a session is an order of the hub in WP-07; a waiting Telegram text is one more reason the hub knows of, not a second rule on the device.
   The item stays in WP-34 (its file) and depends on WP-07.
@@ -140,7 +140,8 @@ Line numbers refer to `develop` ffdd2a3 (the package is the same at f6e0f80, whe
 - where: `src/agent_runner/telegram/inbound.py` `send_fixed` (252), `_fixed` (285), `_final` (305), `_uncertain` (311), `_start` (328), `_linked` (381), `_status` (ADR-706 §12); `src/agent_runner/telegram/texts.py` `ALL` (52)
 - names: `agent_runner.telegram.inbound:send_fixed`, `agent_runner.telegram.inbound:_fixed`, `agent_runner.telegram.inbound:_final`, `agent_runner.telegram.inbound:_linked`, `agent_runner.telegram.texts:ALL`
 - kind: choose, retry-policy, policy-check
-- decides: which of the fixed texts (`texts.ALL`: 23 since the amendments of ADR-706 §4 of 2026-12-11, with `/help` and the four `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever gets "may not have arrived", that a failed fixed text is never sent again except after a rate limit,
+- decides: which of the fixed texts (`texts.ALL`: 28 since the amendment of ADR-706 §4 of 2026-12-24, with `/help` and the four `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever ends with "may not have arrived", that a kept message is told each reason once,
+  that a failed fixed text is never sent again except after a rate limit,
   that the end-to-end notice goes once per account, and the wording.
 - inputs: the update's stored state, the Bot API's answer, the notice row, the constants of `texts.py`.
 - hub knows today: nothing; no text and no outcome reaches it.

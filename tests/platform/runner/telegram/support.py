@@ -39,12 +39,12 @@ from agent_runner.sessions import journal, records
 from agent_runner.subagents import guest_features
 from agent_runner.sync import outbox
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import bot, inbound, store
+from agent_runner.telegram import bot, inbound, store, texts
 from agent_runner.telegram.client import TEXT_MAX_UNITS, units
 
 from ..credentials import kit
 from ..credentials.kit import ALICE, BOB, CredHub, Env, kit_env, make_record, pid
-from ..reconcile.rig import World, org_log, wrap_for
+from ..reconcile.rig import HUB_URL, World, org_log, wrap_for
 
 TOKEN = "123456789:FAKE-test-token-not-real-000000000000"
 BOT_ID = 123456789
@@ -79,6 +79,13 @@ CONFIRMED = ("bot_id", "record_id", "record_version")
 """The fields a report carries besides the status: the record it belongs to (with every state) and, with `ok`, the
 confirmed bot."""
 Json = dict[str, Any]
+
+
+def page(text: str) -> str:
+    """A fixed text as the bridge sends it: one that sends the owner to the page "Orchestrator" with its link."""
+    return texts.with_page(text, HUB_URL)
+
+
 NORMAL = "normal"
 
 
@@ -424,6 +431,14 @@ def message(
         body["text"] = text
     body.update(extra or {})
     return {"update_id": update_id, kind: body}
+
+
+def age(rig: Rig, seconds: float) -> None:
+    """Set the device's wall clock `seconds` after the date of the double's messages (`message`)."""
+    sync = runtime(rig.context)
+    assert sync is not None
+    now = float(message(1)["message"]["date"]) + seconds
+    sync.wall = lambda: now
 
 
 def bot_of(bot_id: int = BOT_ID, token: str = TOKEN) -> bot.Bot:
