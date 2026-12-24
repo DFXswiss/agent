@@ -6,17 +6,18 @@ written record is put into the pool as well, so it reaches the list of each mode
 
 The routes announce the lists the write moved after their commit (`candidate_rows.moved`, option (b) of the
 coordinating session on 2026-12-22) and the notification worker builds them after the answer; the request does no
-rebuild. Measured by the hub (`hub.request ... ms=`), every request: with the announcement (the code) and, for the
-figures before and after, with the rebuild in the write's transaction as an earlier head of #1963 made it
-(`candidate_rows.rebuild_record` called in the route's transaction, `_rebuilding`, `_deleting`). The figures are printed
-(`E-87 write ...`); the requests decide no verdict (V25 is an open call)."""
+rebuild. Measured by the hub (`hub.request ... ms=`), every request of the route as it serves. The figures are printed
+(`E-87 write ...`); the requests decide no verdict (V25 is an open call).
+
+The figures of the rebuild in the write's transaction, which an earlier head of #1963 made, are recorded in V25 and
+ADR-1963 section 2; this test no longer drives that design through the route, because the hub never serves it and its
+answer would stand for the route in the response-time list (`scripts/measure_response_time.py` takes the newest)."""
 
 from __future__ import annotations
 
 import logging
 import re
 import secrets
-from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -64,7 +65,7 @@ def _hub_ms(caplog: pytest.LogCaptureFixture) -> float:
 
 
 @pytest.mark.usefixtures("estate")
-def test_a_write_of_a_record_the_lists_hold_is_measured_with_and_without_the_rebuild_in_its_transaction(
+def test_a_write_of_a_record_the_lists_hold_is_measured(
     keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
@@ -79,7 +80,7 @@ def test_a_write_of_a_record_the_lists_hold_is_measured_with_and_without_the_reb
         for row in keys.rows(
             "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = 'claude_subscription' ORDER BY id LIMIT %s",
             reader.id,
-            4 * TRIES,
+            2 * TRIES,
         )
     ]
     with keys.hub.pool.connection() as connection, connection.transaction():
@@ -88,7 +89,6 @@ def test_a_write_of_a_record_the_lists_hold_is_measured_with_and_without_the_reb
     assert _build(keys) == 2
     announced: list[dict[str, Any]] = []
     monkeypatch.setattr(candidate_rows, "moved", lambda **ids: announced.append(ids))
-    real_moved_count = len(announced)
 
     def put(record: UUID) -> float:
         caplog.clear()
@@ -107,19 +107,12 @@ def test_a_write_of_a_record_the_lists_hold_is_measured_with_and_without_the_reb
         assert response.status_code == 200, response.text
         return _hub_ms(caplog)
 
-    def in_write(call: Callable[[UUID], float], record: UUID) -> float:
-        """The route with the rebuild in the write's transaction, as an earlier head made it (`_rebuilding`)."""
-        with monkeypatch.context() as patch:
-            patch.setattr(store, "set_use", _rebuilding(store.set_use, keys))
-            return call(record)
-
-    figures: dict[str, list[float]] = {"PUT": [], "PUT in the write": [], "DELETE": [], "DELETE in the write": []}
+    figures: dict[str, list[float]] = {"PUT": [], "DELETE": []}
     for index in range(TRIES):
-        figures["PUT"].append(put(owned[4 * index]))
-        figures["PUT in the write"].append(in_write(put, owned[4 * index + 1]))
-        figures["DELETE"].append(delete(owned[4 * index + 2]))
-        figures["DELETE in the write"].append(_deleting(keys, monkeypatch, delete, owned[4 * index + 3]))
-    assert len(announced) > real_moved_count
+        figures["PUT"].append(put(owned[2 * index]))
+        figures["DELETE"].append(delete(owned[2 * index + 1]))
+    # every write announced the lists it moved, and none rebuilt them in its request
+    assert announced
     print(
         "".join(
             f"\nE-87 write {name}: slowest {max(found):.1f} ms, median {sorted(found)[len(found) // 2]:.1f} ms;"
@@ -127,30 +120,3 @@ def test_a_write_of_a_record_the_lists_hold_is_measured_with_and_without_the_reb
             for name, found in figures.items()
         )
     )
-
-
-def _rebuilding(set_use: Callable[..., Any], keys: Keys) -> Callable[..., Any]:
-    """`store.set_use` followed by the rebuild of the record's lists in the same transaction (the earlier head)."""
-
-    def rebuilt(connection: Any, record_id: UUID, owner: UUID, **options: Any) -> Any:
-        found = set_use(connection, record_id, owner, **options)
-        candidate_rows.rebuild_record(connection, record_id, keys.hub.clock())
-        return found
-
-    return rebuilt
-
-
-def _deleting(keys: Keys, monkeypatch: pytest.MonkeyPatch, delete: Callable[[UUID], float], record: UUID) -> float:
-    """`DELETE` with the rebuild of the record's lists in the write's transaction (the earlier head)."""
-    from agent_hub.credentials import records  # noqa: PLC0415 - the route's delete
-
-    real = records.delete_identity
-
-    def deleting(connection: Any, identity: Any, **options: Any) -> Any:
-        found = real(connection, identity, **options)
-        candidate_rows.rebuild_record(connection, identity.id, keys.hub.clock())
-        return found
-
-    with monkeypatch.context() as patch:
-        patch.setattr(records, "delete_identity", deleting)
-        return delete(record)

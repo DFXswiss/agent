@@ -2084,7 +2084,8 @@ def test_the_private_organizations_candidates_come_from_the_prepared_lists(
     lists = keys.rows("SELECT org_id::text FROM hub.access_candidate_list ORDER BY 1")
     assert {private, keys.org} <= {row[0] for row in lists}
     calls: list[str] = []
-    real_judged, real_released = verdict_rule.judged, candidate_rows.released_in
+    # `candidate_rows` imports the rule's own function; the patch replaces the name it calls
+    real_judged, real_released = verdict_rule.judged, shared.released_in
 
     def judged(*args: Any, **kwargs: Any) -> Any:
         calls.append("verdict")
