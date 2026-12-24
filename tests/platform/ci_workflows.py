@@ -38,10 +38,9 @@ holds the measured runs. check_table() fails when
   (platform_labels), or its runtime is not the mean of its PLATFORM_SAMPLES (`—` without a sample).
 
 The live settings below are no part of the repository and were read from the GitHub REST API (GET /repos/DFXswiss/agent
-and GET /repos/DFXswiss/agent/actions/workflows). Registrations of workflows whose file no longer exists
-(ci-cancel-platform-pr-check.yml, ci-cancel-platform-runner.yml, ci-cancel-platform-static.yml,
-ci-cancel-platform-web-e2e.yml, ci-cancel-platform-web.yml, ci-cancel-test.yml) are not listed: they have no file and
-no run that counts. No GitHub-managed workflow without a file ran.
+and GET /repos/DFXswiss/agent/actions/workflows). The registrations of the six former canceller workflows
+(ci-cancel-<target>.yml) belong to the files of the same names again, the links of the canceller's chain, which run
+only when called (ADR-957, addendum "One canceller row"). No GitHub-managed workflow without a file ran.
 """
 
 from __future__ import annotations
@@ -339,7 +338,14 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "auto-release-pr.yaml": {**_cells(NONE, "push", "push"), "digest": "e906e27bf403b756"},
     "ci-after-review-1.yml": {**_cells(NONE, NONE, "PR after Review 1"), "digest": "97a687de895b088c"},
     "ci-cancel-nothing.yml": {**OFF, "digest": "a26ebfd9dddd333e"},
-    "ci-cancel.yml": {**OFF, "digest": "2ea50043d0ce52b6"},
+    # the links of the canceller's chain (ADR-957, addendum "One canceller row"): called only, no runner
+    "ci-cancel-platform-pr-check.yml": {**OFF, "digest": "f9ac74bbd42cdc6c"},
+    "ci-cancel-platform-runner.yml": {**OFF, "digest": "602aa15e85c7a0ed"},
+    "ci-cancel-platform-static.yml": {**OFF, "digest": "0b736fa1b02e9938"},
+    "ci-cancel-platform-web-e2e.yml": {**OFF, "digest": "57dcb8f0616dfeaa"},
+    "ci-cancel-platform-web.yml": {**OFF, "digest": "a8dbcae06856a4d8"},
+    "ci-cancel-test.yml": {**OFF, "digest": "95cb2e89e49a3c80"},
+    "ci-cancel.yml": {**OFF, "digest": "80147968f4a4355d"},
     "platform-guest-linux.yml": {**SUITE, "digest": "b87fcfd2f4a93a24"},
     # the volume run of the hub (ADR-1191 section 7): by hand only, never called by the release suites
     "platform-hub-volume.yml": {**OFF, "digest": "d6a0fac323d05299"},
