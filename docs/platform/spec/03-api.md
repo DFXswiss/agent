@@ -6001,7 +6001,10 @@ JSON bodies except tar streams.
     The guest registers it only while its count of the session's accepted prompts equals it, else `409 state_conflict`; the count starts at the start's `accepted_turns`.
     It withdraws the prompt when another prompt was accepted before it, journaled `prompt_refused` with the reason `unregistered` and the prompt's own `prompt_id`.
     `again` true (the same change, only with `turn`, else `400 request_invalid`): the runner's registration again of that continuation, which creates nothing and queues the delivery again only while the unused row of exactly that `prompt_id` still holds that turn at the count, else `409 state_conflict`.
-    The runner marks it only once the guest answered an earlier registration of the continuation with `2xx`; until then it sends the registration again without `again`, which the guest takes as at the hand-over (Review 2 of #2335 at 4872965, finding 2).
+    The runner marks it only once the guest of the session's current VM answered an earlier registration of the continuation with `2xx` (Review 1 of #2335 at 50aa2f6, finding 1).
+    Until then, also after a resume on another VM, it sends the registration again without `again`, which the guest takes as at the hand-over (Review 2 of #2335 at 4872965, finding 2).
+    Such a registration without `again` creates the continuation anew only when the guest refused it at the same turn and the runner has not read that refusal yet.
+    If the runner then settles that refusal `held` before the guest accepts the prompt created anew, the hub is told `held` for a continuation that ran at its turn: never one after a newer turn, never one that runs twice.
 - Endpoint: `POST /v1/sessions/{id}/control`
   - Request → Response: `{action:"interrupt"|"stop"|"suspend"|"end_turn"|"purge",task_id?}` → `{}`; `end_turn` (CHECKPOINT-CAUSE): a `working` session whose Stop hook never came ends its turn (journal `idle`, no key into the pane) only when it waits for input - its conversation ends with a final answer and was quiet for a minute, the pane shows an input box and no running turn -,
     else `409 state_conflict`; an older guest answers `400 request_invalid` (the runner asks only a guest that has it).

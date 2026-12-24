@@ -379,7 +379,7 @@ TABLES = {
         "notice_covers",
         "notice_turn",
         "notice_not_before",
-        "notice_registered_at",
+        "notice_registered_vm",
     ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [

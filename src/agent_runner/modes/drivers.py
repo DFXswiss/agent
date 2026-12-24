@@ -240,10 +240,10 @@ async def deliver(
     cause: str = CAUSE,
     still: Callable[[], Awaitable[bool]] | None = None,
     turn: int | None = None,
-    bind: Callable[[AsyncConnection[Any]], Awaitable[bool]] | None = None,
+    bind: Callable[[AsyncConnection[Any], str], Awaitable[bool]] | None = None,
     again: bool = False,
     retry: bool = False,
-    registered: Callable[[AsyncConnection[Any]], Awaitable[None]] | None = None,
+    registered: Callable[[AsyncConnection[Any], str], Awaitable[None]] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
@@ -263,10 +263,11 @@ async def deliver(
     registration again of a bound continuation the guest confirmed, `notices.delivery.again`) it goes only to a
     guest of `guest_features.CONTINUATION_AGAIN`, marked `again`, and nothing is sent to any other guest (Review 1 of
     #2335 at 820195a, finding 3). With `retry` (a registration once more that is not marked,
-    `notices.delivery.again` while the guest never confirmed the first one) it goes only with its turn to a guest
-    of `guest_features.CONTINUATION_TURN`. `registered` runs once the guest answered the registration with its
-    turn with `2xx`, in a transaction of its own: the caller keeps that the guest took it (Review 2 of #2335 at
-    4872965, finding 2)."""
+    `notices.delivery.again` while the guest of the session's VM never confirmed it) it goes only with its turn to a
+    guest of `guest_features.CONTINUATION_TURN`. `bind` and `registered` get the ID of the VM the registration goes
+    to; `registered` runs once its guest answered the registration with its turn with `2xx`, in a transaction of its
+    own: the caller keeps which guest took it (Review 2 of #2335 at 4872965, finding 2; Review 1 of #2335 at 50aa2f6,
+    finding 1)."""
     deliverer = deliverer_for(context)
     if deliverer is None or not await _may_go_on(deliverer, session_id, still):
         return False
@@ -301,7 +302,7 @@ async def deliver(
             return not (bind is None or turn is None or _refused(failed))
         if registered is not None and turn is not None:
             async with env.transaction() as conn:
-                await registered(conn)
+                await registered(conn, row.id)
     return True
 
 
@@ -309,16 +310,16 @@ async def _with_turn(
     env: Any,
     row: Any,
     turn: int | None,
-    bind: Callable[[AsyncConnection[Any]], Awaitable[bool]] | None,
+    bind: Callable[[AsyncConnection[Any], str], Awaitable[bool]] | None,
     *,
     again: bool = False,
     retry: bool = False,
 ) -> tuple[bool, int | None]:
     """Whether the registration goes to the session's VM `row` (`deliver`; never without a VM), and the turn it carries:
     only for a guest of `CONTINUATION_TURN` - an older guest's registration is the outcome, as before
-    (`notices.delivery`) - after `bind` answered True in the transaction that checked the guest. A registration
-    `again` goes only to a guest of `CONTINUATION_AGAIN`, never without its turn and its mark, and one
-    `retry` only to a guest of `CONTINUATION_TURN`, never without its turn: to any other guest nothing is sent
+    (`notices.delivery`) - after `bind`, asked with the VM's ID, answered True in the transaction that checked the
+    guest. A registration `again` goes only to a guest of `CONTINUATION_AGAIN`, never without its turn and its mark,
+    and one `retry` only to a guest of `CONTINUATION_TURN`, never without its turn: to any other guest nothing is sent
     and `bind` is not asked, so the binding is left for the acceptance or a newer turn."""
     once_more = again or retry
     if row is None:
@@ -328,7 +329,7 @@ async def _with_turn(
     async with env.transaction() as conn:
         if not await current_guest(conn, row.id, CONTINUATION_AGAIN if again else CONTINUATION_TURN):
             return not once_more, None
-        if bind is not None and not await bind(conn):
+        if bind is not None and not await bind(conn, row.id):
             return False, turn  # decided meanwhile (`notices.delivery.again`): nothing is sent
     return True, turn
 
