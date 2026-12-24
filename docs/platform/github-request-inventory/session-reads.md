@@ -16,19 +16,20 @@ Status: no route of section 2 is built yet, and nothing is answered from the mir
   Any other refusal or an answer outside the contract fails the operation visibly, as `hubpull` does.
 - Every answer carries `kept`; an answer with `kept` false carries a `reason`, no `as_of` and no fact.
   An answer with `kept` true carries `projected_at`, the arrival time of the newest stored delivery the projector had projected when the route answered (signal 2 of plan section 5.1).
+  `projected_at` dates the projector's position only and is no proof that a given write has arrived.
   It carries `as_of` only when it returns an object or a page that is not empty: GitHub's time of that object's own row, or of the newest item of the page, which each route of section 2 names.
   A null object and an empty page carry no `as_of`, and a route whose section names no source of `as_of` carries none either.
   The facts a route joins to the object from other rows (`mergeable`, `ci`, the repository) are current by the rule below and are not dated by `as_of`.
 - No route reads GitHub inside its request; every route reads by key or by a partial index, has its row in [hub-call-inventory.md](../hub-call-inventory.md) and its measurement at production-like volume before it is used, and every statement behind it stays within 100 ms (E-87).
 - A route answers an operation only when the hub itself holds all four proofs below, per operation, and none of them is taken from the device's word.
-  The session: `session` is placed on the asking device, and `operation` is an operation of that session's task whose type the route serves and that writes nothing on GitHub.
+  The session: `session` is placed on the asking device, and `operation` is an operation whose recorded session is exactly `session`, not only a session of the same task, whose type the route serves and that writes nothing on GitHub.
   The identity: the operation runs under an App installation, never under a person's account (`account`, O-6), and that installation is one GitHub's own installation facts name (`gh_installation`, from S5), not a binding an admin chose.
   The repository: the path's `{owner}/{name}` resolves to exactly one repository ID in `gh_repo`, and that ID's current owner is mapped to the organization of the session's workgroup (`hub.gh_owner_map`, plan section 4.5).
   The installation holds that repository ID now (`gh_installation_repo`, from S5, plan section 4.5), the repository is in the anchor's scope (plan section 5.4), and every row answered is bound to that owner and that ID (S3b, plan section 4.1).
   The rights: the installation holds the permission GitHub asks for the direct read the route replaces, as GitHub's own installation facts name it (from S5).
   The plan's S5 names no column for an installation's permissions and its suspension yet, so until S5 keeps them this proof is missing and every route answers `access`.
   A proof that is missing, not current or contradicted answers `kept` false with `reason` `access`, or with the narrower reason of the table below, and returns no fact, so a stored row never shows a repository or a field the direct read would refuse.
-  That holds after a revoked or suspended installation, a repository removed from it, a transfer, a rename, a change of visibility and a missing binding, and the slice that builds a route tests each of these cases on the real route.
+  That holds after a revoked or suspended installation, a repository removed from it, a transfer, a rename, a change of visibility, a missing binding and an operation of another session of the same task, and the slice that builds a route tests each of these cases on the real route.
 - S5 is a prerequisite of every read route: no route of section 2 serves a fact before S5's installation facts are on `develop` and complete, whatever the order in which the slices are built (section 4).
 - The facts of one organization never reach a session of another.
 - A fact that is missing, not current or in a table that is not complete for the repository is never answered: the route answers `kept` false with its reason, and the operation reads GitHub.
@@ -157,7 +158,9 @@ The rule for every route of section 2:
 - A read route answers an object the session's task wrote only once the mirror holds at least the version that write's answer named (`updated_at`, the head, the comment's ID); until then `kept` false with `reason` `written`.
 - After 60 seconds without that version the object gets a reason in `gh_sync_reason` and the synchronizer reads it once (plan section 5.1).
 - A write whose version the hub does not know falls back to the rule of `agent_hub.pulls.device_pull`: any write of the task running or finished after `as_of` less 5 seconds answers `written`.
-  For an answer without `as_of` (a null object, an empty page or a route that names no source of it) that rule takes `projected_at` less 60 seconds, the lag bound of signal 3 (plan section 5.1), in its place.
+  For an answer without `as_of` (a null object, an empty page or a route that names no source of it) no time the route holds proves that the mirror has seen such a write, so any such write of the task, running or finished, answers `written` and the operation reads GitHub.
+  Signal 3 does not count `push`, and signal 4 does not measure a session's write (plan section 5.1), so neither bounds the delivery of a session's ref update, which is the case of the commit route of section 2.6.
+  What ends `written` there is an open prerequisite of the slice that builds the route: a version the write registered, or a confirming read of the synchronizer for the object.
 
 ## 4. The slices and what each waits for
 
