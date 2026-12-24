@@ -647,7 +647,7 @@
         },
         "notice_record": {
           "type": "object",
-          "description": "github.update_issue or github.update_pull_request rejected params_invalid by check H3h while the hub's switches pull_records and pull_records_notice are on (docs/platform/pull-request-records.md), also on a repetition: the reason, so the session reads notice_record=<reason> - notice_facts (the facts name neither a close nor a person to wait for) or not_worker (the session's task has no link of the pull request); nothing was stored",
+          "description": "github.update_issue or github.update_pull_request rejected params_invalid by check H3h while the hub's switches pull_records and pull_records_notice are on (docs/platform/pull-request-records.md), also on a repetition: the reason, so the session reads notice_record=<reason> - notice_facts (the facts name what the update does not carry out: github.update_issue records a close and no person, github.update_pull_request a person to wait for and no close) or not_worker (the session's task has no link of the pull request); nothing was stored",
           "properties": {
             "refused": {
               "type": "string",
@@ -664,12 +664,13 @@
         },
         "release_record": {
           "type": "object",
-          "description": "github.comment rejected params_invalid by check H3f (docs/platform/pull-request-records.md, kind release), also on a repetition: the reason, so the session reads release_record=<reason> - release_facts (type or outcome outside the closed lists, or a pass that names findings), not_release (the pull request is no release pull request), stale_head (not the head the hub keeps), not_preparer (the session's task has no link of the pull request) or release_recorded (a release record of the same type exists for the head); nothing was stored and nothing was posted",
+          "description": "github.comment rejected params_invalid by check H3f (docs/platform/pull-request-records.md, kind release), also on a repetition: the reason, so the session reads release_record=<reason> - release_facts (type or outcome outside the closed lists, or a pass that names findings), not_synced (a listed coordinated core repository whose pull request the hub keeps no row of yet while the record alone counts: repeat the comment once the hub has read it), not_release (the pull request is no release pull request), stale_head (not the head the hub keeps), not_preparer (the session's task has no link of the pull request) or release_recorded (a release record of the same type exists for the head); nothing was stored and nothing was posted",
           "properties": {
             "refused": {
               "type": "string",
               "enum": [
                 "release_facts",
+                "not_synced",
                 "not_release",
                 "stale_head",
                 "not_preparer",

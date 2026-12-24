@@ -16,8 +16,9 @@ check H3f).
   never a release record and is always posted.
 - `parse(value)`: the hub's answer `release_record` - to an accepted registration `{accepted: true, post: <bool>}` or
   `{refused: <reason>}` (`not_core`, `not_kept`: the comment is posted as without it), to a rejection
-  `{refused: <reason>}`; any reason of the form `REASON_RE`. `message(reason)` is the session's sentence,
-  `release_record=<reason>: ...`.
+  `{refused: <reason>}` (among them `not_synced`: the hub has not read the pull request yet while the record alone
+  counts, so nothing is posted and the session repeats the comment); any reason of the form `REASON_RE`.
+  `message(reason)` is the session's sentence, `release_record=<reason>: ...`.
 - `kept(answer)` / `posts(checked)` / `result(checked)`: what of an accepted answer the pipeline keeps with the checks,
   whether the executor posts the comment (false only for a record the hub stored while `records_decide` is on: the
   record alone counts) and the field `release_record` of the comment's result.
@@ -73,6 +74,10 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     ),
     "not_kept": (
         "The comment is posted, but the hub keeps no row of this pull request yet, so it stored no release record."
+    ),
+    "not_synced": (
+        "The hub has not read this pull request yet and the release record alone counts, so nothing was stored or"
+        " posted; repeat the comment in a minute."
     ),
     "not_release": "This pull request is no release pull request, so it takes no release record.",
     "stale_head": "The pull request's head moved; a release record names exactly the head the hub keeps.",

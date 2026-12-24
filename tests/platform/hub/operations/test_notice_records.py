@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
@@ -16,8 +17,11 @@ from agent_hub import features
 from agent_hub.features import Switches
 from agent_hub.operations import notice_records, review_records
 from agent_hub.operations.device_state import API
-from agent_runner.operations import checks
+from agent_hub.records import store
+from agent_runner.github import issues
+from agent_runner.operations import checks, record_fields
 from agent_runner.operations import notice_record as runner_notice
+from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.register import parse_decision
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.operations.test_review_records import HEAD, REPO, seed
@@ -91,6 +95,10 @@ def test_a_person_wait_with_its_notice_names_the_login(ops: Ops) -> None:
     body = update(ops, session, WAIT, closes=False, waits_for="owner-login")
     assert told(ops.register(body).json()) == ACCEPTED
     assert records(ops) == [("notice", HEAD, session, ["waits_for"], "owner-login")]
+    # a pull request update never closes: facts that say so are refused before anything is stored
+    closing = update(ops, session, WAIT, waits_for="owner-login")
+    assert told(ops.register(closing).json()) == ("rejected", "params_invalid", {"refused": "notice_facts"}, False)
+    assert len(records(ops)) == 1
 
 
 @stored
@@ -98,6 +106,8 @@ def test_a_person_wait_with_its_notice_names_the_login(ops: Ops) -> None:
     ("change", "seeded", "answer"),
     [
         ({"closes": False}, True, ("rejected", "params_invalid", {"refused": "notice_facts"}, False)),
+        # an issue update writes no label on a pull request: a close with a login is not what it carries out
+        ({"waits_for": "owner-login"}, True, ("rejected", "params_invalid", {"refused": "notice_facts"}, False)),
         ({"repo": "invented-org/elsewhere"}, True, ("accepted", None, {"refused": "not_core"}, False)),
         ({"number": 8}, True, ("accepted", None, {"refused": "not_kept"}, False)),
         ({}, False, ("rejected", "params_invalid", {"refused": "not_worker"}, False)),
@@ -179,20 +189,74 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     assert runner_notice.HUB_API == API
 
 
+@stored
+@pytest.mark.parametrize(
+    ("op_type", "params", "codes", "login"),
+    [
+        (CLOSE, {"state": "closed"}, ["closed"], None),
+        (WAIT, {"labels": ["ci", "waits-for:owner-login"]}, ["waits_for"], "owner-login"),
+    ],
+)
+def test_the_accepting_path_from_the_session_to_the_page(
+    ops: Ops, op_type: str, params: dict[str, Any], codes: list[str], login: str | None
+) -> None:
+    """The whole accepting path of a session's notice record, each step the real one: the runner's formal check
+    (`checks._schema`, `checks.BETWEEN`: `notice_record.fits`), the kinds the hub's device state says it takes and the
+    facts of the registration (`record_fields.taken`, `record_fields.fields`), the hub's registration (H3h,
+    `notice_records.decide`, stored by `review_records.record`), the runner's reading of the answer and what the
+    pipeline keeps for the executor's result (`parse_decision`, `record_fields.kept`, `notice_record.result`), and the
+    page's read of the pull request's records (`store.records_of_pull`, the work of `GET .../records`). Nothing decides
+    on a notice record, so the page is its only reader."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    given = {"repo": REPO, "number": 7, "notice": {"text": "Why."}, **params}
+    checks._schema(op_type, given)
+    checks.BETWEEN[op_type](given)
+    state = ops.fleet.client(ops.device).get("/v1/device/state").json()
+    sent = record_fields.fields(op_type, given, record_fields.taken(state))
+    assert set(sent) == {"notice_record"}
+    body = ops.request(session, op_type)
+    body.update(sent)
+    decision = parse_decision(ops.register(body).json())
+    assert (decision.state, decision.notice_refused) == ("accepted", None)
+    assert runner_notice.result(record_fields.kept(op_type, decision)) == {}
+    with ops.hub.pool.connection() as connection:
+        page = store.records_of_pull(connection, UUID(str(ops.desk.org)), repo, 7)
+    assert [(row.kind, row.head, str(row.session), list(row.codes or ())) for row in page.rows] == [
+        ("notice", HEAD, session, codes)
+    ]
+    assert page.rows[0].api()["login"] == login
+
+
 @pytest.mark.parametrize(
     ("op_type", "params", "valid"),
     [
         (CLOSE, {"state": "closed"}, True),
         (CLOSE, {"state": "open"}, False),
-        (CLOSE, {"labels": ["waits-for:owner-login"]}, True),
+        (CLOSE, {"labels": ["waits-for:owner-login"]}, False),  # the executor writes no label on a pull request
+        (CLOSE, {"state": "closed", "labels": ["waits-for:owner-login"]}, False),
+        (CLOSE, {"state": "closed", "state_reason": "completed"}, False),
+        (CLOSE, {"state": "closed", "title": "Replaced"}, False),
         (WAIT, {"labels": ["ci", "waits-for:owner-login"]}, True),
         (WAIT, {"labels": ["ci", "waits-for: "]}, False),
         (WAIT, {"title": "A new title"}, False),
     ],
 )
 def test_the_runner_takes_a_notice_only_with_what_it_records(op_type: str, params: dict[str, Any], valid: bool) -> None:
-    """`notice_record.fits`: a close, or a person to wait for; the form of `notice` itself is checked by its rule."""
+    """`notice_record.fits`: exactly what the executor carries out - the close alone of `github.update_issue` (on a
+    pull request it writes only the state, `issues.PULL_FIELDS`), the person-wait label of
+    `github.update_pull_request`; the form of `notice` itself is checked by its rule. The formal check refuses every
+    other one with `params_invalid` before anything is registered, never with a `TypeError`."""
     assert runner_notice.fits(op_type, params) is valid
+    assert issues.UPDATE_FIELDS is runner_notice.ISSUE_FIELDS
+    assert issues.PULL_FIELDS == ["state"]
+    given = {"repo": REPO, "number": 7, "notice": {"text": "why"}, **params}
+    if valid:
+        checks.BETWEEN[op_type](given)
+    else:
+        with pytest.raises(CheckFailed) as refused:
+            checks.BETWEEN[op_type](given)
+        assert (refused.value.code, refused.value.pointers) == ("params_invalid", ["/params/notice"])
     assert runner_notice.notice({"text": "why"})
     assert not runner_notice.notice({"text": ""})
     assert not runner_notice.notice({"text": "x" * (runner_notice.TEXT_MAX + 1)})

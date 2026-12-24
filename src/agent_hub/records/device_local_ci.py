@@ -9,7 +9,7 @@ core repository: the report's comment is not posted (`agent_hub.operations.local
 report - the approval gate, which carries the A38 guard's judgment (`agent_runner.github.a38_local_ci`) - then reads
 the records here instead of the comments, and only while that flag is true. The hub
 decides which records exist; the device judges them against the repository's job set as the guard judges a report
-(`agent_cli.local_ci_gate`, KONZEPT E-76):
+(in the shape of a report, `agent_cli.local_ci_gate`, KONZEPT E-76):
 
 - `{records: false, reason}`: the comments decide for the repository, as before - `switch` while one of the switches is
   off (nothing is read), `not_core` for a device of no workgroup of the core organization (`AGENT_HUB_CORE_REPOS_ORG`,
@@ -17,7 +17,8 @@ decides which records exist; the device judges them against the repository's job
 - `{records: true, head_sha, pull, local_ci}`: the records decide. `pull` is null when the hub keeps no such pull
   request, else its number and current head. `local_ci` holds the local CI records of `head_sha`, newest
   run first (`ran_at`), at most `MAX_RUNS`: each with the time of its run, the base it names, whether the report says
-  the repository is private, why it omitted its jobs and its jobs (`agent_hub.records.store.CiFacts`).
+  the repository is private, why it omitted its jobs and its jobs (`agent_hub.records.store.CiFacts`), each with the
+  digest of its definition (never a name or a command), which the device compares with the trusted policy's job.
 
 **Statements** (ADR-1191): the device's view (`_device_work`), and nothing else while a switch is off; else the
 repository by the key `core_repo_listed_name`, the pull request by the key `core_pull_repo_id_number_key` and at most
@@ -50,21 +51,22 @@ _PULL = "SELECT head_sha FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 """The pull request by its key (`core_pull_repo_id_number_key`)."""
 _RECORDS = (
     "SELECT base_sha, ran_at, runner_version, ci_private, ci_omitted, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms,"
-    " ci_timeouts_ms FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s AND kind = 'local_ci'"
-    " ORDER BY ran_at DESC, session_id DESC LIMIT %s"
+    " ci_timeouts_ms, ci_digests FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s"
+    " AND kind = 'local_ci' ORDER BY ran_at DESC, session_id DESC LIMIT %s"
 )
 """The local CI records of the head, newest run first (`pull_record_local_ci`), at most `MAX_RUNS`."""
 
 
 def _run(row: Any) -> dict[str, Any]:
-    """One record of the answer (module docstring) from its row of `_RECORDS`."""
+    """One record of the answer (module docstring) from its row of `_RECORDS`: per job the facts of the page
+    (`store.CiFacts.api`) and the digest of its definition."""
     facts = store._ci(row)
     return {
         "ran_at": format_time(facts.ran_at),
         "base_sha": facts.base,
         "private": facts.private,
         "omitted": facts.omitted,
-        "jobs": facts.api()["jobs"],
+        "jobs": [{**shown, "digest": job.digest} for shown, job in zip(facts.api()["jobs"], facts.jobs, strict=True)],
     }
 
 

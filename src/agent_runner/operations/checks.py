@@ -336,13 +336,14 @@ _VISUAL_PATH_MAX = 1024
 
 
 def _visual_file(item: object) -> bool:
-    if not isinstance(item, dict) or "status" not in item:
+    """One changed baseline: its status a str of `VISUAL_STATUSES` (its type first: a list or an object is no member
+    and never raises), the path, the previous path of a rename and the blob SHA."""
+    status = item.get("status") if isinstance(item, dict) else None
+    if not isinstance(item, dict) or not isinstance(status, str) or status not in VISUAL_STATUSES:
         return False
-    renamed = item["status"] == "renamed"
-    keys = {"status", "path", "sha"} | ({"previous"} if renamed else set())
+    keys = {"status", "path", "sha"} | ({"previous"} if status == "renamed" else set())
     return (
         set(item) == keys
-        and item["status"] in VISUAL_STATUSES
         and all(
             isinstance(item[name], str) and 1 <= len(item[name]) <= _VISUAL_PATH_MAX
             for name in ("path", "previous")
@@ -1125,7 +1126,10 @@ def _notice_check(op_type: str, params: Mapping[str, Any]) -> None:
         raise CheckFailed(
             "params_invalid",
             pointers=[_pointer(notice_record.PARAM)],
-            message="A notice goes with state closed or with a label waits-for:<login>.",
+            message=(
+                "A notice goes with github.update_issue of state closed alone or with github.update_pull_request of a"
+                " label waits-for:<login>."
+            ),
         )
 
 

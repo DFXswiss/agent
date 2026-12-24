@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 import { selectSubscriptionSignal } from '../../core/store/slices/notifications';
+import type { OpenedRecord } from '../../core/subscriptions/addresses';
 import {
   listedRows,
   listSubscriptions,
@@ -68,12 +69,19 @@ export function useSubscriptions(hold = false): SubscriptionsState {
   useEffect(() => {
     if (list === null || hold) return;
     let live = true;
-    openSubscriptions(app.tasks, list).then(
+    // the version in the verified header and the signature of every record this load opened whose body passes its
+    // contract: the record its address writes name
+    const versions = new Map<string, OpenedRecord>();
+    openSubscriptions(app.tasks, list, versions).then(
       (found) => {
         if (!live) return;
         // the addresses of the opened records for the members who may only use them (`syncOwnAddresses`, ADR-1892
-        // section 6c): written in the background, only while this load is still the newest of the page
-        void syncOwnAddresses(app.tasks, list, found, () => live).catch(() => undefined);
+        // section 6c): written in the background, only while this load is still the newest of the page; a write the
+        // hub refused as stale (a login stored a newer version meanwhile) loads the page again
+        void syncOwnAddresses(app.tasks, list, found, versions, () => live).then(
+          (done) => live && done.stale && reload(),
+          () => undefined,
+        );
         setRows(found);
         setError(null);
       },
@@ -82,7 +90,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
     return () => {
       live = false;
     };
-  }, [app, list, hold]);
+  }, [app, list, hold, reload]);
   return { rows, error, reload };
 }
 

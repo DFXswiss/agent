@@ -49,16 +49,15 @@ FIELDS = (*MODELS, "default_handling")
 DEFAULTS: Mapping[str, str] = MappingProxyType(
     {
         "orchestrator_model": "claude-fable-5-2",
-        "executor_model": "claude-opus-5-5",
-        "session_model": "claude-opus-5-5",
+        "executor_model": "claude-opus-5-6",
+        "session_model": "claude-opus-5-6",
         "default_handling": SESSION,
     }
 )
 """DFX's setting, the defaults for every organization without a row of its own (ADR-1012 section 4); the executor and
-single-session model stay the 5.5 Opus model for the release that brings the rule of the models' guest changes, and the
-5.6 Opus model becomes the default with a later change, once every runner device is updated (decisions/CLI-355.md
-decision 9, amendments). A row an organization stored keeps its own values, and a task keeps the role model it was
-stored with (`hub.task.model_by_role`)."""
+single-session model are the 5.6 Opus model since the rollout (decisions/CLI-355.md decision 9, amendments). A row an
+organization stored keeps its own values, and a task keeps the role model it was stored with
+(`hub.task.model_by_role`)."""
 ROLE_OF: Mapping[str, str] = MappingProxyType({SESSION: "session_model", ORCHESTRATOR: "orchestrator_model"})
 """The field of the model of a task's main session by its handling."""
 

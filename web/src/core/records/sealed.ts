@@ -305,6 +305,11 @@ function missingOf(context: TextContext): Set<string> {
  * author is the to-do's `created_by`; every other origin the `operation.params` of the `task.todo_add` of the to-do's
  * session (`{operation_id, type, params: {text}}`, the to-do's ID the operation's). An event of any other writer is no
  * text of the to-do.
+ * A to-do of origin `order` (switch `task_todos`, hub pull request #2402) is read like a person's, which this reader
+ * takes over with the web part of those to-dos: the `task.todo` of the task whose `ref` is the to-do and whose author
+ * is its `created_by`, the author who signed the task's creation (the person, or the person's agent with its own
+ * identity), the earliest of them, which is the event the hub binds as the to-do's `text_event_id`; `unopenedTodo` and
+ * `referenced` treat it as a person's as well. Until then such a to-do shows no text.
  */
 function todoWords(entry: EventEntry, todo: Todo): string | null {
   const header = entry.header!;

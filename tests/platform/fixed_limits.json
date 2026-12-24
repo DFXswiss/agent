@@ -795,6 +795,9 @@
    "DEVICE_POOL_MAX": "rate",
    "GENERAL_POOL_MAX": "rate"
   },
+  "src/agent_hub/db/arrays.py": {
+   "ENTITY_TEXT_MAX": "size"
+  },
   "src/agent_hub/invites/orgs.py": {
    "MAX_LISTED": "page"
   },
@@ -2759,6 +2762,7 @@
    "MAX_JOBS": "answer",
    "MAX_LANES": "answer",
    "MAX_OPEN_TODOS": "open",
+   "MAX_ORDER_TODOS": "answer",
    "MAX_PASSES": "integer",
    "MAX_RELEASE_FINDINGS": "answer",
    "MAX_VISUAL_DEFECTS": "answer",
@@ -2771,6 +2775,9 @@
   "src/agent_runner/operations/local_ci_record.py": {
    "MAX_JOBS": "answer",
    "MILLIS_MAX": "integer"
+  },
+  "src/agent_runner/github/a38_local_ci.py": {
+   "MAX_RUNS": "answer"
   },
   "src/agent_hub/crypto/subaddress.py": {
    "EMAIL_MAX": "size",
@@ -3707,6 +3714,7 @@
    "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer",
    "/$defs/own_subscription_address/properties/due/maxItems": "answer",
    "/$defs/own_subscription_address/properties/sealed/maxItems": "answer",
+   "/$defs/own_subscription_address/properties/version/maximum": "integer",
    "/$defs/platform_epoch/maximum": "integer",
    "/$defs/pr_involvement_answer/properties/involved/maxItems": "answer",
    "/$defs/pr_involvement_answer/properties/tasks/maxItems": "answer",
@@ -4055,10 +4063,12 @@
   },
   "contracts/api/tasks-create.request.json": {
    "/properties/events/maxItems": "answer",
-   "/properties/modes/maxItems": "answer"
+   "/properties/modes/maxItems": "answer",
+   "/properties/todos/maxItems": "answer"
   },
   "contracts/api/tasks-create.response.json": {
-   "/properties/events/maxItems": "answer"
+   "/properties/events/maxItems": "answer",
+   "/properties/todos/maxItems": "answer"
   },
   "contracts/api/telemetry-ui.request.json": {
    "/$defs/view_counts/properties/blocked_ms/maximum": "integer",
@@ -5591,6 +5601,9 @@
   "contracts/audit/task.todo_add.json": {
    "/properties/position/maximum": "integer"
   },
+  "contracts/audit/task.create.json": {
+   "/properties/todos/maximum": "answer"
+  },
   "contracts/audit/task.todo_done.json": {
    "/properties/number/maximum": "integer",
    "/properties/position/maximum": "integer"
@@ -5644,7 +5657,8 @@
    "/properties/workgroups/maxItems": "answer"
   },
   "contracts/api/subscription-addresses.request.json": {
-   "/properties/addresses/maxItems": "answer"
+   "/properties/addresses/maxItems": "answer",
+   "/properties/version/maximum": "integer"
   },
   "contracts/api/subscription-addresses.response.json": {
    "/properties/written/maximum": "answer"

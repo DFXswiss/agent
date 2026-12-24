@@ -1,5 +1,5 @@
 {
-  "ceiling": 31,
+  "ceiling": 30,
   "names": {
     "agent_cli.a38": {
       "MAX_TIMEOUT_S": "EB-01",
@@ -31,9 +31,6 @@
       "_review_candidates": "GU-31",
       "_second_run_selection": "GU-31",
       "select_review_comment": "GU-31"
-    },
-    "agent_cli.local_ci_gate": {
-      "choose": "EB-09"
     },
     "agent_runner.github.a38": {
       "CALL_TIMEOUT_S": "GA-01"

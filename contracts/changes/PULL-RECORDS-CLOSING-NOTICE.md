@@ -9,7 +9,8 @@ While `pull_records` or the switch of a kind is off the hub stores no record of 
 
 - Contract: `ops/objects.json`
   - Added: the optional parameter `notice` of `github.update_issue` and `github.update_pull_request` (`$defs/pull_notice`): `{text}`, 1 to 4000 characters.
-  - The device accepts it only with `state` closed or with a label `waits-for:<login>`; otherwise `params_invalid` with the pointer `/notice`.
+  - The device accepts it only for what the executor carries out: `github.update_issue` with `state` closed and no other change (on a pull request this type changes only the state), `github.update_pull_request` with a label `waits-for:<login>`; otherwise `params_invalid` with the pointer `/notice`.
+  - The hub refuses facts that name anything else with `notice_facts`: a close only from `github.update_issue`, a login only from `github.update_pull_request`.
   - The parameters stay sealed for the hub; the device names the clear facts in the registration.
   - Added: the optional field `notice_record` of the results of both types (`$defs/notice_record_refused`): `{refused, message}` when the update is done but the hub kept no notice record.
 - Contract: `api/device-operations.request.json`

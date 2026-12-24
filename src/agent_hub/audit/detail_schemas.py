@@ -2506,7 +2506,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "release_record": [
                 {
                     "type": "string",
-                    "enum": ["release_facts", "not_release", "stale_head", "not_preparer", "release_recorded"],
+                    "enum": [
+                        "release_facts",
+                        "not_synced",
+                        "not_release",
+                        "stale_head",
+                        "not_preparer",
+                        "release_recorded",
+                    ],
                 }
             ],
             "review_ended": [{"type": "boolean", "enum": [True]}],
@@ -4596,6 +4603,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "orchestrator": [{"type": "boolean", "enum": [True]}],
             "handling": [{"type": "string", "enum": ["todo", "session", "orchestrator"]}],
+            "todos": [{"type": "integer", "minimum": 1, "maximum": 20}],
         },
         "required": ["origin"],
     },

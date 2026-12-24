@@ -19,8 +19,9 @@ While either switch is off the hub publishes `limits.release_record` false, a de
 - Contract: `api/device-operations.request.json`
   - Added: `release_record` of a `github.comment` that passed the local checks: `{repo, number, head_sha, type, outcome, findings}`, sent only while the hub publishes `limits.release_record` true.
 - Contract: `api/device-operations.response.json`
-  - Added: `release_record` of an accepted registration: `{accepted: true, post}` when it stored the record (`post` false while `records_decide` and `pull_records_release` are on), `{refused: not_core|not_kept}` when it stored none and the comment is posted.
-  - Added: `release_record` `{refused: <reason>}` of a rejection by check H3f (release), with the code `params_invalid`: `release_facts`, `not_release`, `stale_head`, `not_preparer`, `release_recorded`.
+  - Added: `release_record` of an accepted registration: `{accepted: true, post}` when it stored the record (`post` false while `records_decide` and `pull_records_release` are on), `{refused: not_core|not_kept}` when it stored none and the comment is posted (`not_kept` only while the record does not count alone).
+  - Added: `release_record` `{refused: <reason>}` of a rejection by check H3f (release), with the code `params_invalid`: `release_facts`, `not_synced`, `not_release`, `stale_head`, `not_preparer`, `release_recorded`.
+  - `not_synced` takes the place of `not_kept` while the record alone counts: a listed coordinated core repository whose pull request the hub keeps no row of yet; nothing is stored or posted, and the session repeats the comment once the hub has read the pull request.
   - A repetition answers exactly what the registration answered.
 - Contract: `audit/operation.accepted.json`, `audit/operation.rejected.json`
   - Added: the optional detail `release_record`, what check H3f (release) decided: `accepted`, `alone`, `not_core` or `not_kept` on an accepted row, the reason of a rejection on a rejected row.
@@ -39,7 +40,7 @@ No field of an existing answer changes while either switch is off.
 ## Fixtures
 
 - `api/device-operations.request/valid/release-record.json`.
-- `api/device-operations.response/valid/release-record-alone.json`, `valid/release-record-refused.json`, `invalid/release-record-accepted-without-post.json`.
+- `api/device-operations.response/valid/release-record-alone.json`, `valid/release-record-refused.json`, `valid/release-record-not-synced.json`, `invalid/release-record-accepted-without-post.json`.
 - `ops/github.comment.params/valid/release-record.json`, `invalid/release-record-type-unknown.json`.
 - `ops/github.comment.result/valid/release-record-alone.json`, `valid/release-record-posted.json`, `invalid/release-record-posted-without-comment.json`.
-- `audit/operation.accepted/valid/release-record.json`; `audit/operation.rejected/valid/release-record.json`, `invalid/release-record-alone.json`.
+- `audit/operation.accepted/valid/release-record.json`; `audit/operation.rejected/valid/release-record.json`, `valid/release-record-not-synced.json`, `invalid/release-record-alone.json`.

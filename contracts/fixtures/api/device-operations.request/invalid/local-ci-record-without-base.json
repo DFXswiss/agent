@@ -46,14 +46,16 @@
         "result": "pass",
         "exit_code": 0,
         "duration_ms": 4200,
-        "timeout_ms": 600000
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       },
       {
         "id": "pytest-unit",
         "result": "fail",
         "exit_code": 1,
         "duration_ms": 91000,
-        "timeout_ms": 1800000
+        "timeout_ms": 1800000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       }
     ]
   }

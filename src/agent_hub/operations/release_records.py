@@ -26,7 +26,8 @@ call to GitHub):
 - the repository is no listed, coordinated core repository of the task's organization (`review_records.REPO`):
   `not_core`;
 - the facts break the closed lists and limits (`agent_hub.records.store.check`): `release_facts`;
-- the hub keeps no row of the pull request (`PULL`, key `core_pull_repo_id_number_key`): `not_kept`;
+- the hub keeps no row of the pull request (`PULL`, key `core_pull_repo_id_number_key`): `not_kept`, or `not_synced`
+  while the record alone counts (`records_decide` on as well);
 - the pull request is no release pull request (`hub.core_pull.release`, its head branch is a release branch):
   `not_release`;
 - the head is not the head the hub keeps for it: `stale_head`;
@@ -35,7 +36,10 @@ call to GitHub):
   `release_recorded`.
 
 `not_core` and `not_kept` refuse nothing: the hub has nowhere to store the record, the comment is posted as before and
-the answer names the reason (`{refused}` with an accepted comment). Every other reason refuses the registration
+the answer names the reason (`{refused}` with an accepted comment). While the record alone counts, a listed coordinated
+core repository whose pull request the hub has not read yet would post the comment the record replaces, so that case
+is `not_synced` instead: refused, nothing posted, and the session repeats the comment once the hub keeps the pull
+request (`agent_runner.operations.release_record.REFUSED_SENTENCES`). Every other reason refuses the registration
 (`rejected` with `params_invalid`), after the dedupe slot, so the same comment repeated under a new operation ID is a
 `duplicate`. `PULL` holds the pull request's row to the end of the registration, after the task's row, as
 `review_records.PULL_HELD` does. The record's base is the base branch the hub keeps for the pull request, never one the
@@ -69,16 +73,20 @@ KIND = "release"
 FIELD = review_records.RELEASE_FIELD
 ALONE = review_records.RELEASE_ALONE
 """`outcome` of a registration that stored its record while the record alone counts: the comment is not posted."""
+NOT_SYNCED = "not_synced"
+"""`not_kept` while the record alone counts (module docstring): refused, nothing posted; the session repeats it."""
 REASONS = (
     "not_core",
     "release_facts",
     "not_kept",
+    NOT_SYNCED,
     "not_release",
     "stale_head",
     "not_preparer",
     "release_recorded",
 )
-"""Every reason the check names (module docstring), in the order they are checked."""
+"""Every reason the check names (module docstring), in the order they are checked (`not_synced` in the place of
+`not_kept` while the record alone counts)."""
 ACCEPTING = review_records.ACCEPTING
 """The reasons that store no record and refuse nothing: the comment is posted (module docstring)."""
 
@@ -140,7 +148,10 @@ def decide(
         return None
     scope = _Scope(org=org, wg=wg, task=task, session=session, now=now)
     found = _decide(connection, facts, scope)
-    alone = found.record is not None and kinds.decides(switches, KIND)
+    decides = kinds.decides(switches, KIND)
+    if decides and found.reason == "not_kept":  # the record alone would count: never posted as a comment instead
+        found = replace(found, reason=NOT_SYNCED)
+    alone = found.record is not None and decides
     return replace(found, field=FIELD, accepted_as=ALONE if alone else review_records.ACCEPTED)
 
 

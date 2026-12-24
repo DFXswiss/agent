@@ -39,7 +39,7 @@ from typing import Any, Final, LiteralString
 from uuid import UUID
 
 from agent_hub.features import FINDING_CLASSES, TASK_TODOS, Switches
-from agent_hub.records import lists, store
+from agent_hub.records import contained, lists, store
 
 RESPONSIBLE: LiteralString = (
     "SELECT responsible_task FROM hub.core_pull WHERE repo_id = %s AND number = %s AND org_id = %s"
@@ -184,8 +184,9 @@ def store_review(
 ) -> store.Stored:
     """Store the review record `new` with the to-dos of its findings (module docstring). `todo_task` is the task the
     registration decided and holds (`todo_task_of`); without it the task is read here (`RESPONSIBLE`). Off, no task is
-    given and nothing is read."""
+    given and nothing is read. A record that opens or reopens to-dos queues the count of the releases
+    (`agent_hub.records.contained`)."""
     if not classes(switches):
         return store.insert_record(connection, new, todo_task=None)
     task = responsible(connection, new) if isinstance(todo_task, _Read) else todo_task
-    return store.insert_record(connection, new, todo_task=task)
+    return store.insert_record(connection, new, todo_task=task, count_contained=contained.on(switches))

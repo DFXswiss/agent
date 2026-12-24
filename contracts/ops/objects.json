@@ -2581,7 +2581,7 @@
         },
         "notice": {
           "$ref": "#/$defs/pull_notice",
-          "description": "only with state closed or with labels that name a person to wait for (waits-for:<login>), else params_invalid with the pointer /notice: the session's notice why it closes the pull request or what it waits for, kept as the pull request's notice record (docs/platform/pull-request-records.md)"
+          "description": "only with state closed and no other change (on a pull request's number this type changes only the state; a person-wait label is github.update_pull_request), else params_invalid with the pointer /notice: the session's notice why it closes the pull request, kept as the pull request's notice record (docs/platform/pull-request-records.md)"
         },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
@@ -3557,6 +3557,17 @@
           ]
         },
         "dropped_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text_event_id": {
+          "description": "The ID of the event task.todo the task's creation stored as the text of a to-do of origin order (a column of the to-do's row), null for every other origin; absent from a hub before it, whose readers then show no text of such a to-do",
           "anyOf": [
             {
               "$ref": "../common.json#/$defs/uuid"

@@ -3,9 +3,11 @@
 GitHub lists no check run of a `workflow_dispatch` run in a pull request's checks section, so the gate
 `ci-after-review-1.yml` posts `pending` right before each dispatch, every light job posts `pending` right after its
 fail-closed head check and its result last, and every heavy suite posts one status per suite (`platform-web`: one per
-job) without a new job. These tests read the workflow files and run the status script under bash with a fake `gh`;
-tests/platform/dispatch_status.py pins every step, and tests/platform/test_ci_start_rule.py pins the gate's script and
-lets the light jobs' last step run after a failure only in exactly its pinned form.
+job) in its existing jobs; a suite with an aggregator gains the one job `cancelled`, which ends that status after a run
+cancelled before the aggregator started (ADR-2111, amendment of 2026-12-23). These tests read the workflow files and
+run the status script under bash with a fake `gh`; tests/platform/dispatch_status.py pins every step, and
+tests/platform/test_ci_start_rule.py pins the gate's script and lets the light jobs' last step run after a failure only
+in exactly its pinned form.
 """
 
 from __future__ import annotations
@@ -34,11 +36,11 @@ COMMIT = "c" * 40
 JOBS = {
     "platform-pr-check.yml": ["check"],
     "platform-static.yml": ["static"],
-    "test.yml": ["shard", "timing", "pytest"],
-    "platform-runner.yml": ["plan", "runner", "realhub", "timing", "guest-linux", "combine"],
+    "test.yml": ["shard", "timing", "pytest", "cancelled"],
+    "platform-runner.yml": ["plan", "runner", "realhub", "timing", "guest-linux", "combine", "cancelled"],
     "platform-guest-linux.yml": ["guest-linux"],
     "platform-web.yml": ["web", "vitest", "e2e-static"],
-    "platform-web-e2e.yml": ["vitest", "shard", "merge"],
+    "platform-web-e2e.yml": ["vitest", "shard", "merge", "cancelled"],
     SUITES: [
         "test",
         "platform-runner",
@@ -50,8 +52,9 @@ JOBS = {
         "report-platform-web-e2e",
     ],
 }
-"""The jobs of every workflow this change touches, unchanged: the statuses are steps of the existing jobs, so no job and
-no runner minute is added (CONTRIBUTING.md, "Default CI budget")."""
+"""The jobs of every workflow this change touches: the statuses are steps of the existing jobs, except the job
+`cancelled` after the aggregator of a suite (ADR-2111, amendment of 2026-12-23), one short job of a heavy suite, which
+only a person starts (CONTRIBUTING.md, "Default CI budget")."""
 
 
 def load(name: str) -> dict[Any, Any]:
@@ -64,7 +67,7 @@ def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     return [step for step in job.get("steps") or [] if "/statuses/" in str(step.get("run") or "")]
 
 
-def test_no_job_is_added() -> None:
+def test_the_jobs_of_each_workflow_are_exactly_these() -> None:
     for name, jobs in JOBS.items():
         assert list(load(name)["jobs"]) == jobs, name
 
@@ -89,9 +92,9 @@ HEAVY = [(name, job_name) for name, jobs in sorted(ds.HEAVY_STEPS.items()) for j
 @pytest.mark.parametrize(("name", "job_name"), HEAVY)
 def test_a_heavy_job_posts_its_suite_s_status_first_and_last(name: str, job_name: str) -> None:
     job = load(name)["jobs"][job_name]
-    context, kinds = ds.HEAVY_STEPS[name][job_name]
+    _context, kinds = ds.HEAVY_STEPS[name][job_name]
     workdir = ds.needs_workdir(job)
-    expected = {kind: ds.status_step(kind, context, workdir=workdir) for kind in kinds}
+    expected = {kind: ds.heavy_step(name, job_name, kind, workdir=workdir) for kind in kinds}
     steps = job["steps"]
     if "start" in expected:
         assert steps[0] == expected["start"]
@@ -114,14 +117,24 @@ def test_every_job_of_a_heavy_suite_takes_part_and_its_aggregator_decides(name: 
     if len(contexts) == 1 and len(jobs) > 1:
         # one context per suite: its aggregator posts the result, needs every other job and runs unless cancelled
         (aggregator,) = finals
+        assert aggregator == ds.AGGREGATORS[name]
         assert jobs[aggregator]["if"] == "${{ !cancelled() }}"
-        assert set(jobs[aggregator]["needs"]) == set(jobs) - {aggregator}
+        assert set(jobs[aggregator]["needs"]) == set(jobs) - {aggregator, ds.CANCELLED_JOB}
+        # a run cancelled before the aggregator started skips it: the job after it posts `error` then (ADR-2111,
+        # amendment of 2026-12-23); it runs in every dispatched run, so it never stands skipped next to a passed suite
+        assert jobs[ds.CANCELLED_JOB] == ds.cancelled_job(name)
         # every job without `needs` posts pending, so the status shows as soon as the suite starts
         assert {job for job, body in jobs.items() if "needs" not in body} <= set(starts)
         # every other job posts `error` when the run is cancelled, so a cancelled run leaves no pending status where a
         # job ran
         others = set(ds.HEAVY_STEPS[name]) - {aggregator}
-        assert all("cancel" in ds.HEAVY_STEPS[name][job][1] for job in others)
+        assert all("cancel" in ds.HEAVY_STEPS[name][job][1] for job in others - {ds.CANCELLED_JOB})
+        assert ds.HEAVY_STEPS[name][ds.CANCELLED_JOB][1] == ("not_run",)
+        # the step reads the aggregator's result: `cancelled()` in a job that starts after the cancel is false
+        assert jobs[ds.CANCELLED_JOB]["steps"][0]["if"] == (
+            f"(needs.{aggregator}.result == 'skipped' || needs.{aggregator}.result == 'cancelled') && {ds.DISPATCH}"
+        )
+        assert jobs[ds.CANCELLED_JOB]["steps"][0]["env"]["RESULT"] == "cancelled"
     else:
         # one context per job: each posts pending first and its own result last
         assert all(set(kinds) == {"start", "final"} for _context, kinds in ds.HEAVY_STEPS[name].values())
@@ -156,7 +169,9 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
             for step in status_steps(job):
                 found += 1
                 assert step["run"] == ds.STATUS_RUN, path.name
-                assert step["if"] in {condition for _name, condition, _result in ds.STEPS.values()}, path.name
+                conditions = {condition for _name, condition, _result in ds.STEPS.values()}
+                conditions |= {ds.not_run_condition(name) for name in ds.AGGREGATORS}
+                assert step["if"] in conditions, path.name
                 assert step["if"].endswith(ds.DISPATCH), path.name
     expected = 2 * len(ds.LIGHT_CONTEXTS) + sum(
         len(kinds) for jobs in ds.HEAVY_STEPS.values() for _c, kinds in jobs.values()

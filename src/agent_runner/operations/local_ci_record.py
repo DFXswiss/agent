@@ -12,7 +12,9 @@ H3g).
   hub that takes it (`hub_takes`, `limits.api` `HUB_API` and `limits.local_ci_record` true); empty otherwise. The
   facts: the repository and number of the comment, the report's head and base, the time it recorded (`ran_at`), whether
   it says the repository is private, why it omitted its jobs (`OMITTED`) and per job its ID, result, exit code,
-  duration and time limit in milliseconds - never a command, a job's name or a file. A report the parser refuses, of
+  duration and time limit in milliseconds and the digest of the job's definition the run executed
+  (`agent_cli.local_ci_gate.job_digest` of the ID, name, command and time limit the report names) - never a command, a
+  job's name or a file. A report the parser refuses, of
   schema `dfx-local-ci/v1`, of another repository, with more than `MAX_JOBS` jobs or a time out of the bounds of the
   hub's columns names only `{repo, number, unreadable: true}` (`UNREADABLE`), so the hub knows that the comment is a
   report.
@@ -33,6 +35,7 @@ This device decides nothing about the switch: it posts no comment only when the 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any
 
 from agent_runner.operations import record_kinds, review_record
@@ -86,17 +89,55 @@ def hub_takes(desired: Mapping[str, Any] | None) -> bool:
     return record_kinds.stored(desired, KIND)
 
 
-def _ms(seconds: float) -> int | None:
-    """Seconds as whole milliseconds, None beyond the hub's bound."""
-    value = round(seconds * 1000)
+def duration_ms(duration_s: float, timeout_s: float) -> int | None:
+    """The duration in whole milliseconds, rounded in the direction of the run's own comparison with its time limit;
+    None beyond the hub's bound.
+
+    The report built from the record (`agent_cli.local_ci_gate`) names the policy's exact limit and the duration
+    rebuilt from these milliseconds (`local_ci_gate.seconds`), and `a38.verify_report` refuses a duration above the
+    limit. For a duration d within its limit l (d <= l) the record keeps floor(d), for one beyond it (d > l)
+    ceil(d), so floor(d) <= d <= l and ceil(d) >= d > l: the rebuilt duration is within the limit exactly for a run
+    within it and beyond it exactly for a real overrun, whatever the fraction of a millisecond is. Both sides are
+    exact decimals of the values' text (`Decimal(str(value))`), so no float product tips the comparison or the
+    rounding, and the rebuilt seconds are the exact decimal of the milliseconds as well; rounding to the nearest float
+    keeps the order of exact decimals.
+
+    A local CI record keeps durations in whole milliseconds, and the order to Review 1
+    (`agent_cli.a38_guard.report_review_order_reason`, the latest possible start `recorded_at` plus one second minus
+    the longest duration) is judged at that resolution. The rule stays true: it refuses only a run that surely started
+    before the review, and a run that started after it is never refused, because a duration rounded down only moves the
+    latest possible start later, by less than one millisecond. The one consequence: a run whose latest possible start
+    lies less than one millisecond before the review is not refused; that is the record's resolution. A finer unit
+    would only move the same boundary, and a stricter one would refuse a valid run. Rounded up, the start moves
+    earlier, which never admits a run the report alone would refuse."""
+    exact, limit = Decimal(str(duration_s)), Decimal(str(timeout_s))
+    if not exact.is_finite() or not limit.is_finite():
+        return None
+    rounding = ROUND_CEILING if exact > limit else ROUND_FLOOR
+    value = int((exact * 1000).to_integral_value(rounding=rounding))
+    return value if 0 <= value <= MILLIS_MAX else None
+
+
+def _timeout_ms(timeout_s: float) -> int | None:
+    """The time limit in whole milliseconds (`agent_cli.local_ci_gate.millis`, the form the reader checks the record's
+    milliseconds against), None beyond the hub's bound."""
+    from agent_cli import local_ci_gate  # noqa: PLC0415 - only a report loads the guard's code
+
+    if not Decimal(str(timeout_s)).is_finite():
+        return None
+    value = local_ci_gate.millis(timeout_s)
     return value if 0 <= value <= MILLIS_MAX else None
 
 
 def _jobs(report: Any) -> list[dict[str, Any]] | None:
-    """The report's jobs as the registration names them; None when one is out of the hub's bounds."""
+    """The report's jobs as the registration names them, each with the digest of the definition the run executed
+    (`agent_cli.local_ci_gate.job_digest` of its ID, name, command and time limit, the one canonical form the judging
+    side compares with the trusted policy); None when one is out of the hub's bounds."""
+    from agent_cli import local_ci_gate  # noqa: PLC0415 - only a report loads the guard's code
+
     jobs: list[dict[str, Any]] = []
     for run in report.runs:
-        duration, timeout = _ms(run.duration_s), _ms(run.timeout_s)
+        duration, timeout = duration_ms(run.duration_s, run.timeout_s), _timeout_ms(run.timeout_s)
         if duration is None or timeout is None or timeout < 1 or not -EXIT_BOUND <= run.exit_code < EXIT_BOUND:
             return None
         jobs.append(
@@ -106,6 +147,7 @@ def _jobs(report: Any) -> list[dict[str, Any]] | None:
                 "exit_code": run.exit_code,
                 "duration_ms": duration,
                 "timeout_ms": timeout,
+                "digest": local_ci_gate.job_digest(run.id, run.name, run.command, run.timeout_s),
             }
         )
     return jobs

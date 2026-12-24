@@ -78,12 +78,12 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
-| high | 140 | 16 | 4 | 160 |
+| high | 139 | 16 | 4 | 159 |
 | medium | 193 | 29 | 14 | 236 |
 | low | 92 | 24 | 89 | 205 |
-| total | 425 | 69 | 107 | 601 |
+| total | 424 | 69 | 107 | 600 |
 
-601 items in 982 modules; 480 modules decide nothing (their line in the module table names why).
+600 items in 982 modules; 481 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -98,8 +98,8 @@ On 2026-12-23 the item GB-50 (the daemon's bound of a hold below its own GitHub 
 The figures were counted again from the summary and the module table at the head of #2145 after its merge of develop 2afa54e, which had brought in an item and module lines no count above included: 599 items, 970 module lines, of which 468 name no item.
 The new item is WV-51 (low, stays, #1776); the ten new module lines are `src/agent_runner/runplace/__init__.py`, `reconcile.py`, `seal.py`, `source.py`, `stream.py`, `target.py` and `wiring.py` (#1776), `src/agent_runner/ci/placed.py` and `src/agent_runner/ci/reconcile.py` (#2098) and `src/agent_runner/metrics/guestdisk.py` (#1865), seven of which name no item.
 They were counted again on 2026-12-23 by #2265, which removed GA-10 and WV-38 with the refusal of test runs for public repositories: 599 items, 974 module lines, of which 474 name no item.
-On 2026-12-24 #2347 (pull request records) added the item EB-09 (the report gate on the hub's local CI records, `src/agent_cli/local_ci_gate.py`, high, moves, WP-29), which the inventory had missed.
-It also added eight module lines: the two legacy modules the runner now calls (`a38_visual`, `local_ci_gate`) and six modules of `src/agent_runner/operations/` (`local_ci_record`, `notice_record`, `release_record`, `record_fields`, `record_kinds`, `review_record`), of which six name no item.
+On 2026-12-24 #2347 (pull request records) added eight module lines: the two legacy modules the runner now calls (`a38_visual`, `local_ci_gate`) and six modules of `src/agent_runner/operations/` (`local_ci_record`, `notice_record`, `release_record`, `record_fields`, `record_kinds`, `review_record`), of which seven name no item.
+It adds no item: while the hub's local CI records decide, `local_ci_gate` writes them as the report comments their runs would have posted, and the guard's own selection and report gate (EB-01) judge them.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -3996,14 +3996,6 @@ covers that.
   - Decides: that the device sends nothing to GitHub - the requests of every `GitHubClient` and the `git ls-remote` and `git fetch` of an external build (`source_not_allowed`) - while the hub its identity is enrolled to and the hub its configuration names are of different environments by the rule of EB-02 (`hub_mismatch`, ADR-1778, merged in 18ef23f before this item).
     It stays as a last-line interlock that refuses a misconfiguration of the device itself loudly (ADR-820 §3; ADR-1778 decision 4, "misconfiguration fails closed"): the hub it would ask may be the wrong one.
   - Package: -
-- ID: EB-09
-  - Risk: high
-  - Verdict: moves
-  - Kind: policy-check, choose
-  - Where: `src/agent_cli/local_ci_gate.py` `choose`, `record_reasons`; called from `src/agent_cli/a38_guard.py` `assess_pull` with the records `src/agent_runner/github/a38_local_ci.py` reads from the hub for `src/agent_runner/github/approval_gate.py`
-  - Decides: while the hub's switch `records_decide` is on, which local CI record of a head meets the A38 report gate (private flag, time, the trusted policy's job IDs and limits, results, base, omission), the newest qualifying one taking the place of the author's report comment (docs/platform/pull-request-records.md, "The local CI record").
-    Added by #2347 (2026-12-24): it is the guard's report gate of EB-01 on the hub's records instead of a comment, a rule of the platform the hub is to decide from the records it keeps.
-  - Package: WP-29
 - ID: GB-03
   - Risk: low
   - Verdict: removed
@@ -4382,7 +4374,7 @@ covers that.
   - Where: `src/agent_runner/config.py` `check_platform`, `_container_image`, `CONTAINER_HOST_REFUSED`, `Config.container_host` (setting `LOGIN_CONTAINER_IMAGE`); `src/agent_runner/login/container.py` `ready`, `Proxy`, `DOCKER_TIMEOUT_S`, `READY_TIMEOUT_S`, `READY_POLL_S`, `PROBE_TIMEOUT_S`, `DIAL_FRESH_S`, `HEAD_TIMEOUT_S`, `CONNECT_TIMEOUT_S`, `MAX_TUNNELS`, `MAX_DIALED`, `MAX_BRIDGE_WAITING`
   - Decides: only the central executor's own Linux aarch64 host runs the runner outside macOS, and only with `LOGIN_SANDBOX=container`; there it runs no VM, reports no VM capacity and refuses the VM and operator secret settings, and each login's browser runs in a container of its own.
     A physical necessity of ADR-820 section 3: only the host knows its own system and engine, and a nested login VM cannot run inside a VM.
-    The container's proxy takes HTTPS only to the fixed sign-in hosts `SIGNIN_HOSTS` and to public addresses only, and Docker is only the service account's own rootless engine (`check_account`, `trusted_socket`); fixed boundaries, nothing is chosen.
+    The container's proxy takes HTTPS only to the fixed sign-in hosts `SIGNIN_HOSTS` and the fixed hosts the sign-in pages embed (`proxy_host`), and to public addresses only, and Docker is only the service account's own rootless engine (`check_account`, `trusted_socket`); fixed boundaries, nothing is chosen.
     The time limits bound one Docker call, one start or one proxy request, never a choice of the device.
     No runner device runs it.
   - Package: -
@@ -4791,7 +4783,7 @@ covers that.
 - Module: `src/agent_cli/local_ci.py`
   - Items: none - report block parsing
 - Module: `src/agent_cli/local_ci_gate.py`
-  - Items: EB-09
+  - Items: none - format: writes the hub's local CI records of a head as the author's report comments, which the guard's own selection and report gate judge (EB-01); `job_digest` is the one form of the digest of a job's definition
 - Module: `src/agent_cli/object_ids.py`
   - Items: none - format: the shape of a commit ID
 - Module: `src/agent_cli/pg.py`
@@ -5510,7 +5502,7 @@ covers that.
 - Module: `src/agent_runner/github/a38.py`
   - Items: GA-01
 - Module: `src/agent_runner/github/a38_local_ci.py`
-  - Items: none - reads the hub's local CI records of a head (pull request records, switch `records_decide`, `agent_hub.records.device_local_ci`), which decide whether the records or the comments count; a failed read after the hub named the records deciding counts no report, so the approval gate holds
+  - Items: none - reads the hub's local CI records of a head (pull request records, switch `records_decide`, `agent_hub.records.device_local_ci`), which decide whether the records or the comments count; an answer outside its contract, of another head or pull request, or a failed read after the hub named the records deciding counts no report, so the approval gate holds
 - Module: `src/agent_runner/github/a38_models.py`
   - Items: GA-01
 - Module: `src/agent_runner/github/a38_report.py`

@@ -652,12 +652,15 @@ class Run:
     after every restart (the escape hatch of #889, `_grow_runs`)."""
     waiting: tuple[str, str] | None = None
     """Why the queued check did not start on the last tick although it may (`WAITS`) and the text its status shows
-    after "queued: " (`Controller._wait`); None while it is held, paused, backs off or runs."""
+    after "queued: " (`Controller._wait`); None while it is held (but for `held_wait`), paused, backs off or runs."""
     wait_since: float | None = None
     """Since when (wall clock) the check may start but waits; the status names it (`since HH:MM UTC`)."""
     wait_at: float | None = None
     """When (the controller's clock) the shown text of `waiting` last changed: another reason replaces it only a
     `poll_seconds` later, so a reason that changes on every tick posts no status on every tick (GitHub's budget)."""
+    held_wait: bool = False
+    """`waiting` is the runner's reason of a held check whose Review 1 read the runner did not answer
+    (`Controller._hold`): once the check is released, the reason is gone at once and its next wait counts anew."""
 
     @property
     def suffix(self) -> str:
@@ -780,11 +783,11 @@ class Head:
         unstarted = self.unstarted()
         if state == "success" and unstarted:
             return "pending", aggregate.shorten(f"{description}; {len(unstarted)} light not started: {PAUSED}")
-        # a held head has no waiting check: `Controller._wait` runs only for a check of a reviewed head, and a check
-        # held again (`Controller._review1`) drops its wait (`Controller._advance_runs`), so the held aggregate never
-        # gets a reason. Only a queued check has a `waiting`: `_wait` sets it on a queued check alone, and every start
-        # and end clears it (`_start`, `_take_end`); the cancels of `_end_head` end every check of the head, so its
-        # aggregate is not pending.
+        # a held head's checks wait only for the runner that did not answer the read of their Review 1 (`WAIT_RUNNER`,
+        # `Controller._hold`), so the held aggregate names that reason alone; a check held otherwise drops its wait.
+        # Only a queued check has a `waiting`: `_wait` sets it on a queued check alone, and every start and end clears
+        # it (`_start`, `_take_end`); the cancels of `_end_head` end every check of the head, so its aggregate is not
+        # pending.
         why = next((run.waiting[1] for run in self.runs if run.waiting is not None), None)
         if state == "pending" and why is not None:
             return state, fitted(f"{description}: {why}")
@@ -2881,40 +2884,43 @@ class Controller:
         # head's own other checks may start. `ahead` is that first check's wait, which the later heads' checks name.
         ahead: tuple[str, str] | None = None
         for head in sorted(self.heads.values(), key=lambda found: found.order):
-            waits = ahead
+            review_wait: tuple[str, str] | None = None
             if any(run.state == "queued" for run in head.runs):  # nothing starts on a remembered Review 1
-                _source, wait = await self._review1(head.repository, head.number, head.sha, head=head)
-                waits = wait or ahead
-            found = await self._advance_runs(head, fits, waits)
+                _source, review_wait = await self._review1(head.repository, head.number, head.sha, head=head)
+            found = await self._advance_runs(head, fits, ahead, review_wait=review_wait)
             ahead = ahead or found
             await self._post(head)
             if head.done:
                 self._drop_archive(head)
 
     async def _advance_runs(
-        self, head: Head, fits: dict[int, tuple[str, str] | None], ahead: tuple[str, str] | None
+        self,
+        head: Head,
+        fits: dict[int, tuple[str, str] | None],
+        ahead: tuple[str, str] | None,
+        *,
+        review_wait: tuple[str, str] | None = None,
     ) -> tuple[str, str] | None:
         """Hold, start or follow each check of the head (`advance`); `ahead`: the wait `(WAITS code, text)` of a check
         of an earlier head that found no room or no answer of the runner, so none of this head starts. The wait of the
         first check of this head that found either, else None. A queued check that may start but does not names why in
         its status (`_wait`): behind an earlier head's wait for the runner the same runner reason (`WAIT_RUNNER`) - the
-        runner is away for every head alike -, behind its wait for room `WAIT_BEHIND`."""
+        runner is away for every head alike -, behind its wait for room `WAIT_BEHIND`. A held check names the runner's
+        wait of this tick's Review 1 read (`review_wait`, `_review1`) while the runner did not answer it, else
+        `HELD`."""
         deferred: tuple[str, str] | None = None
         for run in head.runs:
             if run.awaiting is not None:
                 self._judge(head, run, run.awaiting)
                 continue
             if head.held(run):
-                # a held check waits for nothing else: a head's `reviewed` goes back to False when `_review1` holds it
-                # again, and its wait is shown anew once released
-                self._unwait(run)
-                run.want = ("pending", HELD)
-                self.metrics.held += 1
+                self._hold(run, review_wait)
             elif head.paused(run):
                 self._unwait(run)
                 run.want = ("pending", PAUSED)
             elif run.state == "queued":
-                if run.want in (("pending", HELD), ("pending", PAUSED)):
+                if run.want in (("pending", HELD), ("pending", PAUSED)) or run.held_wait:
+                    self._unwait(run)  # the runner's reason of a hold is gone once Review 1 counts (`_hold`)
                     run.want = ("pending", "queued")  # Review 1 or the label is there: it waits for capacity only
                 if run.not_before is not None and self.clock() < run.not_before:
                     continue  # the hub's schedule queued it again: it waits out its backoff, holding no room
@@ -2930,6 +2936,20 @@ class Controller:
             elif run.state == "running":
                 await self._follow(head, run)
         return deferred
+
+    def _hold(self, run: Run, review_wait: tuple[str, str] | None) -> None:
+        """A held check waits for its Review 1 alone (a head's `reviewed` goes back to False when `_review1` holds it
+        again): while the runner did not answer this tick's read (`review_wait`, `WAIT_RUNNER`) its status names the
+        runner's reason, one status per change (`_wait`); else `HELD`, and its wait is shown anew once released."""
+        self.metrics.held += 1
+        if review_wait is not None:
+            if not run.held_wait:
+                self._unwait(run)  # a fresh hold: no wait from before it stays shown
+            self._wait(run, *review_wait)
+            run.held_wait = True
+            return
+        self._unwait(run)
+        run.want = ("pending", HELD)
 
     def _wait(self, run: Run, code: str, why: str) -> None:
         """The queued check may start but did not on this tick (`WAITS`): its status says why and since when, e.g.
@@ -2952,6 +2972,7 @@ class Controller:
         """The check no longer waits for room, the runner or GitHub (it started, ended or is paused): a later wait
         counts its "since" anew and posts its reason again."""
         run.waiting = run.wait_since = run.wait_at = None
+        run.held_wait = False
 
     async def _review1(
         self, repository: Repository, number: int, sha: str, *, head: Head | None
