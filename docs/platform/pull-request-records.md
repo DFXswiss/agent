@@ -925,6 +925,15 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   The merge takes the role `writer` and its operation `merge` (`contents` and `pull_requests` write), which an admin grants for the Ready already; nothing more is granted.
   Never into `main`, `staging` or a release base: `enqueue_automatic` refuses those for every automatic origin.
   Outside the core list the job also holds a base `master` as `release_base`, so a base `main`, `master` or `staging` always stays with a person (`outside_merge.released`, #2687).
+- The session rules (#2665, contract change [OUTSIDE-HUB-RULES](../../contracts/changes/OUTSIDE-HUB-RULES.md)) state this by the switch while `pull_records`, `pull_records_all_repositories` and `pull_records_outside_hub` are on.
+  The rules (`images/harness/RULES.md`) and the coordinator's hand-back (`agent_hub.coordinator.texts.HAND_BACK_OUTSIDE_HUB`) say that the hub starts the light checks, decides Ready from the records and asks its merge executor for such a pull request.
+  A person still marks Ready and merges after `not_coordinated` or `no_checks`, and only a person's Ready ends a `draft_hold`.
+  A person also merges where the hub holds the merge: while the merge executor does not run, for a base outside `auto_merge.bases` or a release base, and for a head its rules leave to a person.
+  Without `hub_self_merge` that is every head in no class: a head is in a class without a person only where a `tests` or `markdown` class of the default branch's `.github/auto-merge.json` takes every changed path (`hubfacts.head_class`), and a declared class (`bugfix`, `feature_off`) is never confirmed outside the core repositories.
+  A repository with a trusted `.github/pr-guard.json` also waits for its guard's status.
+  The hub tells no session of such a hold, so the rules name the merge as an open point for a person while the base is no such base, or while `github.get_pull_request` still reads the pull request open an hour after it is ready, green and reviewed, since the hub builds the facts of at most 30 such pull requests an hour (`outside_merge.HOUR_MAX`).
+  With the switch off both texts stay exactly as before.
+  The runner names the switch in `harness.rule_switches` only to a guest with the change `OUTSIDE-HUB-RULES`, so the guest image and the runner with it are released before the switch is turned on.
 - Not built yet, a later pull request behind the same switch: the installations of further organizations of the same account.
 
 ### The one activation

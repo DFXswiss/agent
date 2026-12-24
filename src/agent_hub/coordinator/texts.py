@@ -155,13 +155,23 @@ def _short(sha: str) -> str:
     return sha[:SHA_SHOWN]
 
 
-def text(order: Order, repo: str | None, number: int | None, *, classes: bool = False, outside: bool = False) -> str:
+def text(
+    order: Order,
+    repo: str | None,
+    number: int | None,
+    *,
+    classes: bool = False,
+    outside: bool = False,
+    hub: bool = False,
+) -> str:
     """The prompt of the job `order` (module docstring); a `hand_back` names the pull request as far as the hub can
     (`hand_back`). `classes` is the switch `finding_classes` (ADR-2294): the review prompts then name the classes of
     finding (`CLASSES_PROMPT`). `outside` is `agent_hub.records.outside.on`: a hand-back then asks for the records of
-    a pull request outside the core repositories (`HAND_BACK_OUTSIDE`)."""
+    a pull request outside the core repositories (`HAND_BACK_OUTSIDE`). `hub` is `agent_hub.records.outside_read.acting`
+    (switch `pull_records_outside_hub`): that step then names the hub's own light checks, Ready and merge there
+    (`HAND_BACK_OUTSIDE_HUB`); off, the text is that of before, word for word."""
     if order.kind == machine.HAND_BACK:
-        return hand_back(order, repo, number, outside=outside)
+        return hand_back(order, repo, number, outside=outside, hub=hub)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
     return "\n".join((head, *_steps(order, cast(str, repo), cast(int, number), classes), END))
 
@@ -220,14 +230,65 @@ HAND_BACK_OUTSIDE = (
 (`agent_hub.records.outside.on`, docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside
 the core repositories"); the session's rules say the same (images/harness/RULES.md, the block of
 `pull_records_all_repositories`)."""
+HAND_BACK_STEP_OUTSIDE_HUB = (
+    "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
+    " the documents it names), Review 1 until it finds no defect, the light checks and Review 2; where its repository"
+    " is a listed one, also the comment of Review 1, Ready and the merge only where your task's instructions ask"
+    " for it; where the organization does not list its repository at all, step 2a holds instead, without a review"
+    " comment or merge of yours."
+)
+"""Step 2 of a hand-back while the hub also acts outside the core repositories (`HAND_BACK_OUTSIDE_HUB`): a session
+asks for Ready there and the hub decides it, so only the review comment and the merge stay out."""
+HAND_BACK_OUTSIDE_HUB = (
+    "2a. Where its repository is one the organization does not list at all, its reviews are records only: give Review 1"
+    " and Review 2 as review.verdict with record at exactly the head and post no review comment. The hub acts for it"
+    " itself: once the Review 1 record of the head holds without a merge blocker it starts the light workflows the"
+    " repository's trusted .github/pr-guard.json names (it dispatches nothing for a head branch in a fork, without such"
+    " workflows or where the platform runs the light checks itself; there the checks run on their own triggers); once"
+    " both records of the head exist without a merge blocker and its checks are green, request"
+    " github.update_pull_request with draft false and the hub marks it ready itself."
+    " A refusal names its reason: fix the finding or conflict it names, or wait for the checks, and ask again; after"
+    " guard_sets_ready ask no more, the repository's A38 guard sets Ready itself; after hub_writer_unavailable ask with"
+    " human.question and the reason missing_access."
+    " Request no github.merge there: the hub may ask its merge executor for the merge itself, but only while that"
+    " executor runs, only into a base the trusted .github/pr-guard.json lists in auto_merge.bases (develop where it"
+    " lists none), never into a release base such as staging or main, and only for a head the auto-merge rules let it"
+    " merge without a person; a repository with a trusted .github/pr-guard.json waits for its guard's status. Unless"
+    " the hub merges by itself (hub_self_merge) it holds every head in no class for a person: a head is in a class"
+    " without a person only where a tests or markdown class of the default branch's .github/auto-merge.json takes every"
+    " changed path, and a declared class (bugfix, feature_off) is never confirmed outside the core repositories. Ready"
+    " does not wait for any of this, also not in a release base. No answer tells a session that the hub holds a merge,"
+    " so name the merge as an open point for a person when the base is not such a base, or when github.get_pull_request"
+    " still reads the pull request open an hour after it is ready with green checks and both records of its head"
+    " without a merge blocker (the hub builds the facts of at most 30 such pull requests an hour)."
+    " Only where Ready is refused with ready_rule=not_coordinated, ready_rule=no_checks or ready_rule=draft_hold (a"
+    " person set it back to draft, and only a person's Ready ends that hold) a person marks it ready: ask with"
+    " human.question and the reason reserved_approval once both records of the head exist without a merge blocker;"
+    " after not_coordinated or no_checks that person merges it as well."
+    " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
+    " task of its row -, the review stays a comment."
+    " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
+    " all; after the second refusal, as for a head pushed outside the platform, the review stays a comment."
+)
+"""The step a hand-back adds in place of `HAND_BACK_OUTSIDE` while the hub also acts outside the core repositories
+(`agent_hub.records.outside_read.acting`, switch `pull_records_outside_hub`; docs/platform/pull-request-records.md, "The
+hub acts outside the core repositories"): the hub starts the light checks, decides Ready and asks for the merge; the
+session's rules say the same (images/harness/RULES.md, the block of `pull_records_outside_hub`)."""
 ROLES_SHOWN = 6
 """The involvement rows a hand-back names at most: the first row of each working role, of which there are six."""
 
 
-def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bool = False) -> str:
+def _outside_steps(hub: bool) -> tuple[str, str]:
+    """Steps 2 and 2a of a hand-back while the hub keeps pull requests outside the core repositories: with `hub`
+    (`text`) those of the hub's own light checks, Ready and merge there, else those of a person's."""
+    return (HAND_BACK_STEP_OUTSIDE_HUB, HAND_BACK_OUTSIDE_HUB) if hub else (HAND_BACK_STEP_OUTSIDE, HAND_BACK_OUTSIDE)
+
+
+def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bool = False, hub: bool = False) -> str:
     """The prompt of a `hand_back` job: the pull request by its name where the hub ties it to a core repository, else
     by the task's involvement rows - the ID of a device's row is that of its operation - and the reason; with `outside`
-    (`text`) also the step of the records outside the core repositories."""
+    (`text`) also the step of the records outside the core repositories, with `hub` as well that of the hub's own
+    Ready and merge there (`HAND_BACK_OUTSIDE_HUB`); `hub` alone changes nothing."""
     if repo is not None and number is not None:
         what = f"pull request {repo}#{number}" + (f" at head {_short(order.head)}" if order.head else "")
     else:
@@ -237,7 +298,7 @@ def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bo
     reason = cast(str, order.reason)
     first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
     head = HAND_BACK_HEAD.format(what=what, id=order.id)
-    steps = (HAND_BACK_STEP_OUTSIDE, HAND_BACK_OUTSIDE, *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
+    steps = (*_outside_steps(hub), *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
     return "\n".join((head, first, *steps, HAND_BACK_END))
 
 
