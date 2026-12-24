@@ -72,6 +72,8 @@ A record of an organization stored while the switch was on stays stored: it is l
   A failure of that read is answered as it is (for example `hub_unreachable`), where before the next call to the hub failed instead, usually with the same answer.
   An absent `features`, an absent `org_kas` and `false` are off; a present `features` that is no object or an `org_kas` that is no boolean is `hub_refused` `response_invalid` before any owner is chosen (`orgkas.org_kas_on`), because the switch chooses between the organization's login and the user's own.
   `credentials list` reads the switch only while it holds an own `kas` row and keeps its answer of before when that read fails.
+  With the switch on it reads `GET /v1/me` once, for the organization and the admin role of the move, and keeps its answer of before when that read fails as well (`orgkas.mark_own`).
+  A second read of the wraps after a failure (`org_key_missing`, the hub's `epoch_stale` or `version_conflict`) that fails itself keeps that failure as the answer.
 - Once an organization holds its `kas` record (stored only while the switch was on), `github connect --org` answers `hub_refused` `org_rotate_first` (new tool reason, the hub's; with `org_id`, its `next` names `agent-platform subscriptions org-rotate --org <org_id>` by an admin who stays) while that record's author left; without a `kas` record it is as before.
 
 ## Order of deployment

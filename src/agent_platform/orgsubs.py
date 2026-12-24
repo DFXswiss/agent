@@ -69,7 +69,8 @@ The changes of the answers of existing commands whatever the switch `org_kas` sa
    for an invalid one it answers `invalid_argument` `kas` without a switch or credential request, as before (the
    account preparation of every writing command, `upkeep.around`, runs as before): a failure of that read is answered
    where before their next call to the hub failed.
-   `credentials list` keeps its answer when it fails (`orgkas.mark_own`), and `subscriptions mailbox --org` without
+   `credentials list` keeps its answer when it fails, and with the switch on also when its one read of `GET /v1/me`
+   fails (`orgkas.mark_own`), and `subscriptions mailbox --org` without
    `--from-kas` is `invalid_argument` `kas_org_option` (before, the parser refused the unknown option).
 
 `subscriptions org-rotate` names its organization (`org_id`) only in `org_key_missing` and `not_in_session`
@@ -478,7 +479,10 @@ def ensure_key(account: Account, org: str, *, reread: bool = False) -> tuple[int
         if error.fields.get("hub_error") != "version_conflict":
             raise
     if reread:
-        account.refresh_wraps()
+        try:
+            account.refresh_wraps()
+        except PlatformError:  # ancillary: the answer stays `org_key_missing`
+            raise unverified("org_key_missing") from None
         if account.org_cred_keys(org):
             return account.org_cred_key(org)
     # the organization has a key already, which has not reached the caller yet (catch-up of another holder)
@@ -765,13 +769,17 @@ def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int,
 def with_keys[T](account: Account, org: str, read: Callable[[dict[int, bytes]], T]) -> T:
     """`read` with every epoch of the organization's key the caller holds; when it finds none, or an epoch of the
     organization above all of them (`Unverifiable` `org_key_missing`), the wraps are read once more and `read` runs
-    again: an epoch an admin who stays made meanwhile reaches the caller then (module docstring)."""
+    again: an epoch an admin who stays made meanwhile reaches the caller then (module docstring). That second read of
+    the wraps is ancillary: when it fails, the answer is the first `org_key_missing`."""
     try:
         return read(_held(account, org))
     except subscriptions.Unverifiable as error:
         if error.code != KEY_MISSING:
             raise
-    account.refresh_wraps()
+        try:
+            account.refresh_wraps()
+        except PlatformError:
+            raise error from None
     return read(_held(account, org))
 
 
@@ -786,8 +794,12 @@ def _held(account: Account, org: str) -> dict[int, bytes]:
 def key_behind(account: Account, org: str, used: int) -> bool:
     """After the hub refused a write sealed under the epoch `used` (`epoch_stale`, or a rotation's `version_conflict`):
     whether the organization's current epoch is still one the caller holds no key of once its wraps are read again
-    (module docstring); False when a newer epoch reached the caller meanwhile - a real concurrent change."""
-    account.refresh_wraps()
+    (module docstring); False when a newer epoch reached the caller meanwhile - a real concurrent change. The read of
+    the wraps is ancillary: when it fails, False, so the hub's refusal stays the answer, as before."""
+    try:
+        account.refresh_wraps()
+    except PlatformError:
+        return False
     return max(account.org_cred_keys(org), default=0) <= used
 
 

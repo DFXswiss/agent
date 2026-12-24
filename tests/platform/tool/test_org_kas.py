@@ -27,6 +27,7 @@ from agent_platform import (
     cli,
     commands,
     credentials,
+    creds,
     devicereq,
     errors,
     identities,
@@ -1287,6 +1288,84 @@ def test_a_user_who_is_no_admin_is_never_told_to_move_an_own_record(hub: Hub) ->
     rows = [{"kind": "kas"}]
     orgkas.mark_own(cast(Any, none), rows)
     assert rows[0]["next"] == step.replace(f"--org {hub.org}", "--org <org_id>")
+
+
+def test_credentials_list_keeps_its_rows_when_the_profile_cannot_be_read(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`GET /v1/me` is an ancillary read of `credentials list` (`orgkas.mark_own`), like the switch's: with the switch
+    on and an own `kas` row, a failed read leaves the rows the ones of before and the command answers them; a list
+    that reads the profile reads it once, for the organization and the admin role alike."""
+    alice = person(hub, "alice")
+    _own_record(alice, PASSWORD)
+    real = hub.call
+
+    def listing(caller: Person, method: str, path: str, body: Any = None) -> Json:
+        if (method, path) == ("GET", "/v1/me/credentials"):
+            hub.calls.append((caller.label, method, path))
+            return {"credentials": [{"kind": "kas", "version": 1, "epoch": 1, "updated_at": TS}]}
+        return real(caller, method, path, body)
+
+    monkeypatch.setattr(hub, "call", listing)
+    profile = alice.me
+    reads: list[str] = []
+
+    def failing() -> Json:
+        reads.append("me")
+        raise refused("unavailable")
+
+    def counted() -> Json:
+        reads.append("me")
+        return profile()
+
+    hub.features = {}
+    before = creds.credentials_list(cast(Any, alice))
+    assert [row["kind"] for row in before["credentials"]] == ["kas"]
+    assert "must_move" not in before["credentials"][0]
+    hub.features = {"org_kas": True}
+    monkeypatch.setattr(alice, "me", failing)
+    assert creds.credentials_list(cast(Any, alice)) == before  # the rows of before, nothing raised
+    assert reads == ["me"]
+    reads.clear()
+    hub.calls.clear()
+    monkeypatch.setattr(alice, "me", counted)
+    listed = creds.credentials_list(cast(Any, alice))["credentials"]
+    assert listed == [
+        {**before["credentials"][0], "must_move": True, "next": f"agent-platform credentials move-kas --org {hub.org}"}
+    ]
+    assert reads == ["me"]  # one `GET /v1/me` per list
+    assert hub.calls.count(("alice", "GET", "/v1/config")) == 1
+    _no_secret(json.dumps(before), json.dumps(listed))
+
+
+def test_a_second_read_of_the_wraps_that_fails_keeps_the_answer_of_before(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second read of the wraps this change adds after a failure of before (`with_keys`, `key_behind`, `ensure_key`
+    with `reread`) never fails the command in its place: when it fails, the first `org_key_missing` or the hub's
+    refusal stays the answer."""
+    alice = person(hub, "alice")
+
+    def refresh() -> None:
+        raise refused("unavailable")
+
+    monkeypatch.setattr(alice, "refresh_wraps", refresh)
+    missing = subscriptions.Unverifiable("org_key_missing")
+
+    def read(_keys: dict[int, bytes]) -> None:
+        raise missing
+
+    monkeypatch.setattr(orgsubs, "_held", lambda _account, _org: {1: b"k" * 32})
+    with pytest.raises(subscriptions.Unverifiable) as kept:
+        orgsubs.with_keys(cast(Any, alice), hub.org, read)
+    assert kept.value is missing  # the first answer, not the failed read of the wraps
+    assert orgsubs.key_behind(cast(Any, alice), hub.org, 1) is False
+
+    def raced(*_args: Any) -> None:  # another admin made the first epoch meanwhile
+        raise refused("version_conflict")
+
+    monkeypatch.setattr(orgsubs, "_rotate", raced)
+    assert _reason(lambda: orgsubs.ensure_key(cast(Any, alice), hub.org, reread=True)) == "org_key_missing"
 
 
 # --- the switch off and an older hub ---

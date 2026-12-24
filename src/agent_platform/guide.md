@@ -2717,7 +2717,8 @@ arguments (`set-kas` checks the login and password first, so for an invalid one 
 request, as before; the account preparation of every writing command runs as before), so a failure
 of that read is their answer (before: the failure of their next call to the hub); `subscriptions
 org-rotate` names the organization only in `org_key_missing` and `not_in_session`; `credentials list` reads the switch
-only when it lists your user's own KAS login and keeps its answer of before when that read fails; and `subscriptions
+only when it lists your user's own KAS login and keeps its answer of before when that read fails (with the switch on
+also when its one read of your profile fails); and `subscriptions
 mailbox --org` without `--from-kas` answers `invalid_argument` with `kas_org_option` (before: the parser refused the
 unknown option).
 Every other answer is as before.

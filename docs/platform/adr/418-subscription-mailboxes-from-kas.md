@@ -142,7 +142,7 @@ In that case `subscriptions org`, `subscriptions login`, `mailbox`, `rename`, `n
 Two more differences of the tool's existing answers hold with the switch off (contracts change ORG-KAS, "Agent tool"): the `next` of `not_in_session` names the new commands (`relay.ORG_KAS_IN_SESSION`).
 And `credentials set-kas` and `subscriptions mailbox --from-kas` read the switch (`GET /v1/config`) after their own checks of the arguments, so a failure of that read is answered where before the next call to the hub failed.
 `set-kas` checks its login and password first: for an invalid one it sends no switch or credential request, as before, while the account preparation of every writing command runs as before.
-`credentials list` keeps its answer when that read fails, and `subscriptions mailbox --org` without `--from-kas` is `kas_org_option` where the parser refused the unknown option before.
+`credentials list` keeps its answer when that read fails, and with the switch on also when its one read of `GET /v1/me` fails, and `subscriptions mailbox --org` without `--from-kas` is `kas_org_option` where the parser refused the unknown option before.
 No new ADR is needed: the decision changes the owner of the record of this ADR within the key and rights model of ADR-1892, as ADR-1882 amended ADR-1892 for the second program's subscription.
 
 ### The record

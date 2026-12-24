@@ -133,18 +133,20 @@ def store_next(org: str | None) -> str:
     )
 
 
-def _admin_orgs(account: Account) -> set[str]:
-    """The organizations `GET /v1/me` names the caller an admin of."""
-    orgs = account.me().get("orgs", [])
-    return {str(item.get("org_id")) for item in orgs if isinstance(item, dict) and item.get("role") == "admin"}
+def _orgs(me: dict[str, Any]) -> list[dict[str, Any]]:
+    """The organizations of one answer of `GET /v1/me` (`account.me()`)."""
+    orgs = me.get("orgs")
+    return [item for item in orgs if isinstance(item, dict)] if isinstance(orgs, list) else []
 
 
-def _team_admin(account: Account) -> bool:
-    """Whether the caller is an admin of one of its team organizations (`resolve_org` takes none of the private one)."""
-    orgs = account.me().get("orgs", [])
-    return any(
-        isinstance(item, dict) and item.get("private") is not True and item.get("role") == "admin" for item in orgs
-    )
+def _admin_orgs(me: dict[str, Any]) -> set[str]:
+    """The organizations one answer of `GET /v1/me` names the caller an admin of."""
+    return {str(item.get("org_id")) for item in _orgs(me) if item.get("role") == "admin"}
+
+
+def _team_admin(me: dict[str, Any]) -> bool:
+    """Whether the caller is an admin of one of its team organizations (`team_org` takes none of the private one)."""
+    return any(item.get("private") is not True and item.get("role") == "admin" for item in _orgs(me))
 
 
 def org_kas_on(account: Account) -> bool:
@@ -175,7 +177,15 @@ def resolve_org(account: Account, given: str | None) -> str:
     """The organization of a command (module docstring)."""
     if given is not None:
         return uuid_argument(given)
-    team = [item for item in account.me().get("orgs", []) if isinstance(item, dict) and item.get("private") is not True]
+    return team_org(account.me())
+
+
+def team_org(me: dict[str, Any]) -> str:
+    """The organization of a command without `--org`, from one answer of `GET /v1/me`: the only team organization,
+    else the only one of them the caller is an admin of."""
+    team = [item for item in _orgs(me) if item.get("private") is not True]
+    if any(not isinstance(item.get("org_id"), str) for item in team):
+        raise unverified("response_invalid")
     if not team:
         raise PlatformError("invalid_argument", reason="kas_org_missing")
     if len(team) == 1:
@@ -500,9 +510,11 @@ def _move_once(account: Account, org: str) -> dict[str, Any] | None:
 def move(account: Account, args: Any) -> dict[str, Any]:
     """`credentials move-kas` (module docstring)."""
     require_on(account)
-    org = resolve_org(account, getattr(args, "org", None))
+    me = account.me()  # one read for the organization and the admin role
+    given = getattr(args, "org", None)
+    org = uuid_argument(given) if given is not None else team_org(me)
     with for_org(org):
-        if org not in _admin_orgs(account):  # before the own record is read: no repair leads to a move then
+        if org not in _admin_orgs(me):  # before the own record is read: no repair leads to a move then
             raise PlatformError("invalid_argument", reason=NOT_ADMIN)
         try:
             result = _move_once(account, org)
@@ -527,22 +539,25 @@ def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
     names already (`next`: `credentials rotate --force` for a record a replaced agent wrote, `resign.Resigner.hint`)
     stays first, and the move is named as the step after it (`<repair>; then <move>`). A caller who is no admin of
     that organization (or, without one, of any of its team organizations) cannot move it: its step is `store_next`,
-    an admin storing the organization's login and then the caller deleting the own one, after the repair alike."""
+    an admin storing the organization's login and then the caller deleting the own one, after the repair alike.
+    Both are ancillary reads (`GET /v1/config`, then one `GET /v1/me` for the organization and the admin role): when
+    either fails, the rows stay the ones of before; it never raises."""
     rows = [entry for entry in entries if entry.get("kind") == KIND]
     if not rows:
         return
     try:
-        on = org_kas_on(account)
+        if not org_kas_on(account):
+            return
+        me = account.me()
     except PlatformError:
-        return  # an ancillary read: the list stays the one of before when the switch cannot be read
-    if on:
-        try:
-            org: str | None = resolve_org(account, None)
-        except PlatformError:
-            org = None
-        admin = org in _admin_orgs(account) if org is not None else _team_admin(account)
-        own = move_next(org) if admin else store_next(org)
-        for entry in rows:
-            repair = entry.get("next")
-            step = own if not repair else f"{repair}; then {own}"
-            entry.update(must_move=True, next=step)
+        return  # an ancillary read: the list stays the one of before when the switch or the profile cannot be read
+    try:
+        org: str | None = team_org(me)
+    except PlatformError:
+        org = None
+    admin = org in _admin_orgs(me) if org is not None else _team_admin(me)
+    own = move_next(org) if admin else store_next(org)
+    for entry in rows:
+        repair = entry.get("next")
+        step = own if not repair else f"{repair}; then {own}"
+        entry.update(must_move=True, next=step)
