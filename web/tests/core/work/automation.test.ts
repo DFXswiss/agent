@@ -17,6 +17,7 @@ import {
   readRulesPage,
   readRuns,
   readTemplates,
+  RULE_FIGURE_MAX,
   RULE_KIND,
   ruleProfile,
   ruleProfiles,
@@ -191,6 +192,23 @@ describe('the answers of the rules', () => {
     expect(parseRules({ ...page, figures: { enabled: 3, disabled: 4, archived: 9 } })?.figures?.live).toBeNull();
     for (const live of [-1, 1.5, '7', null]) {
       expect(parseRules({ ...page, figures: { enabled: 3, disabled: 4, archived: 9, live } })).toBeNull();
+    }
+  });
+
+  it('reads each figure only as a count the contract allows, from 0 to 2001', () => {
+    // `contracts/api/org-rules.response.json` of #2323 bounds each figure by 2001 (the hub's STORED_MAX + 1), as the
+    // agent tool's FIGURE_MAX does; this branch holds that contract only once #2323 is merged, hence the literal
+    expect(RULE_FIGURE_MAX).toBe(2001);
+    const page = { rules: [], next_before: null };
+    const given = { enabled: 3, disabled: 4, archived: 9, live: 7 };
+    for (const figure of ['enabled', 'disabled', 'archived', 'live'] as const) {
+      for (const kept of [0, 2001]) {
+        const figures = { ...given, [figure]: kept };
+        expect(parseRules({ ...page, figures })?.figures).toEqual(figures);
+      }
+      for (const refused of [2002, -1, 1.5, '9', true, null]) {
+        expect(parseRules({ ...page, figures: { ...given, [figure]: refused } })).toBeNull();
+      }
     }
   });
 
