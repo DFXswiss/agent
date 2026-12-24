@@ -22,7 +22,8 @@
     ["disk_mib", "bigint"],
     ["started_at", "timestamp with time zone"],
     ["memory_mib", "bigint"],
-    ["refused_at", "timestamp with time zone"]
+    ["refused", "ARRAY"],
+    ["refused_at", "ARRAY"]
   ],
   "indexes": [
     "(checked_at NULLS FIRST, created_at, id) WHERE (state = 'waiting'::text)",

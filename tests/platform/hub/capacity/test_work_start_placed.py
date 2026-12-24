@@ -35,7 +35,7 @@ from agent_hub.workplace import store as work
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH
-from tests.platform.hub.capacity.test_work_start_disk import NEW_MINI, child, image_race, measured_free, sized
+from tests.platform.hub.capacity.test_work_start_disk import NEW_MINI, UNBASED, child, image_race, measured_free, sized
 from tests.platform.hub.capacity.test_work_start_disk import ROOMY as DISK_ROOMY
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -134,12 +134,16 @@ def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_pl
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A placed work VM (`agent_hub.workplace.store.admit`) judges the candidates' figures, which `load.candidates`
-    reads first, against the reservations it reads after them, in the scene of `image_race` on the only candidate
-    `A`: the heartbeat between the two reads places nothing in that call - no device holds the disk by figures of the
-    same measurement (`Reserved.measured` in `disk.judge`) - and the ticket waits for the disk (`disk`: `A` is online
-    with a fresh load, so no other check held it back, which would answer `busy`); once 15 GiB are measured free the
-    work VM is placed on `A`."""
+    reads first, against the reservations it reads after them, in the scene of `image_race` on `A`: the heartbeat
+    between the two reads places nothing in that call - no device holds the disk by figures of the same measurement
+    (`Reserved.measured` in `disk.judge`) - and the ticket waits for the disk (`disk`: `A` is online with a fresh load,
+    so no other check held it back, which would answer `busy`); once 15 GiB are measured free the work VM is placed on
+    `A`. `B` measured 1 GiB free before it went offline: an offline device stays a candidate of the judgement (online
+    false), and one whose disk fits makes the answer `busy` (`fits_somewhere` in `admit`), so `B`'s disk fits by no
+    figure."""
     _, session = scene.task(state="working")
+    small = {**UNBASED, disk.CONTAINER_FREE: GIB, diskroom.MEASURED_AT: int(scene.now().timestamp())}
+    scene.desk.online(scene.room, small)
     scene.desk.offline(scene.room)
     armed = image_race(scene, monkeypatch, session)
     assert poll(scene, session) == {"state": "waiting"}

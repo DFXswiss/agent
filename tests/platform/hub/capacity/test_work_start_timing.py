@@ -20,7 +20,9 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
   device is passed and the caller's own device gets the grant.
 - `admission, move`: a new ticket of another idle main session judged in full where every device announced
   `capacity.move`: the hub asks the release of the session to the least occupied device (`rebalance.consider`); once
-  the caller's device asked its releases of the round, the later tries judge the same moves and get the grant.
+  the caller's device asked its releases of the round, the later tries judge the same moves and get the grant. With the
+  switch `central_images` on, each move reads the RAM of the live image builds again under the lock (`room.pick`,
+  `diskroom.IMAGE_MEMORY_SQL`), one statement more; off, none.
 - `admission, targets booked full`: as the last, but every other device books a move that leaves it no room
   (`_BOOKED_FULL`): the admission weighs at most `starts.WEIGHED` targets with their bookings and grants the start on
   the caller's device.
@@ -353,6 +355,9 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     )
     # every try judged the moves in full; the first ones moved, the rest met the bound of releases per source and round
     assert "moving" in answers["admission, move"], answers
+    # ML-05: each move picked its target under the lock with the image RAM read again (`room.with_image_memory`): one
+    # statement more with the switch on, none off (`central_images.check` below), each call still within the bound
+    assert central_images.moves() > 0
     # every other device books a move that leaves it no room (one open release mark each, Review 1 of #1536); an
     # admission reads the bookings of `WEIGHED` targets, all in vain, and grants the start where it is
     reads = _counted_bookings(monkeypatch)

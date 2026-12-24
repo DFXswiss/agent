@@ -8,8 +8,10 @@ a transaction of its own, `store.place_pass`, the placement of the `store.PLACE_
 ago. Each reads its builds without a lock, by its own bounded selection, and claims only the builds it changes, each
 only while it is free (`SKIP LOCKED`); the pass's own lock and the placement's lock are taken only when free, the
 latter before the reads of what the live builds hold and held through the ranking, claims and writes of at most
-`store.PLACE_LIMIT` builds to the placement's commit. No statement of a pass waits for a lock. Nothing runs while the
-feature `central_images` is off; switched on again, the loss check reaches every live build in turn."""
+`store.PLACE_LIMIT` builds to the placement's commit. No statement of a pass waits for a lock. Each pass binds the
+scheduler settings first (`agent_hub.scheduler.settings.bind`, as the central builds' job does), so the hold of a
+refusal its placement reads is `AGENT_HUB_REFUSAL_HOLD_SECONDS` of the hub. Nothing runs while the feature
+`central_images` is off; switched on again, the loss check reaches every live build in turn."""
 
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ from typing import Any
 from agent_hub.db.pool import transaction
 from agent_hub.features import CENTRAL_IMAGES, VM_LAUNCHER
 from agent_hub.jobs import Job
+from agent_hub.scheduler import settings
 
 from . import store
 
@@ -30,6 +33,7 @@ def loop(context: Any) -> store.Pass | None:
     features = context.config.features
     if not features.enabled(CENTRAL_IMAGES):
         return None
+    settings.bind(context.config)  # the refusal hold of this pass is the configured one (`store._refusing`)
     root, online = context.config.platform_root_key, context.config.device_online_seconds
     with transaction(context.pool) as connection:
         done = store.run_pass(

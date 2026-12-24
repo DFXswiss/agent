@@ -110,9 +110,10 @@ def test_an_order_whose_waiting_build_a_report_holds_is_refused_whole_without_a_
     answered `503 unavailable` with `Retry-After` at once and writes nothing, and ordered again afterwards it
     supersedes the build."""
     waiting = bench.order()["build"]["id"]
-    bench.rows(  # as `store._again` writes a refusal: the device and the time of the refusal
-        "UPDATE hub.vm_image_build SET reason = 'refused', device_id = %s, placements = 1, refused_at = %s"
-        " WHERE id = %s RETURNING id",
+    bench.rows(  # as `store._again` writes a refusal: the device, appended with the time of the refusal
+        "UPDATE hub.vm_image_build SET reason = 'refused', device_id = r.device, placements = 1,"
+        " refused = refused || r.device, refused_at = refused_at || r.at"
+        " FROM (SELECT %s::uuid AS device, %s::timestamptz AS at) r WHERE id = %s RETURNING id",
         bench.device.id,
         bench.now,
         waiting,

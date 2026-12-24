@@ -141,10 +141,25 @@ def has_room(item: Candidate, need_mib: int, booked: int) -> bool:
     """An eligible candidate (`eligible`) has room for a task that needs `need_mib` while `booked` MiB are booked on
     it (module docstring): its capacity warning is off and its free RAM covers the need and the bookings - with the
     switch `central_images` on also the RAM of the live image builds placed there that its report does not show yet
-    (`diskroom.Reserved.image_memory_mib`, read with the candidate's reservations; 0 with the switch off, so the
-    judgement is the one before)."""
+    (`diskroom.Reserved.image_memory_mib`, read with the candidate's reservations after the placement lock, or again
+    under it by `with_image_memory` where the candidates were judged before it; 0 with the switch off, so the judgement
+    is the one before)."""
     capacity = item.capacity
     return not capacity.low and capacity.host_free_mib >= need_mib + booked + item.reserved.image_memory_mib
+
+
+def with_image_memory(connection: Connection, items: list[Candidate]) -> list[Candidate]:
+    """`items` with the RAM of their devices' live image builds read now (`diskroom.image_memory`), for an admission
+    under the placement lock whose candidates were judged before it - a move's `plan`, which `pick` and
+    `agent_hub.capacity.balance.consider` take: an image build the job placed between the plan and the lock counts like
+    every booking read under it (`booked_mib`). One statement for all of them, and none with the switch
+    `central_images` off, where the items are returned as they are."""
+    found = diskroom.image_memory(connection, [item.device_id for item in items])
+    if found is None:
+        return items
+    return [
+        replace(item, reserved=replace(item.reserved, image_memory_mib=found.get(item.device_id, 0))) for item in items
+    ]
 
 
 def _devices(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -> dict[str, Device]:
@@ -406,7 +421,8 @@ def for_moves(connection: Connection, chosen: Plan) -> Plan:
 
 def pick(connection: Connection, chosen: Plan, now: datetime, *, prefer: str | None = None) -> Placement | None:
     """The first candidate of the plan that still has room with the bookings read now (the caller holds the audit
-    lock); the device `prefer` (a stored target) is tested first. None for a plan judged before the task's model was
+    lock), the RAM of the live image builds among them (`with_image_memory`, with the switch `central_images` on); the
+    device `prefer` (a stored target) is tested first. None for a plan judged before the task's model was
     chosen or cleared (`Plan.model`, read again now; a caller that places a session holds the task lock, so the model
     cannot change after this read): its candidates may not run the model, so `moved_to` falls back to the scheduler
     with the model and the release jobs (`agent_hub.capacity.rebalance`, `agent_hub.capacity.stuck`) ask no release."""
@@ -416,7 +432,7 @@ def pick(connection: Connection, chosen: Plan, now: datetime, *, prefer: str | N
     # the lightest device even when its remaining RAM covers both requests.
     targets = {entry.device_id: entry for entry in chosen.candidates}
     units = occupancy.counts(connection, list(targets))
-    current = [replace(item, occupancy=units[item.device_id]) for item in chosen.judged]
+    current = with_image_memory(connection, [replace(item, occupancy=units[item.device_id]) for item in chosen.judged])
     ranked = eligible(current, now)
     ranked.sort(key=lambda pair: pair[0].device_id != prefer)
     for item, _fit in ranked:

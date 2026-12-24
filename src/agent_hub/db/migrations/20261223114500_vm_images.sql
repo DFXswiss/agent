@@ -39,10 +39,11 @@
 -- RAM (`agent_hub.capacity.room.has_room`) counts it until the device reported the build VM started and then a
 -- heartbeat (`hub.device_presence.last_heartbeat_at`) after that start, as a child placed there (the same statement). A waiting
 -- build's `reason` may also say why it waits (`unmeasured_disk`, `agent_hub.images.store.UNMEASURED_DISK`); after a
--- device's `refused` the build keeps that device and `refused_at`, the time of the refusal, which no later try of the
--- placement moves: the placement leaves that device out only while `refused_at` lies within the hold of a refusal
--- (`agent_hub.centralbuilds.store.refusal_hold`, ADR-1774 section 1 point 4), so a refusal never keeps the build from
--- its only eligible device for good.
+-- device's `refused` the build keeps that device, and every refusal of the build appends its device to `refused` and
+-- its time to `refused_at` (the same position, at most four: one per placement), which no later try or placement
+-- moves or clears: the placement leaves out every device whose refusal lies within the hold of a refusal
+-- (`agent_hub.centralbuilds.store.refusal_hold`, ADR-1774 section 1 point 4), as the central builds leave out every
+-- device that refused within it, so a refusal never keeps the build from its only eligible device for good.
 --
 -- `launcher_order_image_delete` and `launcher_order_image_start` on `hub.launcher_order` (the launcher's delete and
 -- start orders of a device by image, with the time each ended): the job asks whether a delete of an image a device's
@@ -97,7 +98,9 @@ CREATE TABLE hub.vm_image_build (
   disk_mib bigint CHECK (disk_mib > 0),
   started_at timestamptz,
   memory_mib bigint CHECK (memory_mib > 0),
-  refused_at timestamptz,
+  refused uuid[] NOT NULL DEFAULT '{}',
+  refused_at timestamptz[] NOT NULL DEFAULT '{}',
+  CHECK (cardinality(refused) = cardinality(refused_at) AND cardinality(refused) <= 4),
   CHECK (started_at IS NULL OR state <> 'waiting'),
   CHECK ((state IN ('published', 'failed', 'superseded')) = (ended_at IS NOT NULL)),
   CHECK (state NOT IN ('placed', 'started', 'built') OR (device_id IS NOT NULL AND executor_id IS NOT NULL

@@ -220,6 +220,7 @@ PATHS: dict[str, Callable[[Any], bool]] = {
     "live builds of the serving executors": _some,
     "classes of the candidates": _some,
     "disk of the live image builds": lambda found: any(int(row[1]) > 0 for row in found),
+    "RAM of the live image builds, read again under the lock": _some,
     "publish": _some,
     "retire": _some,
     "builds on a device": _some,
@@ -503,7 +504,8 @@ class Scene:
         """Every statement of `agent_hub.images.store` with its real parameters (`statement_figures`, each execution
         in a transaction that is rolled back, so the writes leave nothing), the class read of the sized placement
         (`agent_hub.centralbuilds.store.CLASSES`), the reservation of the live image builds' disk
-        (`diskroom.IMAGE_RESERVED_SQL`) and the job's verification of the executors through the central area
+        (`diskroom.IMAGE_RESERVED_SQL`), their RAM the moves read again under the lock (`diskroom.IMAGE_MEMORY_SQL`) and
+        the job's verification of the executors through the central area
         (`central.EXECUTORS`, over `CERTIFICATES`). Before it is measured, each is executed once, rolled back as well,
         and asserted to take the path it is measured for (`PATHS`: the rows it returns or changes), so no figure is
         the figure of an empty path by mistake; the claim names the seeded build's real state and attempt."""
@@ -540,7 +542,8 @@ class Scene:
             "disk": written.disk_mib,
             "started": written.started_at,
             "memory": written.memory_mib,
-            "refused": written.refused_at,
+            "refused": list(written.refused),
+            "refused_at": list(written.refused_at),
         }
         insert = {
             "id": uuid7(),
@@ -584,6 +587,7 @@ class Scene:
             "live builds of the serving executors": (store._EXECUTOR_LOAD, ([executor],)),
             "classes of the candidates": (centralbuilds.CLASSES, (devices,)),
             "disk of the live image builds": (diskroom.IMAGE_RESERVED_SQL, reserved),
+            "RAM of the live image builds, read again under the lock": (diskroom.IMAGE_MEMORY_SQL, {"ids": devices}),
             "publish": (store._PUBLISH, ("e" * 64, "golden", SIZE, build, "0" * 40, executor, ordinal, now)),
             "retire": (store._RETIRE, (now, current[-1:])),
             "builds on a device": (store._ON_DEVICE, (device, store.DEVICE_BUILDS)),

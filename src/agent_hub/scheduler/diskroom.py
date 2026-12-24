@@ -265,14 +265,20 @@ _COMPLETE_SQL = " AND ".join(
     ]
 )
 """`complete` of the stored capacity `d.capacity`, rendered from the same names."""
+_IMAGE_RAM_UNSEEN = (
+    "(b.started_at IS NULL OR NOT EXISTS (SELECT 1 FROM hub.device_presence p"
+    " WHERE p.device_id = b.device_id AND p.last_heartbeat_at > b.started_at))"
+)
+"""A live image build `b` whose RAM the device's report does not show yet: its VM has not started, or no heartbeat
+came after its start (`hub.device_presence.last_heartbeat_at`, the device's primary key) - the one predicate of
+`IMAGE_RESERVED_SQL` and `IMAGE_MEMORY_SQL`."""
 IMAGE_RESERVED_SQL = (
     "SELECT d.id::text, (SELECT coalesce(sum(b.disk_mib), 0) FROM hub.vm_image_build b WHERE b.device_id = d.id"
     f" AND b.state IN ({IMAGE_LIVE_SQL}) AND (b.started_at IS NULL"
     f" OR NOT coalesce(d.capacity ? '{MEASURED_AT}' AND {_COMPLETE_SQL}, false)"
     f" OR b.started_at > {_SINCE})), d.capacity,"
     " (SELECT coalesce(sum(b.memory_mib), 0) FROM hub.vm_image_build b WHERE b.device_id = d.id"
-    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND (b.started_at IS NULL OR NOT EXISTS (SELECT 1 FROM hub.device_presence p"
-    " WHERE p.device_id = d.id AND p.last_heartbeat_at > b.started_at)))"
+    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND {_IMAGE_RAM_UNSEEN})"
     " FROM hub.device d WHERE d.id = ANY(%(ids)s::uuid[])"
 )
 """Per device the disk of the live builds of VM images placed on it (ADR-2020 D-2020-8, ML-05,
@@ -297,6 +303,16 @@ column is the RAM of the same live builds (`hub.vm_image_build.memory_mib`, `Res
 device's report does not show yet: a build whose VM has not started, and a started one until a heartbeat after its
 start (`hub.device_presence.last_heartbeat_at`, the device's primary key), as a child placed there counts
 (`agent_hub.operations.placement.booked_mib`)."""
+IMAGE_MEMORY_SQL = (
+    "SELECT b.device_id::text, coalesce(sum(b.memory_mib), 0) FROM hub.vm_image_build b"
+    f" WHERE b.device_id = ANY(%(ids)s::uuid[]) AND b.state IN ({IMAGE_LIVE_SQL}) AND {_IMAGE_RAM_UNSEEN}"
+    " GROUP BY b.device_id"
+)
+"""The last column of `IMAGE_RESERVED_SQL` alone: per device that has any, the RAM of its live image builds its report
+does not show yet, read again under the placement lock by an admission whose candidates were judged before it
+(`image_memory`, the moves of `agent_hub.capacity.room.pick` and `agent_hub.capacity.balance.consider`). The live
+builds of the asked devices by the partial index `vm_image_build_device` (at most `DEVICE_BUILDS` per device), each
+with one probe of the primary key of `hub.device_presence`."""
 STAMPED = (*MEASURED, *KEYS, MEASURED_AT)
 """The figures of a stored capacity that decide a judgement of disk (`stamp`): the measured disk figures, every other
 disk figure the judgement reads (`KEYS`: the clone base, the largest disk, what a start takes back and the pool) and
@@ -339,6 +355,20 @@ def reservations(
         )
         for row in rows
     }
+
+
+def image_memory(connection: Any, devices: Iterable[str]) -> dict[str, int] | None:
+    """The RAM of the live image builds on each of `devices` that its report does not show yet (`IMAGE_MEMORY_SQL`,
+    one statement; a device without such a build is absent), for an admission that holds the placement lock and judged
+    its candidates by reservations read before it: the image RAM is then read under the lock like every other booking.
+    None, without a statement, while the hub counts no image build (`occupancy.counting_images`, the switch
+    `central_images` off): `Reserved.image_memory_mib` is 0 then, so the judgement is the one before."""
+    ids = sorted(set(devices))
+    if not occupancy.counting_images():
+        return None
+    if not ids:
+        return {}
+    return {str(row[0]): int(row[1]) for row in connection.execute(IMAGE_MEMORY_SQL, {"ids": ids}).fetchall()}
 
 
 class Reads:

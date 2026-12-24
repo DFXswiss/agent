@@ -22,8 +22,9 @@ or a pass of the job holds one of them, the order is refused whole with `503 una
 `waiting` -> `placed` (the job chose the device and the executor) -> `started` -> `built` (the device reported the
 image's SHA-256 and size) -> `published` (the executor reported that it keeps exactly that image; the row of
 `hub.vm_image`). A device's `failed` ends the build `failed` with its reason, except `refused` (the device refused the
-build's VM before it existed): the build waits again, with that device left out of its placements within the hold of
-a refusal (`_refusing`, from the time of the refusal, which no later try moves), then judged again. A build whose
+build's VM before it existed): the build waits again, and every device that refused it stays out of its placements
+within the hold of a refusal (`_refusing`, each from the time of its own refusal, which no later try or placement
+moves), as the central builds leave out every device that refused within it, then judged again. A build whose
 device or executor is lost, or that is overdue, waits again (`lost`, `executor_lost`); its fourth placement that ends so
 ends it `failed`. The executor's `refused` (the archive does not match what the device reported, or is too large) ends
 it `failed`. A build whose task the hub no longer holds (the tables name no task by a foreign key) ends `failed` with
@@ -268,7 +269,7 @@ waiting builds that do not fit wait for the next passes, every 30 s."""
 COLUMNS = (
     "id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason, device_id, executor_id,"
     " placements, sha256, size_bytes, created_at, placed_at, ended_at, ordinal, disk_mib, started_at, memory_mib,"
-    " refused_at"
+    " refused, refused_at"
 )
 _ONE = f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE id = %s"
 _MINE = _ONE + " AND (device_id = %s OR executor_id = %s)"
@@ -335,7 +336,8 @@ _UPDATE = (
     "UPDATE hub.vm_image_build SET state = %(state)s, reason = %(reason)s, device_id = %(device)s,"
     " executor_id = %(executor)s, placements = %(placements)s, sha256 = %(sha256)s, size_bytes = %(size)s,"
     " placed_at = %(placed_at)s, ended_at = %(ended_at)s, disk_mib = %(disk)s, started_at = %(started)s,"
-    " memory_mib = %(memory)s, refused_at = %(refused)s WHERE id = %(id)s"
+    " memory_mib = %(memory)s, refused = %(refused)s::uuid[], refused_at = %(refused_at)s::timestamptz[]"
+    " WHERE id = %(id)s"
 )
 _PUBLISH = (
     "INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id, ordinal,"
@@ -518,9 +520,12 @@ class Build:
     """The RAM the placement admitted on the build's device, in MiB (None while it waits): counted by every admission of
     RAM until the device reported the build VM started and then a heartbeat after that (`IMAGE_RESERVED_SQL`,
     `agent_hub.capacity.room.has_room`)."""
-    refused_at: datetime | None
-    """When the build's device answered `refused` (None before, and again once it is placed): its next placements leave
-    that device out only within the hold of a refusal (`_refusing`), whatever later tries of the placement wrote."""
+    refused: tuple[UUID, ...]
+    """Every device that answered `refused` to a placement of the build, in the order of the refusals (`_again`;
+    at most one per placement, kept over every later try and placement): its placements leave out each of them whose
+    refusal lies within the hold of a refusal (`_refusing`)."""
+    refused_at: tuple[datetime, ...]
+    """The time of each refusal of `refused`, at the same position, which no later try or placement moves."""
 
 
 @dataclass(frozen=True)
@@ -539,7 +544,8 @@ class Image:
 
 
 def _build(row: Iterable[Any]) -> Build:
-    return Build(*row)
+    *fields, refused, refused_at = row
+    return Build(*fields, tuple(refused), tuple(refused_at))
 
 
 def _image(row: Iterable[Any]) -> Image:
@@ -838,7 +844,8 @@ def _write(connection: Connection, build: Build, **changed: Any) -> Build:
         "disk": build.disk_mib,
         "started": build.started_at,
         "memory": build.memory_mib,
-        "refused": build.refused_at,
+        "refused": list(build.refused),
+        "refused_at": list(build.refused_at),
     }
     values.update(changed)
     connection.execute(_UPDATE, values)
@@ -848,17 +855,17 @@ def _write(connection: Connection, build: Build, **changed: Any) -> Build:
 def _again(connection: Connection, build: Build, reason: str, now: datetime) -> Build:
     """A build whose placement ran nothing to its end waits again (module docstring, **States**), or, after its
     `MAX_PLACEMENTS`th placement, ends `failed` with the same reason. A `refused` one keeps the refusing device in its
-    row with the time of the refusal (`refused_at`), so its placements within the hold of a refusal leave that device
-    out (`_refusing`)."""
+    row and appends it with the time of the refusal to every earlier refusal of the build (`refused`, `refused_at`),
+    so its placements leave out each device that refused it within the hold of a refusal (`_refusing`)."""
     if build.placements >= MAX_PLACEMENTS:
         return _write(connection, build, state=FAILED, reason=reason, ended_at=now)
-    keep = build.device_id if reason == REFUSED else None
+    refusal = reason == REFUSED  # a placed build (`_on_device`): its row names its device (the migration's check)
     return _write(
         connection,
         build,
         state=WAITING,
         reason=reason,
-        device=keep,
+        device=build.device_id if refusal else None,
         executor=None,
         sha256=None,
         size=None,
@@ -866,7 +873,8 @@ def _again(connection: Connection, build: Build, reason: str, now: datetime) -> 
         disk=None,
         started=None,
         memory=None,
-        refused=now if reason == REFUSED else None,
+        refused=[*build.refused, build.device_id] if refusal else list(build.refused),
+        refused_at=[*build.refused_at, now] if refusal else list(build.refused_at),
     )
 
 
@@ -1167,8 +1175,8 @@ def _waits(connection: Connection, build: Build, unmeasured: set[str]) -> None:
     """Say why a waiting build the placement found no device for waits (`UNMEASURED_DISK`): while devices that would
     judge it report no measured disk figures (`unmeasured`, from `ranked_device`), the build carries the reason and the
     job logs one line of it, at most `PLACE_LIMIT` per pass; once none is left, the reason goes. A build a device
-    refused keeps `REFUSED`, which leaves that device out of its placements within the hold (`_refusing`; the log line
-    still says it)."""
+    refused keeps `REFUSED` (the log line still says it); every device that refused it stays out of its placements
+    within the hold all the same (`_refusing`, by `refused` and `refused_at`, whatever the reason)."""
     if unmeasured:
         LOG.warning("images.placement unmeasured build=%s devices=%d", build.id, len(unmeasured))
         if build.reason not in (REFUSED, UNMEASURED_DISK):
@@ -1178,15 +1186,14 @@ def _waits(connection: Connection, build: Build, unmeasured: set[str]) -> None:
 
 
 def _refusing(build: Build, now: datetime) -> frozenset[str]:
-    """The device a waiting build's placement leaves out: the device that refused its VM (`REFUSED`, kept in its row by
-    `_again`) while the refusal (`refused_at`) lies within the hold of a refusal - the central builds' hold
-    (`agent_hub.centralbuilds.store.refusal_hold`, ADR-1774 section 1 point 4) -, else none. So the build goes at once
-    to an eligible device that did not refuse it, and to the refusing one again once the hold ended, also when that is
-    its only eligible device; no try of the placement moves the time of the refusal (`_CHECKED` writes `checked_at`)."""
-    if build.reason != REFUSED or build.device_id is None or build.refused_at is None:
-        return frozenset()
-    within = build.refused_at > now - timedelta(seconds=refusal_hold())
-    return frozenset({str(build.device_id)}) if within else frozenset()
+    """The devices a waiting build's placement leaves out: every device that refused its VM (`refused`, appended by
+    `_again`) whose refusal (`refused_at`) lies within the hold of a refusal - the central builds' hold
+    (`agent_hub.centralbuilds.store.refusal_hold`, ADR-1774 section 1 point 4), which leaves out every device that
+    refused within it (`agent_hub.centralbuilds.store.refusing`) -, whatever the build did since. So the build goes at
+    once to an eligible device that did not refuse it, and to a refusing one again once its hold ended, also when that
+    is its only eligible device; no try or placement moves the time of a refusal (`_CHECKED` writes `checked_at`)."""
+    since = now - timedelta(seconds=refusal_hold())
+    return frozenset(str(device) for device, at in zip(build.refused, build.refused_at, strict=True) if at > since)
 
 
 def _booking(
@@ -1226,8 +1233,8 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int) ->
     write of each of the at most `PLACE_LIMIT` builds to the commit; the pass never waits for it. A build that is not
     placed is marked tried, so the next pass tries others first - also while no executor serves or the placement's lock
     is held, so the scan always moves on; a build whose task is gone ends `failed` (`NO_TASK`). A placed build records
-    the disk and the RAM its device admitted (`disk_mib`, `ranked_device` with `disks`; `memory_mib`, `_booking`); a
-    device that refused the build is left out only within the hold (`_refusing`)."""
+    the disk and the RAM its device admitted (`disk_mib`, `ranked_device` with `disks`; `memory_mib`, `_booking`) and
+    keeps its refusals; every device that refused the build is left out only within its hold (`_refusing`)."""
     if not lock(connection):
         return None
     read = [_build(row) for row in connection.execute(_WAITING, (PLACE_LIMIT,)).fetchall()]
@@ -1284,7 +1291,6 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int) ->
             placed_at=now,
             disk=disks[device],
             memory=memories[device],
-            refused=None,
         )
         load.take(device, executor, build.cpus)
         placed += 1

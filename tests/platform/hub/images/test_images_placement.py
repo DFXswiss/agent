@@ -49,11 +49,13 @@ workgroup and a certified, online central executor that serves images; doubles o
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -69,10 +71,11 @@ from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.features import LOCAL, Switches
 from agent_hub.http import limits
-from agent_hub.images import states, store
+from agent_hub.images import jobs, states, store
 from agent_hub.launcher import orders
 from agent_hub.launcher.models import ADDRESS_MAX
-from agent_hub.scheduler import diskroom, load, occupancy
+from agent_hub.scheduler import diskroom, load, occupancy, settings
+from agent_hub.scheduler.core import Placement
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.images.support import (
@@ -112,11 +115,14 @@ START_ORDER = (
     " VALUES (%s, %s, 'start', %s::jsonb, 'queued', %s, %s) RETURNING id"
 )
 REFUSAL = (
-    "UPDATE hub.vm_image_build SET reason = 'refused', device_id = %s, placements = 1, refused_at = %s WHERE id = %s"
-    " RETURNING id"
+    "UPDATE hub.vm_image_build SET reason = 'refused', device_id = r.device, placements = 1,"
+    " refused = refused || r.device, refused_at = refused_at || r.at"
+    " FROM (SELECT %s::uuid AS device, %s::timestamptz AS at) r WHERE id = %s RETURNING id"
 )
-"""A waiting build a device refused at a given time, as `store._again` writes it (the device and `refused_at`)."""
-REFUSED_AT = "SELECT refused_at FROM hub.vm_image_build WHERE id = %s"
+"""A waiting build a device refused at a given time, as `store._again` writes it (the device, appended with the time of
+the refusal to `refused` and `refused_at`)."""
+REFUSED_AT = "SELECT refused::text[], refused_at FROM hub.vm_image_build WHERE id = %s"
+"""Every device that refused the build and the time of each refusal (`store._again`)."""
 GRANT = (
     "INSERT INTO hub.work_start (session_id, caller, ticket, kind, cpus, memory_mib, created_at, expires_at, retry_at,"
     " target) VALUES (%s, %s, %s, 'work', 4, %s, %s, %s, %s, %s) RETURNING session_id"
@@ -315,17 +321,19 @@ def test_the_placement_leaves_out_a_device_that_refused_the_build(placing: Placi
 
 
 def test_a_refused_build_goes_at_once_to_an_eligible_device_that_did_not_refuse_it(placing: Placing) -> None:
-    """A device's `refused` through its report (`store._again`): the build waits with that device and the time of the
-    refusal, and the next pass places it on the other eligible device at once, without waiting for the hold; the
-    placement clears the time of the refusal."""
+    """A device's `refused` through its report (`store._again`): the build waits with that device, appended with the
+    time of the refusal to the build's refusals, and the next pass places it on the other eligible device at once,
+    without waiting for the hold; the placement keeps the refusal, which no later placement moves."""
     build_id = _placed(placing)
     refusing = placing.device_of(build_id)
     other = next(actor for actor in placing.devices if actor.id != refusing.id)
     assert placing.report(refusing, build_id, "failed", reason="refused").json() == {"state": "waiting"}
     assert placing.row(build_id)[:3] == ("waiting", store.REFUSED, refusing.id)
+    refusals = [([refusing.id], [placing.hub.clock()])]
+    assert placing.world.rows(REFUSED_AT, build_id) == refusals
     assert placing.place() == 1
     assert placing.row(build_id)[2:] == (other.id, placing.executor.id, 2)
-    assert placing.world.rows(REFUSED_AT, build_id) == [(None,)]
+    assert placing.world.rows(REFUSED_AT, build_id) == refusals
 
 
 def test_a_refusal_holds_back_the_only_eligible_device_only_for_the_hold(placing: Placing) -> None:
@@ -342,20 +350,81 @@ def test_a_refusal_holds_back_the_only_eligible_device_only_for_the_hold(placing
     build_id = _placed(placing)
     assert placing.row(build_id)[2] == first.id
     assert placing.report(first, build_id, "failed", reason="refused").json() == {"state": "waiting"}
-    refused_at = placing.world.rows(REFUSED_AT, build_id)[0][0]
+    refused_at = ([first.id], [placing.hub.clock()])
+    assert placing.world.rows(REFUSED_AT, build_id) == [refused_at]
     assert placing.place() == 0  # right after the refusal
     placing.hub.clock.advance(refusal_hold() - 1)
     placing.renew()
     assert placing.place() == 0  # the last second of the hold, after a try that moved `checked_at`
     assert _checked(placing, build_id)
     assert placing.row(build_id)[:3] == ("waiting", store.REFUSED, first.id)
-    assert placing.world.rows(REFUSED_AT, build_id) == [(refused_at,)]
+    assert placing.world.rows(REFUSED_AT, build_id) == [refused_at]
     placing.hub.clock.advance(1)
     placing.renew()
     assert placing.place() == 1  # the hold ended: the same build goes to its only eligible device again
     assert placing.row(build_id)[:3] == ("placed", None, first.id)
     assert placing.row(build_id)[4] == 2
-    assert placing.world.rows(REFUSED_AT, build_id) == [(None,)]
+    assert placing.world.rows(REFUSED_AT, build_id) == [refused_at]  # kept: the hold counts from the refusal
+
+
+def test_every_device_that_refused_the_build_stays_out_for_its_own_hold(placing: Placing) -> None:
+    """Review 2 at 023541ff, as the central builds leave out every device that refused within the hold
+    (`centralbuilds.store.refusing`): the first device refuses, the build goes to the second at once, and the second
+    refuses a second later. Both stay out of the build's placements while their refusals lie within the hold - the
+    first one too, although the row now names the second -, so the build waits and no placement is used up; once the
+    first device's hold ended, it takes the build again while the second's still runs."""
+    build_id = _placed(placing)
+    first = placing.device_of(build_id)
+    second = next(actor for actor in placing.devices if actor.id != first.id)
+    refused = placing.hub.clock()
+    assert placing.report(first, build_id, "failed", reason="refused").json() == {"state": "waiting"}
+    assert placing.place() == 1  # at once, on the device that did not refuse it
+    assert placing.row(build_id)[2] == second.id
+    placing.hub.clock.advance(1)
+    placing.renew()
+    assert placing.report(second, build_id, "failed", reason="refused").json() == {"state": "waiting"}
+    assert placing.world.rows(REFUSED_AT, build_id) == [
+        ([first.id, second.id], [refused, refused + timedelta(seconds=1)])
+    ]
+    assert placing.place() == 0  # both within their holds: the first device is held back as well
+    assert placing.row(build_id)[:3] == ("waiting", store.REFUSED, second.id)
+    assert placing.row(build_id)[4] == 2
+    placing.hub.clock.advance(refusal_hold() - 2)
+    placing.renew()
+    assert placing.place() == 0  # the last second of the first device's hold
+    placing.hub.clock.advance(1)
+    placing.renew()
+    assert placing.place() == 1  # the first device's hold ended, the second's runs a second longer
+    assert placing.row(build_id)[:3] == ("placed", None, first.id)
+    assert placing.row(build_id)[4] == 3
+
+
+def test_the_job_binds_the_hubs_refusal_hold_before_its_placement_reads_it(placing: Placing) -> None:
+    """Review 2 at 023541ff, as the central builds' job binds the scheduler settings first
+    (`agent_hub.centralbuilds.jobs`): a hub whose hold of a refusal is twice the default keeps the only eligible device
+    that refused the build out of the job's pass after the default hold ended, although nothing bound the settings
+    before the pass; the pass leaves the hub's hold bound."""
+    first, second = placing.devices
+    placing.world.rows(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s RETURNING id",
+        store.DEVICE_FEATURE,
+        second.id,
+    )
+    build_id = _placed(placing)
+    assert placing.report(first, build_id, "failed", reason="refused").json() == {"state": "waiting"}
+    settings.unbind()  # a fresh worker: nothing bound yet, so the hold read unbound is the default
+    try:
+        default = refusal_hold()
+        config = dataclasses.replace(placing.hub.config, refusal_hold_seconds=2 * default)
+        placing.hub.clock.advance(default + 1)
+        placing.renew()
+        done = jobs.loop(SimpleNamespace(config=config, pool=placing.hub.pool, clock=placing.hub.clock))
+        assert done is not None
+        assert done.placed == 0  # the hub's hold runs on: the refusing device stays out
+        assert placing.row(build_id)[:3] == ("waiting", store.REFUSED, first.id)
+        assert settings.refusal_hold_seconds() == 2 * default
+    finally:
+        settings.unbind()
 
 
 def test_a_waiting_build_whose_task_is_gone_ends(placing: Placing) -> None:
@@ -515,6 +584,43 @@ def test_an_image_build_placed_since_the_last_heartbeat_holds_its_ram_for_every_
     assert not _ram_admits(placing, other, need)  # the other build has not started there
     assert placing.place() == 1
     assert placing.row(builds[2])[2] == holder.id
+
+
+def test_a_move_picked_after_a_build_placed_between_plan_and_pick_counts_the_builds_ram(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 at 023541ff, a build placed between plan and pick: a move's plan judges its candidates before the
+    placement lock (`room.plan`, which `room.pick` and `balance.consider` take). The job places an image build on the
+    move's target after the plan, so the pick under the lock reads the build's RAM again (`room.with_image_memory`)
+    and finds no room for the task beside it; with the switch `central_images` off nothing of it is read (no
+    statement), and the pick judges as before."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    first, second = placing.devices
+    need = _ram_for_one(placing)
+    now, online = placing.hub.clock(), placing.hub.config.device_online_seconds
+    with placing.hub.pool.connection() as connection:  # the plan, before the lock and before the build
+        found = load.candidates(connection, placing.desk.wg, now, online, run=True)
+        [(target, fit)] = room.eligible([item for item in found if item.device_id == second.id], now)
+        model = load.task_model(connection, placing.task)
+    assert room.has_room(target, need, 0)  # the plan sees room for the task on the target
+    placement = Placement(second.id, target.estimate_ms(fit))
+    plan = room.Plan(str(placing.task), first.id, need, (placement,), (target,), model)
+    placing.world.rows(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s RETURNING id",
+        store.DEVICE_FEATURE,
+        first.id,
+    )
+    build_id = _row(placing, store.WAITING, cpus=4)
+    assert placing.place() == 1  # the job places the build on the target between the plan and the pick
+    assert placing.row(build_id)[2] == second.id
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        [read] = room.with_image_memory(connection, [target])
+        assert read.reserved.image_memory_mib == need
+        assert room.pick(connection, plan, now) is None  # the build's RAM leaves no room for the task
+    monkeypatch.setitem(occupancy._bound, "central_images", False)
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        assert room.with_image_memory(connection, [target]) == [target]
+        assert room.pick(connection, plan, now) == placement  # switched off: the judgement before
 
 
 def test_an_image_build_is_not_placed_beside_a_start_granted_since_the_last_heartbeat(placing: Placing) -> None:
@@ -784,9 +890,9 @@ def test_the_reason_of_a_waiting_build_is_written_once_kept_for_a_refusal_and_cl
 ) -> None:
     """`store._waits`, each branch: a second pass that still finds devices without measured disk figures writes the
     reason `unmeasured_disk` the build already carries no second time, and logs it again; a build a device refused
-    keeps `refused` - which leaves that device out of its next placement - while another device lacks the figures, and
-    is logged; a pass in which every device reports measured figures but none has the build's disk clears the reason,
-    while the build keeps waiting, and leaves the refusal as it is."""
+    keeps `refused` - the device that refused it stays out of its placements within the hold of a refusal - while
+    another device lacks the figures, and is logged; a pass in which every device reports measured figures but none has
+    the build's disk clears the reason, while the build keeps waiting, and leaves the refusal as it is."""
     caplog.set_level(logging.WARNING, logger="agent_hub.images")
     real = store._write
     written: list[tuple[str, dict[str, Any]]] = []
@@ -1945,5 +2051,6 @@ def test_the_occupancy_reads_the_live_builds_by_the_index_of_exactly_their_state
         assert f"IN ({states.LIVE_SQL})" in predicate
     assert f"IN ({states.LIVE_SQL})" in occupancy.IMAGE_BUILDS
     assert f"IN ({states.LIVE_SQL})" in diskroom.IMAGE_RESERVED_SQL
+    assert f"IN ({states.LIVE_SQL})" in diskroom.IMAGE_MEMORY_SQL
     assert "vm_image_build" not in occupancy.COUNTS
     assert "vm_image_build" not in diskroom.RESERVED_SQL
