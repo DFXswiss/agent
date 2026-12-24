@@ -143,7 +143,7 @@ class SignInFailed(Exception):
     """The sign-in's child failed; the text names its failure (`<type> <message>`)."""
 
 
-def supervised(seconds: float, work: Callable[[], bytes | None]) -> bytes | None:
+def supervised(seconds: float, work: Callable[[], bytes]) -> bytes:
     """`work()` in a child process (`os.fork`) of its own process group, waited for at most `seconds` of elapsed time.
     The child hands back what `work` returned, or its failure, as one JSON object over a pipe (at most `ANSWER_LIMIT`
     bytes) and ends. A child that has not answered by then is ended for certain, whatever it is blocked in (a name
@@ -172,15 +172,14 @@ def supervised(seconds: float, work: Callable[[], bytes | None]) -> bytes | None
     return _taken(answer)
 
 
-def _child(reader: int, writer: int, work: Callable[[], bytes | None]) -> None:
+def _child(reader: int, writer: int, work: Callable[[], bytes]) -> None:
     """The sign-in's child: runs `work`, writes its answer to `writer` and leaves with `os._exit`, never returning."""
     status = 1
     try:
         os.close(reader)
         os.setpgid(0, 0)
         try:
-            kept = work()
-            answer: dict = {"kept": None if kept is None else kept.decode("utf-8")}
+            answer: dict = {"kept": work().decode("utf-8")}
         except Exception as error:  # handed to the parent, which notes it
             answer = {"error": f"{type(error).__name__} {error}"[:400]}
         data = json.dumps(answer).encode("utf-8")
@@ -210,9 +209,10 @@ def _end(pid: int) -> None:
             select.select([], [], [], 0.02)
 
 
-def _taken(answer: bytes) -> bytes | None:
-    """The link the child handed back, checked before the parent keeps it; None when the work handed none back.
-    An answer that is too long, no JSON object, or neither a failure nor a link of its form is `sign_in_answer`."""
+def _taken(answer: bytes) -> bytes:
+    """The link the child handed back, checked before the parent keeps it (the sign-in, `enroll`, hands one back or
+    fails). An answer that is too long, no JSON object, or neither a failure nor a link of its form - also a `kept`
+    that is no text - is `sign_in_answer`."""
     if len(answer) > ANSWER_LIMIT:
         raise RuntimeError("sign_in_answer")
     try:
@@ -224,12 +224,9 @@ def _taken(answer: bytes) -> bytes | None:
         raise RuntimeError("sign_in_answer")
     if "error" in found:
         raise SignInFailed(str(found["error"]))
-    kept = found["kept"]
-    if kept is None:
-        return None
-    if not _link_valid(link):
+    if not _link_valid(link):  # `link` is None for a `kept` that is no text
         raise RuntimeError("sign_in_answer")
-    return kept.encode("utf-8")
+    return str(found["kept"]).encode("utf-8")
 
 
 def _link_valid(link: object) -> bool:
@@ -363,10 +360,9 @@ def cmd_link() -> None:
             kept = supervised(ENROLL_DEADLINE_S, lambda: enroll(grant, Deadline(ENROLL_DEADLINE_S)))
         finally:
             _remove_leftovers()
-        if kept is not None:  # only a sign-in that ended in time hands one back; only this process writes it
-            with _link_locked():
-                write_private(LINK, kept)  # whole or not at all: a temporary name and one rename
-            replaced = True
+        with _link_locked():  # only a sign-in that ended in time hands one back; only this process writes it
+            write_private(LINK, kept)  # whole or not at all: a temporary name and one rename
+        replaced = True
     except SignInFailed as error:  # the child's failure, as it named it; a kept link stays as it was
         note(f"link_failed error={error}")
     except Exception as error:  # the ask is answered as before, whatever the link did
@@ -404,8 +400,8 @@ def _forget(ended: str) -> None:
     """`LINK` removed while it still names the link `ended` the hub ended (`link_ended`), under `LINK_LOCK`: the VM then
     holds no link, so the code the device hands it next signs it in anew and its unit starts at no boot; a link a
     newer sign-in wrote meanwhile stays. A file that is gone already is one line (`link_gone`), one that cannot be
-    read stays and is one line (`link_kept`; the unit's next start removes it, `_kept_link`): the reports stop all the
-    same (Review 2 of #2336 at 245e78c6)."""
+    read stays and is one line (`link_kept`; the unit's next start removes it, or says so where it cannot,
+    `_kept_link`): the reports stop all the same (Review 2 of #2336 at 245e78c6)."""
     try:
         with _link_locked():
             with open(LINK, encoding="utf-8") as handle:
@@ -480,18 +476,24 @@ def _kept_link() -> dict | None:
     itself, and once the hub names no enrolled link of the VM any more (about 10 minutes without a report) the device
     hands it a new code, with which the VM signs in anew (`cmd_link`); None then. A link that is kept but that the hub
     no longer names (it ended, or the VM could not reach the hub for 10 minutes) is replaced the same way, and only
-    after the new sign-in succeeded."""
-    with _link_locked():
-        try:
-            with open(LINK, encoding="utf-8") as handle:
-                link = json.load(handle)
-        except (OSError, ValueError):
-            link = None
-        if _link_valid(link):
-            return link
-        note("link_unreadable cause=decision_missing")
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(LINK)
+    after the new sign-in succeeded. An entry in the place of `LINK` that cannot be removed (a directory) and a lock
+    that cannot be taken are left as they are - nothing is removed recursively - and said (`link_kept error=<name>`);
+    None as well, so the unit ends without failure and does not start again every 30 s (Review 2 of #2336 at
+    1f3ca7a4, defect 2)."""
+    try:
+        with _link_locked():
+            try:
+                with open(LINK, encoding="utf-8") as handle:
+                    link = json.load(handle)
+            except (OSError, ValueError):
+                link = None
+            if _link_valid(link):
+                return link
+            note("link_unreadable cause=decision_missing")
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(LINK)
+    except OSError as error:  # the unit ends without failure: a restart would meet the same entry
+        note(f"link_kept error={type(error).__name__}")
     return None
 
 

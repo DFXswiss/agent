@@ -1221,6 +1221,7 @@ machine-id at first boot (cloud-init new instance-id).
   A hub address is taken, in a code's grant and in a kept link alike, only in the contract's form and with at most 256 characters.
   The unit checks the kept link like a fresh one before its first report: a kept link whose hub, link or `report_s` is outside the contract (an older image took any positive period) or that cannot be read sends no report and sleeps no period.
   It logs `link_unreadable cause=decision_missing`, removes the kept link and ends without failure, so the unit does not start again; the hub then reads the link `silent` and the device asks the VM itself.
+  An entry in the place of the kept link that cannot be removed (a directory) and a lock file that cannot be taken stay as they are, as nothing is removed recursively: the unit logs `link_kept error=<name>`, sends no report and ends without failure as well, so it does not start again every 30 s.
   The hub's state read names only links made or heard within 10 minutes and not ended, so about 10 minutes after the last report, or once the link ended, it names no enrolled link of the VM.
   The device then hands the running VM a new code (at most one per code lifetime, as above), and the VM signs in with it, also while it still keeps a link the hub no longer names.
   A report the hub answers `429` while another request holds the VM's link lock is one failed report, and the next follows after the period.
@@ -1236,7 +1237,7 @@ machine-id at first boot (cloud-init new instance-id).
   The device sends that end in a task of its own beside the deletion, so a deletion never waits for the hub, and only while its device state names `guest_links` when the task sends it.
   A link older than 7 days ends as well, and the unit stops without failure when the hub answers that its link ended.
   It then removes the kept link while that still names the ended link (under a lock file in its state, so a link a newer sign-in wrote meanwhile stays), so the VM keeps no ended link and its unit starts at no boot.
-  A kept link that is gone already is logged (`link_gone`), one that cannot be read stays and is logged (`link_kept`) until the unit's next start removes it, and the unit stops all the same.
+  A kept link that is gone already is logged (`link_gone`), one that cannot be read stays and is logged (`link_kept`) until the unit's next start removes it or logs that it cannot, and the unit stops all the same.
 
 ## 8. Data and events
 - Runner migration 0012: `runner.workvm (id PK, lima_name UNIQUE, slot, scope, task_id, session_id NULL, org_id,

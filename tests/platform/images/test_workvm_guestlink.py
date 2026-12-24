@@ -580,6 +580,42 @@ def test_a_restart_with_a_kept_link_outside_its_form_reports_nothing_and_says_so
     assert "workvm-guestlink: link_unreadable cause=decision_missing" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("entry", "lines"),
+    [
+        (
+            "link.json",
+            [
+                "workvm-guestlink: link_unreadable cause=decision_missing",
+                "workvm-guestlink: link_kept error=IsADirectoryError",
+            ],
+        ),
+        (".link.lock", ["workvm-guestlink: link_kept error=IsADirectoryError"]),
+    ],
+    ids=["link-is-a-directory", "lock-is-a-directory"],
+)
+def test_a_kept_link_or_lock_that_cannot_be_removed_or_taken_is_said_and_the_unit_ends_without_failure(
+    guest: Guest, capsys: pytest.CaptureFixture[str], entry: str, lines: list[str]
+) -> None:
+    """Review 2 of #2336 at 1f3ca7a4, defect 2: a directory in the place of `link.json` cannot be removed, and one in
+    the place of the lock file cannot be taken. The unit's start says so in one line, sends no report, sleeps no
+    period and returns without an error, so the unit ends without failure and does not start again every 30 s; the
+    directory and what it holds stay, as nothing is removed recursively."""
+    guest.state.mkdir()
+    (guest.state / "link.json").write_text(json.dumps({"hub": HUB, "link": LINK, "report_s": 30}), encoding="utf-8")
+    (guest.state / entry).unlink(missing_ok=True)
+    inside = guest.state / entry / "inside"
+    inside.mkdir(parents=True)
+    slept: list[int] = []
+    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.program.cmd_report()  # returns: no exception, so the unit does not fail
+    assert capsys.readouterr().err.splitlines() == lines
+    assert guest.transport.bodies("/v1/guest/health") == []
+    assert slept == []
+    assert inside.is_dir()
+    assert (guest.state / "link.json").exists()
+
+
 class Unreadable(io.BytesIO):
     """The body of a refusal that cannot be read (the connection broke)."""
 
@@ -965,6 +1001,7 @@ def _answering(raw: bytes) -> Callable[[int, int, Any], None]:
         b'{"other": 1}',
         b"[]",
         b'{"kept": 5}',
+        b'{"kept": null}',
         b'{"kept": "{\\"hub\\": 5, \\"link\\": \\"x\\", \\"report_s\\": 30}"}',
         b'{"kept": "{\\"hub\\": \\"https://agent.example.org\\", \\"link\\": 7, \\"report_s\\": 30}"}',
         b'{"kept": "{\\"hub\\": \\"https://agent.example.org\\", \\"link\\": \\"x\\", \\"report_s\\": \\"30\\"}"}',
@@ -981,6 +1018,7 @@ def _answering(raw: bytes) -> Callable[[int, int, Any], None]:
         "no-fields",
         "no-object",
         "kept-no-text",
+        "kept-null",
         "hub-no-text",
         "link-no-text",
         "period-no-number",
