@@ -155,5 +155,5 @@ def test_every_read_of_the_wraps_stays_below_100_ms_at_volume(migrated_db: HubDa
         assert pages <= PAGES, plan
         rows = connection.execute(pull.WRAPPED, (view.device_id, [found for _s, found in view.orgs[0].scopes()]))
         found = {(str(row[0]), str(row[1])): int(row[2]) for row in rows.fetchall()}
-    assert found == {pair: 1 for pair in view.orgs[0].scopes()}  # every scope of the view, none of the credentials
+    assert found == dict.fromkeys(view.orgs[0].scopes(), 1)  # every scope of the view, none of the credentials
     assert not any(over.values()), over
