@@ -5586,6 +5586,10 @@
    "/properties/runs/maxItems": "page"
   },
   "contracts/api/org-rules.response.json": {
+   "/properties/figures/properties/archived/maximum": "integer",
+   "/properties/figures/properties/disabled/maximum": "integer",
+   "/properties/figures/properties/enabled/maximum": "integer",
+   "/properties/figures/properties/live/maximum": "integer",
    "/properties/rules/maxItems": "page"
   },
   "contracts/api/task-offers.response.json": {
