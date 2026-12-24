@@ -424,6 +424,8 @@ test('a member without admin right adds a second orchestrator next to the first 
     await bobPage.goto(`/connect#${await agent.fragment()}`);
     await bobPage.getByTestId('connect.confirm').click();
     await handover;
+    // the agent's redirect is a page load of its own: the next `goto` must not cross it
+    await expect(bobPage).toHaveURL(/\/login\?next=/);
     expect(status).toBe(200);
   };
   const ids = async () => (await admin.log(ada.org)).state.activeAgents(member.userId).map((found) => found.id);
