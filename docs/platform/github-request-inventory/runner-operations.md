@@ -102,7 +102,7 @@ Shared helpers of this part that background modules call:
 |---|---|
 | `pulls.read_pull` | `watch` (`moved_target` until ADR-1316 P9b) |
 | `merge_base._tip` (through `pullbatch.ref`, REST only as fallback) | `watch` |
-| `merge_base.tree_files`, `fill`, `_merge_base`, `blob` | `ci/github` |
+| `merge_base.blob` | `ci/github` |
 | `pull_text.*` | `watch` |
 | `review_rule.*` | `contexts/obligations` |
 | `merge.app_runs_of`, `migration_numbers.read_*`, `app.mint` | `ci/github`, `ci/migrations`, `central/buildrun` |
@@ -238,8 +238,8 @@ A write is marked **WRITE** in the endpoint column.
 | R-081 | src/agent_runner/github/bundle.py | _resolve | REST | `GET /repos/{r}/commits/{ref}` | Pre-check of `github.bundle` (the head, and the base) | Once or twice; cached for full SHAs. | read, `github.bundle`, core | The resolved head and base SHAs. | Now for a branch. |
 | R-082 | src/agent_runner/github/bundle.py | bundle | git | `POST <web>/{r}.git/git-upload-pack` (a fetch of protocol version 2) | `github.bundle` executor | Once per operation; never cached. | no lane, no budget | The pack of the head and the base. | Content of fixed SHAs. |
 | R-083 | src/agent_runner/github/commit.py | _parent | REST | `GET /repos/{src}/git/ref/heads/{branch}` | Pre-check of `github.commit` | Once; ETag only. | write, `github.commit`, core | The parent commit, which is the branch head. | Now; a stale head makes a wrong parent. |
-| R-084 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/commits/{sha}` | Commit pre-check, also for the merge parent | Once per SHA and key, then cached. | write, `github.commit`, core | The parent's tree SHA. | None; immutable. |
-| R-085 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/trees/{tree}?recursive=1` | Same | Once per tree and key, then cached. | write, `github.commit`, core | The parent's file list for the comparison. | None; immutable. |
+| R-084 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/commits/{sha}` | Commit pre-check, also for the merge parent | Not sent since #2313 (note 22). | write, `github.commit`, core | The parent's tree SHA. | None; immutable. |
+| R-085 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/trees/{parent}?recursive=1` | Same | Once per commit and key, then cached (note 22); none on the device's own commit, whose listing it kept. | write, `github.commit`, core | The parent's file list and its tree, the one the listed entries make. | None; immutable. |
 | R-086 | src/agent_runner/github/commit.py | _blob | REST | **WRITE** `POST /repos/{r}/git/blobs` | Commit executor, rebase (the keeper until ADR-1316 P9a) | One per binary or oversized file; texts go inline. | write, calling type, core | Stores a blob. | A write. |
 | R-087 | src/agent_runner/github/commit.py | _tree | REST | **WRITE** `POST /repos/{r}/git/trees` | Same (`upload_tree`) | One, or two when the inline tree is refused. | write, calling type, core | The new tree. | A write. |
 | R-088 | src/agent_runner/github/commit.py | _create | REST | **WRITE** `POST /repos/{r}/git/commits` | `github.commit` executor | Once. | write, `github.commit`, core | `commit_sha`. | A write. |
@@ -249,7 +249,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-092 | src/agent_runner/github/push.py | _commit | REST | `GET /repos/{r}/commits/{sha}` | Push (`brought`) of a commit its compare R-090 did not list (a new branch), rebase (`verified`) | One per such brought commit, up to `MAX_BROUGHT`; cached (note 19). | write, calling type, core | GitHub's `verification` and the first parent. | Right after the write; then immutable. |
 | R-093 | src/agent_runner/github/push.py | list_commits | REST | `GET /repos/{r}/pulls/{n}/commits` (paginated) | `github.list_commits` executor | Per page of 100. | read, `github.list_commits`, core | SHAs and verification of the commits. | Seconds after a push. |
 | R-094 | src/agent_runner/github/rebase.py | rebase | REST | `GET /repos/{r}/compare/{tip}...{head}` | `github.rebase` executor | Once; cached (two SHAs). | write, `github.rebase`, core | Merge base, `behind_by`, the line of commits. | None; the pre-check fixed both ends. |
-| R-095 | src/agent_runner/github/rebase.py | _commit_tree | REST | `GET /repos/{r}/git/commits/{sha}` | Same | Once per SHA, cached. | write, `github.rebase`, core | The tip's tree. | None; immutable. |
+| R-095 | src/agent_runner/github/rebase.py | _commit_tree | REST | `GET /repos/{r}/git/commits/{sha}` | Same | Not sent since #2313 (note 22). | write, `github.rebase`, core | The tip's tree. | None; immutable. |
 | R-096 | src/agent_runner/github/rebase.py | written_before | REST | `GET /repos/{r}/git/commits/{sha}` | Same, for an App identity on a repeated attempt | Up to `MAX_COMMITS`, cached. | write, `github.rebase`, core | The commits an earlier attempt wrote. | None; immutable. |
 | R-097 | src/agent_runner/github/rebase.py | _replay | REST | **WRITE** `POST /repos/{r}/git/commits` (two call sites) | Same, per replayed commit | One per commit, up to `MAX_COMMITS`. | write, `github.rebase`, core | The replayed commit. | A write. |
 | R-098 | src/agent_runner/github/rebase.py | _move | REST | **WRITE** `PATCH /repos/{r}/git/refs/heads/{b}` with `force: true` (two call sites) | Same, when commits were written | Once. | write, `github.rebase`, core | Moves the branch with a lease. | A write. |
@@ -257,7 +257,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-100 | src/agent_runner/github/merge_base.py | _tip | REST | `GET /repos/{r}/git/ref/heads/{base}` | Same; background helper | Once; from the round's batch in the background. | caller's lane, core | The base's real tip. | Now; the pull request's `base.sha` lags. |
 | R-101 | src/agent_runner/github/merge_base.py | _merge_base | REST | `GET /repos/{r}/compare/{tip}...{head}` | Same | Once; cached (two SHAs). | caller's lane, core | The merge base commit. | None once the tips are known. |
 | R-102 | src/agent_runner/github/merge_base.py | _contains | REST | `GET /repos/{r}/compare/{commit}...{head or branch}` | Same, the workspace protection | Up to twice per pre-check. | write, `github.merge_base`, core | Whether a committed snapshot was pushed. | Now for the form with a branch name. |
-| R-103 | src/agent_runner/github/merge_base.py | tree_files | REST | `GET /repos/{r}/git/commits/{sha}`, then `GET /repos/{r}/git/trees/{tree}?recursive=1` | merge_base, rebase, merge commit; background helper | Two per commit and key, then cached. | caller's lane, core | A commit's file list. | None; immutable. |
+| R-103 | src/agent_runner/github/merge_base.py | tree_files | REST | `GET /repos/{r}/git/trees/{sha}?recursive=1` | merge_base, rebase | One per commit and key, then cached (note 22). | caller's lane, core | A commit's file list. | None; immutable. |
 | R-104 | src/agent_runner/github/merge_base.py | blob | REST | `GET /repos/{r}/git/blobs/{sha}` | merge_base, rebase, migration `requires`; background helper | One per blob and key, up to `MAX_BLOB_READS`, 8 at once. | caller's lane, core | File contents for the three-way merge. | None; immutable. |
 | R-105 | src/agent_runner/github/merge_base.py | _upload_hidden | REST | **WRITE** `POST /repos/{r}/git/blobs` | `github.merge_base` executor, merged protected texts | One per such blob. | write, `github.merge_base`, core | Stores a merged protected file. | A write. |
 | R-106 | src/agent_runner/github/merge.py | _pull | REST | `GET /repos/{r}/pulls/{n}` | `github.list_reviews`; `github.merge` pre-check | Once; always asked for a merge. | caller's lane, core | Open, draft, head SHA, base ref, branches. | Now; `merge_outdated` depends on it. |
@@ -310,7 +310,7 @@ Notes:
 9. `_active_policy`, `_report_body_outcome` and `pull_markdown_and_guard_docs` were traced to `fetch_file_at_ref`, `fetch_merge_base` and `list_pull_files` only; the guard's full list of call sites is the output of grep pattern 7.
 10. Before R-026 a brief read of a core repository asks the hub (`hubpull.brief`, `GET /v1/device/core-pulls/{owner}/{name}/{number}`); when the hub keeps the pull request, no GitHub request is sent at all.
 11. `commit._marked` reads the head's and the base's versions of the suspect files of a merge commit through the helpers of `merge_base` (R-104); its body was not read line by line.
-12. `commit._record` calls `_parent_files` again after the commit; both answers are named by a SHA and cached, so it sends nothing in the normal case.
+12. `commit._record` calls `_parent_files` again after the commit; its one answer (R-085, note 22) is named by a SHA and cached, so it sends nothing in the normal case.
 13. The executor of `github.merge` (`merge_answer.execute`) sends nothing to GitHub; the hub's merge executor merges (ADR-1905).
 14. The executor of `github.request_connection` (`connection.execute`) and the pre-check `listing.check` send nothing.
 15. `tasks.py` only registers daemon tasks (`github_events` with `events.run`, and the tick of `github_pr_watch` with `events.keeper_pause` and `events.TICK_S`); it sends no request.
@@ -325,10 +325,18 @@ Notes:
     Its executor reads it once (R-062 before the write); R-062 after the write ends where GitHub's answers to the writes give the result (a title or text `PATCH`, a label replacement, both, either with `draft` true) and stays for `draft` alone, the company App's label steps without a text and an added `ci` without a named default branch.
     A Review 1 comment's guard reads the pull request once per check (R-043); R-050 stays, at most one read per defect-free Review 1 comment, at the instant of the label decision.
     Measured on the App installation's `core` budget on 2026-12-23, 10:00-12:59 UTC: 263 `PATCH /repos/{r}/pulls/{n}` in about 3 hours, about 88 an hour.
-21. 2026-12-23 (ADR-2032, #2299), always: `github.get_pull_request` asks GitHub for the pull request once per operation (R-026 or R-027), also while GitHub computes `mergeable`.
-    A `mergeable` still unknown is answered `null` and is never read again in the same operation; the waits of 1 s and 2 s end for this operation, and the conflict watch keeps them (B-003 of the background part).
     With the switch `hub_pull_facts`: before R-037 (the text rule's read, not the Ready target's) and the first read of R-062 the device asks `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=&operation=` (`hubpull.facts`); while the hub keeps the facts fresh R-037 is not sent.
     Both reads of R-062 are not sent for the first attempt of an update without `draft` whose labels, if any, are one replacement (`pull_update.hub_may_answer`; the second read is replaced by the writes' own answers); every other update and R-050 keep their reads.
+22. 2026-12-23 (ADR-2032, #2313), always: a commit's tree and its file list come from one request, `GET /repos/{r}/git/trees/{commit}?recursive=1` (`merge_base.commit_tree`).
+    Asked with a commit, GitHub's trees API lists its root tree and names the commit in the answer's `sha` (seen on 2026-12-24); the double answers the same way.
+    The tree is the one the listed entries make (`gitobj.listing_root`); a listing GitHub cut (`truncated`) is `size_exceeded`, without another request.
+    R-084 and R-095 are no longer sent; R-085 and R-103 take the commit's SHA in place of the tree's.
+    So `commit._parent_files`, `merge_base.tree_files` and the tip of `github.rebase` send one request per commit and cache key where they sent two.
+    The answer is kept like every answer of an object named by its SHA (`quota.immutable`), so a second read of the same commit on the same daemon and key sends nothing, as before.
+    An answer whose `sha` has another object format is `upstream_error`; nothing is written on it.
+    One whose `sha` is neither the commit nor the tree the listed entries make, every subtree as listed, is `upstream_error` as well, so an empty commit keeps exactly the parent's tree (#2342).
+21. 2026-12-23 (ADR-2032, #2299), always: `github.get_pull_request` asks GitHub for the pull request once per operation (R-026 or R-027), also while GitHub computes `mergeable`.
+    A `mergeable` still unknown is answered `null` and is never read again in the same operation; the waits of 1 s and 2 s end for this operation, and the conflict watch keeps them (B-003 of the background part).
 
 ## 3. Timers and constants
 
@@ -510,10 +518,10 @@ Counts that depend on data are per page or per item, as the code says.
   - Fact reads: R-081 for a branch.
   - Content reads: R-082.
 - `github.commit`
-  - Pre-check: [R-001 per author and committer record], R-011, the fork route, R-083, R-084, R-085; for a merge commit R-084, R-085 and R-104 again.
+  - Pre-check: [R-001 per author and committer record], R-011, the fork route, R-083, R-085; for a merge commit R-085 and R-104 again.
   - Executor: [R-019, R-020], R-086 per binary file, R-087 once or twice, R-088.
   - Fact reads: R-083 (a tip).
-  - Content reads: R-084, R-085, R-104, all cached.
+  - Content reads: R-085, R-104, all cached.
   - Identity and token: P, [R-131].
 - `github.push`
   - Pre-check: R-011 and the fork route; for an App R-089 and R-078; with merge rules of the workgroup R-011 again.
@@ -525,9 +533,13 @@ Counts that depend on data are per page or per item, as the code says.
   - Executor: R-093 per 100, a fact read.
 - `github.rebase`
   - Pre-check: the identity, R-011, the fork route, R-089 twice.
-  - Executor: R-094, R-095, R-103 once and twice per commit, R-104 as needed, R-086 and R-087 per commit, R-097 per commit, R-089, [R-078], R-098, R-092 per commit.
+  - Executor: R-094, R-103 once per commit, R-104 as needed, [R-086] and R-087 per commit, R-097 per commit, R-089, [R-078], R-098, R-092 per commit.
+    - R-103 lists the tip, the merge base and each replayed commit, each once.
+    - For an App, R-089 and [R-096] recover an earlier attempt first, and R-097 skips a commit that recovery found written.
+    - [R-086] writes a merged content that is no inline text, and, after a refused or different inline tree, each distinct inline content not already posted, which a second R-087 follows.
   - Fact reads: R-089 (tips).
-  - Content reads: R-094, R-095, R-103, R-104, all cached.
+    - For an App, R-089 also reads the branch for the recovery, and [R-096] is the recovery's read.
+  - Content reads: R-094, R-103, R-104, all cached.
 - `github.merge_base`
   - Pre-check: R-011, the fork route, R-099, R-100, R-101, [R-103, R-102 once or twice].
   - Executor: none when up to date; else R-103 three times, R-080 up to twice, R-104 up to 1000 times, [R-105].
@@ -614,9 +626,10 @@ Every write of this part, with the reads it does before and after itself:
 - R-071, create an issue: before P; after none.
 - R-073, patch an issue: before [R-054], R-072; after none.
 - R-076, create a branch: before R-075, [R-077, R-078]; after R-089 only on a retry that finds the branch.
-- R-086, R-087, R-088, the blobs, the tree and the commit: before R-083, R-084, R-085; after none that is counted (note 12).
+- R-086, R-087, R-088, the blobs, the tree and the commit: before R-083, R-085; after none that is counted (note 12).
 - R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit that R-090 did not list (none after a move of up to 250 commits).
-- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-095, R-103, R-104, [R-096], R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
+- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-103, R-104, [R-096], R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
+  - Before them also [R-086] and R-087 per commit, and for an App the recovery's R-089 before [R-096].
 - R-105, a hidden blob: before R-099 to R-104; after none.
 - R-124, re-run: before R-011, R-118, R-123, R-118; after none.
 - R-129, dispatch a workflow: before R-125, R-127, R-128, R-126; after R-118.
@@ -730,8 +743,8 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-081 | `a + c-direct` | `push` (a branch or tag to its commit). | The direct read of a tag without a held delivery, open decision O-8. | S9 |
 | R-082 | `c-content` | Content. | The pack fetch. | - |
 | R-083 | `a` | `push` (the branch's tip). | None in the hooked owner; a fork outside it keeps its read. | S9 |
-| R-084 | `c-content` | Content: the tree the commit is built on. | One read per commit, kept. | - |
-| R-085 | `c-content` | Content: the file list the commit is built on. | One read per tree, kept. | - |
+| R-084 | `c-content` | Content: the tree the commit is built on. | Not sent (note 22). | - |
+| R-085 | `c-content` | Content: the file list the commit is built on. | One read per commit, kept; none after an own commit. | - |
 | R-086 | `write` | No delivery; the commit that names it does. | The write. | - |
 | R-087 | `write` | No delivery; the commit that names it does. | The write. | - |
 | R-088 | `write` | `push` confirms it once the branch moves. | The write. | - |
@@ -741,7 +754,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-092 | `c-key` | `push` omits the parents and the verification of a commit. | One read per commit, kept. | S6 |
 | R-093 | `c-key` | One read of the hub's synchronizer when the head moves (`pull_request` `opened`, `synchronize`), kept. | The commit list per head and base, and the verification once per commit. | S6 |
 | R-094 | `c-key` | No payload carries a comparison. | One comparison per pair of commits, kept. | S6 |
-| R-095 | `c-content` | Content: the tree the rebase builds on. | One read per commit, kept. | - |
+| R-095 | `c-content` | Content: the tree the rebase builds on. | Not sent (note 22). | - |
 | R-096 | `c-key` | `push` omits the parents and the tree of a commit. | One read per commit, kept. | S6 |
 | R-097 | `write` | `push` confirms it once the branch moves. | The write. | - |
 | R-098 | `write` | `push` (forced) confirms it. | The write. | - |
@@ -749,7 +762,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-100 | `a` | `push` (the base branch's tip). | None. | S9 |
 | R-101 | `c-key` | No payload carries a merge base. | One comparison per pair of commits, kept. | S6 |
 | R-102 | `a + c-key` | `push` (its chain of `before` and `after`). | One comparison per pair of commits where the chain does not tell, kept. | S9 |
-| R-103 | `c-content` | Content: the trees of a merge or a rebase. | Two reads per commit, kept. | - |
+| R-103 | `c-content` | Content: the trees of a merge or a rebase. | One read per commit, kept. | - |
 | R-104 | `c-content` | Content: the file versions of a merge. | One read per blob, kept. | - |
 | R-105 | `write` | No delivery; the commit that names it does. | The write. | - |
 | R-106 | `a` | `pull_request` (state, draft, head, base, branches). | None. | S9 |
@@ -835,6 +848,20 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
   The pre-check of `github.merge` left the light-check rule to the hub with WP-29c (note 18), and the device carries out no auto-merge attempt any more.
 - A scan of the syntax trees of `src/` for functions that only unreached code names found no other row without a caller.
 
+### Rows that end with the records
+
+Amended on 2026-12-24 (#2403): with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md) on, the rows below end; a row ends only where the code on develop proves it or that concept names its replacement, and every other row stays.
+A row that ends gets no new work in any package; its verdict and package above stay as the record of what held.
+
+- R-040, R-041: end; replaced by the uniqueness of the record (`review_once`).
+- R-042 to R-049: end; the reads of review and report comments and of their checks, replaced by the records of `review.verdict` and `local_ci`.
+- R-050 to R-052: end; the label `ci` around a Review 1 comment, replaced by nothing.
+- R-055, R-056: end; replaced by the Review 1 record (`label_ci`).
+- R-061: ends; `review_rule.facts` takes the hub's records first.
+- R-058: ends for a pull request in the records' scope; it serves only the start of the CI gate the hub no longer orders there (B-028).
+- R-067: ends for a pull request in the records' scope; `pull_update.start_gate` sends nothing while the records decide.
+- R-053: ends in part; only the post of a review or report comment ends.
+
 ### Counts
 
 | Verdict | Rows |
@@ -907,10 +934,10 @@ The reads the hub keeps by key or by event are the hub's, once per key or event 
 - `github.create_branch`: 1 write remains (R-076), with R-019 to R-021 for a new fork; R-075, R-077 and R-078 end.
 - `github.checkout`: the tarball remains, none for a kept commit (R-080); R-079 ends, except for a tag without a held delivery.
 - `github.bundle`: 1 pack fetch remains (R-082); R-081 ends, except for a tag without a held delivery.
-- `github.commit`: 2 kept content reads (R-084, R-085) and 2 writes plus 1 per binary file remain (R-086 to R-088); R-083 ends.
+- `github.commit`: 1 kept content read (R-085) and 2 writes plus 1 per binary file remain (R-086 to R-088); R-083 ends.
 - `github.push`: 1 write remains (R-091); R-089, R-090, R-078 and the verification reads R-092 end.
 - `github.list_commits`: no request of the session remains; R-093 becomes the hub's kept read per head and base.
-- `github.rebase`: the trees and blobs (R-095, R-103, R-104), the tip read before the forced move (R-089) and 2 or 3 writes per commit plus the move remain; R-094, R-096, R-078 and R-092 end.
+- `github.rebase`: the trees and blobs (R-103, R-104), the tip read before the forced move (R-089) and 2 or 3 writes per commit plus the move remain; R-094, R-096, R-078 and R-092 end.
 - `github.merge_base`: the trees, tarballs and blobs (R-103, R-080, R-104) and the blob writes (R-105) remain; R-099 to R-102 end.
 - `github.list_reviews`: no request remains; R-106 and R-107 end.
 - `github.get_checks`: no request remains once V1 holds; R-030 and R-031 end.

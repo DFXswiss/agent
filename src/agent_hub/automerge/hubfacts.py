@@ -37,6 +37,27 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`public_ci_on_github`), whether the head changes no workflow, action or `.github/pr-guard.json` and whether the
   guard enforces A38 on the base (`evaluate_a38_scope`). The pull request orchestration approves the held runs of the
   head on it (`agent_hub.prflow.facts`); auto-merge's decision does not read it.
+- **Visual carry by records** (docs/platform/pull-request-records.md, the kind `visual_review`): while the switch
+  `records_decide` is on, `build_due` reads the visual review records of the due heads in one statement and the build
+  of a head that has some adds the fact `visual_carried` (`agent_hub.automerge.visual_carry`), which the review
+  columns count (`review_columns`).
+- **Class by records** (docs/platform/pull-request-records.md, "What follows a record instead of a comment"): while
+  the switch `records_decide` is on, no review comment confirms a declared class: the build keeps a declared class
+  whose mechanical checks hold as `none` with `class_unconfirmed` and the class it owes (`head_class`, the fact
+  `class_owed`), and every decision on the kept facts takes the confirmations from the counted review records of the
+  head in the statement that reads the review columns (`review_columns.confirmed_class`).
+- **Draft hold by records** (docs/platform/pull-request-records.md, "With the record deciding"): while the switch
+  `records_decide` is on, no review comment releases a person's draft hold: the build keeps a hold that holds with the
+  time the person set it (`rules.draft_hold.held_since`, the fact `draft_held_at`), and every decision on the kept
+  facts releases it when the Review 1 record of exactly the head is newer, read in the same statement
+  (`review_columns.released`).
+- **Built with the switch** (`review_columns.BUILT`): every build while `records_decide` is on marks its facts, and
+  while it is on facts without the mark that may carry a class or the end of a hold only a review comment decided are
+  not `fresh` (`review_columns.comment_decided`), so no decision takes them from a build of the switch off - in a
+  repository in scope, where the records decide (`Kept.in_scope`); out of scope the comments decide, so such facts stay
+  fresh there as before. The build itself runs only in scope: `due` takes only pull requests of a listed, coordinated
+  repository (`r.unlisted_at IS NULL AND r.coordinated`, the expression of `Kept.in_scope`), so the class, the hold
+  and the mark of the switch are never built for a repository out of scope.
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
@@ -93,17 +114,19 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import declared, review_columns
+from agent_hub.automerge import declared, review_columns, visual_carry
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.features import FINDING_CLASSES
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.sync import new_id
+from agent_hub.records import store as record_store
 
 Connection = psycopg.Connection[Any]
 PAGE = 100
@@ -600,23 +623,39 @@ async def classes_of(read: Any, repo: str, default: str) -> dict[str, paths.Chan
         return {}
 
 
+def _declared_name(repo: str, pull: Mapping[str, Any]) -> str | None:
+    """The class the pull request's text declares (`declared.declaration`); None for none or one out of form."""
+    found = declared.declaration(pull.get("body"), declared.layout_of(repo).name_re)
+    return found.name if isinstance(found, declared.Declaration) else None
+
+
 async def head_class(
     read: Any, repo: str, pull: Mapping[str, Any], head: str, default: str, *,
     files: list[dict[str, Any]] | None, migration_files: object, bodies: tuple[str | None, str | None],
-) -> tuple[str, str | None]:  # fmt: skip
-    """The class of the head and why a declared class does not hold (ADR-1276, correction of 2026-12-16): the class
-    the paths alone decide (`tests`, `markdown`; `automerge.change_class`), else the class the pull request's text
-    declares and the counted Review 1 and Review 2 comments of the head (`bodies`) confirm, with the hub's mechanical
-    checks (`declared.check`: `bugfix`, `feature_off`), else `none`. The hub judges no kind of change."""
+) -> dict[str, Any]:  # fmt: skip
+    """The facts `change_class` and `class_check` of the head (ADR-1276, correction of 2026-12-16): the class the paths
+    alone decide (`tests`, `markdown`; `automerge.change_class`), else the class the pull request's text declares and
+    the counted Review 1 and Review 2 comments of the head (`bodies`) confirm, with the hub's mechanical checks
+    (`declared.check`: `bugfix`, `feature_off`), else `none`, with the reason of a declared class that does not hold.
+    The hub judges no kind of change. While the switch `records_decide` is on (`review_columns.records`) no comment
+    confirms anything: a declared class whose mechanical checks hold is kept as `none` with `class_unconfirmed` and
+    owed (`review_columns.CLASS_OWED`), and only the counted review records of the head confirm it at the decision
+    (`review_columns.confirmed_class`); off, the facts are those from before the switch."""
     classes = await classes_of(read, repo, default)
     found = paths.change_class(paths_of(files), classes)
     if found != paths.NO_CLASS:
-        return found, None
+        return {"change_class": found, "class_check": None}
     changed = None if files is None else declared.changed_of(files)
-    confirmed = (declared.confirmation(bodies[0]), declared.confirmation(bodies[1]))
-    return await declared.check(
+    records = review_columns.records()
+    owed = _declared_name(repo, pull) if records else None
+    # with the records the confirmation step passes here and is owed to the records (`review_columns`), never a comment
+    confirmed = (owed, owed) if records else (declared.confirmation(bodies[0]), declared.confirmation(bodies[1]))
+    name, reason = await declared.check(
         read, repo, pull, head, changed=changed, classes=classes, migration_files=migration_files, confirmed=confirmed
     )
+    if records and owed is not None and reason is None and name == owed:
+        return {"change_class": paths.NO_CLASS, "class_check": "class_unconfirmed", review_columns.CLASS_OWED: owed}
+    return {"change_class": name, "class_check": reason}
 
 
 def _listed(section: object, key: str, absent: tuple[str, ...]) -> tuple[str, ...]:
@@ -721,6 +760,26 @@ def fork_approval(
     }
 
 
+def _guarded_facts(guarded: Any) -> dict[str, Any]:
+    """The facts of the guard's reading (`rules.guard.guarded`): `draft_hold`, `review2`, a person's hold as the Ready
+    rule of ADR-1905 reads it from the same timeline (WP-29b, ADR-1939), and, only while the switch `records_decide` is
+    on, the time of a person's hold that holds (`review_columns.HELD_AT`), which the Review 1 record of exactly the head
+    releases at the decision (`review_columns.released`)."""
+    found = {
+        "draft_hold": guarded.draft_hold,
+        "review2": guarded.review2,
+        READY_HOLD: dict(getattr(guarded, "ready_hold", None) or {"state": "unavailable"}),
+    }
+    held = getattr(guarded, "held_at", None)
+    return found if held is None else {**found, review_columns.HELD_AT: held}
+
+
+def _named(**flags: bool) -> dict[str, Any]:
+    """The keywords of `flags` that are true, each named `True`: a flag that is off is not named at all, so a callee
+    of another form (a test's) is asked exactly as before the flag existed."""
+    return {name: True for name, on in flags.items() if on}
+
+
 async def build(
     read: Any,
     repo: str,
@@ -730,6 +789,7 @@ async def build(
     now: datetime,
     triage: bool = False,
     fell_back: bool = False,
+    classes: bool = False,
 ) -> Built:
     """The facts of the pull request's current head (module docstring, "Build"); `Moved` when the head moved during the
     read, `Unbuilt` when they cannot be built, `GitHubAppError` when the pull request does not read or the budget holds
@@ -737,7 +797,8 @@ async def build(
     the fact `triage` (`_check_facts`, ADR-1467), whose `checks` the gate rules hold like `checks`. `fell_back`: a task
     of the pull request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
     `agent_hub.agents.review2_fallback.for_pulls`), so `review2` counts a Review 2 of that model as well - the facts of
-    the merge executor, auto-merge and the Ready rule alike."""
+    the merge executor, auto-merge and the Ready rule alike. `classes`: the switch `finding_classes` is on, so the
+    review facts read a v2 block's `merge_blockers` in place of `blocks_merge` (ADR-2294)."""
     rules = _rules()
     pull = _obj(await read.get(f"/repos/{repo}/pulls/{number}"))
     head = _obj(pull.get("head")).get("sha")
@@ -789,18 +850,21 @@ async def build(
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
     await _gate_holds(rules, read, repo, number, head, facts=facts)
-    # only named for a fallback, so a guard of another form (a test's) is asked as before
-    guarded = await rules["guard"].guarded(read, repo, number, pull, head, **({"fell_back": True} if fell_back else {}))
-    facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
-    # a person's hold as the Ready rule of ADR-1905 reads it, from the same timeline (WP-29b, ADR-1939)
-    facts[READY_HOLD] = dict(getattr(guarded, "ready_hold", None) or {"state": "unavailable"})
+    # only named for a fallback, `finding_classes` or `records_decide`, so a guard of another form (a test's) is asked
+    # as before
+    guarded = await rules["guard"].guarded(
+        read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes, records=review_columns.records())
+    )
+    facts.update(_guarded_facts(guarded), **review_columns.mark())
     facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
     wording = await rules["text"].keeps(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
     facts["head_at"] = await head_time(read, repo, head, _obj(pull.get("head")).get("ref"), now)
     migration_files = await rules["migrations"].files(read, repo, base_ref, changed)
-    facts["change_class"], facts["class_check"] = await head_class(
-        read, repo, pull, head, default, files=files, migration_files=migration_files, bodies=guarded.bodies
+    facts.update(
+        await head_class(
+            read, repo, pull, head, default, files=files, migration_files=migration_files, bodies=guarded.bodies
+        )
     )
     facts.update(
         {
@@ -1059,12 +1123,21 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         )
         # ADR-1882 amendment of 2026-12-23: the due pull requests one of whose tasks fell back, in one statement
         fell_back = review2_fallback.for_pulls(connection, [(pull.repo_id, pull.number) for pull in found])
+        # the visual review records of their heads, for the carry of ADR-1525 while the visual records decide
+        # (`visual_carry.on`), in one statement
+        visual = (
+            record_store.visual_of_heads(connection, [(pull.repo_id, pull.number) for pull in found])
+            if visual_carry.on(context.config.features)
+            else {}
+        )
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
     finished: list[tuple[UUID, int]] = []
     read = AppRead(app, context.clock)
     assessed = merge_inputs.enabled(context.config.features)
+    switches = context.config.features
+    classes = switches is not None and switches.enabled(FINDING_CLASSES)  # ADR-2294; no switches (a test's): off
     kept = 0
     for pull in found:
         org_id = org_of.get(pull.repo_id)
@@ -1081,11 +1154,15 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                 now=now,
                 triage=pull.coordinated,
                 fell_back=(pull.repo_id, pull.number) in fell_back,
+                **_named(classes=classes),
             )
             if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
                 built = await basemerge.with_overlap(read, pull.full_name, built)
             if assessed:  # ADR-1688: the inputs of the merge assessment, only while the executor is on
                 built = await merge_inputs.with_inputs(read, pull.full_name, built)
+            # the carry by the records (`visual_carry`): unchanged, and no read, without a visual record of the head
+            records = visual.get((pull.repo_id, pull.number), ())
+            built = await visual_carry.with_carry(read, pull.full_name, pull.number, built, records)
         except GitHubAppError as error:
             if is_holding(error):
                 raise
@@ -1161,8 +1238,8 @@ _KEPT_MANY = (
 _KEPT_MANY_RECORDED = (
     "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.checks_read, k.failure,"
     " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
-    " k.base, k.in_scope, k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head"
-    " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
+    " k.base, k.in_scope, k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head, k.review1_class,"
+    " k.review2_class, k.review1_at FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
     " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
@@ -1177,18 +1254,24 @@ _KEPT_MANY_RECORDED = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
     " WHERE i.wg_id = w.wg AND i.epoch = w.epoch AND i.tag = w.tag ORDER BY i.at DESC, i.id DESC LIMIT 1) k ON true"
 )
-"""`_KEPT_MANY` with the review columns of each pull request (`review_columns.NAMED`, `Kept.reviews`), read only while
-the switch `records_decide` is on."""
+"""`_KEPT_MANY` with the review columns of each pull request, the classes their records confirm and the time of the
+Review 1 record of exactly the head (`review_columns.NAMED`, `Kept.reviews`), read only while the switch
+`records_decide` is on."""
 
 
-def fresh(row: Sequence[Any], now: datetime) -> bool:
+def fresh(row: Sequence[Any], now: datetime, *, records: bool = False) -> bool:
     """Whether a link's kept facts may be decided on (module docstring, "Decided on"): built for exactly the pull
     request's current head without a failure since, at most `MAX_AGE_S` ago, after the reader's newest change of the
     pull request, its checks and its review comments, and while the reader reads the repository (not throttled, no
     read error, no failed read but GitHub's rate limit, whose hold the throttle names). `row`: pull head, built head,
-    facts, failure, built at, source read at, changed at, reader, read error, read failure."""
+    facts, failure, built at, source read at, changed at, reader, read error, read failure. With `records` (the switch
+    `records_decide`, where the decision takes the class and the end of a draft hold from the records), facts of a
+    build without the switch that may carry what only a review comment decided are not fresh either
+    (`review_columns.comment_decided`): the decision waits for the next build."""
     pull_head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure = row
     if built_head is None or facts is None or failure is not None or pull_head != built_head:
+        return False
+    if records and review_columns.comment_decided(facts):
         return False
     if built_at < now - timedelta(seconds=MAX_AGE_S):
         return False
@@ -1204,7 +1287,9 @@ def kept_many(
     """The kept facts of every link of `keys` in one statement (a report of many candidates, ADR-1191), by `(wg_id as
     text, epoch, tag)`; a link whose facts are not `fresh` is absent - the decision then names why
     (`agent_hub.automerge.reads`). With `records` (the switch `records_decide`) each also carries the review columns of
-    its pull request (`_KEPT_MANY_RECORDED`, `Kept.reviews`); without, none (`_KEPT_MANY`)."""
+    its pull request (`_KEPT_MANY_RECORDED`, `Kept.reviews`), and facts of a build without the switch that may carry
+    what only a comment decided are not fresh (`fresh` with `records`) where the records decide, in a repository in
+    scope (`Kept.in_scope`, as `agent_hub.automerge.store` decides); without, none (`_KEPT_MANY`)."""
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
@@ -1219,7 +1304,8 @@ def kept_many(
     found: dict[tuple[str, int, str], Kept] = {}
     for row in rows:
         repo_id, number, pull_head, built_head, facts, checks_read = row[3:9]
-        if not fresh((pull_head, built_head, facts, *row[9:16]), now):
+        # out of scope the comments decide (`store`): there facts of a build without the switch stay fresh as before
+        if not fresh((pull_head, built_head, facts, *row[9:16]), now, records=records and bool(row[19])):
             continue
         checks = tuple((str(kind), str(name), str(state), conclusion) for kind, name, state, conclusion in row[16])
         found[(str(row[0]), int(row[1]), str(row[2]))] = Kept(
@@ -1265,13 +1351,22 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`agent_hub.mergepolicy.constraints.KeptCriteria`, ADR-1316 D-7; no device checks it since WP-29a) -, the hub's
     head key and facts key. With `records` (the switch `records_decide`), Review 1 and Review 2 are those of the pull
     request's review columns (`Kept.reviews`, `review_columns.words`; none read: both missing), never those the build
-    parsed from the comments, and the facts key follows them."""
+    parsed from the comments, the class the build owes holds only when the same records confirm it
+    (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
+    newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
     for name in (REVIEW2_MODEL_READ, READY_HOLD):
         facts.pop(name, None)  # the Ready rule's alone: never part of auto-merge's key or decision
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")
         facts["review1"], facts["review2"] = reviewed
+        confirmed = review_columns.confirmed_class(facts.get(review_columns.CLASS_OWED), found.reviews)
+        if confirmed is not None:
+            facts["change_class"], facts["class_check"] = confirmed, None
+        if facts.get("draft_hold") == "held" and review_columns.released(
+            facts.get(review_columns.HELD_AT), found.reviews
+        ):
+            facts["draft_hold"] = "none"
     named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)
     head = head_key(found.repo_id, found.number, found.head_sha)

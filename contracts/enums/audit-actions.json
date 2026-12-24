@@ -378,6 +378,18 @@
       "group": "github_hook"
     },
     {
+      "action": "github_owner.request",
+      "group": "github_owner"
+    },
+    {
+      "action": "github_owner.confirm",
+      "group": "github_owner"
+    },
+    {
+      "action": "github_owner.end",
+      "group": "github_owner"
+    },
+    {
       "action": "read.device.github_events",
       "group": "read"
     },
@@ -1146,7 +1158,15 @@
       "group": "read"
     },
     {
+      "action": "read.device.ci_starts",
+      "group": "read"
+    },
+    {
       "action": "read.device.launcher_orders",
+      "group": "read"
+    },
+    {
+      "action": "read.device.guest_links",
       "group": "read"
     },
     {
@@ -1166,11 +1186,19 @@
       "group": "read"
     },
     {
+      "action": "read.device.core_local_ci",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_repos",
       "group": "read"
     },
     {
       "action": "read.device.core_pull",
+      "group": "read"
+    },
+    {
+      "action": "read.device.core_reviews",
       "group": "read"
     },
     {
@@ -1422,6 +1450,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.ci_start",
+      "group": "pr"
+    },
+    {
       "action": "pr.release_approval",
       "group": "pr"
     },
@@ -1447,6 +1479,10 @@
     },
     {
       "action": "read.workgroup.merge_requests",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.ci_starts",
       "group": "read"
     },
     {
@@ -2046,6 +2082,14 @@
       "group": "read"
     },
     {
+      "action": "read.org.pull_records",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_record_findings",
+      "group": "read"
+    },
+    {
       "action": "org.pull_overview",
       "group": "org"
     },
@@ -2371,6 +2415,10 @@
     },
     {
       "action": "task.todo_drop",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_reopen",
       "group": "task"
     },
     {

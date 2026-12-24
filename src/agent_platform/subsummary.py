@@ -43,9 +43,10 @@ tool's.
   (ADR-091 section 3d), with the subscriptions that do not recover without an action per reason (`held`, named as
   `not_recovering` of `summary` names them; in `summary` each category's `not_recovering` and the end of its line).
 - A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
-  Workspace" as on the page: it is named by its label of `subscriptions list` (`shared_label`: `shared-` and the
-  last eight characters of its ID), never by its owner, and marked `shared`; every one counts (the hub cuts none,
-  ADR-788 section 2 l).
+  Workspace" as on the page: it is named by its address as `subscriptions list` names it (the address the hub returns
+  with its row, opened with the organization's member key, `agent_platform.subaddresses`), else by why there is none
+  with its ID, beside its label (`shared_label`: `shared-` and the last eight characters of its ID), never by its
+  owner, and marked `shared`; every one counts (the hub cuts none, ADR-788 section 2 l).
 - `summary_lines(account, entries)`: the lines of `subscriptions summary` for `subscriptions list`: the line of every
   category and the line "Action needed".
 - ADR-1148: while the hub names it, `subscriptions summary` also gives `urgency_holds` - the thresholds of the urgency
@@ -177,25 +178,51 @@ def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {entry["id"]: entry for entry in entries}
 
 
-def _name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
-    """The name of a subscription as the page names it (owner order of 2026-12-23, `agent_platform.subaddresses`): its
-    e-mail address - an own record's from the opened record, one of another owner and the own login of the second
-    program from the address sealed for the members (`title`) -, else why there is none with its ID and the repair;
-    a token file by its label; one that does not verify never by what it claims; never an owner's name."""
+def _titled(by_id: dict[str, dict[str, Any]], titles: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
+    """The entries with the naming of `titles` (`naming_of`): its title, and its reason or none."""
+    for key, naming in (titles or {}).items():
+        entry = {name: value for name, value in by_id.get(key, {}).items() if name != "address_missing"}
+        by_id[key] = {**entry, **naming_of(naming)}
+    return by_id
+
+
+def _naming(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The naming of a subscription as the page names it (owner order of 2026-12-23, `agent_platform.subaddresses`):
+    `title`, its e-mail address - an own record's from the opened record, one of another owner from the address the
+    hub returns with its row, the own login of the second program from its opened record (`title`, `program_titles`) -,
+    else why there is none with its ID and the repair, and then `address_missing` with the reason; a token file by the
+    sentence that names its label (`file`, as the page); one that does not verify never by what it claims; never an
+    owner's name."""
     key = str(item["key"])
     if item["source"] == "operator":
-        return key.removeprefix("operator:")
+        return subaddresses.missing("file", key, label=key.removeprefix("operator:"))
     entry = entries.get(key, {})
     if item["verdict"] == "unverifiable" or entry.get("status") == "unverifiable":
-        return str(subaddresses.missing("unverifiable", key)["title"])
+        return subaddresses.missing("unverifiable", key)
     if isinstance(entry.get("title"), str):
-        return str(entry["title"])
+        return naming_of(entry)
     if item["source"] == SHARED:
         # one the list of `subscriptions list` does not hold (its titles name every one it holds)
-        return str(subaddresses.missing("gone", key)["title"])
+        return subaddresses.missing("gone", key)
     if item["source"] == PROGRAM:
-        return str(subaddresses.missing("program", key)["title"])
-    return str(subaddresses.own_title({"id": key, **entry})["title"])
+        return subaddresses.missing("program", key)
+    return subaddresses.own_title({"id": key, **entry})
+
+
+def naming_of(found: dict[str, Any]) -> dict[str, Any]:
+    """The naming of a title (`agent_platform.subaddresses`): `title` and `address_missing` when it names a reason, so
+    the reason reaches every row of the summary and of the history as a field of its own, never only inside a text."""
+    naming = {"title": str(found["title"])}
+    if isinstance(found.get("address_missing"), str):
+        naming["address_missing"] = found["address_missing"]
+    return naming
+
+
+def _named_fields(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """What a summary row says of its naming (11-agent-access.md, ADR-1892 section 6c): `title`, `address_missing` when
+    no address can be shown, and `name`, the same text as `title`, which earlier answers carried."""
+    naming = naming_of(_naming(item, entries))
+    return {"name": naming["title"], **naming}
 
 
 def _sort_name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
@@ -233,7 +260,7 @@ def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[s
     figure = item["figure"]
     return {
         "key": item["key"],
-        "name": _name(item, entries),
+        **_named_fields(item, entries),
         "net_free": None if figure is None else percent(figure["free_percent"]),
         "net_free_percent": None if figure is None else figure["free_percent"],
         "usable": None if figure is None else figure["usable"],
@@ -307,7 +334,7 @@ def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dic
     (`login_command`) - the list's rule decides alone, so no entry (a token file, a shared one, an unlisted key), an
     entry without `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
     item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
-    found: Json = {"id": key, "name": _name(item, entries)}
+    found: Json = {"id": key, **_named_fields(item, entries)}
     # only the own records of `subscriptions list` are entries: a token file or a shared one never is
     if entries.get(key, {}).get("next") == login_command(key):
         found["next"] = login_command(key)
@@ -423,15 +450,13 @@ def overview(
     *,
     fable: bool,
     sort: str,
-    titles: dict[str, str] | None = None,
+    titles: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """The answer of `subscriptions summary` from the hub's answer (module docstring); `titles`: the one name of each
-    subscription of another owner and of the own login of the second program by its key (`agent_platform.subaddresses`,
-    owner order of 2026-12-23)."""
+    """The answer of `subscriptions summary` from the hub's answer (module docstring); `titles`: the naming of each
+    subscription of another owner and of the own login of the second program by its key (`naming_of`,
+    `agent_platform.subaddresses`, owner order of 2026-12-23)."""
     variant = _variant(answer, fable)
-    by_id = _named(entries)
-    for key, title in (titles or {}).items():
-        by_id[key] = {**by_id.get(key, {}), "title": title}
+    by_id = _titled(_named(entries), titles)
     items = {item["key"]: item for item in variant["subscriptions"]}
     categories = []
     for section in variant["sections"]:
@@ -476,46 +501,66 @@ def overview(
     return found
 
 
-def summary_lines(account: Account, entries: list[dict[str, Any]], titles: dict[str, str] | None = None) -> list[str]:
+def summary_lines(
+    account: Account, entries: list[dict[str, Any]], titles: dict[str, dict[str, Any]] | None = None
+) -> list[str]:
     """The lines of `subscriptions summary` for `subscriptions list` (as the page shows them, switch "Fable" off): the
     line of every category and, from a hub that sends `owner_requests`, the line "Action needed"; `titles` as in
     `overview`."""
-    found = overview(read(account, entries), entries, fable=False, sort="name", titles=titles)
+    answer = read(account, entries)
+    found = overview(answer, entries, fable=False, sort="name", titles=program_titles(account, answer, titles))
     lines: list[str] = found["lines"]
     return lines
 
 
-def titles_of(account: Account, shared: list[dict[str, Any]]) -> dict[str, str]:
-    """The one name of every subscription of another owner `shared` (`{id, owner_id}`) and of the own login of the
-    second program (published by the owner's browser, owner `account.user_id`) by its key, from the addresses sealed
-    for the user's organizations (`agent_platform.subaddresses`; one read per organization)."""
-    book = subaddresses.read_book(account)
-    found = {
-        str(item["id"]): str(subaddresses.named(book, str(item["id"]), item.get("owner_id"))["title"])
-        for item in shared
-    }
-    for key in book.own_keys(account.user_id):
-        found[key] = str(book.address(key, account.user_id))
-    return found
+def program_titles(
+    account: Account, answer: dict[str, Any], titles: dict[str, dict[str, Any]] | None
+) -> dict[str, dict[str, Any]]:
+    """`titles` with the naming of the own login of the second program when the hub's answer names one (a key of the
+    source `PROGRAM`): its address from the opened own record, read once and only then (`subaddresses.own_program`;
+    the owner's second-program address is never taken from an address stored for the members); `unopened` or
+    `unloaded` with its key when it does not open or is another login."""
+    titles = dict(titles or {})
+    keys = sorted(
+        {
+            str(item["key"])
+            for name in ("general", "fable")
+            for item in answer[name].get("subscriptions", [])
+            if isinstance(item, dict) and item.get("source") == PROGRAM
+        }
+    )
+    if not keys:
+        return titles
+    found = subaddresses.own_program(account)
+    return {**titles, **{key: naming_of(subaddresses.program_title(found, key)) for key in keys}}
 
 
-def _listed(account: Account) -> tuple[list[dict[str, Any]], dict[str, str]]:
+def _listed(account: Account) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """The own records of `subscriptions list` and the titles of the subscriptions of other owners (`titles_of`)."""
     # a module, not its names: `subscriptions` imports this module for the line of `subscriptions list`
     from agent_platform import subscriptions  # noqa: PLC0415
 
     # the own records; of the shared ones their addresses, never their owners' names (owner order of 2026-12-23)
-    found = subscriptions.overview(account, named=False)
+    addresses: dict[str, object] = {}
+    found = subscriptions.overview(account, named=False, addresses=addresses)
     entries: list[dict[str, Any]] = found["subscriptions"]
     shared = [item for group in found["shared"] for item in group["subscriptions"]]
-    return entries, titles_of(account, shared)
+    opener = subaddresses.Opener(account)
+    titles = {
+        str(item["id"]): naming_of(
+            subaddresses.named(opener, str(item["id"]), addresses.get(str(item["id"])), item.get("owner_id"))
+        )
+        for item in shared
+    }
+    return entries, titles
 
 
 def _summary(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if args.sort not in SORTS:
         raise PlatformError("invalid_argument", reason="sort")
     entries, titles = _listed(account)
-    return overview(read(account, entries), entries, fable=args.fable, sort=args.sort, titles=titles)
+    answer = read(account, entries)
+    return overview(answer, entries, fable=args.fable, sort=args.sort, titles=program_titles(account, answer, titles))
 
 
 def _text(ms: int) -> str:
@@ -544,16 +589,16 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     since = until - seconds * 1000
     span = {"since": _text(since), "until": _text(until), "step": str(step)}
     entries, titles = _listed(account)
-    variant = _variant(read(account, entries, span), fable)
+    answer = read(account, entries, span)
+    variant = _variant(answer, fable)
+    titles = program_titles(account, answer, titles)
     course = variant.get("history")
     if not isinstance(course, dict):
         raise unverified("response_invalid")
     lines = [{**_line(line), "points": _points(course["x"], line["values"])} for line in course["lines"]]
     result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable, "lines": lines}
     if ahead:
-        items, by_id = {item["key"]: item for item in variant["subscriptions"]}, _named(entries)
-        for key, title in titles.items():
-            by_id[key] = {**by_id.get(key, {}), "title": title}
+        items, by_id = {item["key"]: item for item in variant["subscriptions"]}, _titled(_named(entries), titles)
         # the 7 days of the milestones, whatever the range: the answer has no axis to centre, unlike the page's chart
         # (its `ahead`, as long as the range; a written exception of `docs/platform/agent-parity.md`)
         preview = variant["preview"]

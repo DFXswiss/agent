@@ -6,18 +6,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
-from agent_platform import devicereq, subscriptions
+from agent_platform import devicereq, subaddresses, subscriptions
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.resign import Resigner
 from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
-from agent_runner.crypto.encoding import body_json, parse_json
+from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.state import ORG as LOG_ORG
+from agent_runner.crypto.subaddress import seal_address
 
 from .conftest import Tool, wait_for
 from .fakes.relay import opened, relay
@@ -290,6 +293,214 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
     assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
 
 
+def test_the_address_write_names_the_version_of_the_opened_header_never_the_newer_one_of_own_addresses(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2355: the real `overview` with `versions` against the hub double and really sealed own records
+    names the version of each opened record's signed header and its signature and leaves out one that does not
+    verify; `subaddresses.store` with that overview writes the header's version and the record's signature even where
+    `own_addresses` names a newer version."""
+    newer_record = sealed(hub, account, body(name="Newer"), version=3)
+    first_record = sealed(hub, account, body(name="First", email="first@example.com"))
+    newer, first = add(hub, account.id, newer_record), add(hub, account.id, first_record)
+    stranger = add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
+    opened_account = Account.open(Home.from_env(tool.env))
+    versions: dict[str, tuple[int, str]] = {}
+    listed = subscriptions.overview(opened_account, named=False, versions=versions)
+    assert {item["id"] for item in listed["subscriptions"]} == {newer, first, stranger}
+    assert versions == {newer: (3, newer_record["sig"]), first: (1, first_record["sig"])}
+    # the hub's `own_addresses` names version 5 of every record (a login stored it between the reads)
+    own = [{"id": rid, "kind": KIND, "version": 5, "sealed": [], "due": [ORG]} for rid in (newer, first, stranger)]
+    hub_call = opened_account.call
+    puts: list[tuple[str, Any]] = []
+
+    def call(method: str, path: str, sent: Any = None) -> Json:
+        if method == "PUT" and path.endswith("/addresses"):
+            puts.append((path.split("/")[3], sent))
+            return {"written": len(sent["addresses"])}
+        answer = hub_call(method, path, sent)
+        return {**answer, "own_addresses": own} if path == "/v1/me/subscriptions" else answer
+
+    monkeypatch.setattr(opened_account, "call", call)
+    # the organization's member key is no part of this test: each due organization gets the address as it is
+    monkeypatch.setattr(
+        subaddresses,
+        "_sealed",
+        lambda _account, _opener, _record, email, orgs: [{"org_id": org, "epoch": 1, "sealed": email} for org in orgs],
+    )
+    found = subaddresses.store(opened_account, type("Args", (), {"org": None})(), None)
+    assert found["written"] == [{"id": newer, "orgs": [ORG]}, {"id": first, "orgs": [ORG]}]
+    # the record that does not verify is never written
+    assert found["skipped"] == [{"id": stranger, "reason": "no_address"}]
+    assert puts == [
+        (newer, {"version": 3, "sig": newer_record["sig"], "addresses": [_written(ORG, "team@example.com")]}),
+        (first, {"version": 1, "sig": first_record["sig"], "addresses": [_written(ORG, "first@example.com")]}),
+    ]
+
+
+def _written(org: str, email: str) -> Json:
+    """An address as the stubbed `_sealed` of the address test writes it (the address as it is, epoch 1)."""
+    return {"org_id": org, "epoch": 1, "sealed": email}
+
+
+CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
+PROGRAM_KIND = "openai_subscription"
+CONTRACT_KINDS = (KIND, PROGRAM_KIND)
+KEYWORDS = ("type", "enum", "pattern", "maxLength", "maxItems", "minimum", "maximum")
+"""The keywords of the two credential contracts a body can break at any value; `minLength` and `minItems` only above
+0, `required` per field, `additionalProperties` when false and `uniqueItems` when true."""
+
+
+def _resolved(node: Json, schema: Json, common: Json) -> Json:
+    ref = node.get("$ref")
+    if ref is None:
+        return node
+    where, _, name = str(ref).partition("#/$defs/")
+    found: Json = (common if where else schema)["$defs"][name]
+    return {**found, **{key: value for key, value in node.items() if key != "$ref"}}
+
+
+def constraints(node: Json, schema: Json, common: Json, prefix: str = "") -> set[str]:
+    """Every constraint of a credential contract, named by its field path and keyword (`mailbox-imap_port-maximum`,
+    `required-email`, `additionalProperties`); the requirements of the branches of an `anyOf` are one (`required`),
+    as a body breaks them only all together."""
+    node = _resolved(node, schema, common)
+    if "anyOf" in node:
+        found: set[str] = set()
+        for branch in node["anyOf"]:
+            found |= constraints(branch, schema, common, prefix)
+        return {prefix + "required" if name.startswith(prefix + "required-") else name for name in found}
+    names = {prefix + key for key in KEYWORDS if key in node}
+    names |= {prefix + key for key in ("minLength", "minItems") if node.get(key, 0) > 0}
+    names |= {f"{prefix}required-{name}" for name in node.get("required", [])}
+    if node.get("additionalProperties") is False:
+        names.add(prefix + "additionalProperties")
+    if node.get("uniqueItems") is True:
+        names.add(prefix + "uniqueItems")
+    for name, child in node.get("properties", {}).items():
+        names |= constraints(child, schema, common, f"{prefix}{name}-")
+    if "items" in node:
+        names |= constraints(node["items"], schema, common, f"{prefix}items-")
+    return names
+
+
+def _fixtures() -> list[tuple[str, str, str]]:
+    return [
+        (kind, validity, path.stem)
+        for kind in CONTRACT_KINDS
+        for validity in ("invalid", "valid")
+        for path in sorted((CONTRACTS / "fixtures" / "credentials" / kind / validity).glob("*.json"))
+    ]
+
+
+def test_every_constraint_of_the_subscription_contracts_has_an_invalid_fixture() -> None:
+    """Second Review 2 of #2355 at 6daec3d: the writers' contract check is tested against every constraint of both
+    credential contracts, one invalid fixture named by each constraint (`constraints`), so a constraint the contract
+    gains fails here until it has its fixture."""
+    common = json.loads((CONTRACTS / "common.json").read_text(encoding="utf-8"))
+    for kind in CONTRACT_KINDS:
+        schema = json.loads((CONTRACTS / "credentials" / f"{kind}.json").read_text(encoding="utf-8"))
+        named = constraints(schema, schema, common)
+        stems = {path.stem for path in (CONTRACTS / "fixtures" / "credentials" / kind / "invalid").glob("*.json")}
+        assert named - stems == set(), kind
+        assert len(named) > 20, kind
+
+
+@pytest.mark.parametrize("case", [fixture for fixture in _fixtures() if fixture[0] == KIND], ids="-".join)
+def test_the_contract_check_decides_every_fixture_of_the_first_programs_contract(case: tuple[str, str, str]) -> None:
+    """Review 2 of #2355 at bc58158: the writers' tests below reach `contract_body` only for the bodies the opener's
+    lenient `valid_body` lets through, so its decision is checked directly on every fixture: each valid one passes,
+    each invalid one (one per constraint) fails."""
+    kind, validity, stem = case
+    content = json.loads((CONTRACTS / "fixtures" / "credentials" / kind / validity / f"{stem}.json").read_text())
+    assert subscriptions.contract_body(content) is (validity == "valid")
+
+
+def test_both_checks_refuse_a_use_that_repeats_an_organization() -> None:
+    """Review 2 of #2355 at dcc0ee5: `orgs` of `use` names each organization at most once (`uniqueItems`); the strict
+    `contract_body` refuses a repeated one like the opener's `valid_use`, also with `email` null, which would end a
+    stored address."""
+    org = "0190f000-0000-7000-8000-0000000000d1"
+    body = {"email": None, "kind": "setup_token", "use": {"pool": False, "orgs": [org, org]}}
+    assert (subscriptions.contract_body(body), subscriptions.valid_body(body)) == (False, False)
+
+
+def _sealed_as(owner: str, kind: str, content: object, key: bytes, user: User) -> Json:
+    fields = new_header(id=uuid7(), owner=owner, kind=kind, version=1, epoch=1, author=user.id, ts=now_ms_text())
+    return seal_credential(key, fields, body_json(content), user.identity.sig)
+
+
+@pytest.mark.parametrize("case", [(path, *fixture) for path in ("own", "org") for fixture in _fixtures()], ids="-".join)
+def test_the_address_writers_admit_only_a_record_its_contract_allows(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, case: tuple[str, str, str, str]
+) -> None:
+    """Second Review 2 of #2355 at 6daec3d: every fixture of both credential contracts, really sealed as the owner's
+    record and as an organization's, each with a stored address. An invalid body is never admitted to the writer
+    (`subscriptions.contract_body`, `credentials.valid_program_subscription`): nothing is written, the stored address
+    stays. A valid one is: its address is written, or, naming none, the stored one ends - bound to its version and
+    signature."""
+    path, kind, validity, stem = case
+    content = json.loads((CONTRACTS / "fixtures" / "credentials" / kind / validity / f"{stem}.json").read_text())
+    org_key = bytes(range(32))
+    if path == "own" and kind == KIND:
+        record_id = add(hub, account.id, sealed(hub, account, content))
+        record = state_of(hub).records[record_id]["record"]
+    else:
+        owner, key = (account.id, account.cred_keys[1]) if path == "own" else (ORG, org_key)
+        record = _sealed_as(owner, kind, content, key, account)
+        record_id = record["header"]["id"]
+    entry = {"id": record_id, "kind": kind, "version": 1, "sealed": [_written(ORG, "stored")], "due": []}
+    answer = {
+        "subscriptions": [],
+        "records": [{"id": record_id, "record": record}] if kind == KIND else [],
+        "program_records": [{"kind": kind, "record": record}] if kind == PROGRAM_KIND else [],
+        "addresses": [entry],
+    }
+    opened_account = Account.open(Home.from_env(tool.env))
+    hub_call = opened_account.call
+    puts: list[tuple[str, Any]] = []
+
+    def call(method: str, target: str, sent: Any = None) -> Json:
+        if method == "PUT" and target.endswith("/addresses"):
+            puts.append((target.split("/")[3], sent))
+            return {"written": len(sent["addresses"])}
+        if target == f"/v1/me/credentials/{PROGRAM_KIND}":
+            return {"record": record}
+        if target == f"/v1/orgs/{ORG}/subscriptions?records=sealed":
+            return answer
+        found = hub_call(method, target, sent)
+        return {**found, "own_addresses": [entry]} if target == "/v1/me/subscriptions" else found
+
+    # the verified log of the organization: the user its admin and a reader of its credential key, epoch 1
+    member = SimpleNamespace(sig=b64u_encode(account.identity.sig_public()))
+    state = SimpleNamespace(is_admin=lambda _user: True, epoch=lambda _scope, _id: 1, principals={account.id: member})
+
+    def readers(*_args: object) -> frozenset[str]:
+        return frozenset({account.id})
+
+    monkeypatch.setattr(opened_account, "call", call)
+    monkeypatch.setattr(opened_account, "org_log", lambda _org: SimpleNamespace(state=state))
+    monkeypatch.setattr(opened_account, "org_cred_keys", lambda _org: {1: org_key})
+    for module in ("agent_platform.reader", "agent_platform.subscriptions"):
+        monkeypatch.setattr(f"{module}.excluded", lambda _account, _log: frozenset())
+    for module in ("agent_runner.crypto.log.wraps", "agent_platform.subscriptions"):
+        monkeypatch.setattr(f"{module}.cred_readers", readers)
+    # the member keys are no part of this test: every admitted address goes to the organization as it is
+    monkeypatch.setattr(subaddresses, "_targets", lambda _opener, _entry, _email: [ORG])
+    monkeypatch.setattr(
+        subaddresses,
+        "_sealed",
+        lambda _account, _opener, _record, email, orgs: [_written(org, email) for org in orgs],
+    )
+    found = subaddresses.store(opened_account, type("Args", (), {"org": None if path == "own" else ORG})(), None)
+    if validity == "invalid":
+        assert (puts, found["written"]) == ([], [])
+        return
+    address = content.get("email") if kind == KIND else None
+    written = {"version": 1, "sig": record["sig"], "addresses": [{"org_id": ORG, "epoch": 1, "sealed": address}]}
+    assert puts == [(record_id, written)]
+
+
 def _window_use(tokens: int, measured: Json | None, estimated: float | None) -> Json:
     span = {"since": "2026-12-03T06:00:00.000Z", "until": "2026-12-03T09:30:00.000Z"}
     share = 0.5 if tokens else 0.0
@@ -297,8 +508,32 @@ def _window_use(tokens: int, measured: Json | None, estimated: float | None) -> 
             else 0, "token_share": share, "estimated_percent": estimated}  # fmt: skip
 
 
+def _missing(reason: str) -> Json:
+    """The hub's `address` of a row without one (ADR-1892 section 6c as amended)."""
+    return {"sealed": None, "missing": reason}
+
+
+def _sealed_for(tool: Tool, org: str, record: str, email: str, *, epoch: int | None = None) -> Json:
+    """The hub's `address` of a row: `email` sealed for `org` with its member key, as a writer stores it."""
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        current = opened.org_log(org).state.epoch(LOG_ORG, org)
+        key = opened.keys(org)[(LOG_ORG, org, current)]
+    finally:
+        opened.close()
+    text = seal_address(key, org_id=org, epoch=current, record_id=record, email=email)
+    return {"sealed": {"org_id": org, "epoch": current if epoch is None else epoch, "sealed": text}, "missing": None}
+
+
 def _shared_row(
-    record: str, reading: Json | None, *, pool: bool, mine: int = 0, org: str = ORG, owner: str | None = None
+    record: str,
+    reading: Json | None,
+    *,
+    pool: bool,
+    mine: int = 0,
+    org: str = ORG,
+    owner: str | None = None,
+    address: Json | None = None,
 ) -> Json:
     measured = None if reading is None else {"used_percent": 40.0, "resets_at": "2026-12-03T11:00:00.000Z",
                                              "fetched_at": "2026-12-03T09:00:00.000Z"}  # fmt: skip
@@ -315,6 +550,8 @@ def _shared_row(
             "week": _window_use(mine, None, None),
         },
         "tasks": [task] if mine else [],
+        # an older hub sends no address (`unloaded`)
+        **({} if address is None else {"address": address}),
     }
 
 
@@ -346,15 +583,22 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     measured = {key: value for key, value in reading(70.0).items() if key != "device_id"}
     roomy = {**measured, "windows": [{**measured["windows"][0], "used_percent": 20.0}]}
     state_of(hub).shared = [
-        _shared_row(pooled, measured, pool=True, mine=4000),
-        _shared_row(org_share, roomy, pool=False, org=acme, owner=bob.id),
-        _shared_row(unread, None, pool=False, org=acme, owner=bob.id),
+        _shared_row(pooled, measured, pool=True, mine=4000, address=_missing("outside")),
+        _shared_row(org_share, roomy, pool=False, org=acme, owner=bob.id, address=_missing("owner")),
+        _shared_row(unread, None, pool=False, org=acme, owner=bob.id, address=_missing("owner_login")),
         # usable through both organizations: listed once, under the first by ID, its use names both
         {
-            **_shared_row(both, measured, pool=False, org=acme, owner=bob.id),
+            **_shared_row(
+                both,
+                measured,
+                pool=False,
+                org=acme,
+                owner=bob.id,
+                address=_sealed_for(tool, acme, both, "both@example.com"),
+            ),
             "via": {"pool": True, "orgs": [beta, acme]},
         },
-        _shared_row(elsewhere, None, pool=False, org=beta, owner=stranger),
+        _shared_row(elsewhere, None, pool=False, org=beta, owner=stranger, address=_missing("owner")),
     ]
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
@@ -362,29 +606,31 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     assert _ids(listed) == [(acme, [org_share, both, unread]), (beta, [elsewhere]), (None, [pooled])]
     assert [group["org"] for group in listed["shared"]] == ["Acme", "Beta", None]
     (first, middle, third), (other,), (second,) = (group["subscriptions"] for group in listed["shared"])
-    # never an owner's member name (owner order of 2026-12-23): the owner's ID and the title - its address sealed for
-    # the members, else that it is not stored yet, with the ID (none is stored in this world; no step while the writes
-    # are stopped)
-    assert (first["owner_id"], first["address_missing"], middle["address_missing"], "owner" in first) == (
+    # never an owner's member name (owner order of 2026-12-23): the owner's ID and the title - the address the hub
+    # returns with the row opened with the organization's member key, else the hub's reason with the ID and the repair
+    assert (first["owner_id"], first["address_missing"], third["address_missing"], "owner" in first) == (
         bob.id,
-        "person",
-        "person",
+        "owner",
+        "owner_login",
         False,
     )
-    assert first["title"] == f"Address not stored yet (subscription {org_share}) - a coming change stores it."
+    assert first["title"] == (
+        f"Address not stored yet (subscription {org_share}) - the person who owns the subscription runs"
+        " `agent-platform subscriptions addresses` or opens “My subscriptions”, which stores it for the members."
+    )
+    assert (middle["title"], "address_missing" in middle) == ("both@example.com", False)
     assert middle["use"] == {"pool": True, "orgs": [beta, acme]}
-    # the operator's pool names nobody; the operator is a member of none of the user's organizations here, so nobody
-    # can store its address there (Review 1 of pull request 2260, D3); while the writes are stopped its row names no
-    # step, only that the address is not stored yet
+    # the operator's pool names nobody; the hub says that no operator is a member of the user's organizations, so
+    # nobody can store its address there - the step that works is an admin's invitation (Review 1 of #2260, D3)
     assert (other["owner_id"], other["address_missing"], second["owner_id"], second["address_missing"]) == (
         stranger,
-        "person",
+        "owner",
         None,
         "outside",
     )
+    assert "sealed" not in str(listed)  # the sealed address is opened, never shown
     assert (second["label"], second["use"]) == (f"shared-{pooled[-8:]}", {"pool": True, "orgs": []})
-    assert (second["week_percent"], second["state"]["usable"]) == (70.0, True)
-    assert "device_id" not in second
+    assert (second["week_percent"], second["state"]["usable"], "device_id" in second) == (70.0, True, False)
     assert (second["mine"]["five_hour"]["tokens"], second["mine"]["five_hour"]["estimated_percent"]) == (4000, 20.0)
     assert len(second["tasks"]) == 1
     assert (third["measured_at"], third["state"], third["tasks"]) == (None, None, [])
@@ -393,12 +639,12 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     # the hub's bound of sessions cut the tasks (ADR-086 section 2): said per subscription
     state_of(hub).shared = [{**_shared_row(pooled, None, pool=True), "tasks_truncated": True}]
     assert tool.run("subscriptions", "list")[1]["shared"][0]["subscriptions"][0]["tasks_truncated"] is True
-    # an older hub names no owner: the groups stay, nobody is named
+    # an older hub names no owner and no address: the groups stay, nobody is named, the address is not loaded
     state_of(hub).shared = [_shared_row(org_share, roomy, pool=False, org=acme), _shared_row(pooled, None, pool=True)]
     older = tool.run("subscriptions", "list")[1]
     assert _ids(older) == [(acme, [org_share]), (None, [pooled])]
     older_entry = older["shared"][0]["subscriptions"][0]
-    assert (older_entry["owner_id"], older_entry["address_missing"]) == (None, "outside")
+    assert (older_entry["owner_id"], older_entry["address_missing"]) == (None, "unloaded")
     # only shared ones: no own record is opened
     del state_of(hub).records[own]
     assert _ids(tool.run("subscriptions", "list")[1]) == [(acme, [org_share]), (None, [pooled])]
@@ -453,6 +699,22 @@ def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_brea
         (bob.id, False, False),
         (bob.id, False, False),
     ]
+    # an address sealed under an epoch whose member key the user does not hold is not loaded, one that does not open
+    # with the key cannot be opened - never "not stored" (D8 of Review 1 of #2260); an organization whose names cannot
+    # be read leaves its group unnamed; the list stands
+    foreign = _sealed_for(tool, acme, one, "one@example.com")
+    foreign["sealed"]["sealed"] = _sealed_for(tool, acme, two, "two@example.com")["sealed"]["sealed"]
+    state_of(hub).shared = [
+        _shared_row(one, None, pool=False, org=acme, owner=bob.id, address=foreign),
+        _shared_row(
+            two,
+            None,
+            pool=False,
+            org=beta,
+            owner=bob.id,
+            address=_sealed_for(tool, beta, two, "t@example.com", epoch=9),
+        ),
+    ]
     original = hub.r_events
 
     def refused(request: Request, body: Any, scope: str) -> tuple[int, Any]:
@@ -463,10 +725,8 @@ def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_brea
     hub.restore("r_events")
     assert code == 0, partly
     assert [group["org"] for group in partly["shared"]] == ["Acme", None]
-    # an organization whose events cannot be read names no address of it: the titles say that the address is not
-    # loaded (a person's share could stand in it; never "not stored", D8 of Review 1 of pull request 2260), the list
-    # stands
-    assert [entry["address_missing"] for entry in _entries(partly)] == ["unloaded", "unloaded"]
+    assert [entry["address_missing"] for entry in _entries(partly)] == ["unopened", "unloaded"]
+    assert _entries(partly)[0]["title"].startswith(f"Address cannot be opened (subscription {one}) - run the command")
 
 
 def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(

@@ -36,6 +36,10 @@ its pointer; a malformed path value, an unknown organization, a non-member or an
 `404 not_found`. Each read route, the ignore list included (label `ignores`), observes the time of its read in
 `agent_hub.pulls.metrics.READ_SECONDS`.
 
+While the switch `pull_records` is on, the answer of one pull request also holds the counts of its records and its
+records at the head (`counts`, `head_records`, `agent_hub.records.store.pull_extension`, read in the same
+transaction); off, the answer is the one before. The routes of the records themselves are `agent_hub.records.routes`.
+
 Each read is the caller's: the pull requests the caller ignores (ADR-1035 amendment 1, `agent_hub.pulls.ignores`) are
 left out (`ignored=0`, the default) or listed alone (`ignored=1`) - in the list and the feed; the summary leaves them
 out of its counts and names how many it left out.
@@ -67,6 +71,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import every, frames, history, ignores, overview, read, sync
 from agent_hub.pulls.metrics import READ_SECONDS
+from agent_hub.records import store as records_store
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -189,7 +194,14 @@ def _audit(connection: Any, *, user: UUID, action: str, org: UUID, row: ignores.
 
 @router.get("/v1/orgs/{org}/pulls/summary", auth="browser", right="org:member", read_resource="org.pulls_summary")
 async def get_summary(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
-    return await _read(context, principal, org, "summary", read.summary)
+    decides = context.config.features.enabled(features.RECORDS_DECIDE)
+    return await _read(
+        context,
+        principal,
+        org,
+        "summary",
+        lambda connection, org_id, user: read.summary(connection, org_id, user, records=decides),
+    )
 
 
 @router.get("/v1/orgs/{org}/pulls", auth="browser", right="org:member", read_resource="org.pulls")
@@ -221,8 +233,13 @@ async def get_pulls(
         ignored=_flag("ignored", ignored) is True,
         after=_id("after", after),
     )
+    decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
-        context, principal, org, "pulls", lambda connection, org_id, user: read.pulls(connection, org_id, user, found)
+        context,
+        principal,
+        org,
+        "pulls",
+        lambda connection, org_id, user: read.pulls(connection, org_id, user, found, records=decides),
     )
 
 
@@ -402,13 +419,13 @@ async def get_open_all(
         sort=_choice("sort", sort, every.SORTS) or "newest",
         after=_id("after", after),
     )
-    now = context.clock()
+    now, decides = context.clock(), context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
         context,
         principal,
         org,
         "open_all",
-        lambda connection, org_id, user: every.open_all(connection, org_id, user, found, now=now),
+        lambda connection, org_id, user: every.open_all(connection, org_id, user, found, now=now, records=decides),
     )
 
 
@@ -493,10 +510,20 @@ async def get_pull(
     full_name, wanted = f"{owner}/{name}".lower(), int(number)
     switches = context.config.features
     decision = switches.enabled(features.PULL_DECISION_READ) and switches.enabled(features.E93_AGENT_DB_AUTHORITY)
-    return await _read(
-        context,
-        principal,
-        org,
-        "pull",
-        lambda connection, org_id, user: read.pull(connection, org_id, user, full_name, wanted, decision=decision),
-    )
+    records = switches.enabled(features.PULL_RECORDS)
+    decides = switches.enabled(features.RECORDS_DECIDE)
+
+    def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
+        found = read.pull(connection, org_id, user, full_name, wanted, decision=decision, records=decides)
+        if not records:
+            return found
+        # pull request records, only while the switch is on: the counts and the records at exactly the head this read
+        # returned, never a head read again (a push between the two statements)
+        head = str(found["head_sha"])
+        return found | records_store.pull_extension(connection, org_id, full_name, wanted, head=head)
+
+    return await _read(context, principal, org, "pull", work)
+
+
+read_route = _read
+"""The read of a route of the core pull requests (`_read`) for the record routes of `agent_hub.records.routes`."""

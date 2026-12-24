@@ -10,7 +10,8 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 
 ## Device state
 - `early_stop_rule_version`: the version of the hub's rule, only while the switch is on; a runner that holds another version fetches the rule once and hands it to the main sessions it starts from then on.
-- Absent from an older hub and while the switch is off: the runner then holds and hands no rule, and no case is reported.
+- Absent from an older hub and while the switch is off: the runner then holds and hands no rule to a session it starts from then on.
+  A session it started with the rule before keeps it until its next start and still reports its early stops, and the hub still stores such a case while the switch is off; it only decides and lists nothing (section "Compatibility").
 
 ## Guest (change `WORK-THROUGH`)
 - The one guest change of #2194, shared with `QUESTION-RULE.md` (`src/agent_guest/contract_changes/WORK-THROUGH.json`): one guest version step.
@@ -20,15 +21,31 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 - At the end of a turn of a main session (`Stop`, never `StopFailure`) whose scope is `work` and whose final text the moved-target rule did not match, the guest reads the closing sentences of the final text (as many as the rule's `closing_sentences`, a question only in its `question_sentences`; the guest holds only physical bounds), without the lines that hand a point to a person
   (`Open for a person: <what> | <why only a person can do it> | <link or command>`) or name other work worth doing that the task does not ask for (`Other work worth doing: <what>`), and journals `session.state idle` with `early_stop {rule, cause}` (`question`, `announced`, `open`); never the text.
 - The rule's pattern `negated` also takes out a negation of a step (also "ich werde nicht"), open work named as finished, a status line whose value is none and the closing courtesies it knows, so none of them is an early stop; a real question stays one.
+  A finished statement is taken out in the listed forms.
+  A verb-first form is not taken out after a negation directly before its verb (not, n't, never, yet) or with but, except or besides between its verb and the open work.
+  The negation guard (`_EN_NOT`) applies to every verb-first form, also to the verbs the rule held before #2310, so "I have not addressed the remaining points." and "I have not removed the TODO." are open work; before #2310 they were read as finished.
+  A partial result worded otherwise (a quantifier such as some, most, only, not all; an exception after the open work; the German forms; the plural TODOs) is read as finished and the turn is not continued, as on develop.
+  So "I have not finished the TODO", "we haven't implemented the TODO yet" and "finished everything but the TODO" stay open work, while "fixed most of the remaining items", "removed the TODO but kept the test", "ich habe alles ausser dem TODO entfernt" and "not all TODOs are done yet" are read as finished.
 - The answer-only scope is strict: the pattern `only` matches an instruction only when no clause of it asks for work; when unsure, the instruction is one of work.
-  The recognised answer-only classes are (1) a question sentence that is no request for work, (2) a request whose verb asks for an answer, (3) a stop that ends its clause, (4) only/just with answer, explain, plan, review or read, (5) a plan request, (6) a ban of all change or work; everything else is work.
+  The recognised answer-only classes are (1) a question sentence that is no request for work, (2) a request or an imperative whose verb asks for an answer, (3) a stop that ends its clause, (4) only/just with answer, explain, plan, review or read, (5) a plan request, also in a request form, (6) a ban of all change or work; everything else is work.
   A question sentence counts as a request for work only in the listed request forms: "can/could/would/will you", "would you mind / do you mind / would you be able to", "kannst/könntest/würdest/magst du", a tag question after an imperative (tags: ok, okay, alright, please, bitte, ja), a work clause after "then/dann/danach/anschliessend", and a German verb in the second person with "du" or "ihr".
   That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`) and no verb that asks for an answer.
   A request form counts as work when any of its coordinated verbs asks for work.
-  In German, where the verb comes last, a request with a verb that asks for an answer followed by "und" or "sowie" counts as work even when the coordinated part asks for an answer as well.
-  Inside a request form, a part joined with "and", "plus" or "also" counts as work unless it opens with a word that asks for none, so an answer request that joins two nouns or adjectives ("the difference between merge and rebase") is read as work - the cheap direction.
+  In German, where the verb comes last, a request with a verb that asks for an answer counts as work when "und", "sowie", "oder" or "aber" joins another part to it, before or after that verb, even when that part asks for an answer as well.
+  A request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks for no work, also with an inflected verb ("would you mind making a plan?") and without a question mark ("kannst du einen Plan machen.").
+  A plan request counts only where the plan ends after the word "plan" - a punctuation mark, the end, or a word such as "for", "to", "first", "zur" or "und" - so "plan" as the first part of a name of work ("create a plan validator") is work, and so is a plan request worded with another word after "plan".
+  Outside a request form, a clause that opens with an imperative verb which is not in the narrow class (2) is work, unless only/just makes it class (4); so "describe", "show", "answer" and "clarify" open work there, also after a question ("why does the test fail? describe it.", answer-only before #2310), while inside a request form they still ask for none.
+  Class (4) names exactly these verbs, "analyze" and "prüfen" counting as review: every other verb after only/just/nur ("just check the build", "nur auflisten") is work.
+  Outside a request form, "or" and "oder" join a clause as "and" and "und" do ("explain the failure or fix it" is work), and an auxiliary ("do", "have", "hat") asks for no work only before a subject or a negation ("then do it" is work).
+  A work clause that follows a condition without punctuation - "and if needed fix it", "If so merge it", "und falls nötig behebe ihn" - is not recognised; this leans to answer-only.
+  A work clause that opens with a preposition or a time word - "and after that fix it", "and for now revert the commit", "und nach dem Merge behebe es" - is not recognised; this leans to answer-only, as before version 3.
+  Inside a request form, a part joined with "and", "plus", "also", "or" or "but" counts as work unless it opens with a word that asks for none.
+  So an answer request that joins two nouns, adjectives or verbs with one of the conjunctions (und, sowie, oder, aber; and, plus, also, or, but) is read as work - the cheap direction: "the difference between merge and rebase", "whether it fails or passes".
   A request for work worded as another kind of question (for example in the third person or the passive: "Is someone going to fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
-  This is the one place where the rule leans to answer-only, because every question would otherwise count as work.
+  This is one of the places where the rule leans to answer-only, because every question would otherwise count as work; another is a work clause after a condition or a preposition or time word (above).
+  The third is an imperative of class (2): only "explain", "erklär", "erkläre", "erklärt", "erklären" and "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one.
+  A noun or adjective of these stems ("Erklärung", "erklärende Kommentare"), a compound ("Explain-Plan") and the database command "explain analyze" are work, as are "answer", "clarify" and "tell me when", while such an imperative that names a document to write ("explain the flag in the README") is still read as an answer.
+  Inside a request form every German answer verb asks for an answer only in its verb forms, never as a noun, an adjective, a participle-adjective or a compound that begins with its stem, so "Kannst du die Erklärung im README ergänzen?" and "Kannst du den Vorschlag umsetzen?" are work (#2335, `EARLY-STOP-RULE-3.md`; #2454, `EARLY-STOP-RULE-4.md`, which names the forms and the limits).
   Outside a question, a clause asks for work unless its opening word is known to ask for none.
   Reading work as answer-only would silently switch the check off for it, while the other error costs at most two audited continuations.
 - The three causes keep their precision and do not chase every phrasing: the detection reads the phrase classes ADR-2194 decision 7 lists, in English and German, not meaning, and another wording is no early stop.
@@ -39,6 +56,7 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 ## Outbox: audit `session.stopped_early`
 - `{rule, cause, at}`: the rule's version and kind the guest named, and the device time of the `idle` transition of that turn end, which the runner enqueues before the report in the same transaction; for a main session's normal turn end; the runner only carries it.
 - The hub stores the case in `hub.early_stop_event` (append-only) with the pushing device (`device_id` of the `found` row), on which the session runs, bound to exactly the `idle` transition of that time among the session's newest `TURN_SCAN_LIMIT` (64) transitions; a report whose turn end it does not find stores nothing.
+  Since #2335 a second `idle` transition of the same millisecond also beyond those 64 binds no case: the hub reads at most two such rows over all of the session's transitions (index `session_transition_idle`, `EARLY-STOP-TURN.md`).
 - One case per turn end of a session (the unique index `early_stop_event_turn`): a report sent again, also under a new outbox sequence, stores nothing.
 - A version of the rule the hub never wrote (`agent_hub.earlystop.rule.VERSIONS`) or an unknown kind is refused `request_invalid`; an older hub refuses the item (`outbox.rejected`), and nothing else changes.
 
@@ -51,6 +69,9 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
   no legitimate reason (`legitimate`: the moved-target check's - a question, approval or person request since the person's prompt, a booked completion or verdict since the turn began, a running test, a subagent at work - an operation of the session that has not ended, and a task the task captured with `person.request` that is not closed, also one of an earlier instruction);
   an instruction of a person to count from - a delivered prompt, or text a person typed into the pane (`typed_prompt`) - (`no_person`); fewer than two continuations since that instruction (`limit`, with the count); after a continuation, an operation the session started since (`no_progress`, with the count).
 - The decisions of one session's cases run one after the other under the session's transaction lock (`agent_hub.earlystop.store.SESSION_LOCK`), so the bound holds also for two decisions at the same time.
+  The lock is tried and never waited for (#2335, ADR-2194 point 17): a decision that finds it held reads and writes nothing, and a later pass of the job decides the case.
+  The job notes such a case in its memory, at most `agent_hub.earlystop.jobs.NOTED_MAX` (50), and its next pass decides the noted cases still undecided first, by their IDs and whatever their age (ADR-2194 point 18).
+  Limits: a case skipped while the note is full, or noted before a restart of the hub, is decided only by a scan inside the job's two-hour window.
 - Else `ordered` with the count; the device gets the hint `notice_now`.
 - Audit `session.early_stop {case_id, step, reason, answers}` for every decision (`ordered` names the cause as its reason) and for the delivery.
 
@@ -59,6 +80,7 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 - The listing reads again what the decision read for `paused` and `stopped`: a session held by urgency, stopped by a person or whose last turn a person interrupted since the decision is listed nothing.
 - `line` is the hub's own sentence after the platform's prefix (`agent_hub.earlystop.texts.LINE`): an instruction of the platform, not of a person.
 - The device hands it only to a session that is `idle`, never resumed from `suspended` for it, and only while, under the session's delivery lock, the session is still idle at the same turn and no instruction of a person waits (`IDLE_ONLY`); a waiting instruction is not handed first and followed by it, and it reports a lost delivery again (`REPORT_UNLISTED`), as for the kind `moved_target`.
+  Since #2335 a guest of `WORK-THROUGH-HANDOVER` accepts it only while that turn is still the session's newest, and the device reports the outcome of that acceptance (`WORK-THROUGH-HANDOVER.md`); an older guest's registration stays the outcome.
 
 ## Runner version
 - One raise file, `runner_raises/ADR-2194.json` in `agent_runner` and the same bytes in `agent_hub`, kind `rule` (ADR-1299, amendment of 2026-12-22); `MINIMUM` stays as it is (ADR-1932).

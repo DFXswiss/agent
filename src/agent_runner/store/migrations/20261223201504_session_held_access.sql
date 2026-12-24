@@ -1,0 +1,12 @@
+-- 20261223201504_session_held_access: the access kind of the credential the session's guest may hold, kept with its holder (ADR-1882 amendment)
+-- requires: 20261223180457_session_held_holder
+--
+-- `runner.session.held_access`: the access kind (`subscription`, `api_key`, `platform`) of the credential
+-- `held_holder` names, written in the same statement as `held_holder` (`model.access.keep_held`). A subagent's gateway
+-- switches between `subscription` and `api_key` of the same owner in place (`model.gateways._other_kind`): the holder
+-- stays `owner:<owner ID>`, only the kind changes, so the write-ahead of that delivery (`model.access.before_delivery`)
+-- keeps the holder and sets the kind NULL until the guest confirmed it. NULL: not known - before a confirmed delivery
+-- of another kind, while the holder is not known, for an empty holder and for a session provisioned before this
+-- migration; the purge of a deleted record then decides a subagent on both kinds of its gateway
+-- (`model.gateways._kinds_now`). It never holds a secret.
+ALTER TABLE runner.session ADD COLUMN held_access text NULL CHECK (char_length(held_access) <= 40);

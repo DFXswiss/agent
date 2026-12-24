@@ -7,18 +7,24 @@
 // the provider's check for humans is shown here and the admin's click goes to the device, `SubscriptionLogin` with
 // `org`) and "Own mailbox" (set, replace, remove and check it, `SubscriptionMailbox` with `org`). A key that waits for
 // its rotation says so with the command that rotates it; the logins go on meanwhile. Nobody but an active admin sees
-// anything of it. On the landing page at most `limit` rows, then "Show all" to the full list of the waiting ones, where
-// every row stands in a windowed list with the page's search and order and its count line (calm pages C4).
+// anything of it. The admin's writes of the members' addresses (`syncOrgAddresses`) are counted per kind with the step
+// above the rows (`AddressOutcomes`), and each record whose address was not stored says why on its own row
+// (`AddressNote`): a waiting one on its row, any other one on a row of its own after the waiting ones, titled by the
+// address its opened record names, without actions. On the landing page at most `limit` rows, then "Show all" to the
+// full list, where every row stands in a windowed list with the page's search and order and its count line (calm
+// pages C4).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
+import { type AddressOutcome, type OpenedAddress, reloadAfter } from '../../core/subscriptions/addresses';
 import {
   adminOrgIds,
   loadOrgSubscriptions,
   type OrgSubscriptionRow,
   type OrgSubscriptions as Loaded,
   orgWaiting,
+  syncOrgAddresses,
 } from '../../core/subscriptions/orgs';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
@@ -30,6 +36,7 @@ import { type RowProps, WindowedList } from '../lists/WindowedList';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { type AddressIssue, AddressNote, AddressOutcomes, notesById } from './AddressOutcomes';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
 import { useTexts } from './texts';
@@ -39,7 +46,13 @@ import '../../core/i18n/lazy/subscriptions';
 
 type OrgState =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly found: Loaded }
+  | {
+      readonly kind: 'ready';
+      readonly found: Loaded;
+      readonly addresses: readonly AddressOutcome[];
+      /** The records the address writes opened (`syncOrgAddresses`), by ID. */
+      readonly opened: ReadonlyMap<string, OpenedAddress>;
+    }
   | { readonly kind: 'error'; readonly code: string };
 
 /** What runs on one row now: its login (a new one on every click) or its mailbox form. */
@@ -65,7 +78,23 @@ function useOrgSubscriptions(orgs: readonly string[]): {
     let current = true;
     for (const org of orgs) {
       loadOrgSubscriptions(app.tasks, org).then(
-        (found) => current && setStates((before) => new Map(before).set(org, { kind: 'ready', found })),
+        (found) => {
+          if (!current) return;
+          setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses: [], opened: new Map() }));
+          // the members' addresses of the organization's records from the same answer (`syncOrgAddresses`, ADR-1892
+          // section 6c): written in the background, only while this read is still the newest of the page; a write the
+          // hub refused as stale (a login stored a newer version meanwhile) reads the organizations again, every other
+          // record that was not stored is counted in its organization's section with the step and says why on its row
+          const opened = new Map<string, OpenedAddress>();
+          void syncOrgAddresses(app.tasks, found, () => current, opened).then(
+            (addresses) => {
+              if (!current) return;
+              setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses, opened }));
+              if (reloadAfter(addresses)) reload();
+            },
+            () => undefined,
+          );
+        },
         (error: unknown) =>
           current && setStates((before) => new Map(before).set(org, { kind: 'error', code: requestErrorCode(error) })),
       );
@@ -73,7 +102,7 @@ function useOrgSubscriptions(orgs: readonly string[]): {
     return () => {
       current = false;
     };
-  }, [app, orgs, round]);
+  }, [app, orgs, round, reload]);
   return { states, reload };
 }
 
@@ -84,6 +113,11 @@ interface Entry {
   readonly open: Open;
   readonly onOpen: (key: string, what: 'login' | 'mailbox') => void;
   readonly onChanged: () => void;
+  /** Why the admin's write could not store its address for the members (`AddressNote`), empty when it could. */
+  readonly issues: readonly AddressIssue[];
+  /** The row waits for an admin (the hub's set): it has "Log in now" and "Own mailbox". A row only there for its
+   *  address has none - the page read nothing of it beyond the address. */
+  readonly waits: boolean;
 }
 
 const entryKey = (entry: Entry): string => entry.row.key;
@@ -93,18 +127,17 @@ function EntryRow({ item }: RowProps<Entry>) {
   return <Row {...item} />;
 }
 
-function Row({ row, now, open, onOpen, onChanged }: Entry) {
+function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
   const { t } = useI18n();
-  const { missingText } = useTexts();
+  const { recordTitle } = useTexts();
   const reason = useReason();
   const running = open !== null && open.key === row.key ? open : null;
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
   const toggleLogin = () => onOpen(row.key, 'login');
   const toggleMailbox = () => onOpen(row.key, 'mailbox');
-  // titled with its e-mail address like every subscription (owner order of 2026-12-23), its own name as second line;
-  // one that did not open or names none says so with its ID
-  const title =
-    row.email ?? missingText(row.code !== null ? 'unverifiable' : 'none', row.key, { code: row.code ?? '' });
+  // titled with its e-mail address by the one naming rule of every subscription (`recordTitle` of `texts.ts`, the twin
+  // of `orgsubs.py`), its own name as second line; one that did not open or names none says why with its ID
+  const title = recordTitle(row.key, row.email, row.code);
   return (
     <div className="flex flex-col gap-2 px-4 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
@@ -123,19 +156,22 @@ function Row({ row, now, open, onOpen, onChanged }: Entry) {
         )}
         {row.need !== null && <TimeLabel at={row.need.since} now={now} testId="orgsubs.row.since" />}
       </div>
+      <AddressNote id={row.key} issues={issues} testId="orgsubs.row.address" />
       {row.code !== null ? (
         <p className="text-gray-700" data-testid="orgsubs.row.unopened" data-code={row.code}>
           {t('subscription-login.org.unopened', { reason: reason(row.code) })}
         </p>
       ) : (
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
-            {t('subscription-login.login-now')}
-          </button>
-          <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
-            {t('subscription-login.org.mailbox')}
-          </button>
-        </div>
+        waits && (
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
+              {t('subscription-login.login-now')}
+            </button>
+            <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
+              {t('subscription-login.org.mailbox')}
+            </button>
+          </div>
+        )
       )}
       {running?.what === 'login' && (
         <SubscriptionLogin
@@ -231,6 +267,22 @@ function FullList({
   );
 }
 
+/** The row of a record that waits for nothing but whose address the admin's write could not store (`OrgSection`):
+ *  titled by the address its opened record names (`recordTitle`), or saying that it did not open here. */
+function addressRow(org: string, key: string, opened: OpenedAddress | undefined): OrgSubscriptionRow {
+  return {
+    key,
+    org,
+    name: null,
+    email: opened?.email ?? null,
+    mailbox: null,
+    token: false,
+    need: null,
+    reading: null,
+    code: opened === undefined ? 'unverifiable' : null,
+  };
+}
+
 function OrgSection({
   state,
   org,
@@ -259,10 +311,27 @@ function OrgSection({
         {t('subscription-login.org.load-failed', { reason: reason(state.code) })}
       </p>
     );
-  const waiting = orgWaiting(state.found);
+  // the hub's waiting ones, then each record whose address the admin's write could not store for the members and that
+  // waits for nothing: its own row says why (`AddressNote`), titled by the address its opened record names, or saying
+  // that it did not open
+  const asking = orgWaiting(state.found);
+  const notes = notesById(state.addresses);
+  const named = new Set(asking.map((row) => row.key));
+  const waiting = [
+    ...asking,
+    ...[...notes.keys()].filter((id) => !named.has(id)).map((id) => addressRow(org, id, state.opened.get(id))),
+  ];
   if (waiting.length === 0 && !state.found.rotationDue) return null;
   const shown = waiting.slice(0, limit);
-  const entry = (row: OrgSubscriptionRow): Entry => ({ row, now, open, onOpen, onChanged });
+  const entry = (row: OrgSubscriptionRow): Entry => ({
+    row,
+    now,
+    open,
+    onOpen,
+    onChanged,
+    issues: notes.get(row.key) ?? [],
+    waits: named.has(row.key),
+  });
   return (
     <section
       className="flex flex-col gap-2 rounded-lg border border-red-200 bg-white"
@@ -286,6 +355,7 @@ function OrgSection({
           />
         </div>
       )}
+      <AddressOutcomes outcomes={state.addresses} testId="orgsubs.addresses" />
       {view !== null && waiting.length > 0 && <FullList org={org} waiting={waiting} view={view} entry={entry} />}
       {view === null && shown.length > 0 && (
         <ul className="flex flex-col divide-y divide-gray-100" data-testid="orgsubs.list">

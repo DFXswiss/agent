@@ -1,22 +1,21 @@
-// U-WEB-ui-subscriptions (owner order of 2026-12-23: "bei all diesen abos muss die email addresse des abos stehen.
-// 'name nocht nicht bekannt' ist nicht erlaubt"; ADR-1892 amendment of 2026-12-23): the one name of a subscription
-// (`subscriptionNames` of `texts.ts`) for every kind of row - one the organization owns, one a person shares, one of
-// the operator's pool, an own record, the second program's login, a token file - as an admin and as a plain member
-// sees it: its e-mail address, sealed for the members by whoever may open the record; where none can be shown, exactly
-// that with the ID - while no address is written, another owner's subscription says that it is not stored yet and a
-// coming change stores it, a pool's where the operator is no member says why it cannot be stored there, and the second
-// program's login only that it is not stored -, never a person's name or "Name not known yet". A member of another organization reads none of it. Every address is
-// invented (example.com).
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
+// U-WEB-ui-subscriptions (owner order of 2026-12-23: every subscription shows its e-mail address, a placeholder name
+// is not allowed; ADR-1892 section 6c as amended on 2026-12-23): the one name of a
+// subscription (`subscriptionNames` of `texts.ts`) for every kind of row - one the organization owns, one a person
+// shares, one of the operator's pool, an own record, the second program's login, a token file - as a plain member sees
+// it: its e-mail address, which the hub returns with the row sealed for the reader's organization and the load opens
+// with that organization's member key; where none can be shown, exactly why with the ID and the step that repairs it,
+// never a person's name or "Name not known yet". A sealed address opens only for its organization, epoch and record.
+// Every address is invented (example.com).
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { HubError } from '../../src/core/net/signedFetch';
-import type { Store } from '../../src/core/store';
-import { setProfile } from '../../src/core/store/slices/me';
+import { Secret } from '../../src/core/crypto/secret';
+import { sealAddress } from '../../src/core/crypto/subaddress';
 import { setPhase } from '../../src/core/store/slices/session';
-import type { SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
+import { hubAddress, type RowAddress } from '../../src/core/subscriptions/addresses';
+import { openSharedAddresses, sharedRows, type SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
 import { useTexts } from '../../src/ui/subscriptions/texts';
 import { credWorld } from '../core/credentials/world';
-import { addresses } from './addresses-world';
+import { missingAddress, sealedAddress, type WireAddress } from './addresses-world';
 import { mount } from './chat-world';
 
 const ORG_OWNED = '0190f000-0000-7000-8000-000000000b01';
@@ -24,6 +23,7 @@ const PERSON_SHARE = '0190f000-0000-7000-8000-000000000b02';
 const POOLED = '0190f000-0000-7000-8000-000000000b03';
 const OWN = '0190f000-0000-7000-8000-000000000b04';
 const PROGRAM = '0190f000-0000-7000-8000-000000000b05';
+const CLEARED = '0190f000-0000-7000-8000-000000000b06';
 const OTHER_ORG = '0190f000-0000-7000-8000-000000000bf0';
 
 const base = {
@@ -41,13 +41,17 @@ const base = {
   mailbox: false,
 } as const;
 
-const shared = (key: string, owner: string | null, orgs: readonly string[]): SubscriptionRow => ({
-  ...base,
-  key,
-  source: 'shared',
-  use: { pool: owner === null, orgs },
-  shared: { owner },
+/** A shared row of the list as the hub returns it (`sharedRows`), with its address. */
+const item = (id: string, owner: string | null, orgs: readonly string[], address: WireAddress | undefined) => ({
+  id,
+  owner_id: owner,
+  via: { pool: owner === null, orgs },
+  reading: null,
+  ...(address === undefined ? {} : { address }),
 });
+
+const program = (address: RowAddress | undefined): SubscriptionRow =>
+  ({ ...base, key: PROGRAM, provider: 'openai', source: 'program', use: 'own', program: address }) as SubscriptionRow;
 
 function Titles({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
   const { title, detail } = useTexts();
@@ -63,200 +67,194 @@ function Titles({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
   );
 }
 
-/** The verified platform log of the store with `operator` the one holder of the platform role `operator`. */
-function withOperator(store: Store, operator: string): void {
-  store.update('orgs', (orgs) => {
-    const platform = orgs.platform!;
-    const state = new Proxy(platform.state, {
-      get(target, key) {
-        if (key === 'hasRole') return (user: string, role: string) => user === operator && role === 'operator';
-        const value: unknown = Reflect.get(target, key);
-        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-      },
-    });
-    return { ...orgs, platform: { ...platform, state } };
-  });
-}
-
 const titleOf = (key: string) =>
-  screen.getAllByTestId('title').find((item) => item.dataset.key === key)!.firstChild!.textContent;
+  screen.getAllByTestId('title').find((node) => node.dataset.key === key)!.firstChild!.textContent;
 
 afterEach(cleanup);
 
 describe('the one name of every subscription', () => {
-  it('titles the rows of a plain member with the addresses the right authors sealed', async () => {
+  it('titles the rows of a plain member with the addresses their rows carry, opened with the member key', async () => {
     // the reader is a plain member (bob); ada is the organization's admin
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
-    const owner = t.ada.id;
-    // the admin holds the platform role `operator` here, so the pool's address can be stored in this organization
-    withOperator(t.store, t.ada.id);
-    addresses(t.store, t.org, {
-      [ORG_OWNED]: ['org-seat@example.com', t.ada.id],
-      [PERSON_SHARE]: ['adas-seat@example.com', owner],
-    });
-    // a member who is no admin cannot rename the organization's subscription
-    addresses(t.store, t.org, { [ORG_OWNED]: ['renamed-by-member@example.com', t.me.id] });
+    const body = {
+      shared: [
+        item(ORG_OWNED, t.org, [t.org], await sealedAddress(t.store, t.org, ORG_OWNED, 'org-seat@example.com')),
+        item(
+          PERSON_SHARE,
+          t.ada.id,
+          [t.org],
+          await sealedAddress(t.store, t.org, PERSON_SHARE, 'adas-seat@example.com'),
+        ),
+        item(POOLED, null, [], missingAddress('outside')),
+        item(CLEARED, t.org, [t.org], missingAddress('admins_login')),
+      ],
+    };
+    const shared = await openSharedAddresses(t.store.getState(), sharedRows(body));
     const rows = [
-      shared(ORG_OWNED, t.org, [t.org]),
-      shared(PERSON_SHARE, owner, [t.org]),
-      shared(POOLED, null, []),
+      ...shared,
       { ...base, key: OWN, source: 'record', primary: true, email: 'mine@example.com', use: 'own' } as SubscriptionRow,
-      { ...base, key: PROGRAM, provider: 'openai', source: 'program', use: 'own' } as SubscriptionRow,
+      program({ status: 'found', email: 'my-gpt@example.com' }),
       { ...base, key: 'operator:seat-file', source: 'operator', name: 'seat-file', use: { pool: true, orgs: [] } } as SubscriptionRow, // prettier-ignore
     ];
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() => expect(titleOf(ORG_OWNED)).toBe('org-seat@example.com'));
     expect(titleOf(PERSON_SHARE)).toBe('adas-seat@example.com');
-    // the pool's address is not stored: that fact with the ID, never a name, and no step while the writes are stopped
-    expect(titleOf(POOLED)).toBe(`Address not stored yet (subscription ${POOLED}) – a coming change stores it.`);
+    // Limit 2: only the operator who owns the pool's subscription can seal its address, once a member of the
+    // organization (Review 2 of #2312, finding 4)
+    expect(titleOf(POOLED)).toBe(
+      `Address not stored (pool subscription ${POOLED}) – only the platform operator who owns this subscription ` +
+        `can store it, and that operator is no member of this organization; an admin of this organization asks ` +
+        `the platform's support, naming the subscription's ID, to add that operator as a member, whose next visit ` +
+        `to “My subscriptions” stores it.`,
+    );
+    // Limit 1: a login with a new account cleared it; the next visit of an admin stores the new one
+    expect(titleOf(CLEARED)).toBe(
+      `Address cleared by a login with a new account (subscription ${CLEARED}) – an admin of the ` +
+        `organization opens “My subscriptions”, which stores the new one for every member.`,
+    );
     // the own record by its address, "own sessions" its second line
     expect(titleOf(OWN)).toBe('mine@example.com');
-    expect(screen.getAllByTestId('title').find((item) => item.dataset.key === OWN)).toHaveTextContent('own sessions');
-    // the own login of the second program without a sealed address: that fact with its ID and program, its program
-    // as second line, and no promise (a token pasted by hand names no address at all)
-    expect(titleOf(PROGRAM)).toBe(`Address not stored (subscription ${PROGRAM}, ChatGPT login).`);
+    expect(screen.getAllByTestId('title').find((node) => node.dataset.key === OWN)).toHaveTextContent('own sessions');
+    // the own login of the second program by the address its opened record names, its program as second line
+    expect(titleOf(PROGRAM)).toBe('my-gpt@example.com');
+    expect(screen.getAllByTestId('title').find((node) => node.dataset.key === PROGRAM)).toHaveTextContent(
+      'Your ChatGPT subscription',
+    );
     expect(titleOf('operator:seat-file')).toContain(
       'Token file seat-file (subscription operator:seat-file) – it has no address',
     );
     expect(document.body).not.toHaveTextContent('Name not known yet');
     expect(document.body).not.toHaveTextContent('Subscription of');
-    // an address the reader's browser sealed before the stop is still read: the title
-    act(() => addresses(t.store, t.org, { [PROGRAM]: ['my-gpt@example.com', t.me.id] }));
-    await waitFor(() => expect(titleOf(PROGRAM)).toBe('my-gpt@example.com'));
-    expect(screen.getAllByTestId('title').find((item) => item.dataset.key === PROGRAM)).toHaveTextContent(
-      'Your ChatGPT subscription',
-    );
   });
 
-  it("titles another person's own subscription by the address its owner sealed where its row is visible", async () => {
+  it('says who stores a missing address and why the own program login names none', async () => {
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
-    // the admin's own subscription served sessions of the organization: the owner sealed its address there
-    addresses(t.store, t.org, { [OWN]: ['adas-own@example.com', t.ada.id] });
-    function Served() {
-      const { titleById } = useTexts();
-      return <p data-testid="served">{titleById(OWN, t.ada.id)}</p>;
-    }
-    mount(t, [{ path: '/', element: <Served /> }], '/');
-    await waitFor(() => expect(screen.getByTestId('served')).toHaveTextContent(/^adas-own@example\.com$/));
-  });
-
-  it("says that an organization's or a person's address is not stored yet, without a step that no longer works", async () => {
-    const t = await credWorld({ member: true });
-    setPhase(t.store, 'unlocked');
-    mount(
-      t,
-      [
-        {
-          path: '/',
-          element: <Titles rows={[shared(ORG_OWNED, t.org, [t.org]), shared(PERSON_SHARE, t.ada.id, [t.org])]} />,
-        },
+    const body = {
+      shared: [
+        item(ORG_OWNED, t.org, [t.org], missingAddress('admins')),
+        item(PERSON_SHARE, t.ada.id, [t.org], missingAddress('owner')),
+        item(CLEARED, t.ada.id, [t.org], missingAddress('owner_login')),
       ],
-      '/',
-    );
+    };
+    const rows = [
+      ...(await openSharedAddresses(t.store.getState(), sharedRows(body))),
+      program({ status: 'missing', reason: 'program' }),
+    ];
+    mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Address not stored yet (subscription ${ORG_OWNED}) – a coming change stores it.`,
+        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens “My ` +
+          `subscriptions”, which stores it for every member.`,
       ),
     );
     expect(titleOf(PERSON_SHARE)).toBe(
-      `Address not stored yet (subscription ${PERSON_SHARE}) – a coming change stores it.`,
+      `Address not stored yet (subscription ${PERSON_SHARE}) – the person who owns the subscription opens ` +
+        `“My subscriptions”, which stores it for the members.`,
     );
-    expect(document.body).not.toHaveTextContent('My subscriptions');
+    expect(titleOf(CLEARED)).toBe(
+      `Address cleared by a login with a new account (subscription ${CLEARED}) – the person who owns the ` +
+        `subscription opens “My subscriptions”, which stores the new one for the members.`,
+    );
+    expect(titleOf(PROGRAM)).toBe(
+      `No address known (subscription ${PROGRAM}) – its ChatGPT login names no address; log it in again ` +
+        `under “Model access”, then it shows its account's address.`,
+    );
   });
 
-  it('reads nothing of an organization the reader is no member of', async () => {
-    const t = await credWorld();
-    setPhase(t.store, 'unlocked');
-    // events of another organization's scope (which the browser could never open) name nothing here
-    addresses(t.store, OTHER_ORG, { [ORG_OWNED]: ['elsewhere@example.com', t.me.id] });
-    mount(t, [{ path: '/', element: <Titles rows={[shared(ORG_OWNED, OTHER_ORG, [OTHER_ORG])]} /> }], '/');
-    await waitFor(() => expect(titleOf(ORG_OWNED)).toContain(`(subscription ${ORG_OWNED})`));
-    expect(document.body).not.toHaveTextContent('elsewhere@example.com');
-  });
-
-  it('says that the address is not loaded when the read failed, never that it is not stored', async () => {
-    // Review 1 of pull request 2260 (D8): a failed read is no answer; the reload repairs it
+  it('opens an address only with the key, organization and record it is sealed for', async () => {
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
-    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
-      throw new HubError('unavailable', 503);
-    });
-    mount(
-      t,
-      [
-        {
-          path: '/',
-          element: <Titles rows={[shared(ORG_OWNED, t.org, [t.org]), shared(PERSON_SHARE, t.ada.id, [t.org])]} />,
-        },
-      ],
-      '/',
-    );
+    // sealed for another organization, whose member key the reader does not hold
+    const foreignKey = Secret.of(Uint8Array.from({ length: 32 }, (_, index) => 255 - index));
+    const elsewhere: WireAddress = {
+      sealed: {
+        org_id: OTHER_ORG,
+        epoch: 1,
+        sealed: await sealAddress(
+          foreignKey,
+          { orgId: OTHER_ORG, epoch: 1, recordId: ORG_OWNED },
+          'elsewhere@example.com',
+        ),
+      },
+      missing: null,
+    };
+    // sealed for another record: it does not open as this one
+    const moved = await sealedAddress(t.store, t.org, OWN, 'moved@example.com');
+    const body = {
+      shared: [item(ORG_OWNED, t.org, [t.org], elsewhere), item(PERSON_SHARE, t.ada.id, [t.org], moved)],
+    };
+    const rows = await openSharedAddresses(t.store.getState(), sharedRows(body));
+    mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(`Address not loaded (subscription ${ORG_OWNED}) – reload the page.`),
     );
-    expect(titleOf(PERSON_SHARE)).toBe(`Address not loaded (subscription ${PERSON_SHARE}) – reload the page.`);
-    expect(document.body).not.toHaveTextContent('not stored yet');
-  });
-
-  it("says that a pool's address is not stored where the operator is no member, without a step", async () => {
-    // Review 1 of pull request 2260 (D3): an organization's scope has no key a non-member could seal to, so the
-    // operator cannot store the address of its pool's subscription in an organization it is no member of
-    const t = await credWorld({ member: true });
-    setPhase(t.store, 'unlocked');
-    const operator = '0190f000-0000-7000-8000-0000000008fe';
-    withOperator(t.store, operator);
-    mount(t, [{ path: '/', element: <Titles rows={[shared(POOLED, null, [])]} /> }], '/');
-    await waitFor(() =>
-      expect(titleOf(POOLED)).toBe(
-        `Address not stored (pool subscription ${POOLED}) – the operator is no member of this organization, so its address cannot be stored here.`,
-      ),
+    expect(titleOf(PERSON_SHARE)).toBe(
+      `Address cannot be opened (subscription ${PERSON_SHARE}) – reload the page; if it stays, whoever ` +
+        `stores it (an admin for an organization's subscription, else its owner) opens “My subscriptions”, ` +
+        `which stores it anew.`,
     );
-    // once the operator is a member (here: the admin holds the role), the sentence of the operators' reason
-    act(() => withOperator(t.store, t.ada.id));
-    await waitFor(() =>
-      expect(titleOf(POOLED)).toBe(`Address not stored yet (subscription ${POOLED}) – a coming change stores it.`),
-    );
+    expect(document.body).not.toHaveTextContent('elsewhere@example.com');
+    expect(document.body).not.toHaveTextContent('moved@example.com');
   });
 
-  it("says that a pool's address is not loaded while the platform log that names the operators cannot be read", async () => {
-    // Review 1 of pull request 2260 (D8): without the verified platform log nobody is known as the operator
+  it('says the address is loading until the load opened it, and not loaded from a hub that sent none', async () => {
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
-    t.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));
-    mount(t, [{ path: '/', element: <Titles rows={[shared(POOLED, null, [])]} /> }], '/');
-    await waitFor(() => expect(titleOf(POOLED)).toBe(`Address not loaded (subscription ${POOLED}) – reload the page.`));
-    expect(document.body).not.toHaveTextContent('not stored');
-  });
-
-  it("titles an organization's subscription by its admins' reason also where the reader cannot open the organization", async () => {
-    // Review 1 of pull request 2260 (D9): an owner the reader knows as an organization is never taken for a person
-    const t = await credWorld({ member: true });
-    setPhase(t.store, 'unlocked');
-    const known = '0190f000-0000-7000-8000-0000000000e7';
-    setProfile(t.store, {
-      orgs: [
-        { org_id: t.org, role: 'member', private: true, default_wg: t.wg },
-        { org_id: known, role: 'member', private: false, default_wg: t.wg },
+    const body = {
+      shared: [
+        item(ORG_OWNED, t.org, [t.org], await sealedAddress(t.store, t.org, ORG_OWNED, 'org-seat@example.com')),
+        item(PERSON_SHARE, t.ada.id, [t.org], undefined),
       ],
-      settings: { model_access: 'auto', model_id: null, locale: 'en' },
+    };
+    mount(t, [{ path: '/', element: <Titles rows={sharedRows(body)} /> }], '/');
+    await waitFor(() => expect(titleOf(ORG_OWNED)).toBe('Loading the address …'));
+    expect(titleOf(PERSON_SHARE)).toBe(`Address not loaded (subscription ${PERSON_SHARE}) – reload the page.`);
+  });
+
+  it('reads only the address forms the hub sends', () => {
+    expect(hubAddress({ sealed: null, missing: 'admins' })).toEqual({ missing: 'admins' });
+    expect(hubAddress({ sealed: { org_id: OTHER_ORG, epoch: 2, sealed: 'x' }, missing: null })).toEqual({
+      sealed: { orgId: OTHER_ORG, epoch: 2, sealed: 'x' },
     });
-    mount(t, [{ path: '/', element: <Titles rows={[shared(ORG_OWNED, known, [known])]} /> }], '/');
-    await waitFor(() =>
-      expect(titleOf(ORG_OWNED)).toBe(
-        `Address not stored yet (subscription ${ORG_OWNED}) – a coming change stores it.`,
-      ),
-    );
+    for (const malformed of [
+      null,
+      'team@example.com',
+      { sealed: null, missing: 'person' },
+      { sealed: null, missing: null },
+      { sealed: { org_id: OTHER_ORG, epoch: 2, sealed: 'x' }, missing: 'admins' },
+      { sealed: { org_id: OTHER_ORG, epoch: '2', sealed: 'x' }, missing: null },
+    ])
+      expect(hubAddress(malformed)).toBeNull();
+  });
+
+  it('titles a served subscription of another owner by the address its entry carried', async () => {
+    const t = await credWorld({ member: true });
+    setPhase(t.store, 'unlocked');
+    function Served() {
+      const { titleById } = useTexts();
+      return (
+        <>
+          <p data-testid="served">{titleById(OWN, { status: 'found', email: 'adas-own@example.com' })}</p>
+          <p data-testid="missing">{titleById(PERSON_SHARE, { status: 'missing', reason: 'owner' })}</p>
+        </>
+      );
+    }
+    mount(t, [{ path: '/', element: <Served /> }], '/');
+    await waitFor(() => expect(screen.getByTestId('served')).toHaveTextContent(/^adas-own@example\.com$/));
+    expect(screen.getByTestId('missing')).toHaveTextContent(`Address not stored yet (subscription ${PERSON_SHARE})`);
   });
 
   it('says it in German', async () => {
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
-    mount(t, [{ path: '/', element: <Titles rows={[shared(ORG_OWNED, t.org, [t.org])]} /> }], '/', 'de');
+    const rows = sharedRows({ shared: [item(ORG_OWNED, t.org, [t.org], missingAddress('admins'))] });
+    mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/', 'de');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – eine kommende Änderung hinterlegt sie.`,
+        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – ein Admin der Organisation öffnet „Meine Abos“, ` +
+          `dann wird sie für alle Mitglieder hinterlegt.`,
       ),
     );
     expect(document.body).not.toHaveTextContent('Name noch nicht bekannt');

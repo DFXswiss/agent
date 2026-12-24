@@ -64,6 +64,49 @@
       ],
       "description": "the human the operation followed (KOR-47); missing on rows written before"
     },
+    "review_record": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "decides",
+        "not_core",
+        "not_kept"
+      ],
+      "description": "review.verdict with a review record while the hub's switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted when the hub stored the record, decides when it stored a visual review record while the switches records_decide and pull_records_visual_review are on (the record alone counts), else the reason it stored none (the verdict is accepted as without it); a repetition of the registration answers it; missing for every other registration"
+    },
+    "local_ci_record": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "recorded",
+        "not_core",
+        "ci_facts",
+        "not_kept",
+        "stale_head",
+        "not_linked",
+        "local_ci_recorded"
+      ],
+      "description": "github.comment with a local CI record while the hub's switches pull_records and pull_records_local_ci are on (docs/platform/pull-request-records.md, check H3g): accepted when the hub stored the record beside the comment, recorded when it stored the record while records_decide is on (the record alone counts and the comment is not posted), else the reason it stored none (the comment is accepted as without it); a repetition of the registration answers it; missing for every other registration"
+    },
+    "notice_record": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "not_core",
+        "not_kept"
+      ],
+      "description": "github.update_issue or github.update_pull_request with a session's notice while the hub's switches pull_records and pull_records_notice are on (docs/platform/pull-request-records.md, check H3h): accepted when the hub stored the notice record, else the reason it stored none (the update is accepted as without it); a repetition of the registration answers it; missing for every other registration"
+    },
+    "release_record": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "alone",
+        "not_core",
+        "not_kept"
+      ],
+      "description": "github.comment with a release record while the hub's switches pull_records and pull_records_release are on (docs/platform/pull-request-records.md, kind release, check H3f (release)): accepted when the hub stored the record and the comment is still posted, alone when it stored it while records_decide is on and the comment is not posted, else the reason it stored none (the comment is posted as without it); a repetition of the registration answers it; missing for every other registration"
+    },
     "task_todo": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",

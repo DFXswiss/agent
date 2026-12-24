@@ -1,0 +1,28 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "outcome": "rejected",
+  "summary": "One merge blocker, one to-do and one hint.",
+  "record": {
+    "run": 1,
+    "passes": 3,
+    "models": [
+      "model-a",
+      "model-b"
+    ],
+    "findings": [
+      {
+        "class": "merge_blocker",
+        "harm": "regression"
+      },
+      {
+        "class": "task_todo",
+        "reopens": "0193002d-0000-7000-8000-000000000042"
+      },
+      {
+        "class": "hint"
+      }
+    ]
+  }
+}

@@ -81,6 +81,8 @@ DEVICE_FAILOVER_SECONDS = "AGENT_HUB_DEVICE_FAILOVER_SECONDS"
 SUBAGENT_MAX_DEPTH = "AGENT_HUB_SUBAGENT_MAX_DEPTH"
 SUBAGENT_MAX_TOTAL = "AGENT_HUB_SUBAGENT_MAX_TOTAL"
 SUBAGENT_MAX_RUNTIME_SECONDS = "AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS"
+SUBAGENT_MAX_TASK_LIVE = "AGENT_HUB_SUBAGENT_MAX_TASK_LIVE"
+SUBAGENT_MAX_DEVICE_WAITING = "AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING"
 CONTEXT_CLOSED_DAYS = "AGENT_HUB_CONTEXT_CLOSED_DAYS"
 MODES_TEST = "AGENT_HUB_MODES_TEST"
 LOKI_URL = "AGENT_HUB_LOKI_URL"
@@ -153,6 +155,8 @@ KNOWN_VARIABLES = frozenset(
         SUBAGENT_MAX_DEPTH,
         SUBAGENT_MAX_TOTAL,
         SUBAGENT_MAX_RUNTIME_SECONDS,
+        SUBAGENT_MAX_TASK_LIVE,
+        SUBAGENT_MAX_DEVICE_WAITING,
         CONTEXT_CLOSED_DAYS,
         MODES_TEST,
         LOKI_URL,
@@ -223,6 +227,35 @@ DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS = 0
 """Seconds since a child's creation after which it is failed `runtime_exceeded` (ADR-088 section 2; 0 = no limit)."""
 MAX_SUBAGENT_SETTING = 1_000_000
 MAX_SUBAGENT_RUNTIME_SECONDS = 31_536_000
+DEFAULT_SUBAGENT_MAX_TASK_LIVE = 20
+"""While the hub switch `child_anywhere` is on, a first child waits for a device only while its task has fewer
+sessions that have not ended than this (rule E-92, `agent_hub.operations.placement.task_full`); at it the request is
+denied `limit_exceeded` (`agent_hub.operations.register.TASK_LIVE_REFUSAL`). Why a bound per task: Review 1 of #2046 at
+f128e74b (pass 23) found the former bound per device unbounded in what it read and offered a bound per task as one of
+two fixes; it was chosen as the form that needs no migration, and it counts every session of the task that has not
+ended (no index holds the waiting first children by task). 20, the figure of the bound of before on the waiting first
+children of a device, is the default for the owner's decision; unlike the other subagent limits it has no 0 (no
+limit), since the count must stop at a bound."""
+MAX_SUBAGENT_TASK_LIVE = 1_000
+"""The largest `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE`: the count stops at the setting, so it reads at most this many
+entries of the partial index `session_task_live` (`agent_hub.operations.placement.LIVE_OF_TASK_SQL`, ADR-1191) - the
+bound of the children a task's answer names (`contracts/api/session-get.response.json` `children`, KOR-45)."""
+DEFAULT_SUBAGENT_MAX_DEVICE_WAITING = 100
+"""While the hub switch `child_anywhere` is on, a first child waits for a device only while fewer first children of
+the sessions of its parent's device wait without a device than this (rule E-92,
+`agent_hub.operations.placement.device_full`); at it the request is denied `limit_exceeded`
+(`agent_hub.operations.register.DEVICE_WAITING_REFUSAL`). Why a bound per device beside the one per task: the device
+state of the parent's device lists every such child of all its tasks (`remote_children`,
+`agent_hub.operations.remote.listing`), and the bound per task bounds none of that across tasks (Review 2 of #2046 at
+eb162196, finding 2). 100, five tasks at the default of `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE`, is the default for the
+owner's decision; like that setting it has no 0, since the count must stop at a bound."""
+MAX_SUBAGENT_DEVICE_WAITING = 1_000
+"""The largest `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING`: the count stops at the setting, so it reads at most this many
+entries of the partial index `session_waiting_parent_device` (`agent_hub.operations.placement.WAITING_OF_DEVICE_SQL`,
+ADR-1191). The one place of the arithmetic of the device state: a device's `remote_children` carry at most this many
+waiting first children, a tenth of the contract's `maxItems` of 10000, and the other 9000 entries stay for what the
+listing carries without this change (children placed on another device, the attempts of
+`agent_hub.sessions.child_retry` and children ended within `agent_hub.operations.remote.RECENT`)."""
 DEFAULT_SLOW_REQUEST_MS = 1000
 """A request that took longer writes its line `hub.slow`, and an event loop that does not answer for longer writes
 `hub.stall` (`agent_hub.http.timing`, `agent_hub.http.loadwatch`)."""
@@ -250,15 +283,23 @@ LIMITS: Mapping[str, int] = MappingProxyType(
 
 @dataclass(frozen=True)
 class SubagentLimits:
-    """The subagent limits of this hub (ADR-088 section 2): one setting each, 0 = no limit. The hub enforces depth and
+    """The subagent limits of this hub (ADR-088 section 2): one setting each, 0 = no limit (except `max_task_live` and
+    `max_device_waiting`, below, which have no 0). The hub enforces depth and
     total (check H4) and publishes them with the runtime in `GET /v1/config` and the device state section `limits`, the
     one source of every runner. How many run at once is no fixed number (ADR-075 addendum 2): the devices' free
     resources decide; `subagent_max_running` stays in the contracts for older runners and clients and is always 0
-    (no limit)."""
+    (no limit). `max_task_live` (`DEFAULT_SUBAGENT_MAX_TASK_LIVE`, 1 to `MAX_SUBAGENT_TASK_LIVE`, no 0) bounds the
+    sessions of a task while a first child of it waits for a device; the hub enforces it at the registration
+    (`agent_hub.operations.placement.task_full`) and publishes it beside the others as `subagent_max_task_live`;
+    `max_device_waiting` (`DEFAULT_SUBAGENT_MAX_DEVICE_WAITING`, 1 to `MAX_SUBAGENT_DEVICE_WAITING`, no 0) bounds the
+    first children that wait without a device for the sessions of one device, enforced there as well
+    (`agent_hub.operations.placement.device_full`) and published as `subagent_max_device_waiting`."""
 
     max_depth: int = DEFAULT_SUBAGENT_MAX_DEPTH
     max_total: int = DEFAULT_SUBAGENT_MAX_TOTAL
     max_runtime_seconds: int = DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS
+    max_task_live: int = DEFAULT_SUBAGENT_MAX_TASK_LIVE
+    max_device_waiting: int = DEFAULT_SUBAGENT_MAX_DEVICE_WAITING
 
     def published(self) -> dict[str, int]:
         return {
@@ -266,6 +307,8 @@ class SubagentLimits:
             "subagent_max_running": 0,
             "subagent_max_total": self.max_total,
             "subagent_max_runtime_seconds": self.max_runtime_seconds,
+            "subagent_max_task_live": self.max_task_live,
+            "subagent_max_device_waiting": self.max_device_waiting,
         }
 
 
@@ -280,6 +323,13 @@ _BUDGET_RE = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,6})?")
 _MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 _LABEL_TEXT_RE = re.compile(r"[ -~]{1,64}")
 _DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_GUEST_CHANGE_RE = re.compile(r"[A-Z0-9][A-Za-z0-9._-]{0,63}")
+"""The name of a guest contract change (`agent_guest.contract_version.NAME_RE`, the hub imports nothing of the guest):
+`requires_guest_change` of a model entry."""
+GUEST_CHANGES_MAX = 64
+"""The most models of a catalog that may name `requires_guest_change`: the map the hub sends
+(`decisions.model_guest_changes`) holds at most as many entries as its contract (`maxProperties`) and the runner
+(`agent_runner.decisions.MODEL_CHANGES_MAX`) take."""
 _COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}")
 WITHHELD_REASONS = ("verified_organizations_only", "retired")
 DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -325,6 +375,8 @@ class ModelCatalog:
     platform_default: str
     allowed: Mapping[str, tuple[str, ...]]
     document: Mapping[str, Any] = field(repr=False)
+    guest_change_of: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    """`requires_guest_change` by model (`guest_changes`), taken from `document` once by `parse_model_catalog`."""
 
     def models(self) -> Mapping[str, Mapping[str, Any]]:
         """Every model of the catalog in catalog order with its entry (context window, output limit, prices and,
@@ -341,6 +393,14 @@ class ModelCatalog:
         9); None when the catalog names none. The hub sends them to every device (`decisions.default_models`,
         `agent_hub.models.decisions`)."""
         return cast(Mapping[str, str] | None, self.document.get("first_program_defaults"))
+
+    def guest_changes(self) -> Mapping[str, str]:
+        """Each model of the catalog that names `requires_guest_change`, with that guest contract change: the change a
+        VM's golden must hold for the first agent program to know the model (decisions/CLI-355.md decision 9, amendment
+        of 2026-12-23). The hub sends it to every device (`decisions.model_guest_changes`,
+        `agent_hub.models.decisions`); empty when no model names one. Computed once when the catalog is read
+        (`parse_model_catalog`), so a device state repeats no work for it (ADR-1191)."""
+        return self.guest_change_of
 
     def offered(self, model_id: str) -> bool:
         """The catalog allows `model_id` for at least one access kind (the check of `PUT /v1/me/settings` with `auto`
@@ -455,7 +515,8 @@ class HubConfig:
     """`AGENT_HUB_DEVICE_FAILOVER_SECONDS`: a device offline this long has failed (ADR-087 section 1; default 300, at
     least twice `device_online_seconds`)."""
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS
-    """`AGENT_HUB_SUBAGENT_MAX_DEPTH`, `…_TOTAL`, `…_RUNTIME_SECONDS` (ADR-088 section 2)."""
+    """`AGENT_HUB_SUBAGENT_MAX_DEPTH`, `…_TOTAL`, `…_RUNTIME_SECONDS`, `…_TASK_LIVE`, `…_DEVICE_WAITING` (ADR-088
+    section 2)."""
     retired: tuple[str, ...] = ()
     """Names of `RETIRED_VARIABLES` set in the environment: ignored, named once at the start."""
     context_closed_days: int = DEFAULT_CONTEXT_CLOSED_DAYS
@@ -753,6 +814,28 @@ def _first_program_defaults(value: object, allowed: Mapping[str, tuple[str, ...]
             raise CatalogInvalid(f"first_program_defaults.{key} must be allowed for api_key and subscription")
 
 
+def _guest_change(entry: Mapping[str, Any]) -> None:
+    """`requires_guest_change` of one model entry (decisions/CLI-355.md decision 9, amendment of 2026-12-23): absent, or
+    the name of a guest contract change."""
+    change = entry.get("requires_guest_change", _ABSENT)
+    if change is not _ABSENT and (not isinstance(change, str) or not _GUEST_CHANGE_RE.fullmatch(change)):
+        raise CatalogInvalid("requires_guest_change must be the name of a guest contract change")
+
+
+def _guest_changes(models: Mapping[str, Any]) -> dict[str, str]:
+    """The model ID -> guest change map of the checked `models` (`ModelCatalog.guest_changes`), at most
+    `GUEST_CHANGES_MAX` entries; a key that is no model ID is never named by an access, so it needs no guest change
+    either."""
+    changes = {
+        model: spec["requires_guest_change"]
+        for model, spec in models.items()
+        if "requires_guest_change" in spec and _MODEL_ID_RE.fullmatch(model)
+    }
+    if len(changes) > GUEST_CHANGES_MAX:
+        raise CatalogInvalid(f"at most {GUEST_CHANGES_MAX} models may name requires_guest_change")
+    return changes
+
+
 def _model_id(value: object, where: str) -> str:
     if not isinstance(value, str) or _MODEL_ID_RE.fullmatch(value) is None:
         raise CatalogInvalid(f"{where} must be a model ID")
@@ -810,12 +893,13 @@ def parse_model_catalog(document: object) -> ModelCatalog:
             spec,
             "a model entry",
             frozenset({"context_window", "max_output", "price_per_mtok"}),
-            frozenset({"label", "retires"}),
+            frozenset({"label", "retires", "requires_guest_change"}),
         )
         if "label" in entry:
             _label(entry["label"], "label")
         if "retires" in entry and (not isinstance(entry["retires"], str) or not _DAY_RE.fullmatch(entry["retires"])):
             raise CatalogInvalid("retires must be a day YYYY-MM-DD")
+        _guest_change(entry)
         _token_count(entry["context_window"], "context_window")
         _token_count(entry["max_output"], "max_output")
         prices = _object(entry["price_per_mtok"], "price_per_mtok", PRICE_KEYS)
@@ -835,6 +919,7 @@ def parse_model_catalog(document: object) -> ModelCatalog:
         platform_default=platform_default,
         allowed=MappingProxyType(allowed),
         document=MappingProxyType(top),
+        guest_change_of=MappingProxyType(_guest_changes(models)),
     )
 
 
@@ -1092,6 +1177,16 @@ def load_config(
                 SUBAGENT_MAX_RUNTIME_SECONDS,
                 DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS,
                 MAX_SUBAGENT_RUNTIME_SECONDS,
+            ),
+            max_task_live=_bounded_int(
+                environ, SUBAGENT_MAX_TASK_LIVE, DEFAULT_SUBAGENT_MAX_TASK_LIVE, _SECONDS_RE, MAX_SUBAGENT_TASK_LIVE
+            ),
+            max_device_waiting=_bounded_int(
+                environ,
+                SUBAGENT_MAX_DEVICE_WAITING,
+                DEFAULT_SUBAGENT_MAX_DEVICE_WAITING,
+                _SECONDS_RE,
+                MAX_SUBAGENT_DEVICE_WAITING,
             ),
         ),
         retired=tuple(sorted(name for name in environ if name in RETIRED_VARIABLES)),

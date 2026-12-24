@@ -40,7 +40,7 @@ from psycopg import sql
 
 from agent_hub.coordinator import turns
 from agent_hub.crypto.ids import uuid7
-from agent_hub.earlystop import outbox, store
+from agent_hub.earlystop import jobs, outbox, store
 from agent_hub.notices import early_stop
 from agent_hub.sessions import failover
 from tests.platform.hub.conftest import HubDatabase
@@ -130,6 +130,11 @@ _SEED = (
     " %(now)s - interval '1 hour' FROM generate_series(0, %(listed)s - 1) g",
     "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
     " SELECT md5('ms' || g)::uuid, 1, 'working', NULL, %(now)s - interval '10 minutes', %(now)s - interval '10 minutes'"
+    " FROM generate_series(0, %(listed)s - 1) g",
+    # ... and the end of that turn, the `idle` transition each one's case names (`turn_at`, `turn_seq` 2): the read of
+    # the reported turn end (`store._TURN_END`) runs on a turn end it finds (#2310, Review 2 of #2194 finding 9)
+    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+    " SELECT md5('ms' || g)::uuid, 2, 'idle', NULL, %(now)s - interval '2 minutes', %(now)s - interval '2 minutes'"
     " FROM generate_series(0, %(listed)s - 1) g",
     "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause, turn_at,"
     " turn_seq, answers, device_id, at)"
@@ -311,7 +316,12 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
             # the cursor at the start of the window, as `store.undecided` moves it there
             {"after_at": now - store.SCAN_WINDOW, "after_id": str(UUID(int=0)), "page": store.SCAN_PAGE_LIMIT},
         ),
-        "store._TURN_END": (store._TURN_END, (session, store.TURN_SCAN_LIMIT, now - timedelta(minutes=2))),
+        # the job's note at its bound, the measured case among cases of other sessions (ADR-2194 point 18)
+        "store._NOTED": (store._NOTED, ([str(case), *(uuid7() for _ in range(jobs.NOTED_MAX - 1))],)),
+        "store._TURN_END": (
+            store._TURN_END,
+            {"session": session, "scan": store.TURN_SCAN_LIMIT, "at": now - timedelta(minutes=2)},
+        ),
         "store._SESSION": (store._SESSION, (list(store.UNANSWERED_MODES), turns.MODE, store.MONITOR, session)),
         "store._NEWEST_TURN": (store._NEWEST_TURN, (session,)),
         "store._TURN_REASON": (store._TURN_REASON, (session, 1)),
@@ -333,13 +343,16 @@ INDEXES = {
     "notices._LISTED": ("early_stop_event_session", "audit_session_action", "urgency_hold_open"),
     "notices._DELIVERED": ("early_stop_event_delivered",),
     "store._UNDECIDED": ("early_stop_event_found",),
+    "store._NOTED": ("early_stop_event_pkey",),
+    "store._TURN_END": ("session_transition_idle",),
     "store._ORDERED": ("early_stop_event_session",),
     "store._SESSION": ("urgency_hold_open",),
     "failover.HELD_SQL": ("audit_session_action",),
 }
 """The indexes the generic plan of a statement must name - for the listing also its custom plan (`CUSTOM`): the
 person's stop and interrupt by `audit_session_action` (`session_id`, `action`, `at`, partial on the literal action
-`session.control`), the open urgency hold by `urgency_hold_open` (`session_id`, partial on `released_at IS NULL`)."""
+`session.control`), the open urgency hold by `urgency_hold_open` (`session_id`, partial on `released_at IS NULL`), the
+reported turn end by `session_transition_idle` (`session_id`, `at`, partial on `state = 'idle'`; #2335)."""
 CUSTOM = ("notices._LISTED",)
 """The statements whose custom plan for the measured values must name `INDEXES` as well (Review 1 at 0d43cda)."""
 INSERTS = {"notices._DELIVER": early_stop._DELIVER, "store._DECISION": store._DECISION, "store._FOUND": store._FOUND}
@@ -386,6 +399,9 @@ def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migr
         migrated_db.connect(migrated_db.writer_role, autocommit=True) as forced,
     ):
         forced.execute("SET plan_cache_mode = force_generic_plan")
+        # the measured read of the reported turn end finds exactly the turn end the measured case names
+        matched = default.execute(store._TURN_END, statements["store._TURN_END"][1]).fetchall()
+        assert len(matched) == 1, matched
         for name, statement in INSERTS.items():
             plan = _plan(forced, statement)
             assert not _SCANNED.search(plan), f"{name}\n{plan}"

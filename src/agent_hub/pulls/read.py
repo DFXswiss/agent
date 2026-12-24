@@ -45,7 +45,7 @@ from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.pulls import tasks
+from agent_hub.pulls import review_source, tasks
 from agent_hub.pulls.ignores import IGNORED
 
 PULLS_MAX = 1000
@@ -55,18 +55,28 @@ COUNTS = ("open", "draft", "conflict", "red", "merge_ready", "superseded", "rele
 BLOCKING = ("develop", "staging")
 """A red CI on one of these branches blocks every merge there (ADR-1035 section 6)."""
 
+_SHOWN = review_source.SHOWN
+"""The review columns, `merge_ready` and the class as a page answers them (`review_source.SHOWN` over the join
+`SHOWN_JOIN`, the parameter `%(records)s` of `review_source.params`)."""
+SHOWN_JOIN: LiteralString = review_source.join()
+"""The tests `PULL_COLUMNS` reads, once per row (`review_source.join`)."""
 PULL_COLUMNS: LiteralString = (
     "p.id, r.full_name, r.alias, p.number, p.title, p.author, p.draft, p.labels, p.state, p.base, p.head, p.head_sha,"
     " p.merged_by, p.created_at, p.updated_at, p.merged_at, p.closed_at, p.review_decision, p.mergeable,"
     " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, p.mergeable_pending_since, p.ci,"
-    " p.ci_counts::text,"
-    " p.review1_count, p.review1_result, p.review1_head_sha, p.review1_on_head, p.review2_count, p.review2_result,"
-    " p.review2_head_sha, p.review2_on_head, p.comments, p.comment_id, p.comment_author, p.comment_at, p.class,"
-    " p.counted, p.merge_ready, p.release, p.read_at, p.written_by, p.delivery_seq, " + tasks.RESPONSIBLE_COLUMNS
+    " p.ci_counts::text, "
+    + ", ".join(_SHOWN[f"review{run}_{name}"] for run in (1, 2) for name in ("count", "result", "head_sha", "on_head"))
+    + ", p.comments, p.comment_id, p.comment_author, p.comment_at, "
+    + _SHOWN["class"]
+    + ", p.counted, "
+    + _SHOWN["merge_ready"]
+    + ", p.release, p.read_at, p.written_by, p.delivery_seq, "
+    + tasks.RESPONSIBLE_COLUMNS
 )
 """The columns of a pull request with its repository and responsible task (`_pull` reads them in this order).
 `ci_counts` comes as its JSON text: a page decodes the texts of all its rows in one `json.loads` (`_ci_counts`)
-instead of one decode per row (ADR-1191)."""
+instead of one decode per row (ADR-1191). A run of the review columns held only by rows of the source the switch
+`records_decide` does not count is answered as no review, and `merge_ready` and its class with it (`_SHOWN`)."""
 PULL_WIDTH = 52
 """The number of `PULL_COLUMNS`: 44 of the pull request, 8 of its task (`tasks.RESPONSIBLE_COLUMNS`)."""
 
@@ -81,7 +91,9 @@ COUNT_COLUMNS: LiteralString = (
     " count(*) FILTER (WHERE p.counted AND p.class = 'draft') AS draft,"
     " count(*) FILTER (WHERE p.counted AND p.class = 'conflict') AS conflict,"
     " count(*) FILTER (WHERE p.counted AND p.class = 'red') AS red,"
-    " count(*) FILTER (WHERE p.counted AND p.merge_ready) AS merge_ready,"
+    " count(*) FILTER (WHERE p.counted AND "
+    + review_source.ready((review_source.hidden(1, None), review_source.hidden(2, None)))
+    + ") AS merge_ready,"
     " count(*) FILTER (WHERE p.counted AND p.class = 'superseded') AS superseded,"
     " count(*) FILTER (WHERE p.release) AS release"
 )
@@ -126,9 +138,12 @@ PULL_SELECT: LiteralString = (
     " (SELECT coalesce(jsonb_agg(jsonb_build_object('comment_id', v.comment_id, 'run', v.run, 'head_sha', v.head_sha,"
     " 'result', v.result, 'defects', v.defects, 'author', v.author, 'at', v.at, 'read_at', v.read_at)"
     " ORDER BY v.at, v.comment_id), '[]'::jsonb)"
-    " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number), " + IGNORED
+    " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.comment_id IS NOT NULL), "
+    + IGNORED
 )
-PULL_FROM: LiteralString = " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+"""`reviews` holds the review comments only (rows with a comment ID): a row with a review record as its source
+(`hub.core_review.record_id`, pull request records) is no comment and is served as a record (`head_records`)."""
+PULL_FROM: LiteralString = " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id" + SHOWN_JOIN
 PULL_WHERE: LiteralString = (
     TASK_JOIN + " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name = %(name)s"
     " AND p.number = %(number)s"
@@ -289,9 +304,10 @@ def _branch(item: Mapping[str, Any]) -> dict[str, Any]:
     return {**item, "read_at": _json_time(item["read_at"])}
 
 
-def summary(connection: Any, org: UUID, user: UUID) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/pulls/summary` (module docstring): the counts of `user`, without what `user` ignores."""
-    rows = connection.execute(SUMMARY, {"org": org, "user": user}).fetchall()
+def summary(connection: Any, org: UUID, user: UUID, *, records: bool = False) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/pulls/summary` (module docstring): the counts of `user`, without what `user` ignores;
+    `records` is the switch `records_decide` (`review_source.params`)."""
+    rows = connection.execute(SUMMARY, {"org": org, "user": user, **review_source.params(records)}).fetchall()
     repos: list[dict[str, Any]] = []
     totals = dict.fromkeys((*COUNTS, "open_issues"), 0)
     for row in rows:
@@ -347,8 +363,9 @@ def _release(found: Filter) -> bool | None:
     return found.pull_class == "release"
 
 
-def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/pulls` (module docstring): the list of `user`."""
+def pulls(connection: Any, org: UUID, user: UUID, found: Filter, *, records: bool = False) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/pulls` (module docstring): the list of `user`; `records` is the switch `records_decide`
+    (`review_source.params`). The filters `class` and `merge_ready` read the stored columns."""
     _after(connection, KNOWN_PULL, org, found.after)
     clauses: list[LiteralString] = [
         "r.org_id = %(org)s",
@@ -357,7 +374,13 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, An
         "p.state = %(state)s",
         IGNORED if found.ignored else "NOT " + IGNORED,
     ]
-    params: dict[str, Any] = {"org": org, "user": user, "state": found.state, "limit": PULLS_MAX + 1}
+    params: dict[str, Any] = {
+        "org": org,
+        "user": user,
+        "state": found.state,
+        "limit": PULLS_MAX + 1,
+        **review_source.params(records),
+    }
     optional: tuple[tuple[LiteralString, str, object], ...] = (
         ("p.release = %(release)s", "release", _release(found)),
         ("(r.full_name = %(repo)s OR r.alias = %(repo)s)", "repo", found.repo),
@@ -385,6 +408,7 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, An
         + " FROM (SELECT p.* FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE "
         + " AND ".join(clauses)
         + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s) p JOIN hub.core_repo r ON r.id = p.repo_id"
+        + SHOWN_JOIN
         + TASK_JOIN
         + " ORDER BY p.repo_id DESC, p.number DESC"
     )
@@ -421,14 +445,22 @@ def _decision(row: Sequence[Any], head_sha: str) -> dict[str, Any] | None:
 
 
 def pull(
-    connection: Any, org: UUID, user: UUID, full_name: str, number: int, *, decision: bool = False
+    connection: Any,
+    org: UUID,
+    user: UUID,
+    full_name: str,
+    number: int,
+    *,
+    decision: bool = False,
+    records: bool = False,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (module docstring); `not_found` for an unknown one. It answers
     also a pull request `user` ignores, and says so (`ignored`). With `decision` (the switches `pull_decision_read` and
     `e93_agent_db_authority` both on) the same one statement also reads the stored decision by its key and the answer
-    carries it (`decision`)."""
+    carries it (`decision`). `records` is the switch `records_decide` (`review_source.params`)."""
     query = PULL_DECISION if decision else PULL
-    row = connection.execute(query, {"org": org, "user": user, "name": full_name, "number": number}).fetchone()
+    params = {"org": org, "user": user, "name": full_name, "number": number, **review_source.params(records)}
+    row = connection.execute(query, params).fetchone()
     if row is None:
         raise HubError("not_found")
     item = _pull(row, _ci_counts([row])[0])

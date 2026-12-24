@@ -30,7 +30,9 @@ keep the task's pin.
   decided - the rows that name it stay, read as before (`review2_fallback.LOGS`);
 - the `Combination` of the child: the program, its family and the access kind - the subscription where the task's
   organization holds one of the family (ADR-1882 as amended on 2026-12-21: the organization's `openai_subscription`,
-  held like its Claude subscriptions, ADR-1892) or the owner holds an own one, else the owner's API key.
+  held like its Claude subscriptions, ADR-1892) - for an admin's private organization also where an organization it
+  is served for holds one (ADR-1907, while the switch `admin_private_accesses` is on) - or the owner holds an own one,
+  else the owner's API key.
 
 The child is otherwise an ordinary subagent of the task (`agent_hub.operations.children.create_child`): its session's
 `requested_model` is the model, the hub records it (`session.model_id`), and the review record names it (KONZEPT E-80,
@@ -52,6 +54,7 @@ owner's own record of it, opened like that of any session of the program (`agent
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -62,7 +65,7 @@ import psycopg
 from agent_hub.agents import combinations, review2_fallback
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.review2_fallback import Fallback
-from agent_hub.features import MULTI_AGENT, Switches
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
 PROFILE = "review"
@@ -97,6 +100,16 @@ def preferred_of(model: str) -> tuple[str, str] | None:
     program and the base's `review2_model`, the model of a fallback (`agent_hub.agents.review2_fallback`) -, else None.
     The map is read once per shipped policy (a fact of the release, ADR-1191: no request parses the policy again); a
     policy that does not load names none."""
+    return _preferred_map().get(model)
+
+
+def preferred_models() -> dict[str, tuple[str, str]]:
+    """Every preferred Review 2 model of the shipped policy with `(program, fallback)` (`preferred_of`), read once per
+    shipped policy."""
+    return dict(_preferred_map())
+
+
+def _preferred_map() -> dict[str, tuple[str, str]]:
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     key = id(policy.SHIPPED)
@@ -115,7 +128,7 @@ def preferred_of(model: str) -> tuple[str, str] | None:
         }
         _PREFERRED.clear()  # one release has one map: a test's other policy replaces it
         _PREFERRED[key] = found
-    return found.get(model)
+    return found
 
 
 def preferred_program(model: str) -> str | None:
@@ -154,7 +167,8 @@ def decide(
         return None
     if held is not None and held.program != combinations.CLAUDE_CODE:
         return None
-    found, reason = _access(connection, program, owner=owner, org=org, model=model, now=now)
+    admin_on = features.enabled(ADMIN_PRIVATE_ACCESSES)
+    found, reason = _access(connection, program, owner=owner, org=org, model=model, now=now, admin_on=admin_on)
     if reason is None and now is not None and review2_fallback.start_failed(connection, task_id, program, now):
         reason = review2_fallback.START_FAILED
     if reason is not None or found is None:
@@ -162,6 +176,18 @@ def decide(
             model=base_model, preferred=model, program=program, reason=reason or review2_fallback.CREDENTIAL
         )
     return found
+
+
+def record_kinds(program: str) -> tuple[str | None, tuple[str, ...]]:
+    """The records whose absence is the reason `credential` of `_access` for a reviewer of `program`: the kind the
+    organization holds of the family's subscription (`access.org_record`), and the kinds of the owner's own records of
+    the family - its subscription and its API key (`access.has_record`). The one source of that reason for the live read
+    of `agent_hub.agents.review2_fallback.NO_ACCESS_OF_TASKS`."""
+    family = FAMILY_OF[program]
+    subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
+    api_key = combinations.find(program, family, combinations.API_KEY)
+    org = None if subscription is None else subscription.credential_kind
+    return org, tuple(item.credential_kind for item in (subscription, api_key) if item is not None)
 
 
 def _access(
@@ -172,6 +198,7 @@ def _access(
     org: UUID | None,
     model: str,
     now: datetime | None,
+    admin_on: bool = False,
 ) -> tuple[Combination | None, str | None]:
     """The combination the reviewer runs on and, when there is none it could use now, why (`decide`): in the order of
     the access walk of a session pinned to the family (`agent_hub.models.access._program_order`) - the organization's
@@ -182,8 +209,15 @@ def _access(
     cannot open now (the organization's on a device that does not hold its credential key, `access.org_released`) is
     the access decision's to judge when the reviewer starts: a reviewer that gets no access before it works fails
     (`model_quota_exhausted`, ADR-1882 amendment of 2026-12-21 point 7), and the parent's next request falls back with
-    `start_failed`."""
+    `start_failed`. For an admin's private organization the records of the organizations it is served for follow the
+    organization's own in the walk's order - after it, by organization ID, before the owner's own record, an API key
+    or the base model (ADR-1907: `shared.admin_orgs` without a device, the reading of the views, one
+    `shared.admin_records`, which judges the volume bound again with the records and fails closed) - each by the same
+    rule of a used-up subscription; they are read only when the
+    organization's own record is missing or used up, and only while `admin_on` - the switch `admin_private_accesses`
+    of the request's configuration - is on; nothing more is read while it is off."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
     family = FAMILY_OF[program]
     subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
@@ -195,21 +229,31 @@ def _access(
     )
     own = subscription is not None and access.has_record(connection, owner, subscription.credential_kind)
     key = api_key is not None and access.has_record(connection, owner, api_key.credential_kind)
-    usable: list[tuple[UUID, list[str]]] = []
-    if record is not None and org is not None:
-        usable.append((org, [str(record), limits.own_key(org, family)]))
-    if own:
-        usable.append((owner, [limits.own_key(owner, family)]))
-    if usable and (
-        now is None
-        or any(
-            not review2_fallback.quota_used_up(
-                connection, owner_ref=holder, keys=keys, family=family, model=model, now=now
-            )
-            for holder, keys in usable
-        )
-    ):
-        return subscription, None
+
+    def candidates() -> Iterator[tuple[UUID, list[str]]]:
+        """The subscriptions of the family in the walk's order, lazily: the organization's record, then - for an admin's
+        private organization, while `admin_on` - the record of each organization it is served for by ID, read only
+        when the organization's own is missing or used up, then the owner's own."""
+        if record is not None and org is not None:
+            yield org, [str(record), limits.own_key(org, family)]
+        if subscription is not None and org is not None:
+            admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
+            if admin:
+                # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
+                held = shared.admin_records(connection, org, admin, subscription.credential_kind)
+                for served in admin:  # in the walk's order (`admin_program_steps`)
+                    if served in held:
+                        yield UUID(served), [str(held[served]), limits.own_key(UUID(served), family)]
+        if own:
+            yield owner, [limits.own_key(owner, family)]
+
+    usable = False
+    for holder, keys in candidates():
+        usable = True
+        if now is None or not review2_fallback.quota_used_up(
+            connection, owner_ref=holder, keys=keys, family=family, model=model, now=now
+        ):
+            return subscription, None
     if key:
         return api_key, None
     return None, review2_fallback.QUOTA if usable else review2_fallback.CREDENTIAL

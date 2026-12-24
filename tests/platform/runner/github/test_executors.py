@@ -616,6 +616,24 @@ def test_comment_posts_once_and_unknown_numbers_are_not_found(store_dsn: str, gi
     with_env(store_dsn, github, body)
 
 
+def test_a_report_whose_record_alone_counts_is_not_posted(store_dsn: str, github: GitHub) -> None:
+    """Pull request records, switch `records_decide`: the hub stored the local CI record and answered `post: false`
+    (`local_ci_record.alone`), so nothing is checked or posted and the result says so without a comment."""
+
+    async def body(env: Env) -> None:
+        checked = {"local_ci_record": {"accepted": True, "post": False}}
+        params = {"repo": REPO, "number": 1, "body": "Local CI report."}
+        result = await execute(env, "github.comment", params, checked=checked)
+        assert result == {"local_ci_record": {"accepted": True, "posted": False}}
+        assert github.journal() == []
+        # any other answer of the hub posts the comment
+        posted = await execute(env, "github.comment", params, checked={"local_ci_record": {"accepted": True}})
+        assert posted["url"].startswith(f"https://github.example/{REPO}/pull/1#issuecomment-")
+        assert github.journal() == [f"POST /repos/{REPO}/issues/1/comments"]
+
+    with_env(store_dsn, github, body)
+
+
 def test_answers_with_non_https_urls_are_upstream_errors(store_dsn: str, start_github: Any) -> None:
     github = start_github(public=None)
 

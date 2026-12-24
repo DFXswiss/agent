@@ -27,8 +27,7 @@ import { type WorkWorld, workWorld } from './work/world';
 const TODOS = `GET /v1/tasks/${TASK}/todos`;
 const id = (n: number) => `0190f000-0000-7000-8000-0000000002${String(n).padStart(2, '0')}`;
 /** A to-do of the page's task, open unless named. */
-const todo = (n: number, overrides: Record<string, unknown> = {}) =>
-  todoRow(id(n), n, { task_id: TASK, ...overrides });
+const todo = (n: number, overrides: Record<string, unknown> = {}) => todoRow(id(n), n, { task_id: TASK, ...overrides });
 
 function mountPage(t: WorkWorld) {
   const router = createMemoryRouter([{ path: '/o/:org/t/:task/todos', element: <TodosScreen /> }], {
@@ -146,7 +145,9 @@ describe('the full to-do list of a task', () => {
       target.includes('after=12') ? todosAnswer([todo(13)], 13) : todosAnswer(first, 13, 12),
     );
     mountPage(t);
-    await waitFor(() => expect(screen.getByTestId('task.todos.page.title')).toHaveTextContent('To-dos of #9 Fix the login'));
+    await waitFor(() =>
+      expect(screen.getByTestId('task.todos.page.title')).toHaveTextContent('To-dos of #9 Fix the login'),
+    );
     await waitFor(() => expect(rows()).toHaveLength(12));
     expect(screen.getByTestId('task.todos.page.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
     expect(screen.getByTestId('todos.summary')).toHaveTextContent('13 open to-dos');
@@ -168,7 +169,9 @@ describe('the full to-do list of a task', () => {
     mountPage(t);
     await waitFor(() => expect(rows()).toHaveLength(3));
     fireEvent.change(screen.getByTestId('task.todos.page.sort'), { target: { value: 'open' } });
-    await waitFor(() => expect(rows().map((row) => row.getAttribute('data-state'))).toEqual(['open', 'done', 'dropped']));
+    await waitFor(() =>
+      expect(rows().map((row) => row.getAttribute('data-state'))).toEqual(['open', 'done', 'dropped']),
+    );
     fireEvent.change(screen.getByTestId('task.todos.page.sort'), { target: { value: 'changed' } });
     await waitFor(() => expect(rows()).toHaveLength(3));
     const search = document.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -190,7 +193,9 @@ describe('the full to-do list of a task', () => {
     expect(screen.queryByTestId('task.todos.page.empty')).toBeNull();
     fail = false;
     fireEvent.click(within(failed).getByTestId('task.todos.page.failed.retry'));
-    await waitFor(() => expect(screen.getByTestId('task.todos.page.empty')).toHaveTextContent('The task has no to-dos.'));
+    await waitFor(() =>
+      expect(screen.getByTestId('task.todos.page.empty')).toHaveTextContent('The task has no to-dos.'),
+    );
   });
 
   it('says a failed further page above the list, keeps what was read, and reads it again', async () => {

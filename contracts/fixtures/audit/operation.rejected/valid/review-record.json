@@ -1,0 +1,7 @@
+{
+  "type": "review.verdict",
+  "error_code": "params_invalid",
+  "duplicate_of": null,
+  "local_check": "passed",
+  "review_record": "stale_head"
+}

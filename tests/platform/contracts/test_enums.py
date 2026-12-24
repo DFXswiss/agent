@@ -270,6 +270,9 @@ record with the same bot set the state back to `unchecked`. The read `read.me.te
 ADR477_AUDIT = "consumption.price_added"
 # ADR-2032 S3a (contracts/changes/ADR-2032-S3a.md): the operator asks the projector to rebuild the GitHub mirror.
 ADR2032_S3A_AUDIT = "ghmirror.rebuild"
+# ADR-2032 S3b (contracts/changes/ADR-2032-S3b.md): an organization asks for a GitHub owner, an operator confirms it,
+# either ends it.
+ADR2032_S3B_AUDIT = "github_owner.request github_owner.confirm github_owner.end"
 # ADR-608: a linked pull request's new conflict, the session told of it, the session started for it.
 ADR608_AUDIT = "pr.conflict"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.
@@ -463,9 +466,6 @@ SPEC_EVENT_MATRIX = [
     ("board.profile", "org", "user", "org_admin"),
     # ADR-906 section 8 (contracts/changes/WM-14.md): an admin saves a rule (D-906-2)
     ("rule.profile", "org", "user", "org_admin"),
-    # ADR-1892 amendment of 2026-12-23 (contracts/changes/SUBSCRIPTION-ADDRESS.md): any member writes, a reader takes it
-    # only from an author who may open the record
-    ("subscription.address", "org", "user", "org_member"),
     # ADR-906 section 4 (contracts/changes/WM-07.md): planning is every member's (D-906-2)
     ("sprint.profile", "org", "user", "org_member"),
     # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
@@ -546,7 +546,6 @@ SPEC_EVENT_KINDS = (
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
     " task.todo"  # pull-request-records.md (contracts/changes/TASK-TODOS.md)
     " rule.profile"  # ADR-906 section 8 (contracts/changes/WM-14.md)
-    " subscription.address"  # ADR-1892 amendment of 2026-12-23 (contracts/changes/SUBSCRIPTION-ADDRESS.md)
 )
 
 
@@ -704,9 +703,13 @@ FOLLOW_RETRY_AUDIT = "task.follow_retry"
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
-TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop"
-"""A person or a session added a to-do to a task or marked it done, or a person dropped it (pull-request-records.md,
-"The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from INDEX.json."""
+TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop task.todo_reopen"
+"""A person or a session added a to-do to a task or marked it done, or a person dropped it or opened it again
+(pull-request-records.md, "The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from
+INDEX.json."""
+CI_START_AUDIT = "pr.ci_start"
+"""A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
+(pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

@@ -122,7 +122,7 @@ TODO_MESSAGES = {
     "head": "The head is not the pull request's head the hub knows: name its current head, or ask again once the hub"
     " has read the push.",
     "first_refused": "The hub refused this operation's work when it was first registered, and the facts it was refused"
-    " for have changed since: the to-do is still open; mark it done with a new operation.",
+    " for have changed since: its work was not done; repeat the original work with a new operation.",
     "todo_state": "The to-do is not open: it is done or dropped already.",
     "repo": "The repository is no listed and coordinated core repository of the organization: a to-do is done only by"
     " a pull request of one.",

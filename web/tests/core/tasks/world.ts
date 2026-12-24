@@ -33,8 +33,6 @@ function oneVariant(answer: unknown, target: string): unknown {
 /** A signed client double: answers from `routes`, records every call; unknown routes are `404 not_found`. The rows a
  *  test gives `GET /v1/me/devices` are answered as the hub answers them (`can`, the order and `preferred` of a purpose;
  *  `requests/devices-hub.ts`), the device of a task's main session from `taskDevices`. */
-const ADDRESS_READ = /^GET \/v1\/scopes\/[^/]+\/events$/;
-
 export class FakeClient {
   readonly routes = new Map<string, Handler>();
   readonly calls: Call[] = [];
@@ -49,11 +47,6 @@ export class FakeClient {
     this.calls.push({ method, target, body: options.body });
     const route = `${method} ${target.split('?')[0]}`;
     const handler = this.routes.get(route);
-    // a hub that holds no address of a subscription yet (`subscription.address`): an empty page, unless a test serves
-    // the route (a failed read is no empty one, `core/subscriptions/addresses.ts` `loadAddresses`)
-    if (handler === undefined && ADDRESS_READ.test(route) && target.includes('kinds=subscription.address')) {
-      return { events: [], next_after: null, next_before: null, head: 0 };
-    }
     if (handler === undefined) throw new HubError('not_found', 404);
     const answer = await handler(options.body, target);
     if (route === 'GET /v1/me/subscriptions/summary') return oneVariant(answer, target);

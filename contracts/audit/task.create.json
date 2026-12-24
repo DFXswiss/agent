@@ -70,6 +70,12 @@
     "handling": {
       "$ref": "../common.json#/$defs/task_handling",
       "description": "how the task is handled, when the request named it (ADR-1012 section 1); absent otherwise"
+    },
+    "todos": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20,
+      "description": "the count of to-dos of origin order the creation wrote (pull-request-records.md, feature switch task_todos); absent without one"
     }
   },
   "required": [

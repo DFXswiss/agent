@@ -28,6 +28,7 @@ from agent_cli.pg import create_database, drop_database, ensure_cluster, stop_cl
 from agent_runner import taskkeys
 from agent_runner.contexts import offload
 from agent_runner.encoding import b64u_encode
+from agent_runner.github import review_records
 from agent_runner.host import Account, Host
 from agent_runner.model import ordered
 from agent_runner.sync import outbox as runner_outbox
@@ -284,6 +285,15 @@ def no_fork(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(os, "fork", refuse)
     monkeypatch.setattr(os, "posix_spawn", spy)
     return started
+
+
+@pytest.fixture(autouse=True)
+def _records_switch_off() -> Iterator[None]:
+    """`agent_runner.github.review_records.PUBLISHED` is process state: every test starts as after a device state of a
+    hub with `records_decide` off (the comments decide), and a test of the records sets the switch itself."""
+    review_records.PUBLISHED[0] = False
+    yield
+    review_records.PUBLISHED[0] = False
 
 
 @pytest.fixture(autouse=True)

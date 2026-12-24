@@ -1,6 +1,7 @@
 # ADR-1892: A subscription can be owned by an organization, and every admin has the owner's full access
 
 Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscription is titled with its address, sealed for the organization's members).
+Amended again 2026-12-23 (section 6c): the address travels sealed in the record's addresses instead of an event, which replaces the event, the writers, the checks and the reads of section 6b.
 Section 6b amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
 The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
 
@@ -155,7 +156,9 @@ After the device choice (section 3) an admitted admin still could not take a wai
 
 ### 6b. Amended 2026-12-23: every subscription is titled with its address, sealed for the members
 
-The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email addresse des abos stehen. 'name nocht nicht bekannt' ist nicht erlaubt".
+The owner's order of 2026-12-23: every one of these subscriptions shows its e-mail address; the placeholder "Name not known yet" is not allowed for a subscription.
+
+Section 6c replaces the event `subscription.address` of this section and everything built around it (the writer check, the bound per record, the paged reads, the readers' second check); the defect, the display rule, the second program's address and the pool's limit stay as written here, with the reasons of section 6c.
 
 - Defect: "My subscriptions" named a subscription of another owner by its owner's member name (ADR-754), and for a subscription of the organization - whose owner is no person - it showed "Subscription of Name not known yet".
   The address of such a subscription stands only in its sealed record, which only an admin opens (section 2); a member who may only use it saw nothing of it.
@@ -203,6 +206,82 @@ The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email 
   While the writes are stopped (above), a row of the reasons `admins`, `person`, `operators` and `outside` and the second program's login names no step: it says the sentence of its reason in the list above.
 - A subscription of the operator's pool in an organization the operator is no member of keeps an explicit sentence (the task's decision of 2026-12-23, above): it names the step that works there, never "the operator opens My subscriptions", which cannot store it.
   While the writes are stopped, it says that the operator is no member of the organization, so the address cannot be stored there.
+
+### 6c. Amended 2026-12-23 (second amendment): the address travels sealed in the record
+
+The reviews of the pull request of section 6b (#2260) found that an org-scope event is the wrong carrier: every reader pages the scope's events and checks their authors again, a flood needs a bound per record, the web keeps an address book across the page, and the agent tool repeats all of it.
+The design of this amendment (the task's decision of 2026-12-23 for #2312, settled by the person running the task) carries the address with the record instead.
+
+- Data: a subscription record carries its address sealed for exactly the people who may see a row of it, one sealed address per record and organization, sealed with that organization's member-readable scope key (`OK_e`, 04-crypto.md section 4.4d: `k_sa = HKDF(OK_e, P || "subscription-address")`, the additional data binds organization, epoch and record).
+  The owner reads the address in the record itself.
+  The hub stores the sealed text in the append-only table `hub.subscription_address` (migration `20261223200000_subscription_address`; the current address of a pair is its newest row) and never sees the address (KM-36 holds).
+- Reads, no extra request: the address comes with each row in the answers that already list the rows - `shared` of `GET /v1/me/subscriptions`, the served subscriptions of a session (`GET /v1/sessions/{id}` and the consumption of a task), and `GET /v1/orgs/{org}/subscriptions?records=sealed` for an admin.
+  Each row carries it as `address`: `{sealed: {org_id, epoch, sealed}, missing: null}` or `{sealed: null, missing: <reason>}`.
+  Each answer reads all of its rows' addresses in three statements (`agent_hub.subscriptions.addresses.annotate`), never a statement or a request per row.
+  The caller's own records come with `own_addresses` (their stored addresses and the organizations an address is due in).
+  The summary needs none: its rows of other owners take the address of their row of the list, and the owner's own login of the second program takes its address from its opened own record (`ownProgramAddress` of the web, `subaddresses.own_program` of the agent tool), never from an address stored for the members.
+- Writers (`PUT /v1/subscriptions/{id}/addresses`, one request per record with one sealed address per organization): the owner's client for a person's record (its due organizations: every organization the owner is an active member of), an active admin's client for a record its organization owns, both after they opened the record.
+  The hub takes only target organizations under their current epoch (`agent_hub.subscriptions.addresses.write`).
+  The web writes on the owner's visit of "My subscriptions" (`syncOwnAddresses`) and on an admin's (`syncOrgAddresses`, from the one answer of `?records=sealed`); the agent tool writes with `agent-platform subscriptions addresses [--org <org_id>]`.
+  Every writer compares each stored address of a record it opened with the record and writes the organizations where an address is due or where the stored one opens to another address (`addressWrites` of the web, `subaddresses.store` of the agent tool).
+  Renewals, re-seals and the unattended login keep the stored addresses unchanged: they write the record, never this table (`src/agent_hub/subscriptions/routes.py:481-501`, `src/agent_runner/credentials/subscriptions.py:21-30`).
+  Every write names the record version its writer opened (`version`) and that record's signature (`sig`), and the hub refuses a write whose version or signature is not the stored record's with `409 version_conflict`, so a write that read the record before a login with a new account never restores the former account's address; the writer loads again.
+  That version is the one in the signed header of the record the writer verified and opened, never `version` of the entry in `own_addresses` or `addresses`, which is the version the hub observed, for information only.
+  The hub reads those entries and the records in separate statements, so a login between them names a newer version beside the older record.
+  The signature tells apart a record deleted and created again under the same ID and version (a caller names the ID of a new record, and its versions start at 1 again), so a delayed write or clear never reaches the new record.
+  The deletion of a record (`DELETE /v1/subscriptions/{id}`, `DELETE /v1/me/credentials/{kind}`) ends its stored addresses as well (`addresses.clear_for_login`), in its transaction, for the ID of the record the deletion removed and only once the deletion holds that row, so a write that held the record first is seen and ended.
+  A record created under an ID that already has stored addresses (`PUT /v1/subscriptions/{id}` and `PUT /v1/me/credentials/{kind}` for a new record) ends them in the transaction of its creation (`agent_hub.credentials.records._created_under`), so a new record never inherits the address of a former one under the same ID.
+  Only a record whose body passes exactly its contract (`contracts/credentials/claude_subscription.json` or `openai_subscription.json`) under the signed kind the writer expects enters the writer's records.
+  Each client checks it in one check derived from every constraint of the contract: no unknown field, every required field, and each field's type, enum (never coerced), pattern, length, time form and number of items (`subscriptions.contract_body` and `credentials.valid_program_subscription` of the agent tool, `isSubscriptionRecord` and `isProgramSubscriptionBody` of the web).
+  One invalid fixture per constraint of both contracts (`contracts/fixtures/credentials/`, named by the constraint) drives one test per client on the owner's and the organization's path; a constraint without its fixture fails `tests/platform/tool/test_subscriptions.py`.
+  Each check also decides every fixture of the first program's contract in a direct test, since the opener's lenient check refuses some invalid bodies before the writers see them.
+  `use.orgs` names each organization at most once (`uniqueItems`), so neither check admits a record that repeats one: with `email` null it would end a stored address, and an edit of it in the web would drop its use.
+  The trace of a write is its rows of `hub.subscription_address` (append-only, with author and time); its audit is the request pipeline's generic row `request.write` (`agent_hub/audit/generic_routes.py`, ADR-063 section 1).
+  The agent tool's other operations keep the lenient `valid_body`, which keeps the fields of a later version.
+  A body that does not pass is never written, so it never ends a stored address.
+  The hub takes the write under the share locks of the organizations' rows and of the record's row, so a write and a login, an upload or a change of an organization's members or epochs never interleave.
+  A writer whose verified record names no address writes the organization with `sealed` null, which ends the stored address with a cleared row; a record that does not verify or open is never written.
+  That cleared row names the reason `absent` and the record version it ends, so the address is not due again before a later version.
+  A request names at most 50 addresses; a writer whose record is due in more organizations writes it in several requests, and a refused record never stops the others.
+  A stored address the write names again unchanged is not appended again (`unchanged` of the answer).
+  Unchanged means the same sealed text of the same record version under the same epoch; a new sealing of the same version and epoch is written, because the hub cannot read whether the stored text opens or names the record's address.
+  A refused later request of a record keeps the organizations the earlier requests stored: the agent tool names them in `written` and the refusal with the other organizations in `skipped`.
+  An organization whose current key or verified log the web lost between choosing the organizations and sending them is named `unwritable` with the record, as one the web never held a key of.
+  The deletion of a record, the creation of one under a retired ID and a login with a new account also clear a row that ended an address as `absent`, so a record created again under the same ID and version is due again.
+- Limit 1 - a person's login with a new account: the login (`claude.login` with `request_id`) runs on a platform device (`src/agent_hub/subscriptions/routes.py:520-525`), which holds no member key.
+  A device reads an organization's scope only while a workgroup of it is assigned to it (`src/agent_hub/log/state.py:287-288`), and from P7 of ADR-538 a runner of the platform holds no organization scope at all (`docs/platform/key-model.md:383`).
+  So the device cannot seal the new address.
+  The hub clears the stored addresses of that record in the same transaction as the record's write (`addresses.clear_for_login`, `src/agent_hub/subscriptions/routes.py:541-544`), and the owner's client - an admin's for an organization's record - writes the new ones, one per organization, in one request with its next visit.
+  The same clear runs when a device stores a login of the primary record of a subscription kind - a person's or an organization's `claude_subscription` or `openai_subscription` - while it answers a request (`PUT /v1/device/credentials/{owner}/{kind}`, `src/agent_hub/credentials/routes.py:474-477`); its renewal keeps the addresses.
+  Until then the row says why with its ID and the repair (`admins_login`, `owner_login`), never the former account's address.
+  The clear runs only when the login stored a new version: a repeat of a login already stored clears nothing.
+  The owner's own upload of the primary record (`PUT /v1/me/credentials/{kind}`) clears the same way when it names another account than the stored version, or none, and keeps the addresses for the same account.
+  The second program's record (`openai_subscription`) names no account (`account_ref`), so every new version the owner uploads clears its addresses; a repeat of the stored bytes keeps them.
+- Limit 2 - the operator's pool in an organization without an operator member: such an organization's scope key is wrapped only for its members, so nobody who opens the record can seal for it; the row stays without an address and says so with its ID and the step that works (`outside`: an admin of the organization adds a platform operator as a member, whose next visit stores it).
+- Existing records get their addresses once: an admin runs `agent-platform subscriptions addresses --org <org_id>` for the organization's records (or opens "My subscriptions"); a person's own records are filled by the person's client on the next visit or by `agent-platform subscriptions addresses`.
+  The central executor is no writer in this change: renewals keep the addresses, and an organization's records are written by its admins' clients.
+- The reasons a row names, each with the subscription's ID and a repair that works, in German, English and the agent tool (`subscriptions.address.missing.*`, `agent_platform/subaddresses.MISSING`): the hub's `admins`, `owner`, `admins_login`, `owner_login`, `outside`.
+  The reader adds `unopened` (a sealed address that does not open with the key), `unloaded` (an answer without the address, or a key of the organization the reader does not hold), `none`, `unverifiable`, `program`, `file` (a token file) and `gone` (no longer in the reader's list).
+  The agent tool names its own command where the page names a visit or a reload.
+  The hub also names `absent`: the record's verified login names no address, for example a setup token, and the owner's next login with the account's login stores one.
+  The hub decides the reason over the organizations the record's owner may write for: an address stored while a pool's owner was a member of an organization the owner left is never shown there, and the row says `outside`, also while another operator is a member.
+  Such a row's step is a support request naming the ID, so that the owning operator becomes a member, because only that operator opens the record.
+  A row never names both an address and a reason: `subscription_address` holds exactly one of `sealed` and `missing`.
+  The summary rows of the agent tool and of its history carry the reason as `address_missing` beside `title`.
+- Visible ID, a justified deviation from C9 of [ADR-796](796-calm-pages.md) (also on its sub-pages of C4): a row without an address shows its subscription's ID in the sentence, because the ID is the one fact that tells two such rows apart and the repair (an admin's or the owner's command, a support request) names it; the copy control stays beside the title.
+  `web/tests/core/names-class.test.ts` lists each of these sentences in `ID_MESSAGES`.
+- Removed: the event kind `subscription.address` and everything around it - the hub's writer check and bound (`agent_hub.events.addresses`), the paged reads and the address book of the web (`web/src/ui/subscriptions/addressBook.ts`) and of the agent tool (`Account.subscription_addresses`).
+  The kind is gone from the contracts, the enums, the vectors and the kind tables of the hub, the runner's copy and the web.
+  Stored events of the kind stay in `hub.event`, which is append-only (E-66); the hub refuses the kind for every new write and every read that names it (`kind_not_allowed`), and a reader that meets one in an unfiltered read refuses it as every event of a kind it does not know (E3) and goes on.
+  Their addresses are not carried over: the hub cannot open them to seal them in the new form, and the writers above store each address anew.
+- The stop of section 6b ends with this amendment: its rows' sentences without a step give way to the reasons above with their steps, because the writers above store the addresses in the record.
+  What the stop kept stays: every subscription search keeps its text in the page's state (`localSearch`, ADR-796), and no client writes the removed kind.
+- Performance (ADR-1191): every new or changed statement is one indexed statement - `CURRENT` on the index (`record_id`, `org_id`, `id` DESC) in the statement's own order, `MEMBERS` and `EPOCHS` on primary keys, the write one insert.
+  `tests/platform/hub/subscriptions/test_subscription_address.py` measures `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed` and `PUT /v1/subscriptions/{id}/addresses` as routes, every single request within 100 ms.
+  It measures `PUT /v1/device/subscriptions/{id}`, `PUT /v1/device/credentials/{owner}/{kind}` and `GET /v1/sessions/{id}` statement by statement only: the clear of a login (`addresses.clear_for_login`) and the three statements of `annotate` for the most entries one session serves, each within 100 ms.
+  The figures come from the timing job of `platform-runner`, which a person starts.
+  The current address of a record and organization is read from `hub.subscription_address_head` (migration `20261224090137_subscription_address_head`), one row per pair kept by an insert trigger of the history, on its primary key; no read scans the history of a pair.
+  The write takes the organizations' rows and the record's row on their primary keys, then one insert; the clear of a login one insert from the head on its primary key.
 
 ### 7. Performance
 

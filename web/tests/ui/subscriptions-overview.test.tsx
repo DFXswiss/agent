@@ -11,10 +11,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prefs } from '../../src/core/account/prefs';
 import { type CollapseLocks, prefsCollapseLocks } from '../../src/core/calm/collapse';
-import type { PlatformConfig } from '../../src/core/config/check';
-import { setConfig } from '../../src/core/store/slices/config';
 import { setPhase } from '../../src/core/store/slices/session';
-import { ADDRESS_KIND } from '../../src/core/subscriptions/addresses';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
 import { SubscriptionsAllScreen, SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -37,7 +34,7 @@ import {
   unchecked,
   variant,
 } from '../core/subscriptions/answer';
-import { addresses } from './addresses-world';
+import { sealedAddress } from './addresses-world';
 import { mount } from './chat-world';
 
 const NOW = T0 + 10 * 60_000;
@@ -89,9 +86,12 @@ async function serve(t: CredWorld, n: number, name: string, extra: Record<string
 async function manyWorld(): Promise<CredWorld> {
   const t = await world();
   const numbers = Array.from({ length: 12 }, (_, index) => index + 1);
+  // the operator sealed the address of its pool's subscription for the members of the organization, which the hub
+  // returns with the row (ADR-1892 section 6c)
+  const address = await sealedAddress(t.store, t.org, SHARED, 'pool-seat@example.com');
   t.client.on(LIST, () => ({
     subscriptions: numbers.map((n) => item(n)),
-    shared: [{ id: SHARED, via: POOL, reading: null }],
+    shared: [{ id: SHARED, via: POOL, reading: null, address }],
   }));
   for (const n of numbers) await serve(t, n, `Seat ${String(n).padStart(2, '0')}`);
   const subs = (fable: boolean) => [
@@ -133,25 +133,9 @@ async function manyWorld(): Promise<CredWorld> {
     ),
   );
   await assertServedOrder(t.client);
-  // the operator sealed the address of its pool's subscription for the members (`subscription.address`): an author the
-  // verified platform log names a holder of the role `operator`
-  t.store.update('orgs', (orgs) => {
-    const platform = orgs.platform!;
-    const state = new Proxy(platform.state, {
-      get(target, key) {
-        if (key === 'hasRole')
-          return (user: string, role: string) => user === OPERATOR_ID || target.hasRole(user, role);
-        const value: unknown = Reflect.get(target, key);
-        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-      },
-    });
-    return { ...orgs, platform: { ...platform, state } };
-  });
-  addresses(t.store, t.org, { [SHARED]: ['pool-seat@example.com', OPERATOR_ID] });
   return t;
 }
 
-const OPERATOR_ID = '0190f000-0000-7000-8000-0000000008ff';
 const TEAM_GPT = 'team-gpt@example.com';
 
 /** Waits until the records of the list are opened: the page stands before (owner rule 2026-12-12: within 100 ms), the
@@ -723,12 +707,13 @@ describe("My subscriptions: the second agent program's own subscription", () => 
    *  under `shared` of `GET /v1/me/subscriptions` and names with source `shared` in the summary. */
   async function orgWorld() {
     const t = await world();
+    // an admin of the organization sealed the login's address for the members, which the hub returns with the row
+    // (ADR-1892 section 6c)
+    const address = await sealedAddress(t.store, t.org, PROGRAM, TEAM_GPT);
     t.client.on(LIST, () => ({
       subscriptions: [item(1, { reading: read() })],
-      shared: [{ id: PROGRAM, owner_id: t.org, via: { pool: false, orgs: [t.org] }, reading: null }],
+      shared: [{ id: PROGRAM, owner_id: t.org, via: { pool: false, orgs: [t.org] }, reading: null, address }],
     }));
-    // an admin of the organization (here the reader) sealed the login's address for the members (ADR-1892 §6b)
-    addresses(t.store, t.org, { [PROGRAM]: [TEAM_GPT, t.me.id] });
     await serve(t, 1, 'Seat');
     const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });
     const org = program({ source: 'shared' });
@@ -814,39 +799,5 @@ describe('no e-mail address of a subscription leaves the browser (review of pull
     untouched(full, '/subscriptions/all');
     await settle();
     expect(sent(t, typed)).toEqual([]);
-  });
-
-  // the writes of `subscription.address` are stopped until their design is settled: its events are permanent
-  it.each([
-    ['an admin of the organization and the owner of a record its members see', false],
-    ['a plain member and the owner of a record its members see', true],
-  ])('writes no address of a subscription when %s visits the page', async (_who, member) => {
-    const t = await credWorld({ member });
-    setPhase(t.store, 'unlocked');
-    setConfig(t.store, { features: { org_subscriptions: true } } as unknown as PlatformConfig);
-    t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: read() })], shared: [] }));
-    // the owner's record serves sessions of the organization: a row of it is visible to its members
-    await serve(t, 1, 'Seat', { email: 'shared-seat@example.com', use: { pool: false, orgs: [t.org] } });
-    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
-      subscriptions: [],
-      rotation_due: false,
-      owner_requests: { count: 0, subscriptions: [] },
-    }));
-    const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });
-    t.client.on(SUMMARY, () => asked(NOW, [], variant(NOW, [first])));
-    t.client.on('POST /v1/events', () => ({ results: [] }));
-    mount(t, PAGES, '/subscriptions');
-    await screen.findByTestId('subscriptions.list');
-    await opened();
-    await waitFor(() => expect(row(id(1))).toHaveTextContent('shared-seat@example.com'));
-    await settle();
-    const writes = t.client
-      .of('POST /v1/events')
-      .filter((call) => JSON.stringify(call.body ?? null).includes(ADDRESS_KIND));
-    expect(writes).toEqual([]);
-    // nor does an admin's browser read the sealed records to write their addresses
-    expect(t.client.calls.filter((call) => call.target.includes('records=sealed'))).toEqual([]);
-    // the addresses already stored are still read
-    expect(t.client.of(`GET /v1/scopes/${t.org}/events`).length).toBeGreaterThan(0);
   });
 });

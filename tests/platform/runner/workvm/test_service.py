@@ -1527,6 +1527,26 @@ def test_the_warm_pool_follows_the_device_state(monkeypatch: pytest.MonkeyPatch,
     assert (workvms.deps.warm_pool(), workvms.deps.warm_pool_unreadable()) == (False, True)
 
 
+def test_the_guest_links_follow_the_device_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """ML-06 (Review 2 of #2235 at fb6ceffa): the health pass calls the hub's guest link routes only while the hub's
+    device state names `guest_links` true; a value that is no boolean is off and reported (ADR-820 §5), as
+    `warm_pool`."""
+    env = SimpleNamespace(db=None, wall=lambda: WALL, device_kind="platform", desired=None)
+    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: SimpleNamespace(env=env))
+    workvms = service.workvms_for(context(tmp_path))
+    assert workvms is not None
+    cases: tuple[tuple[Any, bool, bool], ...] = (
+        (None, False, False),
+        ({}, False, False),
+        ({"guest_links": True}, True, False),
+        ({"guest_links": False}, False, False),
+        ({"guest_links": "on"}, False, True),
+    )
+    for desired, named, unreadable in cases:
+        env.desired = desired
+        assert (workvms.deps.guest_links(), workvms.deps.guest_links_unreadable()) == (named, unreadable)
+
+
 def test_the_alarm_writes_an_audit_row_through_the_outbox(monkeypatch: pytest.MonkeyPatch) -> None:
     """HOT-45: a work VM silent for two minutes is an audit row `runner.alert` `workvm_unresponsive`."""
     enqueued: list[tuple[Any, str, dict[str, Any]]] = []

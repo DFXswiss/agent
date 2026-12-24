@@ -4,11 +4,11 @@
 // - `loadSubscriptions`: `GET /v1/me/subscriptions` (metadata and the newest reading), then every record (`GET
 //   /v1/subscriptions/{id}`), checked like every own record: the answer names the user, the header the record, the
 //   user and the kind; the author is the user or a device the verified logs entitle to the user's `CK`; signature, the
-//   user's `CK` of the record's epoch, a body of `contracts/credentials/claude_subscription.json` (`isSubscriptionRecord`).
-//   Only label, note, address, status, use and the reading leave this module – never the token. The primary record is
-//   `own sessions`; a record that does not open is `unverifiable` with its code - or `unchecked` when only its author
-//   is unknown while a log of the user's orgs, or the platform log one of them needs, is missing (no verdict yet,
-//   ADR-082 section 9.14).
+//   user's `CK` of the record's epoch, a body of `contracts/credentials/claude_subscription.json`
+//   (`isSubscriptionRecord`). Only label, note, address, status, use and the reading leave this module – never the
+//   token. The primary record is `own sessions`; a record that does not open is `unverifiable` with its code - or
+//   `unchecked` when only its author is unknown while a log of the user's orgs, or the platform log one of them needs,
+//   is missing (no verdict yet, ADR-082 section 9.14).
 //   Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
 //   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
@@ -44,7 +44,7 @@ import { formatTime } from '../encoding/time';
 import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
-import { currentKey, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
+import { currentKey, isHeaderTime, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
@@ -76,10 +76,9 @@ export const MAX_ORGS = 50;
 export const REVOKE_URL = 'https://claude.ai/settings';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const UUID7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TOKEN_RE = /^[!-~]{1,4096}$/;
-// The full login of KOR-71 (ADR-092) adds the refresh token, its scopes and plan, and the mark of a refused renewal.
-const FULL_KEYS = ['refresh_token', 'scopes', 'subscription_type', 'rate_limit_tier', 'relogin'];
-const BODY_KEYS = ['token', 'email', 'kind', 'expires_at', 'name', 'note', 'use', 'mailbox', ...FULL_KEYS];
+const MAILBOX_KEYS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'];
 const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
 const IMAP_USER_RE = /^[ -~]{1,256}$/;
 const KINDS = ['setup_token', 'login_token', 'oauth_login'];
@@ -118,9 +117,9 @@ export const isMailbox = (value: unknown): value is Mailbox =>
   value.email.length <= 254 &&
   EMAIL_RE.test(value.email);
 
-/** `login_needed`: the hub's need of the record asks its owner (a blocker; never "not readable", 2026-12-01). `unchecked`: an author the
- *  logs do not name while a log of the user's orgs, or the platform log one of them needs, is missing - no verdict
- *  yet. */
+/** `login_needed`: the hub's need of the record asks its owner (a blocker; never "not readable", 2026-12-01).
+ *  `unchecked`: an author the logs do not name while a log of the user's orgs, or the platform log one of them needs,
+ *  is missing - no verdict yet. */
 export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable' | 'unchecked';
 
 export interface SubscriptionReading {
@@ -162,39 +161,75 @@ export const isUse = (value: unknown): value is SubscriptionUse =>
   value.orgs.every((org) => typeof org === 'string' && UUID_RE.test(org)) &&
   new Set(value.orgs).size === value.orgs.length;
 
-const isPlan = (value: unknown): boolean => value === undefined || (typeof value === 'string' && PLAN_RE.test(value));
+/** The length of a text as JSON Schema counts it (code points). */
+const chars = (value: string): number => [...value].length;
+const matches =
+  (pattern: RegExp) =>
+  (value: unknown): boolean =>
+    typeof value === 'string' && pattern.test(value);
+const isAddress = (value: unknown): boolean => typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value);
+const isText =
+  (least: number, most: number) =>
+  (value: unknown): boolean =>
+    typeof value === 'string' && chars(value) >= least && chars(value) <= most;
+const isContractLabel =
+  (most: number) =>
+  (value: unknown): boolean =>
+    // eslint-disable-next-line no-control-regex
+    isText(1, most)(value) && !/[\u0000-\u001f]/.test(value as string);
 
-/** The fields of a full login (ADR-092), each optional. */
-function isFullLogin(value: Record<string, unknown>): boolean {
-  const scopes = value.scopes;
-  return (
-    (value.refresh_token === undefined ||
-      (typeof value.refresh_token === 'string' && TOKEN_RE.test(value.refresh_token))) &&
-    (scopes === undefined ||
-      (Array.isArray(scopes) &&
-        scopes.length <= MAX_SCOPES &&
-        scopes.every((item) => typeof item === 'string' && SCOPE_RE.test(item)))) &&
-    isPlan(value.subscription_type) &&
-    isPlan(value.rate_limit_tier) &&
-    (value.relogin === undefined || value.relogin === 'renewal_refused')
-  );
-}
+/** `mailbox` of the contract (`$defs/mailbox`): exactly its five fields, each of its form. */
+const isContractMailbox = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.keys(value).length === MAILBOX_KEYS.length &&
+  MAILBOX_KEYS.every((key) => Object.hasOwn(value, key)) &&
+  matches(HOST_RE)(value.imap_host) &&
+  Number.isSafeInteger(value.imap_port) &&
+  (value.imap_port as number) >= 1 &&
+  (value.imap_port as number) <= 65535 &&
+  matches(IMAP_USER_RE)(value.imap_user) &&
+  isText(1, 1024)(value.imap_password) &&
+  isAddress(value.email);
 
-/** A body of `contracts/credentials/claude_subscription.json` (also of a further subscription). */
+/** `use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
+ *  `uniqueItems`). */
+const isContractUse = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.keys(value).length === 2 &&
+  typeof value.pool === 'boolean' &&
+  Array.isArray(value.orgs) &&
+  value.orgs.length <= MAX_ORGS &&
+  value.orgs.every(matches(UUID7_RE)) &&
+  new Set(value.orgs).size === value.orgs.length;
+
+/** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
+ *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
+const CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
+  token: matches(TOKEN_RE),
+  email: (value) => value === null || isAddress(value),
+  kind: (value) => typeof value === 'string' && KINDS.includes(value),
+  expires_at: isHeaderTime,
+  refresh_token: matches(TOKEN_RE),
+  scopes: (value) => Array.isArray(value) && value.length <= MAX_SCOPES && value.every(matches(SCOPE_RE)),
+  subscription_type: matches(PLAN_RE),
+  rate_limit_tier: matches(PLAN_RE),
+  relogin: (value) => value === 'renewal_refused',
+  name: isContractLabel(64),
+  note: isContractLabel(500),
+  use: isContractUse,
+  mailbox: isContractMailbox,
+};
+const REQUIRED = ['email', 'kind'];
+
+/** A body of `contracts/credentials/claude_subscription.json` (also of a further subscription), every constraint of
+ *  it: an object with the required fields, no field the contract does not name and each field as `CONTRACT` checks it
+ *  (`expires_at` in the time form of a signed header, `isHeaderTime`). The one check of the contract in this client:
+ *  the writers of the addresses admit only such a body. */
 export function isSubscriptionRecord(value: unknown): value is Record<string, unknown> {
-  if (!isRecord(value) || !('email' in value) || !('kind' in value)) return false;
-  if (!Object.keys(value).every((key) => BODY_KEYS.includes(key))) return false;
-  const email = value.email;
   return (
-    KINDS.includes(String(value.kind)) &&
-    isFullLogin(value) &&
-    (email === null || (typeof email === 'string' && email.length <= 254 && EMAIL_RE.test(email))) &&
-    (value.token === undefined || (typeof value.token === 'string' && TOKEN_RE.test(value.token))) &&
-    (value.expires_at === undefined || typeof value.expires_at === 'string') &&
-    (value.name === undefined || isLabel(value.name, 64)) &&
-    (value.note === undefined || isLabel(value.note, 500)) &&
-    (value.use === undefined || isUse(value.use)) &&
-    (value.mailbox === undefined || isMailbox(value.mailbox))
+    isRecord(value) &&
+    REQUIRED.every((key) => Object.hasOwn(value, key)) &&
+    Object.entries(value).every(([key, found]) => Object.hasOwn(CONTRACT, key) && CONTRACT[key]!(found))
   );
 }
 

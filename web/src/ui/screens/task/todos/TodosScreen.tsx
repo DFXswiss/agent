@@ -22,11 +22,13 @@ import type { RowProps } from '../../../lists/WindowedList';
 import {
   type Acting,
   AddForm,
+  type TodoAction,
   TodoCells,
   TodoDialogs,
   type TodoItem,
   todoAttributes,
   todoKey,
+  todoName,
   TodoSummary,
 } from '../../../records/TodoList';
 import { useTodoPages } from '../../../records/useTodoPages';
@@ -49,7 +51,7 @@ function TodosPage({ row }: { readonly row: TaskRow }) {
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
   const { load, more, loadMore, retry, replace, added } = useTodoPages(row.org_id, row.wg_id, row.task_id);
   const [acting, setActing] = useState<Acting>(null);
-  const act = useCallback((kind: 'done' | 'drop', todo: TodoRow) => setActing({ kind, row: todo }), []);
+  const act = useCallback((kind: TodoAction, todo: TodoRow) => setActing({ kind, row: todo }), []);
   const items = useMemo<readonly TodoItem[]>(
     () => (load.kind === 'ready' ? load.rows.map((todo) => ({ row: todo, left: false, writer, act })) : []),
     [load, writer, act],
@@ -75,11 +77,12 @@ function TodosPage({ row }: { readonly row: TaskRow }) {
     ],
     [t],
   );
-  // the search covers what a row says: the opened text, or the words of a text that cannot be opened here
+  // the search covers what a row says: the opened text, a review's finding, or the words of a text that cannot be
+  // opened here
   const text = useCallback(
     (item: TodoItem) =>
       [
-        item.row.text ?? t('records.todo.sealed'),
+        todoName(t, item.row),
         t(`records.origin.${item.row.todo.origin}`),
         t(`records.todo.state.${item.row.todo.state}`),
       ].join(' '),

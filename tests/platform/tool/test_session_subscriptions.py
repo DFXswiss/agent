@@ -46,7 +46,7 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     colleague = uuid7()
     task = new_task(tool, default_wg(hub, account))
     session = add_session(hub, task)
-    theirs = _served(uuid7(), colleague, 0.25)
+    theirs = {**_served(uuid7(), colleague, 0.25), "address": {"sealed": None, "missing": "owner"}}
     mine = _served(own, account.id, 0.5)
     odd = _served(stranger, account.id, 0.25)
     sessions_of(hub).served[session] = _block("subscription", _now(theirs), theirs, mine, odd, unattributed=40)
@@ -54,12 +54,14 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     assert code == 0, shown
     found = shown["subscriptions"]
     assert (found["access"], found["unattributed_tokens"]) == ("subscription", 40)
-    # another owner's further subscription: by its label and the title of its address, never by its owner (ADR-703,
-    # owner order of 2026-12-23: none sealed in this world, so the title says so with its ID)
+    # another owner's further subscription: by its label and the title of the address the hub returns with the entry,
+    # never by its owner (ADR-703, owner order of 2026-12-23: none stored here, so the title says so with its ID); the
+    # one in use now takes the address of its served entry
     label = f"shared-{theirs['subscription_id'][-8:]}"
     now = {key: value for key, value in _now(theirs).items() if key != "owner_id"}
-    title = subaddresses.missing("person", theirs["subscription_id"])
+    title = subaddresses.missing("owner", theirs["subscription_id"])
     assert found["now"] == {**now, "own": False, "name": None, "label": label, **title}
+    assert "address" not in found["served"][0]
     first, second, third = found["served"]
     assert (first["own"], first["name"], first["tokens"], first["first_at"]) == (False, None, 100, SPAN["first_at"])
     assert (second["own"], second["name"], second["token_share"]) == (True, "Team", 0.5)
@@ -527,16 +529,17 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     session = add_session(hub, task)
     pooled, owner = uuid7(), uuid7()
     state_of(hub).raw_list = {"subscriptions": "broken"}  # `subscriptions list` would fail on it
-    shared = _served(pooled, owner, 0.5)
-    primary = _served(uuid7(), owner, 0.5, primary=True)
+    unstored = {"sealed": None, "missing": "owner"}
+    shared = {**_served(pooled, owner, 0.5), "address": unstored}
+    primary = {**_served(uuid7(), owner, 0.5, primary=True), "address": unstored}
     sessions_of(hub).served[session] = _block("subscription", _now(shared), shared, primary)
     code, shown = tool.run("session", "show", "--session", session)
     assert code == 0, shown
     found = shown["subscriptions"]
     label = f"shared-{pooled[-8:]}"
-    # its title: the address sealed for the members, here none - that fact with its ID and why it is missing (owner
-    # order of 2026-12-23), never the owner's name
-    title = subaddresses.missing("person", pooled)
+    # its title: the address the hub returns with the entry, here none - that fact with its ID and who stores it
+    # (owner order of 2026-12-23), never the owner's name
+    title = subaddresses.missing("owner", pooled)
     assert found["now"] == {
         "subscription_id": pooled,
         "primary": False,
@@ -547,4 +550,4 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     }
     first, second = found["served"]
     assert (first["label"], "owner_id" in first, first["title"]) == (label, False, title["title"])
-    assert (second["owner_id"], "label" in second, second["address_missing"]) == (owner, False, "person")
+    assert (second["owner_id"], "label" in second, second["address_missing"]) == (owner, False, "owner")

@@ -56,6 +56,83 @@ A missed reuse is a defect unless the pull request names the element and the dif
 A hard requirement, or a contradiction of `CONTRIBUTING.md`, stays a defect even when the pull request discusses it.
 Zero defects means no such violation remains.
 
+## How a review is given
+
+A pull request of a listed, coordinated core repository of agent.dfx.swiss, whose Ready, CI and merge the hub decides, gets no review comment: its review is the record of the operation `review.verdict` ([pull request records](docs/platform/pull-request-records.md#how-a-review-is-recorded)).
+Each review run is its own review subagent, started with the profile `review` and an explicit `model_id`, and that subagent gives `review.verdict` with its record itself, at exactly the head it reviewed.
+The platform takes one verdict per session and head, so one session never gives both runs of a head.
+The record has two halves.
+The clear half, the parameter `record`, holds the facts the hub reads: `run` (1 or 2), `passes` (the complete passes, 1 to 5), `models` (the model number of each lane, in lane order) and `findings` in their order.
+Each finding names its `class`, the `harm` of a merge blocker and, for a to-do it finds not done, that to-do's ID in `reopens`.
+The optional `automerge_class` names the auto-merge class the run confirms (section "The declared class of auto-merge").
+The sealed half is the `summary` of the verdict: the text of the review, each finding with its file and line and what is wrong, the prompt of each lane and the evidence; it names no file content, patch or diff, and the hub never reads it.
+The hub counts the findings per class itself, and a record counts only for exactly its head: a later head, also one that only merged the base or only changed Markdown, gets its own Review 1 and Review 2 records.
+Only a head that changes nothing but screenshot baselines keeps the records of the reviewed head, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
+A refused record stores nothing, and its refusal (`params_invalid`, `review_record=<reason>`) names what to correct: `review_recorded`, `findings_limit`, `harm_missing`, `open_todos_limit`, `review_facts`, `finding`, `stale_head` or `not_reviewer`.
+Members of the organization read the records on the page of the pull request; a visitor without an account reads none.
+
+The review stays a comment, with the shape of [docs/a38.md](docs/a38.md#review-completion), in two cases.
+A repository that is no listed, coordinated core repository keeps its review comments until the switch `pull_records_all_repositories` (`src/agent_hub/features.json`) is on, and a repository whose own workflows still read review comments keeps them after that as well.
+A verdict whose result names `review_record` `not_core` (no listed, coordinated core repository) stored no record, and the review of that pull request is posted as a comment.
+In both cases the classes below hold for the comment as well: `defects` counts the merge blockers, and a Review 2 block names that count as `merge_blockers` in the place of `blocks_merge`.
+A verdict whose result names `not_kept` (a pull request the hub has not read yet) stored no record either, but while `records_decide` is on no review comment counts there: once the hub has read the pull request, a new review subagent gives the verdict again with its record ([pull request records](docs/platform/pull-request-records.md)).
+
+## Three classes of finding
+
+Every finding that this file, `CONTRIBUTING.md` or the quality rules of [docs/a38.md](docs/a38.md#pull-request-quality-rules) call a defect has exactly one of three classes ([pull request records](docs/platform/pull-request-records.md#three-classes-of-finding), [ADR-2294](docs/platform/adr/2294-three-classes-of-finding-and-the-merge-condition.md)):
+
+- `merge_blocker`: the target branch is worse after the merge than before it, in something that works or holds today; the pull request does not merge.
+- `task_todo`: the task is not finished with this pull request, although the merge is a step forward; the pull request merges and the task keeps the to-do.
+- `hint`: neither; it has no effect.
+
+A merge blocker names exactly one harm of this closed list, and the hub refuses a merge blocker without one (`harm_missing`):
+
+- `build`: the build, the tests or the checks of the target branch fail after the merge.
+- `regression`: something that works today no longer works, for a user or for another part of the system.
+- `security`: an access, a secret, a boundary of trust or of encryption is weakened.
+- `data`: stored data is lost, corrupted or changed in a way that cannot be taken back.
+- `money`: a booking, a balance, a price or a payout becomes wrong.
+- `rule`: running code breaks a binding rule of the platform, such as the limit of 100 ms for every call.
+- `false_rule`: a binding document of the repository states something false that others act on.
+
+A task to-do and no merge blocker is each of these:
+
+- The pull request does part of the task and the rest is missing.
+- New code has a defect and is not reachable, because its switch is off; the switch stays off while the to-do is open.
+- A test for new code is missing while the checks of the repository are green, also where the only test offered is a fake test of the section "Test coverage" below, which counts as no test (owner decision of 2026-12-23).
+  A pull request that lowers `fail_under`, or does not raise it to its measured floor, stays a merge blocker with the harm `rule`.
+- A document the pull request adds is incomplete or inexact, and no one acts wrongly on it.
+- A measurement, a list or a piece of evidence a rule asks for is missing.
+
+Neither, and so no finding or a `hint`, is each of these:
+
+- A wrong or inexact sentence in the pull request text: it is corrected on the spot and costs no commit.
+- Wording, a stricter test than the rules ask, comfort.
+- A defect that existed before the pull request and that it neither touches nor worsens: the review reports it once, and it becomes a task of its own, linked to this one, never a to-do of this task.
+
+Where a reviewer cannot decide between `merge_blocker` and `task_todo`, the harms `security`, `data` and `money` decide for the merge blocker and every other case for the to-do.
+A check of the repository that fails, the coverage measurement among them, still holds the merge like every failed check.
+
+Where this file or a rule names a defect of a review, it means a merge blocker: a merge blocker is fixed in the pull request itself, a to-do in a later pull request of the same task.
+Merge and Ready need Review 1 and Review 2 at the head without an open merge blocker; the count of to-dos is no condition, and the other conditions (checks, conflicts, approvals) stay.
+
+## The to-do list of the task
+
+The task of a pull request has a list of to-dos, and the list is what "done" means for it: a task with an open to-do is not finished ([pull request records](docs/platform/pull-request-records.md#the-to-do-list-of-a-task)).
+The hub writes the to-dos of a review itself, from the findings of the class `task_todo` of its record, for the task responsible for the pull request; a review never adds them with `task.todo_add`.
+Open to-dos never hold a merge or a release; they keep the task open, and its session goes on with them in its next pull request.
+
+What a review does:
+
+- It reads the to-do list of the task first (`task.todo_list`); what stands there as open is known and is not reported again.
+- It checks every to-do the pull request claims as done; one that is not done is a finding of the class `task_todo` that names that to-do in `reopens`, and the hub opens the to-do again.
+- It checks the pull request against the task: what the task asks and the pull request does not do is a to-do, not a merge blocker.
+- It gives every finding its class and every merge blocker its harm in the record of its run.
+- "Defect" in a review comment that stays (section "How a review is given") and in its machine block means a merge blocker: `defects` counts the merge blockers, and in a Review 2 block `merge_blockers` (the same count) takes the place of `blocks_merge`, which the block no longer names ([docs/a38.md](docs/a38.md#review-completion)).
+- Review 1 runs until it finds no merge blocker, then gives its record; its to-dos go with the record.
+- A reduced Review 1 of a later head (class `merge` or `markdown`) does the same for the difference it reviews: the to-do list first, the to-dos the difference claims as done, and the class and harm of every finding in its record.
+- A run has at most five complete passes: the hub refuses a review record with more (`passes` from 1 to 5, `agent_hub.records.lists.MAX_PASSES`).
+
 ## The pull request text
 
 Both review runs read the title and text of the pull request as they stand on GitHub at the reviewed head.
@@ -69,7 +146,11 @@ The finding names the part and the fix; the release pull requests of the release
 A pull request may declare the auto-merge class `bugfix`, `feature_off` or `tests` in its text (`CONTRIBUTING.md`, "Auto-merge only for changes that alter nothing in production").
 The hub judges no kind of change: it merges a declared class only when both review runs of the head confirm it.
 Both review runs check the declaration against the diff.
-A review run without a defect that agrees with the declared class writes one line `Auto-merge class confirmed: <class>` into its comment, outside the machine block; a run that does not agree writes no such line and reports the wrong class as a defect.
+A review run without a merge blocker that agrees with the declared class confirms it in the field `automerge_class` of its record (`bugfix`, `feature_off` or `tests`), only when the pull request's text declares a class and the run confirms it at this head.
+A run that does not agree leaves the field out and names the wrong class in its summary.
+Where the review stays a comment (section "How a review is given"), the run writes one line `Auto-merge class confirmed: <class>` into its comment instead, outside the machine block.
+While records decide (`docs/platform/pull-request-records.md`), the hub takes the class only from the counted Review 1 and Review 2 record of exactly the head, never from a comment.
+A missing confirmation never counts as confirmed, and a class added or changed after the reviews of the head is never merged on.
 A declared `bugfix` that adds a new function, or whose test would pass without the fix, is a defect.
 A declared `feature_off` whose new behaviour is not completely behind its named switch, or that changes anything that runs while the switch is off (an unswitched job, a query rework, a data backfill), is a defect.
 A change that clearly is a bug fix or a switched feature but declares no class is no defect; a person then merges it.

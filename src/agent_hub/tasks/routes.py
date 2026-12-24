@@ -28,6 +28,9 @@ ones it leaves out (`GET /v1/me/tasks/counts?exclude_org=…`) or over the workg
 counted once by the hub; with `people=1` (while `work_management` is on) also the open tasks per responsible person
 (`agent_hub.tasks.people`). The list and both counters take `mine=1` ("My tasks"): only the tasks the caller created
 or is assigned to, the caller being the authenticated principal of the request (`_own`).
+While the switch `task_todos` is on, `POST /v1/tasks` also takes `todos`, the sealed texts of the task's first to-dos
+of origin `order` (`CreateTaskWithTodos`, `agent_hub.tasks.service.create_task`); while it is off the body is the form
+without it, so the field is refused as every unknown field.
 """
 
 from __future__ import annotations
@@ -42,7 +45,8 @@ from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import Query
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, ValidationError
 
 from agent_hub.agents import combinations, pinning
 from agent_hub.agents.identity import actor
@@ -57,13 +61,14 @@ from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
-from agent_hub.features import URGENCY_QUOTA_PAUSE, WORK_MANAGEMENT
+from agent_hub.features import TASK_TODOS, URGENCY_QUOTA_PAUSE, WORK_MANAGEMENT, Switches
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.placement.service import AUTOMATIC, Requested
+from agent_hub.records import lists
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
@@ -126,6 +131,33 @@ class CreateTaskRequest(BaseModel):
         """The combination fields the request named."""
         given = frozenset(name for name in combinations.FIELDS if name in self.model_fields_set)
         return pinning.Requested({name: getattr(self, name) for name in given}, given)
+
+    def order_todos(self) -> list[dict[str, Any]]:
+        """The sealed texts of the to-dos of origin `order` (`CreateTaskWithTodos`); none in this form."""
+        return []
+
+
+class CreateTaskWithTodos(CreateTaskRequest):
+    """Body of `POST /v1/tasks` while the switch `task_todos` is on: `CreateTaskRequest` and the optional `todos`, the
+    sealed `task.todo` events of the task's first to-dos, origin `order` (docs/platform/pull-request-records.md, "How
+    the to-do list is built"; at most `lists.MAX_ORDER_TODOS`). While the switch is off the body is `CreateTaskRequest`
+    alone, which refuses `todos` as every unknown field (`400 request_invalid`)."""
+
+    todos: list[dict[str, Any]] = Field(default_factory=list, min_length=1, max_length=lists.MAX_ORDER_TODOS)
+
+    def order_todos(self) -> list[dict[str, Any]]:
+        return self.todos
+
+
+def _create_body(body: dict[str, Any], switches: Switches) -> CreateTaskRequest:
+    """The body of `POST /v1/tasks` in the form of the switch `task_todos` (`CreateTaskWithTodos` while it is on,
+    `CreateTaskRequest` while it is off), its validation errors answered as FastAPI answers those of a body model
+    (`agent_hub.http.handlers.validation_error`: `400 request_invalid` with their pointers)."""
+    form = CreateTaskWithTodos if switches.enabled(TASK_TODOS) else CreateTaskRequest
+    try:
+        return form.model_validate(body)
+    except ValidationError as error:
+        raise RequestValidationError([{**item, "loc": ("body", *item["loc"])} for item in error.errors()]) from None
 
 
 class LinkRequest(BaseModel):
@@ -222,7 +254,9 @@ def _run(context: HubContext, write: Any, *args: Any) -> dict[str, Any]:
 
 
 @router.post("/v1/tasks", auth="browser", right="wg:write")
-async def create_task(context: Context, principal: CurrentPrincipal, body: CreateTaskRequest) -> dict[str, Any]:
+async def create_task(context: Context, principal: CurrentPrincipal, payload: dict[str, Any]) -> dict[str, Any]:
+    """The body takes the form of the switch `task_todos` (`_create_body`)."""
+    body = _create_body(payload, context.config.features)
     user = cast(UUID, principal.principal_id)
     task_id, wg_id = body_id(body.task_id, "/task_id"), body_id(body.wg_id, "/wg_id")
     requested: Requested = None
@@ -261,6 +295,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         imported=body.imported,
         handling=body.handling,
         combination=combination,
+        todos=body.order_todos(),
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 
@@ -378,8 +413,22 @@ def _people(value: str | None) -> bool:
 def _with_people(
     connection: Any, body: dict[str, Any], wgs: list[UUID], *, state: str | None, ticket: read.TicketFilter, more: Any
 ) -> dict[str, Any]:
-    """`body`, the counters, with `people` over the same workgroups and filters (`agent_hub.tasks.people`)."""
+    """`body`, the counters, with `people` over the same workgroups and filters (`agent_hub.tasks.people`): from the
+    counts the hub keeps without a query, a person, a topic and "My tasks" (ADR-108 section 1b, part 2), else, or while
+    they cannot answer exactly, by the present read. `wgs` are the workgroups the caller reads, in both. While they
+    cannot answer exactly and the workgroups hold more than `kept.PRESENT_MAX` tasks, the answer is `counting` alone,
+    as the counters' own (`read.count_tasks`; Review 2 of #2239 at b4948d6, finding 1)."""
+    if "counting" in body:
+        return body
     where = more.get("where", read.NO_CONDITION)
+    alone = not where[0] and ticket.assignee is None and ticket.topic is None and ticket.mine is None
+    rows = kept.counted_people(connection, wgs, state=state, ticket=ticket) if alone else None
+    if rows is not None:
+        return {**body, "people": people.answer([(r.person, r.open, r.active, r.by_work_state) for r in rows])}
+    # a grouped request reads every task for its counters and groups (`read.count_tasks`): `counting` would drop the
+    # groups it has, so its `people` take the present read beside them (Review 2 of #2239 at 3168418, finding 2)
+    if alone and more.get("group") is None and not kept.present_fits(connection, wgs):
+        return {"counting": kept.counting(connection, wgs, by=True)}
     found = people.count_people(connection, wgs, state=state, clauses=ticket.clauses(), where=where)
     return {**body, "people": found}
 
@@ -637,8 +686,9 @@ def _counts_status(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]
 )
 async def task_counts_status(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     """The state of the counts the hub keeps for the counters (ADR-108 section 1b, `agent_hub.tasks.kept.status`): the
-    job's, and that of each workgroup of the org the caller reads - `building` while the job counts it (the counters
-    of such a workgroup read every task meanwhile), `ready` after."""
+    job's, and that of each workgroup of the org the caller reads - `building` while the job counts it, `ready` after.
+    Meanwhile a counter request the kept counts serve reads every task of its workgroups only while they hold at most
+    `kept.PRESENT_MAX` tasks, and above that answers `counting` instead of figures (`read.count_tasks`)."""
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_counts_status, context, user, path_id(org))
 

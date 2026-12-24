@@ -1,59 +1,53 @@
 // The e-mail address of every subscription a reader may see, the one name of a subscription (owner order of
-// 2026-12-23: "bei all diesen abos muss die email addresse des abos stehen. 'name nocht nicht bekannt' ist nicht
-// erlaubt"; ADR-1892 amendment of 2026-12-23).
+// 2026-12-23: every subscription shows its e-mail address, a placeholder name is not allowed; ADR-1892 section 6c as
+// amended on 2026-12-23).
 //
-// The address stands in the subscription's sealed record, which only its owner opens - a person with the own `CK`,
-// an organization's admins with the organization's credential key (ADR-1892 section 2). A member who sees a
-// subscription only because its sessions may use it (ADR-703, ADR-788) opens nothing of it. So the client that opened
-// the record wrote its address once more until the writes were stopped (below), sealed for the members: the event
-// `subscription.address` (`ref` the record ID, body `{email}`), like every sealed name of the organization (ADR-073
-// `member.name`, ADR-906 `topic.key`). Every member opens it in the browser; the hub stores ciphertext and never sees
-// the address; a member of another organization holds no key of that scope and gets none of its events.
+// The address stands in the subscription's sealed record, which only its owner opens - a person with the own `CK`, an
+// organization's admins with the organization's credential key (ADR-1892 section 2). A member who sees a subscription
+// only because its sessions may use it (ADR-703, ADR-788) opens nothing of the record. So the record carries its
+// address once more, sealed for the members of each organization whose members may see a row of it, with that
+// organization's member key (04-crypto.md section 4.4d, `core/crypto/subaddress.ts`). The hub stores the sealed text
+// beside the record (`hub.subscription_address`) and returns it with each row of the answers that name the
+// subscription - one more statement of the hub, no request of the browser per row:
 //
-// - Who may write it (`Writer`): the hub takes the kind only from an author who may open the record its `ref` names
-//   (`agent_hub.events.addresses`: an active admin of the organization for a record it owns, the owner or the owner's
-//   agent for a person's, which includes the operator for a record of its pool) and at most `ADDRESSES_PER_REF` of it
-//   per record and scope. A reader checks the same once more as a second line: it accepts the newest verified event of
-//   a ref only from an active admin of the scope's organization for one the organization owns, the owner itself (or an
-//   agent of the owner, ADR-082) for one a person shares, a holder of the platform role `operator` by the verified
-//   platform log for one of the operator's pool whose owner the hub does not name. Whether a row is an
-//   organization's, a person's or the pool's the reader takes from the hub's `owner_id` (null for the pool), as the
-//   grouping of ADR-754 does: the reader relies on the hub for that fact. Every other author is ignored.
-// - Reading (`loadAddresses`): up to `ADDRESS_PAGES` requests per organization the reader opens, newest first, at the
-//   first visit of a page that names subscriptions in a sign-in. The hub's bound per record keeps a flood from pushing
-//   trusted events out of them. A read that fails stays failed (`unloaded`): its rows say so, with the reload.
-// - Writing: no client writes the kind (ADR-1892 section 6b, the stop of the writes); this module only reads the
-//   addresses stored before.
-// - The operator's pool reaches organizations the operator is no member of: an organization's scope has no public
-//   key a non-member could seal to (its key is wrapped only for its members, 04-crypto.md section 6), and the hub
-//   takes an event only from a member, so nobody can store the address of such a row there (`outside`); its row says
-//   that the operator is no member of the organization.
-import { meOrgs } from '../account/session';
-import { AGENT, type OrgState } from '../log/state';
-import { isPlatformOperator } from '../platform/admin';
-import type { PlatformState } from '../log/platform';
+// - Reading (`hubAddress`, `openAddressOf`): a shared row of `GET /v1/me/subscriptions` and a served subscription of a
+//   session carry `address` - sealed for one of the reader's organizations, or why there is none (`HubMissing`). The
+//   browser opens it with the member key of that organization and epoch at every load of the page; nothing is kept
+//   across page loads (CONTRIBUTING.md: the frontend shows what the database holds).
+// - Writing (`addressWrites`, `writeAddresses`): the client that opened the record - the owner's for a person's record
+//   (`own_addresses` of the same list), an admin's for an organization's (`addresses` of
+//   `GET /v1/orgs/{org}/subscriptions?records=sealed`) - seals the record's address for every organization where the
+//   hub names it due (missing, cleared by a login with a new account, sealed under an older epoch) or where the stored
+//   one opens to another address (`PUT /v1/subscriptions/{id}/addresses`), each only while the load that read it is
+//   still the newest of its page (`live`).
+//   A record due in more organizations is written in requests of at most `MAX_WRITE` addresses, and every record ends
+//   with an outcome (`AddressOutcome`) the page shows; a refused record never stops the others.
+//   Each request names the version in the signed header of the record the writer opened and that record's signature
+//   (`sig`), never the version a list names beside it (that list and the record are read apart, so a login may store a
+//   new version in between); a stored record other than that one - also the same version of a record deleted and
+//   created again under the same ID - is refused (`409 version_conflict`) and the page loads again. A verified record
+//   whose body passes its contract and names no address ends the stored ones (`sealed` null); a record that did not
+//   open, or whose body does not pass its contract, is never written.
+// - Limit 1: a login with a new account runs on a platform device that holds no member key; the hub clears the stored
+//   addresses with the record's write (`admins_login`, `owner_login`) and the next visit of the writer stores new ones.
+// - Limit 2: the operator's pool reaches organizations the operator is no member of; nobody can seal an address for
+//   such an organization (`outside`), and the hub shows none stored before the operator left: only the operator who
+//   owns the subscription can store it, once a member again.
+// - `absent`: the writer's verified record names no address (a setup token), so the stored one ended.
+import { isAddress, openAddress, sealAddress } from '../crypto/subaddress';
+import { fetchRecord, openRecord, ownKeys } from '../credentials/records';
+import { epochKey, ORG } from '../log/state';
 import { isRecord } from '../registry';
-import { memoize } from '../store/selectors';
-import type { ScopeEvents } from '../store/slices/events';
+import { type RequestsContext, requestErrorCode } from '../requests/client';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
-import { pullEvents, type TasksContext } from '../tasks/pull';
-import { orgSealed } from '../work/names';
 
-export const ADDRESS_KIND = 'subscription.address';
-/** Pages of the kind read per organization, newest first (`PAGE_MAX` events each): the hub keeps at most 10 events per
- *  record and scope (`agent_hub.events.addresses.ADDRESSES_PER_REF`) and takes them only from who may open the record,
- *  so these hold every trusted address of an organization with up to 500 subscriptions even when each was written to
- *  the bound. */
-export const ADDRESS_PAGES = 5;
+export { isAddress };
+
+/** The record kind of the second program's subscription login (`contracts/credentials/openai_subscription.json`). */
+export const PROGRAM_KIND = 'openai_subscription';
 /** The claim of the provider's access token that names the account's profile (`{email}`), beside a plain `email`. */
 export const PROFILE_CLAIM = 'https://api.openai.com/profile';
-
-const EMAIL_RE = /^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$/;
-
-/** An address in the form of `body_subscription_address` (the pattern of the subscription record). */
-export const isAddress = (value: unknown): value is string =>
-  typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value);
 
 /**
  * The address the access token of the second program's login names (decision of 2026-12-23: no contract change): the
@@ -81,118 +75,312 @@ export function tokenAddress(token: unknown): string | null {
   }
 }
 
-/** Who may write the address of a subscription (module comment). */
-export type Writer =
-  | { readonly kind: 'admins'; readonly org: string }
-  | { readonly kind: 'person'; readonly id: string }
-  | { readonly kind: 'operators' };
+/** The reasons the hub names for a row without an address (`agent_hub.subscriptions.addresses.MISSING`). */
+export const HUB_MISSING = ['admins', 'owner', 'admins_login', 'owner_login', 'outside', 'absent'] as const;
+export type HubMissing = (typeof HUB_MISSING)[number];
 
-/** The writer of a subscription by its owner as the hub names it (`owner_id`): an organization (one of `orgs`, the
- *  organizations the reader knows by ID: `knownOrgs`) - its admins -, a person, or nobody named (the operator's
- *  pool). The hub's list names no kind of owner; a row is usable through the reader's own organizations, so an
- *  organization that owns one is one the reader knows. */
-export function writerOf(owner: string | null, orgs: readonly string[]): Writer {
-  if (owner === null) return { kind: 'operators' };
-  return orgs.includes(owner) ? { kind: 'admins', org: owner } : { kind: 'person', id: owner };
+/** Why a subscription shows no address (`subscriptions.address.missing.*`): the hub's reasons (`HubMissing`),
+ *  `unopened` a sealed address that does not open here, `unloaded` an answer without the address or a key of the
+ *  organization the browser has not loaded, and the reasons of an own row: `none` an own record that names none,
+ *  `unverifiable` one that does not verify, `program` the second program's login whose token names none, `file` a token
+ *  file, `gone` a subscription no longer in the reader's list; `loading` while it is opened. */
+export type MissingReason =
+  HubMissing | 'unopened' | 'unloaded' | 'loading' | 'none' | 'unverifiable' | 'program' | 'file' | 'gone';
+
+/** A sealed address as the hub returns it. */
+export interface SealedAddress {
+  readonly orgId: string;
+  readonly epoch: number;
+  readonly sealed: string;
 }
 
-/** Every organization the reader knows by ID, sorted: its own (`me.profile`) and every one whose log the browser
- *  holds - also one whose sealed events it does not open (an organization, never a person, for `writerOf`). */
-export function knownOrgs(state: StoreState): string[] {
-  return [...new Set([...meOrgs(state.me.profile).map((item) => item.org_id), ...Object.keys(state.orgs.byId)])].sort();
-}
+/** The address of a row as the hub returns it: sealed, or why there is none. */
+export type HubAddress = { readonly sealed: SealedAddress } | { readonly missing: HubMissing };
 
-/** Whether a holder of the platform role `operator` is an active member of `org` by its verified log: only then can
- *  the address of a pool's subscription be stored there (module comment). */
-export function operatorIn(state: StoreState, org: string): boolean {
-  const log = orgEntry(state.orgs, org).log?.state ?? null;
-  const platform = state.orgs.platform?.state ?? null;
-  if (log === null || platform === null) return false;
-  return [...log.principals.keys()].some((id) => log.member(id) !== null && isPlatformOperator(platform, id));
-}
+/** What the reader shows of an address. */
+export type RowAddress =
+  { readonly status: 'found'; readonly email: string } | { readonly status: 'missing'; readonly reason: MissingReason };
 
-interface Written {
-  readonly email: string;
-  readonly author: string;
-  readonly scopeSeq: number;
-}
+const sealedOf = (value: unknown): SealedAddress | null =>
+  isRecord(value) &&
+  typeof value.org_id === 'string' &&
+  Number.isSafeInteger(value.epoch) &&
+  typeof value.sealed === 'string'
+    ? { orgId: value.org_id, epoch: value.epoch as number, sealed: value.sealed }
+    : null;
 
-/** The verified addresses of a scope by `ref`, oldest first; a body out of its contract is no address. */
-const writtenOf = memoize((scope: ScopeEvents): ReadonlyMap<string, readonly Written[]> => {
-  const found = new Map<string, Written[]>();
-  const entries = [...scope.entries.values()]
-    .filter((entry) => entry.status === 'verified' && entry.header!.kind === ADDRESS_KIND)
-    .sort((a, b) => a.scopeSeq - b.scopeSeq);
-  for (const entry of entries) {
-    const ref = entry.header!.ref;
-    const email = isRecord(entry.body) && Object.keys(entry.body).length === 1 ? entry.body.email : undefined;
-    if (typeof ref !== 'string' || !isAddress(email)) continue;
-    const item = { email, author: entry.header!.author as string, scopeSeq: entry.scopeSeq };
-    found.set(ref, [...(found.get(ref) ?? []), item]);
-  }
-  return found;
-});
-
-/** Whether `author` may write the address for `writer` by the verified log of the scope's organization and the
- *  verified platform log (module comment); an agent writes as its user (ADR-082). */
-export function trustedAuthor(
-  author: string,
-  writer: Writer,
-  log: OrgState | null,
-  platform: PlatformState | null,
-): boolean {
-  if (log === null) return false;
-  const user = log.principals.get(author)?.kind === AGENT ? log.acting(author) : author;
-  if (writer.kind === 'admins') return log.isAdmin(author);
-  if (writer.kind === 'person') return user === writer.id;
-  return isPlatformOperator(platform, user);
-}
-
-/** The newest trusted address of `ref` in the org scope of `org` the reader has read, null without one. */
-export function addressIn(state: StoreState, org: string, ref: string, writer: Writer): string | null {
-  const scope = state.events[org];
-  if (scope === undefined) return null;
-  const log = orgEntry(state.orgs, org).log?.state ?? null;
-  const platform = state.orgs.platform?.state ?? null;
-  const items = writtenOf(scope).get(ref) ?? [];
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    if (trustedAuthor(items[index]!.author, writer, log, platform)) return items[index]!.email;
-  }
+/** The hub's `address` of a row; null for an answer without one (an older hub) or a malformed one. */
+export function hubAddress(value: unknown): HubAddress | null {
+  if (!isRecord(value)) return null;
+  const sealed = sealedOf(value.sealed);
+  if (sealed !== null && value.missing === null) return { sealed };
+  if (value.sealed === null && HUB_MISSING.includes(value.missing as HubMissing))
+    return { missing: value.missing as HubMissing };
   return null;
 }
 
-/** The organizations whose sealed events the signed-in person opens by their verified logs, sorted (`orgSealed`): its
- *  own organizations and every one the browser verified the log of. */
-export function readableOrgs(state: StoreState): string[] {
-  const known = new Set([...meOrgs(state.me.profile).map((item) => item.org_id), ...Object.keys(state.orgs.byId)]);
-  return [...known].filter((org) => orgSealed(org)(state)).sort();
+/** The member key of `org` at `epoch` the browser holds, null when it holds none (not loaded, or not a member). */
+function memberKey(state: StoreState, org: string, epoch: number) {
+  return orgEntry(state.orgs, org).keys.get(epochKey(ORG, org, epoch)) ?? null;
 }
+
+/** The address of the subscription `recordId` as the reader may read it (module comment). */
+export async function openAddressOf(
+  state: StoreState,
+  recordId: string,
+  address: HubAddress | null,
+): Promise<RowAddress> {
+  if (address === null) return { status: 'missing', reason: 'unloaded' };
+  if ('missing' in address) return { status: 'missing', reason: address.missing };
+  const { orgId, epoch, sealed } = address.sealed;
+  const key = memberKey(state, orgId, epoch);
+  if (key === null) return { status: 'missing', reason: 'unloaded' };
+  try {
+    return { status: 'found', email: await openAddress(key, { orgId, epoch, recordId }, sealed) };
+  } catch {
+    return { status: 'missing', reason: 'unopened' };
+  }
+}
+
+/** A record whose addresses its writer keeps (`own_addresses`, `addresses` of an organization's list). */
+export interface AddressEntry {
+  readonly id: string;
+  readonly kind: string;
+  /** The version the hub observed when it read the row, for information only: a write names the version in the
+   *  signed header of the record it opened (`OpenedAddress`), which may be older than this one. */
+  readonly version: number;
+  readonly sealed: readonly SealedAddress[];
+  readonly due: readonly string[];
+}
+
+/** The checked entries of `own_addresses` or `addresses` (a malformed entry is left out; an older hub sends none). */
+export function addressEntries(value: unknown): AddressEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): AddressEntry[] => {
+    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.kind !== 'string') return [];
+    if (!Number.isSafeInteger(item.version) || (item.version as number) < 1) return [];
+    if (!Array.isArray(item.sealed) || !Array.isArray(item.due)) return [];
+    const sealed = item.sealed.map(sealedOf).filter((found) => found !== null);
+    const due = item.due.filter((org): org is string => typeof org === 'string');
+    return [{ id: item.id, kind: item.kind, version: item.version as number, sealed, due }];
+  });
+}
+
+/** The exact record a writer opened: the version in its verified, signed header and its signature (`sig`), which a
+ *  record deleted and created again under the same ID and version never repeats. */
+export interface OpenedRecord {
+  readonly version: number;
+  readonly sig: string;
+}
+
+/** What the writer opened of one record (`OpenedRecord`), and the address it names - null when it names none. */
+export interface OpenedAddress extends OpenedRecord {
+  readonly email: string | null;
+}
+
+/** What the writer opened of its records, by record ID (`OpenedAddress`). A record that did not open (a failed read, a
+ *  record that does not verify) or whose body does not pass its contract is not named: nothing of it is written. */
+export type OpenedAddresses = ReadonlyMap<string, OpenedAddress>;
+
+/** The signature (`sig`) of a record that verified (`verifyCredential` checked it), which the hub binds an address
+ *  write to. */
+export const recordSig = (record: unknown): string => String((record as { readonly sig: unknown }).sig);
+
+/** The addresses of one record to write: the record the writer opened (`OpenedRecord`), the organizations, and the
+ *  address that record names - null when it names none, which ends the stored ones. */
+export interface AddressWrite extends OpenedRecord {
+  readonly id: string;
+  readonly email: string | null;
+  readonly orgs: readonly string[];
+}
+
+/** The most addresses one request names (`MAX_WRITE` of `agent_hub.subscriptions.addresses`); a record due in more
+ *  organizations is written in several requests. */
+export const MAX_WRITE = 50;
+
+/** What became of the addresses of one record: `written`; `stale` - the hub holds another record than the one the
+ *  writer opened (`409 version_conflict`), so the page loads again; `unreadable` - its record did not open, so nothing
+ *  was written and its rows keep the hub's reason; `unwritable` - the browser holds no current member key of an
+ *  organization it is due in; `failed` - the hub refused or did not answer (`code`). */
+export type AddressOutcome =
+  | { readonly id: string; readonly status: 'written' | 'stale' | 'unreadable' | 'unwritable' }
+  | { readonly id: string; readonly status: 'failed'; readonly code: string };
 
 /**
- * The address of the subscription `ref` whose owner the hub names `owner` (null: the pool), as the reader may read it:
- * in the organization that owns it, else in every organization the reader opens, sorted - the first trusted one.
+ * What the writer's browser writes (module comment): for every entry whose record it opened (`opened`), the
+ * organizations the hub names due and those whose stored address opens to another one or not at all - only those
+ * whose current member key the browser holds. For a record that names no address, every organization that still holds
+ * one, only those whose current epoch the browser knows from the verified log. Each write names the version of the
+ * record it opened (`OpenedAddress`), never the entry's: a list whose `version` is newer than the record the writer
+ * opened makes the hub refuse the write (`409 version_conflict`) instead of storing the former account's address.
+ * For a record that names no address the due organizations are written as well (`sealed` null, `absent`), so they are
+ * no longer due. An entry with work whose record did not open is `unreadable`; one with an organization the browser
+ * cannot write is `unwritable` (its other organizations are written).
  */
-export function findAddress(state: StoreState, ref: string, owner: string | null): string | null {
-  const orgs = readableOrgs(state);
-  const writer = writerOf(owner, knownOrgs(state));
-  for (const org of writer.kind === 'admins' ? [writer.org] : orgs) {
-    const found = addressIn(state, org, ref, writer);
-    if (found !== null) return found;
+export async function addressWrites(
+  state: StoreState,
+  entries: readonly AddressEntry[],
+  opened: OpenedAddresses,
+): Promise<{ readonly writes: AddressWrite[]; readonly outcomes: AddressOutcome[] }> {
+  const writes: AddressWrite[] = [];
+  const outcomes: AddressOutcome[] = [];
+  for (const entry of entries) {
+    const found = opened.get(entry.id);
+    if (found === undefined) {
+      if (entry.due.length > 0 || entry.sealed.length > 0) outcomes.push({ id: entry.id, status: 'unreadable' });
+      continue;
+    }
+    const email = isAddress(found.email) ? found.email : null;
+    const orgs = new Set(entry.due);
+    for (const item of entry.sealed) {
+      if (email === null) {
+        orgs.add(item.orgId);
+        continue;
+      }
+      const shown = await openAddressOf(state, entry.id, { sealed: item });
+      if (shown.status !== 'found' || shown.email !== email) orgs.add(item.orgId);
+    }
+    const writable = [...orgs].filter((org) => writableIn(state, org, email)).sort();
+    if (writable.length < orgs.size) outcomes.push({ id: entry.id, status: 'unwritable' });
+    if (writable.length > 0)
+      writes.push({ id: entry.id, version: found.version, sig: found.sig, email, orgs: writable });
   }
-  return null;
+  return { writes, outcomes };
 }
 
-/** Reads the addresses of `orgs` (up to `ADDRESS_PAGES` requests per organization, newest first; module comment) and
- *  returns the organizations whose read failed, which stay unread: their rows say that the address is not loaded,
- *  with the reload, and the next page that names subscriptions reads them again. */
-export async function loadAddresses(context: TasksContext, orgs: readonly string[]): Promise<string[]> {
-  const failed = await Promise.all(
-    orgs.map((org) =>
-      pullEvents(context, org, org, { kinds: [ADDRESS_KIND], pages: ADDRESS_PAGES }).then(
-        () => null,
-        () => org,
-      ),
-    ),
-  );
-  return failed.filter((org) => org !== null);
+/** Whether the browser can write the address of `org`: the verified log names its current epoch and, for an address to
+ *  seal, the browser holds that epoch's member key. */
+function writableIn(state: StoreState, org: string, email: string | null): boolean {
+  return email === null ? currentEpoch(state, org) !== null : currentKey(state, org) !== null;
+}
+
+/** The current epoch of `org`'s member key from its verified log, null without one - also when the log names no epoch
+ *  of at least 1 (its state answers 0 for a scope it does not know), so neither form of item is written for it. */
+function currentEpoch(state: StoreState, org: string): number | null {
+  const log = orgEntry(state.orgs, org).log?.state ?? null;
+  const epoch = log === null ? null : log.epoch(ORG, org);
+  return epoch !== null && Number.isInteger(epoch) && epoch >= 1 ? epoch : null;
+}
+
+/** The current epoch of `org`'s member key and that key, null when the browser holds no verified log or key. */
+function currentKey(state: StoreState, org: string) {
+  const epoch = currentEpoch(state, org);
+  if (epoch === null) return null;
+  const key = memberKey(state, org, epoch);
+  return key === null ? null : { epoch, key };
+}
+
+/** The items of one record's write: each organization's address sealed under its current epoch, or `sealed` null for a
+ *  record that names none. The member keys and epochs are read again here: an organization whose verified log or
+ *  current key the browser no longer holds (a log dropped since `addressWrites`) is left out. */
+async function writeItems(state: StoreState, write: AddressWrite) {
+  const items: { org_id: string; epoch: number; sealed: string | null }[] = [];
+  for (const org of write.orgs) {
+    if (write.email === null) {
+      const epoch = currentEpoch(state, org);
+      if (epoch !== null) items.push({ org_id: org, epoch, sealed: null });
+      continue;
+    }
+    const found = currentKey(state, org);
+    if (found === null) continue;
+    const sealed = await sealAddress(found.key, { orgId: org, epoch: found.epoch, recordId: write.id }, write.email);
+    items.push({ org_id: org, epoch: found.epoch, sealed });
+  }
+  return items;
+}
+
+/** Seals and stores `writes`, each record in requests of at most `MAX_WRITE` addresses naming the version and the
+ *  signature of the record its writer opened, each request only while `live()` (the load that read them is still the
+ *  newest of its page and nobody signed out). A refused request ends that record's write with its outcome (`stale` for
+ *  `409 version_conflict`, else `failed` with the code), and so does an address that cannot be sealed (`failed` with
+ *  the crypto code); the other records are written all the same. Returns the outcome of every record it started.
+ *  An organization `writeItems` left out (its verified log or current key went between planning and sending) makes the
+ *  record `unwritable` as well, also when nothing of it was left to send; join it with the outcomes of `addressWrites`
+ *  through `joinOutcomes`, which names one record with one status once. */
+export async function writeAddresses(
+  context: Pick<RequestsContext, 'client' | 'store'>,
+  writes: readonly AddressWrite[],
+  live: () => boolean,
+): Promise<AddressOutcome[]> {
+  const outcomes: AddressOutcome[] = [];
+  for (const write of writes) {
+    if (!live()) return outcomes;
+    let items: Awaited<ReturnType<typeof writeItems>>;
+    try {
+      items = await writeItems(context.store.getState(), write);
+    } catch (error) {
+      // an address that cannot be sealed here ends this record's write with the code, never the others'
+      outcomes.push({ id: write.id, status: 'failed', code: requestErrorCode(error) });
+      continue;
+    }
+    if (items.length < write.orgs.length) outcomes.push({ id: write.id, status: 'unwritable' });
+    let outcome: AddressOutcome | null = null;
+    for (let start = 0; start < items.length && outcome === null; start += MAX_WRITE) {
+      if (!live()) return outcomes;
+      try {
+        await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(write.id)}/addresses`, {
+          body: { version: write.version, sig: write.sig, addresses: items.slice(start, start + MAX_WRITE) },
+        });
+      } catch (error) {
+        const code = requestErrorCode(error);
+        outcome =
+          code === 'version_conflict' ? { id: write.id, status: 'stale' } : { id: write.id, status: 'failed', code };
+      }
+    }
+    if (items.length > 0) outcomes.push(outcome ?? { id: write.id, status: 'written' });
+  }
+  return outcomes;
+}
+
+/** The outcomes of several steps of one page in their order, one record with one status named once (the planning and
+ *  the sending may both find a record `unwritable`). */
+export function joinOutcomes(...lists: readonly (readonly AddressOutcome[])[]): AddressOutcome[] {
+  const seen = new Set<string>();
+  const joined: AddressOutcome[] = [];
+  for (const outcome of lists.flat()) {
+    const key = `${outcome.id}:${outcome.status}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    joined.push(outcome);
+  }
+  return joined;
+}
+
+/** Whether the page loads again: a write found another record than the one its writer opened (`stale`). */
+export const reloadAfter = (outcomes: readonly AddressOutcome[]): boolean =>
+  outcomes.some((outcome) => outcome.status === 'stale');
+
+/** The owner's own login of the second program as its opened record names it. */
+export interface ProgramAddress extends OpenedRecord {
+  readonly id: string;
+  /** The address its access token names (`tokenAddress`), null when it names none. */
+  readonly email: string | null;
+}
+
+/** The address of the owner's own login of the second program, opened from its stored record at every call (its
+ *  address from its access token, `tokenAddress`): null without a record, `unopened` when it could not be read or
+ *  opened (no session, a failed read, a record that does not open). */
+export async function ownProgramAddress(context: RequestsContext): Promise<ProgramAddress | 'unopened' | null> {
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) return 'unopened';
+  try {
+    const record = await fetchRecord(context, PROGRAM_KIND);
+    if (record === null) return null;
+    const opened = await openRecord(context, PROGRAM_KIND, record, await ownKeys(context, userId, identity));
+    return {
+      id: String(opened.header.id),
+      version: opened.header.version as number,
+      sig: recordSig(record),
+      email: tokenAddress(isRecord(opened.body) ? opened.body.token : null),
+    };
+  } catch {
+    return 'unopened';
+  }
+}
+
+/** The address a row of the owner's own login of the second program shows (`ownProgramAddress`). */
+export function programAddress(found: ProgramAddress | 'unopened' | null, id: string): RowAddress {
+  if (found === 'unopened') return { status: 'missing', reason: 'unopened' };
+  if (found === null || found.id !== id) return { status: 'missing', reason: 'unloaded' };
+  return found.email === null ? { status: 'missing', reason: 'program' } : { status: 'found', email: found.email };
 }

@@ -88,7 +88,15 @@ from agent_runner.sessions.desired import Desired, desired_sessions, program_fie
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sessions.start import OrderPending, Starter, StartFailed, boot_key, model_body, refusal_reason
+from agent_runner.sessions.start import (
+    OrderPending,
+    Starter,
+    StartFailed,
+    boot_key,
+    known_model,
+    model_body,
+    refusal_reason,
+)
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
@@ -125,6 +133,10 @@ RESTART_LINE = (
     "- Restarted session: this task had an earlier session. Read the earlier messages of the task with"
     " mcp__platform__get_task_messages (task_id {task_id}) before you continue."
 )
+
+
+class Withdrawn(Exception):
+    """A withdrawal ended the session while its resume created the guest session (`Resumer._withdrawn`)."""
 
 
 def listed(env: SessionEnv, session_id: str) -> Mapping[str, Any] | None:
@@ -325,7 +337,16 @@ class Resumer:
         try:
             if isinstance(placed, Exception):
                 raise placed
-            await self._resume(session, desired, placed, amend, made)
+            # the proposal `_resume` resolves lives only for this attempt (`access.attempt`): a failure before the
+            # delivery, a retry the session waits for in `resuming` and a cancellation leave none
+            with access.attempt(env.context, sid):
+                await self._resume(session, desired, placed, amend, made)
+        except Withdrawn:
+            # the withdrawal failed the session with its cause (`model_access_unavailable`) and stopped its guest; that
+            # cause is never overwritten
+            env.line(f"resume_withdrawn session_id={sid}")
+            self.attempts.pop(sid, None)
+            return ENDED
         except (StartFailed, OrderPending) as exc:
             return await self._not_resumed(session, exc)
         except PoolTimeout:
@@ -399,6 +420,8 @@ class Resumer:
             await self.starter._check_guest(guest, desired)
             # never waiting for an order: a resume runs inside reconcile steps (`model.fallback`, `billing`)
             choice, credential = await self.starter._model(desired, wait=False)
+            # the model as the guest of the VM it resumes on may run it (the hub's rule, CLI-355 decision 9)
+            choice = await known_model(env, desired, choice, row.id)
             request: dict[str, Any] = {
                 "session_id": session.id,
                 "task_id": session.task_id,
@@ -432,11 +455,55 @@ class Resumer:
                 )
             made.append(row.id)
             reported = await self._create(guest, session, request)
-            fields: dict[str, object] = {"boot_key": reported, **({"vm_id": row.id} if moved else {})}
-            async with env.transaction() as conn:
-                await records.update(conn, session.id, **fields)
-            await self.starter._provision(guest, session.id, credential, reported)
+            # the check and the delivery under the session's lock (`Provisions.lock`, the lock of `gateways._withdraw`):
+            # a withdrawal that ended the session while `_create` ran (its login deleted, `gateways.on_purge`) is seen
+            # here, and none can end it between the check and the delivery
+            async with access.provisions(env.context).lock(session.id):
+                if not await self._withdrawn(session.id) and not await self._record_present(session.id, desired):
+                    await self._record_gone(session.id)
+                if await self._withdrawn(session.id):
+                    # nothing is delivered: the new guest session is stopped, and the cause the withdrawal set stays
+                    access.provisions(env.context).proposed.pop(session.id, None)
+                    with contextlib.suppress(Exception):
+                        await stop_guest(env, session.id, row.id)
+                    raise Withdrawn
+                fields: dict[str, object] = {"boot_key": reported, **({"vm_id": row.id} if moved else {})}
+                async with env.transaction() as conn:
+                    await records.update(conn, session.id, **fields)
+                await self.starter._provision(guest, session.id, credential, reported)
         await env.vms.touch(row.id)
+
+    async def _record_present(self, session_id: str, desired: Desired) -> bool:
+        """The record the resume's provisioning was opened from is still the one this device caches
+        (`access.record_present`, read under the session's lock): a purge of it between its opening and here may have
+        found the session without that stamp and left it alone (`model.gateways.on_purge`), so the resume checks it
+        itself before it delivers anything. The stamp is the one the resume proposed (`access.Provisions.proposed`),
+        not yet installed."""
+        stamp = access.provisions(self.env.context).proposed.get(session_id)
+        return await access.record_present(self.env, stamp, getattr(desired, "agent_program", None))
+
+    async def _record_gone(self, session_id: str) -> None:
+        """End a resume whose record was deleted meanwhile (`_record_present`) as the purge's withdrawal ends a session
+        that may hold nothing yet: `failed` with `model_access_unavailable`, its stamp dropped and the session marked
+        withdrawn (`access.Provisions.withdrawn`), so `_withdrawn` stops the new guest session and nothing is
+        delivered. The caller holds the session's lock."""
+        env = self.env
+        found = access.provisions(env.context)
+        found.stamps.pop(session_id, None)
+        found.proposed.pop(session_id, None)
+        found.withdrawn.add(session_id)
+        async with env.transaction() as conn:
+            await fail(conn, env.outbox, session_id, access.UNAVAILABLE, at=env.at())
+        env.line(f"resume_record_gone session_id={session_id}")
+
+    async def _withdrawn(self, session_id: str) -> bool:
+        """A withdrawal ended the session while its resume created the guest session (`gateways._withdraw`: the
+        session's mark in `Provisions.withdrawn`, or its state no longer `resuming`)."""
+        if session_id in access.provisions(self.env.context).withdrawn:
+            return True
+        async with self.env.transaction() as conn:
+            current = await records.get(conn, session_id)
+        return current is None or current.state != "resuming"
 
     @staticmethod
     async def _create(guest: Any, session: LocalSession, request: Mapping[str, Any]) -> str | None:

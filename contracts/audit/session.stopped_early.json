@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/session.stopped_early.json",
   "title": "audit detail session.stopped_early",
-  "description": "detail of audit rows with action session.stopped_early (pull request #2194, contracts/changes/EARLY-STOP.md): the final text of a main session's turn matched the hub's early-stop rule in its guest while the last instruction of a person asked for more than an answer, a plan or a stop - the session ended its turn with a question in plain text (question), an announced next step (announced) or work it names as still open (open); rule = the version of the rule the guest applied, cause = that kind, at = the device time of the idle transition of that very turn end, which the runner enqueued before the report: the hub binds the case to exactly that transition and stores one case per turn end (agent_hub.earlystop.store.record). The hub decides from its own state whether the session is continued (agent_hub.earlystop.store). Metadata only (02-data-model.md section 2.9): never the text; every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action session.stopped_early (pull request #2194, contracts/changes/EARLY-STOP.md): the final text of a main session's turn matched the hub's early-stop rule in its guest while the last instruction of a person asked for more than an answer, a plan or a stop - the session ended its turn with a question in plain text (question), an announced next step (announced) or work it names as still open (open); rule = the version of the rule the guest applied, cause = that kind, at = the device time of the idle transition of that very turn end, which the runner enqueued before the report: the hub binds the case to exactly that transition and stores one case per turn end (agent_hub.earlystop.store.record), and none when two idle transitions of the session have that time (fail closed, #2310); turn = the runner's number of the turn (the prompts the session's guest accepted, runner.session_turn), which the hub stores with the case and lists with its continuation so the runner hands it only at exactly that turn (contracts/changes/EARLY-STOP-TURN.md), absent from an older runner. The hub decides from its own state whether the session is continued (agent_hub.earlystop.store). Metadata only (02-data-model.md section 2.9): never the text; every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "rule": {
@@ -20,6 +20,11 @@
     },
     "at": {
       "$ref": "../common.json#/$defs/time"
+    },
+    "turn": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
     }
   },
   "required": [

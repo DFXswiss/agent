@@ -50,6 +50,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number':
     'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
+  '/github/:owner/:repo/pull/:number/ci-starts/:wg':
+    'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
   '/deploy/:target/:request':
     'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
   '/deploy/:target/:request/keys':
@@ -112,6 +114,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   // ADR-1660: asking the hub to merge one pull request, on that pull request's page only, and the merge grants, the
   // merge freeze and the merge managers (the owner's decision of 2026-12-18) in the settings of a workgroup only
   MergeRequestSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  // docs/platform/pull-request-records.md, "The comments end": starting checks of one pull request head and its newest
+  // starts, on that pull request's page only; every start is its sub-page (`CiStartsAllScreen`)
+  CiStartSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  CiStartsAllScreen: 'src/ui/screens/github-pull/routes.tsx',
   MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   MergeManagersSection: 'src/ui/merges/MergeGrantsSection.tsx',
   // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
@@ -849,6 +855,22 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/settings/resolutions',
     module: 'src/ui/screens/work-config/ResolutionsScreen.tsx',
   },
+  // every automation rule of the organization, the archived ones too, and every run of a rule on the tasks of one
+  // workgroup (WM-15a): the organization's page and the rule's page show the first ten
+  '/o/:org/settings/automation/all': {
+    landing: '/o/:org/settings/automation',
+    module: 'src/ui/screens/automation/RulesScreen.tsx',
+  },
+  '/o/:org/settings/automation/rules/:rule/runs': {
+    landing: '/o/:org/settings/automation/rules/:rule',
+    module: 'src/ui/screens/automation/RuleScreen.tsx',
+  },
+  // every rule that acts on a topic's tasks, the archived ones too (WM-15a): the view `automation` of the topic's shell
+  // (`screens/automation/topic-views.ts`), a child of this route, shows the first ten
+  '/o/:org/topics/:topic/automation/all': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/automation/RulesScreen.tsx',
+  },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {
     landing: '/o/:org',
@@ -910,6 +932,12 @@ const SUB_PAGES: Readonly<
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  },
+  // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md, "The comments
+  // end"): its section "Heavy checks" on the overview shows the newest five
+  '/github/:owner/:repo/pull/:number/ci-starts/:wg': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/cistart/CiStartsAll.tsx',
   },
   // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
   '/deploy/:target/:request/keys': {

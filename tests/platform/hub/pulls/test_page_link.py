@@ -26,7 +26,7 @@ from agent_hub.coordinator import machine
 from agent_hub.coordinator.writes import Target
 from agent_hub.dfx_app import identity
 from agent_hub.dfx_app.provider import DfxAppError, ScopedClient
-from agent_hub.features import PULL_PAGE_LINK, Switches
+from agent_hub.features import PULL_PAGE_LINK, TASK_TODOS, Switches
 from agent_hub.pulls import handoff, jobs, page_link
 from agent_hub.webhooks import deliveries, relay, store
 from agent_runner.github import pull_page
@@ -100,6 +100,7 @@ def repo(
 def payload(
     action: str = "opened",
     body: str | None = "EN:\nOne.",
+    *,
     number: int = 12,
     name: str = TYPED,
     sender: str = "a-person",
@@ -220,6 +221,11 @@ def decided(pending: page_link.Pending, now: datetime) -> list[page_link.Noted]:
     for noted in found:
         pending.release(noted)
     return found
+
+
+def where(pending: page_link.Pending) -> tuple[int | None, int | None, int | None]:
+    """The sweep's `sweep_from`, `sweep_until` and `position` as their declared types, after a test set them."""
+    return pending.sweep_from, pending.sweep_until, pending.position
 
 
 # ------------------------------------------------------------------------------------------------- one read, one write
@@ -738,7 +744,7 @@ def test_a_stored_body_that_is_no_json_object_is_gone_past_and_never_noted(
     pending.sweep_from, pending.sweep_until = 1, 1
     assert page_link.sweep(pool, NOW, pending) == 0
     assert len(pending) == 0
-    assert pending.sweep_from is None  # read to its end: the row does not hold the sweep
+    assert where(pending)[0] is None  # read to its end: the row does not hold the sweep
     assert page_link._payload(raw) is None
 
 
@@ -774,6 +780,32 @@ def test_a_start_sweep_whose_window_failed_reads_the_window_again_in_the_next_pa
     assert (pending.started, pending.sweep_from, pending.sweep_until) == (False, None, None)
     assert run(pool, pending, Writer(), NOW) == {"swept": 1}
     assert (pending.started, pending.sweep_from, len(pending)) == (True, None, 1)
+
+
+class Rowless(Pool):
+    """The pool of the job whose connection answers `WINDOW` without a row (`fetchone()` None)."""
+
+    @contextlib.contextmanager
+    def connection(self) -> Iterator[Any]:
+        yield self
+
+    def transaction(self) -> Any:
+        return self._connection.transaction()
+
+    def execute(self, sql: str, params: Any = None) -> Any:
+        assert sql == page_link.WINDOW
+        return SimpleNamespace(fetchone=lambda: None)
+
+
+def test_a_window_answered_without_its_row_leaves_the_start_due(writer: Connection, pool: Pool) -> None:
+    repo(writer)
+    stored(writer, 1, payload(), NOW - timedelta(minutes=5))
+    pending = page_link.Pending()
+    pending.switch(True)
+    assert page_link.sweep(Rowless(writer), NOW, pending) == 0
+    assert (pending.started, pending.sweep_from, pending.sweep_until) == (False, None, None)
+    assert run(pool, pending, Writer(), NOW) == {"swept": 1}  # the next pass reads the window again
+    assert (pending.started, len(pending)) == (True, 1)
 
 
 @pytest.mark.parametrize("order", ["tie", "reversed"])
@@ -829,7 +861,7 @@ def test_a_note_left_out_before_the_sweeps_position_while_a_page_is_read_sends_t
     hooked = Hooked(writer, page_link.SWEEP, during)
     assert page_link.sweep(hooked, NOW, pending) == 0
     assert hooked.called
-    assert (pending.sweep_from, pending.sweep_until, pending.position) == (3, 8, None)
+    assert where(pending) == (3, 8, None)
     assert [found.number for found in decided(pending, LATER)] == [90, 91]  # room again
     assert page_link.sweep(Pool(writer), LATER, pending) == 2
     assert sorted(found.number for found in pending.due(LATER + timedelta(minutes=1))) == [71, 92]
@@ -853,10 +885,10 @@ def test_a_note_left_out_after_the_sweeps_end_while_a_page_is_read_extends_the_s
     hooked = Hooked(writer, page_link.SWEEP, during)
     assert page_link.sweep(hooked, NOW, pending) == 0
     assert hooked.called
-    assert (pending.sweep_from, pending.sweep_until, pending.position) == (1, 13, 2)
+    assert where(pending) == (1, 13, 2)
     assert [found.number for found in decided(pending, LATER)] == [81, 82]  # room again
     assert page_link.sweep(Pool(writer), LATER, pending) == 1
-    assert pending.sweep_from is None  # read to its new end
+    assert where(pending)[0] is None  # read to its new end
     assert [found.number for found in pending.due(LATER + timedelta(minutes=1))] == [83]
 
 
@@ -983,10 +1015,17 @@ def test_the_relay_notes_a_delivery_where_it_hands_it_to_the_pull_reader(monkeyp
     monkeypatch.setattr(deliveries, "extract", lambda event, found: None)
     monkeypatch.setattr(store, "record", lambda *args: 7)
     monkeypatch.setattr(store, "count", lambda *args: None)
-    monkeypatch.setattr(handoff, "hand_off_safely", lambda *args: [])
+    forwarded: list[bool] = []
+
+    def hand_off_safely(*args: object, count_contained: bool) -> list[object]:
+        forwarded.append(count_contained)
+        return []
+
+    monkeypatch.setattr(handoff, "hand_off_safely", hand_off_safely)
     owner_row = store.Stored(9, "d-9", uuid4(), "pull_request", json.dumps(payload()).encode(), NOW, store.OWNER)
     assert relay._hand_on(None, owner_row, NOW) == (True, [], None)
     assert len(pending) == 1
+    assert forwarded == [False]  # the switch `task_todos` reaches the hand-off as it was given, off by default
     app_body = json.dumps(payload(number=13)).encode()
     app_row = store.Stored(10, "d-10", uuid4(), "pull_request", app_body, NOW, store.APP)
     assert relay._hand_on(None, app_row, NOW) == (True, [], None)
@@ -1003,15 +1042,27 @@ def test_each_relay_pass_takes_the_switch_of_the_page_line(pool: Pool, monkeypat
     pending = page_link.Pending()
     monkeypatch.setattr(page_link, "PENDING", pending)
     monkeypatch.setattr(relay, "_echo", lambda stage, call: None)
-    monkeypatch.setattr(relay, "relay_one", lambda connection, now: relay.Idle(0))
+    counted: list[bool] = []
+
+    def relay_one(connection: object, now: object, *, count_contained: bool) -> relay.Idle:
+        counted.append(count_contained)
+        return relay.Idle(0)
+
+    monkeypatch.setattr(relay, "relay_one", relay_one)
     context = SimpleNamespace(
         pool=pool, clock=lambda: NOW, config=SimpleNamespace(features=Switches("local", frozenset({PULL_PAGE_LINK})))
     )
+    on: list[bool] = []
     assert relay.drain(context) == 0
-    assert pending.on
+    on.append(pending.on)
     context.config.features = Switches("local")
     assert relay.drain(context) == 0
-    assert not pending.on
+    on.append(pending.on)
+    assert on == [True, False]
+    context.config.features = Switches("local", frozenset({TASK_TODOS}))
+    assert relay.drain(context) == 0
+    # `task_todos` reaches each pass's step as the pass read it: off in the first two sets of switches, on in the third
+    assert counted == [False, False, True]
 
 
 @pytest.mark.parametrize(
@@ -1044,6 +1095,7 @@ class Source:
     def __init__(
         self,
         status: int = 200,
+        *,
         error: DfxAppError | None = None,
         at: str = "request",
         state: str = "open",

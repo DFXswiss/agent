@@ -6,9 +6,9 @@ device that runs the program, its own combination and its access decision), the 
 review child (bounded by its `review` profile alone, like any review subagent), the device state
 (`GET /v1/device/state`: the own combination joined, `review2_models`), the access facts of a session
 (`access.SESSION` with the own combination joined) and the outside check of a production-log query
-(`loki.service.OUTSIDE`). The volume is the one of `test_program_limits_timing.volume` (sessions of many owners, most of
-them ended, a long log of decisions, limits and observations, many stored records) with 20 000 review children of
-their own combination and 50 000 production-log queries of other tasks added; it is an estimate of production's: no
+(`loki.service.OUTSIDE`). The volume is the one of `test_program_limits_timing.volume` (sessions of many owners,
+most of them ended, a long log of decisions, limits and observations, many stored records) with 20 000 review children
+of their own combination and 50 000 production-log queries of other tasks added; it is an estimate of production's: no
 production row was read.
 
 The \"before\" figures of ADR-1191 section 6 are taken by this same file on the base branch's source with

@@ -42,6 +42,12 @@ CASES: list[tuple[str, object, bool]] = [
     ("pull_number", "0", False),
     ("pull_number", "01", False),
     ("pull_number", "12345678901", False),
+    # a head commit in a path (pull request records)
+    ("git_sha", "a" * 40, True),
+    ("git_sha", "0" * 64, True),
+    ("git_sha", "A" * 40, False),
+    ("git_sha", "a" * 39, False),
+    ("git_sha", "a" * 41, False),
     ("uuid", "01936f0e-8a2b-7c3d-9e4f-0a1b2c3d4e5f", True),
     ("uuid", "01936f0e-8a2b-7c3d-af4f-0a1b2c3d4e5f", True),
     ("uuid", "01936f0e-8a2b-4c3d-9e4f-0a1b2c3d4e5f", False),
