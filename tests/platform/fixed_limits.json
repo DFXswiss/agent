@@ -69,7 +69,9 @@
    "NOTED_MAX": "page"
   },
   "src/agent_hub/earlystop/store.py": {
+   "JOB_SCAN_LIMIT": "page",
    "MAX_CONTINUATIONS": "retry",
+   "PENDING_MAX": "time",
    "SCAN_PAGE_LIMIT": "page",
    "TURN_SCAN_LIMIT": "page"
   },
