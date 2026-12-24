@@ -6,9 +6,9 @@
 //   head on request) and when the hub read it. Nothing is read from GitHub.
 // - One line of state (`core/merges/conditions.ts` `lineOf`): the hub merges once every condition holds, the merge waits
 //   in its queue, runs, happened at a time, or ended with its reason and what happens next.
-// - The conditions of the merge, each met, open or not judged yet, from the hub's stored decision of this head alone;
-//   every other blocker of the decision is an open row in words. Target and merge are read again every half minute while
-//   the pull request is open and the page is visible, since the hub starts the merge by itself.
+// - The conditions of the merge as a tree (`ConditionTree`), as the hub answers them: while the hub waits for them their
+//   answer comes first and the line of state stands quietly below it. Target, tree and merge are read again every half
+//   minute while the pull request is open and the page is visible, since the hub starts the merge by itself.
 // - The approval of a person is a condition of a release into `main` only. For DFXswiss/agent the page's production
 //   release gives it (ADR-1821), so the card only points there; for another repository a person with write access gives
 //   it here for exactly the shown head, after a confirmation. A refusal is said in words with its code on request; a
@@ -21,8 +21,8 @@
 //   an admin stops it.
 //
 // The look is the DFX Work design's, as the other cards of the page: one card (`CARD_SECTION`) whose title names the
-// workgroup, the state as ring and words, the target as a quiet list of labels and values, and the conditions and the
-// history as the kit's card table.
+// workgroup, the state as ring and words, the target as a quiet list of labels and values, and the history as the kit's
+// card table.
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { exactTime } from '../../core/calm/time';
 import { uuid7 } from '../../core/encoding/ids';
@@ -31,22 +31,17 @@ import {
   findRequest,
   type History,
   listRequests,
+  loadConditions,
   loadHistory,
   loadTarget,
   mergeErrorReason,
   type MergeTarget,
   requestMerge,
 } from '../../core/merges/api';
-import {
-  type Condition,
-  type ConditionState,
-  conditionsOf,
-  type Line,
-  lineOf,
-  needsApproval,
-} from '../../core/merges/conditions';
+import { type Line, lineOf, needsApproval } from '../../core/merges/conditions';
 import { nextReadIn, requestOf, WATCH_MS } from '../../core/merges/live';
 import { isLive, type MergeEvent, type MergeRequest, type RequestState, reasonKey } from '../../core/merges/model';
+import type { ConditionTree as Tree } from '../../core/merges/tree';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import { requestErrorCode } from '../../core/requests/client';
 import { localTimeZone } from '../../core/i18n';
@@ -62,6 +57,7 @@ import { useI18n } from '../i18n';
 import { ActionDialog, BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
+import { ConditionTree } from './ConditionTree';
 import { ConfirmDanger } from './ConfirmDanger';
 import { PersonName } from './parts';
 import '../../core/i18n/lazy/merge';
@@ -80,14 +76,8 @@ const STATE_RING: Readonly<Record<RequestState, RingKind>> = {
   cancelled: 'cancel',
 };
 const ringOf = (state: string): RingKind => STATE_RING[state as RequestState] ?? 'idle';
-/** The ring of the line of state, and of each condition. */
-const LINE_RING: Readonly<Record<Line, RingKind>> = {
-  ...STATE_RING,
-  closed: 'cancel',
-  not_yet: 'wait',
-  waits: 'wait',
-};
-const CONDITION_RING: Readonly<Record<ConditionState, RingKind>> = { met: 'done', open: 'wait', unknown: 'idle' };
+/** The ring of the line of state. */
+const LINE_RING: Readonly<Record<Line, RingKind>> = { ...STATE_RING, closed: 'cancel', waits: 'wait' };
 /** The ended states at the shown head: the line says the reason and what happens next. */
 const ENDED: readonly Line[] = ['refused', 'failed', 'cancelled'];
 /** A label of the target's lines (the design's field label). */
@@ -192,50 +182,6 @@ function StateLine({ target, request }: { readonly target: MergeTarget; readonly
           {t('merge.line.next')}
         </p>
       )}
-    </div>
-  );
-}
-
-const conditionKey = ({ id, code }: Condition): string => `${id} ${code ?? ''}`;
-const conditionRow = ({ id, state }: Condition) => ({
-  'data-testid': 'merge.condition',
-  'data-condition': id,
-  'data-state': state,
-});
-
-/** The conditions of the merge, each met, open or not judged yet (`core/merges/conditions.ts`). */
-function Conditions({ target, request }: { readonly target: MergeTarget; readonly request: MergeRequest | null }) {
-  const { t } = useI18n();
-  const rows = conditionsOf(target, request);
-  const columns: readonly Column<Condition>[] = [
-    {
-      id: 'condition',
-      header: t('merge.conditions.col.condition'),
-      kind: 'title',
-      cell: ({ id, code }) =>
-        code === null ? t(`merge.condition.${id}`) : <Reason code={code} testId="merge.condition.reason" />,
-    },
-    {
-      id: 'state',
-      header: t('merge.history.col.state'),
-      kind: 'status',
-      cell: ({ state }) => (
-        <StateLabel label={t(`merge.condition.state.${state}`)} ring={CONDITION_RING[state]} testId="merge.met" />
-      ),
-    },
-  ];
-  return (
-    // the table reaches the card's edges
-    <div className="-mx-4 border-y border-gray-200">
-      <ResponsiveTable<Condition>
-        label={t('merge.conditions')}
-        columns={columns}
-        rows={rows}
-        limit={rows.length}
-        getKey={conditionKey}
-        rowAttributes={conditionRow}
-        testId="merge.conditions"
-      />
     </div>
   );
 }
@@ -492,6 +438,7 @@ export function MergeRequestSection({
   const writer = log !== null && userId !== null && log.canWriteWg(userId, wg);
   const admin = log !== null && userId !== null && log.isAdmin(userId);
   const [target, setTarget] = useState<Load<MergeTarget>>({ kind: 'loading' });
+  const [tree, setTree] = useState<Load<Tree>>({ kind: 'loading' });
   const [current, setCurrent] = useState<MergeRequest | null>(null);
   // the last read history with the request and the state it was read for: a new state reads it again
   const [historyRead, setHistoryRead] = useState<{
@@ -516,15 +463,28 @@ export function MergeRequestSection({
   // counts the changes of the merge made here: a read begun before one never overwrites its answer
   const changes = useRef(0);
 
-  // a target read fine stays when a later read fails; the failure is said only where there is none
+  // a target or a tree read fine stays when a later read fails; the failure is said only where there is none
+  const fetchTree = useCallback(
+    () =>
+      loadConditions(app.tasks, wg, repo, number).then(
+        (value) => setTree({ kind: 'ready', value }),
+        (caught: unknown) =>
+          setTree((shown) => (shown.kind === 'ready' ? shown : { kind: 'failed', code: requestErrorCode(caught) })),
+      ),
+    [app, wg, repo, number],
+  );
+  // only an open pull request has conditions: they are read with each read of its target
   const fetchTarget = useCallback(
     () =>
       loadTarget(app.tasks, org, wg, repo, number).then(
-        (value) => setTarget({ kind: 'ready', value }),
+        (value) => {
+          setTarget({ kind: 'ready', value });
+          return value.state === 'open' ? fetchTree() : undefined;
+        },
         (caught: unknown) =>
           setTarget((shown) => (shown.kind === 'ready' ? shown : { kind: 'failed', code: requestErrorCode(caught) })),
       ),
-    [app, org, wg, repo, number],
+    [app, org, wg, repo, number, fetchTree],
   );
 
   const readTarget = useCallback(() => {
@@ -663,6 +623,9 @@ export function MergeRequestSection({
   // the open release that needs a person's approval; that of DFXswiss/agent is given in the page's production release
   const release = ready !== null && ready.state === 'open' && needsApproval(ready) ? ready : null;
   const elsewhere = release !== null && release.repo.toLowerCase() === RELEASE_REPOSITORY.toLowerCase();
+  const shownTree = ready !== null && ready.state === 'open' && tree.kind === 'ready' ? tree.value : null;
+  // while the hub waits for the conditions, their answer comes first; a merge on its way or ended says so first
+  const treeLeads = ready !== null && shownTree !== null && lineOf(ready, current) === 'waits';
   const said = ready !== null && current !== null && lineOf(ready, current) === current.state;
   const workgroup = directory.workgroups.get(wg) ?? t('pulls.wg.unnamed');
 
@@ -701,9 +664,38 @@ export function MergeRequestSection({
       )}
       {ready !== null && (
         <>
-          <StateLine target={ready} request={current} />
+          {!treeLeads && <StateLine target={ready} request={current} />}
+          {shownTree !== null && (
+            <ConditionTree
+              tree={shownTree}
+              place={{ org, wg, repo, number }}
+              line={treeLeads ? <StateLine target={ready} request={current} /> : null}
+            />
+          )}
+          {ready.state === 'open' && tree.kind === 'loading' && (
+            <p role="status" className="m-0 text-sm text-gray-600" data-testid="merge.conditions.loading">
+              {t('merge.tree.loading')}
+            </p>
+          )}
+          {ready.state === 'open' && tree.kind === 'failed' && (
+            <div
+              role="alert"
+              className="flex flex-col gap-2"
+              data-testid="merge.conditions.failed"
+              data-code={tree.code}
+            >
+              <p className="m-0 text-sm text-red-800">{t('merge.tree.failed')}</p>
+              <button
+                type="button"
+                className={BUTTON}
+                onClick={() => void fetchTree()}
+                data-testid="merge.conditions.retry"
+              >
+                {t('merge.target.retry')}
+              </button>
+            </div>
+          )}
           <Target target={ready} />
-          {ready.state === 'open' && <Conditions target={ready} request={current} />}
         </>
       )}
       {/* the quiet note: GitHub's merge button is never used */}

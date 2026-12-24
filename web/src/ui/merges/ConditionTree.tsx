@@ -11,7 +11,7 @@
 // - The entry opened last stands in the address (`?merge=<keys>`), so a link leads to it.
 // - A row whose state changed since the last answer is marked for a moment.
 // Nothing is judged or computed here beyond picking what is shown.
-import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { reasonKey } from '../../core/merges/model';
 import {
@@ -134,7 +134,7 @@ function Chevron({ open }: { readonly open: boolean }) {
 }
 
 /** What stands below a row: it opens and closes with a short movement, and closed nothing of it can be reached. */
-function Fold({ id, open, children }: { readonly id: string; readonly open: boolean; readonly children: React.ReactNode }) {
+function Fold({ id, open, children }: { readonly id: string; readonly open: boolean; readonly children: ReactNode }) {
   return (
     <div
       id={id}
@@ -332,8 +332,16 @@ function useChanged(tree: Tree): ReadonlySet<string> {
   return changed;
 }
 
-/** The tree of `tree` (module comment). */
-export function ConditionTree({ tree, place }: { readonly tree: Tree; readonly place: Place }) {
+/** The tree of `tree` (module comment), with the card's quiet line of state `line` below its answer. */
+export function ConditionTree({
+  tree,
+  place,
+  line = null,
+}: {
+  readonly tree: Tree;
+  readonly place: Place;
+  readonly line?: ReactNode;
+}) {
   const { t } = useI18n();
   const { name } = useWords();
   const root = useRef<HTMLDivElement>(null);
@@ -436,7 +444,14 @@ export function ConditionTree({ tree, place }: { readonly tree: Tree; readonly p
         ))}
       </div>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4">
-        <p className="m-0 min-w-0 flex-1 text-sm text-gray-600">{!tree.judged && t('merge.tree.unjudged')}</p>
+        <div className="flex min-w-0 flex-1 basis-60 flex-col gap-1 text-sm text-gray-600">
+          {line}
+          {!tree.judged && (
+            <p className="m-0" data-testid="merge.conditions.unjudged">
+              {t('merge.tree.unjudged')}
+            </p>
+          )}
+        </div>
         <button
           type="button"
           role="switch"

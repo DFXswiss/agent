@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -149,7 +149,7 @@ GROUPS = frozenset(
         "review2",
         "reviews",
         "checks",
-        "checks_failed",
+        "checks_open",
         "checks_running",
         "checks_passed",
         "checks_skipped",
@@ -192,6 +192,20 @@ class Check:
     conclusion: str | None
     github_id: int
     read_at: datetime
+    started_at: datetime | None = None
+    usual_seconds: float | None = None
+    """How long the last successful runs of this check took, their median; None for one that does not run or a first
+    run."""
+
+
+@dataclass(frozen=True)
+class Details:
+    """What the hub keeps of the checks of the current head beside their rows (`agent_hub.automerge.check_details`)."""
+
+    not_started: tuple[tuple[str, bool], ...] = ()
+    """The required checks without a run, and whether a run of their workflow is going."""
+    helpers: frozenset[str] = frozenset()
+    time_limit: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -234,6 +248,11 @@ class Source:
     assessed_at: datetime | None = None
     checks_read: bool = False
     checks: tuple[Check, ...] = ()
+    details: Details | None = None
+    """None while the kept facts are those of another head or of a build without them."""
+    start: str | None = None
+    """The outcome of the hub's newest start of the light checks of the head (`hub.core_pull_intent_run.outcome`),
+    `recorded` for one that has not run; None without a start."""
     reviews: tuple[Review, ...] = ()
     kept: tuple[tuple[str, bool | None], ...] = ()
     """`constraints.kept_states` of the workgroup."""
@@ -322,9 +341,10 @@ FOUND: frozenset[str] = frozenset(
         "harm_build", "harm_regression", "harm_security", "harm_data", "harm_money", "harm_rule", "harm_false_rule",
         "verdict_ok", "verdict_by_reviews", "verdict_failed", "verdict_pending", "verdict_missing",
         "no_changes_requested", "changes_requested",
-        "checks_green", "checks_failed", "checks_pending", "checks_none",
-        "check_passed", "check_failed", "check_running", "check_skipped", "check_cancelled", "check_timed_out",
-        "check_ignored",
+        "checks_green", "checks_failed", "checks_pending", "checks_none", "checks_not_started",
+        "check_passed", "check_failed", "check_running", "check_running_since", "check_running_usual",
+        "check_queued", "check_queued_since", "check_skipped", "check_cancelled", "check_timed_out", "check_ignored",
+        "not_started_review1", "not_started_waits", "not_started_sent", "not_started_refused", "not_started_step",
         "gate_passed", "gate_failed", "gate_pending", "gate_missing", "gate_none",
         "migrations_ok", "migrations_untouched", "migrations_failed", "migrations_pending", "migrations_missing",
         "paths_free", "paths_protected",
@@ -509,7 +529,17 @@ class Tree:
             "missing": "checks_none",
         }
         overall = self.rule(code, "checks_green", "checks_failed", words=words, link=CHECKS_TAB)
-        alone = check_nodes(self.source.checks, passed=overall.state == MET)
+        missing = self.not_started()
+        alone = check_nodes(
+            self.source.checks,
+            passed=overall.state == MET,
+            now=self.source.now,
+            details=self.source.details,
+            missing=missing,
+        )
+        if overall.state == RUNNING and missing and not any(node.found.startswith(GOING) for node in alone):
+            # the rule's word for a required check without a run is "pending", but nothing runs
+            overall = replace(overall, state=OPEN, found="checks_not_started")
         point = group("checks", (overall, *grouped(alone)))
         green = sum(node.state == MET for node in alone)
         counted = sum(node.state != NOT_NEEDED for node in alone)
@@ -519,6 +549,36 @@ class Tree:
                 point.kind, point.state, "checks_part", values={"done": green, "total": counted}, children=point.children
             )  # fmt: skip
         return point
+
+    def not_started(self) -> list[Node]:
+        """The required checks without a run, each with the reason: its workflow runs and has not reached it, Review 1
+        of the head is not clean (the light checks start on its record), or how far the hub's own start is."""
+        source = self.source
+        if source.details is None:
+            return []
+        outcome = source.start or "recorded"
+        if self.stage == FEATURE and OUTCOMES.get(self.rules.get("review1", ("unknown", None))[0]) == OPEN:
+            reason = "not_started_review1"
+        elif outcome in ("claimed", "done"):
+            reason = "not_started_sent"
+        elif outcome == "failed" or outcome.startswith("refused"):
+            reason = "not_started_refused"
+        else:
+            reason = "not_started_waits"
+        return [
+            Node(
+                "check",
+                OPEN,
+                "not_started_step" if waits else reason,
+                key=_slug("not_started", "", name),
+                name=name,
+                read_at=source.facts_at,
+                link=CHECKS_TAB,
+            )
+            for name, waits in source.details.not_started
+            # not one that has started since the facts were built
+            if not any(check_rules.check_matches(check.name, name) for check in source.checks)
+        ]
 
     def gate(self) -> Node:
         words = {"none": "gate_none", "pending": "gate_pending", "missing": "gate_missing", "failure": "gate_failed"}
@@ -793,31 +853,73 @@ def _check_state(check: Check, *, passed: bool) -> tuple[str, str]:
     }.get(str(check.conclusion), "check_failed")
 
 
+GOING = ("check_running", "check_queued")
+"""How the findings of a check begin that has a run on its way."""
 ORDER = (OPEN, RUNNING, MET, NOT_NEEDED)
 CHECK_GROUPS: Mapping[str, str] = {
-    OPEN: "checks_failed",
+    OPEN: "checks_open",
     RUNNING: "checks_running",
     MET: "checks_passed",
     NOT_NEEDED: "checks_skipped",
 }
 
 
-def _slug(check: Check) -> str:
-    text = f"{check.kind}\n{check.workflow}\n{check.name}"
-    return "check-" + hashlib.sha256(text.encode()).hexdigest()[:10]
+def _slug(kind: str, workflow: str, name: str) -> str:
+    return "check-" + hashlib.sha256(f"{kind}\n{workflow}\n{name}".encode()).hexdigest()[:10]
 
 
-def check_nodes(found: Sequence[Check], *, passed: bool) -> list[Node]:
-    """Every check of the head and of GitHub's merge commit but the hub's own status, failed and running ones first. A
-    check of both commits is one entry with the worse state."""
-    entries: dict[str, Node] = {}
+def _no_check(check: Check, details: Details | None, *, passed: bool) -> bool:
+    """The hub's own status and the helper jobs, which are no checks and are not shown (`check_details`). Without the
+    details only the documented skips are known; one the decision's rule still counts as failed stays visible."""
+    if check.name == check_rules.HUB_STATUS:
+        return True
+    if check.kind != "check_run":
+        return False
+    if details is not None and check.name in details.helpers:
+        return True
+    run = {"name": check.name, "status": check.status, "conclusion": check.conclusion}
+    return (passed or details is None) and check_rules.documented_skip(run, frozenset())
+
+
+def _minutes(seconds: float) -> int:
+    return max(0, round(seconds / 60))
+
+
+def _progress(check: Check, now: datetime) -> tuple[str, dict[str, str | int]]:
+    """What a check that has not ended says: that it waits for a runner or runs, since when, and how long it usually
+    takes."""
+    word = "check_running" if check.status in ("in_progress", "pending") else "check_queued"
+    if check.started_at is None:
+        return word, {}
+    values: dict[str, str | int] = {"minutes": _minutes((now - check.started_at).total_seconds())}
+    if word == "check_running" and check.usual_seconds is not None:
+        return "check_running_usual", {**values, "usual": max(1, _minutes(check.usual_seconds))}
+    return f"{word}_since", values
+
+
+def check_nodes(
+    found: Sequence[Check],
+    *,
+    passed: bool,
+    now: datetime,
+    details: Details | None = None,
+    missing: Sequence[Node] = (),
+) -> list[Node]:
+    """Every check of the head and of GitHub's merge commit, open and running ones first, with the required ones that
+    never started (`missing`). A check of both commits is one entry with the worse state."""
+    entries: dict[str, Node] = {node.key: node for node in missing}
     for check in found:
-        if check.name == check_rules.HUB_STATUS:
+        if _no_check(check, details, passed=passed):
             continue
         state, word = _check_state(check, passed=passed)
+        values: Mapping[str, str | int] = {}
+        if word == "check_running":
+            word, values = _progress(check, now)
+        elif state == OPEN and details is not None and check.github_id in details.time_limit:
+            word = "check_timed_out"
         link = {"kind": "run", "id": check.github_id} if check.kind == "check_run" else CHECKS_TAB
-        key = _slug(check)
-        node = Node("check", state, word, key=key, name=check.name, read_at=check.read_at, link=link)
+        key = _slug(check.kind, check.workflow, check.name)
+        node = Node("check", state, word, key=key, values=values, name=check.name, read_at=check.read_at, link=link)
         known = entries.get(key)
         if known is None or ORDER.index(state) < ORDER.index(known.state):
             entries[key] = node

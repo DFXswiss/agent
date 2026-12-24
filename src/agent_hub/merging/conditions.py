@@ -5,9 +5,10 @@ It reads the hub's own tables only, in at most five statements, each by a key or
 (ADR-1191), and judges nothing itself:
 
 - `PULL`: the reader's row of the pull request, its kept facts, the stored decision with the outcome of every rule
-  (`hub.core_pull_decision.rules`) and the organization's freeze; no row, `404 not_found`, unless a task of the
+  (`hub.core_pull_decision.rules`), the hub's newest start of its light checks and the organization's freeze; no row, `404 not_found`, unless a task of the
   workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
-- `CHECKS`: the check runs and statuses of the head and of GitHub's merge commit;
+- `CHECKS`: the check runs and statuses of the head and of GitHub's merge commit, and how long a running one usually
+  takes;
 - `REVIEWS`: the review records of the head and the harm of each merge blocker, never a text of a finding;
 - `WORKGROUP`: the workgroup's kept merge constraints, its auto-merge switch and account, whether a link of the pull
   request is set off, the extra conditions of its links and whether a person's merge order covers it;
@@ -25,6 +26,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.automerge import check_details
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.automerge.store import conditions_of
@@ -40,9 +42,13 @@ READ_AUDIT = "read.workgroup.merge_conditions"
 PULL = (
     "SELECT r.id, r.org_id, p.state, p.base, p.head_sha, p.mergeable, p.read_at, p.created_at,"
     " f.head_sha, CASE WHEN f.facts IS NULL THEN NULL ELSE jsonb_build_object('approvals', f.facts -> 'approvals',"
-    " 'head_at', f.facts -> 'head_at') END, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
+    " 'head_at', f.facts -> 'head_at', 'check_details', f.facts -> 'check_details') END, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read, f.merge_sha,"
-    " d.head_sha, d.blockers, d.rule_version, d.assessed_at, d.facts_built_at, d.rules, COALESCE(z.frozen, false)"
+    " d.head_sha, d.blockers, d.rule_version, d.assessed_at, d.facts_built_at, d.rules, COALESCE(z.frozen, false),"
+    " (SELECT COALESCE((SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key"
+    " ORDER BY x.outcome = 'claimed' LIMIT 1), 'recorded') FROM hub.core_pull_intent i"
+    " WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.head_sha = p.head_sha AND i.mode = 'live'"
+    " AND i.kind IN ('ci_dispatch', 'ci_recover') ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1)"
     " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
@@ -53,9 +59,16 @@ PULL = (
     " WHERE ct.repo_id = p.repo_id AND ct.number = p.number AND t.wg_id = w.id)"
 )
 CHECKS = (
-    "SELECT kind, name, workflow, status, conclusion, github_id, read_at, head_sha FROM hub.core_check"
-    " WHERE repo_id = %s AND head_sha = ANY(%s::text[]) AND kind IN ('check_run', 'status')"
+    "SELECT c.kind, c.name, c.workflow, c.status, c.conclusion, c.github_id, c.read_at, c.started_at,"
+    " CASE WHEN c.kind = 'check_run' AND c.status = 'in_progress' THEN (SELECT percentile_cont(0.5) WITHIN GROUP"
+    " (ORDER BY extract(epoch FROM u.completed_at - u.started_at)) FROM (SELECT e.started_at, e.completed_at"
+    " FROM hub.core_check e WHERE e.repo_id = c.repo_id AND e.workflow = c.workflow AND e.name = c.name"
+    " AND e.kind = 'check_run' AND e.conclusion = 'success' AND e.started_at IS NOT NULL"
+    " AND e.completed_at IS NOT NULL ORDER BY e.completed_at DESC LIMIT 10) u) END, c.head_sha"
+    " FROM hub.core_check c"
+    " WHERE c.repo_id = %s AND c.head_sha = ANY(%s::text[]) AND c.kind IN ('check_run', 'status')"
 )
+"""The checks, and of each running one the median time of its last ten successful runs (`core_check_usual`)."""
 REVIEWS = (
     "SELECT c.run, c.blockers, c.at, (SELECT COALESCE(jsonb_agg(jsonb_build_array(g.position, g.harm)"
     " ORDER BY g.position), '[]'::jsonb) FROM hub.pull_finding g"
@@ -127,6 +140,17 @@ def _named_state(names: tuple[str, ...], read: bool, found: Sequence[tree.Check]
     return check_rules.named_state(names, runs, statuses)
 
 
+def _details(kept: Any) -> tree.Details | None:
+    """The kept details of the checks (`check_details`); None for a build without them."""
+    if not isinstance(kept, dict):
+        return None
+    return tree.Details(
+        not_started=tuple((str(name), waits is True) for name, waits in kept["not_started"]),
+        helpers=frozenset(kept["helpers"]),
+        time_limit=frozenset(kept["time_limit"]),
+    )
+
+
 def source(connection: Connection, wg: UUID, repo: str, number: int, now: datetime) -> tree.Source:
     """What the hub keeps of the pull request (module docstring); `404 not_found` for one the workgroup does not
     hold."""
@@ -135,10 +159,10 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         raise HubError("not_found")
     (repo_id, org, state, base, head, mergeable, read_at, created) = pull[:8]
     (built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure) = pull[8:17]
-    (checks_read, merge_sha, decided_head, blockers, version, assessed_at, facts_at, rules, frozen) = pull[17:]
+    (checks_read, merge_sha, decided_head, blockers, version, assessed_at, facts_at, rules, frozen, start) = pull[17:]
     heads = [head] if merge_sha is None or built_head != head else [head, merge_sha]
     rows = connection.execute(CHECKS, (repo_id, heads)).fetchall()
-    found = tuple(tree.Check(*row[:7]) for row in rows)
+    found = tuple(tree.Check(*row[:9]) for row in rows)
     reviews = connection.execute(REVIEWS, (repo_id, number, head)).fetchall()
     keys = {"wg": wg, "org": org, "repo": repo, "repo_id": repo_id, "number": number, "base": base}
     row = cast(tuple[Any, ...], connection.execute(WORKGROUP, {**keys, "created": created}).fetchone())
@@ -147,7 +171,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
     known = constraints.refusal(kept[:1]) is None
     green, approvals = known and bool(row[3]), int(row[4]) if known else 0
     of_head = [[check.kind, check.name, check.status, check.conclusion]
-               for check, one in zip(found, rows, strict=True) if one[7] == head]  # fmt: skip
+               for check, one in zip(found, rows, strict=True) if one[9] == head]  # fmt: skip
     fresh_row = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
     held = constraints.fact_states((*fresh_row, checks_read, of_head), head, green, approvals, now)
     current = facts if isinstance(facts, dict) and built_head == head else {}
@@ -168,6 +192,8 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         assessed_at=assessed_at,
         checks_read=checks_read is True,
         checks=found,
+        details=_details(current.get(check_details.KEY)),
+        start=start,
         reviews=tuple(
             tree.Review(int(run), int(count), at, tuple((int(place), str(harm)) for place, harm in harms))
             for run, count, at, harms in reviews
