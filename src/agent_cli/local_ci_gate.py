@@ -85,29 +85,34 @@ class Records:
 
 def job_digest(ident: str, name: str, command: str, timeout_s: float) -> str:
     """The digest of one job's definition: SHA-256 in lower-case hex of its canonical form, the compact JSON array
-    `[id, name, command, time limit in whole milliseconds]` in UTF-8. The one definition of the form: the runner that
-    registers a report computes it from the report's machine block (`agent_runner.operations.local_ci_record`), and
-    `as_comments` from the trusted policy."""
-    millis = round(float(timeout_s) * 1000)
-    text = json.dumps([ident, name, command, millis], ensure_ascii=False, separators=(",", ":"))
+    `[id, name, command, time limit in seconds]` in UTF-8, the time limit as the exact JSON float the policy and the
+    report name (`60` and `60.0` are one form, `60.0004` stays `60.0004`). The one definition of the form: the runner
+    that registers a report computes it from the report's machine block (`agent_runner.operations.local_ci_record`),
+    and `as_comments` from the trusted policy."""
+    text = json.dumps([ident, name, command, float(timeout_s)], ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _trusted(job: Mapping[str, Any]) -> tuple[str, str, str] | None:
-    """The name, command and digest of one job of the trusted policy; None for a job without them."""
+def _trusted(job: Mapping[str, Any]) -> tuple[str, str, float, str] | None:
+    """The name, command, time limit in seconds and digest of one job of the trusted policy; None for a job without
+    them."""
     ident, name, command, limit = job.get("id"), job.get("name"), job.get("command"), job.get("timeout_s")
     if not isinstance(ident, str) or not isinstance(name, str) or not isinstance(command, str):
         return None
     if isinstance(limit, bool) or not isinstance(limit, int | float) or not math.isfinite(limit):
         return None
-    return name, command, job_digest(ident, name, command, float(limit))
+    return name, command, float(limit), job_digest(ident, name, command, float(limit))
 
 
-def _run(job: Job, trusted: Mapping[str, tuple[str, str, str]]) -> dict[str, Any]:
+def _run(job: Job, trusted: Mapping[str, tuple[str, str, float, str]]) -> dict[str, Any]:
     """One run of the report's machine block (`a38._run_entry`): the policy's name and command when the digests are
-    equal, else `MISMATCH`; always the record's own time limit, which `a38.verify_report` compares with the policy."""
+    equal, else `MISMATCH`. The time limit is the policy's exact one when the digests are equal and the record's
+    milliseconds are that limit rounded, else the record's own milliseconds, which `a38.verify_report` then compares
+    with the policy."""
     found = trusted.get(job.id)
-    name, command = found[:2] if found is not None and found[2] == job.digest else (MISMATCH, MISMATCH)
+    matched = found is not None and found[3] == job.digest
+    name, command = (found[0], found[1]) if found is not None and matched else (MISMATCH, MISMATCH)
+    exact = found is not None and matched and round(found[2] * 1000) == job.timeout_ms
     return a38._run_entry(
         ident=job.id,
         name=name,
@@ -115,11 +120,13 @@ def _run(job: Job, trusted: Mapping[str, tuple[str, str, str]]) -> dict[str, Any
         result=job.result,
         exit_code=job.exit_code,
         duration_s=job.duration_ms / 1000,
-        timeout_s=job.timeout_ms / 1000,
+        timeout_s=found[2] if found is not None and exact else job.timeout_ms / 1000,
     )
 
 
-def _body(record: Record, trusted: Mapping[str, tuple[str, str, str]], pull: tuple[str, str], changed: Any) -> str:
+def _body(
+    record: Record, trusted: Mapping[str, tuple[str, str, float, str]], pull: tuple[str, str], changed: Any
+) -> str:
     """The report comment of one record (module docstring); `pull` is `(repository, head)`."""
     repo, head = pull
     omit = OMITTED.get(record.omitted or "")
@@ -152,7 +159,7 @@ def as_comments(
     if found.unread is not None:
         return []
     jobs = policy.get("jobs") if isinstance(policy, Mapping) else None
-    trusted: dict[str, tuple[str, str, str]] = {}
+    trusted: dict[str, tuple[str, str, float, str]] = {}
     for job in jobs if isinstance(jobs, list) else []:
         definition = _trusted(job) if isinstance(job, Mapping) else None
         if definition is not None:

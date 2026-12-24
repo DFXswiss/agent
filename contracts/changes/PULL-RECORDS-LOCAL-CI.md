@@ -10,7 +10,7 @@ With `pull_records` and `pull_records_local_ci` on the record is stored beside t
 
 - Contract: `api/device-operations.request.json`
   - Added: `local_ci_record` of the registration of a `github.comment` that carries a local CI report of schema `dfx-local-ci/v2`: `{repo, number, head_sha, base_sha, ran_at, private, omitted?, jobs:[{id, result, exit_code, duration_ms, timeout_ms, digest}]}`, at most 32 jobs.
-  - `digest` is the SHA-256 in lower-case hex of the job's definition the run executed, the compact JSON array of its id, name, command and time limit in milliseconds (`agent_cli.local_ci_gate.job_digest`); it is the only trace of the job's name and command.
+  - `digest` is the SHA-256 in lower-case hex of the job's definition the run executed, the compact JSON array of its id, name, command and exact time limit in seconds (`agent_cli.local_ci_gate.job_digest`); it is the only trace of the job's name and command.
   - Added: `{repo, number, unreadable: true}` for a report the runner cannot carry (another schema or repository, a machine block the parser refuses, facts out of the bounds).
   - It is sent only towards a hub with `limits.api` 13 or more whose device state names `limits.local_ci_record` true; it names no command, no job name and no file.
 - Contract: `api/device-operations.response.json`

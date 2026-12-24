@@ -75,9 +75,11 @@ def reasons(found: Record, *, paths: list[str] | None = None) -> list[str]:
 
 class DigestTests(unittest.TestCase):
     def test_the_digest_is_the_sha_256_of_the_canonical_form(self) -> None:
-        text = json.dumps(["lint", "Lint", "ruff check .", 60_000], separators=(",", ":"))
+        text = json.dumps(["lint", "Lint", "ruff check .", 60.0], separators=(",", ":"))
         self.assertEqual(LINT, hashlib.sha256(text.encode("utf-8")).hexdigest())
         self.assertEqual(local_ci_gate.job_digest("lint", "Lint", "ruff check .", 60.0), LINT)
+        # the exact time limit: a fraction of a millisecond is part of the definition
+        self.assertNotEqual(local_ci_gate.job_digest("lint", "Lint", "ruff check .", 60.0004), LINT)
 
     def test_each_part_of_the_definition_changes_the_digest(self) -> None:
         others = {
@@ -131,9 +133,35 @@ class CommentTests(unittest.TestCase):
         slow = (Job("lint", "pass", 0, 61_000, 60_000, LINT), record().jobs[1])
         self.assertEqual(reasons(record(jobs=slow)), ["lint: duration_s exceeds policy timeout"])
         self.assertEqual(reasons(record(base_sha="c" * 40)), ["report outcome does not match the pull request"])
+
+    def test_a_report_of_another_inventory_is_refused(self) -> None:
+        (comment,) = comments(record(), paths=["src/app.py"])
+        body = comment["body"]
         self.assertEqual(
-            reasons(record(), paths=["src/app.py", "src/b.py"]), ["report outcome does not match the pull request"]
+            a38.report_fact_reasons(body, parse_comment(body), base_sha=BASE, changed_paths=["src/app.py", "src/b.py"]),
+            ["report outcome does not match the pull request"],
         )
+
+    def test_a_report_of_the_same_inventory_has_no_reason(self) -> None:
+        self.assertEqual(reasons(record(), paths=["src/app.py", "src/b.py"]), [])
+
+    def test_a_fractional_time_limit_of_the_policy_round_trips(self) -> None:
+        policy = {**POLICY, "jobs": [{**POLICY["jobs"][0], "timeout_s": 60.0004}, POLICY["jobs"][1]]}
+        exact = local_ci_gate.job_digest("lint", "Lint", "ruff check .", 60.0004)
+        jobs = (Job("lint", "pass", 0, 4000, 60_000, exact), record().jobs[1])
+        (comment,) = local_ci_gate.as_comments(
+            Records(records=(record(jobs=jobs),)), policy, pull=(REPO, HEAD, AUTHOR), changed_paths=PATHS
+        )
+        verdict = a38.verify_report(comment["body"], policy, repo=REPO, head=HEAD, private=False)
+        self.assertEqual(verdict["reasons"], [])
+        self.assertTrue(verdict["ok"])
+        # milliseconds that are not the policy's limit rounded name the record's own limit, which the gate refuses
+        wrong = (Job("lint", "pass", 0, 4000, 61_000, exact), record().jobs[1])
+        (comment,) = local_ci_gate.as_comments(
+            Records(records=(record(jobs=wrong),)), policy, pull=(REPO, HEAD, AUTHOR), changed_paths=PATHS
+        )
+        verdict = a38.verify_report(comment["body"], policy, repo=REPO, head=HEAD, private=False)
+        self.assertIn("lint: timeout_s does not match policy", verdict["reasons"])
 
     def test_an_omission_needs_its_change_set(self) -> None:
         markdown = (
