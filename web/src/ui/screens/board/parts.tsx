@@ -24,12 +24,12 @@ import {
   type TopicBoards,
 } from '../../../core/work/board';
 import { isCategory, isUrgencyCode } from '../../../core/work/codes';
-import { selectTaskLabel } from '../../../core/work/label';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { useWorkNames } from '../../work/hooks';
+import { useTaskLabel } from '../../work/TaskName';
 import { useEpic } from '../../work/useEpic';
 import { useDirectory, useOrgView, useTitle, useTitles } from '../tasks/hooks';
 import { useProblemText } from '../tasks/QueryBar';
@@ -155,15 +155,12 @@ function EpicName({ epic }: { readonly epic: string }) {
 }
 
 function EpicWords({ row }: { readonly row: TaskRow }) {
-  const { app } = useAppEnv();
   const { t } = useI18n();
   const rows = useMemo(() => [row], [row]);
   useTitles(rows);
   const title = useTitle(row);
-  const label = useStore(
-    useMemo(() => selectTaskLabel(row), [row]),
-    app.store,
-  );
+  // the key or handle as every part names a task (`TaskName.tsx`, the one place)
+  const label = useTaskLabel(row);
   const key = label === null || label.kind === 'none' ? '' : label.text;
   if (title.status === 'verified') return <>{key === '' ? title.text : `${key} ${title.text}`}</>;
   if (title.status === 'missing') return <>{t('board.lane.epic.loading')}</>;
