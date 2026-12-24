@@ -26,6 +26,7 @@ from agent_hub.http import limits
 from agent_hub.tasks import days, kept
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks import kept_previous as previous
 from tests.platform.hub.tasks import query_cost_scene as large
 from tests.platform.hub.tasks.support import Desk
 
@@ -501,6 +502,123 @@ def test_writes_during_a_backfill_are_counted(scene: Desk, monkeypatch: pytest.M
     _same(scene, monkeypatch, used, kept_used=True)
 
 
+def test_the_catch_up_of_a_backfill_folds_in_bounded_steps(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239, finding 2: the tasks marked during a backfill are folded at its end in steps of at most
+    `FOLD_BATCH`, also when far more were marked, and while writes go on between the steps; the workgroup becomes
+    `ready` only with a step that folded every mark it saw, and is exact then."""
+    monkeypatch.setattr(kept, "BUILD_STEP", 50)
+    monkeypatch.setattr(kept, "FOLD_BATCH", 7)
+    sizes: list[int] = []
+    original = kept._apply
+
+    def apply(connection: psycopg.Connection[Any], tasks: Any, building: Any = None) -> int:
+        sizes.append(len(tasks))
+        return original(connection, tasks, building)
+
+    monkeypatch.setattr(kept, "_apply", apply)
+    context = _context(scene)
+    with transaction(context.pool) as connection:
+        kept.register(connection, context.clock())
+    built = "SELECT state, built FROM hub.task_count_wg WHERE wg_id = %s"
+    for _ in range(10):
+        with transaction(context.pool) as connection:
+            assert kept.build_step(connection, context.clock())
+        if scene.rows(built, scene.wg) == [("building", 150)]:
+            break
+    assert scene.rows(built, scene.wg) == [("building", 150)]
+    statements = _writes(scene)
+    for statement in statements:
+        scene.execute(statement)
+    marked = scene.rows(
+        "SELECT count(*) FROM hub.task t JOIN hub.task_count_wg g ON g.wg_id = t.wg_id WHERE t.wg_id = %s"
+        " AND t.count_xid >= g.since_xmin",
+        scene.wg,
+    )[0][0]
+    assert marked > 10 * kept.FOLD_BATCH
+    steps = 0
+    while scene.rows(built, scene.wg)[0][0] == "building":
+        with transaction(context.pool) as connection:
+            assert kept.build_step(connection, context.clock())
+        steps += 1
+        assert steps < 1000
+        if steps % 3 == 0:  # writes between the steps of the catch-up
+            scene.execute(statements[(steps // 3) % len(statements)])
+    assert sizes
+    assert max(sizes) <= kept.FOLD_BATCH, max(sizes)
+    _same(scene, monkeypatch, used, kept_used=True)
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
+def _same_split(desk: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool], *, main: bool, by: bool) -> None:
+    """`_same` with the reads of part 1 (`main`) and those of the counts per person and topic (`by`) apart: every
+    answer equals the present read, and each read of the kept counts is made as said."""
+    for route in ("org", "me"):
+        for query in (*QUERIES, *PRESENT):
+            used.clear()
+            assert _counts(desk, query, route) == _present(desk, monkeypatch, query, route), (route, query)
+            params = dict(part.split("=", 1) for part in query.split("&") if part)
+            dims = sum(name in params for name in ("assignee", "topic", "mine"))
+            expected = [by if dims == 1 else main] if "group" not in params and dims <= 1 else []
+            if params.get("people") == "1" and dims == 0:
+                expected.append(by)
+            assert used == expected, (route, query, used)
+
+
+def _settle_previous(desk: Desk, passes: int = 200) -> None:
+    """Run the previous release's job (`kept_previous`, the code of `develop` before #2239) until every workgroup is
+    ready and nothing is marked since its watermark, as a hub of that release does on the schema of #2239."""
+    context = _context(desk)
+    for _ in range(passes):
+        previous.run(context)
+        with context.pool.connection() as connection:
+            state = previous.status(connection, [UUID(desk.wg)])
+            building = connection.execute("SELECT count(*) FROM hub.task_count_wg WHERE state <> 'ready'").fetchone()
+        if state["job"]["marked"] == 0 and building == (0,):
+            return
+    raise AssertionError("the previous job did not settle")
+
+
+def test_a_workgroup_the_previous_release_counted_is_never_read_per_person(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239, finding 1, the rollout: the previous release's job runs on the migrated schema first and
+    sets every workgroup `ready` without the counts per person and topic. Its counts of part 1 stay right and are
+    read; those per person and topic are never read, until this release's job has counted every workgroup again."""
+    _settle_previous(scene)
+    assert scene.rows("SELECT count(*) FROM hub.task_count_by WHERE tasks > 0") == [(0,)]
+    _same_split(scene, monkeypatch, used, main=True, by=False)
+    for statement in _writes(scene)[-6:]:
+        scene.execute(statement)
+    _same_split(scene, monkeypatch, used, main=True, by=False)
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
+def test_a_fold_of_the_previous_release_after_a_rollback_is_never_read_per_person(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239, finding 1, the rollback and the upgrade again: this release counted every workgroup; then
+    the previous release's job folds writes of the person, the topic and the owner and moves the watermark without
+    the counts per person and topic. Those are never read again until this release's job has counted every
+    workgroup anew; then every answer is the kept counts' and exact."""
+    _settle(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+    for statement in _writes(scene):
+        scene.execute(statement)
+        _settle_previous(scene)
+    _same_split(scene, monkeypatch, used, main=True, by=False)
+    scene.execute(f"UPDATE hub.task SET assignee_id = '{PERSON}' WHERE number %% 71 = 15")
+    _same_split(scene, monkeypatch, used, main=True, by=False)
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
 def test_a_failed_step_is_rolled_back_counted_and_resumed(
     scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
 ) -> None:
@@ -509,11 +627,14 @@ def test_a_failed_step_is_rolled_back_counted_and_resumed(
     monkeypatch.setattr(kept, "BUILD_STEP", 100)
     context = _context(scene)
     kept.run(context)  # registers, and builds until the failure below is armed
-    scene.execute(
-        "UPDATE hub.task_count_wg SET state = 'building', generation = generation + 1, cursor_at = NULL,"
-        " cursor_id = NULL, since_xmin = NULL, built = 0 WHERE wg_id = %s",
-        scene.wg,
-    )
+    with transaction(context.pool) as connection:
+        # a new backfill of the one workgroup, written as this release's job writes it (its drift check)
+        connection.execute("SELECT set_config('agent_hub.task_counts', 'by', true)")
+        connection.execute(
+            "UPDATE hub.task_count_wg SET state = 'building', generation = generation + 1, cursor_at = NULL,"
+            " cursor_id = NULL, since_xmin = NULL, built = 0 WHERE wg_id = %s",
+            (scene.wg,),
+        )
     original = kept._write_counts
     calls = {"n": 0}
 
