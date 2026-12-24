@@ -15,6 +15,7 @@ yet."""
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -57,10 +58,11 @@ class StepSweep:
         return found.removed
 
 
-def fill_steps(context: Any) -> int:
+def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """One pass of the backfill (module docstring): its cursor, which the migration seeds (entered again here only if
-    the row is missing), then steps until nothing is left or `FILL_STEPS`; the number of rows written. Reading `done`
-    takes no lock, so a finished backfill never holds up the deletion that locks the cursor (`auth.jobs.USER_ROWS`)."""
+    the row is missing), then steps until nothing is left or `FILL_STEPS`, each followed by `sleep` of the pause; the
+    number of rows written. Reading `done` takes no lock, so a finished backfill never holds up the deletion that locks
+    the cursor (`auth.jobs.USER_ROWS`)."""
     with transaction(context.pool) as connection:
         state = connection.execute("SELECT done FROM hub.subscription_step_fill WHERE id = 1").fetchone()
         if state is None:
@@ -74,7 +76,7 @@ def fill_steps(context: Any) -> int:
         if found is None:
             break
         written += found
-        time.sleep(FILL_PAUSE_SECONDS)
+        sleep(FILL_PAUSE_SECONDS)
     return written
 
 
