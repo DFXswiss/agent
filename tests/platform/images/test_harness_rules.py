@@ -526,8 +526,24 @@ def test_merge_base_description_names_no_precondition(text: str) -> None:
     assert f"- {described}: merges the base into the pull request's branch" in flat
 
 
+TODO_TYPES = frozenset({"task.todo_list", "task.todo_add", "task.todo_done", "task.todo_drop"})
+"""The operation types the rules offer only while the switch `task_todos` is on: the hub answers them `unknown_type`
+while it is off (`agent_hub.operations.types.FEATURE_TYPES`; audit of #2291)."""
+
+
+def offered(switches: frozenset[str]) -> list[str]:
+    """The operation types with their example in the rules while exactly `switches` are on, in contract order."""
+    return [name for name in SPEC_OPERATIONS if name not in TODO_TYPES or "task_todos" in switches]
+
+
+def every_rule() -> str:
+    """The rules with every switch on: every operation type has its example there."""
+    return harness.switched(raw(), harness.RULE_SWITCHES)
+
+
 def test_every_operation_type_has_exactly_one_example(text: str) -> None:
-    assert [example["type"] for example in examples(text)] == list(SPEC_OPERATIONS)
+    assert [example["type"] for example in examples(text)] == offered(frozenset())
+    assert [example["type"] for example in examples(every_rule())] == list(SPEC_OPERATIONS)
 
 
 def test_every_mode_of_the_catalogue_has_its_brief(text: str) -> None:
@@ -544,8 +560,8 @@ def test_the_operation_list_is_the_contract_index() -> None:
 
 
 @pytest.mark.parametrize("operation", list(SPEC_OPERATIONS))
-def test_example_parameters_follow_the_operation_rules(text: str, operation: str) -> None:
-    (example,) = [example for example in examples(text) if example["type"] == operation]
+def test_example_parameters_follow_the_operation_rules(operation: str) -> None:
+    (example,) = [example for example in examples(every_rule()) if example["type"] == operation]
     assert set(example) == {"type", "params"}
     required, optional = SPEC_OPERATIONS[operation]
     assert required <= set(example["params"]) <= required | optional
@@ -562,7 +578,7 @@ def test_examples_validate_against_the_operation_contracts(text: str) -> None:
         (path.as_uri(), Resource.from_contents(json.loads(path.read_text(encoding="utf-8")), DRAFT202012))
         for path in (REPO_ROOT / "contracts").rglob("*.json")
     )
-    for example in examples(text):
+    for example in [*examples(text), *(item for item in examples(every_rule()) if item["type"] in TODO_TYPES)]:
         schema = {"$ref": (ops / f"{example['type']}.params.json").as_uri()}
         jsonschema.Draft202012Validator(schema, registry=registry).validate(example["params"])
 
@@ -954,6 +970,12 @@ SWITCHED = {
         "A review reads the list first: what stands open there is known and is not reported again.",
         "Only a person drops a to-do",
         "An open to-do of your task's list is open as well: `task.complete` is refused while one is open",
+        # the four operation types answer `unknown_type` while the switch is off, so the list offers them only while
+        # it is on (audit of #2291)
+        "- `task.todo_list` \N{EN DASH} the to-do list of your own task, 50 by position",
+        "- `task.todo_add` \N{EN DASH} add a to-do to your own task, for example a missing test",
+        "- `task.todo_done` \N{EN DASH} mark an open to-do of your task done by a pull request",
+        "- `task.todo_drop` \N{EN DASH} only a person drops a to-do; a session's request is denied",
     ],
     "records_decide": [
         "## Where records decide",
@@ -976,8 +998,17 @@ SWITCHED = {
         " subagent was started with.",
         "The platform takes the model of a Review 2 from these numbers of its record.",
     ],
+    "pull_records_all_repositories": [
+        "its reviews are records only, and no review comment is asked for, posted or needed for it;",
+        "The repository's workflows run on their own triggers, as before: no review comment and no record starts them.",
+        "Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`",
+        "A repository its organization lists for the overview only keeps its review comments",
+    ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
+TOGETHER = dict.fromkeys(SWITCHED["pull_records_all_repositories"], ("pull_records", "pull_records_all_repositories"))
+"""Sentences that hold only while every one of their switches is on: the records outside the core repositories
+(`agent_hub.records.outside.on`) need `pull_records` as well."""
 CASES = {
     "a": "Case (a), a pull request of a listed, coordinated core repository: its reviews are records only, and no"
     " review comment is asked for, posted or needed.",
@@ -1042,9 +1073,9 @@ def flat_of(switches: frozenset[str]) -> str:
 
 
 def test_the_rules_name_exactly_the_switches_the_guest_knows() -> None:
-    """Every switch of the rules is one of the four of the concept, the guest takes them in `harness.rule_switches`,
-    and every one of them states something."""
-    names = {"pull_records", "finding_classes", "task_todos", "records_decide"}
+    """Every switch of the rules is one of the four of the concept or `pull_records_all_repositories`, the guest takes
+    them in `harness.rule_switches`, and every one of them states something."""
+    names = {"pull_records", "finding_classes", "task_todos", "records_decide", "pull_records_all_repositories"}
     assert names == harness.RULE_SWITCHES == set(SWITCHED)
     schema = json.loads((REPO_ROOT / "contracts" / "guest" / "sessions-create.request.json").read_text("utf-8"))
     field = schema["properties"]["harness"]["properties"]["rule_switches"]
@@ -1096,6 +1127,9 @@ def test_each_switch_on_its_own_states_its_rules(text: str, switch: str) -> None
     today = " ".join(text.split())
     for sentence in SWITCHED[switch]:
         assert sentence not in today, sentence
+        if sentence in TOGETHER:
+            assert sentence not in flat, sentence
+            continue
         held = BOTH.get(sentence, (switch,))
         assert (sentence in flat) == (held[0] == switch), sentence
     for sentence in REPLACED.get(switch, []):
@@ -1103,7 +1137,8 @@ def test_each_switch_on_its_own_states_its_rules(text: str, switch: str) -> None
 
 
 def test_every_switch_on_states_every_new_rule() -> None:
-    """The one activation turns all four on: a session reads every new rule and none that a switch replaces."""
+    """The one activation turns all four on, and the step outside the core repositories the fifth: a session reads
+    every new rule and none that a switch replaces."""
     flat = flat_of(harness.RULE_SWITCHES)
     for switch, sentences in SWITCHED.items():
         for sentence in sentences:
@@ -1164,7 +1199,11 @@ def test_the_three_cases_of_records_decide_are_stated_while_it_is_on(switches: f
 
 @pytest.mark.parametrize(
     "switches",
-    [frozenset(on) for count in range(5) for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)],
+    [
+        frozenset(on)
+        for count in range(len(harness.RULE_SWITCHES) + 1)
+        for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)
+    ],
     ids=lambda on: "+".join(sorted(on)) or "off",
 )
 def test_the_reading_of_a_comment_follows_finding_classes_alone(switches: frozenset[str]) -> None:
@@ -1200,12 +1239,16 @@ def _headings(rules: str) -> set[str]:
 
 @pytest.mark.parametrize(
     "switches",
-    [frozenset(on) for count in range(5) for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)],
+    [
+        frozenset(on)
+        for count in range(len(harness.RULE_SWITCHES) + 1)
+        for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)
+    ],
     ids=lambda on: "+".join(sorted(on)) or "off",
 )
 def test_every_section_a_state_names_is_a_heading_of_that_state(switches: frozenset[str]) -> None:
     """Review 1 of #2364, D3: every `section "..."` the rules name is a heading of the rules a session reads in the same
-    state of the switches (all sixteen); only the placeholder of the working modes names none."""
+    state of the switches (every combination); only the placeholder of the working modes names none."""
     rules = harness.switched(raw(), switches)
     headings = _headings(rules)
     named = set(re.findall(r'section "([^"]+)"', " ".join(rules.split())))
@@ -1219,10 +1262,28 @@ def test_every_section_a_state_names_is_a_heading_of_that_state(switches: frozen
     ids=[*sorted(harness.RULE_SWITCHES), "all"],
 )
 def test_the_rules_of_a_switch_keep_the_form_of_the_rules(switches: frozenset[str]) -> None:
-    """Every state of the switches keeps one example per operation type, the headings of the modes once and no sentence
-    that tells a session to give up."""
+    """Every state of the switches keeps one example per operation type it offers (the to-do types only while
+    `task_todos` is on), the headings of the modes once and no sentence that tells a session to give up."""
     on = harness.switched(raw(), switches)
-    assert [example["type"] for example in examples(on)] == list(SPEC_OPERATIONS)
+    assert [example["type"] for example in examples(on)] == offered(switches)
     assert on.count("\n## Orchestrator session\n") == 1
     assert on.count("\n## Work your task through to the end\n") == 1
     assert [statement for statement in FORBIDDEN if statement in on] == []
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [frozenset({"pull_records"}), frozenset({"pull_records_all_repositories"}), harness.RULE_SWITCHES],
+    ids=["pull_records", "pull_records_all_repositories", "all"],
+)
+def test_the_records_outside_the_core_repositories_need_both_switches(switches: frozenset[str]) -> None:
+    """The rules outside the core repositories are read only with `pull_records` and `pull_records_all_repositories`
+    on; there the question for Ready names its reason of the closed list, and the repository's workflows keep their own
+    triggers."""
+    flat = flat_of(switches)
+    on = {"pull_records", "pull_records_all_repositories"} <= switches
+    for sentence in TOGETHER:
+        assert (sentence in flat) is on, sentence
+    asked = "ask a person with `human.question` and the reason `reserved_approval` once both records of the head exist"
+    assert (asked in flat) is on
+    assert "reserved_approval" in REASONS

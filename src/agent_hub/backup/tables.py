@@ -327,7 +327,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_branch", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
-    # pull-request-records.md): after the repository and the task rows, before the review rows that name a record
+    # pull-request-records.md): after the repository and the task rows, before the review rows that name a record; a
+    # pull request outside the core repositories (its last step) before the records and to-dos that name its row
+    TableRule("pull_record_pull", ORG_ROWS),
     TableRule("pull_record", ORG_ROWS, append_only=True),
     TableRule("task_todo_item", ORG_ROWS),
     TableRule("pull_finding", ORG_ROWS, append_only=True),
@@ -342,6 +344,9 @@ RULES: tuple[TableRule, ...] = (
     # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
     TableRule("core_pull_stage", ORG_ROWS),
     TableRule("core_pull_revert", ORG_ROWS, append_only=True),
+    # the open requests of the count of a repository's release pull requests (task_todos, migration
+    # 20261224090000_release_todos_due), after the repository (foreign key): a restored request is counted again
+    TableRule("release_todos_due", ORG_ROWS),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
@@ -498,6 +503,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
+    # the binding of a login request to its record (migration 20261224005232_request_binding), with its request
+    TableRule("request_binding", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     # the orders of the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03, migration

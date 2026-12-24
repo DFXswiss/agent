@@ -7,6 +7,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -16,8 +17,10 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
+from agent_hub.features import TASK_TODOS
 from agent_hub.operations import limits
 from agent_hub.pulls import tasks
+from tests.platform import feature_switches
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, done, involve
 from tests.platform.hub.device.support import Fleet
@@ -45,8 +48,6 @@ def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
 
 @pytest.fixture
 def core_org(outbox: Outbox) -> Iterator[CoreOrg]:
-    from dataclasses import replace  # noqa: PLC0415
-
     state = outbox.hub.app.state
     original = state.hub
 
@@ -139,7 +140,10 @@ def clone(ops: Ops, task: str, prefix: str) -> str:
 
 def test_the_hub_names_its_core_repositories_to_the_devices_of_the_organization(ops: Ops, core_org: CoreOrg) -> None:
     client = ops.fleet.client(ops.device)
-    nothing: dict[str, Any] = {"org_id": None, "repositories": []}
+    # the test hub has every switch on: `all_repositories` of `pull_records_all_repositories` names itself to every
+    # device (with the switch off the field is absent: tests/platform/hub/contexts/test_records_outside.py)
+    every = {"all_repositories": True}
+    nothing: dict[str, Any] = {"org_id": None, "repositories": [], **every}
     assert error(client.get("/v1/device/core-repos")) == (200, nothing)  # no organization configured
     repo(ops, "example-org/zeta")
     repo(ops, REPO.lower())
@@ -147,7 +151,7 @@ def test_the_hub_names_its_core_repositories_to_the_devices_of_the_organization(
     repo(ops, None)  # an alias without its mapping names nothing to compare
     repo(ops, "example-org/foreign", org=new_id())
     core_org(ops.scene.org)
-    listed = {"org_id": ops.scene.org, "repositories": [REPO.lower(), "example-org/zeta"]}
+    listed = {"org_id": ops.scene.org, "repositories": [REPO.lower(), "example-org/zeta"], **every}
     assert error(client.get("/v1/device/core-repos")) == (200, listed)
     # a repository the hub reads only for the overview of ADR-1516 is no core repository for the devices
     ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE full_name = 'example-org/zeta'")
@@ -194,6 +198,31 @@ def test_a_device_row_of_a_core_repository_links_its_task(ops: Ops, core_org: Co
     assert involve(ops, session, read, "read", pull=pull) == refused
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_involvement WHERE id = %s", read) == [(0,)]
     assert len(links(ops)) == 2
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_a_device_row_that_links_a_merged_pull_request_queues_its_release_count_only_while_on(
+    ops: Ops, outbox: Outbox, core_org: CoreOrg, on: bool
+) -> None:
+    """The route reads the switch `task_todos` (`contexts.routes`) and passes it to `involvement.register`: the task
+    link of a merged pull request queues the count of its repository's release pull requests
+    (`agent_hub.records.contained.LINKED`) only while the switch is on."""
+    repo_id = repo(ops, REPO.lower())
+    task, session = ops.session()
+    pull_row(ops, repo_id, 544, "Invented change")
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET state = 'merged', merged_at = updated_at, closed_at = updated_at WHERE repo_id = %s",
+        repo_id,
+    )
+    core_org(ops.scene.org)
+    if not on:
+        state = outbox.hub.app.state
+        state.hub = replace(state.hub, config=replace(state.hub.config, features=feature_switches.without(TASK_TODOS)))
+    created = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, created, "created", pull={"repo": REPO, "number": 544}) == (200, {"replayed": False})
+    assert [(row[2], row[3]) for row in links(ops)] == [(544, task)]
+    queued = ops.desk.rows("SELECT counted_at FROM hub.release_todos_due WHERE repo_id = %s", repo_id)
+    assert queued == ([(None,)] if on else [])
 
 
 @pytest.mark.parametrize(

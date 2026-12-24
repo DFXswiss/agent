@@ -80,6 +80,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.device import row as device_row
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
@@ -245,9 +246,10 @@ def measuring(connection: Connection, root_key: bytes | None) -> list[UUID]:
 
 
 def is_platform_device(connection: Connection, device: UUID) -> bool:
-    """The device is a platform device (not a device of an organization, ADR-538 section 6)."""
-    row = connection.execute("SELECT kind FROM hub.device WHERE id = %s", (device,)).fetchone()
-    return row is not None and row[0] == "platform"
+    """The device is a platform device (not a device of an organization, ADR-538 section 6); from the row the device
+    state keeps (`agent_hub.device.row`), else by its own read."""
+    row = device_row.of(connection, device)
+    return row is not None and row.kind == "platform"
 
 
 def functions(

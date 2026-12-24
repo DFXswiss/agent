@@ -407,6 +407,10 @@
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, records in addition: the hub stores the record of a review beside the comment and the page shows the reviews; the tables exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "pull_records_local_ci": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the local CI record: with pull_records the hub stores the local CI record of a report beside its comment, with records_decide as well the record alone counts and the comment is not posted; off, the local CI report is as before; absent from a hub older than the feature, which a client reads as off"
+        },
         "task_todos": {
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, the to-do list of a task: its table and count exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -418,6 +422,26 @@
         "records_decide": {
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, the record decides: the hub takes reviews from records only and the light checks start on the record; nothing is behind it yet; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_closing": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, closing and notice records: with pull_records on as well the hub stores its closing record of a head, and with records_decide on too nobody posts the closing comment; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_notice": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, closing and notice records: with pull_records on as well the hub stores a notice record with each order of its guard and takes a session's notice record (check H3h), and with records_decide on too the guard asks for the parameter notice instead of a comment; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_release": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, how a release is recorded: with pull_records on as well, the hub takes the release record of a github.comment and names limits.release_record true; with records_decide on as well, the record alone counts and the comment is not posted; off, the comment is posted as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_visual_review": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the visual review as a record: with it and pull_records the hub stores the record of a visual review of screenshot baselines (ADR-1525) beside the comment; with it and records_decide the record alone counts, the visual review comment is refused and the carry reads the record; off, everything stays as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_all_repositories": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, \"Order of the work\", last step: with pull_records on as well, a device names a pull request it creates, pushes to or rebases with its head also outside the core repositories, the hub keeps it as a row of hub.pull_record_pull, stores its review records against that row and serves its row, records and to-dos; off, such a pull request behaves as before and its review stays a comment; absent from a hub older than the feature, which a client reads as off"
         },
         "work_through": {
           "type": "boolean",

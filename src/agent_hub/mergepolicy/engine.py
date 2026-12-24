@@ -9,8 +9,9 @@
   the pull request as the hub's reader keeps it (`hub.core_pull`, `hub.core_repo`) and the kept facts of its head
   (`hub.core_pull_facts`) with the inputs of `agent_hub.mergepolicy.inputs`; it takes the facts only while they are
   fresh (`agent_hub.automerge.hubfacts.fresh`) and assesses exactly the pinned head (`assess.assess`). While the
-  switch `finding_classes` is on, the same statement also reads the pull request's `open_blockers`, a condition of the
-  assessment (ADR-2294). While the switch `records_decide` is on, Review 1 and Review 2 come from the pull request's
+  switch `finding_classes` is on, the same statement also counts the merge blockers of the review records at the head
+  it reads (`HEAD_BLOCKERS`), a condition of the assessment (ADR-2294); no record of that head is an unknown count,
+  which holds the merge. While the switch `records_decide` is on, Review 1 and Review 2 come from the pull request's
   review columns, which only review records set then (`agent_hub.automerge.review_columns`); the request's pull
   request is always one of a listed coordinated repository (`_ROW`), the switch's scope. Each state of the two
   switches has its one statement (`row_statement`); with both off it is exactly the one from before both.
@@ -128,13 +129,23 @@ while the switches `records_decide` and `finding_classes` are off, exactly the o
 _ROW_RECORDED = _COLUMNS + ", " + review_columns.COLUMNS + _FROM
 """`_ROW` with the review columns of the pull request as its last columns (`review_columns.COLUMNS`), read only while
 the switch `records_decide` is on and `finding_classes` off."""
-_ROW_BLOCKERS = _COLUMNS + ", p.open_blockers" + _FROM
-"""`_ROW` with the pull request's `open_blockers` as its last column (`OPEN_BLOCKERS`), read only while the switch
-`finding_classes` is on and `records_decide` off (ADR-2294)."""
-_ROW_RECORDED_BLOCKERS = _COLUMNS + ", p.open_blockers, " + review_columns.COLUMNS + _FROM
-"""`_ROW` with `open_blockers` and then the review columns, read only while both switches are on."""
+HEAD_BLOCKERS = (
+    "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
+    " AND b.head_sha = p.head_sha AND b.kind = 'review')"
+)
+"""The merge blockers of the review records of runs 1 and 2 at exactly the head the same statement reads
+(`p.head_sha`), counted in that statement (ADR-2294 point 5 as amended by #2383): at most two rows of the unique
+partial index `pull_record_review` (`repo_id, number, head_sha, run` where `kind = 'review'`), one range by its first
+three columns. NULL while no review record of that head exists: the count is unknown, and unknown never counts as met
+(`assess._with_blockers`). It never reads the kept column `hub.core_pull.open_blockers`, which keeps the count of the
+newest record's head and is not reset when the head moves."""
+_ROW_BLOCKERS = _COLUMNS + ", " + HEAD_BLOCKERS + _FROM
+"""`_ROW` with the merge blockers of the head (`HEAD_BLOCKERS`) as its last column (`OPEN_BLOCKERS`), read only while
+the switch `finding_classes` is on and `records_decide` off (ADR-2294)."""
+_ROW_RECORDED_BLOCKERS = _COLUMNS + ", " + HEAD_BLOCKERS + ", " + review_columns.COLUMNS + _FROM
+"""`_ROW` with the merge blockers of the head and then the review columns, read only while both switches are on."""
 OPEN_BLOCKERS = 16
-"""The index of `p.open_blockers` in the statements of the switch `finding_classes`."""
+"""The index of the merge blockers of the head (`HEAD_BLOCKERS`) in the statements of the switch `finding_classes`."""
 REVIEWS = 16
 """The index of the first review column while `finding_classes` is off; one further on while it is on (`reviews_at`)."""
 
@@ -173,7 +184,8 @@ def passes(found: contract.Assessment, request: Pinned, origin: str) -> bool:
 
 
 def _blockers(row: tuple[Any, ...]) -> int | None:
-    """The pull request's `open_blockers` (`OPEN_BLOCKERS`); None when the row does not carry it."""
+    """The merge blockers of the head (`OPEN_BLOCKERS`, `HEAD_BLOCKERS`); None when the row does not carry them or no
+    review record of the head exists (NULL), which the assessment reads as unknown."""
     found = row[OPEN_BLOCKERS] if len(row) > OPEN_BLOCKERS else None
     return found if isinstance(found, int) and not isinstance(found, bool) else None
 
@@ -182,7 +194,7 @@ def inputs_of(
     row: tuple[Any, ...], request: Pinned, now: datetime, *, classes: bool = False, records: bool = False
 ) -> tuple[Inputs, str]:
     """The assessment's inputs of the read row and the request's origin; `classes` is the switch `finding_classes`
-    (ADR-2294), which adds the open merge blockers of the pull request (`_blockers`) as a condition; with `records`
+    (ADR-2294), which adds the open merge blockers of the head (`_blockers`) as a condition; with `records`
     (the switch `records_decide`) Review 1 and Review 2 come from the review columns of the row's last
     `review_columns.COUNT` columns (from `reviews_at` on), not from the comments the kept facts were built from
     (`review_columns.reviews_of`). The row is that of `row_statement` for the same switches."""
