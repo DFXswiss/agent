@@ -17,8 +17,8 @@ last `seq` with two new deliveries (`steady`, what nearly every read after a hin
 develop's five statements (`develop_feed`, their text as on develop at a01838b1) and the one statement; printed per path
 the statements per request by shape, the route's statement time per request (the time its transaction holds the device
 lane's connection) and max / p99 / median per request. Asserted: the same answers, the route's own statements five
-before and one now (`feed_shape`), and the bound of 100 ms for every request of the one statement and every statement
-under the route."""
+before (four at the start) and one now (`feed_shape`), and the bound of 100 ms for every request of the one statement
+and every statement under the route."""
 
 from __future__ import annotations
 
@@ -170,6 +170,11 @@ def test_the_feed_answers_in_one_statement_at_production_volume(
                 print("statements per request", label, per_request[label], {t: n / CALLS for t, n in made.items()})
                 print("statement ms per request", label, round(held[label], 2))
     monkeypatch.undo()
+    for label, values in durations.items():
+        print("ms max/p99/median", label, [round(value, 1) for value in figures(values)])
+    where, params = store._active(now)
+    page = {**params, "after": newest[2], "limit": store.FEED_LIMIT}
+    print("plan FEED steady", plan(owner, store.FEED.format(where=where), page))
     for name in positions:
         assert answers[("one", name)] == answers[("develop", name)], name
     assert len(answers[("one", "page")]["events"]) == store.FEED_LIMIT
@@ -177,16 +182,17 @@ def test_the_feed_answers_in_one_statement_at_production_volume(
     assert answers[("one", "page")]["more"] is True
     assert (answers[("one", "start")]["events"], answers[("one", "start")]["next"]) == ([], top)
     assert answers[("one", "start")]["hooks"]  # the active `owner` hooks, as develop names them (above)
-    # the route's own statements: develop's five (the device's row, the end, the epoch, the page, the hooks), now one;
-    # every other statement of a request (the key, the nonce, `COMMIT`) is the same in both
-    assert {label: feed_statements[label] for label in sorted(feed_statements)} == {
-        f"{variant} {name}": (5 if variant == "develop" else 1) for variant in variants for name in positions
-    }, feed_statements
-    where, params = store._active(now)
-    page = {**params, "after": newest[2], "limit": store.FEED_LIMIT}
-    print("plan FEED steady", plan(owner, store.FEED.format(where=where), page))
-    for label, values in durations.items():
-        if label.startswith("develop "):
-            print("ms max/p99/median", label, [round(value, 1) for value in figures(values)])
+    # the route's own statements: develop's five (the device's row, the end, the epoch, the page, the hooks; four at
+    # the start, which reads no page), now one; every other statement of a request (the key, the nonce, `COMMIT`) is
+    # the same in both
+    expected = {
+        "develop steady": 5,
+        "develop page": 5,
+        "develop start": 4,
+        "one steady": 1,
+        "one page": 1,
+        "one start": 1,
+    }
+    assert {label: feed_statements[label] for label in sorted(feed_statements)} == expected, feed_statements
     # the bound for every request of the one statement and for every statement under the route (both variants)
     within(found, ROUTE, {label: values for label, values in durations.items() if label.startswith("one ")})
