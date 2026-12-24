@@ -304,6 +304,7 @@ class Estate:
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
         pull_record, todo_item = new_id(), new_id()
+        outside_pull, outside_record = new_id(), new_id()
         merge_obligation, release_id = new_id(), new_id()
         automation_rule, automation_run = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
@@ -579,6 +580,20 @@ class Estate:
                 (pull_record, org, todo_item),
             ),
             (
+                # a pull request outside the core repositories a session of the task pushed to and its review record
+                # (docs/platform/pull-request-records.md, last step)
+                "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
+                " open_blockers, todos_left, created_at, updated_at)"
+                " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s)",
+                (outside_pull, org, wg, "d" * 40, self.task, now, now, now),
+            ),
+            (
+                "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id,"
+                " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, 3, 'review', %s, %s, %s, %s,"
+                " 1, 1, '{model-x}', 1, 0, 0)",
+                (outside_record, org, wg, outside_pull, "d" * 40, self.session, self.task, now),
+            ),
+            (
                 # the hub's build of the facts of auto-merge of that pull request (ADR-1316 P5)
                 "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
                 " merge_sha, built_at, source_read_at) VALUES (%s, 7, %s, %s, 'develop', '{\"open\": true}', true, %s,"
@@ -586,9 +601,12 @@ class Estate:
                 (core_repo, org, "b" * 40, "c" * 40, now, now),
             ),
             (
-                # the hub's stored decision of that pull request (E-93, ADR-1869 part 1)
+                # the hub's stored decision of that pull request (E-93, ADR-1869 part 1), computed on the first
+                # revision of the organization's freeze below and the first revision of its repository (ADR-2363
+                # point 5)
                 "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
-                " blockers, rule_version, assessed_at) VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s)",
+                " blockers, rule_version, assessed_at, freeze_revision, repo_revision)"
+                " VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s, 1, 1)",
                 (core_repo, org, "b" * 40, "b" * 40, now),
             ),
             (
@@ -630,6 +648,11 @@ class Estate:
                 "INSERT INTO hub.core_pull_revert (id, org_id, repo_id, number, by_number, found_at)"
                 " VALUES (%s, %s, %s, 7, 8, %s)",
                 (new_id(), org, core_repo, now),
+            ),
+            (
+                # the repository's open request of the count of its release pull requests (task_todos)
+                "INSERT INTO hub.release_todos_due (repo_id, org_id, requested_at) VALUES (%s, %s, %s)",
+                (core_repo, org, now),
             ),
             (
                 # the core pull request merged without Review 1: the task's merge obligation and its first step
@@ -964,6 +987,12 @@ class Estate:
                 (company, writer.id, now),
             ),
             (
+                # a GitHub owner the org asked to map, confirmed by an operator (ADR-2032 S3b)
+                "INSERT INTO hub.gh_owner_map (id, owner, org_id, requested_by, requested_at, confirmed_by,"
+                " confirmed_at) VALUES (%s, 'acme-github', %s, %s, %s, %s, %s)",
+                (new_id(), org, writer.id, now, writer.id, now),
+            ),
+            (
                 # the workgroup released for production logs and one log query a session ran (ADR-775)
                 "INSERT INTO hub.logs_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
                 (wg, org, writer.id, now),
@@ -1175,6 +1204,12 @@ class Estate:
             (
                 "INSERT INTO hub.device_response (request_id, seq, envelope, created_at) VALUES (%s, 1, 'reply', %s)",
                 (request, now),
+            ),
+            # the binding of a login request to its record, outside the request's row (migration
+            # 20261224005232_request_binding; no foreign key, so any request of the org's users stands for one here)
+            (
+                "INSERT INTO hub.request_binding (request_id, credential_id) VALUES (%s, %s)",
+                (request, new_id()),
             ),
             # one load measurement of the device (ADR-819 section 3: the append-only history behind its score)
             (
@@ -1597,6 +1632,12 @@ class Estate:
                     Jsonb({"usable": True, "binding": None, "release": None}),
                 ),
             ),
+            # a step of that course (migration 20261224091001_subscription_step)
+            (
+                "INSERT INTO hub.subscription_step (credential_id, step, ts, owner_id, at, general, fable)"
+                " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",
+                (self.subscription, writer.id),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"
@@ -1756,6 +1797,11 @@ class Estate:
                 "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry)"
                 " VALUES (%s, 'seat-a', %s, %s, %s)",
                 (device.id, now, now, Jsonb({"label": "seat-a"})),
+            ),
+            (
+                "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
+                " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z', '2026-11-21T12:01:00Z', true, 10.0, 0.0)",
+                (device.id,),
             ),
             ("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device.id, now)),
             (

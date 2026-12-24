@@ -501,17 +501,24 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     writer, desk, ops = keys.bill.scene.writer, keys.bill.meter.desk, keys.bill.meter.ops
     tasks = ended_tasks
     _task, parent = ops.session(keys.device)
-    desk.set_capacity(
-        keys.device,
-        {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "memory_free_mib": int(2 * TRIES * placement.CHILD_MIB)},
-    )
+    # room for every session of the scene on the scene's device, the only one online (`_only_scene_device`): the free
+    # RAM of twice `TRIES` children and a VM slot for each new session, given with the heartbeat below, which stores
+    # the capacity it carries (`Desk.online`) - a capacity set before it would be replaced by the default one, and with
+    # the hub switch `child_anywhere` on the children after the first few would then wait or be refused
+    capacity = {
+        **CAPACITY,
+        "vm_memory_budget_mib": 1 << 20,
+        "vm_slots_total": 4 * TRIES,
+        "vm_slots_free": 4 * TRIES,
+        "memory_free_mib": int(2 * TRIES * placement.CHILD_MIB),
+    }
     # the test's own work - the signed prompt events, the operation bodies, the device's heartbeat - is done before the
     # timed calls, so each figure is the hub's request alone
     prompts = iter([(task, desk.prompt_event(writer, task)) for task in tasks])
     bodies = [ops.request(parent, "subagent.request") for _ in range(TRIES)]
     operations = [str(body["operation_id"]) for body in bodies]
     pending = iter(bodies)
-    desk.online(keys.device)
+    desk.online(keys.device, capacity)
 
     def followed() -> None:
         task, event = next(prompts)
@@ -655,8 +662,9 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     """The decision of a session of the private organization pinned to the second program's subscription (ADR-1907
     with ADR-1882 as amended): each of the `ADMIN_ORGS` organizations holds its own record of it, and the session's
     device holds each one's credential key (`_key_holder`, no stub). So the decision reads the rule with the device
-    (`admin_served`), the records of the organizations served for (`access.ORG_RECORDS`, one statement), their release
-    once (`_admin_released`: one batched call of the one rule `released_owners`, two statements) and the step of the
+    (`admin_served`), the records of the organizations served for (`shared.admin_records`, one statement with the
+    volume bound of ADR-1907 section 7a, run pinned: three statements), their release once (`_admin_released`: one
+    batched call of the one rule `released_owners`, two statements) and the step of the
     first free record - the extra
     reading of this change - next to a session of one of
     them pinned the same way (before), each call of `access.decide` timed on its own around the hub's function (no

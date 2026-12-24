@@ -56,9 +56,10 @@ ANNOUNCED = (
     "subagent.retry",
     "model.admin_private",
     "ready.hub",
+    "review.ended",
 )
-"""What every device announces before its GitHub ways, in the order of `agent_runner.sync.ws.FEATURES` (`run.placed`
-and `ready.hub` as that list names them; `github.app`: ADR-681; `terminal`, `terminal.files`: ADR-544;
+"""What every device announces before its GitHub ways, in the order of `agent_runner.sync.ws.FEATURES` (`run.placed`,
+`ready.hub` and `review.ended` as that list names them; `github.app`: ADR-681; `terminal`, `terminal.files`: ADR-544;
 `task.model`: ADR-641; `telegram`: ADR-706; `model.access_order`: ADR-818; `orchestrator.lookups`: ADR-912;
 `model.admin_private`: ADR-1907;
 `model.relay`: ADR-538 section 3a; `profile.tools`: ADR-1012; `mac.booking`:

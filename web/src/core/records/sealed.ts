@@ -23,7 +23,11 @@
 //   `task.todo_add` of the to-do's session, whose operation ID is the to-do's ID. An event of another writer is never
 //   its text; of the creator's events the earliest counts, and when they carry different words the to-do has none.
 //   The operation ID is an authoritative reference: a session's to-do opens with the event found. A person's to-do
-//   names no event, so its text opens only after a complete walk.
+//   names no event, so its text opens only after a complete walk. A to-do of origin `order` (the list of the new-task
+//   form, switch `task_todos`, hub pull request #2402) names the event its creation stored, `text_event_id` of the list
+//   answer (DFXswiss/agent#2412): its text is only that event, a `task.todo` of its ref by its `created_by`; when that
+//   event does not open, or the answer names no `text_event_id`, the to-do has no text, never a later event's
+//   (`boundText`).
 // - An event the reader could not open (`locked`: the key of its epoch is not held yet; `unverifiable`) may be a
 //   competing candidate whose body cannot be read. When its clear header matches the candidates - for a review record
 //   an `operation.params` of the record's session and task, for a person's to-do a `task.todo` of its task, ref and
@@ -301,19 +305,33 @@ function missingOf(context: TextContext): Set<string> {
 }
 
 /**
+ * The ID of the event that is the text of a to-do of origin `order` (switch `task_todos`, hub pull request #2402): the
+ * `text_event_id` of the list answer (DFXswiss/agent#2412), the event `task.todo` the task's creation stored, written by
+ * the to-do's `created_by` (the person, or the person's agent with its own identity). Null for every other origin and
+ * for an answer that does not name it: such a to-do of an order has no text, and no other event takes its place.
+ */
+const boundText = (todo: Todo): string | null =>
+  todo.origin === 'order' && typeof todo.text_event_id === 'string' ? todo.text_event_id : null;
+
+/** Whether a text of `todo` can be found at all: not for a to-do of an order whose answer names no event. */
+const findable = (todo: Todo): boolean => todo.origin !== 'order' || boundText(todo) !== null;
+
+/**
  * The words of `todo` in an opened event, only from the writer that created it: a person's to-do the `task.todo` whose
- * author is the to-do's `created_by`; every other origin the `operation.params` of the `task.todo_add` of the to-do's
- * session (`{operation_id, type, params: {text}}`, the to-do's ID the operation's). An event of any other writer is no
- * text of the to-do.
+ * author is the to-do's `created_by`; an order's to-do only the event its creation stored (`boundText`), which must
+ * also be a `task.todo` by its `created_by` - a later event of the same author is never its text; every other origin
+ * the `operation.params` of the `task.todo_add` of the to-do's session (`{operation_id, type, params: {text}}`, the
+ * to-do's ID the operation's). An event of any other writer is no text of the to-do.
  */
 function todoWords(entry: EventEntry, todo: Todo): string | null {
   const header = entry.header!;
   const body = entry.body;
   if (!isRecord(body)) return null;
-  if (todo.origin === 'person')
-    return header.kind === TASK_TODO && todo.created_by !== null && header.author === todo.created_by
-      ? text(body.text, TODO_MAX)
-      : null;
+  if (todo.origin === 'person' || todo.origin === 'order') {
+    if (header.kind !== TASK_TODO || todo.created_by === null || header.author !== todo.created_by) return null;
+    if (todo.origin === 'order' && (boundText(todo) === null || header.id !== boundText(todo))) return null;
+    return text(body.text, TODO_MAX);
+  }
   if (header.kind !== OPERATION_PARAMS || todo.session_id === null || header.session !== todo.session_id) return null;
   if (body.type !== TASK_TODO_ADD || body.operation_id !== todo.id || !isRecord(body.params)) return null;
   return text(body.params.text, TODO_MAX);
@@ -321,8 +339,9 @@ function todoWords(entry: EventEntry, todo: Todo): string | null {
 
 /**
  * Whether the text of `todo` has an authoritative reference: a session's to-do is the ID of its `task.todo_add`, which
- * names exactly one operation, so the event found is its text; a person's to-do names no event, so only the complete
- * set of its creator's events tells its text.
+ * names exactly one operation, so the event found is its text; an order's to-do names the event its creation stored
+ * (`boundText`; without it there is no text to wait for); a person's to-do names no event, so only the complete set of
+ * its creator's events tells its text.
  */
 const referenced = (todo: Todo): boolean => todo.origin !== 'person';
 
@@ -368,26 +387,23 @@ function todoTexts(
 }
 
 /**
- * The person's to-do of `todos` whose clear candidate fields the clear `header` of an unopened event matches - a
- * `task.todo` of the task `task` whose `ref` is the to-do and whose author is its creator - or null. A session's to-do
- * is never one: the operation its ID names is its text (`referenced`).
+ * The to-do of `todos` whose candidate the clear `header` of an unopened event is, or null: for a person's to-do a
+ * `task.todo` of the task `task` whose `ref` is the to-do and whose author is its creator; for an order's to-do the
+ * event its creation stored (`boundText`), which then stays without text. A session's to-do is never one: the
+ * operation its ID names is its text (`referenced`).
  */
 function unopenedTodo(header: Fields, task: string, todos: ReadonlyMap<string, Todo>): string | null {
   const todo = todos.get(header.ref as string);
-  return todo !== undefined &&
-    todo.origin === 'person' &&
-    header.kind === TASK_TODO &&
-    header.task === task &&
-    todo.created_by !== null &&
-    header.author === todo.created_by
-    ? todo.id
-    : null;
+  if (todo === undefined || header.kind !== TASK_TODO || header.task !== task) return null;
+  if (todo.origin === 'person') return todo.created_by !== null && header.author === todo.created_by ? todo.id : null;
+  return boundText(todo) !== null && header.id === boundText(todo) ? todo.id : null;
 }
 
 /**
  * The texts of the to-dos `todos` of the task `task` of the workgroup `wg`, by to-do (module comment). While a person's
- * to-do is wanted the walk always reads to the start of the task's events; with only sessions' to-dos it ends as soon
- * as each has its referenced event, and reads nothing when the store holds them all.
+ * to-do is wanted the walk always reads to the start of the task's events; with only sessions' and orders' to-dos it
+ * ends as soon as each that can have a text (`findable`) has its referenced event, and reads nothing when the store
+ * holds them all.
  */
 export async function readTodoTexts(
   context: TextContext,
@@ -402,8 +418,10 @@ export async function readTodoTexts(
   // the events the walk took, also those the store evicted since (`walk`), and those the store holds
   const seen: Seen = new Map();
   const of = (state: StoreState) => held(state, wg, kinds, seen);
+  // an order's to-do whose answer names no event never gets a text: it is not waited for
+  const findableCount = todos.filter(findable).length;
   const enough = (state: StoreState) =>
-    todos.every(referenced) && todoTexts(of(state), task, wanted, false).size === wanted.size;
+    todos.every(referenced) && todoTexts(of(state), task, wanted, false).size === findableCount;
   let complete = false;
   try {
     complete = await walk(context, org, wg, { kinds, task }, seen, enough);

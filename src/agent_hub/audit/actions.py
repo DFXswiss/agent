@@ -244,6 +244,7 @@ AUDIT_ACTIONS = frozenset(
         "task.todo_add",
         "task.todo_done",
         "task.todo_drop",
+        "task.todo_reopen",
         "read.task.todos",
         "read.org.pull_todos",
         "task.due",
@@ -271,6 +272,9 @@ AUDIT_ACTIONS = frozenset(
         "read.org.models",
         "github.primary",
         "ghmirror.rebuild",
+        "github_owner.request",
+        "github_owner.confirm",
+        "github_owner.end",
         "github.default",
         "github.enablement",
         "github.installation",
@@ -431,8 +435,10 @@ AUDIT_ACTIONS = frozenset(
         "read.device.moved_target_rule",  # ADR-1316 P9b
         "read.device.early_stop_rule",  # #2194
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
+        "read.device.core_local_ci",  # pull request records, `agent_hub.records.device_local_ci`
         "read.device.core_repos",
         "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
+        "read.device.core_reviews",  # pull request records, `agent_hub.pulls.device_reviews`
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
         "attachment.stored",

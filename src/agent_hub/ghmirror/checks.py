@@ -278,7 +278,8 @@ def named(event: str, payload: Mapping[str, Any]) -> tuple[str, int | None, int 
 
 def head_of(event: str, payload: Mapping[str, Any]) -> str | None:
     """The commit a delivery of S4 names as far as its payload can be read (the reason of a delivery the projector could
-    not apply names it, `agent_hub.ghmirror.ci.UNHELD`); None for every other event and where none can be read."""
+    not apply names it, which keeps it `unknown` for the delivery's owner, `agent_hub.ghmirror.ci.UNHELD`); None for
+    every other event and where none can be read."""
     if event == "status":
         return _sha(payload.get("sha"))
     return _sha(_obj(payload.get(OBJECTS[event])).get("head_sha")) if event in OBJECTS else None

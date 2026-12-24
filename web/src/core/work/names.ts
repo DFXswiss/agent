@@ -126,6 +126,13 @@ export function loadWorkNames(context: TasksContext, org: string): Promise<numbe
   return pullOnce(context, org, org, { kinds: [TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND], pages: NAME_PAGES });
 }
 
+/** Reads the key prefixes, the names of the own types and the names of the workflows' statuses of `org` again (newest
+ *  pages first): at every visit of a page whose content they are - the page of an automation rule (WM-15a; 06-web.md
+ *  section 12.2a). Only while the hub has work management on and only for a reader of the organization's scope. */
+export function readWorkNames(context: TasksContext, org: string): Promise<number> {
+  return pullEvents(context, org, org, { kinds: [TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND], pages: NAME_PAGES });
+}
+
 /** Reads the key prefixes of the topics of `org` again (newest pages first): at every visit of a page that shows them -
  *  the list of topics and the shell of a topic (WM-18; 06-web.md section 12.2a). Only while the hub has work management
  *  on and only for a reader of the organization's scope. */
@@ -185,6 +192,13 @@ export const selectMoveNames =
  */
 export function loadResolutionNames(context: TasksContext, org: string): Promise<number> {
   return pullOnce(context, org, org, { kinds: [RESOLUTION_KIND], pages: NAME_PAGES });
+}
+
+/** Reads the names of the resolutions of `org` again (newest pages first): at every visit of a page whose content they
+ *  are - the page of an automation rule (WM-15a; 06-web.md section 12.2a). Only while the hub has work management on and
+ *  only for a reader of the organization's scope. */
+export function readResolutionNames(context: TasksContext, org: string): Promise<number> {
+  return pullEvents(context, org, org, { kinds: [RESOLUTION_KIND], pages: NAME_PAGES });
 }
 
 /**

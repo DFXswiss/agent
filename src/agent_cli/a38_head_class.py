@@ -388,22 +388,46 @@ CLASSES_REDUCED = (
 )
 """The finding classes in the start text of a reduced review while the switch ``finding_classes`` is on (the same
 rules as ``CLASSES_PROMPT`` of ``agent_hub.coordinator.texts``, for the scope of the reduced review; ADR-2294)."""
+RESULT_COMMENT = "Answer with the result as the A38 Review 1 comment of this head."
+"""How the reviewer of a reduced review gives its result while the review comments decide."""
+RECORDS_FULL = (
+    "While the review records decide, a record counts only for exactly its head: this head gets its own Review 1 and"
+    " Review 2 records in place of a reduced review."
+)
+RESULT_RECORD = (
+    "Give the result as the Review 1 record of this head with review.verdict; post no review comment, the hub refuses"
+    " one while the review records decide."
+)
+"""While the review records decide (``records``, the session rules of ``records_decide``): no reduced review, the full
+review of the head, and its result as the record of ``review.verdict``."""
 
 
-def start_text(scope: Scope, *, compliance: str, number: int | None, classes: bool = False) -> str:
+def reviewed_class(scope: Scope, *, records: bool = False) -> str:
+    """The class the session acts on: the head's own, but ``full`` for a reduced class while the review records decide
+    (``RECORDS_FULL``), so that the session runs both reviews of the head."""
+    return FULL if records and scope.head_class in REDUCED else scope.head_class
+
+
+def start_text(
+    scope: Scope, *, compliance: str, number: int | None, classes: bool = False, records: bool = False
+) -> str:
     """The reviewer's start text of a reduced review (one pass); for ``full`` and ``same`` the full review's. With
-    ``classes`` a reduced review's text ends with the finding classes (``CLASSES_REDUCED``), its scope unchanged."""
+    ``classes`` a reduced review's text ends with the finding classes (``CLASSES_REDUCED``), its scope unchanged. With
+    ``records`` (the hub's switch ``records_decide``) every head gets the full review's text, which then names its own
+    records and asks for the record of ``review.verdict`` (``RECORDS_FULL``, ``RESULT_RECORD``)."""
     pull = f"pull request #{number}" if number is not None else "this pull request"
     lines = [compliance, QUALITY_PROMPT]
-    if scope.head_class not in REDUCED:
+    if records or scope.head_class not in REDUCED:
         lines.append(f"Review the complete diff of {pull}.")
+        if records:
+            lines += [RECORDS_FULL, RESULT_RECORD]
         return "\n".join(lines) + "\n"
-    text = _reduced(scope, lines, pull)
+    text = _reduced(scope, lines, pull) + RESULT_COMMENT + "\n"
     return text + "\n".join(CLASSES_REDUCED) + "\n" if classes else text
 
 
 def _reduced(scope: Scope, lines: list[str], pull: str) -> str:
-    """The start text of a reduced review without the finding classes."""
+    """The start text of a reduced review without the finding classes and without the way of its result."""
     lines += [
         f"This is the reduced review of head {scope.head} of {pull} (A38, reduced review, ADR-1193).",
         f"Its last reviewed head is {scope.reviewed}: read the Review 1 and Review 2 comments of {pull} that name it;"
@@ -475,12 +499,14 @@ def _cmd_scope(args: argparse.Namespace) -> int:
     repo = Path(args.repo)
     scope = scope_of(repo, reviewed=args.reviewed, head=args.head, base=args.base_sha)
     if args.prompt:
-        text = start_text(scope, compliance=COMPLIANCE_PROMPT, number=args.pr, classes=args.classes)
-        diff = diff_of(repo, scope)
+        text = start_text(
+            scope, compliance=COMPLIANCE_PROMPT, number=args.pr, classes=args.classes, records=args.records
+        )
+        diff = "" if args.records else diff_of(repo, scope)
         Path(args.prompt).write_text(text + ("\n```diff\n" + diff + "```\n" if diff else ""), encoding="utf-8")
     json.dump(
         {
-            "class": scope.head_class,
+            "class": reviewed_class(scope, records=args.records),
             "reviewed": scope.reviewed,
             "head": scope.head,
             "merges": scope.merges,
@@ -510,5 +536,11 @@ def add_scope_parser(sub: Any) -> None:
         "--classes",
         action="store_true",
         help="Add the finding classes to the start text of a reduced review (switch finding_classes, ADR-2294)",
+    )
+    scope_p.add_argument(
+        "--records",
+        action="store_true",
+        help="The review records decide (switch records_decide): a later merge or markdown head gets class full and the"
+        " full review with review.verdict; same stays same",
     )
     scope_p.set_defaults(func=_cmd_scope)

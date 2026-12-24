@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner holds the full suite, names the facts of the label ci, judges the approval gate, releases the CI checks and reads the facts of a merge obligation by the review comments also while the review records decide, so a comment without a record can release them there"}

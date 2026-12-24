@@ -42,6 +42,13 @@ Every path of the hub that gives a device work, and what this decision does with
 - Path: a child of a `subagent.request` (`operations.placement.device_for`) and its attempt after a refusal (`sessions.child_retry.device_for`)
   - Now: the parent's device keeps the child while it has room, is not strained and is as little occupied as the best other candidate with room; otherwise the least occupied candidate takes it.
     A child bound to its parent (a test workgroup's shared VM, a dedicated Mac) stays as before.
+  - Amended by [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) (gap V5, rule E-92) while the hub switch `child_anywhere` is on (`src/agent_hub/features.json`; off, the line above holds): the first placement of a child takes the first usable candidate with room in the one order of every candidate (`placement.order`: the strain, then this order).
+    The parent's device is judged like any other, with no tie-break and no check of its own; without a usable eligible device that has room no device is named and the child waits or is denied (`placement.Waits`).
+    The attempt after a refusal takes the same order at its creation; the sweep places it and a child that waited among the candidates of the same filter and room test (`child_retry.fitting`) by the scheduler's judgment of a new session (`load.choose_reaching`, `core.choose`).
+    That judgment is stricter than `placement.order`, which judges without the strain point and without the expected work VMs (`capacity.room.eligible`).
+    `choose` leaves out a strained device while an unstrained one passed the points before it (point 7), counts in a device's room the work VMs a new session lets expect (ML-22: their disk and their RAM, `Candidate.fit` with `expect_work`), and prefers the devices that open a subscription the session may run on (point 2a).
+    So an unstrained device that took a child's first placement may be full for the sweep; the sweep then takes another device it judges with room, or the child waits (`test_child_independent_placement.py`, the scene of the expected work VMs).
+    Both still leave the parent's device out (its runner starts no child it did not request, an open part of V5).
 - Path: a move of ADR-631 off a short device and the queue moves of ADR-953 and ADR-1284 (`capacity.room.plan`, `pick`)
   - Now: the targets in the occupancy order; the moves themselves and their rules are unchanged.
 - Path: a central image build (`centralbuilds.store.device_for`)

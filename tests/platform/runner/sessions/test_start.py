@@ -604,7 +604,14 @@ def test_context_markdown_equals_the_guest_format() -> None:
     for login in (None, "octo-user"):
         same = {**arguments, "github": login}
         assert harness.context_markdown(**same) == guest_harness.context_markdown(**same)
-    for limits in ((0, 0, 7, 60), (5, 50, 0, None), (None, None, None, None)):
+    for limits in (
+        (0, 0, 7, 60),
+        (5, 50, 0, None),
+        (None, None, None, None),
+        (5, 0, 0, 0, 20, 100),
+        (5, 0, 0, 0, None, 100),
+        (5, 0, 0, 0, None, None),
+    ):
         assert harness.subagent_limits(limits) == guest_harness.subagent_limits(limits)
     assert harness.inline("a\n\tb `c`") == guest_harness.inline("a\n\tb `c`")
 
@@ -623,6 +630,17 @@ def test_the_context_names_the_subagent_settings_of_the_platform() -> None:
     )
     assert line((5, None, 0, 0)) == prefix + "unknown"
     assert line((None, None, None, None)) == prefix + "unknown"
+    # the bounds on a subagent that waits for a device, only when the hub sends them (ADR-088 section 2, E-92-V5)
+    limits = "depth 5, no limit of running subagents, no limit per task, no runtime limit"
+    assert line((5, 0, 0, 0, None, None)) == prefix + limits
+    assert line((5, 0, 0, 0, 20, 100)) == (
+        f"{prefix}{limits}; a subagent waits for a device only below 20 live sessions of its task and 100 waiting"
+        " subagents of its parent's device"
+    )
+    assert line((5, 0, 0, 0, 20, None)) == (
+        f"{prefix}{limits}; a subagent waits for a device only below 20 live sessions of its task"
+    )
+    assert line((None, None, None, None, 20, 100)) == prefix + "unknown"
 
 
 def test_the_session_context_takes_the_settings_of_the_desired_state(rig: Rig) -> None:

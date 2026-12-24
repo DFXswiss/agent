@@ -20,7 +20,9 @@ JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the
 `YYYY-MM-DD`, `time` (without a zone) as `HH:MM:SS` (`.ffffff` only for a value with fractions), `bytea` as b64u,
 `jsonb` as its JSON value, `real` as a JSON number, `numeric` as a JSON string of its exact decimal digits
 (`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings, `uuid[]` as a JSON
-array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`).
+array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`),
+`int8[]` and `int4[]` as JSON arrays of integers (an `int4[]` read back only within the signed 32-bit range),
+`timestamptz[]` as a JSON array of `timestamptz` strings in the form above.
 An array column is known by its element type (`Column.data_type` `<element>[]`, from the catalog's `udt_name`). A column
 of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
@@ -327,7 +329,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_branch", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
-    # pull-request-records.md): after the repository and the task rows, before the review rows that name a record
+    # pull-request-records.md): after the repository and the task rows, before the review rows that name a record; a
+    # pull request outside the core repositories (its last step) before the records and to-dos that name its row
+    TableRule("pull_record_pull", ORG_ROWS),
     TableRule("pull_record", ORG_ROWS, append_only=True),
     TableRule("task_todo_item", ORG_ROWS),
     TableRule("pull_finding", ORG_ROWS, append_only=True),
@@ -342,6 +346,9 @@ RULES: tuple[TableRule, ...] = (
     # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
     TableRule("core_pull_stage", ORG_ROWS),
     TableRule("core_pull_revert", ORG_ROWS, append_only=True),
+    # the open requests of the count of a repository's release pull requests (task_todos, migration
+    # 20261224090000_release_todos_due), after the repository (foreign key): a restored request is counted again
+    TableRule("release_todos_due", ORG_ROWS),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
@@ -484,6 +491,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("host_request", WG_ROWS),
     # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
     TableRule("github_app", GITHUB_APP_ROWS),
+    # the GitHub owners the org asked to map and an operator confirmed (ADR-2032 S3b)
+    TableRule("gh_owner_map", ORG_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
     # the org's role models and preselected task handling (ADR-1012 section 4)
@@ -496,6 +505,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
+    # the binding of a login request to its record (migration 20261224005232_request_binding), with its request
+    TableRule("request_binding", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     # the orders of the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03, migration
@@ -572,6 +583,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_address", "org_id = %(org)s", append_only=True),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # its steps per owner (migration 20261224091001_subscription_step)
+    TableRule("subscription_step", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
@@ -593,6 +606,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("quota_limit", "owner_id = ANY(%(users)s)"),
     TableRule("operator_quota", DEVICE_ROWS),
     TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
+    TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224091001_subscription_step)
     TableRule("dfx_issuer", DEVICE_ROWS),
     TableRule("dfx_key", ORG_ROWS),
     TableRule("dfx_key_cost", ORG_ROWS),
@@ -722,8 +736,9 @@ RULES: tuple[TableRule, ...] = (
 )
 
 _MIRROR_EXCLUDED = (
-    "the mirror of GitHub's facts of every hooked owner (ADR-2032 S3a), which no org's export carries until S3b binds"
-    " each row to its owner (O-2 decided yes on 2026-12-23); the projector writes it again from github_delivery_raw"
+    "the mirror of GitHub's facts of every hooked owner (ADR-2032 S3a), each row bound to the GitHub owner whose hook"
+    " spoke for it, not to an org (S3b; O-2 decided yes on 2026-12-23); the projector writes it again from"
+    " github_delivery_raw, which no export carries either"
 )
 
 EXCLUDED: Mapping[str, str] = {
@@ -745,6 +760,11 @@ EXCLUDED: Mapping[str, str] = {
     "github_delivery": (
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
+    ),
+    "subscription_address_head": (
+        "the current row of subscription_address per record and organization (migration"
+        " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"
+        " again from the restored rows"
     ),
     "github_delivery_count": (
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
@@ -783,9 +803,9 @@ EXCLUDED: Mapping[str, str] = {
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"
     ),
-    # the mirror of ADR-2032 S3a (20261222201947_github_mirror): facts of every hooked owner, no org's data while no
-    # row is bound to an organization (O-2 decided yes on 2026-12-23; S3b binds the rows), all of it rebuilt from
-    # github_delivery_raw
+    # the mirror of ADR-2032 S3a (20261222201947_github_mirror): facts of every hooked owner, each row bound to a
+    # GitHub owner, none to an organization (S3b, 20261223224127_github_mirror_owner; O-2 decided yes on
+    # 2026-12-23), all of it rebuilt from github_delivery_raw
     "gh_repo": _MIRROR_EXCLUDED,
     "gh_pull": _MIRROR_EXCLUDED,
     "gh_pull_event": _MIRROR_EXCLUDED,
@@ -927,6 +947,7 @@ UUID_TEXT = _UUID_RE
 """The form of a UUID in an export file (lower-case, with dashes); also the org IDs of a hub-wide file's header."""
 _DECIMAL_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 MAX_BIGINT = 2**63 - 1
+MIN_INT4, MAX_INT4 = -(2**31), 2**31 - 1
 
 
 class ValueUnwritable(ValueError):
@@ -970,7 +991,8 @@ def array_type(data_type: str, udt_name: str) -> str:
 
 
 def schema_tables(connection: psycopg.Connection[Any]) -> dict[str, Table]:
-    """Every table of the schema `hub` with its columns and primary key, from the catalog."""
+    """Every table of the schema `hub` with its columns and primary key, from the catalog: the key's own columns, not
+    the ones a covering key only carries (`INCLUDE`, `indnkeyatts`; migration 20261224091001_subscription_step)."""
     columns: dict[str, list[Column]] = {}
     for table, name, data_type, udt in connection.execute(
         "SELECT table_name, column_name, data_type, udt_name FROM information_schema.columns"
@@ -986,7 +1008,7 @@ def schema_tables(connection: psycopg.Connection[Any]) -> dict[str, Table]:
         " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
         " CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ordinality)"
         " JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum"
-        " WHERE n.nspname = %s AND i.indisprimary GROUP BY c.relname",
+        " WHERE n.nspname = %s AND i.indisprimary AND k.ordinality <= i.indnkeyatts GROUP BY c.relname",
         (SCHEMA,),
     ):
         keys[str(table)] = tuple(key)
@@ -1026,6 +1048,10 @@ def _is_ints(value: object) -> bool:
     return isinstance(value, list) and all(_is_int(item) for item in value)
 
 
+def _is_moments(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, datetime) for item in value)
+
+
 Encoder = tuple[Callable[[object], bool], Callable[[Any], object]]
 _ENCODERS: Mapping[str, Encoder] = {
     "uuid": (lambda value: isinstance(value, UUID), str),
@@ -1056,6 +1082,11 @@ _ENCODERS: Mapping[str, Encoder] = {
     "uuid[]": (_is_uuids, lambda value: [str(item) for item in value]),
     # GitHub's IDs of the labels of a pull request of the mirror (ADR-2032 S3a; no export carries the mirror's tables)
     "int8[]": (_is_ints, _same),
+    # the exits, durations and time limits of the jobs of a local CI record (20261223200500_pull_record_local_ci), the
+    # numbers of the pull requests a workflow run of the mirror names (20261223164829_github_mirror_checks)
+    "int4[]": (_is_ints, _same),
+    # the moments the devices of a central image build refused it, next to their IDs (20261223114500_vm_images)
+    "timestamptz[]": (_is_moments, lambda value: [format_timestamp(item) for item in value]),
 }
 
 
@@ -1149,6 +1180,20 @@ def _integers(value: object) -> list[int]:
     return [_integer(item) for item in value]
 
 
+def _int4s(value: object) -> list[int]:
+    """An `int4[]`: a JSON array of integers in the signed 32-bit range of its elements."""
+    found = _integers(value)
+    if any(not MIN_INT4 <= item <= MAX_INT4 for item in found):
+        raise _Invalid()
+    return found
+
+
+def _timestamps(value: object) -> list[datetime]:
+    if not isinstance(value, list):
+        raise _Invalid()
+    return [_timestamp(item) for item in value]
+
+
 _DECODERS: Mapping[str, Callable[[object], object]] = {
     "uuid": _uuid,
     "text": _text,
@@ -1167,6 +1212,8 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "text[]": _texts,
     "uuid[]": _uuids,
     "int8[]": _integers,
+    "int4[]": _int4s,
+    "timestamptz[]": _timestamps,
 }
 
 

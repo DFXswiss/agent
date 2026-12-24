@@ -1381,7 +1381,9 @@ groups:
             gap), unrecorded (a pass ended between the ask and its record:
             GitHub may have taken it), not_sent (nothing left: the source's
             own hold, a provider that is refused or unverified, a provider
-            whose lock a verification or a mint holds, the pass's
+            whose lock another thread holds - a verification or a token mint
+            during its GitHub requests, or briefly any other use of the
+            provider, such as a kept token's lookup - the pass's
             deadline or a reading of the webhook's address that ended during
             the ask; the gap's ask taken back) or error (the step failed in
             the hub; the comparison went on). The hub's log

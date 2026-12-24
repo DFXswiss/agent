@@ -212,7 +212,8 @@ def _access(
     `start_failed`. For an admin's private organization the records of the organizations it is served for follow the
     organization's own in the walk's order - after it, by organization ID, before the owner's own record, an API key
     or the base model (ADR-1907: `shared.admin_orgs` without a device, the reading of the views, one
-    `access.ORG_RECORDS`) - each by the same rule of a used-up subscription; they are read only when the
+    `shared.admin_records`, which judges the volume bound again with the records and fails closed) - each by the same
+    rule of a used-up subscription; they are read only when the
     organization's own record is missing or used up, and only while `admin_on` - the switch `admin_private_accesses`
     of the request's configuration - is on; nothing more is read while it is off."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
@@ -238,8 +239,8 @@ def _access(
         if subscription is not None and org is not None:
             admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
             if admin:
-                rows = connection.execute(access.ORG_RECORDS, (admin, subscription.credential_kind)).fetchall()
-                held = {str(holder): held_record for holder, held_record in rows}
+                # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
+                held = shared.admin_records(connection, org, admin, subscription.credential_kind)
                 for served in admin:  # in the walk's order (`admin_program_steps`)
                     if served in held:
                         yield UUID(served), [str(held[served]), limits.own_key(UUID(served), family)]

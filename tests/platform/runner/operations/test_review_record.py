@@ -79,10 +79,11 @@ def test_a_refusal_of_h3f_fails_the_verdict_with_its_sentence() -> None:
 
 
 def test_a_refused_review_comment_names_the_neutral_reason_of_its_code() -> None:
-    """A review comment the hub refuses with `params_invalid` names the neutral reason of the code (`hub_reason`), as
-    before #2359: the hub's end of the comment while `records_decide` is on (`reviews.ended`) and its refusal of a
-    merge signal of the wrong shape in either state of the switch (`reviews.shaped`) carry the same code and facts, so
-    the runner tells them apart by nothing and names `review.verdict` for neither."""
+    """A review comment the hub refuses with `params_invalid` without the flag `review_ended` names the neutral reason
+    of the code (`hub_reason`): the hub's end of the comment while `records_decide` is on (`reviews.ended`, answered
+    without the flag to a device that did not announce `review.ended`, or by an older hub) and its refusal of a merge
+    signal of the wrong shape in either state of the switch (`reviews.shaped`) carry the same code and facts, so the
+    runner never guesses the end from them."""
     head = "a" * 40
     pull = {"epoch": 1, "tag": "t" * 43}
     first = {"review": True, "run": "first", "head": head, "defects": 0, "blocks_merge": None}
@@ -101,6 +102,41 @@ def test_a_refused_review_comment_names_the_neutral_reason_of_its_code() -> None
         decision = register.Decision("rejected", error_code="params_invalid")
         error = pipeline.Pipeline._refusal(cast(Any, None), cast(Any, op), decision)
         assert error == {"code": "params_invalid", "message": neutral}
+
+
+@pytest.mark.parametrize("op_type", ["github.comment", "web.request"])
+def test_a_review_comment_the_hub_says_it_ended_names_the_record(op_type: str) -> None:
+    """The hub's flag `review_ended` (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md) and only it makes the runner name
+    `review.verdict`, for `github.comment` and `web.request` alike; another type with the flag keeps the reason of its
+    code."""
+    params = {"repo": "invented-org/invented-core", "number": 7}
+    op = SimpleNamespace(type=op_type, params=params, checked=None)
+    ended = register.Decision("rejected", error_code="params_invalid", review_ended=True)
+    error = pipeline.Pipeline._refusal(cast(Any, None), cast(Any, op), ended)
+    assert error == {"code": "params_invalid", "message": failures.REVIEW_ENDED}
+    assert "review.verdict" in failures.REVIEW_ENDED
+    other = SimpleNamespace(type="task.set_title", params={}, checked=None)
+    found = pipeline.Pipeline._refusal(cast(Any, None), cast(Any, other), ended)["message"]
+    assert found == failures.hub_reason("task.set_title", "rejected", "params_invalid")
+
+
+def test_the_flag_review_ended_of_a_refusal() -> None:
+    """`review_ended` is read from a refusal as the contract's const true, only on a rejection `params_invalid` (check
+    H3b); absent it is no end, any other value, the flag on another refusal or on an accepted answer is no decision."""
+    decided = register.parse_decision({"state": "rejected", "error_code": "params_invalid", "review_ended": True})
+    assert (decided.state, decided.error_code, decided.review_ended) == ("rejected", "params_invalid", True)
+    plain = register.parse_decision({"state": "rejected", "error_code": "params_invalid"})
+    assert plain.review_ended is False
+    for bad in (
+        {"state": "rejected", "error_code": "params_invalid", "review_ended": False},
+        {"state": "rejected", "error_code": "params_invalid", "review_ended": "true"},
+        {"state": "accepted", "review_ended": True},
+        {"state": "denied", "error_code": "rights_denied", "review_ended": True},
+        {"state": "denied", "error_code": "params_invalid", "review_ended": True},
+        {"state": "rejected", "error_code": "review_duplicate", "review_ended": True},
+    ):
+        with pytest.raises(ValueError, match="decision"):
+            register.parse_decision(bad)
 
 
 def test_the_verdicts_result_names_what_the_hub_decided() -> None:

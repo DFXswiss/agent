@@ -1018,8 +1018,8 @@ test("the operator's pool: the step that works where the operator is no member, 
   };
   const outside = await poolRow();
   await expect(outside.getByTestId('subscriptions.account.title')).toContainText(
-    `Address not stored (pool subscription ${record}) – nobody can store it for an organization without ` +
-      `a platform operator as a member; an admin of this organization adds a platform operator as a member`,
+    `Address not stored (pool subscription ${record}) – only the platform operator who owns this subscription can ` +
+      `store it, and that operator is no member of this organization`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(LONG_ADDRESS);
   expect(await layoutProblems(memberPage)).toEqual([]);

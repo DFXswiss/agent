@@ -1,0 +1,7 @@
+{
+  "state": "rejected",
+  "error_code": "params_invalid",
+  "release_record": {
+    "refused": "not_release"
+  }
+}

@@ -1462,14 +1462,6 @@ def org_released(connection: Connection, facts: Facts, kept: dict[Any, Any] | No
     return found
 
 
-ORG_RECORDS = (
-    "SELECT owner_id, id FROM hub.credential WHERE owner_id = ANY(%s::uuid[]) AND kind = %s AND owner_kind = 'org'"
-    " AND is_primary"
-)
-"""`ORG_RECORD` of several organizations in one statement (`admin_program_steps`, ADR-1907): probes of the same unique
-index `credential_owner_primary`."""
-
-
 def _admin_released(
     connection: Connection, facts: Facts, orgs: Sequence[UUID], kept: dict[Any, Any] | None = None
 ) -> dict[UUID, bool]:
@@ -1510,24 +1502,26 @@ def _record_step(connection: Connection, facts: Facts, org: UUID, record: UUID, 
 
 
 def _admin_records(
-    connection: Connection, admin: Sequence[UUID], kind: str, kept: dict[Any, Any] | None = None
+    connection: Connection, private: UUID, admin: Sequence[UUID], kind: str, kept: dict[Any, Any] | None = None
 ) -> dict[UUID, UUID]:
-    """The primary records of `kind` the organizations `admin` hold, by organization (`ORG_RECORDS`, one statement).
-    `kept`: the reads of a pass of `decide_again` (`Pass.shared`), where they are read once per organizations and kind -
-    also when none holds one."""
-    key = ("admin_records", tuple(admin), kind)
+    """The primary records of `kind` the organizations `admin` hold that the private organization `private` is served
+    for, by organization (`_read_admin_records`, one statement with the volume bound). `kept`: the reads of a pass of
+    `decide_again` (`Pass.shared`), where they are read once per private organization, organizations and kind - also
+    when none holds one."""
+    key = ("admin_records", private, tuple(admin), kind)
     found: dict[UUID, UUID] | None = None if kept is None else kept.get(key)
     if found is None:
-        found = _read_admin_records(connection, admin, kind)
+        found = _read_admin_records(connection, private, admin, kind)
         if kept is not None:
             kept[key] = found
     return found
 
 
-def _read_admin_records(connection: Connection, admin: Sequence[UUID], kind: str) -> dict[UUID, UUID]:
-    """`ORG_RECORDS` itself (`_admin_records`)."""
-    rows = connection.execute(ORG_RECORDS, ([str(org) for org in admin], kind)).fetchall()
-    return {UUID(str(owner)): UUID(str(record)) for owner, record in rows}
+def _read_admin_records(connection: Connection, private: UUID, admin: Sequence[UUID], kind: str) -> dict[UUID, UUID]:
+    """The records themselves (`_admin_records`): `shared_rule.admin_records`, which judges the aggregate volume bound
+    of `private` in the same statement and fails closed (ADR-1907 section 7a)."""
+    found = shared_rule.admin_records(connection, private, admin, kind)
+    return {UUID(owner): record for owner, record in found.items()}
 
 
 def admin_program_steps(connection: Connection, facts: Facts, admin: Sequence[UUID]) -> Iterator[Step]:
@@ -1537,8 +1531,9 @@ def admin_program_steps(connection: Connection, facts: Facts, admin: Sequence[UU
     own organization - released by the one rule (`released_owners`, `_admin_released`: the session's device holds that
     organization's credential key), with the limits the hub keeps of the record and its newest reading, as for a
     session of that organization. Nothing is read without `admin` (every other session, and every session while the
-    switch `admin_private_accesses` is off) or for an API key; one statement finds the records of all of them
-    (`_admin_records`, `ORG_RECORDS`), one batched `released_owners` call - two statements - their release
+    switch `admin_private_accesses` is off) or for an API key; one statement finds the records of all of them and judges
+    the volume bound again with them (`_admin_records`, `shared_rule.admin_records`), one batched `released_owners`
+    call - two statements - their release
     (`_admin_released`), both once per pass of `decide_again`. The steps are
     lazy: each record's two reads (its limits, its newest reading) are made only when the caller asks for its step, so
     a caller that stops at the first free record (`_program_order`) reads no record after it."""
@@ -1547,7 +1542,7 @@ def admin_program_steps(connection: Connection, facts: Facts, admin: Sequence[UU
     if not admin or pinned.kind != "subscription":
         return
     kept = None if facts.verified is None else facts.verified.shared
-    records = _admin_records(connection, admin, pinned.credential_kind, kept)
+    records = _admin_records(connection, facts.org, admin, pinned.credential_kind, kept)
     holding = [org for org in admin if org in records]
     if not holding:
         return

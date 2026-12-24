@@ -10,7 +10,8 @@
   ],
   "primary_key": ["session_id", "seq"],
   "indexes": [
-    "(session_id, received_at) WHERE ((state = 'working'::text) AND (reason = 'typed_prompt'::text))"
+    "(session_id, received_at) WHERE ((state = 'working'::text) AND (reason = 'typed_prompt'::text))",
+    "(session_id, at) WHERE (state = 'idle'::text)"
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
@@ -27,6 +28,10 @@
     ["session_transition_active_at", "A", ["row", "insert"], "session_transition_active_at"]
   ],
   "notes": {
+    "indexes": [
+      "(session_id, at) WHERE state = 'idle': the reported turn end of an early stop by its device time",
+      "(agent_hub.earlystop.store._TURN_END, migration 20261223213041_session_transition_idle, #2335)"
+    ],
     "triggers": [
       "and the order key of a session and the numbers of the open sessions, enabled always (V57, migration",
       "20261222182519_session_active_order): the key before an insert of a session and, deferred to the commit, after",

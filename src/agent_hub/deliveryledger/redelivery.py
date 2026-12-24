@@ -14,6 +14,8 @@ counted `error` and never stops the comparison).
    in the route, and nothing is asked for it. Without a read yet nothing is asked.
    A failed read counts as a read for that bound: `address_at` is the last read, `address_state`
    its result, None after a failed read.
+   A read that a busy provider or the source's own hold kept from leaving (`UNSENT_CODES`) is no read: it is not
+   recorded, and the next pass reads again; a refused or unverified provider still counts as a failed read.
    Only a read within `ADDRESS_SECONDS` that found this hub's address lets a pass ask: after a
    failed read, and once a reading is older than `ADDRESS_SECONDS` while no new one can be made,
    nothing is asked.
@@ -39,12 +41,13 @@ counted `error` and never stops the comparison).
    `expired`. `rate_limited`, `unauthorized`, `forbidden` (a `403` that is no rate limit) and `server_error` (`5XX`)
    are the hook's (`HOOK_OUTCOMES`): the gap's ask is taken back, the pass asks nothing more, and the hook is held -
    until GitHub's `Retry-After` or reset where it names one, else `HOLD_SECONDS` doubling with each hold in a row up to
-   `MAX_HOLD_SECONDS` - so nothing is asked every pass. A request the source did not send (its own hold, an unverified
-   provider) is counted `not_sent`, its ask taken back, and ends the pass's asks.
+   `MAX_HOLD_SECONDS` - so nothing is asked every pass. A request the source did not send (its own hold, a refused,
+   unverified or busy provider) is counted `not_sent`, its ask taken back, and ends the pass's asks.
    An ask GitHub accepts clears the hook's holds in a row, also for an answer of the hook later in the same pass.
    The provider of DFX Agent admits each request under its lock right before it is sent, never while it is refused or
-   unverified, also for a source kept across its refusal, and never while a verification or a mint holds that lock
-   (`provider_busy`, `DfxAppProvider._admit_verified`).
+   unverified, also for a source kept across its refusal, and never while another thread holds that lock - a
+   verification or a token mint during its GitHub requests, or briefly any other use of the provider, such as a kept
+   token's lookup (`provider_busy`, `DfxAppProvider._admit_verified`).
    The hub's log names the code of each `no_answer` and `not_sent`, `deadline` and `address_expired` for an ask the
    step itself did not send; an `unrecorded` ask has no recorded cause beyond the pass that ended.
 
@@ -95,6 +98,9 @@ HOOK_OUTCOMES = ("rate_limited", "unauthorized", "forbidden", "server_error")
 """Answers that are the hook's, not the gap's (module docstring, step 6)."""
 SENT_CODES = ("timeout", "unreachable", "invalid_answer")
 """Failures of a redelivery after its request may have reached GitHub: counted `no_answer`, an ask of the gap."""
+UNSENT_CODES = ("provider_busy", "throttled")
+"""Failures of a request before it left: another thread held the provider's lock, or the source's own hold held it
+(module docstring, step 2)."""
 ASK_OUTCOMES = (*listing.ASKED, "no_answer", "unrecorded", "not_sent", "error")
 """Every outcome the textfile counts for a redelivery, from zero on."""
 OURS, FOREIGN = "ours", "foreign_address"
@@ -152,7 +158,8 @@ def _later(first: datetime | None, second: datetime | None) -> datetime | None:
 def _ours_until(run: Any, claimed: store.Claimed, address: str | None) -> datetime | None:
     """Step 2: until when the hook's webhook is known to post to this hub, None when it is not; read
     again when the last read, failed or not, is older than `ADDRESS_SECONDS`; an older reading, a
-    failed read and a read the deadline or the budget floor prevents let nothing be asked."""
+    failed read and a read the deadline or the budget floor prevents let nothing be asked.
+    A read a busy provider or the source's own hold kept from leaving is not recorded (`UNSENT_CODES`)."""
     now = run.now_of()
     if address is None:
         return None
@@ -165,6 +172,8 @@ def _ours_until(run: Any, claimed: store.Claimed, address: str | None) -> dateti
         found = run.source.address()
     except listing.Failed as failure:
         LOG.warning("deliveryledger.compare hook=%s address not read (%s)", run.hook, failure.code)
+        if failure.code in UNSENT_CODES:
+            return None  # nothing left: no read is recorded, so the next pass reads again
         state = None
     else:
         state = OURS if found == address else FOREIGN
