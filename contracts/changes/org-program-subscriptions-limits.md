@@ -8,7 +8,7 @@ The primary record of the second program is not counted, and a person's limit is
 - `api/org-credentials-rotate.request.json`: `records` takes up to 422 records (`maxItems`, 222 before): 200 further subscriptions of each program, 20 company GitHub records, the primary record of the second program and the KAS login.
 - `api/org-subscriptions.response.json`: `addresses` names up to 401 subscriptions (`maxItems`, 201 before).
   `subscriptions`, `records` (200 each) and `program_records` (202) list one program each and stay.
-- `subscription_transfer_item.further_kind` (hub migration `20261224162500_transfer_item_program`) is no part of an answer.
+- `subscription_transfer_item.further_kind` (hub migration `20261224204425_transfer_item_program`) is no part of an answer.
 
 Roll-out: the hub first, then the agent tool and the web client; the switch `org_program_subscriptions` goes on in `stg` and `prd` only after both.
 It also waits until a rotation of 422 records and the list of 400 further subscriptions keep to 100 ms for every single request (ADR-1882, "Built: a limit per program" point 5).
