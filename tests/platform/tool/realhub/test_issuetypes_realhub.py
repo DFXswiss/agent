@@ -54,6 +54,20 @@ def test_types_hierarchy_and_keys_through_the_tool(real: RealHub) -> None:  # no
     offer = run_ok(tool, "topic", "types", "--org", org, "--topic", topic, "--offer", "story,subtask,initiative,-bug")
     assert (offer["topic"]["offered"], offer["topic"]["hidden"]) == (3, 1)
     assert offer["topic"]["types"][2]["name"] == "Initiative"
+    # the list's version: the tool names the one it read; a stale one is refused and writes nothing
+    assert offer["topic"]["version"] == 1
+    code, stale = tool.run(
+        "topic", "types", "--org", org, "--topic", topic, "--offer", "story,subtask,initiative,bug",
+        "--expected-version", "0",
+    )  # fmt: skip
+    assert (code, stale["error"], stale["hub_error"]) == (1, "hub_refused", "version_conflict")
+    kept = run_ok(tool, "topic", "types", "--org", org, "--topic", topic)["topic"]
+    assert (kept["version"], kept["hidden"]) == (1, 1)
+    again = run_ok(
+        tool, "topic", "types", "--org", org, "--topic", topic, "--offer", "story,subtask,initiative,bug",
+        "--expected-version", "1",
+    )  # fmt: skip
+    assert (again["topic"]["version"], again["topic"]["hidden"]) == (2, 0)
     # a tree of three levels: an own epic type, a story, a sub-task
     epic = str(run_ok(tool, "task", "capture", "--wg", wg, "--title", "Harden", "--topic", topic)["task_id"])
     story = str(run_ok(tool, "task", "capture", "--wg", wg, "--title", "Rotate", "--topic", topic)["task_id"])

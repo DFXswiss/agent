@@ -368,8 +368,10 @@ def watched_for(link: str) -> str:
 
 _TASK = "COALESCE(i.task_id, l.task_id)"
 WATCHER, WATCHING_TASK = _WATCHER, _TASK
-"""`_WATCHER` and the watching task `_TASK`, imported by auto-fix (`agent_hub.autofix.store.fixing`, ADR-1088 section
-6), so an item names the pull requests the orders of the task this watch watches the link for fix."""
+"""`_WATCHER` and the watching task `_TASK`, imported by the outcome comparison of ADR-1316 P8
+(`agent_hub.tasks.hub_outcomes`). The assignment hands the watching task it read per link to auto-fix
+(`agent_hub.autofix.store.fixing`, ADR-1088 section 6), so an item names the pull requests the orders of the task this
+watch watches the link for fix, without a second join of the links."""
 _OPEN = "(t.state <> 'closed' OR i.task_id IS NOT NULL)"
 _TOLD = f"CASE WHEN ts.task_id = {_TASK} THEN w.told_key END"
 """The conflict a session of the watching task was told of: a key a session of another task took (the closed task
@@ -665,7 +667,8 @@ def assigned(
     if autofix_on(switches):
         from agent_hub.autofix import store as autofix  # noqa: PLC0415 - auto-fix imports this module
 
-        fixing = autofix.fixing(connection, [(UUID(i["wg_id"]), i["epoch"], i["tag"]) for i in items])
+        # the watching task of each link as the assignment read it (`_TASK`): auto-fix joins no link again
+        fixing = autofix.fixing(connection, {(cast(UUID, row[0]), row[1], row[2]): cast(UUID, row[4]) for row in rows})
         for item in items:
             named = fixing[(UUID(item["wg_id"]), item["epoch"], item["tag"])]
             item["auto_fix"] = {"open": bool(named), "fixing": named}

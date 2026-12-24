@@ -327,6 +327,10 @@
           "type": "boolean",
           "description": "ADR-1849 (contracts/changes/ADR-1849.md): a test or CI VM lives at most 90 minutes from its allocation - the device state names run_vm_lifetime (the bound of 5400 s and its windows) and the runner ends setup and job by then, bounds the collection of the output and deletes the VM at once; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "test_run_files": {
+          "type": "boolean",
+          "description": "ADR-2488 (contracts/changes/ADR-2488.md): a test.run hands over named result files and takes those of earlier runs of its task - the device state names test_run_files (the limits and the time they are kept); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "fleet_device_hardware": {
           "type": "boolean",
           "description": "contracts/changes/FLEET-HARDWARE.md: the table of the platform overview shows the physical RAM in use, the disk with its free space and the disk sums of the total row; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -454,6 +458,10 @@
         "pull_records_all_repositories": {
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, \"Order of the work\", last step: with pull_records on as well, a device names a pull request it creates, pushes to or rebases with its head also outside the core repositories, the hub keeps it as a row of hub.pull_record_pull, stores its review records against that row and serves its row, records and to-dos; off, such a pull request behaves as before and its review stays a comment; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_outside_hub": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, \"The hub acts outside the core repositories\": with pull_records and pull_records_all_repositories on as well, the hub reads the open pull requests outside the core repositories in the repositories its installation reaches, decides a Ready of such a pull request from that read and its review records and marks it ready itself; off, such a Ready is refused not_coordinated as before; absent from a hub older than the feature, which a client reads as off"
         },
         "work_through": {
           "type": "boolean",

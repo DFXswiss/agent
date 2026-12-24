@@ -328,8 +328,11 @@ class Scope:
         return self._installed
 
     def reaches(self, repo: str) -> bool:
-        """Whether the installation reaches `repo` (`owner/name`, any case): the scope of the read of linked pull
-        requests (ADR-1316 D-2, `linked_client_for`) - only their state is read with it, never a merge or a write."""
+        """Whether the installation reaches `repo` (`owner/name`, any case) as GitHub last reported it, listed or not:
+        only the hub's read and Ready of the pull requests outside the core repositories take it
+        (`agent_hub.records.outside_read`, switch `pull_records_outside_hub`), and the read of linked pull requests
+        (ADR-1316 D-2, `linked_client_for`), which reads only their state; it widens neither `covers` nor
+        `permits`, and the provider still refuses a repository outside the installation's account."""
         return repo.lower() in self._installed
 
     def permits(self, org_id: Any, repo: str | None) -> bool:
@@ -670,16 +673,25 @@ def scope_of(context: Any) -> Scope | None:
     return scope_for(context.config)
 
 
-def client_for(config: Any) -> GitHubApp | None:
+def process_scope() -> Scope | None:
+    """The scope this hub process made for its configuration (`scope_for`), from memory: for the request path, which
+    gets no configuration (`agent_hub.operations.readying.outside_decision`). None before a job made it and without an
+    installation."""
+    return _Process.scope
+
+
+def client_for(config: Any, *, outside: bool = False) -> GitHubApp | None:
     """A scoped read client of the installation this hub reads with (module docstring), None without one: every job of
     the hub that reads GitHub takes its client here and nowhere else (`agent_hub.pulls.reader.app_of`). With the one
     App of DFX Agent it is the provider's role `reader` (`dfx_app.scoped_reader.ScopedReaderApp`, ADR-1759 section 7),
     None until the key arrived from the secrets socket, so the caller asks again at its next pass; else the reader App
     of the provisioning record at its API. Each job keeps its own (one per event loop), and all share the one scope;
-    each job checks the organization it acts for with `Scope.permits` before it calls."""
+    each job checks the organization it acts for with `Scope.permits` before it calls. With `outside` (only the read of
+    the pull requests outside the core repositories, `agent_hub.records.outside_read`) the client is bound to what the
+    installation reaches (`Scope.reaches`) instead of the listed scope, with the same read permissions."""
     _made(config)
     scope = _Process.scope
-    return None if scope is None else _client(scope.covers)
+    return None if scope is None else _client(scope.reaches if outside else scope.covers)
 
 
 def linked_client_for(config: Any) -> GitHubApp | None:

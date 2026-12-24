@@ -4478,6 +4478,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
   Hält [E-66](#e-66) und [E-67](#e-67).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
+  Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
+  Der Start der Light-Checks und der Merge solcher Pull Requests durch den Hub folgen in eigenen Pull Requests hinter demselben Schalter.
   Dieser Eintrag trägt keine Kennung `E-NN` (Entscheid des Auftraggebers vom 2026-12-23, [Teil D](#teil-d--pflege) Punkt 1).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet

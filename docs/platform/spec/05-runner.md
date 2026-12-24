@@ -2712,7 +2712,8 @@ Deltas of different subscriptions are not merged.
   KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; since the ADR-080
   addendum of 2026-12-12 no log is sealed and one an older runner sealed is never sent, 13-work-vm.md §12.3),
   `runner.test_run` (one row
-  per test run, 13-work-vm.md §12.2), `runner.workvm` scope `run` and the teardown reasons `run_ended`,
+  per test run, 13-work-vm.md §12.2), `runner.test_run_files` (one row per kept archive of a run's result files,
+  ADR-2488, 13-work-vm.md §12.2c), `runner.workvm` scope `run` and the teardown reasons `run_ended`,
   `credit_exhausted`, `session_paused`.
 - Restore (request amender `contexts.restore`, also for a resume whose VM changed; the session's `vm_id` changes only
   after the guest accepted the create): first the final checkpoint of the session continued (`resume_from`, or the
