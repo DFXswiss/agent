@@ -20,8 +20,9 @@ call's wait for the lock). Printed: every call's time and, per pass, its span un
 waits to its commit and the statements it ran in that span (its owner's count, `agent_hub.http.timing.attributed`).
 
 `AGENT_HUB_E87_BEFORE=1` only labels the output as the figure before the change: this file run on the merge base's
-source, whose pass took the lock before its reads of the live builds and of the candidates. CI never sets it, and the
-file is marked `timing`, so CI does not run it; its figures of a test VM with 1 core are no measurement at the hub.
+source, whose pass took the lock before its reads of the live builds and of the candidates. CI never sets it. Marked
+`timing`, the file runs only in the job `timing` of the heavy suite platform-runner, on a manual start or in the release
+suites; its figures of a test VM with 1 core are no measurement at the hub.
 """
 
 from __future__ import annotations

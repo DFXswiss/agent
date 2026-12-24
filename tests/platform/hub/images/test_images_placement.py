@@ -767,6 +767,45 @@ def test_a_start_granted_between_plan_and_lock_keeps_the_build_off_its_device(
     assert _checked(placing, later)
 
 
+PAUSED = (
+    "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s, placement_pause_reason = 'maintenance'"
+    " WHERE id = %s RETURNING id"
+)
+"""Close a device for new sessions, as a platform operator does (`PUT /v1/platform/devices/{id}/pause`)."""
+DECERTIFIED = "UPDATE hub.device SET state = 'decertified' WHERE id = %s RETURNING id"
+"""A device that is no longer active (`load.ASSIGNED`: `d.state = 'active'`)."""
+
+
+def _closed(placing: Placing, device: Actor, how: str) -> None:
+    """Take `device` out of the workgroup's online candidates by `how`: `paused` or `decertified`."""
+    if how == "paused":
+        placing.world.rows(PAUSED, placing.hub.clock(), str(uuid7()), device.id)
+    else:
+        placing.world.rows(DECERTIFIED, device.id)
+
+
+@pytest.mark.parametrize("how", ["paused", "decertified"])
+def test_a_device_closed_between_plan_and_lock_takes_no_build(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The plan names both devices; a device paused by an operator, or no longer active, between the plan and the lock
+    - another connection, committed - is left out after the lock (`load.current` in `ranked_device` with `found`), as a
+    read of the candidates now would leave it out: the build goes to the other device, and once both are closed the
+    next build waits, marked tried."""
+    first, second = placing.devices
+    build_id = _row(placing, store.WAITING, cpus=4)
+    ran = _between_plan_and_lock(monkeypatch, lambda: _closed(placing, first, how))
+    assert placing.place() == 1
+    assert ran
+    assert placing.row(build_id)[2] == second.id
+    later = _row(placing, store.WAITING, cpus=4)
+    ran = _between_plan_and_lock(monkeypatch, lambda: _closed(placing, second, how))
+    assert placing.place() == 0
+    assert ran
+    assert placing.row(later)[:2] == ("waiting", None)
+    assert _checked(placing, later)
+
+
 def test_a_disk_promise_committed_between_plan_and_lock_is_never_overbooked(
     placing: Placing, monkeypatch: pytest.MonkeyPatch
 ) -> None:

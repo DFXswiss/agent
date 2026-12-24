@@ -465,6 +465,43 @@ def other_structural(
     return bool(row is not None and row[0])
 
 
+def current_sql(*, run: bool = False) -> str:
+    """The statement of `current`: named parameters `wg`, `ids` and `after`. The devices of `ids` that `candidates_sql`
+    still lets through as online candidates of the workgroup: assigned to it (`a.unassigned_seq` NULL), active and an
+    active member of its organization (`ASSIGNED`), connected with a heartbeat after `after`, not closed for new
+    sessions (`placement_paused_at`, ADR-075 addenda 11 and 12), and inside the conditions that do not depend on the
+    moment (`structural_sql`). Bounded by `ids` (the primary keys of `hub.wg_device`, `hub.device` and
+    `hub.device_presence`)."""
+    return (
+        "SELECT a.device_id::text"
+        + ASSIGNED
+        + " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id = ANY(%(ids)s::uuid[])"
+        " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s AND d.placement_paused_at IS NULL"
+        + structural_sql(run=run)
+    )
+
+
+def current(
+    connection: Connection,
+    wg_id: UUID | str,
+    found: list[Candidate],
+    now: datetime,
+    online_seconds: int,
+    *,
+    run: bool = False,
+) -> list[Candidate]:
+    """Of `found`, a plan of `candidates` read before the caller's placement lock, the candidates that are still online
+    candidates of the workgroup after it (`current_sql`, one statement): a device paused, retired, removed from the
+    organization, unassigned from the workgroup or disconnected between the plan and the lock is left out, as a read of
+    `candidates` now would leave it out or count it offline (`agent_hub.images.store.place_pass`)."""
+    if not found:
+        return found
+    params = {"wg": wg_id, "ids": [item.device_id for item in found], "after": online_after(now, online_seconds)}
+    kept = {str(row[0]) for row in connection.execute(current_sql(run=run), params).fetchall()}
+    return [item for item in found if item.device_id in kept]
+
+
 def candidates(
     connection: Connection,
     wg_id: UUID | str,

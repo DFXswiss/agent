@@ -70,8 +70,9 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    `_EXECUTOR_LOAD`: only a placement pass makes a build live, and a report or an order only lowers what they hold)
    and the plan of each build, its workgroup's candidates (`load.candidates`); then it takes the placement's lock
    (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) only when free and holds it only through the ranking of each
-   plan on what is promised now (the occupancy, the disk reservations, the classes, the bookings and the announced
-   feature, read again after the lock), the claim and the write of each of its at most `PLACE_LIMIT` builds to its
+   plan on what holds now (the plan's devices still online candidates of the workgroup, `load.current`, and the
+   occupancy, the disk reservations, the classes, the bookings and the announced feature, read again after the lock),
+   the claim and the write of each of its at most `PLACE_LIMIT` builds to its
    commit, so a call that appends an audit row waits for no read of the candidates. Its admission is
    atomic: a build is placed only on a device that holds fewer than `DEVICE_BUILDS` live builds and has room for the
    build's size in its own class - judged as a placed test run's target is (ADR-1776), never by the workgroup's
@@ -270,9 +271,9 @@ PLACE_LIMIT = 2
 """Waiting builds one placement pass ranks at most, those tried longest ago first; the rest wait for the next pass. The
 placement reads the scheduler's candidates of each build's workgroup before it takes the audit lock and holds that lock
 only for the ranking of the plans on what is promised now, the claims and the writes (`place_pass`), so the bound keeps
-that span to two such rankings. The timing tests of `tests/platform/hub/images/` are not run in CI; their figures of a
-test VM with 1 core are no measurement at the hub. The waiting builds that do not fit wait for the next passes, every
-30 s."""
+that span to two such rankings. The timing tests of `tests/platform/hub/images/` run only in the job `timing` of the
+heavy suite platform-runner, on a manual start or in the release suites; their figures of a test VM with 1 core are no
+measurement at the hub. The waiting builds that do not fit wait for the next passes, every 30 s."""
 
 COLUMNS = (
     "id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason, device_id, executor_id,"

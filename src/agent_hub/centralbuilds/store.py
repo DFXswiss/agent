@@ -511,8 +511,10 @@ def ranked_device(
 
     `found` (the images' placement, `agent_hub.images.store.place_pass`): the workgroup's candidates the caller read
     before it took the placement lock, without their reservations (`load.candidates` with `reserved_now` false, the
-    plan). Then the workgroup's candidates are not read again here: the plan's candidates get their occupancy, round
-    and disk reservations read now, after the lock (`load.refreshed`, as `capacity.room.pick` and
+    plan). Then the workgroup's candidates are not read again here: the plan's devices are checked against their rows
+    now, after the lock (`load.current`, one statement: a device paused, retired, unassigned or disconnected since the
+    plan is left out), the rest get their occupancy, round and disk reservations read now (`load.refreshed`, as
+    `capacity.room.pick` and
     `capacity.balance.consider` decide on a plan read before their lock), and the classes, the admission (`admits`) and
     the announced feature are read now as without it, so every promise another transaction committed between the plan
     and the lock counts. The reported figures of a candidate are the plan's: while the hub counts the image builds, a
@@ -560,8 +562,13 @@ def ranked_device(
 
     # ADR-1452: the occupancy of now, after the placement lock (the pass holds its own lock `LOCK` first, then this one,
     # in the order every pass takes them, right before its claims, `_audit_lock`; the placements run last, `_place`);
-    # a plan read before the lock (`found`) is refreshed here, never read again
-    plan = load.candidates(connection, wg_id, now, online_seconds, run=run, reads=reads) if found is None else found
+    # a plan read before the lock (`found`) is never read again: its devices are checked once against their rows now
+    # (`load.current`: still assigned, active, connected and not closed), then refreshed
+    plan = (
+        load.candidates(connection, wg_id, now, online_seconds, run=run, reads=reads)
+        if found is None
+        else load.current(connection, wg_id, found, now, online_seconds, run=run)
+    )
     listed = [
         candidate
         for candidate in load.refreshed(connection, plan, run=run, reads=reads)
