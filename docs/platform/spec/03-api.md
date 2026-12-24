@@ -6757,9 +6757,6 @@ main session is open, or the session is `stopping` with `device_short` and no pe
 sessions fails with `503 unavailable`, `detail.reason` `device_short` and `Retry-After` - nothing is stored (no
 `rejected` operation, the params event rolls back), the runner keeps the row and sends it again, and the bound of a
 cut (§4.6.5) never counts it.
-A registration takes the task's row without waiting, after the global audit lock: while another writer holds that row
-(a session's transition of the task) it fails with `503 unavailable` and `Retry-After: 1` at once, nothing is stored,
-and the runner sends it again (ADR-1191, `agent_hub.operations.register`, step 4).
 `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on
 another device with room (§4.6.2; `05-runner.md` §13), the requesting runner keeps a record of it instead of starting
 it (implementation step 4).

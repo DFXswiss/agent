@@ -32,6 +32,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.attention import store as attention
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.crypto.ids import uuid7
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, ROW_LOCK, Actor, TaskRow, audit, lock_task
@@ -133,7 +134,10 @@ def step(
     """One decision of the task (module docstring); None when nothing changed or another transaction holds the task.
     The frames of a changed attention record go to `effects`, which the caller sends after the commit. `guard` is
     whether the switch `open_pull_guard` is on: then a head the guard ordered for is its own (`facts.read`); `records`
-    whether the switch `records_decide` is on: then the reviews of the head are its review records (`facts.read`)."""
+    whether the switch `records_decide` is on: then the reviews of the head are its review records (`facts.read`).
+    The global audit lock comes before the task's row (`agent_hub.sessions.taskstate`, module docstring): the step
+    audits its decision under the row, so it never waits for the audit lock while it holds the row."""
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"
     if connection.execute(tried, (task_id,)).fetchone() is None:
         return None

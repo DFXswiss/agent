@@ -19,15 +19,13 @@ registration runs in one transaction:
    type, `requested_at`, dedupe slot, params event, local check and its error code, the hand-over's `boot_key` and
    `boot_sig`) the original decision is
    answered again with `"replayed": true`, otherwise `409 id_conflict`.
-4. The task row is locked without waiting (`taskstate.try_lock_tasks`, `ROW_LOCK SKIP LOCKED`): the registration
-   holds the audit lock already, and a session's transition locks the task first and audits afterwards, so waiting for
-   the row closed a cycle (`_held`); a row another writer holds answers `503 unavailable` with `Retry-After: 1`
-   (`agent_hub.errors.busy`), nothing is stored, and the runner sends the registration again. While the task moves
-   off a device short of room (ADR-631, no gate since ADR-1284: a release mark of one of its sessions is open, or its
-   main session is `stopping` with `device_short` and no person asked to stop it, `session.control` `stop`), the
-   registration is refused with `503 unavailable` (`detail.reason` `device_short`, `Retry-After`) and nothing is
-   stored: the runner registers it again (`agent_hub.capacity.marks.refuse_operation`). After a person's stop
-   operations are accepted. Then the checks run in the order of 03-api.md section 8.3; the first that fails decides:
+4. The task row is locked (lock order of `agent_hub.sessions.taskstate`). While the task moves off a device short of
+   room (ADR-631, no gate since ADR-1284: a release mark of one of its sessions is open, or its main session is
+   `stopping` with `device_short` and no person asked to stop it, `session.control` `stop`), the registration is
+   refused with
+   `503 unavailable` (`detail.reason` `device_short`, `Retry-After`) and nothing is stored: the runner registers it
+   again (`agent_hub.capacity.marks.refuse_operation`). After a person's stop operations are accepted. Then the checks
+   run in the order of 03-api.md section 8.3; the first that fails decides:
    - H1 the session has not ended (`stopped`/`failed`) and its task is not closed - else `denied` (`rights_denied`);
    - `local_check: "rejected"` - `rejected` with the runner's error code, without H2-H6;
    - H2 the task owner (the actor) has `wg:write` on the workgroup now - else `denied` (`rights_denied`);
@@ -228,7 +226,7 @@ child, its `session`/`task` frames and the `session.start` hint).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -261,7 +259,7 @@ from agent_hub.device.features import (
     features_and_version,
     features_of,
 )
-from agent_hub.errors import HubError, busy
+from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.features import FINDING_CLASSES, OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
@@ -311,7 +309,7 @@ from agent_hub.records import operations as todo_ops
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import TaskRow, try_lock_tasks
+from agent_hub.sessions.taskstate import TaskRow, lock_task, lock_tasks
 from agent_hub.tasks import requests
 
 LOG = logging.getLogger("agent_hub.operations.register")
@@ -831,7 +829,7 @@ def _replay(
         # a link is never made twice: the repetition answers what the first registration answered
         body["milestone"] = milestone_ops.kept(connection, operation)
     elif decision[0] == "accepted" and request.type in milestone_ops.TYPES:
-        task = _held(connection, [UUID(str(session.task_id))])[UUID(str(session.task_id))]
+        task = cast(TaskRow, lock_task(connection, session.task_id))
         person = on_behalf_of(connection, task.org_id, row[10])
         body["milestone"], notices = _milestone_work(
             connection, request, task, session=(UUID(request.session_id), session.depth), person=person, now=now
@@ -1131,7 +1129,7 @@ def _replayed_todo(
     refused = todo_ops.replay_refusal(kind, field)
     if refused is not None:
         raise refused
-    task = _held(connection, [task_id])[task_id]
+    task = cast(TaskRow, lock_task(connection, task_id))
     return todo_ops.replayed(
         connection,
         kind,
@@ -2003,23 +2001,8 @@ def _held_tasks(
         connection, request.type, request.review_record, switches=switches, org=session.org_id
     )
     own = UUID(str(session.task_id))
-    tasks = _held(connection, review.held_tasks(own, responsible))
+    tasks = lock_tasks(connection, review.held_tasks(own, responsible))
     return cast(TaskRow, tasks.get(own)), responsible
-
-
-def _held(connection: Connection, task_ids: Sequence[UUID]) -> dict[UUID, TaskRow]:
-    """The tasks held for the registration (`taskstate.ROW_LOCK`, in the order of their IDs), taken without waiting:
-    the registration holds the global audit lock by then (module docstring, step 2), and a writer that locks a task
-    first and audits afterwards (a session's transition, `agent_hub.sessions.transitions.apply`, from a push that
-    holds no audit lock) holds the row while it waits for that lock. Waiting here closed that cycle, and PostgreSQL
-    then also aborted a third request queued for the audit lock between the two (`POST /v1/device/pr-watch`, production
-    2026-12-24). A task another writer holds answers `agent_hub.errors.busy` (`503`, `Retry-After: 1`): the transaction
-    is rolled back, nothing is stored, and the runner sends the registration again (`agent_runner.operations.register`
-    retries every `5xx`)."""
-    tasks = try_lock_tasks(connection, task_ids)
-    if tasks is None:
-        raise busy()
-    return tasks
 
 
 def register(

@@ -44,6 +44,7 @@ from __future__ import annotations
 import re
 import threading
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
@@ -465,14 +466,18 @@ def write_checked(
     takes them -, then the task's row, `update`, the watchers and the areas' last steps. The answer is that of
     `update`. `actor` is the person of the request (`user`), or the hub for a rule's change, which leaves nobody out of
     the watchers' notifications."""
+    from agent_hub.boards import ranks  # noqa: PLC0415 - the boards area imports this module
     from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
     from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
 
     named = set(changes)
     trees.lock_fields(connection, changes, place)
-    # a move in the rank writes a key of the task (`task_rank_unique`): its row `FOR UPDATE` from the start
-    # (`taskstate.KEY_LOCK`), never a writer's lock that the update would upgrade while holding it
-    task = cast(TaskRow, lock_task(connection, task_id, key=trees.RANK_FIELD in named))
+    # a move in the rank writes a key of the task (`task_rank_unique`): its row `FOR UPDATE` from the start, after the
+    # audit lock and without waiting (`taskstate.KEY_ROWS`; held by another transaction: `409 conflict`, `rank`), never
+    # a writer's lock that the update would upgrade while holding it
+    key = trees.RANK_FIELD in named
+    with ranks.concurrent() if key else nullcontext():
+        task = cast(TaskRow, lock_task(connection, task_id, key=key))
     before = watched.snapshot(connection, switches, task_id)
     on = switches.enabled(WORK_MANAGEMENT)
     # the stored values the watchers' snapshot read under the row lock are the ones `update` starts from

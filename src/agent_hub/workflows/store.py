@@ -49,7 +49,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.boards import store as boards
 from agent_hub.crypto.encoding import format_time
@@ -390,7 +390,9 @@ def _move_tasks(
 
     A move tells no watcher, by design (ADR-906 sections 1 and 9): it is an administrative repoint of up to `MOVE_MAX`
     tasks per step that keeps each task's category, made by the request that changed the configuration or by the job
-    `workflows.moves`, not a status change of `PUT /v1/tasks/{task}/fields` (`agent_hub.watchers.changes`)."""
+    `workflows.moves`, not a status change of `PUT /v1/tasks/{task}/fields` (`agent_hub.watchers.changes`). The global
+    audit lock comes before the rows (`agent_hub.sessions.taskstate`, module docstring), whose audit rows follow."""
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     moved = connection.execute(
         "WITH held AS (SELECT id, status_id FROM hub.task WHERE " + where + " ORDER BY id LIMIT %s FOR NO KEY UPDATE)"
         " UPDATE hub.task t SET status_id = %s, status_at = %s FROM held WHERE t.id = held.id"

@@ -57,9 +57,13 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         decision.audit(blocked, store.BLOCKED)
         store.notify(decision, blocked)
         return
+    if not decision.try_lock:
+        # a step that waits for the audit lock takes it before the task's row (`sessions.taskstate`, module docstring)
+        connection.execute(chain.WAIT_AUDIT_LOCK, (chain.AUDIT_LOCK,))
     if not _prompt_lock(connection, order.task) or not watch._task_free(connection, order.task, write=True):
         return  # a person's prompt or another writer holds the task: the next pass wakes it
-    task = cast(TaskRow, lock_task(connection, order.task))
+    # the sweep only tries the audit lock (`placed`, below): a try never waits, so the row it holds closes no cycle
+    task = cast(TaskRow, lock_task(connection, order.task, audit_tried=decision.try_lock))
     if task.state == "closed":
         return
     watch._start(
