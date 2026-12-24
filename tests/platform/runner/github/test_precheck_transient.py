@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.github import access, commit, identity, ops, precheck, quota
+from agent_runner.github import access, commit, identity, ops, precheck, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.extensions import CheckFailed
 
@@ -82,4 +82,67 @@ def test_a_lasting_failure_is_refused_as_before(monkeypatch: pytest.MonkeyPatch,
 def test_an_organisation_that_requires_sso_is_named_and_not_held(monkeypatch: pytest.MonkeyPatch) -> None:
     refused, note = _checked(_through_access, monkeypatch, GitHubError("forbidden", status=403, sso=True))
     assert (refused.code, refused.message) == ("upstream_error", ops.SSO_REQUIRED)
+    assert not note.transient
+
+
+@pytest.mark.parametrize(
+    ("error", "expected", "transient"),
+    [
+        (GitHubError("forbidden", status=403, sso=True), ("upstream_error", ops.SSO_REQUIRED), False),
+        (GitHubError("unreachable", retryable=True), ("upstream_error", precheck.ACCESS_FAILED), True),
+        (GitHubError("unprocessable", status=422), ("upstream_error", precheck.ACCESS_FAILED), False),
+    ],
+)
+def test_the_owner_s_own_connection_holds_only_a_failure_of_the_moment(
+    monkeypatch: pytest.MonkeyPatch, error: GitHubError, expected: tuple[str, str], transient: bool
+) -> None:
+    """`verified_connection` (`github.request_connection`): `GET /user` with the owner's own record; SSO keeps its own
+    sentence and is not held, a failure of the moment is held, a lasting one refused."""
+    monkeypatch.setattr(ops, "actor_client", lambda *_args: _Failing(error))
+    refused, note = _checked(precheck.verified_connection, monkeypatch, error)
+    assert (refused.code, refused.message) == expected
+    assert note.transient is transient
+
+
+class _Opened:
+    """An identity client that opens; the block's own request fails."""
+
+    async def __aenter__(self) -> Any:
+        return self
+
+    async def __aexit__(self, *_args: object) -> None:
+        return None
+
+
+def test_a_refusal_of_a_read_inside_the_block_names_the_repository_check_s_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`access.client`: a `403` of a later read in the block is what the repository check would answer for it
+    (`reach.forbidden`, with the opened client and the repository), never held."""
+    opened = _Opened()
+    denied = GitHubError("forbidden", status=403)
+    step = CheckFailed("repo_not_accessible", message="named step")
+    calls: list[tuple[Any, object, GitHubError]] = []
+
+    def forbidden(client: Any, repo: object, error: GitHubError) -> CheckFailed:
+        calls.append((client, repo, error))
+        return step
+
+    async def read_in_block(request: Any) -> None:
+        async with access.client(request):
+            raise denied
+
+    monkeypatch.setattr(reach, "forbidden", forbidden)
+    monkeypatch.setattr(ops, "identity_client", lambda *_args: opened)
+    monkeypatch.setattr(identity, "current", lambda: SimpleNamespace(data=dict))
+    request: Any = SimpleNamespace(params={"repo": REPO}, operation=SimpleNamespace(type="github.commit"), context=None)
+    note = quota.Note()
+    token = quota.NOTE.set(note)
+    try:
+        with pytest.raises(CheckFailed) as failed:
+            asyncio.run(read_in_block(request))
+    finally:
+        quota.NOTE.reset(token)
+    assert failed.value is step
+    assert calls == [(opened, REPO, denied)]
     assert not note.transient
