@@ -23,6 +23,20 @@ const (
 	maxCores     = 1024
 )
 
+// The readings of the host the meter takes (package host); the tests replace them to reach a reading that failed or
+// lies beyond its bound. readProcesses counts the launcher account's processes by KERN_PROC_RUID (host.ProcessesOf),
+// never the whole table, which is the snapshot's alone.
+var (
+	readCPU        = host.CPU
+	readMemory     = host.MemoryBytes
+	readMemoryUsed = host.MemoryUsedBytes
+	readLoad       = host.LoadMilli
+	readVolume     = host.Volume
+	readResident   = host.OwnResident
+	readOpenFiles  = host.OpenFiles
+	readProcesses  = func(m *Meter) (int, error) { return host.ProcessesOf(m.UID) }
+)
+
 // Meter measures; it keeps the previous CPU reading for the busy share since the last report.
 type Meter struct {
 	LimaHome string
@@ -40,7 +54,7 @@ type Meter struct {
 // NewMeter takes the first CPU reading, so the first report already has a busy share.
 func NewMeter(limaHome string, uid uint32, budget *spawn.Budget, runner *lima.Runner, taker *watchdog.Taker) *Meter {
 	meter := &Meter{LimaHome: limaHome, UID: uid, Budget: budget, Lima: runner, Evidence: taker}
-	if ticks, err := host.CPU(); err == nil {
+	if ticks, err := readCPU(); err == nil {
 		meter.previous, meter.have = ticks, true
 	}
 	return meter
@@ -49,7 +63,7 @@ func NewMeter(limaHome string, uid uint32, budget *spawn.Budget, runner *lima.Ru
 func (m *Meter) cpu() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ticks, err := host.CPU()
+	ticks, err := readCPU()
 	// an unreadable or unmoved reading keeps the last busy share
 	if busy, ok := host.BusyPct(m.previous, ticks); err == nil && m.have && ok {
 		m.lastCPU = busy
@@ -66,28 +80,28 @@ func (m *Meter) Measure() (report.Capacity, report.Health) {
 	var capacity report.Capacity
 	cores, _ := host.Cores()
 	capacity.CPUCores = min(max(cores, 1), maxCores)
-	memory, _ := host.MemoryBytes()
+	memory, _ := readMemory()
 	capacity.MemoryMiB = report.MiB(memory)
 	capacity.CPUUsePct = m.cpu()
-	if used, err := host.MemoryUsedBytes(); err == nil && memory > 0 {
+	if used, err := readMemoryUsed(); err == nil && memory > 0 {
 		capacity.MemoryUsePct = host.Percent(used, memory)
 	}
-	if load, err := host.LoadMilli(); err == nil && load >= 0 {
+	if load, err := readLoad(); err == nil && load >= 0 {
 		capacity.LoadMilli = min(load, maxLoadMilli)
 	}
-	if size, free, err := host.Volume(m.LimaHome); err == nil {
+	if size, free, err := readVolume(m.LimaHome); err == nil {
 		capacity.DiskSizeMiB, capacity.DiskFreeMiB = report.MiB(size), report.MiB(free)
 	}
 	var health report.Health
-	if resident, err := host.OwnResident(); err == nil {
+	if resident, err := readResident(); err == nil {
 		health.RSSMiB = report.MiB(resident)
 	}
 	health.Threads = min(limits.Measure().Threads, maxCount)
-	if open, err := host.OpenFiles(); err == nil {
+	if open, err := readOpenFiles(); err == nil {
 		health.OpenFiles = min(open, maxCount)
 	}
 	// the launcher account's processes by KERN_PROC_RUID, never the whole table (that is the snapshot's alone)
-	if count, err := host.ProcessesOf(m.UID); err == nil {
+	if count, err := readProcesses(m); err == nil {
 		health.Processes = min(count, maxCount)
 	}
 	if m.Budget != nil {

@@ -175,15 +175,14 @@ func Parse(raw []byte, deviceID string, hubKey ed25519.PublicKey, now time.Time)
 		return nil, Schema
 	}
 	// 1. the signature, before anything else of the order is believed
-	keyID, okKey := text(object, "key_id", keyPattern)
+	_, okKey := text(object, "key_id", keyPattern)
 	sigText, okSig := text(object, "sig", sigPattern)
-	if !okKey || !okSig || keyID == "" {
+	if !okKey || !okSig {
 		return nil, Signature
 	}
-	sig, err := base64.RawURLEncoding.Strict().DecodeString(sigText)
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return nil, Signature
-	}
+	// sigPattern admits only the canonical b64u of 64 bytes: 85 characters of the alphabet and a last one whose four
+	// unused bits are zero, which the strict decoder always takes
+	sig, _ := base64.RawURLEncoding.Strict().DecodeString(sigText)
 	unsigned := map[string]any{}
 	for key, item := range object {
 		if key != "key_id" && key != "sig" {

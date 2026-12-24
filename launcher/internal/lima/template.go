@@ -49,9 +49,9 @@ func quote(text string) string {
 	return string(raw)
 }
 
-// limaArch is Lima's name of the host's architecture.
-func limaArch() string {
-	if runtime.GOARCH == "amd64" {
+// limaArch is Lima's name of the architecture goarch (Template passes the host's, runtime.GOARCH).
+func limaArch(goarch string) string {
+	if goarch == "amd64" {
 		return "x86_64"
 	}
 	return "aarch64"
@@ -70,8 +70,8 @@ func Template(spec Spec) ([]byte, error) {
 	var out strings.Builder
 	fmt.Fprintf(&out, "# %s: written by the launcher for one start (ADR-2020 section 3)\n", spec.VMID)
 	out.WriteString("vmType: vz\nos: Linux\nplain: true\n")
-	fmt.Fprintf(&out, "images:\n- location: %s\n  arch: %s\n  digest: %s\n", quote(spec.ImagePath), quote(limaArch()),
-		quote("sha256:"+spec.ImageSHA256))
+	fmt.Fprintf(&out, "images:\n- location: %s\n  arch: %s\n  digest: %s\n", quote(spec.ImagePath),
+		quote(limaArch(runtime.GOARCH)), quote("sha256:"+spec.ImageSHA256))
 	fmt.Fprintf(&out, "cpus: %d\nmemory: %s\ndisk: %s\n", spec.CPUs, quote(fmt.Sprintf("%dMiB", spec.MemoryMiB)),
 		quote(fmt.Sprintf("%dGiB", spec.DiskGiB)))
 	out.WriteString("mounts: []\n")

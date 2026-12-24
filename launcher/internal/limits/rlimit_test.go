@@ -4,8 +4,10 @@ package limits
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -103,5 +105,44 @@ func TestAnApplyTheKernelRefusesNamesTheLimit(t *testing.T) {
 	var after syscall.Rlimit
 	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &after) != nil || after.Max != nofile.Max {
 		t.Fatal("a refused limit changed")
+	}
+}
+
+// Apply stops at the first limit the kernel refuses and names it, and sets the three limits in their order, soft and
+// hard alike - on a replaced system call, so the refusal of every limit runs on every machine and account.
+func TestApplyStopsAtTheFirstRefusedLimitAndNamesIt(t *testing.T) {
+	old := setrlimit
+	t.Cleanup(func() { setrlimit = old })
+	figures := Figures{Processes: 100, Files: 200, Core: 0}
+	for refused, name := range []string{"RLIMIT_NPROC", "RLIMIT_NOFILE", "RLIMIT_CORE"} {
+		asked := 0
+		setrlimit = func(int, *syscall.Rlimit) error {
+			asked++
+			if asked == refused+1 {
+				return syscall.EPERM
+			}
+			return nil
+		}
+		err := Apply(figures)
+		if !errors.Is(err, syscall.EPERM) || !strings.Contains(err.Error(), name) || asked != refused+1 {
+			t.Fatalf("refusing %s: %v after %d calls", name, err, asked)
+		}
+	}
+	type call struct {
+		resource int
+		value    syscall.Rlimit
+	}
+	var calls []call
+	setrlimit = func(resource int, value *syscall.Rlimit) error {
+		calls = append(calls, call{resource, *value})
+		return nil
+	}
+	want := []call{
+		{rlimitNproc, syscall.Rlimit{Cur: 100, Max: 100}},
+		{syscall.RLIMIT_NOFILE, syscall.Rlimit{Cur: 200, Max: 200}},
+		{syscall.RLIMIT_CORE, syscall.Rlimit{}},
+	}
+	if err := Apply(figures); err != nil || !slices.Equal(calls, want) {
+		t.Fatalf("%v %+v", err, calls)
 	}
 }

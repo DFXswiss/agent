@@ -242,6 +242,10 @@ func TestARecordWhoseInspectionOrKillFailedStays(t *testing.T) {
 	if Reap(dir) != 1 || len(records(t, dir)) != 1 {
 		t.Fatal("the record was not settled once the kill worked; the unreadable one must stay")
 	}
+	// a record that cannot be opened (gone since the directory was read) is left for the next start, nothing is killed
+	if reap(filepath.Join(dir, "call-7.group")) || len(records(t, dir)) != 1 {
+		t.Fatal("a record that cannot be opened was counted, or the other one went")
+	}
 }
 
 // A record that is a link - also to a valid record of a living group -, a FIFO or a file beyond maxRecord (also one

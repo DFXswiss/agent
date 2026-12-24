@@ -63,11 +63,14 @@ func (f Figures) resources() []struct {
 	}
 }
 
+// setrlimit is the system call of Apply; the tests replace it to refuse a limit.
+var setrlimit = syscall.Setrlimit
+
 // Apply lowers the three limits, soft and hard alike.
 func Apply(f Figures) error {
 	for _, limit := range f.resources() {
 		value := syscall.Rlimit{Cur: limit.value, Max: limit.value}
-		if err := syscall.Setrlimit(limit.resource, &value); err != nil {
+		if err := setrlimit(limit.resource, &value); err != nil {
 			return fmt.Errorf("limits: setrlimit %s %d: %w", limit.name, limit.value, err)
 		}
 	}

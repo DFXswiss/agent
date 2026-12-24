@@ -11,9 +11,11 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +97,7 @@ func TestAnAnswerTheLauncherMustNotBelieveIsAnError(t *testing.T) {
 		{"a signature that is no b64u of 64 bytes", answer{status: 200, body: `{}`, sig: "AAAA"}},
 		{"a signature of another key", answer{status: 200, body: `{}`, signer: stranger}},
 		{"a time outside the window", answer{status: 200, body: `{}`, hubTime: "2000-01-01T00:00:00Z"}},
+		{"a time ahead of the window", answer{status: 200, body: `{}`, hubTime: "2100-01-01T00:00:00Z"}},
 		{"an answer too large", answer{status: 200, body: strings.Repeat("x", MaxAnswer+1)}},
 		{"a status that is neither success nor refusal", answer{status: 304, body: ``}},
 		{"a body that is no JSON", answer{status: 200, body: `not json`}},
@@ -209,5 +212,50 @@ func TestAnImageFetchThatCannotBeBuiltOrIsCutIsAnError(t *testing.T) {
 	server.Close()
 	if _, err := client.Fetch(context.Background(), server.URL+"/x", &out, 10, time.Second); err == nil {
 		t.Fatal("a closed executor answered")
+	}
+}
+
+// A signed 2xx answer the caller reads no value of is taken; a signed answer whose body breaks off before the length it
+// announced is an error of the call, never an answer, though its bytes, whole, would be a valid answer.
+func TestACutAnswerIsAnErrorAndAnAnswerWithoutAValueIsTaken(t *testing.T) {
+	client, double, _ := answeringClient(t)
+	double.next = answer{status: 200, body: `{}`}
+	if err := client.Call(context.Background(), "GET", "/v1/device/launcher/orders", nil, nil); err != nil {
+		t.Fatalf("a signed answer without a value to read gave %v", err)
+	}
+	double.next = answer{status: 200, body: `{}`, length: "100"}
+	var into map[string]any
+	err := client.Call(context.Background(), "GET", "/v1/device/launcher/orders", nil, &into)
+	var refusal *Refusal
+	if err == nil || errors.Is(err, ErrUnsigned) || errors.As(err, &refusal) || into != nil {
+		t.Fatalf("a cut answer gave %v %v", err, into)
+	}
+}
+
+// An image address whose host is empty is refused by the rule of an origin (config.Origin), and an address whose host
+// the rule takes but which cannot be built again once the rule decoded its percent sign is refused before any
+// connection.
+func TestAnImageAddressOfNoHostOrOfAHostThatCannotBeBuiltIsRefused(t *testing.T) {
+	client, _, _ := answeringClient(t)
+	var out bytes.Buffer
+	_, err := client.Fetch(context.Background(), "https://:8443/x", &out, 10, time.Second)
+	if err == nil || err.Error() != "has no host" {
+		t.Fatalf("an address without a host gave %v", err)
+	}
+	_, err = client.Fetch(context.Background(), "https://a%2525zz/x", &out, 10, time.Second)
+	var parse *url.Error
+	if !errors.As(err, &parse) || parse.Op != "parse" || parse.URL != "https://a%zz/x" || out.Len() != 0 {
+		t.Fatalf("an address that cannot be built again gave %v", err)
+	}
+}
+
+// The roots of a CA file are its certificates.
+func TestTheRootsAreTheCertificatesOfTheCAFile(t *testing.T) {
+	_, _, server := answeringClient(t)
+	roots, err := Roots(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+	want := x509.NewCertPool()
+	want.AddCert(server.Certificate())
+	if err != nil || !roots.Equal(want) {
+		t.Fatalf("the roots %v", err)
 	}
 }

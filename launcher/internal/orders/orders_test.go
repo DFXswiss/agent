@@ -88,7 +88,8 @@ func TestTheHubsSignedOrdersAreAccepted(t *testing.T) {
 	}
 	if start.Kind != "start" || start.Start.VMID != "vm-0000abcd" || start.Start.CPUs != 2 || start.Start.MemoryMiB != 4096 ||
 		start.Start.DiskGiB != 40 || start.Start.Image.Size != 1048576 || start.Start.Image.SHA256 != strings.Repeat("ab", 32) ||
-		!strings.HasPrefix(decode(t, start.Start.BootB64u), "#cloud-config\n") || start.ID != ID(f.raw["start"]) {
+		!strings.HasPrefix(decode(t, start.Start.BootB64u), "#cloud-config\n") || start.ID != ID(f.raw["start"]) ||
+		start.Target() != "vm-0000abcd" {
 		t.Fatalf("start read as %+v", start.Start)
 	}
 	// the reserve is the one the hub signed, applied as it is
@@ -187,6 +188,10 @@ func TestAnOrderOutsideTheSchemaIsRefusedSchemaEvenWhenSigned(t *testing.T) {
 	params := func(edit func(map[string]any)) func(map[string]any) {
 		return func(o map[string]any) { edit(o["params"].(map[string]any)) }
 	}
+	renamed := func(o map[string]any) {
+		o["created"] = o["created_at"]
+		delete(o, "created_at")
+	}
 	cases := map[string]struct {
 		name string
 		edit func(map[string]any)
@@ -212,6 +217,9 @@ func TestAnOrderOutsideTheSchemaIsRefusedSchemaEvenWhenSigned(t *testing.T) {
 		"bad time":       {"stop", func(o map[string]any) { o["created_at"] = "2026-12-23T12:00:00Z" }},
 		"other schema":   {"stop", func(o map[string]any) { o["schema"] = "launcher-order/v2" }},
 		"kind no string": {"stop", func(o map[string]any) { o["kind"] = json.Number("1") }},
+		"renamed field":  {"stop", renamed},
+		"no such day":    {"stop", func(o map[string]any) { o["created_at"] = "2026-02-30T12:00:00.000Z" }},
+		"boot empty":     {"start", params(func(p map[string]any) { p["boot"] = "" })},
 	}
 	for label, c := range cases {
 		raw := f.resign(t, c.name, c.edit)
@@ -222,7 +230,7 @@ func TestAnOrderOutsideTheSchemaIsRefusedSchemaEvenWhenSigned(t *testing.T) {
 	if _, fault := Parse([]byte(`{"id":"x","id":"y"}`), f.file.DeviceID, f.key, f.now); fault != Schema {
 		t.Fatalf("a repeated key gave %q", fault)
 	}
-	if ID([]byte(`[1]`)) != "" || ID([]byte(`{"id":"not-a-uuid"}`)) != "" {
+	if ID([]byte(`[1]`)) != "" || ID([]byte(`{"id":"not-a-uuid"}`)) != "" || ID([]byte(`{`)) != "" {
 		t.Fatal("an order without a valid ID must have none")
 	}
 	if !ValidID("0193002d-0000-7000-8000-000000000042") || ValidID("0193002d-0000-4000-8000-000000000042") || ValidID("") {
@@ -244,7 +252,8 @@ func TestCanonicalJSONMatchesTheHubs(t *testing.T) {
 	if err != nil || string(got) != `{"a":"x\"y\\z/<>&","b":1,"c":[true,null,-5],"d":{}}` {
 		t.Fatalf("%s %v", got, err)
 	}
-	for _, malformed := range []string{`{"a":1`, `[1`, `{1:2}`, `[[[[[[[[[[1]]]]]]]]]]`, `{} {}`, `[1,]`, ``} {
+	for _, malformed := range []string{`{"a":1`, `[1`, `{1:2}`, `[[[[[[[[[[1]]]]]]]]]]`, `{} {}`, `[1,]`, ``,
+		`{"a":[1,]}`} {
 		if _, err := decodeStrict([]byte(malformed)); err == nil {
 			t.Errorf("%q was read", malformed)
 		}

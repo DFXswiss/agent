@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -182,6 +183,9 @@ func TestALeaderThatEndsLeavesNoMemberOfItsGroup(t *testing.T) {
 	var unsettled *Unsettled
 	if !errors.Is(err, ErrLingered) || !errors.As(err, &unsettled) || text != "left" {
 		t.Fatalf("a leader whose group lives on gave %q %v", text, err)
+	}
+	if err.Error() != ErrLingered.Error() {
+		t.Fatalf("an unsettled call is not named by its own error: %q", err.Error())
 	}
 	select {
 	case <-unsettled.Settled:
@@ -465,6 +469,10 @@ func TestAnErrorOfTheWaitThatIsNoExitIsAFailure(t *testing.T) {
 	if !errors.As(err, &failed) || failed.Exit != -1 || failed.Tail != "partial output copying the output failed" {
 		t.Fatalf("%v", err)
 	}
+	// limactl ended with 0 while a child it left held the output open past WaitDelay: a success with its output
+	if text, err := (&Runner{}).ended(exec.ErrWaitDelay, output); text != "partial output" || err != nil {
+		t.Fatalf("a wait cut by WaitDelay gave %q %v", text, err)
+	}
 }
 
 func TestAFailedCallGivesItsExitAndTail(t *testing.T) {
@@ -474,6 +482,9 @@ func TestAFailedCallGivesItsExitAndTail(t *testing.T) {
 	var failed *Failed
 	if !errors.As(err, &failed) || failed.Exit != 3 || !strings.Contains(failed.Tail, "already exists") {
 		t.Fatalf("%v %q", err, text)
+	}
+	if failed.Error() != "lima: limactl ended with 3" {
+		t.Fatalf("a failed call is named %q", failed.Error())
 	}
 	if tail := TailOf(err, text); tail == nil || *tail != failed.Tail {
 		t.Fatal("the tail of the result")
@@ -582,5 +593,71 @@ func TestTheTemplateCarriesExactlyTheOrder(t *testing.T) {
 		DiskGiB: 1, Network: "user", BootB64u: "not b64u\"\n- mode: system"}
 	if _, err := Template(bad); err == nil {
 		t.Fatal("boot text outside b64u reached the template")
+	}
+	if !strings.Contains(text, "  arch: \""+limaArch(runtime.GOARCH)+"\"\n") {
+		t.Fatalf("the template names another architecture than the host's:\n%s", text)
+	}
+	// a lima.yaml without the launcher's disk line, or with one that names no size of GiB, gives none
+	for _, other := range []string{"cpus: 2\n", "disk: \"40MiB\"\n", "disk: \"0GiB\"\n"} {
+		if size, ok := DiskGiB([]byte(other)); ok || size != 0 {
+			t.Fatalf("the disk of %q read as %d", other, size)
+		}
+	}
+}
+
+// Lima names the architectures of Go by its own names: amd64 is x86_64, and the arm64 of a Mac is aarch64.
+func TestTheArchitectureIsLimasName(t *testing.T) {
+	if limaArch("amd64") != "x86_64" || limaArch("arm64") != "aarch64" {
+		t.Fatalf("amd64 is %q, arm64 %q", limaArch("amd64"), limaArch("arm64"))
+	}
+}
+
+// A start launch hands over after the deadline (awaitStart): one that waits before the bound ends is taken, as is one
+// that waits when the bound ends (startNow); none is taken where none was handed over. The channels decide alone: a
+// bound that never ends (nil) and one that ended (closed) leave no choice to the scheduler.
+func TestAStartHandedOverAfterTheDeadlineIsTakenUntilItsBound(t *testing.T) {
+	started := make(chan begun, 1)
+	started <- begun{group: 7}
+	if start, ok := lateStart(started, nil); !ok || start.group != 7 {
+		t.Fatalf("a start before the bound ended: %+v %v", start, ok)
+	}
+	ended := make(chan time.Time)
+	close(ended)
+	if start, ok := lateStart(started, ended); ok {
+		t.Fatalf("a start was taken where none was handed over: %+v", start)
+	}
+	started <- begun{group: 8}
+	if start, ok := startNow(started); !ok || start.group != 8 {
+		t.Fatalf("a start that waits when the bound ended: %+v %v", start, ok)
+	}
+}
+
+// The end of a leader that Run takes after the call's deadline ended (its select found both ready) is a deadline
+// failure, counted with its evidence, also for a leader that ended with 0: errUnended when its group was not confirmed
+// gone, ErrDeadline when it was. Within the deadline the same end is the leader's own result.
+func TestALateLeaderIsADeadlineFailure(t *testing.T) {
+	r, deadlines := runner("/nonexistent/limactl")
+	output := &tail{}
+	output.Write([]byte("late"))
+	settled := make(chan struct{})
+	close(settled)
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	text, err := r.outcome(ended, finished{gone: true}, output, settled)
+	if text != "late" || !errors.Is(err, ErrDeadline) || errors.Is(err, errUnended) {
+		t.Fatalf("a late leader whose group is gone gave %q %v", text, err)
+	}
+	if _, err := r.outcome(ended, finished{}, output, settled); !errors.Is(err, errUnended) {
+		t.Fatalf("a late leader whose group lives on gave %v", err)
+	}
+	if r.Deadlines() != 2 || deadlines.Load() != 2 {
+		t.Fatalf("%d deadlines counted, %d snapshots", r.Deadlines(), deadlines.Load())
+	}
+	text, err = r.outcome(context.Background(), finished{gone: true}, output, settled)
+	if text != "late" || err != nil {
+		t.Fatalf("a leader within the deadline gave %q %v", text, err)
+	}
+	if r.Deadlines() != 2 {
+		t.Fatal("a leader within the deadline was counted as a deadline")
 	}
 }

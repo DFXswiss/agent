@@ -164,10 +164,9 @@ func TestAStartWithinTheHoldWaitsAndAStartBeyondABoundIsRefusedAtOnce(t *testing
 	if _, err := budget.Wait(ctx); err != nil {
 		t.Fatalf("a start after the hold was refused: %v", err)
 	}
-	short, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
-	defer cancel()
-	held := NewHeld(nil, hold)
-	if _, err := held.Wait(short); !errors.Is(err, ErrEnded) {
+	// a context that ends while its start waits for a hold of an hour: the wait ends with it, not with the hold
+	held := NewHeld(nil, time.Hour)
+	if _, err := held.Wait(&endingContext{Context: ctx, done: make(chan struct{})}); !errors.Is(err, ErrEnded) {
 		t.Fatalf("a start whose deadline ended within the hold was admitted: %v", err)
 	}
 	if running, minute, refusals := held.Counts(); running != 0 || minute != 0 || refusals != 0 {
@@ -178,12 +177,32 @@ func TestAStartWithinTheHoldWaitsAndAStartBeyondABoundIsRefusedAtOnce(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	began = time.Now()
-	if _, err := one.Wait(ctx); !errors.Is(err, ErrBudget) || time.Since(began) >= hold/2 {
-		t.Fatalf("a start beyond the bound: %v after %v", err, time.Since(began))
+	// a hold of an hour would keep a start that waits: the refusal beyond the bound comes before any wait
+	one.hold = time.Hour
+	if _, err := one.Wait(ctx); !errors.Is(err, ErrBudget) {
+		t.Fatalf("a start beyond the bound: %v", err)
 	}
 	running()
 }
+
+// endingContext is a context that ends while Wait waits: its first look (Err) finds it running and ends it, so Done is
+// closed before Wait's select and every later look finds it ended.
+type endingContext struct {
+	context.Context
+	done   chan struct{}
+	looked bool
+}
+
+func (c *endingContext) Err() error {
+	if !c.looked {
+		c.looked = true
+		close(c.done)
+		return nil
+	}
+	return context.Canceled
+}
+
+func (c *endingContext) Done() <-chan struct{} { return c.done }
 
 // A start whose context ended before the call is never admitted, also when the hold is over and a place is free: it
 // is ErrEnded, not a refusal of the budget, and nothing is counted.

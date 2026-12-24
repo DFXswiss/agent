@@ -2,8 +2,9 @@ package main
 
 // The wiring after the drop (launch, run): the configuration, the limits and each exit code of a failed start, and a
 // launcher that runs until its context ends, reaping what its predecessor left first. main itself is the drop and the
-// call of launch with the fixed path and limits.Apply: its exit on a failed drop runs here in a child process; the drop
-// itself runs only as root (identity/drop_test.go), the kernel limits are limits/rlimit_test.go.
+// call of launch with the fixed path and limits.Apply: its exit on a failed drop and, as root, its way after a
+// successful drop run here in child processes; the drop itself is identity/drop_test.go, the kernel limits are
+// limits/rlimit_test.go.
 
 import (
 	"bytes"
@@ -87,6 +88,40 @@ func TestMainExitsWithExitIdentityWhenTheDropFails(t *testing.T) {
 	}
 	if !strings.HasPrefix(stderr.String(), "agent-launcher: identity: setgroups: ") {
 		t.Fatalf("main did not name the failed drop: %q", stderr.String())
+	}
+}
+
+const rootChild = "LAUNCHER_MAIN_ROOT_CHILD"
+
+// main's own way after a successful drop: as root the child drops to the launcher account (config.UID, config.GID)
+// and runs launch with config.Path; without the configuration of a device there, main ends with exitConfig and names
+// no failed drop. The drop needs root: make launcher-check runs this test once more as root (scripts/launcher/check.sh),
+// as it runs TestDropAsRoot; as another user it skips.
+func TestMainAsRootDropsAndExitsWithoutAConfiguration(t *testing.T) {
+	if os.Getenv(rootChild) != "" {
+		main()
+		return
+	}
+	if os.Getuid() != 0 {
+		t.Skip("the drop needs root: make launcher-check runs this test as root")
+	}
+	if _, err := os.Stat(config.Path); err == nil {
+		t.Skip("this machine holds a launcher configuration: main would start the launcher")
+	}
+	command := exec.Command(os.Args[0], "-test.run=^TestMainAsRootDropsAndExitsWithoutAConfiguration$")
+	command.Env = append(os.Environ(), rootChild+"=1")
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	err := command.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatalf("main ended with %v, not an exit code\n%s", err, stderr.String())
+	}
+	if exit.ExitCode() != exitConfig {
+		t.Fatalf("main exited %d, not %d\n%s", exit.ExitCode(), exitConfig, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("main named a failed drop: %q", stderr.String())
 	}
 }
 

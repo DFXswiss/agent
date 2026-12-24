@@ -28,6 +28,12 @@ const TempPrefix = ".whole-"
 // rename is os.Rename; the tests replace it to reach a replacement that failed at its last step.
 var rename = os.Rename
 
+// syncFile is (*os.File).Sync; the tests replace it to reach a replacement whose data did not reach the disk.
+var syncFile = (*os.File).Sync
+
+// stat is (*os.File).Stat; the tests replace it to reach a failed inspection and a file that changed after it.
+var stat = (*os.File).Stat
+
 // Write replaces the file at path with data (mode 0600) through a temporary file beside it; on any failure the
 // temporary file goes and the file at path stays as it was.
 func Write(path string, data []byte) error {
@@ -37,7 +43,7 @@ func Write(path string, data []byte) error {
 	}
 	temp := file.Name()
 	_, writeErr := file.Write(data)
-	syncErr := file.Sync()
+	syncErr := syncFile(file)
 	closeErr := file.Close()
 	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
 		_ = os.Remove(temp)
@@ -67,7 +73,7 @@ func Open(path string) (*os.File, os.FileInfo, error) {
 		return nil, nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
 	file := os.NewFile(uintptr(fd), path)
-	info, err := file.Stat()
+	info, err := stat(file)
 	if err != nil {
 		_ = file.Close()
 		return nil, nil, err

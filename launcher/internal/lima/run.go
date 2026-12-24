@@ -239,18 +239,7 @@ func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string)
 	}
 	select {
 	case end := <-done:
-		if ctx.Err() == nil {
-			// the leader ended within the deadline and launch settled its group: whatever it left there is no part
-			// of a finished call (Lima's host agent leads a group of its own)
-			text, err := r.ended(end.err, output)
-			if err == nil && !end.gone {
-				err = ErrLingered
-			}
-			return text, settledOr(err, settled)
-		}
-		// the leader ended, but only after the deadline: the call ran into it
-		r.expired()
-		return output.String(), settledOr(deadlineError(end, true), settled)
+		return r.outcome(ctx, end, output, settled)
 	case <-ctx.Done():
 	}
 	// the deadline: the whole group of the call, limactl and every child it started in its group
@@ -258,6 +247,24 @@ func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string)
 	r.expired()
 	end, ended := awaitEnd(done)
 	return output.String(), settledOr(deadlineError(end, ended), settled)
+}
+
+// outcome is the result of a call whose leader ended (end) and whose group launch settled. Within the deadline it is
+// the leader's own, a failure (ErrLingered) when the group was not confirmed gone; a leader that Run takes only after
+// the deadline ended (its select found both ready) ran into it and is a deadline failure.
+func (r *Runner) outcome(ctx context.Context, end finished, output *tail, settled chan struct{}) (string, error) {
+	if ctx.Err() == nil {
+		// the leader ended within the deadline and launch settled its group: whatever it left there is no part of a
+		// finished call (Lima's host agent leads a group of its own)
+		text, err := r.ended(end.err, output)
+		if err == nil && !end.gone {
+			err = ErrLingered
+		}
+		return text, settledOr(err, settled)
+	}
+	// the leader ended, but only after the deadline: the call ran into it
+	r.expired()
+	return output.String(), settledOr(deadlineError(end, true), settled)
 }
 
 // settledOr is err for a call whose group launch confirmed gone (settled is closed), else err as an *Unsettled; a call
@@ -321,12 +328,21 @@ func awaitStart(ctx context.Context, started <-chan begun) (begun, bool) {
 	}
 	timer := time.NewTimer(endLimit)
 	defer timer.Stop()
+	return lateStart(started, timer.C)
+}
+
+// lateStart is a start launch hands over after the deadline: before limit ends, or at the same moment (startNow).
+func lateStart(started <-chan begun, limit <-chan time.Time) (begun, bool) {
 	select {
 	case start := <-started:
 		return start, true
-	case <-timer.C:
+	case <-limit:
 	}
-	// a start handed over at the same moment as the timer is still taken
+	return startNow(started)
+}
+
+// startNow is a start that was handed over already; false when none waits.
+func startNow(started <-chan begun) (begun, bool) {
 	select {
 	case start := <-started:
 		return start, true

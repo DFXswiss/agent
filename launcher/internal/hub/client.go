@@ -84,10 +84,8 @@ func retryAfter(header http.Header) time.Duration {
 	if len(value) > 9 {
 		return RetryAfterMax
 	}
-	seconds, err := strconv.ParseInt(value, 10, 64)
-	if err != nil {
-		return 0
-	}
+	// one to nine ASCII digits always parse as an int64
+	seconds, _ := strconv.ParseInt(value, 10, 64)
 	return min(max(time.Duration(seconds)*time.Second, time.Second), RetryAfterMax)
 }
 

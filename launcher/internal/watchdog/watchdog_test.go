@@ -131,6 +131,43 @@ func TestTheDefaultClockIsMonotonic(t *testing.T) {
 	}
 }
 
+// A watchdog whose context ended stops without a look and ends nothing: its tick of an hour never comes, so only the
+// end of the context can end Run.
+func TestAWatchdogStopsWhenItsContextEnds(t *testing.T) {
+	w := New(nil)
+	w.Tick = time.Hour
+	exited := false
+	w.Exit = func(int) { exited = true }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w.Run(ctx)
+	if exited {
+		t.Fatal("a watchdog whose context ended ended the process")
+	}
+}
+
+// A look that finds the beat within the limit looks again at the next tick; a look that finds it at the limit ends the
+// process. The clock counts the looks, so the order of the looks decides alone, not their time.
+func TestAWatchdogLooksAgainWhileTheBeatIsWithinTheLimit(t *testing.T) {
+	w := New(nil)
+	w.Tick = time.Millisecond
+	var looks atomic.Int32
+	w.Clock = func() time.Duration {
+		// the beat below and the first look find no time passed, the second look the whole limit
+		if looks.Add(1) < 3 {
+			return 0
+		}
+		return w.Limit
+	}
+	w.Beat()
+	code := 0
+	w.Exit = func(exit int) { code = exit }
+	w.Run(context.Background())
+	if code != ExitCode || looks.Load() != 3 {
+		t.Fatalf("exit %d after %d readings of the clock", code, looks.Load())
+	}
+}
+
 const stallChild = "LAUNCHER_STALL_CHILD"
 
 // The real exit: a process whose main loop stops beating ends itself with ExitCode while its main goroutine is still

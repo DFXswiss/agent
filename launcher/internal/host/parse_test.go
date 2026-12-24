@@ -45,6 +45,9 @@ func TestTheProcessTableIsReadAtTheOffsetsOfKinfoProc(t *testing.T) {
 	if _, err := startOfKinfo(nil); !errors.Is(err, ErrNoProcess) {
 		t.Fatalf("an empty answer gave %v", err)
 	}
+	if table := parseProcs(nil); len(table) != 0 {
+		t.Fatalf("an empty table gave %+v", table)
+	}
 }
 
 func TestReadPaddedPadsTheDroppedNulAndReadsAgainAfterAFailure(t *testing.T) {
@@ -66,6 +69,10 @@ func TestReadPaddedPadsTheDroppedNulAndReadsAgainAfterAFailure(t *testing.T) {
 	failing := func(string) (string, error) { return "", syscall.EINVAL }
 	if _, err := readPadded(failing, "x", 4); !errors.Is(err, syscall.EINVAL) {
 		t.Fatalf("three failures gave %v", err)
+	}
+	whole := func(string) (string, error) { return "\x01\x00\x00\x01", nil }
+	if got, err := readPadded(whole, "x", 4); err != nil || string(got) != "\x01\x00\x00\x01" {
+		t.Fatalf("a whole value gave %v %v", got, err)
 	}
 }
 

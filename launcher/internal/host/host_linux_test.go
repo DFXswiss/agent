@@ -45,6 +45,11 @@ func TestTheReadersOfASyntheticProc(t *testing.T) {
 		"4/status", "Uid:\t470\t470\n",
 		"5/stat", "5 (x)"+stat20,
 		"5/status", "Uid:\tx\t470\n",
+		"7/stat", "7 (x)"+stat20,
+		"7/status", "Uid:\t470\n",
+		"8/stat", "8 )x("+stat20,
+		"8/status", "Uid:\t471\t471\n",
+		"9/status", "Uid:\t471\t471\n",
 		"self/status", "VmRSS:\t2048 kB\n",
 		"sys/fs/file-nr", "123 0 9000\n",
 		"sys/fs/file-max", "9000\n",
@@ -74,6 +79,9 @@ func TestTheReadersOfASyntheticProc(t *testing.T) {
 		t.Fatalf("%+v", proc)
 	}
 	if count, err := ProcessesOf(470); err != nil || count != 3 {
+		t.Fatalf("%d %v", count, err)
+	}
+	if count, err := ProcessesOf(471); err != nil || count != 2 {
 		t.Fatalf("%d %v", count, err)
 	}
 	if start, err := StartTime(1); err != nil || start != "500" {
@@ -123,6 +131,16 @@ func TestTheReadersRefuseWhatTheyCannotRead(t *testing.T) {
 	}
 	if _, err := OwnResident(); err == nil {
 		t.Fatal("a VmRSS that is no number")
+	}
+	tree(t, "stat", "intr 1 2 3 4 5 6\n", "loadavg", "x 0.40 0.30 1/100 42\n", "self/status", "VmRSS:\n")
+	if _, err := CPU(); err == nil {
+		t.Fatal("a long first line that is no cpu line")
+	}
+	if _, err := LoadMilli(); err == nil {
+		t.Fatal("a load that is no number")
+	}
+	if _, err := OwnResident(); err == nil {
+		t.Fatal("a VmRSS without a value")
 	}
 	// nothing of the tree is there
 	tree(t)

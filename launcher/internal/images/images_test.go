@@ -436,8 +436,8 @@ func TestADeleteOfAnImageAStartUsesWaitsAndNeverRemovesIt(t *testing.T) {
 }
 
 // A delete whose deadline ended removes nothing, also an image no start holds: one whose context ended before it
-// began (tried many times, since a select picks either of two ready cases), and one whose deadline ends while it waits
-// for the digest's place; each fails ErrInUse, the image stays, and nothing of the digest stays taken.
+// began (lock looks at it before its select), and one whose deadline ends while it waits for the digest's place; each
+// fails ErrInUse, the image stays, and nothing of the digest stays taken.
 func TestADeleteWhoseDeadlineEndedRemovesNoImage(t *testing.T) {
 	body := []byte("the image")
 	s, _ := store(t, body, 1<<40)
@@ -447,10 +447,8 @@ func TestADeleteWhoseDeadlineEndedRemovesNoImage(t *testing.T) {
 	}
 	ended, stop := context.WithCancel(context.Background())
 	stop()
-	for i := 0; i < 100; i++ {
-		if err := s.Delete(ended, sum(body)); !errors.Is(err, ErrInUse) || !errors.Is(err, context.Canceled) {
-			t.Fatalf("a delete after its deadline gave %v", err)
-		}
+	if err := s.Delete(ended, sum(body)); !errors.Is(err, ErrInUse) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a delete after its deadline gave %v", err)
 	}
 	if _, err := os.Stat(path); err != nil || s.Tracked() != 0 {
 		t.Fatalf("a delete after its deadline removed the image or kept its state: %v, %d", err, s.Tracked())
@@ -632,5 +630,147 @@ func TestSimultaneousDownloadsReserveTheirRoom(t *testing.T) {
 	}
 	if _, err := ensure(s, sum(second), int64(len(second)), address, time.Minute); err != nil || s.Reserved() != 0 {
 		t.Fatalf("the second fetch after the first: %v, %d reserved", err, s.Reserved())
+	}
+}
+
+// steered is a context a test ends at an exact look: the first alive calls of Err find it alive and every later one
+// ended. Its Done never becomes ready and first runs onDone with the number of its call: a select evaluates its
+// channels before it picks a case, so onDone runs right before the select that called Done picks one.
+type steered struct {
+	context.Context
+	alive  int
+	looks  int
+	dones  int
+	onDone func(call int)
+}
+
+func (c *steered) Err() error {
+	c.looks++
+	if c.looks > c.alive {
+		return context.Canceled
+	}
+	return nil
+}
+
+func (c *steered) Done() <-chan struct{} {
+	c.dones++
+	if c.onDone != nil {
+		c.onDone(c.dones)
+	}
+	return nil
+}
+
+// A delete whose context ends at one of its looks after the admission removes nothing and gives back what it took:
+// right after it took the digest's place (lock), at the first look of the wait for the starts (idle) and right before
+// the removal (Delete). Each case ends at exactly its look, without a wait and without two ready cases of a select.
+func TestADeleteWhoseContextEndsAtEachLookRemovesNoImage(t *testing.T) {
+	body := []byte("the image")
+	s, _ := store(t, body, 1<<40)
+	path, err := ensure(s, sum(body), int64(len(body)), address, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name  string
+		alive int
+	}{
+		{"after the place was taken", 1},
+		{"at the first look of the wait", 2},
+		{"right before the removal", 3},
+	} {
+		ctx := &steered{Context: context.Background(), alive: c.alive}
+		if err := s.Delete(ctx, sum(body)); !errors.Is(err, ErrInUse) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if ctx.looks != c.alive+1 {
+			t.Fatalf("%s: the delete ended after %d looks, not at look %d", c.name, ctx.looks, c.alive+1)
+		}
+		if _, err := os.Stat(path); err != nil || s.Tracked() != 0 {
+			t.Fatalf("%s: the image was removed or its state kept: %v, %d tracked", c.name, err, s.Tracked())
+		}
+	}
+	// a context alive at every look removes it: two looks of the admission, one of the wait, one before the removal
+	live := &steered{Context: context.Background(), alive: 4}
+	if err := s.Delete(live, sum(body)); err != nil || live.looks != 4 {
+		t.Fatalf("a delete with its context alive: %v after %d looks", err, live.looks)
+	}
+	if _, err := os.Stat(path); err == nil || s.Tracked() != 0 {
+		t.Fatal("the image stayed after its delete, or its state")
+	}
+}
+
+// A delete waits for a start that holds the image, and the start lets go right before the wait's select picks a case
+// (the second Done: the first is the admission's select): the wait wakes by the release, looks again, finds no start
+// and the delete removes the image - no deadline, no sleep and no race decide it.
+func TestADeleteWakesWhenTheStartItWaitsForLetsGo(t *testing.T) {
+	body := []byte("the image")
+	s, _ := store(t, body, 1<<40)
+	path, release, err := s.Ensure(context.Background(), sum(body), int64(len(body)), orderReserve, address, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := &steered{Context: context.Background(), alive: 5, onDone: func(call int) {
+		if call == 2 {
+			release()
+		}
+	}}
+	if err := s.Delete(ctx, sum(body)); err != nil {
+		t.Fatalf("the delete after the start let go: %v", err)
+	}
+	// two looks of the admission, two of the wait (before and after the release), one before the removal
+	if ctx.dones != 2 || ctx.looks != 5 {
+		t.Fatalf("%d selects and %d looks: the wait did not wake by the release", ctx.dones, ctx.looks)
+	}
+	if _, err := os.Stat(path); err == nil || s.Tracked() != 0 {
+		t.Fatal("the image stayed after its delete, or its state")
+	}
+}
+
+// The hash of a file from the disk: a context that ended before a read ends it at once, and a read that fails (a
+// directory opens but cannot be read) fails it; neither gives a SHA-256. A readable file gives its SHA-256 and size.
+func TestTheHashOfAFileEndsWithItsContextOrAFailedRead(t *testing.T) {
+	body := []byte("the image")
+	path := filepath.Join(t.TempDir(), "image")
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ended, stop := context.WithCancel(context.Background())
+	stop()
+	if found, total, err := digestOf(ended, path); !errors.Is(err, context.Canceled) || found != "" || total != 0 {
+		t.Fatalf("a hash after its context ended: %q, %d, %v", found, total, err)
+	}
+	if found, total, err := digestOf(context.Background(), t.TempDir()); err == nil || found != "" || total != 0 {
+		t.Fatalf("a hash of a directory: %q, %d, %v", found, total, err)
+	}
+	found, total, err := digestOf(context.Background(), path)
+	if err != nil || found != sum(body) || total != int64(len(body)) {
+		t.Fatalf("a hash of the image: %q, %d, %v", found, total, err)
+	}
+}
+
+// cut marks only an error that a deadline cut short as ErrDeadline, keeping its identity: one of a step that ran out of
+// its own time while the Ensure's context lives on, and any of a step whose context's deadline passed; an image that
+// does not match, a volume without room and an error before any deadline stay what they are.
+func TestOnlyADeadlineThatCutAStepShortIsTheFaultDeadline(t *testing.T) {
+	expired, cancel := context.WithDeadline(context.Background(), time.Time{})
+	defer cancel()
+	failed := errors.New("executor: connection reset")
+	timedOut := errors.Join(errors.New("executor"), context.DeadlineExceeded)
+	for _, c := range []struct {
+		name     string
+		ctx      context.Context
+		err      error
+		deadline bool
+	}{
+		{"an error before any deadline", context.Background(), failed, false},
+		{"a step that ran out of its own time", context.Background(), timedOut, true},
+		{"a step the deadline cut short", expired, failed, true},
+		{"an image that does not match", expired, ErrDigest, false},
+		{"no room", expired, ErrDisk, false},
+	} {
+		got := cut(c.ctx, c.err)
+		if !errors.Is(got, c.err) || errors.Is(got, ErrDeadline) != c.deadline || (!c.deadline && got != c.err) {
+			t.Fatalf("%s: %v", c.name, got)
+		}
 	}
 }

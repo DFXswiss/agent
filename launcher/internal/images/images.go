@@ -153,9 +153,12 @@ func (s *Store) enter(sha string) *digest {
 	return state
 }
 
-// drop forgets the state of sha once nothing holds or waits for it; the caller holds s.mu.
+// drop forgets the state of sha once nothing holds or waits for it; the caller holds s.mu. A state is in s.digests
+// exactly while anything holds or waits for it: enter puts it there with its first count, use counts only a state
+// whose place its caller holds, and only drop takes it out, at no count - so a state that comes to no count is the one
+// of sha.
 func (s *Store) drop(sha string, state *digest) {
-	if state.owners == 0 && state.users == 0 && s.digests[sha] == state {
+	if state.owners == 0 && state.users == 0 {
 		delete(s.digests, sha)
 	}
 }

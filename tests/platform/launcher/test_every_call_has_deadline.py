@@ -106,17 +106,7 @@ the group of a record that stalls is killed at once; either is Unsettled until l
 DEADLINE_BRANCH = re.compile(
     r"\tselect \{\n"
     r"\tcase end := <-done:\n"
-    r"\t\tif ctx\.Err\(\) == nil \{\n"
-    r"(?:[ \t]*\n)*"
-    r"\t\t\ttext, err := r\.ended\(end\.err, output\)\n"
-    r"\t\t\tif err == nil && !end\.gone \{\n"
-    r"\t\t\t\terr = ErrLingered\n"
-    r"\t\t\t\}\n"
-    r"\t\t\treturn text, settledOr\(err, settled\)\n"
-    r"\t\t\}\n"
-    r"(?:[ \t]*\n)*"
-    r"\t\tr\.expired\(\)\n"
-    r"\t\treturn output\.String\(\), settledOr\(deadlineError\(end, true\), settled\)\n"
+    r"\t\treturn r\.outcome\(ctx, end, output, settled\)\n"
     r"\tcase <-ctx\.Done\(\):\n"
     r"\t\}\n"
     r"(?:[ \t]*\n)*"
@@ -125,9 +115,23 @@ DEADLINE_BRANCH = re.compile(
     r"\tend, ended := awaitEnd\(done\)\n"
     r"\treturn output\.String\(\), settledOr\(deadlineError\(end, ended\), settled\)\n"
 )
-"""The deadline of a call: a leader that ended within it is the call's result - a failure (ErrLingered) when its group
-was not confirmed gone -, one that ended after it is a deadline failure, and when the context (the call's own deadline
-within its order's) ends first, the whole group is killed and its end awaited within a bound (awaitEnd)."""
+"""The deadline of a call: a leader that ended is the call's outcome (OUTCOME), and when the context (the call's own
+deadline within its order's) ends first, the whole group is killed and its end awaited within a bound (awaitEnd)."""
+OUTCOME = re.compile(
+    r"\tif ctx\.Err\(\) == nil \{\n"
+    r"(?:[ \t]*\n)*"
+    r"\t\ttext, err := r\.ended\(end\.err, output\)\n"
+    r"\t\tif err == nil && !end\.gone \{\n"
+    r"\t\t\terr = ErrLingered\n"
+    r"\t\t\}\n"
+    r"\t\treturn text, settledOr\(err, settled\)\n"
+    r"\t\}\n"
+    r"(?:[ \t]*\n)*"
+    r"\tr\.expired\(\)\n"
+    r"\treturn output\.String\(\), settledOr\(deadlineError\(end, true\), settled\)\n"
+)
+"""The outcome of a call whose leader ended: within the deadline the call's result - a failure (ErrLingered) when its
+group was not confirmed gone -, after it a deadline failure."""
 RUN = "internal/lima/run.go"
 
 
@@ -183,6 +187,8 @@ def start_divergences(files: dict[str, str]) -> list[str]:
         found.append("a start or a record that outlasts the deadline does not fail the call")
     if not DEADLINE_BRANCH.search(run) or run.count("<-done") != 1:
         found.append("the deadline branch of Run does not kill the group, or waits without a bound")
+    if not OUTCOME.search(bodies.get("outcome", "")):
+        found.append("a late leader is taken for a result, or a group that lives on for a success")
     return found + bound_divergences(bodies)
 
 
@@ -232,10 +238,14 @@ ALTERATIONS = {
         "\tif gone {\n\t\trelease()\n\t\tclose(settled)\n\t}\n",
         "\trelease()\n\tif gone {\n\t\tclose(settled)\n\t}\n",
     ),
-    "a group that lives on taken for a success": ("\t\t\t\terr = ErrLingered\n", ""),
+    "a group that lives on taken for a success": ("\t\t\terr = ErrLingered\n", ""),
     "a late leader taken for a result": (
-        "\t\tr.expired()\n\t\treturn output.String(), settledOr(deadlineError(end, true), settled)\n",
-        "\t\treturn r.ended(end.err, output)\n",
+        "\tr.expired()\n\treturn output.String(), settledOr(deadlineError(end, true), settled)\n",
+        "\treturn r.ended(end.err, output)\n",
+    ),
+    "a leader's end not taken by its outcome": (
+        "\t\treturn r.outcome(ctx, end, output, settled)\n",
+        "\t\treturn output.String(), nil\n",
     ),
     "a settle without its probe": ("errors.Is(signal(-group, 0), syscall.ESRCH)", "true"),
     "an end awaited without a bound": ("time.NewTimer(2 * endLimit)", "time.NewTimer(1 << 62)"),

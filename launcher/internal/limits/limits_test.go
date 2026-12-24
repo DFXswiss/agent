@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"testing"
 )
 
@@ -47,6 +48,16 @@ func TestCheckRefusesAUseAboveEitherBound(t *testing.T) {
 func TestMeasureReadsTheRuntime(t *testing.T) {
 	use := Measure()
 	if use.Memory == 0 || use.Threads < 1 {
+		t.Fatalf("measured %+v", use)
+	}
+}
+
+// A runtime without the metric of the memory leaves the memory at 0: the launcher then exits on threads alone.
+func TestMeasureLeavesTheMemoryAtZeroWithoutTheMetric(t *testing.T) {
+	old := memoryTotal
+	memoryTotal = []metrics.Sample{{Name: "/launcher/test/no-such-metric:bytes"}}
+	t.Cleanup(func() { memoryTotal = old })
+	if use := Measure(); use.Memory != 0 || use.Threads < 1 {
 		t.Fatalf("measured %+v", use)
 	}
 }

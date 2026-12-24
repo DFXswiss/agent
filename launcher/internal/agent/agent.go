@@ -657,16 +657,14 @@ func (a *Agent) sent(id string, fields map[string]any) {
 
 // requeue puts the waiting result of id behind the other waiting results, with its record (result_requeued, the whole
 // result and the reason), so a restart restores the same order and the result itself, also once the log no longer holds
-// the record the result entered with.
+// the record the result entered with. The result of id waits: only sent removes a result from the outbox after Restore,
+// and only postResults of the one round that runs calls sent or requeue, once for each id it read from the outbox.
 func (a *Agent) requeue(id, reason string) {
 	a.queue.Lock()
 	defer a.queue.Unlock()
 	a.mu.Lock()
-	waiting, ok := a.outbox[id]
+	waiting := a.outbox[id]
 	a.mu.Unlock()
-	if !ok {
-		return
-	}
 	fields := resultFields(id, waiting.result)
 	fields["error"] = reason
 	a.Note(requeuedEvent, fields)

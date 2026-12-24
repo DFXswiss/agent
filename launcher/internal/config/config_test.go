@@ -113,6 +113,9 @@ func TestAnIdentityOutsideTheFormatIsRefused(t *testing.T) {
 		{"no device.key", device, "", "https://hub.example"},
 		{"another version", device, strings.Replace(key, `"v":1`, `"v":2`, 1), "https://hub.example"},
 		{"a short seed", device, strings.Replace(key, `"sig":"`+b64(make([]byte, 32)), `"sig":"AAAA`, 1), "https://hub.example"},
+		{"a device ID that is first a number", strings.Replace(device, `{"device_id":`, `{"device_id":1,"device_id":`, 1),
+			key, "https://hub.example"},
+		{"another field in place of v", device, strings.Replace(key, `"v":1`, `"x":1`, 1), "https://hub.example"},
 	}
 	for _, c := range cases {
 		dir := t.TempDir()
@@ -346,5 +349,48 @@ func TestAnOriginOutsideTheRuleIsRefused(t *testing.T) {
 	}
 	if origin, host, err := Origin("https://[::1]:8443/"); err != nil || host != "[::1]:8443" || origin != "https://[::1]:8443" {
 		t.Fatalf("%s %s %v", origin, host, err)
+	}
+}
+
+// ownerless is the information of a file that names no owner, as an os.FileInfo of no Unix file.
+type ownerless struct{ os.FileInfo }
+
+func (ownerless) Sys() any { return nil }
+
+// The owner of a file is the UID its information names, and -1 - the UID of no account, so no account's file - where
+// it names none.
+func TestTheOwnerIsTheUIDTheFileNames(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner := uid(info); owner != int64(os.Geteuid()) {
+		t.Fatalf("the file of UID %d gave %d", os.Geteuid(), owner)
+	}
+	if owner := uid(ownerless{info}); owner != -1 {
+		t.Fatalf("a file that names no owner gave %d", owner)
+	}
+}
+
+// The directories and files of the home are the installation's (install.sh creates them).
+func TestTheHomeHoldsTheLaunchersDirectoriesAndLog(t *testing.T) {
+	config, err := Parse([]byte(good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for got, want := range map[string]string{
+		config.LimaHome():    "/var/agent-launcher/lima",
+		config.Images():      "/var/agent-launcher/images",
+		config.Run():         "/var/agent-launcher/run",
+		config.Log():         "/var/agent-launcher/launcher.log",
+		config.IdentityDir(): "/var/agent-launcher/identity",
+	} {
+		if got != want {
+			t.Errorf("%s, not %s", got, want)
+		}
 	}
 }

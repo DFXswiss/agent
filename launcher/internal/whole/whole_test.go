@@ -135,3 +135,72 @@ func TestAReadTakesOnlyARegularFileWithinItsBound(t *testing.T) {
 		}
 	}
 }
+
+// A replacement whose data do not reach the disk - its write, its sync or its close failed - keeps the previous
+// complete file and leaves no temporary file.
+func TestAReplacementWhoseDataFailKeepsThePreviousFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agent-order")
+	if err := Write(path, []byte("0193002d-0000-7000-8000-000000000001\n")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syncFile = (*os.File).Sync })
+	failed := errors.New("sync: input/output error")
+	syncFile = func(*os.File) error { return failed }
+	if err := Write(path, []byte("0193002d-0000-7000-8000-000000000002\n")); !errors.Is(err, failed) {
+		t.Fatalf("a replacement whose sync failed gave %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || string(raw) != "0193002d-0000-7000-8000-000000000001\n" {
+		t.Fatalf("the previous file became %q (%v)", raw, err)
+	}
+	if got := names(t, dir); strings.Join(got, " ") != "agent-order" {
+		t.Fatalf("files left: %v", got)
+	}
+}
+
+// An inspection of the opened file that fails is that failure, neither a file nor an invalid one.
+func TestAnInspectionThatFailsIsItsFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ha.pid")
+	if err := os.WriteFile(path, []byte("4711\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stat = (*os.File).Stat })
+	failed := errors.New("fstat: input/output error")
+	stat = func(*os.File) (os.FileInfo, error) { return nil, failed }
+	if file, info, err := Open(path); !errors.Is(err, failed) || file != nil || info != nil {
+		t.Fatalf("a failed inspection gave %v %v %v", file, info, err)
+	}
+	if raw, err := Read(path, 64); !errors.Is(err, failed) || errors.Is(err, ErrInvalid) || raw != nil {
+		t.Fatalf("a read whose inspection failed gave %q, %v", raw, err)
+	}
+}
+
+// regular is the information of a file as a regular file of no bytes, whatever the file is: a file that changed
+// after its inspection.
+type regular struct{ os.FileInfo }
+
+func (regular) Mode() os.FileMode { return 0o600 }
+
+func (regular) Size() int64 { return 0 }
+
+// A file that changed after its inspection is not taken: one that grew beyond its bound is ErrInvalid, and one whose
+// read fails (a directory in place of the inspected file) is that failure, no invalid file.
+func TestAFileThatChangedAfterItsInspectionIsNotTaken(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ha.pid")
+	if err := os.WriteFile(path, []byte("4711\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stat = (*os.File).Stat })
+	stat = func(file *os.File) (os.FileInfo, error) {
+		info, err := file.Stat()
+		return regular{info}, err
+	}
+	if raw, err := Read(path, 4); !errors.Is(err, ErrInvalid) || raw != nil {
+		t.Fatalf("a file that grew beyond its bound gave %q, %v", raw, err)
+	}
+	if raw, err := Read(dir, 64); !errors.Is(err, syscall.EISDIR) || errors.Is(err, ErrInvalid) || raw != nil {
+		t.Fatalf("a directory read as a regular file gave %q, %v", raw, err)
+	}
+}

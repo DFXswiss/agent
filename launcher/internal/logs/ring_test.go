@@ -151,3 +151,21 @@ func TestAnEmptyRingHasNoRecordsAndASmallRingIsRefused(t *testing.T) {
 		t.Fatal("a ring of 10 bytes was opened")
 	}
 }
+
+// An empty record is a line feed alone and no record: Records skips it and keeps the records around it.
+func TestAnEmptyRecordIsNoRecord(t *testing.T) {
+	ring, err := Open(filepath.Join(t.TempDir(), "launcher.log"), 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ring.Close()
+	for _, record := range []string{"before", "", "after"} {
+		if err := ring.Write([]byte(record)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	records, err := ring.Records()
+	if err != nil || len(records) != 2 || string(records[0]) != "before" || string(records[1]) != "after" {
+		t.Fatalf("records %q: %v", records, err)
+	}
+}

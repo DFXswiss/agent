@@ -102,16 +102,13 @@ func read(path string, limit int64, denied os.FileMode, owners []int) ([]byte, e
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is no regular file", path)
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return nil, fmt.Errorf("%s has no owner", path)
-	}
+	owner := uid(info)
 	owned := false
-	for _, owner := range owners {
-		owned = owned || int64(stat.Uid) == int64(owner)
+	for _, candidate := range owners {
+		owned = owned || owner == int64(candidate)
 	}
 	if !owned {
-		return nil, fmt.Errorf("%s belongs to UID %d, not to one of %v", path, stat.Uid, owners)
+		return nil, fmt.Errorf("%s belongs to UID %d, not to one of %v", path, owner, owners)
 	}
 	if mode := info.Mode().Perm(); mode&denied != 0 {
 		return nil, fmt.Errorf("%s has mode %04o, wider than %04o", path, mode, 0o777&^denied)
@@ -121,6 +118,15 @@ func read(path string, limit int64, denied os.FileMode, owners []int) ([]byte, e
 		return nil, fmt.Errorf("%s is unreadable or larger than %d bytes", path, limit)
 	}
 	return data, nil
+}
+
+// uid is the owner of the file info describes, as the file system names it, and -1 - the UID of no account - when info
+// names none: an os.FileInfo of a Unix file always carries a *syscall.Stat_t, an os.FileInfo of no Unix file does not.
+func uid(info os.FileInfo) int64 {
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		return int64(stat.Uid)
+	}
+	return -1
 }
 
 // strict decodes exactly one JSON value of known fields: after it only white space may follow, so a further value and a
