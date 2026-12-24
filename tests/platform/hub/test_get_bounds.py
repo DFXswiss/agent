@@ -61,7 +61,8 @@ BOUNDS: dict[str, str] = {
     "/v1/direct-messages": "paged",
     "/v1/direct-messages/conversations": "paged",
     "/v1/direct-messages/{id}": ONE,
-    "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
+    # `credentials.records.MAX_SUBSCRIPTIONS` and an organization's primary one of the second program (ADR-1882)
+    "/v1/device/subscriptions": "capped:201",
     "/v1/device/subscriptions/{id}": ONE,
     # ADR-849 sections 3.5 and 4: the deploy targets of a workgroup and the mailbox of one, `limit` at most 50
     "/v1/workgroups/{wg}/deploy-targets": "paged",
@@ -409,8 +410,9 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/merge-freeze": ONE,
     # ADR-1892: an organization holds at most `records.MAX_SUBSCRIPTIONS` (200) records, its own and its pending
     # items (`orgowned.start_transfer`); the newest `orgowned.MAX_JOBS` (20) transfer jobs without items; one job with
-    # at most `orgowned.MAX_ITEMS` (200) items
-    "/v1/orgs/{org}/subscriptions": "capped:200",
+    # at most `orgowned.MAX_ITEMS` (200) items; its list also names the primary record of the second program (ADR-1882)
+    # and the KAS login (`orgkas.listed`)
+    "/v1/orgs/{org}/subscriptions": "capped:202",
     "/v1/orgs/{org}/subscription-transfers": "capped:20",
     "/v1/orgs/{org}/subscription-transfers/{id}": "capped:200",
     # ADR-418 as amended on 2026-12-23: the organization's one KAS login (`orgkas`)

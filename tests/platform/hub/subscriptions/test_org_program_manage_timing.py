@@ -132,8 +132,8 @@ def _reads(studio: Studio, hub: AtHub, primary: str, further: str) -> dict[str, 
             lambda q=query: status(admin.browser.get(base + q), 200)
         )
     rows = _list(studio, query="?records=sealed")["program_records"]
-    assert len(rows) == FURTHER + 1
-    assert all(row["need"] is not None and row["reading"] is not None for row in rows)
+    assert [row["kind"] for row in rows] == [*[KIND] * (FURTHER + 1), kas.KAS]
+    assert all(row["need"] is not None and row["reading"] is not None for row in rows[:-1])
     for name, record_id in (("primary", primary), ("further", further)):
         path = f"/v1/subscriptions/{record_id}"
         found[f"GET /v1/subscriptions/{{id}} ({name})"] = hub.slowest(lambda p=path: status(admin.browser.get(p), 200))
