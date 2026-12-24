@@ -91,6 +91,9 @@ class HubStarts:
     log: Callable[[str], None]
     clock: Callable[[], float] = time.monotonic
     off_until: float = field(default=0.0)
+    on: bool = field(default=False)
+    """Whether the hub's last answer offered the starts (its switch `ci_start_action` on); False after `404 not_found`
+    and while the read rests. The area relays it as `action`, from which the controller ends the comment command."""
 
     async def open(self) -> list[dict[str, Any]]:
         """The open starts (module docstring); none while the hub has the switch off."""
@@ -101,6 +104,7 @@ class HubStarts:
         except HubRefusal as refused:
             if refused.code == "not_found":
                 self.off_until = self.clock() + OFF_S
+                self.on = False
                 return []
             self.log(f"runner.ci starts_failed code={refused.code}")
             raise LinkRefused("hub_unavailable") from None
@@ -108,6 +112,7 @@ class HubStarts:
             self.log(f"runner.ci starts_failed {failed.describe()}")
             raise LinkRefused("hub_unavailable") from None
         self.off_until = 0.0
+        self.on = True
         found = answer.get("starts")
         if not isinstance(found, list):
             return []

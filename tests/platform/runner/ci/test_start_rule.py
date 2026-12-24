@@ -19,6 +19,7 @@ from agent_runner.ci.area import TIME
 from agent_runner.ci.controller import HELD, PAUSED, TICK_S, Controller, Orphan, light_allowed
 from agent_runner.ci.definition import parse
 from agent_runner.ci.github import COMMAND, AppGitHub, Commands, GitHubUnavailable, Order, Pull, order_of
+from agent_runner.ci.link import LinkDown, LinkRefused
 
 from .kit import FIXED, PR_OWNER, REPO, SHA, config, config_data
 from .test_controller import NEW, FakeLink, _controller, _statuses, _tick, tick_order  # noqa: F401 - fixture
@@ -247,6 +248,59 @@ def test_a_command_for_another_head_starts_nothing(tmp_path: Path) -> None:
     assert _started(link) == [(7, NEW, "lint")]
     assert logs.count("ci.order_dropped number=7 reason=not_the_head") == 1
     assert "ci.order_dropped number=9 reason=not_the_head" in logs
+
+
+@pytest.mark.parametrize("action", [False, None])
+def test_the_command_works_while_the_hub_offers_no_start_action(tmp_path: Path, action: bool | None) -> None:
+    """The switch `ci_start_action` off (`action` false), or a runner that relays no `action`: the comment command
+    starts its heavy check as before (docs/platform/pull-request-records.md: it works until the one activation)."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = action
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    for _ in range(3):
+        _tick(control)
+    assert sorted(_started(link)) == [(7, SHA, "lint"), (7, SHA, "suite")]
+    assert "ci.order number=7 checks=1" in logs
+
+
+def test_the_command_ends_while_the_hub_offers_the_start_action(tmp_path: Path) -> None:
+    """The one activation turns `ci_start_action` on: a new command is handled and starts nothing, also not after the
+    switch is off again; the light check starts as without a command, and a later command applies again."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = True
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    for _ in range(3):
+        _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    assert control.pending == {}
+    link.action = False  # the way back
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]  # the ended command never applies
+    orders.append(Order(2, 7, SHA, ("suite",), WALL + 2))
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint"), (7, SHA, "suite")]
+
+
+def test_a_command_waits_while_the_start_action_cannot_be_read(tmp_path: Path) -> None:
+    """The runner cannot read the hub's starts: whether the action is on is unknown, so a new command waits unseen and
+    applies on the first poll whose read says the action is off."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = False
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    link.fail["starts"] = [LinkDown("x"), LinkRefused("hub_unavailable")]
+    for _ in range(2):
+        _tick(control)
+    assert [name for _number, _sha, name in _started(link)] == ["lint"]
+    assert not any(line.startswith("ci.order ") for line in logs)
+    _tick(control)
+    _tick(control)
+    assert sorted(_started(link)) == [(7, SHA, "lint"), (7, SHA, "suite")]
+    assert logs.count("ci.order number=7 checks=1") == 1
 
 
 class JoiningLink(FakeLink):
