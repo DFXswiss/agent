@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-core-local-ci.response.json",
   "title": "GET /v1/device/core-local-ci/{owner}/{name}/{number} response",
-  "description": "The local CI records of one head of a pull request of a core repository (docs/platform/pull-request-records.md, \"The local CI record\", agent_hub.records.device_local_ci), the one read of a device that judges the local CI report while the records decide. records false: the comments decide for that repository as before, with the reason (switch: pull_records, pull_records_local_ci or records_decide is off; not_core: a device of no workgroup of the organization of AGENT_HUB_CORE_REPOS_ORG, or no listed coordinated core repository). records true: the local CI record alone counts; pull is null when the hub keeps no such pull request, else local_ci holds the records of head_sha, newest run first, at most 20. A device that cannot read this answer while the records decide counts no report.",
+  "description": "The local CI records of one head of a pull request of a core repository (docs/platform/pull-request-records.md, \"The local CI record\", agent_hub.records.device_local_ci), the one read of a device that judges the local CI report while the records decide. records false: the comments decide for that repository as before, with the reason (switch: pull_records, pull_records_local_ci or records_decide is off; not_core: a device of no workgroup of the organization of AGENT_HUB_CORE_REPOS_ORG, or no listed coordinated core repository). records true: the local CI record alone counts; pull is null when the hub keeps no such pull request, else local_ci holds the records of head_sha, newest run first, at most 20, each job with the digest of its definition (never its name or command). A device that cannot read this answer while the records decide counts no report.",
   "oneOf": [
     {
       "$ref": "#/$defs/comments"
@@ -152,6 +152,11 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 2147483647
+              },
+              "digest": {
+                "type": "string",
+                "description": "the digest of the job's definition the run executed: SHA-256 in lower-case hex of its id, name, command and time limit (agent_cli.local_ci_gate.job_digest); the device compares it with the digest of the trusted policy's job, the record keeps no name and no command",
+                "pattern": "^[0-9a-f]{64}$"
               }
             },
             "required": [
@@ -159,7 +164,8 @@
               "result",
               "exit_code",
               "duration_ms",
-              "timeout_ms"
+              "timeout_ms",
+              "digest"
             ],
             "additionalProperties": false
           }

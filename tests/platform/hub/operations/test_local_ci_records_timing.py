@@ -176,7 +176,7 @@ def _reads(ops: Ops, repo: UUID) -> None:
             page = store.records_of_pull(connection, org, repo, 7)
             took["records_of_pull"].append((time.perf_counter() - start) * 1000)
             assert page.rows
-    for read, found in took.items():
-        print(f"{read}: {len(found)} executions, slowest {max(found):.2f} ms")
-    over = {read: [round(ms, 1) for ms in found if ms > BOUND_MS] for read, found in took.items()}
+    for read, durations in took.items():
+        print(f"{read}: {len(durations)} executions, slowest {max(durations):.2f} ms")
+    over = {read: [round(ms, 1) for ms in durations if ms > BOUND_MS] for read, durations in took.items()}
     assert over == {"head_records": [], "records_of_pull": []}, over

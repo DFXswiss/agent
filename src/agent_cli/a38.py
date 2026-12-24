@@ -1425,8 +1425,21 @@ def _write_report(
     changed_paths: Sequence[str] | None = None,
     omit_reason: str | None = None,
 ) -> None:
+    text = report_text(payload, base_sha=base_sha, changed_paths=changed_paths, omit_reason=omit_reason)
+    _write_bytes_atomic(output, text.encode("utf-8"))
+
+
+def report_text(
+    payload: Mapping[str, Any],
+    *,
+    base_sha: str | None = None,
+    changed_paths: Sequence[str] | None = None,
+    omit_reason: str | None = None,
+) -> str:
+    """The local CI report comment of ``payload`` as ``agent a38 run`` writes it; also the shape the guard gives the
+    hub's local CI records (``agent_cli.local_ci_gate``). ``LocalCiError`` for a payload the parser refuses."""
     report = _report_from_dict(payload)
-    text = (
+    return (
         "EN:\nLocal CI report\nThe A38 report below records the checks, results and durations.\n\n"
         "DE:\nLokaler CI-Bericht\nDer A38-Bericht unten dokumentiert die Prüfungen, Ergebnisse und Laufzeiten.\n\n"
         "<details>\n<summary>Details</summary>\n\n"
@@ -1444,7 +1457,6 @@ def _write_report(
         "</details>\n\n"
         "</details>\n"
     )
-    _write_bytes_atomic(output, text.encode("utf-8"))
 
 
 _active_job_procs: list[subprocess.Popen[Any]] = []

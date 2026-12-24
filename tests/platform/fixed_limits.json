@@ -2772,6 +2772,9 @@
    "MAX_JOBS": "answer",
    "MILLIS_MAX": "integer"
   },
+  "src/agent_runner/github/a38_local_ci.py": {
+   "MAX_RUNS": "answer"
+  },
   "src/agent_hub/crypto/subaddress.py": {
    "EMAIL_MAX": "size",
    "MAX_EPOCH": "integer"

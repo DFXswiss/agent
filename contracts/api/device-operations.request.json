@@ -473,7 +473,7 @@
           "oneOf": [
             {
               "type": "object",
-              "description": "for a github.comment of a local CI report (marker DFX-LOCAL-CI:v1, machine block schema dfx-local-ci/v2) that passed the local checks, only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"The local CI record\", check H3g): the clear facts of the run the report states beside the sealed parameters - repo (owner/name) and number of the comment, head_sha and base_sha of the report, ran_at (its recorded_at, whole seconds UTC), private, omitted (why it omitted its jobs: markdown, readme or guard_docs; absent for none) and its jobs in their order, each with its id, result, exit code, duration and time limit in milliseconds; never a command, a job's name or a file. A report the device cannot read this way names only that it is unreadable. While the hub's switch pull_records or pull_records_local_ci is off it ignores the field",
+              "description": "for a github.comment of a local CI report (marker DFX-LOCAL-CI:v1, machine block schema dfx-local-ci/v2) that passed the local checks, only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"The local CI record\", check H3g): the clear facts of the run the report states beside the sealed parameters - repo (owner/name) and number of the comment, head_sha and base_sha of the report, ran_at (its recorded_at, whole seconds UTC), private, omitted (why it omitted its jobs: markdown, readme or guard_docs; absent for none) and its jobs in their order, each with its id, result, exit code, duration and time limit in milliseconds and the digest of its definition (agent_cli.local_ci_gate.job_digest); never a command, a job's name or a file. A report the device cannot read this way names only that it is unreadable. While the hub's switch pull_records or pull_records_local_ci is off it ignores the field",
               "properties": {
                 "repo": {
                   "type": "string",
@@ -542,6 +542,11 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 2147483647
+                      },
+                      "digest": {
+                        "type": "string",
+                        "description": "the digest of the job's definition the run executed: SHA-256 in lower-case hex of its id, name, command and time limit (agent_cli.local_ci_gate.job_digest); the job's name and command themselves are never sent",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
                     "required": [
@@ -549,7 +554,8 @@
                       "result",
                       "exit_code",
                       "duration_ms",
-                      "timeout_ms"
+                      "timeout_ms",
+                      "digest"
                     ],
                     "additionalProperties": false
                   }
