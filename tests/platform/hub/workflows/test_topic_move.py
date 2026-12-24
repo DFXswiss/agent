@@ -246,6 +246,38 @@ def test_a_probe_starts_above_the_cursor_and_a_status_live_again_forgets_it(
     assert _held(desk, tasks) == [a1] * 3
 
 
+def _index_conditions(plan: Any) -> list[str]:
+    """The index conditions of every scan of `task_topic_status` in an `EXPLAIN (FORMAT JSON)` plan."""
+    found: list[str] = []
+    if isinstance(plan, dict):
+        if plan.get("Index Name") == "task_topic_status":
+            found.append(str(plan.get("Index Cond")))
+        for value in plan.values():
+            found += _index_conditions(value)
+    elif isinstance(plan, list):
+        for value in plan:
+            found += _index_conditions(value)
+    return found
+
+
+def test_the_index_of_a_topics_tasks_by_status_and_its_probe_name_the_organization(desk: Desk) -> None:
+    """A topic ref is unique only within its organization (ADR-906 section 1, "A topic's identity"): the index
+    `task_topic_status` leads with the organization, and the skip scan of the statuses a topic's tasks hold
+    (`moves.held`, the reconciliation's `RECONCILE_SQL`) reads only its organization's entries - every probe of the
+    index names the organization, so another organization's tasks of the same ref are never stepped through."""
+    subject = _changed(desk, count=1)[0]
+    (definition,) = desk.rows("SELECT pg_get_indexdef('hub.task_topic_status'::regclass)")[0]
+    assert "(org_id, topic_id, status_id, id)" in definition, definition
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_seqscan = off")
+        (plan,) = connection.execute(
+            "EXPLAIN (FORMAT JSON) " + moves.HELD_SQL, {"topic": UUID(subject), "org": UUID(desk.org)}
+        ).fetchone()
+    conditions = _index_conditions(plan)
+    assert len(conditions) >= 2, plan
+    assert all("org_id" in condition for condition in conditions), conditions
+
+
 def test_a_status_live_again_leaves_the_move_and_its_new_tasks_are_not_pending(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
