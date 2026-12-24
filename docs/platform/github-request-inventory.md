@@ -981,7 +981,8 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   - Not built: the batched read of the merge state (#2385, closed without merge), because it saves only `graphql` requests and the full read H-11 it replaced makes only GraphQL requests.
   - Not built for now: S7, because the pull reader and its reconciliation (H-10, H-11) read only with GraphQL.
   - Not built: the installation scope from deliveries (#2251), deferred with the comparison drafts; of its rows, H-03, H-09 and R-025 count against the installation's `core`.
-  - Not built, each with its reason in ADR section 9: the event-scoped watch rounds, `github.update_pull_request` without R-062, `github.push` without R-090 and `github.commit` without R-085.
+  - Not built, each with its reason in ADR section 9: the event-scoped watch rounds, `github.update_pull_request` without R-062 and `github.push` without R-090.
+  - `github.commit` keeps the tree listing of its own commit up to GitHub's bound of 100 000 entries, so the next commit on it reads no parent listing R-085 (#2452), `core`: at most about 116, 465 / 4.
   - Not avoidable: the comparison R-090 of `github.push`, one per push (517 for 517), which also gives the verification of every pushed commit.
   - Proposal, not built: the hub's answer names the merged head, the base and the rule decision of a merged pull request of a core repository, at most about 170, (269 + 142 + 269) / 4, the reads of B-033 and B-034, which stay with the records.
   - Of S10 the moves of B-060 to B-065 and B-067 to B-070 are dropped and B-056 and B-057 stay; of S11 the move of B-035 is dropped; S12 has no row of the parts.

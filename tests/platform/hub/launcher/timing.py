@@ -20,8 +20,9 @@ through the writer pool, outside the timer:
   history row), and one with the largest evidence snapshot.
 
 Statements, each on a new connection, its `FIRST` first executions and `WARM` more, every one below 100 ms: the open
-orders, the end of an order, the count of open orders, the report's upsert, the queue's count, its lock and insert, and
-one batch of the job `launcher.expire` over `SWEEP_LIMIT` overdue orders.
+orders, the claim and the end of an order, the count of open orders, the report's claim, its claim of the device row and
+its upsert, the queue's count, its lock and insert, and one batch of the job `launcher.expire` over `SWEEP_LIMIT`
+overdue orders.
 """
 
 from __future__ import annotations
@@ -282,8 +283,11 @@ class Run:
         }
         statements: dict[str, tuple[str, Any]] = {
             "open orders": (orders._OPEN, (self.device, now, orders.QUEUE_MAX)),
+            "claim of an order": (orders._CLAIM, (queued, self.device)),
             "end of an order": (orders._END, ("done", now, None, None, queued, self.device)),
             "count of open orders": (reports._OPEN_COUNT, (self.device, now, orders.QUEUE_MAX)),
+            "report claim": (reports._CLAIM, (self.device,)),
+            "report device claim": (reports._DEVICE, (self.device,)),
             "report upsert": (reports._UPSERT, report_values),
             "queue count": (orders._COUNT, (self.device, orders.QUEUE_MAX)),
             "queue lock": (orders._LOCK, (self.device,)),

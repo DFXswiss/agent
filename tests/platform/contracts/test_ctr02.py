@@ -498,7 +498,7 @@ SPEC_NESTED = {
     ("mcp/objects.json", "/$defs/output_get_context/properties/agent"): "kind handle name name_source main parent",
     ("mcp/objects.json", "/$defs/output_get_context/properties/agent/properties/main"): "handle name",
     ("mcp/objects.json", "/$defs/output_get_context/properties/limits"): "subagent_max_depth subagent_max_parallel"
-    " subagent_max_total subagent_max_runtime_seconds",
+    " subagent_max_total subagent_max_runtime_seconds subagent_max_task_live subagent_max_device_waiting",
     ("mcp/objects.json", "/$defs/output_get_task/properties/sessions/items"): "id state depth parent_session_id",
     ("mcp/objects.json", "/$defs/output_get_task/properties/operations/items"): "id type state",
     # HOT-52: why a pending operation waits for GitHub and until when
