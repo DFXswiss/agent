@@ -9,7 +9,9 @@ A `<report>` is what a runner wrote about its tests; the format is read from the
 - Vitest: `--reporter=json --outputFile.json=<file>` (its JUnit report names no start, only when it was written)
 - Playwright: `--reporter=json` with `PLAYWRIGHT_JSON_OUTPUT_FILE=<file>`
 - Go: `go test -json ./... > <file>`
-- GitHub Actions: the jobs of a run, `gh api repos/<owner>/<name>/actions/runs/<id>/jobs` with every page in one `jobs`
+- GitHub Actions: the jobs of a run with every page in one `jobs`:
+  `gh api --paginate --slurp 'repos/<owner>/<name>/actions/runs/<id>/jobs?per_page=30' > <pages>`, then
+  `jq '{total_count: .[0].total_count, jobs: [.[].jobs[]]}' <pages> > <file>`
 
 A `<list>` names tests that need not have run: `pytest --collect-only -q`, `vitest list --json=<file>`,
 `playwright test --list --reporter=json` or `go test -json -list . ./...`, each written to a file. It adds an empty row
@@ -19,12 +21,20 @@ the lists of all suites. A given file of this script's own format is merged row 
 A row is a test function of pytest without its parameters, a named test of Vitest and of Playwright (its projects are
 its cases) or a test function of Go. It holds the start of the last run in UTC, the seconds of all cases together, the
 cores of the machine (`--cores`) and the result: `fail` when a case failed, `pass` when every case ran and passed,
-nothing when a case was skipped or cut off. A test with cases gets its values only when the given reports hold every
-case the list names, so such a report needs its list; of a case in several reports the last run counts. `vitest list`
+nothing when a case was skipped or cut off. A test passes only when the given reports hold every case the list names, so
+a report with cases needs its list; with a case missing the row says `fail` when another case failed and nothing
+otherwise, and an older pass does not stay. So the reports of all parts of a run belong into one call. Of a case in
+several reports the last run counts. A run that starts in the future is refused, and a row of the file with such a start
+or with a start in another form loses its values, so the next real run fills it. `vitest list`
 reads the source, so it names the cases of `it.each` by their template (`reads %s`): a name of a report that only a
 template of the same file fits is a case of that row. No value is guessed. Of the jobs of a run only those get a row,
 `job::<suite>/<job>`, that the definition of the heavy suites names; GitHub names the job of a called workflow
-`<caller> / <job>`, and the calling job has the name of the suite it calls.
+`<caller> / <job>`, and the calling job has the name of the suite it calls. What binds such a row to its run: the jobs
+come from one run (`run_id`) at one commit (`head_sha`), on the branch develop (`head_branch`), of the workflow
+`heavy-results` for a called suite and of the suite's own workflow otherwise (`workflow_name`); with `--commit <sha>`
+the run stood on that commit; no job of the definition is missing and `total_count`, where given, is the number of
+jobs, so no page is; and of a job in several attempts the last one counts (`run_attempt`). A list that breaks one of
+these is refused. A job names neither the event nor the file of its workflow, so nothing here checks them.
 
 `tests/platform/heavy-suites.json` says which rows are light, which heavy suite the others belong to and which tests no
 heavy suite runs. A test it does not place is refused, so no row is unknown to the heavy results check
@@ -42,7 +52,7 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any, NamedTuple
@@ -54,6 +64,13 @@ PYTEST_ROOTS = ("", "tests/platform/")
 """Where the paths of a pytest report start: the repository (legacy suite) or the rootdir of the platform suite."""
 PLAYWRIGHT_ROOTS = ("web/e2e", "e2e/platform")
 """The test directories of the Playwright configurations of the repository."""
+TIME = "%Y-%m-%dT%H:%M:%SZ"
+TIME_FORM = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
+CLOCKS = timedelta(minutes=5)
+"""How far the clocks of two machines may lie apart before a run counts as one of the future."""
+CALLER = "heavy-results"
+"""The workflow that calls the heavy suites, so the `workflow_name` of their jobs."""
+BRANCH = "develop"
 GO_TEST = re.compile(r"(?:Test|Fuzz|Example)\w*")
 JOBS = re.compile(r'\{\s*("total_count"\s*:\s*\d+\s*,\s*)?"jobs"\s*:')
 PLACEHOLDER = re.compile(r"%[a-zA-Z#$]|\$\{[^}]*\}|\$[A-Za-z_][\w.]*")
@@ -97,7 +114,7 @@ def utc(value: str) -> str:
     moment = datetime.fromisoformat(value)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return moment.astimezone(UTC).strftime(TIME)
 
 
 def ran(start: str, seconds: float, cores: str, result: str) -> Run:
@@ -248,15 +265,55 @@ def go(lines: Iterable[str], cores: str, root: Path) -> Cases:
     return cases
 
 
-def workflow_jobs(report: Mapping[str, Any], cores: str, root: Path) -> Cases:
+def one_run(report: Mapping[str, Any], commit: str) -> list[Mapping[str, Any]]:
+    """The jobs of the report, when they are all jobs of one run on develop (module docstring)."""
+    jobs: list[Mapping[str, Any]] = report["jobs"]
+    total = report.get("total_count", len(jobs))
+    if total != len(jobs):
+        raise ReportError(f"{len(jobs)} of the {total} jobs of the run: every page belongs into one `jobs`")
+    for key in ("run_id", "head_sha", "head_branch", "workflow_name"):
+        values = {job.get(key) for job in jobs}
+        if len(values) > 1 or None in values:
+            raise ReportError(f"the jobs do not name one {key}, so they are not the jobs of one run")
+    if not all(type(job.get("run_attempt")) is int for job in jobs):
+        raise ReportError("a job does not name its run_attempt, so an earlier attempt could count")
+    if jobs and jobs[0]["head_branch"] != BRANCH:
+        raise ReportError(f"the run is one of the branch {jobs[0]['head_branch']}, not of {BRANCH}")
+    if jobs and commit and jobs[0]["head_sha"] != commit:
+        raise ReportError(f"the run is one of the commit {jobs[0]['head_sha']}, not of {commit}")
+    return jobs
+
+
+def last_attempts(jobs: Iterable[Mapping[str, Any]], required: Sequence[str]) -> list[tuple[str, Mapping[str, Any]]]:
+    """The jobs the definition names with their rows, of several attempts of a job the last one."""
+    found: list[tuple[str, Mapping[str, Any]]] = []
+    for job in jobs:
+        *callers, name = job["name"].split(" / ")
+        suite = callers[-1] if callers else job["workflow_name"]
+        row = f"{heavy_tests.JOB}{suite}/{name}"
+        if row in required:
+            if callers and job["workflow_name"] != CALLER:
+                raise ReportError(f"{job['name']}: a job of the workflow {job['workflow_name']}, not of {CALLER}")
+            found.append((row, job))
+    last: dict[str, int] = {}
+    for row, job in found:
+        last[row] = max(last.get(row, 0), job["run_attempt"])
+    return [(row, job) for row, job in found if job["run_attempt"] == last[row]]
+
+
+def workflow_jobs(report: Mapping[str, Any], cores: str, root: Path, commit: str = "") -> Cases:
     """A cancelled or skipped job has no result, also one that a job before it held back."""
     required = heavy_tests.load(root).job_rows()
+    jobs = one_run(report, commit)
+    named = last_attempts(jobs, required)
+    if not named:
+        raise ReportError("no job of the heavy suites among the jobs of the run")
+    workflow = jobs[0]["workflow_name"]
+    whole = [row for row in required if workflow == CALLER or row.startswith(f"{heavy_tests.JOB}{workflow}/")]
+    if missing := sorted(set(whole) - {row for row, _job in named}):
+        raise ReportError(f"{missing[0]} is not among the jobs of the run, so the list is cut")
     found: list[tuple[str, str, Run]] = []
-    for job in report["jobs"]:
-        *callers, name = job["name"].split(" / ")
-        row = f"{heavy_tests.JOB}{callers[-1] if callers else job['workflow_name']}/{name}"
-        if row not in required:
-            continue
+    for row, job in named:
         if not job["started_at"] or not job["completed_at"]:
             found.append((row, "", NEVER))
             continue
@@ -264,8 +321,6 @@ def workflow_jobs(report: Mapping[str, Any], cores: str, root: Path) -> Cases:
         result = {"success": "pass", "failure": "fail", "timed_out": "fail"}.get(job["conclusion"], "")
         seconds = max(0.0, (end - start).total_seconds())  # a skipped job has times as well, in any order
         found.append((row, "", ran(job["started_at"], seconds, cores, result)))
-    if not found:
-        raise ReportError("no job of the heavy suites among the jobs of the run")
     return numbered(found)
 
 
@@ -282,19 +337,28 @@ def table(text: str) -> Rows:
     return found
 
 
-def read(text: str, cores: str = "", root: Path = ROOT) -> Cases:
+def parsed(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ReportError(f"no JSON of one report, such as several pages one behind the other ({error})") from error
+
+
+def read(text: str, cores: str = "", root: Path = ROOT, commit: str = "") -> Cases:
     """The cases of one report or list; the content tells the format."""
     if text.lstrip().startswith("<"):
         return junit(text, cores, root)
     if text.lstrip().startswith("["):
-        return vitest_list(json.loads(text), root)
+        return vitest_list(parsed(text), root)
     if JOBS.match(text):
-        return workflow_jobs(json.loads(text), cores, root)
+        return workflow_jobs(parsed(text), cores, root, commit)
     if text.startswith("{"):
         first = text.splitlines()[0]
         if '"Action"' in first:
             return go(text.splitlines(), cores, root)
-        report = json.loads(text)
+        report = parsed(text)
+        if not report.keys() & {"testResults", "config"}:
+            raise ReportError("no report or list of tests this script knows")
         return vitest(report, cores, root) if "testResults" in report else playwright(report, cores)
     cases: Cases = {}
     for line in text.splitlines():
@@ -339,7 +403,7 @@ def placed(reports: Sequence[Cases], listed: set[str]) -> Iterator[tuple[str, st
 
 
 def rows_of(reports: Sequence[Cases]) -> Rows:
-    """The row of every test the reports and lists name, empty unless every case ran (module docstring)."""
+    """The row of every test the reports and lists name; it passes only when every case ran (module docstring)."""
     tests: dict[str, dict[str, Run]] = {}
     listed = {row for report in reports for (row, _), run in report.items() if run == NEVER}
     for row, case, run in placed(reports, listed):
@@ -351,15 +415,29 @@ def rows_of(reports: Sequence[Cases]) -> Rows:
         # Vitest runs a file as a whole, so its report holds every test of one name (`#2`)
         if row not in listed and any(case and not case.startswith("#") for case in cases):
             raise ReportError(f"{row}: has cases, so the report needs the list that names all of them")
-        rows[row] = NEVER if NEVER in cases.values() else folded(list(cases.values()))
+        rows[row] = folded(list(cases.values()))
     return rows
 
 
-def folded(runs: Sequence[Run]) -> Run:
+def folded(cases: Sequence[Run]) -> Run:
+    """The row of these cases; one that did not run is `NEVER`, whose result is no pass."""
+    runs = [run for run in cases if run != NEVER]
+    if not runs:
+        return NEVER
     last = max(runs)
-    results = {run.result for run in runs}
+    results = {run.result for run in cases}
     result = "fail" if "fail" in results else "pass" if results == {"pass"} else ""
     return Run(last.last_run, f"{sum(float(run.seconds) for run in runs):.3f}", last.cores, result)
+
+
+def future(run: Run, now: datetime) -> bool:
+    return run.last_run > (now + CLOCKS).strftime(TIME)
+
+
+def refillable(rows: Rows, now: datetime) -> Rows:
+    """`rows`, without the values of one whose start no real run could ever be newer than."""
+    lost = {name for name, run in rows.items() if run.last_run and not TIME_FORM.fullmatch(run.last_run)}
+    return {name: NEVER if name in lost or future(run, now) else run for name, run in rows.items()}
 
 
 def merged(old: Rows, found: Iterable[Rows], prune: bool = False) -> Rows:
@@ -374,10 +452,13 @@ def merged(old: Rows, found: Iterable[Rows], prune: bool = False) -> Rows:
     return {name: run for name, run in rows.items() if name in named or not prune}
 
 
-def claimed(rows: Rows, root: Path) -> Rows:
-    """`rows`, when the definition of the repository `root` places every one of them (`Definition.suite_of`)."""
+def claimed(rows: Rows, root: Path, now: datetime) -> Rows:
+    """`rows`, when the definition of the repository `root` places every one of them (`Definition.suite_of`) and none
+    starts in the future."""
     definition = heavy_tests.load(root)
-    for name in rows:
+    for name, run in rows.items():
+        if future(run, now):
+            raise ReportError(f"{name}: ran at {run.last_run}, in the future: the clock of the test machine was wrong")
         if definition.suite_of(name) is None:
             raise ReportError(f"{name}: neither light nor in a heavy suite nor `outside` in {heavy_tests.DEFINITION}")
     return rows
@@ -391,13 +472,15 @@ def text_of(rows: Rows) -> str:
     return out.getvalue()
 
 
-def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
+def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description="Merge test reports into the file with the last result of every test.")
     parser.add_argument("--cores", default="", help="the CPU cores of the machine the reports come from")
+    parser.add_argument("--commit", default="", help="refuse the jobs of a run that did not stand on this full SHA")
     parser.add_argument("--prune", action="store_true", help="drop the tests that no given file names")
     parser.add_argument("--file", type=Path, default=RESULTS, help="the file to update")
     parser.add_argument("reports", nargs="+", type=Path, help="reports, lists and files of this script's format")
     args = parser.parse_args(argv)
+    now = now or datetime.now(UTC)
     cases: list[Cases] = []
     tables: list[Rows] = []
     where = ""
@@ -408,11 +491,11 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
             if text.startswith(",".join(HEADER)):
                 tables.append(table(text))
             else:
-                cases.append(read(text, args.cores, root))
+                cases.append(read(text, args.cores, root, args.commit))
         where = ""
-        found = [claimed(rows, root) for rows in (*tables, rows_of(cases))]
+        found = [claimed(rows, root, now) for rows in (*tables, rows_of(cases))]
         where = f"{args.file}: "
-        old = table(args.file.read_text(encoding="utf-8")) if args.file.exists() else {}
+        old = refillable(table(args.file.read_text(encoding="utf-8")), now) if args.file.exists() else {}
     except ReportError as error:
         print(f"{where}{error}", file=sys.stderr)
         return 1

@@ -143,7 +143,7 @@ def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: py
     out = capsys.readouterr().out
     assert out.startswith(text + "\n\n# Heavy results check: passed\n")
     assert "The verdict is valid until 2026-12-25T09:00:00Z." in out
-    assert f"## 1 listed skips, not judged\n\n- `{SKIPPED}`: needs a device" in out
+    assert f"## 1 listed skips, no result expected\n\n- `{SKIPPED}`: needs a device" in out
     assert "- `other/`: of another repository" in out
     assert "Suites to run" not in out
 
@@ -278,11 +278,14 @@ def test_a_job_is_no_test_of_its_suite(repository: Repository) -> None:
     assert repository.verdict(1)["message"] == "Heavy tests: 1 suites without a test: platform-web-e2e"
 
 
+OPENS = "test('opens', async () => {});\n"
+
+
 def test_a_row_of_a_test_no_heavy_suite_runs_is_kept_and_needs_no_fresh_pass(
     repository: Repository, capsys: pytest.CaptureFixture[str]
 ) -> None:
     row, listed = "other/a.spec.ts > opens", repository.root / "tests.csv"
-    repository.write("other/a.spec.ts", "")
+    repository.write("other/a.spec.ts", OPENS)
     for run in (f"2026-12-01T09:00:00Z,{RUN}", ",,,", f"{FRESH},1.000,4,"):
         repository.rows[row] = run
         verdict = repository.verdict(0)
@@ -300,7 +303,7 @@ def test_a_failed_or_unreadable_row_no_heavy_suite_runs_is_red_and_kept(
     repository: Repository, result: str, reason: str
 ) -> None:
     row, listed = "other/a.spec.ts > opens", repository.root / "tests.csv"
-    repository.write("other/a.spec.ts", "")
+    repository.write("other/a.spec.ts", OPENS)
     repository.rows[row] = f"{FRESH},1.000,4,{result}"
     verdict = repository.verdict(1)
     assert {name: entry["first"] for name, entry in verdict["reasons"].items()} == {reason: [row]}
@@ -309,9 +312,14 @@ def test_a_failed_or_unreadable_row_no_heavy_suite_runs_is_red_and_kept(
     assert row in results.table(listed.read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("source", [None, "", "test('opens now', async () => {});\n"])
 @pytest.mark.parametrize("result", ["fail", "pass", "", "skipped"])
-def test_a_row_no_heavy_suite_runs_is_pruned_once_its_file_is_gone(repository: Repository, result: str) -> None:
+def test_a_row_no_heavy_suite_runs_is_pruned_once_its_test_is_gone(
+    repository: Repository, result: str, source: str | None
+) -> None:
     row = "other/gone.spec.ts > opens"
+    if source is not None:
+        repository.write("other/gone.spec.ts", source)
     repository.rows[row] = f"{FRESH},1.000,4,{result}"
     verdict = repository.verdict(1)
     assert {name: entry["first"] for name, entry in verdict["reasons"].items()} == {"no_test": [row]}
@@ -319,6 +327,27 @@ def test_a_row_no_heavy_suite_runs_is_pruned_once_its_file_is_gone(repository: R
     assert repository.check("--list", str(listed)) == 1
     assert results.main(["--prune", "--file", str(table), str(listed)], repository.root) == 0
     assert check.main([], repository.root, NOW) == 0
+
+
+def test_a_row_no_heavy_suite_runs_stays_while_its_test_cannot_be_told(repository: Repository) -> None:
+    sources = {
+        "other/a.spec.ts > opens": "it('open', () => {",
+        "other/b.spec.ts > opens in de": "test(`opens in ${lang}`, async () => {});",
+        "other/run.go::TestA": "package other",
+        "other/test_c.py::test_c": "def test_c(): ...",
+    }
+    for row, source in sources.items():
+        repository.write(heavy.file_of(row), source)
+        repository.rows[row] = f"{FRESH},1.000,4,fail"
+    assert repository.verdict(1)["reasons"]["failed"]["first"] == sorted(sources)
+
+
+def test_the_list_of_an_earlier_run_is_gone_when_nothing_is_judged(repository: Repository) -> None:
+    listed = repository.root / "tests.csv"
+    listed.write_text("of an earlier run", encoding="utf-8")
+    repository.definition["schema"] = "v0"
+    assert repository.check("--list", str(listed)) == 2
+    assert not listed.exists()
 
 
 def test_a_skip_that_is_not_listed_is_red(repository: Repository) -> None:
@@ -388,12 +417,31 @@ HIDDEN = {
         "it.extend({ a: 1 })('lost', f);",
         "it<Context('lost', f);",
         "it<Context>;",
+        "for (const t of [it, it.skip]) t('lost', f);",
+        "const { skip } = it; skip('lost', f);",
+        "import * as v from 'vitest'; const { it: run } = v; run('lost', f);",
+        "v.it('lost', f);",
+        "v.it.each([1])('lost %i', f);",
+        "v['it']('lost', f);",
+        "base.test('lost', f);",
+        "const run = (it); run('lost', f);",
+        "const run = flag && it; run('lost', f);",
+        "it.bind(null)('lost', f);",
+        "const run = it.bind(null); run('lost', f);",
+        "register(it);",
+        "const run = mergeTests(a, b); run('lost', f);",
+        "test.skip(name, 'text', f);",
+        "test.skip(name, 'text');",
+        "const a = <p>some 'tis</p>; it('lost', f);",
     ],
     "web/e2e/page.spec.ts": [
         "test.only(name, async () => {});",
         "const phoneTest = test.extend({ a: 1 }); phoneTest('lost', f);",
         "const onPhone = base.extend<Fixtures>({ a: 1 }); onPhone.skip('lost', f);",
         "import { phoneTest } from './fixtures'; phoneTest('lost', f);",
+        "const { describe: group } = test; group('lost', f);",
+        "const both = mergeTests(a, b); both('lost', f);",
+        "test.skip(name, 'text', f);",
     ],
     "tests/test_a.py": [
         "if LINUX:\n    def test_lost(): ...\n",
@@ -404,6 +452,17 @@ HIDDEN = {
         "if LINUX:\n    class TestLost(Base): ...\n",
         "class TestMore:\n    if LINUX:\n        def test_lost(self): ...\n",
         "class TestMore:\n    class TestInner:\n        def test_lost(self): ...\n",
+        "test_lost = test_one\n",
+        "test_lost = functools.partial(check, 1)\n",
+        "test_lost, other = make()\n",
+        "if LINUX:\n    test_lost = test_one\n",
+        "TestLost = TestGroup\n",
+        "class TestMore:\n    test_lost = TestGroup.test_two\n",
+        "Base = TestGroup\nclass TestMore(Base): ...\n",
+        "from shared import Base\nclass TestMore(Base): ...\n",
+        "from shared import SharedCase\nclass More(SharedCase): ...\n",
+        "from shared import Base\nclass More(Base):\n    def test_lost(self): ...\n",
+        "class Base: ...\nBase = other\nclass TestMore(Base): ...\n",
     ],
 }
 """Tests a runner collects and the source reader does not follow."""
@@ -487,6 +546,7 @@ def test_the_summary_names_the_suite_that_runs_another_one(
         (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN}\n{A},{FRESH},{RUN}\n", "a row twice"),
         (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN},more\n", "line 2: 6 columns instead of 5"),
         (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN}\n\n", "line 3: a blank line"),
+        (f"{','.join(results.HEADER)}\r\n{A},{FRESH},{RUN}\r\n", "the line ends"),
     ],
 )
 def test_a_result_file_out_of_its_form_is_not_judged(
@@ -535,6 +595,17 @@ Change = Callable[[dict[str, Any]], object]
         (lambda data: data["suites"][0].update(name="outside"), "no names of their own"),
         (lambda data: data["discovery"].pop("pytest"), "unit: no discovery 'pytest'"),
         (lambda data: data["suites"][0].update(discovery="go"), "unit: no discovery 'go'"),
+        (lambda data: data["suites"][2]["jobs"].append("merge"), "platform-web-e2e: a job is named twice"),
+        (lambda data: data["skipped"][0]["tests"].append(JOB), f"{JOB} is a job, and no job is a listed skip"),
+        (lambda data: data.update(max_age=1), "the definition has the unknown key 'max_age'"),
+        (lambda data: data["suites"][0].update(job=[]), "a suite has the unknown key 'job'"),
+        (lambda data: data["discovery"]["pytest"].update(file=[]), "a discovery has the unknown key 'file'"),
+        (lambda data: data["light"].update(row=[]), "light has the unknown key 'row'"),
+        (lambda data: data["outside"][0].update(why=""), "outside has the unknown key 'why'"),
+        (lambda data: data["skipped"][0].update(why=""), "skipped has the unknown key 'why'"),
+        (lambda data: data.update(max_age_hours=10**9), "max_age_hours is more than 8784"),
+        (lambda data: data.update(max_age_hours=1e9), "max_age_hours is no whole number"),
+        (lambda data: data.update(margin_minutes="60"), "margin_minutes is no whole number"),
     ],
 )
 def test_a_definition_out_of_its_form_is_refused(repository: Repository, change: Change, text: str) -> None:
@@ -571,6 +642,9 @@ def test_a_row_belongs_to_the_longest_path_and_a_light_test_to_none(repository: 
 def test_pytest_functions_and_classes() -> None:
     source = """
 import unittest
+from unittest import TestCase
+test_ids = ["a", "b"]
+test_url: str
 def test_plain(): ...
 async def test_async(): ...
 def test_plain(): ...
@@ -583,8 +657,12 @@ class Child(Base):
     def test_child(self): ...
 class Mixin:
     def test_mixed(self): ...
-class TestBoth(Mixin, other.Unknown):
+class TestBoth(Mixin, object):
     async def test_own(self): ...
+class Direct(TestCase):
+    def test_direct(self): ...
+class Fake(other.Unknown):
+    def close(self): ...
 class Plain:
     class Inner:
         value = 1
@@ -605,6 +683,7 @@ except ImportError:
         "f.py::Child::test_base",
         "f.py::TestBoth::test_own",
         "f.py::TestBoth::test_mixed",
+        "f.py::Direct::test_direct",
     ]
 
 
@@ -636,7 +715,12 @@ except ImportError:
         ("describe.skip(name, () => { it('b', f); });", ["name > b"]),
         ("tester.it = it; tester.itOnly = it.only; const info = test.info(); info('no', f); it('yes', f);", ["yes"]),
         ("const wide = test.extend({ a: 1 }); wide.use({ a: 2 }); it('yes', f);", ["yes"]),
-        ("suite.runAll(); makeIt(1, 2); submitTest('one'); expect(it).toBe(test); it('yes', f);", ["yes"]),
+        ("suite.runAll(); makeIt(1, 2); submitTest('one'); it('yes', f);", ["yes"]),
+        ("import { it } from 'vitest';\nrows.map((test) => f(test)); it('yes', f);", ["yes"]),
+        ("const row = { test: 1, it: 2 }; let run: typeof it; it('yes', f);", ["yes"]),
+        ("const test = mergeTests(a, b); test('yes', f);", ["yes"]),
+        ("const a = <i>don't</i>; it('yes', f);", ["yes"]),
+        ("const a = /x/.test('it'); b.test(`it('no', f)`); it('yes', f);", ["yes"]),
     ],
 )
 def test_the_titles_of_vitest_and_playwright(source: str, names: list[str]) -> None:
@@ -820,7 +904,7 @@ def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
     triggers = (ROOT / "src" / "agent_hub" / "prflow" / "triggers.py").read_text(encoding="utf-8")
     dispatched = re.search(r'"event:workflow_dispatch",.*?for name in (\(.*?\))', triggers, re.DOTALL)
     assert dispatched is not None
-    assert files <= set(ast.literal_eval(dispatched.group(1)))
+    assert files < set(ast.literal_eval(dispatched.group(1)))
     checks = json.loads((ROOT / ".agent" / "ci.json").read_text(encoding="utf-8"))["checks"]
     named = {entry["name"] for entry in checks if entry.get("kind", "heavy") == "heavy"}
     assert named == {suite.check for suite in committed.suites if suite.check}
@@ -830,6 +914,7 @@ def test_the_documents_name_the_suites_of_the_definition(committed: Any) -> None
     names = [suite.name for suite in committed.suites]
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
     assert sorted(re.findall(r"^- Suite: `([^`]+)`$", contributing, re.MULTILINE)) == sorted(names)
+    assert "missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`)" in contributing
     protocol = (ROOT / "docs" / "a38.md").read_text(encoding="utf-8")
     listed = re.search(r"The repository's heavy suites on GitHub Actions \(([^)]*)\)", protocol)
     assert listed is not None

@@ -10,8 +10,7 @@ It passes only when every heavy test of the source has a row with the result `pa
 definition names under `jobs` (a build, a lint, a coverage gate) counts like a test. A test the definition lists under
 `skipped` with a reason passes only without a result, because one that ran is no skip any more, and every report names
 it. The row of a test under `outside`, which no heavy suite runs, may stay without a fresh pass: it counts only when it
-failed, when its result has another form or when its test file is gone. The titles in that file are not read, so a
-person deletes the row of a test that was renamed or removed there.
+failed, when its result has another form or when the source does not hold its test any more.
 
 The verdict has to hold when the change is merged, not only now: a run that gets too old within `margin_minutes` from
 now is too old already, and `valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever
@@ -23,8 +22,9 @@ writes the verdict for programs. `--list` writes the tests of the source in the 
     python3 scripts/last_test_results.py --prune <list>
 
 drops the rows without a test and adds the missing ones. While a test file is not readable, `--list` writes nothing,
-since the rows of its tests would be dropped. Exit code: 0 passed, 1 not passed, 2 not judged, because the definition,
-the result file or a test file cannot be opened or has another form, or the list was not written.
+since the rows of its tests would be dropped; the list of an earlier run is deleted first in every case. Exit code: 0
+passed, 1 not passed, 2 not judged, because the definition, the result file or a test file cannot be opened or has
+another form, or the list was not written.
 """
 
 from __future__ import annotations
@@ -47,8 +47,6 @@ MESSAGE = 140
 """The longest description GitHub takes for a commit status."""
 NAMED = 20
 """How many tests of a reason the reports name."""
-TIME = "%Y-%m-%dT%H:%M:%SZ"
-TIME_FORM = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 
 RUN = "run its suite on develop and enter the reports with `scripts/last_test_results.py`"
 PRUNE = "write the tests with `--list <file>`, then run `scripts/last_test_results.py --prune <file>`"
@@ -82,6 +80,7 @@ def beside(name: str) -> ModuleType:
 
 results = beside("last_test_results")
 heavy = results.heavy_tests
+TIME: str = results.TIME
 
 
 class Verdict(NamedTuple):
@@ -124,16 +123,17 @@ def reason_of_skip(run: Any) -> str | None:
     return {"fail": "failed", "pass": "skip_ran"}.get(run.result, "unreadable")
 
 
-def reason_of_leftover(suite: str | None, run: Any, has_file: bool) -> str | None:
-    """Why a row without a test of the source does not pass, None when it may stay."""
-    if suite == heavy.OUTSIDE and has_file:
+def reason_of_leftover(suite: str | None, run: Any, stands: bool) -> str | None:
+    """Why a row without a test of a suite does not pass, None when it may stay. `stands`: its test is one under
+    `outside` the source still holds."""
+    if stands:
         return {"fail": "failed", "pass": None, "": None}.get(run.result, "unreadable")
     return {None: "unclaimed", heavy.LIGHT: None}.get(suite, "no_test")
 
 
 def time_of(text: str) -> datetime | None:
     try:
-        return datetime.strptime(text, TIME).replace(tzinfo=UTC) if TIME_FORM.fullmatch(text) else None
+        return datetime.strptime(text, TIME).replace(tzinfo=UTC) if results.TIME_FORM.fullmatch(text) else None
     except ValueError:
         return None
 
@@ -158,6 +158,13 @@ def rows_by_test(rows: Sequence[str], inventory: Any) -> tuple[dict[str, list[st
         if not fitting:
             left.append(row)
     return owned, left
+
+
+def standing_outside(left: Sequence[str], definition: Any, inventory: Any) -> set[str]:
+    """The rows under `outside` whose test the source still holds."""
+    rows = [row for row in left if definition.suite_of(row) == heavy.OUTSIDE]
+    standing: set[str] = heavy.standing(inventory.root, definition, rows)
+    return standing
 
 
 def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetime) -> Verdict:
@@ -190,8 +197,9 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
                     to_run.add(suite)
                 elif last := time_of(rows[row].last_run):
                     last_runs.append(last)
+    standing = standing_outside(left, definition, inventory)
     for row in left:
-        if reason := reason_of_leftover(definition.suite_of(row), rows[row], inventory.has_file(row)):
+        if reason := reason_of_leftover(definition.suite_of(row), rows[row], row in standing):
             problems[reason].add(row)
     problems["source"].update(inventory.unreadable)
     problems["no_skip"].update(definition.skipped.keys() - owned.keys())
@@ -256,7 +264,7 @@ def summary(verdict: Verdict, definition: Any, inventory: Any) -> str:
             if suite.name in verdict.to_run:
                 with_it = f", also part of `{suite.called_by}`" if suite.called_by else ""
                 lines.append(f"- `{suite.name}` (`{suite.workflow}`{with_it})")
-    lines += ["", f"## {len(verdict.skipped)} listed skips, not judged", ""]
+    lines += ["", f"## {len(verdict.skipped)} listed skips, no result expected", ""]
     lines += [f"- `{name}`: {reason}" for name, reason in verdict.skipped.items()]
     lines += ["", "## Tests no heavy suite runs, no pass needed", ""]
     lines += [f"- `{path}`: {reason}" for path, reason in definition.outside.items()]
@@ -288,15 +296,13 @@ def document(verdict: Verdict) -> dict[str, Any]:
 
 def current(rows: Mapping[str, Any], definition: Any, inventory: Any) -> dict[str, Any]:
     """The tests of the source as rows without a run: `last_test_results.py --prune` keeps exactly these. The rows of a
-    computed title stay as they are; so does a light row and one under `outside` whose file exists, because the source
-    of the light Go tests and of the tests under `outside` is not read."""
+    computed title stay as they are; so does a light row, because the source of the light Go tests is not read, and one
+    under `outside` whose test still exists."""
     owned, left = rows_by_test(list(rows), inventory)
     names = {test.name for test in inventory.tests if test.pattern is None}
     names.update(row for own in owned.values() for row in own)
-    for row in left:
-        suite = definition.suite_of(row)
-        if suite == heavy.LIGHT or (suite == heavy.OUTSIDE and inventory.has_file(row)):
-            names.add(row)
+    names.update(row for row in left if definition.suite_of(row) == heavy.LIGHT)
+    names |= standing_outside(left, definition, inventory)
     return dict.fromkeys(names, results.NEVER)
 
 
@@ -305,12 +311,16 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")
     parser.add_argument("--list", type=Path, help="write the tests of the source to this file")
     args = parser.parse_args(argv)
+    if args.list:
+        args.list.unlink(missing_ok=True)  # one of an earlier run would drop rows
     try:
         definition = heavy.load(root)
-        text = (root / results.RESULTS.relative_to(results.ROOT)).read_text(encoding="utf-8")
+        # the bytes: reading as text would turn other line ends into the ones of the script
+        text = (root / results.RESULTS.relative_to(results.ROOT)).read_bytes().decode("utf-8")
         rows = results.table(text)
         if results.text_of(rows) != text:
-            raise results.ReportError("not as `scripts/last_test_results.py` writes it (a row twice or out of order)")
+            why = "a row twice, the order or the line ends"
+            raise results.ReportError(f"not as `scripts/last_test_results.py` writes it ({why})")
         inventory = heavy.tests_of(root, definition)
     except (OSError, ValueError, TypeError, csv.Error) as error:
         line = f"Not judged: {error}".replace("\n", " ")[:MESSAGE]
@@ -323,7 +333,6 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     if args.json:
         write(args.json, document(verdict))
     if args.list and inventory.unreadable:
-        args.list.unlink(missing_ok=True)  # one of an earlier run would drop rows as well
         print(f"{args.list} not written: {len(inventory.unreadable)} files not readable", file=sys.stderr)
         return 2
     if args.list:
