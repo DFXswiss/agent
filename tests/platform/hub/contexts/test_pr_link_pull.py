@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from psycopg.conninfo import make_conninfo
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull, Repo
@@ -1558,8 +1559,7 @@ def test_a_delivery_and_an_involvement_report_of_the_same_tag_take_the_locks_in_
     )
     payload = gh.pull_request(double, pull, "closed", int(now.timestamp()) + 60)
     failures: list[BaseException] = []
-    with ops.hub.pool.connection() as connection:
-        dsn = connection.info.dsn
+    dsn = dsn_of(ops)
 
     def deliver() -> None:
         # a plain connection of the same database: its wait for the claim lock is the test's own scene, not a hub
@@ -1931,8 +1931,10 @@ def concurrently(
 
 
 def dsn_of(ops: Ops) -> str:
+    """The connection string of the hub's own role with its password, which `info.dsn` leaves out: a server that asks
+    the client for one (the container of `platform-runner.yml` seen from outside it) refuses a connection without."""
     with ops.hub.pool.connection() as connection:
-        return str(connection.info.dsn)
+        return make_conninfo(connection.info.dsn, password=connection.info.password)
 
 
 def test_an_involvement_report_holds_no_names_lock_while_its_link_insert_waits(ops: Ops, core_org: CoreOrg) -> None:
