@@ -201,6 +201,11 @@ class Unbuilt(Exception):
 # ---------------------------------------------------------------------------------------------- the read
 
 
+LIGHT_UNREAD = "light_unread"
+"""The kept fact, only ever `True`, of a build that could not read whether the light checks of the head ran: the checks
+of the head or the merge commit, or the workflow runs while the lifecycle requires workflows. `light_missing` is false
+then as well, so the start of the light checks (`agent_hub.prflow.start`) tells unknown from not missing by this fact.
+No part of auto-merge's facts key or decision (`facts_of`)."""
 MEMO_S = 30
 """How long `AppRead` gives an answer again without asking GitHub, in seconds of the reader's clock (module docstring,
 "Read"): far shorter than any rebuild (`REBUILD_S`) and than the age of facts the decision takes (`MAX_AGE_S`), long
@@ -484,9 +489,9 @@ async def _check_facts(
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
     """`checks`, `light_missing`, `red_checks`, `migrations` and what the link's named checks need (`Checked`:
-    `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), and the hub's own `check_details` (the module of that
-    name); with `triage` (the pull request of a task in the
-    working mode `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
+    `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
+    name), and `LIGHT_UNREAD` where they did not read; with `triage` (the pull request of a task in the working mode
+    `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
@@ -502,7 +507,7 @@ async def _check_facts(
     except GitHubAppError as error:
         _swallow(error)
         migrations = "failure"
-    checks_fact, light_missing = "failure", False
+    checks_fact, light_missing, unread = "failure", False, both is None
     ignored: frozenset[int] | None = frozenset()
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
     names: tuple[str, ...] = ()
@@ -521,7 +526,7 @@ async def _check_facts(
         required = "success"
         if workflows:
             if runs is None:
-                required = required_workflows = "failure"
+                unread, required, required_workflows = True, "failure", "failure"
             else:
                 light_missing = any(all(run["path"] != path for run in runs) for path in workflows)
                 required_workflows = checks.workflows_state(workflows, runs)
@@ -548,6 +553,8 @@ async def _check_facts(
         "red_checks": True if both is None else checks.red_checks(*both, verdicts),
         "migrations": migrations,
     }
+    if unread:
+        facts[LIGHT_UNREAD] = True
     if triage and head_lists is not None and merge_lists is not None:
         facts["triage"] = await coordinator_checks.triage(
             read, repo, head, head_runs=head_lists[0], merge_runs=merge_lists[0],
@@ -1607,8 +1614,9 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
-    for name in (REVIEW2_MODEL_READ, READY_HOLD, check_details.KEY):
-        facts.pop(name, None)  # the Ready rule's and the tree's alone: never part of auto-merge's key or decision
+    for name in (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, check_details.KEY):
+        # the Ready rule's, the light start's or the tree's alone: never part of auto-merge's key or decision
+        facts.pop(name, None)
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")
         facts["review1"], facts["review2"] = reviewed
