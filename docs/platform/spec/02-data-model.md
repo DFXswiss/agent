@@ -403,6 +403,8 @@ Size limits from `04-crypto.md` E8.
   - Column `boot` bytea NULL of at most 16,384 bytes: the boot data of a start with its single-use enrollment code ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-9), only while the start is queued; cleared when the order ends, never kept by the history and never exported.
   - Columns `fault` text NULL (the closed fault of a `failed` order, set exactly then) and `tail` text NULL of at most 2,048 characters (the tail of `limactl`'s error, only with `failed`).
   - Partial indexes `launcher_order_queued` (`device_id`,`created_at`) WHERE `state` = `queued` (a device's open orders in their order) and `launcher_order_expiry` (`expires_at`) WHERE `state` = `queued` (the job `launcher.expire`).
+  - Partial index `launcher_order_image_delete` (`device_id`,`spec ->> 'image_sha256'`,`ended_at`) WHERE `kind` = `delete` (hub migration `20261223114500_vm_images`, ML-05): whether a delete of an image a launcher report names ended after that report was both measured and received, one probe of the job `images.loop`.
+  - Partial index `launcher_order_image_start` (`device_id`,`spec -> 'image' ->> 'sha256'`,`ended_at`) WHERE `kind` = `start` (the same migration): whether a start that names an image is queued or ended after that report, so the job deletes no image a start still needs (asked again under the device's queue lock), and a device's read lists no such image as retired until a later report.
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended order stays as a row.
   - History trigger `launcher_order_history`: an order's end keeps its old `state` in `row_history`, selected by the device; it fires only when `state` changes and never writes `boot`.
   - Export: the rows go with the device (`agent_hub.backup.tables`, `DEVICE_ROWS`), `boot` as NULL.
@@ -428,6 +430,37 @@ Size limits from `04-crypto.md` E8.
   - Export: the rows go with the device (`agent_hub.backup.tables`, `DEVICE_ROWS`).
   - Notes: written by `POST /v1/device/guest-links`, `.../end`, `POST /v1/guest/enroll` and `POST /v1/guest/health` and read by `GET /v1/device/guest-links` (`agent_hub.guestlink.store`, 03-api.md §6.1), only while the switch `guest_hub_link` is on; audited by the generic `request.write`.
     No content of a VM is stored ([E-67](../KONZEPT.md#e-67)): the report's figures only.
+- Table: `vm_image_build` (ML-05, hub migration `20261223114500_vm_images`, `contracts/changes/ML-05.md`)
+  - Columns: `id` uuid PK, `kind` (`golden`, `work`), `source_commit` text (40 hex), `task_id` uuid (the fixed task the build VM is billed to, no foreign key), `cpus`, `timeout_seconds` (60 to 21,600) and `max_bytes` (1 MiB to 64 GiB).
+    Then `state` (`waiting`, `placed`, `started`, `built`, `published`, `failed`, `superseded`), `reason` NULL (for example `unmeasured_disk` on a waiting build that only devices without measured disk figures could take), `device_id` and `executor_id` NULL (no foreign key) and `placements` (0 to 4).
+    Then `sha256` and `size_bytes` NULL (both or neither, the size at most `max_bytes`), `created_at`, `placed_at` NULL and `ended_at` NULL (set exactly in the three end states), and `checked_at` NULL (the job's last try of a waiting build or check of a live one).
+    Then `ordinal` (the build's place in the orders of its kind, one more than every earlier order of the kind, written under the kind's order lock; UNIQUE index `vm_image_build_ordinal` (`kind`,`ordinal` DESC)).
+    Then `disk_mib` bigint NULL (positive, at most 2^53 - 1; the disk the placement promised the device for the build, counted with its reservations while `central_images` is on and the build is live: whole until it started, then until the device's measurement after its start holds it, however long that takes; whole while no complete measurement with `disk_measured_s` holds it).
+    Then `started_at` NULL (when the device reported the build VM started, by `started` or a first `built`; NULL again once the build waits; never set on a waiting build).
+    Then `memory_mib` bigint NULL (positive; the RAM the placement promised the device for the build, which every admission of RAM counts while `central_images` is on until the device reported the build VM started and then a heartbeat after that start).
+    Then `refused` uuid[] and `refused_at` timestamptz[], both NOT NULL DEFAULT empty, of the same length and at most 4 (one per placement): every device that answered `refused` to a placement of the build and the time of each refusal, appended at each refusal and never moved or cleared by a later try or placement.
+    The placement leaves out every device whose refusal lies within the hold of a refusal (ADR-1774 section 1 point 4), as the central builds leave out every device that refused within it.
+  - Partial index `vm_image_build_waiting` (`checked_at` NULLS FIRST,`created_at`,`id`) WHERE the state is `waiting`, partial index `vm_image_build_kind_waiting` (`kind`,`id`) WHERE the state is `waiting` (the order's claim of a kind's waiting builds without a wait), partial index `vm_image_build_live` (`checked_at` NULLS FIRST,`id`) WHERE the state is live.
+  - Partial indexes `vm_image_build_device` (also the placement's admission and, while `central_images` is on, the occupancy's count, ADR-1452) and `vm_image_build_executor` WHERE the state is live.
+  - At most 8 live builds per device and per executor: the placement admits no more.
+  - Partial UNIQUE index `vm_image_build_commit` (`kind`,`source_commit`) WHERE the state is neither `failed` nor `superseded`, index `vm_image_build_newest` (`created_at` DESC,`id` DESC).
+  - Writer gets `SELECT, INSERT, UPDATE`, no DELETE (E-66).
+  - History trigger `vm_image_build_history`: a change of `state`, `reason`, `device_id`, `executor_id` or `sha256` keeps the old values in `row_history` (hub-wide).
+  - Export: hub-wide (`ALL_ROWS`), like the central builds.
+  - Notes: ordered by `POST /v1/platform/image-builds`, placed and sent back to wait by the job `images.loop`, reported by `POST /v1/device/image-builds/{id}/report` (`agent_hub.images.store`); no audit row of its own (the generic `request.write`).
+- Table: `vm_image` (ML-05, hub migration `20261223114500_vm_images`)
+  - Columns: `sha256` text PK (64 hex), `kind`, `size_bytes`, `build_id` uuid UNIQUE FK `vm_image_build`, `source_commit`, `executor_id` uuid (no foreign key), `ordinal` (its build's: the images of a kind rank by the order of their builds), `published_at`, `retired_at` NULL.
+  - Partial index `vm_image_current` (`kind`,`ordinal` DESC) WHERE `retired_at` IS NULL, partial index `vm_image_retired` (`retired_at` DESC,`sha256` DESC) WHERE `retired_at` IS NOT NULL, index `vm_image_newest` (`published_at` DESC,`sha256` DESC).
+  - Writer gets `SELECT, INSERT, UPDATE`, no DELETE (E-66); history trigger `vm_image_history` keeps a change of `retired_at`.
+  - Export: hub-wide (`ALL_ROWS`).
+  - Notes: one row per published image; the image itself lies with the central executor that keeps it, never in the hub's database (ADR-2020 D-2020-8).
+    A publication and the job `images.loop` retire all but the two newest of a kind by the order of their builds, under the kind's lock, so a kind has at most two rows with `retired_at` NULL at every commit, and `retired_at` is never before `published_at`.
+- Table: `vm_image_executor` (ML-05, hub migration `20261223114500_vm_images`)
+  - Columns: `executor_id` uuid PK (no foreign key), `verified_at` timestamptz.
+  - Index `vm_image_executor_verified` (`verified_at` DESC,`executor_id`).
+  - Writer gets `SELECT, INSERT, UPDATE, DELETE`: each pass of `images.loop` replaces the rows with the executors it verified (a valid central certificate, the feature announced), at most `EXECUTORS_MAX` (32), and deletes the others (history class 3c, derived).
+  - Export: hub-wide (`ALL_ROWS`).
+  - Notes: the requests of the images read a row verified within `FRESH_S` (90 s) instead of verifying a certificate or the platform log themselves (ADR-1191).
 - Table: `task_attention` [P]
   - Columns: `task_id` PK, `org_id`, `wg_id`, `owner_id`, `category` CHECK in (`needs_decision`,`blocked`,`working`,`done`), `reason` (code), `ref_kind` CHECK in (`operation`,`session`) NULL, `ref_id` NULL, `since`, `seq` ≥ 1, `subagents_total`, `subagents_active` (subagent sessions not `stopped`/`failed`), `updated_at`; CHECK (`ref_kind` NULL) = (`ref_id` NULL);
     indexes (`org_id`,`category`,`since` DESC,`task_id` DESC), (`wg_id`,`category`,`since`), (`owner_id`,`category`,`wg_id`); `event` gets the partial index (`task_id`,`received_at` DESC) WHERE `kind` = `prompt`
@@ -2364,6 +2397,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     The five routes of a placed CI check (`POST /v1/device/ci-placements`, `/room`, `/poll`, `/cancel`, `/report`, ML-20, migration `20261222210500_audit_wait_ci_placement`, whose check is the union of develop's launcher check and these routes) store the write log's first row of a key here the same way; they write no row of their own.
     The write log's first row of a key of `POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel` takes the same way (ML-18, second part, `readwait.WORK_PLACEMENT_ROUTES`, migration `20261222222426_work_placement`).
     So does that of `POST /v1/device/guest-links`, `.../end`, `POST /v1/guest/enroll` and `POST /v1/guest/health` (ML-06, first part, `readwait.GUEST_LINK_ROUTES`, migration `20261223113814_guest_link`).
+    So does that of `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds` (ML-05, `readwait.IMAGE_ROUTES`, migration `20261223114500_vm_images`).
     A waiting repeat row's detail names `first_seq`, or `first_wait`, the `id` of its first row when that row waits here too; a pass appends the repeat row after that row, with its `seq` as `first_seq`.
     The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken only with `pg_try_advisory_xact_lock` (no wait, no timeout, no retry loop), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once.
     The chained row is the same row (`at` the time of the read; a repeat row with `first_seq` for `first_wait`), only its `seq` is later.

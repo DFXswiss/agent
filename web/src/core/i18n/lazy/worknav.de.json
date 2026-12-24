@@ -1,6 +1,7 @@
 {
   "views.label": "Ansichten des Themas {topic}",
   "view.summary": "Übersicht",
+  "view.board": "Board",
   "view.timeline": "Zeitleiste",
   "view.automation": "Automatisierung",
   "view.settings": "Einstellungen",

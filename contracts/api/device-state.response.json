@@ -207,6 +207,12 @@
                   "maximum": 1099511627776,
                   "description": "the most bytes the runs of one task keep on a device"
                 },
+                "device_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1099511627776,
+                  "description": "the most bytes the runs of all tasks keep on a device together"
+                },
                 "keep_seconds": {
                   "type": "integer",
                   "minimum": 1,
@@ -218,6 +224,7 @@
                 "max_files",
                 "max_bytes",
                 "task_bytes",
+                "device_bytes",
                 "keep_seconds"
               ],
               "additionalProperties": false
@@ -247,7 +254,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1836 (the switch work_vm_one_core) and ADR-2054 (the switch work_vm_one_core_all, owner decision of 2026-12-22, KONZEPT E-97): the most cores a work VM of the scopes of work_cap_scopes has - the task and session VMs of workvm.request, workvm_exec and workvm_browse and the platform browser, and with work_vm_one_core_all also the test VM of test.run (scope run); the runner starts, resumes for work and gives a new job to such a VM only within it and refuses a larger size, direct or declared, with vm_size_invalid; this rule does not touch the CI VMs, which keep their cores; null while both switches are off; absent from an older hub, which has no such decision; a value the runner cannot read stops every new ordinary work VM and job visibly (decision_missing work_max_cpus), never ignored"
+          "description": "ADR-1836 (the switch work_vm_one_core) and ADR-2054 (the switch work_vm_one_core_all, owner decision of 2026-12-22, KONZEPT E-97): the most cores a work VM of the scopes of work_cap_scopes has - the task and session VMs of workvm.request, workvm_exec and workvm_browse and the platform browser, never the test VM of test.run (scope run; a hub before the correction of 2026-12-24 names it with work_vm_one_core_all); the runner starts, resumes for work and gives a new job to such a VM only within it and refuses a larger size, direct or declared, with vm_size_invalid; this rule does not touch the CI VMs, which keep their cores; null while both switches are off; absent from an older hub, which has no such decision; a value the runner cannot read stops every new ordinary work VM and job visibly (decision_missing work_max_cpus), never ignored"
         },
         "work_cap_scopes": {
           "anyOf": [
@@ -264,7 +271,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1836 and ADR-2054: the scopes of the work VMs work_max_cpus holds for (task, session, browser; with the switch work_vm_one_core_all also run, the test VM of test.run); the runner applies the cap to exactly these and has no list of its own; null while both switches are off, absent from an older hub; a cap without its scopes is refused visibly (decision_missing work_max_cpus)"
+          "description": "ADR-1836 and ADR-2054: the scopes of the work VMs work_max_cpus holds for (task, session, browser; a hub before the correction of 2026-12-24 also run, the test VM of test.run, with the switch work_vm_one_core_all); the runner applies the cap to exactly these and has no list of its own; null while both switches are off, absent from an older hub; a cap without its scopes is refused visibly (decision_missing work_max_cpus)"
         },
         "report_vm_purpose": {
           "type": "boolean",
@@ -455,6 +462,10 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 16
+                },
+                "max_size_by_person": {
+                  "type": "boolean",
+                  "description": "ADR-2054 as corrected on 2026-12-24: whether a person set max_size for this one device (a device override, never a platform or kind default). Only then max_size holds the test VM of a test.run; otherwise that VM is bounded by what the device physically has. Absent from an older hub, and then max_size holds it as before"
                 }
               },
               "additionalProperties": false

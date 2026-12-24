@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -52,6 +53,8 @@ def root(tmp_path: Path) -> Path:
     for name in ("tests/platform/hub/test_a.py", "tests/test_old.py", "web/tests/core/a.test.ts"):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text("", encoding="utf-8")
+    for name in ("heavy-suites.json", "light-consistency.json"):
+        shutil.copy(ROOT / "tests" / "platform" / name, tmp_path / "tests" / "platform" / name)
     (tmp_path / "launcher").mkdir()
     (tmp_path / "launcher" / "go.mod").write_text(f"module {GO}\n\ngo 1.27\n", encoding="utf-8")
     return tmp_path
@@ -61,11 +64,11 @@ def events(*rows: dict[str, object]) -> str:
     return "".join(json.dumps({"Action": "output", "Package": f"{GO}/internal/a", **row}) + "\n" for row in rows)
 
 
-def playwright(**projects: dict[str, object]) -> str:
+def playwright(tests_of: str = "web/e2e", /, **projects: dict[str, object]) -> str:
     tests = [{"projectName": name, **test} for name, test in projects.items()]
     page = {"title": "page", "specs": [{"title": "opens", "file": "a.spec.ts", "tests": tests}]}
     file = {"title": "a.spec.ts", "suites": [page]}
-    return json.dumps({"config": {"rootDir": "/repository/web/e2e"}, "suites": [file]})
+    return json.dumps({"config": {"rootDir": f"/repository/{tests_of}"}, "suites": [file]})
 
 
 def attempt(status: str) -> dict[str, object]:
@@ -291,6 +294,38 @@ def test_a_test_no_suite_claims_is_refused(root: Path, capsys: pytest.CaptureFix
     assert results.main(["--file", str(table), str(given)], root) == 1
     assert "elsewhere/test_a.py::test_b: neither light nor in a heavy suite" in capsys.readouterr().err
     assert not table.exists()
+    data = json.loads((root / results.heavy_tests.DEFINITION).read_text(encoding="utf-8"))
+    data["outside"].append({"rows": ["elsewhere/"], "reason": "the definition of this root places it"})
+    (root / results.heavy_tests.DEFINITION).write_text(json.dumps(data), encoding="utf-8")
+    assert results.main(["--file", str(table), str(given)], root) == 0
+
+
+def test_a_report_of_every_kind_is_entered(root: Path) -> None:
+    """The definition places the rows of every report `read` knows, whatever suite they come from."""
+    never: dict[str, object] = {"status": "skipped", "results": []}
+    passed: dict[str, object] = {"status": "expected", "results": [attempt("passed")]}
+    started: dict[str, object] = {"Action": "run", "Test": "TestA", "Time": AT}
+    legacy, platform = (
+        f'<testsuite timestamp="{AT}"><testcase classname="{file}" name="test_c" time="1"/></testsuite>'
+        for file in ("tests.test_old", "hub.test_a")
+    )
+    given = {
+        VITEST_ROW: [vitest(root, ("passed", 2))],
+        "launcher/internal/a::TestA": [events(started, {"Action": "pass", "Test": "TestA", "Elapsed": 1})],
+        "tests/test_old.py::test_c": [legacy],
+        "tests/platform/hub/test_a.py::test_c": [platform],
+    }
+    for top in results.PLAYWRIGHT_ROOTS:
+        # with its list, which names the projects: the cases of the test
+        given[f"{top}/a.spec.ts > page > opens"] = [playwright(top, desktop=run) for run in (never, passed)]
+    for number, (row, texts) in enumerate(given.items()):
+        table = root / f"{number}.csv"
+        reports = [root / f"{number}-{place}" for place in range(len(texts))]
+        for report, text in zip(reports, texts, strict=True):
+            report.write_text(text, encoding="utf-8")
+        assert results.main(["--cores", "4", "--file", str(table), *map(str, reports)], root) == 0, row
+        written = results.table(table.read_text(encoding="utf-8"))
+        assert {name: run.result for name, run in written.items()} == {row: "pass"}
 
 
 def test_prune_drops_what_nothing_names() -> None:
