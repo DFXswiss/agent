@@ -17,7 +17,7 @@ definition names under `jobs` (a build, a lint, a coverage gate) counts like a t
 it. The row of a test under `outside`, which no heavy suite runs, may stay without a fresh pass: it counts only when it
 failed, when its result has another form or when the source does not hold its test any more.
 
-The limit holds at the moment of judging, without a reserve: a run is too old once it is `max_age_hours` old.
+The limit holds at the moment of judging: a run is too old once it is `max_age_hours` old.
 `valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever uses a green verdict later
 compares that time with the clock.
 

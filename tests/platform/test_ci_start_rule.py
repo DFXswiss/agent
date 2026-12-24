@@ -140,13 +140,13 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "4979ea092db564005635226cc41b8e101a35be75e2e39ae5544f395f3b09878b",
+    RELEASE_GATE_FILE: "4c729858eac5e958c6811bc76138580b2d4f5b81f3b779fd6801fbf2c82c6759",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "b6c573d6d4acc67e19f466350f4cf14447786e9cd6b81908bae6f06dd0de5744",
+    "scripts/heavy_results_check.py": "9c3e24728ba9d67b9a14df2b2b282f92541eaf6d7d0f51dd05a2428b9a70db21",
     "scripts/heavy_tests.py": "b85a0b100343e6f1986469298954067f7d10b193fc95a351cc451409d7a7f5b4",
     "scripts/last_test_results.py": "f29fbf130c6c6f869c495ab52f2505f6f3eb84c421c701e82a5dec277a6d6328",
 }
@@ -172,8 +172,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "903b3e8312dd708bea12536ebe52d20743eeba60bcce73ce6ad0033cc65b71a4",
-    f"{WF}{HEAVY_CHECK_FILE}": "68872275d2fcef6e8095beffeb1cdfa7794033b5748f25e7e454a75129f5bcc4",
+    f"{WF}{RELEASE_GATE_FILE}": "99cb9e5f2e5a2cde97905cf95417637221d7e6fdf8cb939a6eb2aec7af915c47",
+    f"{WF}{HEAVY_CHECK_FILE}": "758904110fdfebeb0a4adbcfab6ff6396d928525dd982f18d6303f691422aac2",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }

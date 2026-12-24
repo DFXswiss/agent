@@ -3,8 +3,8 @@
 # longer than the ten minutes an automatic run may take (ADR-552, ADR-854), so it runs only by hand, on any branch:
 # `gh workflow run platform-web-e2e.yml --ref <branch>`, or Actions -> platform-web-e2e -> Run workflow; never on a
 # pull request, a push or a schedule. The quick web checks of a pull request that touches the web client are in
-# platform-web.yml. The results the release into main needs come from an ordered run of all heavy suites on develop,
-# which calls this one (heavy-results.yml), or singly from the pull request that touches a test (ADR-2559).
+# platform-web.yml. An ordered run of all heavy suites on develop calls this one (heavy-results.yml, ADR-2559); what a
+# pull request runs says images/harness/RULES.md.
 #
 # The suite runs in shards (web/e2e/shards/plan.ts): one job per shard, each on a runner of its own with its own
 # PostgreSQL and its own hubs, so no lane shares the runner's four cores with a lane of another shard (in one job all

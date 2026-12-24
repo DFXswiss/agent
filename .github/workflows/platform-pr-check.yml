@@ -260,8 +260,8 @@ jobs:
       # the build, the Makefile and this workflow; `unchanged`, below); a run of the merge queue of develop always
       # runs it on the merge result, and a dispatch on develop or main always runs it. A push and a
       # dispatch on staging start no launcher part (ADR-1998, amendment of 2026-12-24): an ordered run of the heavy
-      # suites runs `make launcher-check` on develop, in the job `e2e static` of platform-web.yml, of which both
-      # releases require a fresh pass (ADR-2559).
+      # suites runs `make launcher-check` on develop, in the job `e2e static` of platform-web.yml, of which the
+      # release into main requires a fresh pass (ADR-2559).
       # When it runs, it starts after the web part, never beside the web and UI tests: in a lane of its own it took
       # the processor from them, and a hook of tests/ui/setup.ts ran into its 10 s (run 51547383463: the web part
       # red after 68 s, the launcher check 120 s, the release build part 111 s, the platform tests 357 s, the job

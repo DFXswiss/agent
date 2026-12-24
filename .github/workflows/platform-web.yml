@@ -9,9 +9,8 @@
 # job the static steps took 1.5 to 2.5 minutes before Vitest, which leaves less than the runners' spread in speed:
 # run 50208265573 on staging (2026-12-18) was about 35 % slower in every step and was cancelled at 9 minutes after
 # all 9343 tests had passed in 406 s. The Playwright suite against the real hub with the merged browser
-# coverage gate is platform-web-e2e.yml, also only by hand. The results the release into main needs come from an
-# ordered run of all heavy suites on develop, which calls both (heavy-results.yml), or singly from the pull request that
-# touches a test (ADR-2559).
+# coverage gate is platform-web-e2e.yml, also only by hand. An ordered run of all heavy suites on develop calls both
+# (heavy-results.yml, ADR-2559); what a pull request runs says images/harness/RULES.md.
 # Since the owner decision of 2026-12-22 (ADR-1998) it is also where develop gets the web and E2E static checks, the
 # web consistency and UI tests and the release build checks that no automatic push run of platform-static or
 # platform-pr-check runs any more: `web` runs `npm ci` and `npm run build:check` (the commands of `make

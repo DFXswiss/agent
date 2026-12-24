@@ -5,7 +5,7 @@ It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: a push
 It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 3 (a push no longer runs the web consistency and UI tests) and its consequences and alternatives (the push run of `develop` shows what two pull requests break together only for the checks a push still runs).
 It amends [ADR-1471](1471-a-merge-queue-on-develop.md) section 1 (a push run of `develop` no longer runs the release build checks of the web client; a merge group run still does).
 It amends [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (`platform-web` of the release suites holds these checks for the release head, and the release gate requires its three jobs).
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the release suites are removed; the jobs `web`, `vitest` and `e2e static` of `platform-web` run in the run of the heavy suites a person orders on `develop`, and the release into `main` needs their results of the last 72 hours instead of a run on the release head.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the release suites are removed; the jobs `web`, `vitest` and `e2e static` of `platform-web` run in the run of the heavy suites a person orders on `develop`, and the release into `main` needs their fresh results instead of a run on the release head.
 Every sentence below on the release suites or on a required run at the release head reads that way.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)

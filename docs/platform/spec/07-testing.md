@@ -992,7 +992,7 @@ the release pull requests and the pushes of `develop`, `staging` and `main` run 
 this repository takes both from the push run of its head's commit, which runs on every commit of `develop` and `staging`, also while the pull request is a draft or has a merge conflict, since the light jobs check no draft and no label ([ADR-957](../adr/957-fewer-ci-runs-per-head.md)).
 A pull request becomes ready on the light checks alone.
 Before every merge of the release pull request `staging` ->
-`main` every heavy test has passed within the last 72 hours by the result file at its head, together with a release review and the Cloudflare security review
+`main` the heavy tests have fresh results in the result file at its head, together with a release review and the Cloudflare security review
 (the A38 test and review protocol, `docs/a38.md`, [ADR-1065](../adr/1065-a38-test-and-review-protocol.md), [ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 The heavy
 suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`, `platform-hub-volume`) run only on an
@@ -1000,7 +1000,7 @@ explicit manual start: `gh workflow run <workflow>.yml --ref <branch>` (Actions 
 They
 have no `pull_request` trigger: no pull request event, no label, no ready for review, no Review 1 comment, no push and
 no schedule starts them or a gate job of them ([ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)).
-The newest head of `staging` is no exception, and no release needs a heavy run on its head: only what is due runs, singly or in small groups, and the release into `main` needs fresh results ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+The newest head of `staging` is no exception, and no release needs a heavy run on its head ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 Nothing is
 held, so nothing is released: `scripts/review_hold.py` only answers `released=false` to a workflow file from before
 ADR-863 that still runs its gate.

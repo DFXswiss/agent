@@ -779,7 +779,7 @@ def test_a_commit_is_judged_by_its_own_files(repository: Repository, tmp_path_fa
 @pytest.mark.parametrize(
     ("result", "source", "reasons"),
     [
-        ("pass", OPENS, {}),
+        ("pass", OPENS, set()),
         ("fail", OPENS, {"failed"}),
         ("pass", "test('other', async () => {});\n", {"no_test"}),
     ],

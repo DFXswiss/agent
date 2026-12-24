@@ -6,8 +6,8 @@
 # docs/platform/test-results.csv and the source of the tests at the head of that pull request.
 #
 # The result is the commit status `heavy results check` on that head, which no ruleset requires. The status belongs to
-# the commit, so a newer head has none and needs a new start. The limit holds at the moment of judging, without any
-# deduction (ADR-2559 point 10). A green status names the time until which it holds; the first run of the release gate
+# the commit, so a newer head has none and needs a new start. The limit holds at the moment of judging
+# (ADR-2559 point 10). A green status names the time until which it holds; the first run of the release gate
 # (platform-release-gate.yml) after that time ends it, and the gate never sets one green. Until that run it stands, so
 # whoever reads it compares the time with the clock (ADR-2559 point 14). The run posts `pending` before it judges, so
 # one that is killed or breaks leaves that, never the green status of an earlier run.
@@ -19,7 +19,7 @@
 # nothing, since no merge waits for this status (ADR-2559 point 20).
 #
 # The script comes from the commit of this workflow file and reads the head as data: nothing of the head runs. For
-# staging -> main the release gate makes the same check by itself, and a pull request into develop has none.
+# staging -> main the release gate makes the same check by itself.
 name: heavy results check
 
 on:
