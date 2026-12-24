@@ -7026,11 +7026,7 @@ checks before them ran `npm ci` as well."""
 BUILD_EQUAL = "the branch changes nothing the release build reads: no release build check needed\n"
 """The one line of release build checks that run no check."""
 WEB_BUILD_RUN = (
-    "if [ -d web/node_modules ]; then\n"
-    "  cd web && npm run build:check\n"
-    "else\n"
-    "  make platform-web-check\n"
-    "fi\n"
+    "if [ -d web/node_modules ]; then\n  cd web && npm run build:check\nelse\n  make platform-web-check\nfi\n"
 )
 """The release build checks after the comparison: `npm run build:check` in `web/` on the `node_modules` the web checks
 installed (the same check as `make platform-web-check` without its second `npm ci`), or the Makefile target where no
@@ -7402,6 +7398,8 @@ def test_a_launcher_check_back_in_an_automatic_job_fails_the_pin() -> None:
 
 
 DISPATCH = "workflow_dispatch"
+
+
 def light_tool() -> Any:
     """scripts/light_consistency.py as a module (`scripts/` is no package)."""
     spec = importlib.util.spec_from_file_location("ci_start_rule_light", ROOT / "scripts" / "light_consistency.py")
