@@ -479,6 +479,37 @@ describe('the boards of a topic in its settings', () => {
     expect(within(dialog).queryByTestId('topicconfig.filters.save')).toBeNull();
   });
 
+  it('keeps the name, column names and quick filters of a board whose profile this browser cannot open', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    const entry = sealed(t.org, 100, BOARD_KIND, BOARD, null, 'locked');
+    (entry.event as { header: Record<string, unknown> }).header.ref = BOARD;
+    putSealed(t.store, t.org, [entry]);
+    mount(t);
+    const [row] = await listed();
+    expect(within(row!).getByTestId('topicconfig.board.name')).toHaveTextContent('Name not readable here');
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    expect(within(dialog).getByTestId('topicconfig.board.name-field')).toBeDisabled();
+    expect(within(dialog).getByTestId('topicconfig.board.name-rule')).toHaveTextContent(
+      'cannot be read in this browser',
+    );
+    // the hub's row is still the admin's to change: the name is left as it is
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    // the notice names no board it cannot name (never "The board Board without a name is saved.")
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent(/^The board is saved\.$/);
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/boards/${BOARD}`)).toHaveLength(1);
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    await choose('topicconfig.board.filters');
+    const filters = await screen.findByTestId('topicconfig.filters.dialog');
+    expect(within(filters).getByTestId('topicconfig.filters.unnamed')).toHaveTextContent(
+      'cannot be read in this browser',
+    );
+    expect(within(filters).queryByTestId('topicconfig.filters.save')).toBeNull();
+  });
+
   it('says a failed read of the boards in the section while the rest of the page stays', async () => {
     const t = await world();
     t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => {
