@@ -313,7 +313,8 @@ async def _device_read[T](context: HubContext, principal: Any, work: Callable[[A
             try:
                 return work(connection, device_view_read(connection, device, root), device)
             finally:
-                connection.autocommit = False
+                if not connection.closed:
+                    connection.autocommit = False
 
     return await asyncio.to_thread(run)
 

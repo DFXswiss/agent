@@ -17,6 +17,8 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
 - `store_raw`: stores an accepted delivery of any event completely, in the clear, in one statement (ADR-1937 section
   4.4, `hub.github_delivery_raw`): `seq` one above the highest under `RAW_LOCK`, so commit order is `seq` order and the
   relay never passes a row committed later; a known delivery ID is a replay (None). Append-only (E-66).
+- `store_received`: `store_raw` and the delivery's count `received` by its event in the same statement
+  (`STORE_RECEIVED`), as the webhook route stores an accepted delivery (ADR-1191: one statement fewer).
 - `next_step`, `advance`: the relay's next stored delivery after its position and the move of that position
   (`hub.github_delivery_relay`, `agent_hub.webhooks.relay`); `relay_lock` keeps two relays from handing one delivery
   on twice, without waiting.
