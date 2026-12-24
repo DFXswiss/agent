@@ -391,6 +391,28 @@ def test_the_gate_judges_the_records_in_its_round_while_the_switch_is_on(
     assert not reasons or posted["conclusion"] != "success"
 
 
+@pytest.mark.parametrize(
+    ("follows", "reasons"),
+    [(True, ()), (False, (approval_gate.SECOND_REVIEW_MISSING,))],
+    ids=["review2-follows", "review2-holds"],
+)
+def test_the_gates_round_asks_whether_review_2_follows_the_merge_of_its_base(
+    monkeypatch: pytest.MonkeyPatch, follows: bool, reasons: tuple[str, ...]
+) -> None:
+    """ADR-1153, amendment of 2026-12-24: `read_facts` asks `review_records.follows` with the repository and the base
+    of the pull request and hands the answer to the records rule, so a clean Review 1 record alone passes only where
+    Review 2 follows the merge."""
+    asked: list[tuple[str, str]] = []
+
+    def follows_of(repo: str, base: str) -> bool:
+        asked.append((repo, base))
+        return follows
+
+    monkeypatch.setattr(review_records, "follows", follows_of)
+    facts, _hub, _comments, _client = gate_round(monkeypatch, {HEAD: record(5, review1=CLEAN_RUN)}, switch=True)
+    assert (facts.review_reasons, asked) == (reasons, [(GATE_REPO, facts.base_ref)])
+
+
 def test_the_gate_holds_on_review_threads_it_cannot_read_while_the_switch_is_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

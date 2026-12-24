@@ -396,13 +396,14 @@ Operation types and parameter examples:
 - `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
   `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request).
+<!-- switch: hub_self_merge -->
+  Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the
+  sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone; run Review 2 for that
+  head all the same.
+<!-- switch end -->
 <!-- switch: records_decide -->
   Where records decide (section "Where records decide", case (a)), the Review 1 record and a Review 2 record without
   an open merge blocker at exactly the current head take the place of the two comments in the next sentence.
-<!-- switch end -->
-<!-- switch: hub_self_merge -->
-  Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the next
-  sentence asks for a valid Review 1 of exactly the current head alone; run Review 2 for that head all the same.
 <!-- switch end -->
   `draft` false is refused with `rights_denied` and `ready_rule=<code>` (ADR-1298) unless a valid Review 1 and a
   clean Review 2 comment of exactly the current head exist (or of a head the visual baseline carry of ADR-1525 keeps
