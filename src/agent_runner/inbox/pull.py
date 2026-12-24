@@ -24,7 +24,7 @@ Every event is checked before anything acts on it, in this order:
    retried at the next pull); otherwise (an epoch before the device's assignment) the event is skipped with a log
    line. Then decryption and a body JSON object.
 
-**A slot the hub had no wrap of is asked for again only on the hub's word** (ADR-1191, ADR-820): a refresh that
+**A slot the hub had no wrap of is asked for again only once a wrap may have come** (ADR-1191, ADR-820): a refresh that
 returned (one that raised keeps nothing), that judged the slot's wrap if the hub had one (a wrap left for later because
 the logs could not be refreshed keeps its slot open, `Run.wraps_unsure`), and after which the key of a slot
 `(scope, scope_id, epoch)` is still missing marks the slot with the inbox's `generation` and the verified log heads
@@ -32,13 +32,14 @@ taken right before the refresh, and later pulls do not ask `GET /v1/device/wraps
 (`judged`: the head of the slot's org and the platform head, whoever advanced them - a wrap refused for one log state
 is checked again at the next, `reconcile.wraps`). The heads before the refresh are a lower bound of every state a wrap
 of it was judged at (they only advance; the refresh may advance them itself, between two wraps of its answer), so a
-refresh that moved a head reopens its slots for the next pull. Only the hub's signal moves the generation: its
-`wraps` hint, which it sends whenever it stores a wrap for the device, and its `reconcile` hint (`wraps_hinted`),
-every (re)connect (`inbox.connect`), and a key the reconcile step `wraps` stored (`keys_stored`, which also wakes the
-inbox, so a held scope goes on at once). A lost hint is not lost to the inbox: the hub replaces the hints a device
-missed by a `reconcile` hint (a full socket buffer, a gap of its bus) or the device reconnects, and either reopens the
-kept slots, also when the reconcile run that follows fails before its step `wraps`. Without this, a scope held for a
-wrap the hub does not have asked for the wraps on every pull, and the device pulls on every `events` hint.
+refresh that moved a head reopens its slots for the next pull. The generation moves on the hub's `wraps` hint, which
+it sends whenever it stores a wrap for the device, and on its `reconcile` hint (`wraps_hinted`), on every (re)connect
+(`inbox.connect`), and when a key is stored by any wraps run, the inbox's own refresh included (`keys_stored`, which
+also wakes the inbox, so a held scope goes on at once); no timer or count moves it. A lost hint is not lost to the
+inbox: the hub replaces the hints a device missed by a `reconcile` hint (a full socket buffer, a gap of its bus) or
+the device reconnects, and either reopens the kept slots, also when the reconcile run that follows fails before its
+step `wraps`. Without this, a scope held for a wrap the hub does not have asked for the wraps on every pull, and the
+device pulls on every `events` hint.
 
 A refused event is ignored, audited (`runner.inbound_rejected`, source `event`), counted, and its cursor advances.
 A verified event is handed to the consumers of its kind (`inbox.dispatch`) in the transaction that advances the
