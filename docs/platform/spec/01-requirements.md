@@ -1584,7 +1584,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: inventory and plan in [frontend-logic-inventory.md](../frontend-logic-inventory.md), one pull request per area
 - ID: E-59
   - Ref: [E-59](../KONZEPT.md#e-59)
-  - Rule (short): A pull request runs only the tests it affects, never a whole suite ([`images/harness/RULES.md`](../../../images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects)).
+  - Rule (short): A pull request runs only the tests it affects, never a whole suite (`images/harness/RULES.md`, "A pull request runs only the tests it affects").
     A full suite counts and the checks of a head start only after the defect-free Review 1 of the same head; a new head needs a new Review 1; markdown-only pull requests need no report; fork holds stay.
   - Status: gebaut
   - Where: [ADR-655](../adr/655-full-suite-after-review-1.md): the A38 guard refuses a local CI report whose run started before that comment, the runner holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run`, the CI controller holds the checks of a head (except the release pull request of a release rule, spec 16 §18.2, since 2026-12-06);
