@@ -7,7 +7,7 @@ The decision read the order of every session ever placed on its candidates (`OLD
 `models.access_review` ran the read for every live session on a further subscription in every pass. Now the database
 counts: `access.PLACED` returns one row per subscription for the live sessions (from `session_live`) and
 `access.PLACED_SINCE` one count per subscription and reading time by the index `session_access_placed` (hub migration
-20261224093006_session_access_placed).
+20261224094832_session_access_placed).
 
 Two volumes (`VOLUMES`), estimates, no production row was read:
 

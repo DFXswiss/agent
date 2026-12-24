@@ -1001,7 +1001,7 @@ PLACED_SINCE = (
 )
 """How many other sessions, live or ended, were placed on a subscription after a time (its reading), for each pair of
 key and time with its position (from 1). Each count reads only the orders placed after that time, by the partial index
-`session_access_placed` (hub migration 20261224093006_session_access_placed): the orders of the sessions placed before
+`session_access_placed` (hub migration 20261224094832_session_access_placed): the orders of the sessions placed before
 it - the whole history of the subscription - are never read (ADR-1191 section 4). An order counts only with its
 session row, looked up by the primary key for each order counted (a correlated subquery, never pulled up into a join):
 as a semi-join the planner hashed every session ever kept once per pair (18,895 sessions, twelve pairs: 17.7 ms,
