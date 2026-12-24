@@ -103,7 +103,8 @@ $$;
 REVOKE ALL ON FUNCTION hub.task_count_writer() FROM PUBLIC;
 CREATE TRIGGER task_count_job_writer BEFORE INSERT OR UPDATE OF watermark, round_xmin, round_cursor
   ON hub.task_count_job FOR EACH ROW EXECUTE FUNCTION hub.task_count_writer();
-CREATE TRIGGER task_count_wg_writer BEFORE INSERT OR UPDATE OF state, generation, cursor_at, cursor_id, since_xmin, built
+CREATE TRIGGER task_count_wg_writer
+  BEFORE INSERT OR UPDATE OF state, generation, cursor_at, cursor_id, since_xmin, built
   ON hub.task_count_wg FOR EACH ROW EXECUTE FUNCTION hub.task_count_writer();
 
 GRANT SELECT, INSERT, UPDATE ON hub.task_count_by, hub.task_count_by_closed TO {writer};

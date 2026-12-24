@@ -1009,18 +1009,12 @@ def _catch_up(connection: Connection, now: datetime, wg: Building) -> bool:
     after = "" if wg.catch_cursor is None else " WHERE p.id > %s"
     since = cast(int, wg.since_xmin)
     params: list[Any] = [wg.wg_id, since, wg.wg_id, since] + ([] if wg.catch_cursor is None else [wg.catch_cursor])
-    found = [
-        row[0]
-        for row in connection.execute(
-            _WG_MARKED_SQL.replace("{after}", after), (*params, FOLD_BATCH + 1)
-        ).fetchall()
-    ]
+    statement = _WG_MARKED_SQL.replace("{after}", after)
+    found = [row[0] for row in connection.execute(statement, (*params, FOLD_BATCH + 1)).fetchall()]
     tasks = found[:FOLD_BATCH]
     _apply(connection, tasks, building=wg.wg_id)
     if len(found) > FOLD_BATCH:
-        connection.execute(
-            "UPDATE hub.task_count_wg SET catch_cursor = %s WHERE wg_id = %s", (tasks[-1], wg.wg_id)
-        )
+        connection.execute("UPDATE hub.task_count_wg SET catch_cursor = %s WHERE wg_id = %s", (tasks[-1], wg.wg_id))
         return True
     if wg.catch_cursor is None:
         connection.execute(
@@ -1215,7 +1209,8 @@ def check(context: Any) -> UUID | None:
             connection.execute(
                 "UPDATE hub.task_count_wg SET checked_at = %s, drifts = drifts + 1, drift_at = %s, state = %s,"
                 " generation = generation + 1, cursor_at = NULL, cursor_id = NULL, since_xmin = NULL,"
-                " catch_xmin = NULL, catch_cursor = NULL, built = 0 WHERE wg_id = %s AND generation = %s AND state = %s",
+                " catch_xmin = NULL, catch_cursor = NULL, built = 0"
+                " WHERE wg_id = %s AND generation = %s AND state = %s",
                 (now, now, BUILDING, wg, generation, READY),
             )
         else:
