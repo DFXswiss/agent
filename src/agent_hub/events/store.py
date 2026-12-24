@@ -40,17 +40,20 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    names a task that is not stored yet (`400 header_invalid` otherwise); such a creation holds `TASK_CREATE_LOCK` of
    the task ID.
 
-Then storage: the org rows of the call are held `FOR SHARE` in sorted order, the `scope_head` rows of its scopes
-are created if missing and locked in sorted order (no deadlock between two calls that touch the same scopes), E9 is
-repeated under that lock (a concurrent identical submission that committed meanwhile is a replay, not a unique
-violation), every new event gets `scope_seq = seq + 1` by `UPDATE ... RETURNING` (gapless per scope: a rollback undoes
-the increment), the extracted columns of 02-data-model.md section 2.3, the audit row `event.append` (metadata only;
-not for the kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`, which the audit job summarises; the rows of every
-event of the call appended at once after the last event, `append_audits`: one lock, one head read and one insert, in
-the order of the events, ADR-1191) and a `pg_notify` on `agent_hub.events.notify.CHANNEL` (delivered by PostgreSQL
-only at commit). Last, the registered post-processors run in the same transaction (`agent_hub.events.hooks`). After
-the commit the caller passes the result to `agent_hub.events.notify.announce` (live frames, device hints and the
-internal signal `event.appended`).
+Then storage: the org rows of the call are held `FOR SHARE` in sorted order, and the row of every new event - its
+extracted columns of 02-data-model.md section 2.3, its decoded bytes and its audit row - is built (`_prepare`) before
+the first scope head is locked, so that under the locks only statements run (ADR-1191). The `scope_head` rows of its
+scopes are created if missing and locked in sorted order (two statements for all scopes; no deadlock between two calls
+that touch the same scopes), E9 is repeated under that lock for every event in one read (a concurrent identical
+submission that committed meanwhile is a replay, not a unique violation), the new events of each scope take the next
+`scope_seq`s in their order by one `UPDATE ... RETURNING` of the heads (gapless per scope: a rollback undoes the
+increment), and their rows are inserted with a `pg_notify` each on `agent_hub.events.notify.CHANNEL` (delivered by
+PostgreSQL only at commit, in the order of the events) in one statement (`_write`). Then the audit row `event.append`
+(metadata only; not for the kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`, which the audit job summarises; the
+rows of every event of the call appended at once after the last event, `append_audits`: one lock, one head read and
+one insert, in the order of the events, ADR-1191). Last, the registered post-processors run in the same transaction
+(`agent_hub.events.hooks`). After the commit the caller passes the result to `agent_hub.events.notify.announce` (live
+frames, device hints and the internal signal `event.appended`).
 
 Lock order: org rows, the creation lock of check 7 (only for the one task a caller creates), scope heads, the runs of
 `ci.check` events (`_lock_runs`, sorted; their binding is checked again under it), then the global audit lock
@@ -391,18 +394,117 @@ def _replayed(header: Mapping[str, Any], event: dict[str, Any], scope_id: str, s
     )
 
 
-def _lock_heads(connection: Connection, checked: Sequence[_Checked]) -> None:
-    """Create the missing `scope_head` rows and lock them all, in sorted order (no deadlocks between calls)."""
-    scopes = sorted({(str(item.header["scope_id"]), str(item.header["scope"])) for item in checked})
-    for scope_id, scope in scopes:
-        connection.execute(
-            "INSERT INTO hub.scope_head (scope_id, scope, seq) VALUES (%s, %s, 0) ON CONFLICT (scope_id) DO NOTHING",
-            (scope_id, scope),
+@dataclass(frozen=True)
+class _Prepared:
+    """The row of a checked event as `_write` stores it, built before any scope head is locked: everything but its
+    `scope_seq` (ADR-1191: no work of the interpreter between the lock of the scope heads and the commit that does not
+    need the lock)."""
+
+    item: _Checked
+    id: UUID
+    kind: str
+    scope: str
+    scope_id: str
+    author: str
+    wg: str | None
+    task: str | None
+    session: str | None
+    ct: bytes
+    sig: bytes
+    ts: datetime
+    header_text: str
+    origin_seq: int | None
+    audit: AuditRow | None
+    """The audit row with every value but `scope_seq` in its detail, None for a kind of `BATCHED_KINDS`."""
+
+
+def _prepare(item: _Checked, *, now: datetime, origin_seq: int | None) -> _Prepared:
+    """The row of a checked event, decoded and built before the lock (`_Prepared`)."""
+    header, data = item.header, item.event
+    event_id, kind = cast(str, header["id"]), cast(str, header["kind"])
+    scope, scope_id, author = cast(str, header["scope"]), cast(str, header["scope_id"]), cast(str, header["author"])
+    ct = b64u_decode(data["ct"])
+    wg = scope_id if scope == "wg" else _none(header["wg"])
+    task, session = _none(header["task"]), _none(header["session"])
+    audit = None
+    if kind not in BATCHED_KINDS:  # the others are summarised by the audit job (ADR-063 section 4)
+        audit = AuditRow(
+            at=now,
+            actor_kind=USER if item.author_kind == AGENT else item.author_kind,
+            actor_id=UUID(item.actor_id),
+            action="support.write" if item.support else "event.append",
+            result="ok",
+            org_id=UUID(cast(str, header["org"])),
+            wg_id=None if wg is None else UUID(wg),
+            task_id=None if task is None else UUID(task),
+            session_id=None if session is None else UUID(session),
+            device_id=UUID(author) if item.author_kind == DEVICE else None,
+            target_kind="event",
+            target_id=event_id,
+            detail={"kind": kind, "scope": scope, "ct_bytes": len(ct)},
+            event_id=UUID(event_id),
         )
-    connection.execute(
-        "SELECT scope_id FROM hub.scope_head WHERE scope_id = ANY(%s) ORDER BY scope_id FOR UPDATE",
-        ([UUID(scope_id) for scope_id, _scope in scopes],),
+    return _Prepared(
+        item=item,
+        id=UUID(event_id),
+        kind=kind,
+        scope=scope,
+        scope_id=scope_id,
+        author=author,
+        wg=wg,
+        task=task,
+        session=session,
+        ct=ct,
+        sig=b64u_decode(data["sig"]),
+        ts=parse_time(header["ts"]),
+        header_text=canonical(header).decode("ascii"),
+        origin_seq=origin_seq,
+        audit=audit,
     )
+
+
+CREATE_HEADS = (
+    "INSERT INTO hub.scope_head (scope_id, scope, seq)"
+    " SELECT scope_id, scope, 0 FROM unnest(%s::uuid[], %s::text[]) AS h (scope_id, scope) ORDER BY scope_id"
+    " ON CONFLICT (scope_id) DO NOTHING"
+)
+"""The missing `scope_head` rows of a call, in one statement and in the sorted order of their IDs (`_lock_heads`)."""
+LOCK_HEADS = "SELECT scope_id FROM hub.scope_head WHERE scope_id = ANY(%s) ORDER BY scope_id FOR UPDATE"
+"""Every scope head of a call locked in the sorted order of their IDs, so two calls never deadlock (`_lock_heads`)."""
+STORED_EVENTS = "SELECT id, header_text, ct, sig, scope_id, scope_seq FROM hub.event WHERE id = ANY(%s::uuid[])"
+"""The stored events with the IDs of a call, read once under the lock of its scope heads (`_recheck`)."""
+NEXT_SEQS = (
+    "UPDATE hub.scope_head h SET seq = h.seq + n.count FROM unnest(%s::uuid[], %s::bigint[]) AS n (scope_id, count)"
+    " WHERE h.scope_id = n.scope_id RETURNING h.scope_id, h.seq"
+)
+"""The `scope_seq`s of the new events of a call, one increment per locked scope head (`_write`): gapless, as each
+head is held until the commit and a rollback undoes the increment."""
+_EVENT_TYPES = (
+    "uuid, bigint, uuid, text, uuid, uuid, uuid, uuid, uuid, text, text, text, integer, timestamptz, integer, text,"
+    " bytea, bytea, integer, uuid, bigint, timestamptz"
+)
+"""The types of the columns of `INSERT_EVENTS`, in their order."""
+INSERT_EVENTS = (
+    "WITH stored AS (INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id,"
+    " author_id, author_kind, kind, ref, epoch, ts, lh, header_text, ct, sig, size, origin_device_id, origin_seq,"
+    " received_at) SELECT * FROM unnest("
+    + ", ".join(f"%b::{kind.strip()}[]" for kind in _EVENT_TYPES.split(","))
+    + ") AS e ORDER BY 1, 2)"
+    " SELECT pg_notify(%b::text, payload) FROM unnest(%b::text[]) WITH ORDINALITY AS n (payload, position)"
+    " ORDER BY position"
+)
+"""The new events of a call and their notifications (`agent_hub.events.notify`, delivered at the commit, in the order
+of the events) in one statement (`_write`, ADR-1191). The arrays go in psycopg's binary format (`%b`), as those of the
+audit chain (`agent_hub.audit.chain`)."""
+
+
+def _lock_heads(connection: Connection, checked: Sequence[_Checked]) -> None:
+    """Create the missing `scope_head` rows and lock them all, in sorted order (no deadlocks between calls): two
+    statements for every scope of the call."""
+    scopes = sorted({(str(item.header["scope_id"]), str(item.header["scope"])) for item in checked})
+    ids = [UUID(scope_id) for scope_id, _scope in scopes]
+    connection.execute(CREATE_HEADS, (ids, [scope for _scope_id, scope in scopes]))
+    connection.execute(LOCK_HEADS, (ids,))
 
 
 def _lock_runs(connection: Connection, checked: Sequence[_Checked]) -> None:
@@ -413,99 +515,107 @@ def _lock_runs(connection: Connection, checked: Sequence[_Checked]) -> None:
         connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{CI_CHECK}:{ref}",))
 
 
-def _store(
-    connection: Connection, item: _Checked, *, now: datetime, origin_seq: int | None, audits: list[AuditRow]
-) -> StoredEvent:
-    """Store one checked event under the next `scope_seq` of its (locked) scope head; its audit row goes to `audits`,
-    which the caller appends in one `append_audits` after the call's last event (one lock, one head read and one insert
-    for every event of a call, ADR-1191)."""
-    header, data = item.header, item.event
-    event_id, kind = cast(str, header["id"]), cast(str, header["kind"])
-    scope, scope_id, author = cast(str, header["scope"]), cast(str, header["scope_id"]), cast(str, header["author"])
-    seq_row = connection.execute(
-        "UPDATE hub.scope_head SET seq = seq + 1 WHERE scope_id = %s RETURNING seq", (scope_id,)
-    ).fetchone()
-    scope_seq = int(cast(tuple[int], seq_row)[0])
-    ct = b64u_decode(data["ct"])
-    wg = scope_id if scope == "wg" else _none(header["wg"])
-    task, session = _none(header["task"]), _none(header["session"])
-    connection.execute(
-        "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id,"
-        " author_kind, kind, ref, epoch, ts, lh, header_text, ct, sig, size, origin_device_id, origin_seq,"
-        " received_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (
-            scope_id,
-            scope_seq,
-            event_id,
-            scope,
-            header["org"],
-            wg,
-            task,
-            session,
-            author,
-            item.author_kind,
-            kind,
-            header["ref"],
-            header["epoch"],
-            parse_time(header["ts"]),
-            header["lh"],
-            canonical(header).decode("ascii"),
-            ct,
-            b64u_decode(data["sig"]),
-            len(ct),
-            None if origin_seq is None else author,
-            origin_seq,
-            now,
-        ),
-    )
-    if kind in BATCHED_KINDS:  # summarised by the audit job (ADR-063 section 4)
-        deferred()
-    else:
-        audits.append(
-            AuditRow(
-                at=now,
-                actor_kind=USER if item.author_kind == AGENT else item.author_kind,
-                actor_id=UUID(item.actor_id),
-                action="support.write" if item.support else "event.append",
-                result="ok",
-                org_id=UUID(cast(str, header["org"])),
-                wg_id=None if wg is None else UUID(wg),
-                task_id=None if task is None else UUID(task),
-                session_id=None if session is None else UUID(session),
-                device_id=UUID(author) if item.author_kind == DEVICE else None,
-                target_kind="event",
-                target_id=event_id,
-                detail={"kind": kind, "scope": scope, "scope_seq": scope_seq, "ct_bytes": len(ct)},
-                event_id=UUID(event_id),
+def _uuid(value: str | None) -> UUID | None:
+    return None if value is None else UUID(value)
+
+
+def _write(connection: Connection, rows: Sequence[_Prepared], *, now: datetime) -> list[StoredEvent]:
+    """Store the prepared new events of a call under the locked heads of their scopes, in their order, with two
+    statements for all of them: the increments of the heads, then the rows with their notifications. Each event takes
+    the next `scope_seq` of its scope in the order of `rows`, as one increment per event did. Their audit rows (with
+    `scope_seq`) are appended by the caller in one `append_audits` after the last event (one lock, one head read and
+    one insert, ADR-1191)."""
+    counts: dict[UUID, int] = {}
+    for row in rows:
+        counts[UUID(row.scope_id)] = counts.get(UUID(row.scope_id), 0) + 1
+    heads = sorted(counts)
+    found = connection.execute(NEXT_SEQS, (heads, [counts[head] for head in heads]))
+    # the last seq of each head after the increment: its new events take the seqs counted back from it, in order
+    following = {UUID(str(scope_id)): int(seq) - counts[UUID(str(scope_id))] for scope_id, seq in found}
+    stored: list[StoredEvent] = []
+    for row in rows:
+        head = UUID(row.scope_id)
+        following[head] += 1
+        header = row.item.header
+        stored.append(
+            StoredEvent(
+                id=cast(str, header["id"]),
+                org_id=cast(str, header["org"]),
+                scope=row.scope,
+                scope_id=row.scope_id,
+                scope_seq=following[head],
+                kind=row.kind,
+                author_id=row.author,
+                event=row.item.event,
+                replayed=False,
+                wg_id=row.wg,
+                task_id=row.task,
+                session_id=row.session,
+                ref=cast(str, header["ref"]),
+                notify=row.item.notify,
+                devices=row.item.devices,
             )
         )
-    stored = StoredEvent(
-        id=event_id,
-        org_id=cast(str, header["org"]),
-        scope=scope,
-        scope_id=scope_id,
-        scope_seq=scope_seq,
-        kind=kind,
-        author_id=author,
-        event=data,
-        replayed=False,
-        wg_id=wg,
-        task_id=task,
-        session_id=session,
-        ref=cast(str, header["ref"]),
-        notify=item.notify,
-        devices=item.devices,
-    )
-    event_notify.send(connection, stored)
+    values = [
+        (
+            UUID(row.scope_id),
+            event.scope_seq,
+            row.id,
+            row.scope,
+            UUID(event.org_id),
+            _uuid(row.wg),
+            _uuid(row.task),
+            _uuid(row.session),
+            UUID(row.author),
+            row.item.author_kind,
+            row.kind,
+            event.ref,
+            row.item.header["epoch"],
+            row.ts,
+            row.item.header["lh"],
+            row.header_text,
+            row.ct,
+            row.sig,
+            len(row.ct),
+            None if row.origin_seq is None else UUID(row.author),
+            row.origin_seq,
+            now,
+        )
+        for row, event in zip(rows, stored, strict=True)
+    ]
+    columns = [list(column) for column in zip(*values, strict=True)]
+    connection.execute(INSERT_EVENTS, (*columns, event_notify.CHANNEL, [event_notify.payload(e) for e in stored]))
+    for row in rows:
+        if row.audit is None:
+            deferred()
     return stored
 
 
-def _recheck(connection: Connection, item: _Checked) -> StoredEvent | None:
-    """E9 again under the scope-head lock: a concurrent call that stored the same `id` has committed by now."""
-    found = stored_event(connection, cast(str, item.header["id"]))
-    if found is None or not check_replay(found[0], item.event):
-        return None
-    return _replayed(item.header, item.event, found[1], found[2])
+def _audits(rows: Sequence[_Prepared], stored: Sequence[StoredEvent]) -> list[AuditRow]:
+    """The audit rows of the stored events, in their order, each with its `scope_seq`."""
+    found: list[AuditRow] = []
+    for row, event in zip(rows, stored, strict=True):
+        if row.audit is not None:
+            detail = row.audit.detail
+            numbered = {"kind": detail["kind"], "scope": detail["scope"], "scope_seq": event.scope_seq}
+            found.append(replace(row.audit, detail={**numbered, "ct_bytes": detail["ct_bytes"]}))
+    return found
+
+
+def _recheck(connection: Connection, checked: Mapping[int, _Checked]) -> dict[int, StoredEvent]:
+    """E9 again under the scope-head lock, for every event of the call in one read: a concurrent call that stored the
+    same `id` has committed by now; such an event is a replay (`event_conflict` for other content)."""
+    ids = [UUID(cast(str, item.header["id"])) for item in checked.values()]
+    found: dict[UUID, tuple[dict[str, Any], str, int]] = {}
+    for event_id, header_text, ct, sig, scope_id, scope_seq in connection.execute(STORED_EVENTS, (ids,)):
+        event = {"header": json.loads(header_text), "ct": b64u_encode(bytes(ct)), "sig": b64u_encode(bytes(sig))}
+        found[UUID(str(event_id))] = (event, str(scope_id), int(scope_seq))
+    replays: dict[int, StoredEvent] = {}
+    for index, item in checked.items():
+        stored = found.get(UUID(cast(str, item.header["id"])))
+        if stored is not None and check_replay(stored[0], item.event):
+            replays[index] = _replayed(item.header, item.event, stored[1], stored[2])
+    return replays
 
 
 ROUTED_KINDS = frozenset({"milestone.profile", "milestone.item"})
@@ -614,18 +724,20 @@ def append_events(
             index: _check(connection, index, event, header, registry, now=now, notify=flag, created=created_tasks or {})
             for index, event, header, flag in pending
         }
+        # every row is built before the first scope head is locked: under the locks only the statements run
+        prepared = {index: _prepare(item, now=now, origin_seq=origins[index]) for index, item in checked.items()}
+        stored: dict[int, StoredEvent] = {}
         if checked:
             _lock_heads(connection, list(checked.values()))
             _lock_runs(connection, list(checked.values()))
-        stored: dict[int, StoredEvent] = {}
-        audits: list[AuditRow] = []
-        for index, item in checked.items():
-            replayed = _recheck(connection, item)
-            if replayed is None:
-                _check_locked(connection, item)
-            stored[index] = replayed or _store(connection, item, now=now, origin_seq=origins[index], audits=audits)
-        # the audit rows of every stored event in one append, after the last event: the audit lock stays last
-        append_audits(connection, audits)
+            stored.update(_recheck(connection, checked))
+            fresh = [row for index, row in prepared.items() if index not in stored]
+            for row in fresh:
+                _check_locked(connection, row.item)
+            written = _write(connection, fresh, now=now) if fresh else []
+            stored.update((row.item.index, event) for row, event in zip(fresh, written, strict=True))
+            # the audit rows of every stored event in one append, after the last event: the audit lock stays last
+            append_audits(connection, _audits(fresh, written))
     except CryptoError as error:
         raise hub_error(error) from None
     final = [_resolve(item, stored) for item in results]
