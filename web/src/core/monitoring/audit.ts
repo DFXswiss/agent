@@ -583,6 +583,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'task.todo_add',
   'task.todo_done',
   'task.todo_drop',
+  'task.todo_reopen',
   'task.unlink',
   'task.unpin',
   'task.unwatch',

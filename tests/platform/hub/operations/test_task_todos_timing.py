@@ -5,15 +5,18 @@ production's (where the list is new and holds nothing yet).
 
 The calls: `GET /v1/tasks/{task}/todos` (first page and a later page), `GET
 /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos` (first page and the page after it), a person's `POST
-/v1/tasks/{task}/todos`, `.../{todo}/done` and `.../{todo}/drop` (with the member check and, for done, the pull request
-and head of the hub's facts, `todos.done_pull`), and `POST /v1/device/operations` with `task.todo_list`,
+/v1/tasks/{task}/todos`, `.../{todo}/done`, `.../{todo}/drop` and `.../{todo}/reopen` (#2411; of a done and of a
+dropped to-do) (with the member check and, for done, the pull request and head of the hub's facts, `todos.done_pull`),
+and `POST /v1/device/operations` with `task.todo_list`,
 `task.todo_add`, `task.todo_done`, the refusal of `task.complete` while the task has open to-dos, and the repetitions of
 a `task.todo_done` and a `task.todo_list` (`operations.replayed`). And the hub's booking the open to-dos hold
 (`agent_hub.tasks.completion`): `POST /v1/device/pr-outcomes` with a merged pull request of the measured task, whose
 open to-dos keep it open (`complete_all` -> `_TODOS_OPEN`, `waiting` `todos_open`), and `POST /v1/device/outbox` with
 the end of a turn of a session that reported the task done (`refresh_task` -> `agent_done` -> `_TODOS_OPEN`), each
 round; then the candidates of the job `contexts.pulls_done` (`pulls_ended`, `_ENDED_TODOS`), timed in the test's own
-call, since the job is no request.
+call, since the job is no request. The measured task is linked to its pull request (`_ours`), so with the switch on
+each person's write - add, done, drop and reopen - ends its store's transaction with the queue of the release count
+(`agent_hub.records.contained.TASK`, #2406), a statement of the route held to the bound like every other.
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks of the
 scene's workgroup with `PER_TASK` to-dos each (20 open, 20 done, 10 dropped: a million rows in
@@ -82,11 +85,12 @@ PULL_LIST = "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos"
 ADD = "POST /v1/tasks/{task}/todos"
 DONE = "POST /v1/tasks/{task}/todos/{todo}/done"
 DROP = "POST /v1/tasks/{task}/todos/{todo}/drop"
+REOPEN = "POST /v1/tasks/{task}/todos/{todo}/reopen"
 REGISTER = "POST /v1/device/operations"
 OUTCOMES = "POST /v1/device/pr-outcomes"
 OUTBOX = "POST /v1/device/outbox"
 ENDED = "job contexts.pulls_done (pulls_ended)"
-OWNERS = frozenset({TASK_LIST, PULL_LIST, ADD, DONE, DROP, REGISTER, OUTCOMES, OUTBOX})
+OWNERS = frozenset({TASK_LIST, PULL_LIST, ADD, DONE, DROP, REOPEN, REGISTER, OUTCOMES, OUTBOX})
 """The owners of the statements held to the bound: the routes of the measured requests."""
 DONE_BODY = {"repo": REPO, "number": NUMBER, "head_sha": HEAD}
 """The pull request and head a measured to-do is done by: the measured task's own, at the head the hub keeps."""
@@ -237,7 +241,8 @@ def _warm_up(writer: SignedClient, todos: str, pull: str) -> str:
 
 def _person_calls(clock: Clock, writer: SignedClient, todos: str, pull: str, before: str) -> None:
     """One run of a person's calls: both measured pages of the task's list and of the pull request's, an add with its
-    done and an add with its drop."""
+    done, reopen (of a done to-do) and drop, and an add with its drop, reopen (of a dropped to-do) and done - so the
+    task's count of open to-dos is the same after each run."""
     first = clock(TASK_LIST, lambda: writer.get(todos))
     assert (first["open_todos"], first["review_runs"]) == (OWN_OPEN, {})
     later = clock(f"{TASK_LIST}?after", lambda: writer.get(todos, params={"after": LATER}))
@@ -249,9 +254,13 @@ def _person_calls(clock: Clock, writer: SignedClient, todos: str, pull: str, bef
     added = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]
     path = f"{todos}/{added}"
     assert clock(DONE, lambda: writer.post(f"{path}/done", json=DONE_BODY))["todo"]["state"] == "done"
+    assert clock(f"{REOPEN} done", lambda: writer.post(f"{path}/reopen", json={}))["todo"]["state"] == "open"
+    assert clock(DROP, lambda: writer.post(f"{path}/drop", json={}))["todo"]["state"] == "dropped"
     dropped = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]
-    drop = f"{todos}/{dropped}/drop"
-    assert clock(DROP, lambda: writer.post(drop, json={}))["todo"]["state"] == "dropped"
+    other = f"{todos}/{dropped}"
+    assert clock(DROP, lambda: writer.post(f"{other}/drop", json={}))["todo"]["state"] == "dropped"
+    assert clock(f"{REOPEN} dropped", lambda: writer.post(f"{other}/reopen", json={}))["todo"]["state"] == "open"
+    assert clock(DONE, lambda: writer.post(f"{other}/done", json=DONE_BODY))["todo"]["state"] == "done"
 
 
 def _session_calls(ops: Ops, clock: Clock, session: str) -> None:

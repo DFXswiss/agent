@@ -993,6 +993,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # ADR-1316 D-2: an answer or failed ask of the installation's repositories that changes only its times
         # (20261222193000_pr_link_pull)
         "installation_reach",
+        # the pull requests outside the core repositories: a re-read that changes nothing but its time
+        # (20261223213000_pull_record_pull)
+        "pull_record_pull",
     }
 
 

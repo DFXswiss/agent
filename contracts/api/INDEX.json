@@ -9907,6 +9907,26 @@
       "owner": "TASK-TODOS"
     },
     {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/todos/{todo}/reopen",
+      "name": "task-todo-reopen",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "todo": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-todo-reopen.request.json",
+      "response": "api/task-todo-reopen.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TASK-TODOS"
+    },
+    {
       "method": "GET",
       "path": "/v1/workgroups/{wg}/ci-starts",
       "name": "workgroup-ci-starts",

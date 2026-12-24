@@ -18,9 +18,10 @@
 //   `AddForm`), so both say a to-do the same way.
 // - The actions follow the table of the concept for a person: a person with write access to the task's workgroup adds a
 //   to-do, marks an open one done with a pull request and its head (on the page of a pull request: that pull request at
-//   the head the hub keeps; on the task: the pull request the person names, whose head is read from the hub), and drops
-//   an open one (a person only; behind the confirmation of destructive changes, C13). A reader sees the list without
-//   controls. The hub decides every right again and answers the to-do as it stored it; a refusal is said in words.
+//   the head the hub keeps; on the task: the pull request the person names, whose head is read from the hub), drops
+//   an open one (a person only; behind the confirmation of destructive changes, C13), and opens a done or dropped one
+//   again ("Reopen", a person only, after a confirmation). A reader sees the list without controls. The hub decides
+//   every right again and answers the to-do as it stored it; a refusal is said in words.
 // - A session of the task marks its to-dos done through the operation of the platform, never here.
 import '../../core/i18n/lazy/records';
 import '../../core/i18n/lazy/merge';
@@ -35,6 +36,7 @@ import {
   dropTodo,
   finishTodo,
   readPull,
+  reopenTodo,
   TODO_REASONS,
   todoErrorReason,
   type TodoRow,
@@ -73,15 +75,18 @@ export interface PagePull {
 export const todosPath = (org: string, task: string): string =>
   `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}/todos`;
 
+/** The actions of a writer on a row: done and drop on an open to-do, reopen on a done or dropped one. */
+export type TodoAction = 'done' | 'drop' | 'reopen';
+
 /** An action a writer chose on a row: the dialog it opens. */
-export type Acting = { readonly kind: 'done' | 'drop'; readonly row: TodoRow } | null;
+export type Acting = { readonly kind: TodoAction; readonly row: TodoRow } | null;
 
 /** What a row needs besides its to-do. */
 export interface TodoItem {
   readonly row: TodoRow;
   readonly left: boolean;
   readonly writer: boolean;
-  readonly act: (kind: 'done' | 'drop', row: TodoRow) => void;
+  readonly act: (kind: TodoAction, row: TodoRow) => void;
 }
 
 type Item = TodoItem;
@@ -239,10 +244,27 @@ function useColumns(): readonly Column<Item>[] {
       id: 'menu',
       header: t('records.todo.col.actions'),
       kind: 'menu',
-      cell: ({ row, writer, act }) =>
-        writer && row.todo.state === 'open' ? (
+      cell: ({ row, writer, act }) => {
+        if (!writer) return null;
+        const name = todoName(t, row);
+        if (row.todo.state !== 'open')
+          return (
+            <RowMenu
+              name={name}
+              items={[
+                {
+                  id: 'reopen',
+                  label: t('records.todo.reopen'),
+                  onSelect: () => act('reopen', row),
+                  testId: 'todos.reopen',
+                },
+              ]}
+              testId="todos.actions"
+            />
+          );
+        return (
           <RowMenu
-            name={todoName(t, row)}
+            name={name}
             items={[
               { id: 'done', label: t('records.todo.done'), onSelect: () => act('done', row), testId: 'todos.done' },
               {
@@ -255,7 +277,8 @@ function useColumns(): readonly Column<Item>[] {
             ]}
             testId="todos.actions"
           />
-        ) : null,
+        );
+      },
     },
   ];
 }
@@ -300,6 +323,8 @@ export function TodoDialogs({
   if (acting?.kind === 'done')
     return <DoneDialog org={org} task={task} row={acting.row} pull={pull} onDone={onWritten} onClose={onClose} />;
   if (acting?.kind === 'drop') return <DropDialog task={task} row={acting.row} onDone={onWritten} onClose={onClose} />;
+  if (acting?.kind === 'reopen')
+    return <ReopenDialog task={task} row={acting.row} onDone={onWritten} onClose={onClose} />;
   return null;
 }
 
@@ -403,6 +428,39 @@ function DropDialog({
   );
 }
 
+/** The confirmation of opening a done or dropped to-do again (a person only); it counts as open again and keeps the
+ *  task from being finished. */
+function ReopenDialog({
+  task,
+  row,
+  onDone,
+  onClose,
+}: {
+  readonly task: string;
+  readonly row: TodoRow;
+  readonly onDone: (written: Written) => void;
+  readonly onClose: () => void;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const errorText = useWriteError();
+  return (
+    <ActionDialog
+      title={t('records.todo.reopen')}
+      testId="todos.reopen.dialog"
+      confirmLabel={t('records.todo.reopen')}
+      run={async () => onDone(await withReason(() => reopenTodo(app.tasks, task, row.todo.id)))}
+      onDone={onClose}
+      onClose={onClose}
+      errorText={errorText}
+    >
+      <p className="text-sm" data-testid="todos.reopen.question">
+        {t('records.todo.reopen.question', { text: todoName(t, row) })}
+      </p>
+    </ActionDialog>
+  );
+}
+
 /** The form of a writer that adds a to-do at the end of the list. */
 export function AddForm({
   org,
@@ -482,7 +540,7 @@ export function TodoList({
   const columns = useColumns();
   const { load, retry, replace, added } = useTodoPages(org, wg, task);
   const [acting, setActing] = useState<Acting>(null);
-  const act = useCallback((kind: 'done' | 'drop', row: TodoRow) => setActing({ kind, row }), []);
+  const act = useCallback((kind: TodoAction, row: TodoRow) => setActing({ kind, row }), []);
 
   const items: Item[] =
     load.kind === 'ready'

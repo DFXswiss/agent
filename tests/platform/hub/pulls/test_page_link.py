@@ -26,7 +26,7 @@ from agent_hub.coordinator import machine
 from agent_hub.coordinator.writes import Target
 from agent_hub.dfx_app import identity
 from agent_hub.dfx_app.provider import DfxAppError, ScopedClient
-from agent_hub.features import PULL_PAGE_LINK, Switches
+from agent_hub.features import PULL_PAGE_LINK, TASK_TODOS, Switches
 from agent_hub.pulls import handoff, jobs, page_link
 from agent_hub.webhooks import deliveries, relay, store
 from agent_runner.github import pull_page
@@ -1059,7 +1059,10 @@ def test_each_relay_pass_takes_the_switch_of_the_page_line(pool: Pool, monkeypat
     assert relay.drain(context) == 0
     on.append(pending.on)
     assert on == [True, False]
-    assert counted == [False, False]  # `task_todos` is off in both sets of switches
+    context.config.features = Switches("local", frozenset({TASK_TODOS}))
+    assert relay.drain(context) == 0
+    # `task_todos` reaches each pass's step as the pass read it: off in the first two sets of switches, on in the third
+    assert counted == [False, False, True]
 
 
 @pytest.mark.parametrize(

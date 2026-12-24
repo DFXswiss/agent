@@ -140,6 +140,8 @@
   "todo.done.note": "Der Hub hält den Pull Request mit dem Head fest, den er für ihn führt.",
   "todo.drop": "Verwerfen",
   "todo.drop.question": "Das To-do „{text}“ verwerfen? Es bleibt als verworfen mit deinem Namen auf der Liste.",
+  "todo.reopen": "Wieder öffnen",
+  "todo.reopen.question": "Das To-do „{text}“ wieder öffnen? Es zählt wieder als offen und hält den Task davon ab, fertig zu sein.",
   "todo.pull_number": "Pull Request #{number}",
   "todo.done_by": "Erledigt durch {pull}",
   "reason.todo_state": "Das To-do hat sich inzwischen geändert; lies die Liste neu.",

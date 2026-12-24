@@ -69,6 +69,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "local_ci_record": True,  # pull request records: the flags of the kind (`agent_hub.records.kinds`)
         "local_ci_decides": True,
         "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
+        "pull_records_all_repositories": True,  # the records outside the core repositories (every feature on)
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -183,6 +184,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "local_ci_record": True,
         "local_ci_decides": True,
         "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
+        "pull_records_all_repositories": True,
     }
 
 

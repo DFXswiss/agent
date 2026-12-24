@@ -195,6 +195,10 @@ export interface Todo {
   /** Null unless done. */
   readonly done: TodoDone | null;
   readonly dropped_by: string | null;
+  /** For a to-do of origin `order`, the ID of the event `task.todo` the task's creation stored as its text; null for
+   *  every other origin. The hub adds it to the list answer with DFXswiss/agent#2412: absent from a hub before it, and
+   *  then an order's to-do has no text (`core/records/sealed.ts` `boundText`). */
+  readonly text_event_id?: string | null;
 }
 
 /** The stored decision of a pull request (`decision` of `contracts/api/pull.response.json`, served only while the
@@ -363,6 +367,9 @@ export function isTodo(value: unknown): value is Todo {
   if (!isId(value.record_id) || !(value.finding_position === null || isNumber(value.finding_position))) return false;
   if (!(value.pull === null || isPull(value.pull)) || !isId(value.session_id) || !isId(value.created_by)) return false;
   if (!isTime(value.created_at) || !isTime(value.state_at) || !isId(value.dropped_by)) return false;
+  // the text's event of an order (absent from a hub before DFXswiss/agent#2412), never one of another origin
+  const textEvent = value.text_event_id;
+  if (textEvent !== undefined && !(isId(textEvent) && (textEvent === null || value.origin === 'order'))) return false;
   // `done` exactly for a done to-do, `dropped_by` exactly for a dropped one
   if (value.state === 'done' ? !isDone(value.done) : value.done !== null) return false;
   return value.state === 'dropped' ? value.dropped_by !== null : value.dropped_by === null;

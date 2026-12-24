@@ -14,6 +14,7 @@ import {
   readPull,
   readRecords,
   readTaskTodos,
+  reopenTodo,
   todoErrorReason,
 } from '../../../src/core/records/api';
 import { blockersFirst, type Finding, HEAD_RECORDS, isTodo, leftBy, PAGE } from '../../../src/core/records/model';
@@ -33,6 +34,8 @@ import todoDrop from './contract/todo-drop.json';
 import todoDropRequest from './contract/todo-drop-request.json';
 import todoPost from './contract/todo-post.json';
 import todoPostRequest from './contract/todo-post-request.json';
+import todoReopen from './contract/todo-reopen.json';
+import todoReopenRequest from './contract/todo-reopen-request.json';
 import todosBasic from './contract/todos-basic.json';
 import todosEmpty from './contract/todos-empty.json';
 import todosReviewRuns from './contract/todos-review-runs.json';
@@ -50,6 +53,7 @@ import {
   OTHER_PERSON,
   OTHER_SESSION,
   otherRecord,
+  PERSON,
   pullAnswer,
   putTodoAddText,
   putTodoText,
@@ -94,6 +98,19 @@ function pages(t: TaskWorld, steps: readonly (() => void)[], { bounded = false, 
   });
   return () => reads;
 }
+
+/** IDs of the events `task.todo` a task's creation stored as the texts of its order's to-dos (`text_event_id`). */
+const EVENT1 = '0190f000-0000-7000-8000-0000000000f1';
+const EVENT2 = '0190f000-0000-7000-8000-0000000000f2';
+const EVENT3 = '0190f000-0000-7000-8000-0000000000f3';
+
+/** The text of an order's to-do `todo`: the event `task.todo` with the ID `id`, by `author`. */
+const putOrderText = (t: TaskWorld, todo: string, text: string, id: string, author: string = PERSON): EventEntry =>
+  putVerified(t, TASK_TODO, { id, ref: todo, task: TASK, author }, { text });
+
+/** A to-do of origin `order` whose answer names `text_event_id` (DFXswiss/agent#2412). */
+const orderRow = (id: string, position: number, textEvent: string | null, overrides: Record<string, unknown> = {}) =>
+  todoRow(id, position, { origin: 'order', created_by: PERSON, text_event_id: textEvent, ...overrides });
 
 /** `entry` at the scope sequence `seq`, so that the pages below can name it. */
 const at = (entry: EventEntry, seq: number): EventEntry => ({ ...entry, scopeSeq: seq });
@@ -700,6 +717,78 @@ describe('the to-dos of a task', () => {
     expect(page.rows.map((row) => row.text)).toEqual(['The creator wrote this', 'Its session wrote this', null]);
   });
 
+  it('reads a to-do of an order only from the event its creation stored, text_event_id (#2412)', async () => {
+    const t = await taskWorld();
+    // the agent of a person with its own identity signed the creation: its ID is the to-do's `created_by`
+    const AGENT = '0190f000-0000-7000-8000-0000000000d1';
+    putOrderText(t, TODO1, 'The order says this', EVENT1);
+    putTodoText(t, TODO1, 'Someone else wrote this', TASK, OTHER_PERSON);
+    putOrderText(t, TODO2, 'Its agent sealed this', EVENT2, AGENT);
+    putTodoText(t, TODO2, 'Its person wrote this');
+    // the stored event names the right ID but another author: no text of the to-do
+    putOrderText(t, TODO3, 'Signed by another', EVENT3, OTHER_PERSON);
+    const reads = pages(t, [() => undefined]);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer(
+        [orderRow(TODO1, 1, EVENT1), orderRow(TODO2, 2, EVENT2, { created_by: AGENT }), orderRow(TODO3, 3, EVENT3)],
+        3,
+      ),
+    );
+    const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
+    expect(page.rows.map((row) => row.text)).toEqual(['The order says this', 'Its agent sealed this', null]);
+    // the walk reads until each to-do of an order has its named event; TODO3's stays without text
+    expect(reads()).toBe(1);
+    // both named events in the store: the walk reads nothing
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer([orderRow(TODO1, 1, EVENT1), orderRow(TODO2, 2, EVENT2, { created_by: AGENT })], 2),
+    );
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows.map((row) => row.text)).toEqual([
+      'The order says this',
+      'Its agent sealed this',
+    ]);
+    expect(reads()).toBe(1);
+  });
+
+  it("gives an order's to-do no text when its stored event does not open, also beside a later readable one", async () => {
+    const t = await taskWorld();
+    // the original, unreadable, and a later event of the same author and ref that opens
+    unopened(t, putOrderText(t, TODO1, 'The original words', EVENT1), 'locked');
+    putOrderText(t, TODO1, 'Later words', EVENT2);
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([orderRow(TODO1, 1, EVENT1)], 1));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows[0]!.text).toBeNull();
+    // the same when the original did not verify: only the header received is readable
+    const other = await taskWorld();
+    unopened(other, putOrderText(other, TODO1, 'The original words', EVENT1), 'unverifiable');
+    putOrderText(other, TODO1, 'Later words', EVENT2);
+    other.client.on(eventsRoute(other.wg), () => NO_EVENTS);
+    other.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([orderRow(TODO1, 1, EVENT1)], 1));
+    expect((await readTaskTodos(other.context, other.org, other.wg, TASK, null)).rows[0]!.text).toBeNull();
+  });
+
+  it("gives an order's to-do no text when the answer names no text_event_id, and waits for none", async () => {
+    const t = await taskWorld();
+    putOrderText(t, TODO1, 'The order says this', EVENT1);
+    const reads = pages(t, [() => undefined]);
+    // a hub before #2412: the row has no `text_event_id`; and one that names none
+    const without = todoRow(TODO1, 1, { origin: 'order', created_by: PERSON });
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([without], 1));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows[0]!.text).toBeNull();
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([orderRow(TODO1, 1, null)], 1));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows[0]!.text).toBeNull();
+    // no text can be found, so no page is read for it
+    expect(reads()).toBe(0);
+  });
+
+  it('refuses a text_event_id out of form, or on a to-do of another origin', () => {
+    expect(isTodo(orderRow(TODO1, 1, EVENT1))).toBe(true);
+    expect(isTodo(orderRow(TODO1, 1, null))).toBe(true);
+    expect(isTodo(todoRow(TODO1, 1, { origin: 'order' }))).toBe(true);
+    expect(isTodo(orderRow(TODO1, 1, 'e1'))).toBe(false);
+    expect(isTodo(todoRow(TODO1, 1, { text_event_id: EVENT1 }))).toBe(false);
+    expect(isTodo(todoRow(TODO1, 1, { text_event_id: null }))).toBe(true);
+  });
+
   it("opens no person's to-do text while an unopened event of its creator may carry other words", async () => {
     const t = await taskWorld();
     putTodoText(t, TODO1, 'Creator words');
@@ -935,6 +1024,36 @@ describe('the to-dos of a task', () => {
     expect(t.client.calls[0]!.body).toEqual(todoDoneRequest);
     expect(await dropTodo(t.context, task, id)).toMatchObject({ openTodos: 0, todo: { state: 'dropped' } });
     expect(t.client.calls[1]!.body).toEqual(todoDropRequest);
+  });
+
+  it('takes the answer of the contract fixture of reopen (#2411)', async () => {
+    const t = await taskWorld();
+    const task = todoReopen.todo.task_id;
+    const id = todoReopen.todo.id;
+    t.client.on(`POST /v1/tasks/${task}/todos/${id}/reopen`, () => todoReopen);
+    expect(await reopenTodo(t.context, task, id)).toMatchObject({
+      openTodos: 1,
+      todo: { state: 'open', done: null, dropped_by: null },
+    });
+    expect(t.client.of(`POST /v1/tasks/${task}/todos/${id}/reopen`)).toHaveLength(1);
+    expect(t.client.calls[0]!.body).toEqual(todoReopenRequest);
+  });
+
+  it('reopens a done or dropped to-do and refuses an answer of another to-do', async () => {
+    const t = await taskWorld();
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`, () => writtenAnswer(todoRow(TODO1, 1), 1));
+    const reopened = await reopenTodo(t.context, TASK, TODO1);
+    expect(reopened.todo.state).toBe('open');
+    expect(reopened.openTodos).toBe(1);
+    expect(t.client.calls[0]!.body).toEqual({});
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`, () => writtenAnswer(todoRow(TODO2, 1), 1));
+    expect(await rejects(reopenTodo(t.context, TASK, TODO1))).toBe('unavailable');
+    // the hub's refusal of a to-do that is open already keeps its reason
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`, () => {
+      throw new HubError('conflict', 409, { reason: 'todo_state' });
+    });
+    const refused = await reopenTodo(t.context, TASK, TODO1).catch((error: unknown) => error);
+    expect(todoErrorReason(refused)).toBe('todo_state');
   });
 
   it('marks done with a pull request and head, and drops, without naming the organization', async () => {

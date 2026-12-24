@@ -2854,15 +2854,24 @@ REVIEW1_UNRECORDED = (
 )
 """``report_review_order_reason`` while the hub's review records decide and no clean, counting Review 1 record of the
 head names its time (``assess_pull`` ``review_at``)."""
+REVIEW1_RECORD_LATER = (
+    "local CI run started before the clean Review 1 record of this head;"
+    " run the full suite again after that record"
+)
+"""``report_review_order_reason`` while the hub's review records decide and the run started before the time of the
+clean, counting Review 1 record of the head (``assess_pull`` ``review_at``)."""
 
 
-def report_review_order_reason(body: str, first_on_head_at: str, *, missing: str = REVIEW1_MISSING) -> str | None:
+def report_review_order_reason(
+    body: str, first_on_head_at: str, *, missing: str = REVIEW1_MISSING, later: str = REVIEW1_LATER
+) -> str | None:
     """Why a local CI report is no Ready evidence because of its order to Review 1; None when the order holds.
 
     The full suite runs only after the defect-free Review 1 comment of the
     same head (``first_on_head_at``, from ``first_review_on_head_at``; while
     the hub's review records decide, the time of the clean Review 1 record
-    of the head, and ``missing`` the reason without one). The
+    of the head, ``missing`` the reason without one and ``later`` the reason
+    for a run that started before it). The
     report does not record when its run started, only ``recorded_at`` when
     it ended (truncated to the second) and each job's duration. Every job
     ran between the start and the end, so the start was at the latest
@@ -2882,13 +2891,13 @@ def report_review_order_reason(body: str, first_on_head_at: str, *, missing: str
         return None
     recorded = _utc(report.recorded_at)
     if recorded is None:
-        return REVIEW1_LATER
+        return later
     longest = max((run.duration_s for run in report.runs), default=0.0)
     if not math.isfinite(longest) or longest < 0:
-        return REVIEW1_LATER
+        return later
     latest_start = recorded.timestamp() + 1.0 - longest
     if latest_start < review_at.timestamp():
-        return REVIEW1_LATER
+        return later
     return None
 
 
@@ -3697,9 +3706,11 @@ def assess_pull(
     )
     report_body = author_comment.get("body") if author_comment is not None else None
     first_at = str(review_record.get("first_on_head_at") or "") if review_at is None else review_at
-    missing = REVIEW1_MISSING if review_at is None else REVIEW1_UNRECORDED
+    by_record = review_at is not None
+    missing = REVIEW1_UNRECORDED if by_record else REVIEW1_MISSING
+    later = REVIEW1_RECORD_LATER if by_record else REVIEW1_LATER
     order_reason = (
-        report_review_order_reason(report_body, first_at, missing=missing)
+        report_review_order_reason(report_body, first_at, missing=missing, later=later)
         if isinstance(report_body, str)
         else None
     )
