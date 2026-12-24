@@ -67,8 +67,10 @@ relative to its parent with `O_NOFOLLOW | O_DIRECTORY`, files with `O_NOFOLLOW`.
 * `collect FILES BYTES` (helper version 8, ADR-2488): the result files of a run, in the format of `pack`. stdin names
   files and directories relative to `/workspace`; a directory stands for every file below it. Unlike `pack` it takes
   git-ignored files too (coverage data and reports usually are ignored). No link is followed: a link, a special file,
-  a protected or `.git` entry and a path that does not exist are in `excluded`, never left out silently. More than
-  FILES files or BYTES of content stop the helper with exit code 3 and no archive.
+  a protected or `.git` entry and a path that does not exist are in `excluded`, never left out silently. A name the
+  format cannot hold is there in a readable form (`listed_name`), a path beyond `MAX_PATH` as its directory. More than
+  FILES files and excluded entries together, or more than BYTES of content, stop the helper with exit code 3 and no
+  archive.
 
 Memory timeline (JOB-TIMELINE, `workvm-job memory ID`; read by `agent_runner.workvm.jobmemory`). The supervisor of a
 job samples, from the start of the command to its end, every `MEMORY_INTERVAL` seconds: the job's own memory
@@ -1326,6 +1328,13 @@ def name_ok(name: str) -> bool:
     return True
 
 
+def listed_name(name: str) -> str:
+    """A name `name_ok` refuses, readable: every byte the format cannot hold as `%XX`."""
+    return "".join(
+        char if name_ok(char) or char == "." else "".join(f"%{byte:02X}" for byte in os.fsencode(char)) for char in name
+    )
+
+
 def path_ok(path: str) -> bool:
     """A relative path of valid segments, at most `MAX_PATH` characters, without a `.git` segment."""
     if not 1 <= len(path) <= MAX_PATH:
@@ -1544,13 +1553,14 @@ class Packing:
         self.max_bytes = MAX_BYTES if max_bytes is None else max_bytes
         self.max_files = MAX_ENTRIES if max_files is None else max_files
         self.take_ignored = ignored
+        self.max_entries = self.max_files if ignored else MAX_ENTRIES
         self.files: list[str] = []
         self.excluded: list[str] = []
         self.executable: list[str] = []
         self.bytes = 0
 
     def counted(self) -> None:
-        if len(self.files) > self.max_files or len(self.files) + len(self.excluded) > MAX_ENTRIES:
+        if len(self.files) > self.max_files or len(self.files) + len(self.excluded) > self.max_entries:
             raise TooLarge("too many entries")
 
     def exclude(self, path: str) -> None:
@@ -1594,9 +1604,12 @@ class Packing:
         if rel and not self.take_ignored and ".git" in names:
             ignored = ignored | {rel + item for item in git_ignored(directory, True)}
         for name in names:
-            if not name_ok(name):
+            if not name_ok(name) and not self.take_ignored:
                 continue
-            path = rel + name
+            path = rel + (name if name_ok(name) else listed_name(name))
+            if self.take_ignored and (len(path) >= MAX_PATH or not name_ok(name)):
+                self.exclude(path if len(path) < MAX_PATH else rel)
+                continue
             try:
                 mode = os.stat(name, dir_fd=descriptor, follow_symlinks=False).st_mode
             except FileNotFoundError:

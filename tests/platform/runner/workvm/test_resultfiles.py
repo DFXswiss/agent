@@ -46,7 +46,9 @@ from .test_lifetime import guest
 ACTOR = "0193000a-0000-7000-8000-0000000000e3"
 OTHER_TASK = "0193000a-0000-7000-8000-0000000000d7"
 OTHER_SESSION = "0193000a-0000-7000-8000-0000000000d8"
-HUB = Policy(max_files=20, max_bytes=1024 * 1024, task_bytes=4 * 1024 * 1024, keep_seconds=3600)
+HUB = Policy(
+    max_files=20, max_bytes=1024 * 1024, task_bytes=4 * 1024 * 1024, device_bytes=8 * 1024 * 1024, keep_seconds=3600
+)
 ASK = Ask(("out", "report.xml"), 20, 1024)
 COVERAGE = f"{shlex.quote(sys.executable)} -m coverage"
 WORKSPACE = {
@@ -290,11 +292,24 @@ def test_links_leave_nothing_of_the_vm_outside_the_workspace(world: World, tmp_p
     assert sorted(files["missing"]) == ["out/dir", "out/key", "top", "top/key"]
 
 
+def test_a_file_whose_name_cannot_be_taken_is_missing_and_never_dropped(world: World) -> None:
+    command = "mkdir out && echo 1 > out/ok && echo 2 > 'out/a\\b' && echo 3 > $'out/new\\nline'"
+
+    async def body(runs: Runs) -> Any:
+        return await runs.execute(ctx(command, files=["out"]))
+
+    files = play(world, body)["files"]
+    assert [entry["path"] for entry in files["entries"]] == ["out/ok"]
+    assert files["missing"] == ["out/a%5Cb", "out/new%0Aline"]
+
+
 # -- limits, refusals and failures -------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "policy", [Policy(1, 1024, 4096 * 1024, 60), Policy(20, 3, 4096 * 1024, 60)], ids=["files", "bytes"]
+    "policy",
+    [Policy(1, 1024, 4096 * 1024, 4096 * 1024, 60), Policy(20, 3, 4096 * 1024, 4096 * 1024, 60)],
+    ids=["files", "bytes"],
 )
 def test_beyond_a_limit_no_file_is_taken_and_the_run_says_so(world: World, policy: Policy) -> None:
     async def body(runs: Runs) -> Any:
@@ -307,8 +322,11 @@ def test_beyond_a_limit_no_file_is_taken_and_the_run_says_so(world: World, polic
     assert files["kept_until"] is not None  # the later run reads why
 
 
-def test_a_task_beyond_its_bytes_keeps_the_reason_only(world: World) -> None:
-    small = Policy(20, 1024 * 1024, 60 * 1024, 3600)
+@pytest.mark.parametrize(("task", "device", "reason"), [(60, 600, "task_limit"), (600, 60, "not_kept")])
+def test_a_task_or_a_device_beyond_its_bytes_keeps_the_reason_only(
+    world: World, task: int, device: int, reason: str
+) -> None:
+    small = Policy(20, 1024 * 1024, task * 1024, device * 1024, 3600)
 
     async def body(runs: Runs) -> Any:
         fill = "head -c 40000 /dev/zero > big"
@@ -318,8 +336,8 @@ def test_a_task_beyond_its_bytes_keeps_the_reason_only(world: World) -> None:
 
     first, second, last = play(world, body, policy=lambda: small)
     assert first["files"]["reason"] is None
-    assert (second["files"]["count"], second["files"]["reason"]) == (0, "task_limit")
-    assert (last["files_from"][0]["present"], last["files_from"][0]["reason"]) == (True, "task_limit")
+    assert (second["files"]["count"], second["files"]["reason"]) == (0, reason)
+    assert (last["files_from"][0]["present"], last["files_from"][0]["reason"]) == (True, reason)
 
 
 @pytest.mark.parametrize("params", [{"files": ["x"]}, {"files_from": ["tr-0123456789ab"]}])
@@ -361,7 +379,7 @@ def test_a_runner_without_a_store_of_files_offers_none(world: World) -> None:
     assert play(world, body) == "params_invalid"
 
 
-@pytest.mark.parametrize("path", ["../x", "/etc/passwd", "a/../../b", ".git/config", "a//b", ""])
+@pytest.mark.parametrize("path", ["../x", "/etc/passwd", "a/../../b", ".git/config", "a//b", "./a", ""])
 def test_a_path_outside_the_work_folder_is_refused_before_any_vm(world: World, path: str) -> None:
     async def body(runs: Runs) -> Any:
         with pytest.raises(OperationFailed) as refused:
@@ -629,6 +647,38 @@ def test_a_pack_with_anything_nobody_asked_for_is_refused(tmp_path: Path) -> Non
 def test_the_host_counts_a_pack_again(tmp_path: Path) -> None:
     assert built(tmp_path, {"out/a": b"1" * 1025})["reason"] == "limit"
     assert built(tmp_path, {f"out/{n}": b"" for n in range(21)})["reason"] == "limit"
+
+
+def test_what_is_left_out_counts_for_the_limit_and_the_names_have_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    links = [f"out/link-{n}" for n in range(19)]
+    assert built(tmp_path, {"out/a": b"1"}, links)["reason"] is None
+    run = built(tmp_path, {"out/a": b"1"}, [*links, "out/one-more"])
+    assert (run["reason"], run["files"], run["missing"]) == ("limit", [], ["out", "report.xml"])
+    monkeypatch.setattr(resultfiles, "LIST_BYTES", 20)
+    assert built(tmp_path, {"out/a": b"1"}, ["out/b"])["reason"] is None
+    assert built(tmp_path, {"out/a": b"1"}, ["out/longer-name"])["reason"] == "limit"
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [Ask(("out",), 20, 1024), Ask(("other", "report.xml"), 20, 1024), Ask(ASK.paths, 0, 1024), Ask(ASK.paths, 20, 0)],
+    ids=["asked", "named", "files", "bytes"],
+)
+def test_an_archive_of_another_device_is_held_to_what_this_run_asked(tmp_path: Path, ask: Ask) -> None:
+    run = built(tmp_path, {"out/a": b"1"})
+    resultfiles._admit(run, ASK)
+    asked = {**run, "asked": list(ask.paths)} if ask.paths[0] == "other" else run
+    with pytest.raises(RunnerError):
+        resultfiles._admit(asked, ask)
+
+
+def test_the_count_of_what_the_workspace_left_out_stays(tmp_path: Path) -> None:
+    export = tmp_path / "export.tar"
+    sync.write_export(export, [sync.piece("w", b"w", mode="100644")], excluded=3)
+    resultfiles.merge(export, [], tmp_path / "merged.tar")
+    assert sync.read_export(tmp_path / "merged.tar").excluded == 3
 
 
 def test_a_path_too_long_for_a_later_workspace_is_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

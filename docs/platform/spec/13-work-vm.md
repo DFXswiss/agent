@@ -1606,20 +1606,24 @@ it runs on the device whose controller holds its head archive.
   volume of the slot homes is away that reconciliation is held (HOT-25) and the VM stays until it is back.
 
 ### 12.2c Result files of a run (ADR-2488)
-- The hub names the policy in the device state (`test_run_files`, `agent_hub.sessions.run_files`) while the switch `test_run_files` is on (`src/agent_hub/features.json`): `max_files` (2000) and `max_bytes` (256 MiB) of one run, `task_bytes` (2 GiB) of one task on a device and `keep_seconds` (24 h); else null.
+- The hub names the policy in the device state (`test_run_files`, `agent_hub.sessions.run_files`) while the switch `test_run_files` is on (`src/agent_hub/features.json`): `max_files` (2000) and `max_bytes` (256 MiB) of one run, `task_bytes` (2 GiB) of one task and `device_bytes` (16 GiB) of all tasks on a device, and `keep_seconds` (24 h); else null.
   Without it a run that names `files` or `files_from` is refused `params_invalid`.
   A value the runner cannot read refuses it `workvm_unavailable` (`decision_missing test_run_files`); both before any VM is used.
 - `files`: 1 to 50 files or folders, relative to `/workspace` whatever `cwd` says.
-  An absolute path, `..` and `.git` are refused `params_invalid`.
+  An absolute path, an empty, `.` or `..` segment and `.git` are refused `params_invalid`.
 - After the command - passed, failed, timed out or ended by the lifetime of §12.2b - and after the tail, the runner takes them out of the VM (`workvm-job collect`, §5) and only then deletes the VM.
   With a lifetime this shares the window `finalize_seconds` with the tail; what does not fit into it is `not_collected`.
   A cancelled run and a run whose command never started hand nothing over.
 - The VM's answer is untrusted: the runner refuses a file nobody named, counts again and hashes every file itself.
-- All or none: beyond a limit no file is kept and `reason` says so.
+  The session's device holds the archive of a placed run's target to the same limits before it keeps it.
+- All or none: beyond a limit no file is kept and `reason` says so (`not_kept` when the device holds its `device_bytes`).
+  An entry that is left out (a link, a special file, a name the format cannot hold) counts as a file, and the names of one run take at most 2 MiB.
   The run's state never depends on its files.
 - The result's `files`: `count`, `bytes`, the first 100 `entries` (`path`, `bytes`, `sha256`), the first 100 `missing` paths with `missing_count`, `reason` (`limit`, `task_limit`, `not_collected`, `not_kept` or null) and `kept_until`.
-  A named path with nothing there is always in `missing`.
-  The hub stores the counts only (03-api.md §10 "Stored forms"): no path, no hash and no copy of a file.
+  A named path with nothing there is always in `missing`, and so is every entry that was left out.
+  A name with a control character, a backslash or invalid UTF-8 is listed there with these bytes as `%XX`, an entry whose path is too long as its folder.
+  Of the result the hub stores the counts only (03-api.md §10 "Stored forms"): no path, no hash and no copy of a file.
+  The paths a run names in `files` stay in the operation's stored parameters, like its `cwd`.
 - Kept: one archive per run on the device of the run's session, `<runner home>/run-files/<task>.<run>.tar`, sealed with the task's key; `runner.test_run_files` holds its size and times.
   It goes at `kept_until` (the round of the daemon task `workvm`) and with the task's wipe.
 - `files_from`: 1 to 32 earlier runs of the same task.
@@ -1630,7 +1634,8 @@ it runs on the device whose controller holds its head archive.
   The result's `files_from` names the same runs with `present`, `count`, `missing_count` and `reason`.
 - A placed run (§12.2a) gives the same: its target sends the archive after the result, in sealed parts on the same stream, and drops its copy when the source took both.
   So parts that ran on several devices are together on the device of their session.
-- Limit: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent.
+  Files that do not arrive - a full disk, or a stream that breaks until the hub closes the result - are `not_collected`, and the run keeps the result of its command.
+- Limit, not the target of E-92: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent (ADR-2488, Limits).
 - The module `agent_runner.workvm.resultfiles` knows nothing of test runs, so a CI check can use it as it is.
 
 Example, two parts and their combination:
