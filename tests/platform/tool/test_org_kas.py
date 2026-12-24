@@ -1403,12 +1403,12 @@ def test_every_own_kas_hint_names_a_step_the_caller_can_take(
             assert reads == ([] if given else ["me"])  # the profile read to resolve the organization, never again
     # a member who is no admin: every one of the three is refused before it answers, so no hint reaches that member;
     # the rule names steps the member can take
-    for run in [
+    for refused_run in [
         lambda: orgkas.store(cast(Any, bob), _args(login=KAS_LOGIN), PASSWORD + "\n"),
         lambda: orgkas.show(cast(Any, bob), _args()),
         lambda: kas_mailbox.from_kas(cast(Any, bob), SimpleNamespace(**dry, org=None), cast(Any, None)),
     ]:
-        assert "own_kas" not in _failure(run)
+        assert "own_kas" not in _failure(refused_run)
     step = (
         f"agent-platform credentials set-kas --login <login> --org {hub.org} (run by an admin of the organization); "
         "then agent-platform credentials delete --kind kas"
