@@ -7,12 +7,12 @@ in a request, but each holds the repository's row a request or the decision job 
 request's (ADR-1191 section 3). Seeded: the measured repository with `CLOSED` closed and `OPEN` open pull requests, the
 live decision of every open one, and `FURTHER` repositories of another organization (the repository table the trigger's
 row lives in). Measured, `CALLS` times each after a warm call, every call with its commit, never an average: the
-reader's state (`store.set_reader`), the read error (`store.set_read_error`), the failed read (`store.set_read_failure`),
-GitHub's facts with a changed default branch (`store.write_repo`), the same facts again (the revision stays) and the
-list's passes (`sync.write_list`): `coordinated` turned (which also runs the title trigger `core_repo_core_pull_titles`
-over the repository's pull requests), a repository unlisted and another listed again, and a new repository listed while
-the one before is unlisted. Each call that changes a column the stored decision reads moves the revision by one; the
-same facts again keep it.
+reader's state (`store.set_reader`), the read error (`store.set_read_error`), the failed read
+(`store.set_read_failure`), GitHub's facts with a changed default branch (`store.write_repo`), the same facts again (the
+revision stays) and the list's passes (`sync.write_list`): `coordinated` turned (which also runs the title trigger
+`core_repo_core_pull_titles` over the repository's pull requests), a repository unlisted and another listed again, and a
+new repository listed while the one before is unlisted. Each call that changes a column the stored decision reads moves
+the revision by one; the same facts again keep it.
 
 Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
@@ -21,6 +21,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 from itertools import count
 from typing import Any
 from uuid import UUID
@@ -107,6 +108,7 @@ def _each_call(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     repo: Callable[[], UUID],
+    *,
     call: Callable[[int], object],
     moves: int,
 ) -> None:
@@ -162,12 +164,17 @@ def _reader_writes(
 
         return write
 
-    _each_call("set_reader", writer, owner, lambda: repo, reader, 1)
-    _each_call("set_read_error", writer, owner, lambda: repo, read_error, 1)
-    _each_call("set_read_failure", writer, owner, lambda: repo, read_failure, 1)
+    def measured() -> UUID:
+        """The one row of the reader's writes."""
+        return repo
+
+    _each_call("set_reader", writer, owner, measured, call=reader, moves=1)
+    _each_call("set_read_error", writer, owner, measured, call=read_error, moves=1)
+    _each_call("set_read_failure", writer, owner, measured, call=read_failure, moves=1)
     # a changed default branch (the first call also clears the read error and the failed read above)
-    _each_call("write_repo", writer, owner, lambda: repo, facts(lambda i: "main" if i % 2 == 0 else "develop"), 1)
-    _each_call("write_repo unchanged", writer, owner, lambda: repo, facts(lambda i: "develop"), 0)
+    changed = facts(lambda i: "main" if i % 2 == 0 else "develop")
+    _each_call("write_repo", writer, owner, measured, call=changed, moves=1)
+    _each_call("write_repo unchanged", writer, owner, measured, call=facts(lambda _i: "develop"), moves=0)
 
 
 def _list_passes(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock) -> None:
@@ -200,11 +207,11 @@ def _list_passes(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
     with writer.transaction():
         sync.write_list(writer, str(ORG), (entry,), {}, clock(), overview_names=SPARE)  # both spares listed once
     # the measured row: `coordinated` turns each pass (the claim locks and the title trigger over its pull requests)
-    _each_call("write_list coordinated", writer, owner, listed(NAME), turn, 1)
+    _each_call("write_list coordinated", writer, owner, listed(NAME), call=turn, moves=1)
     # the spare the pass lists again moves by one (its unlisting moved the other spare's row by one as well)
-    _each_call("write_list relisted", writer, owner, lambda: _unlisted(owner), spare, 1)
+    _each_call("write_list relisted", writer, owner, partial(_unlisted, owner), call=spare, moves=1)
     # a new row per pass, inserted at revision 1; the measured row stays
-    _each_call("write_list listed", writer, owner, listed(NAME), new, 0)
+    _each_call("write_list listed", writer, owner, listed(NAME), call=new, moves=0)
     assert owner.execute(
         "SELECT count(*) FROM hub.core_repo WHERE org_id = %s AND full_name LIKE 'invented-org/new-%%'"
         " AND decision_revision = CASE WHEN unlisted_at IS NULL THEN 1 ELSE 2 END",
@@ -235,5 +242,7 @@ def test_every_write_that_moves_the_repository_revision_stays_within_100_ms(
     _list_passes(writer, owner, clock)
     # the decision job reads the revision the writes left by the repository's key, within the bound as before
     found = writer.execute(decide._ROW_RECORDED, (repo, CLOSED + 1)).fetchone()
+    stored = owner.execute(REVISION, (repo,)).fetchone()
     assert found is not None
-    assert found[-1] == owner.execute(REVISION, (repo,)).fetchone()[0]  # type: ignore[index]
+    assert stored is not None
+    assert found[-1] == stored[0]
