@@ -1200,6 +1200,39 @@ def test_a_backfilled_holder_of_an_interrupted_change_is_withdrawn_when_its_firs
     case(store_dsn, tmp_path, body)
 
 
+def test_after_a_restart_a_refused_delivery_to_a_guest_that_holds_nothing_keeps_the_session(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Review 1 of #2371 at b453a257: the guest of a session started on entry `a` provably holds nothing (a withdrawal
+    it took, `access.HELD_NONE`), the daemon restarts and the order names entry `b`. The guest refuses the put before
+    it took anything (`404 not_found`): nothing of any holder is live, so the session is kept without a withdrawal
+    (`gateways._same_holder_kept`), its row names nothing again, and the next renewal delivers `b`."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        await access.keep_held(found.kit.session_env, sid, access.HELD_NONE)
+        restart(found)
+        refusals = [guest_refusal(404, "not_found")]
+
+        def credential(_sid: str) -> None:
+            if refusals:
+                raise refusals.pop()
+
+        found.guest.on_credential = credential
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid}" not in found.log()
+        assert sid not in access.provisions(found.context).withdrawn
+        assert await held_holder(found, sid) == access.HELD_NONE
+        await renew(found, sid)  # tried again: delivered
+        stamp = access.provisions(found.context).stamps[sid]
+        assert stamp.operator is not None
+        assert stamp.operator[0] == "b"
+        assert await held_holder(found, sid) == "entry:b"
+
+    case(store_dsn, tmp_path, body)
+
+
 def refused_once(found: FKit) -> None:
     """The guest refuses the next `PUT .../credential` and takes the ones after it."""
     refusals = [GuestRefused("put_credential", 409, "credential_refused")]
