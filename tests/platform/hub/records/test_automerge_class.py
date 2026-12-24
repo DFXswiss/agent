@@ -27,7 +27,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import review_records
 from agent_hub.operations.device_state import API
-from agent_hub.records import lists, store
+from agent_hub.records import lists, outside, store
 from agent_runner.operations import checks, record_fields, review_record
 from tests.platform.hub.records.test_record_paths import connected
 
@@ -39,6 +39,8 @@ NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 ORG, WG, TASK, SESSION, REPO_ID, RECORD_ID = (UUID(int=index) for index in range(1, 7))
 IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
 """`pull_records` on, `records_decide` off: the review record is stored beside its comment."""
+LISTED_OFF = Switches("dev", IN_ADDITION.on - {features.PULL_RECORDS_ALL_REPOSITORIES})
+"""The same with `pull_records_all_repositories` off: the core repository is found by `REPO`, as before #2434."""
 CLASS_HUB = {"limits": {"api": review_record.HUB_CLASS}}
 OLDER_HUB = {"limits": {"api": review_record.HUB_CLASS - 1}}
 
@@ -121,22 +123,33 @@ def test_the_hub_form_check_refuses_an_unknown_class(value: object) -> None:
         review_records.RecordFacts.model_validate({**sent(params(), CLASS_HUB), review_record.CLASS: value})
 
 
+def listing(switches: Switches) -> tuple[str, tuple[Any, ...]]:
+    """The statement by which `decide` finds the listed core repository under `switches`, and its row: `REPO_LISTED`
+    with the ID and `coordinated` while `pull_records_all_repositories` is on (`outside.on`, #2434), else `REPO`."""
+    if outside.on(switches):
+        return review_records.REPO_LISTED, (REPO_ID, True)
+    return review_records.REPO, (REPO_ID,)
+
+
+@pytest.mark.parametrize("switches", [IN_ADDITION, LISTED_OFF], ids=["outside-on", "outside-off"])
 @pytest.mark.parametrize("cls", [*lists.AUTOMERGE_CLASSES, None])
-def test_an_accepted_review_is_the_record_with_its_class(cls: str | None) -> None:
+def test_an_accepted_review_is_the_record_with_its_class(cls: str | None, switches: Switches) -> None:
     """The decision of H3f builds the record with the class (None without one), the store's one check passes, and
-    the insert writes it in its own column; the decision reads the same statements as without a class."""
+    the insert writes it in its own column; the decision reads the same statements as without a class, with either
+    state of `pull_records_all_repositories` (`listing`)."""
     given = params() if cls is None else params(automerge_class=cls)
     facts = review_records.RecordFacts.model_validate(sent(given, CLASS_HUB))
-    rows = {review_records.REPO: (REPO_ID,), review_records.PULL_HELD: (HEAD, True), store.REVIEW_RECORDED: None}
+    repo, row = listing(switches)
+    rows = {repo: row, review_records.PULL_HELD: (HEAD, True), store.REVIEW_RECORDED: None}
     answers, connection = connected(rows)
     decision = review_records.decide(
-        connection, TYPE, facts, switches=IN_ADDITION, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW
+        connection, TYPE, facts, switches=switches, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW
     )
     assert decision is not None
     assert decision.record is not None
     assert (decision.reason, decision.record.automerge_class) == (None, cls)
     store.check(decision.record)
-    assert answers.statements() == [review_records.REPO, review_records.PULL_HELD, store.REVIEW_RECORDED]
+    assert answers.statements() == [repo, review_records.PULL_HELD, store.REVIEW_RECORDED]
     written = store._record_params(decision.record, RECORD_ID, {"merge_blocker": 0, "task_todo": 0, "hint": 1})
     assert written[review_record.CLASS] == cls
 
