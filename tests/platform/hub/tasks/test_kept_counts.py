@@ -850,6 +850,117 @@ def test_a_catch_up_round_ends_while_new_tasks_keep_coming(
     _same(scene, monkeypatch, used, kept_used=True)
 
 
+def test_a_pinned_snapshot_keeps_a_catch_up_going_after_the_writes_stopped(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239 at b4948d6, finding 4: `catch_rounds` has a second cause next to writes that outpace the
+    catch-up. A transaction held open pins the oldest snapshot, so every round of the catch-up takes the marks since it
+    again - here 18 tasks, more than one step (`FOLD_BATCH` 4) - and `catch_rounds` keeps rising although no task is
+    written any more. Once the transaction ends, the next rounds pass the marks, the workgroup becomes `ready`, and its
+    counts are exact."""
+    _settle(scene)
+    monkeypatch.setattr(kept, "BUILD_STEP", 50)
+    monkeypatch.setattr(kept, "FOLD_BATCH", 4)
+    context = _context(scene)
+    state = "SELECT state, catch_rounds FROM hub.task_count_wg WHERE wg_id = %s"
+    with context.pool.connection() as pin, pin.transaction():
+        pin.execute("SELECT txid_current()")  # the oldest running transaction from here on
+        with transaction(context.pool) as connection:
+            connection.execute(kept.WRITER_SQL)
+            connection.execute(
+                f"UPDATE hub.task_count_wg SET {kept._NEW_GENERATION} WHERE wg_id = %s",
+                (kept.BUILDING, context.clock(), scene.wg),
+            )
+        scene.execute(
+            "UPDATE hub.task SET urgency = CASE urgency WHEN 'low' THEN 'normal' WHEN 'normal' THEN 'high'"
+            " WHEN 'high' THEN 'urgent' ELSE 'low' END"
+            " WHERE id IN (SELECT id FROM hub.task WHERE wg_id = %s ORDER BY id LIMIT 18)",
+            scene.wg,
+        )
+        # no task is written from here on
+        rounds: list[int] = []
+        for _ in range(200):
+            with transaction(context.pool) as connection:
+                assert kept.build_step(connection, context.clock())
+            found = scene.rows(state, scene.wg)[0]
+            assert found[0] == "building", "the catch-up passed marks a pinned snapshot still hides"
+            rounds.append(found[1])
+            if found[1] >= 4:
+                break
+        assert rounds[-1] >= 4, rounds
+        with context.pool.connection() as connection:
+            shown = kept.status(connection, [UUID(scene.wg)])["workgroups"]
+        assert [(row["state"], row["catch_rounds"]) for row in shown] == [("building", rounds[-1])]
+        _same(scene, monkeypatch, used, kept_used=False)
+    # the transaction ended: the catch-up ends without any write
+    steps = 0
+    while scene.rows(state, scene.wg)[0][0] != "ready":
+        with transaction(context.pool) as connection:
+            assert kept.build_step(connection, context.clock())
+        steps += 1
+        assert steps < 50, "the catch-up did not end after the pinning transaction ended"
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
+MANY_AGENTS = 1000
+"""The agents of a caller with many (`11-agent-access.md`: a user may have any number of agents)."""
+MINE = ("mine=1", "mine=1&situation=todo", "mine=1&tz=America/St_Johns", "mine=1&state=closed", "people=1&mine=1")
+"""The counter requests of the caller's own tasks."""
+
+
+def test_mine_reads_only_the_pairs_stored_for_a_caller_with_many_agents(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239 at b4948d6, finding 3: `mine=1` subtracts the tasks whose owner and person are both the
+    caller's. The read named every pair of two members of the caller's set - the caller and its agents -, a million at
+    1,000 agents, before it read a row. The reader here has `MANY_AGENTS` more agents, some owning tasks another of them
+    is the person of, one owning tasks it is the person of itself, some with tasks of a person outside the set: every
+    request of the caller's own tasks answers what the present read answers, from the kept counts, and every statement
+    of it stays within the hub's statement budget (`tests/platform/hub/statement_budget.py`, 100 ms)."""
+    reader = UUID(scene.scene.reader.id)
+    template = stored_agent(scene.hub, reader).agent_id
+    with statement_budget.fixture_setup("many agents"):
+        scene.execute(
+            "INSERT INTO hub.agent (id, user_id, kem_pub, sig_pub, state, bundle_ct, label_ct, claim_hash, created_at,"
+            " expires_at, confirmed_at, claimed_at, revoked_at) SELECT gen_random_uuid(), a.user_id,"
+            " sha256(('k' || n)::bytea || uuid_send(gen_random_uuid())), sha256(('s' || n)::bytea"
+            " || uuid_send(gen_random_uuid())), a.state, a.bundle_ct, a.label_ct, a.claim_hash, a.created_at,"
+            " a.expires_at, a.confirmed_at, a.claimed_at, a.revoked_at FROM hub.agent a, generate_series(2, %s) n"
+            " WHERE a.id = %s",
+            MANY_AGENTS,
+            template,
+        )
+        agents = [
+            row[0]
+            for row in scene.rows("SELECT id FROM hub.agent WHERE user_id = %s ORDER BY id DESC LIMIT %s", reader, 50)
+        ]
+        for n, (owner, assignee) in enumerate(
+            [(agents[i], agents[i + 1]) for i in range(0, 40, 2)] + [(agents[40], agents[40])]
+        ):
+            scene.execute(
+                "UPDATE hub.task SET owner_id = %s, assignee_id = %s WHERE number %% 97 = %s AND number > %s",
+                owner,
+                assignee,
+                n,
+                large.FIRST_NUMBER,
+            )
+        scene.execute(
+            "UPDATE hub.task SET owner_id = %s, assignee_id = %s WHERE number %% 97 = 50 AND number > %s",
+            agents[45],
+            PERSON,
+            large.FIRST_NUMBER,
+        )
+    assert scene.rows("SELECT count(*) FROM hub.agent WHERE user_id = %s", reader)[0][0] >= MANY_AGENTS
+    _settle(scene)
+    for route in ("org", "me"):
+        for query in MINE:
+            used.clear()
+            assert _counts(scene, query, route) == _present(scene, monkeypatch, query, route), (route, query)
+            assert used == _expected(query, True), (route, query, used)
+
+
 def test_a_step_of_the_job_folds_or_counts_never_both(
     scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
 ) -> None:
