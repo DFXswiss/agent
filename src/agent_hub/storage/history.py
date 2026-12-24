@@ -962,6 +962,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the state of each workgroup's kept counts, written only by the job tasks.counts "
             "(20261223094944_task_counts_kept)",
         ),
+        "release_todos_due": (
+            "3c",
+            "the open request of the count of a repository's release pull requests, overwritten by every new request"
+            " and marked by the job records.contained; the count is a kept column of the release pull request's row"
+            " of core_pull, whose changes core_pull keeps (20261224090000_release_todos_due)",
+        ),
         "task_count_job": (
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
