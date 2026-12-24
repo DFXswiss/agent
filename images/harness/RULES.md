@@ -447,7 +447,7 @@ Operation types and parameter examples:
   to 5280 and `vault` - items of the agent vault, as for `workvm_exec` below - optional).
   5280 seconds is the work time of the run's VM, which lives 90 minutes from its start, the last 2 minutes kept for the
   output and the deletion: a larger `timeout_seconds` is refused with `params_invalid` and a message that names the
-  limit; split a longer suite into several runs.
+  limit; name fewer tests per run then.
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
   be `pending` first.
@@ -463,8 +463,8 @@ Operation types and parameter examples:
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
   Where the platform offers it, `files` (files or folders relative to `/workspace`) names result files the platform
   takes out of the test VM before it goes, also after a red run, and `files_from` (run IDs of the same task) puts those
-  of earlier runs into `/workspace/.test-runs/<run_id>/<path>` of a later one: run the parts of a split suite apart and
-  combine their coverage in a last run.
+  of earlier runs into `/workspace/.test-runs/<run_id>/<path>` of a later one: for example to
+  combine the coverage of several runs in a last one.
   Check `missing` and `reason` of the result's `files`, and `present` of each run in the result's `files_from` (in the
   VM: `/workspace/.test-runs/runs.json`): a part that is absent is named there, never left out.
   The files are kept for a day on the device of your session; without the feature the request is `params_invalid`.
@@ -602,13 +602,9 @@ Operation types and parameter examples:
   In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` makes a clean working tree of
   `ref` with its file modes, and the base commit is there; clone outside `/workspace`, because the mirror of your
   workspace would write into a clone below it.
-  `agent a38 run` runs in `test.run`, never in the work VM: its command makes this clone in the test VM first.
-  The test VM is deleted after the run and `tail` holds the last 8192 characters, so send the output of `agent a38 run`
-  to a file, print the report last with `cat` and end with the run's exit code; post that printed report unchanged.
-  The local CI report of a pull request in a private repository is
-  always the output of `agent a38 run` on such a clone (`--repository` the target repository, `--base-sha` the base);
-  never write or edit one yourself; a public repository needs none (section "The checks of a public repository's pull
-  request run on GitHub Actions"):
+  A local CI report is only ever the unchanged output of `agent a38 run`, which is a whole suite and which no session
+  runs without a person's order (section "What a pull request tests and measures"); never write or edit one yourself; a public
+  repository needs none (section "The checks of a public repository's pull request run on GitHub Actions"):
   `{"type": "github.bundle", "params": {"repo": "example-org/example-repo", "ref": "0123456789abcdef0123456789abcdef01234567", "base": "develop"}}`
 - `github.list_commits` – every commit of a pull request with GitHub's `verification` (`verified`, `reason`); use it to
   check that all commits of your pull request are verified:
@@ -913,6 +909,7 @@ This section is the whole rule for every repository that works this way.
 Every other text only links to it and adds what exists there alone: the paths of the two lists, the commands, the name
 of the check.
 Never run a whole suite: not in a test VM, not on GitHub, not once at the end, in no repository.
+The one exception is a run a person orders from you by name.
 A text, a job of the platform or a check that still asks for one does not change that, and where no check judges this
 rule yet, it holds all the same.
 
@@ -920,6 +917,7 @@ rule yet, it holds all the same.
   A repository keeps one row per test run (`test,last_run,duration_seconds,cpu_cores,result`) and one per endpoint
   (`endpoint,duration_ms,measured_at`), times in UTC.
   A time of 0, or none, means never run or never measured, and such a row is due.
+  A duration of 0.000 beside a real time is a real run.
   Values come only from a real run and only through the repository's script, never by hand or estimated.
   A red run is entered red, a value over 100 ms is entered and named in the pull request, and what did not run keeps its
   row.
@@ -934,6 +932,8 @@ rule yet, it holds all the same.
   across topics does not count.
   A central file (configuration, shared helpers, dependencies, the database layer) touches no row by itself: a check
   names it as a hint and turns nothing red.
+  Markdown, and a merge of the base into your branch, touch no row; in a conflict of a list the newer run of each row
+  stays.
 - **How to run.**
   On the finished state of your change and before Review 1: run, enter the rows, push, so that no entry makes a new head
   after the review.
@@ -951,7 +951,8 @@ rule yet, it holds all the same.
   Review 1 of the head, and the A38 guard refuses a local CI report whose run started before it; neither asks you to run
   them afterwards.
 - **What stays automatic.**
-  The light checks of a pull request, together at most 10 minutes per push (section "No CI before Review 1").
+  The light checks of a pull request, together at most 10 minutes per push, and nothing else; when they start says the
+  section "No CI before Review 1".
 
 ## No CI before Review 1
 
@@ -976,7 +977,8 @@ rule yet, it holds all the same.
   ADR-1929 of DFXswiss/agent makes one exception for the checks of the platform CI controller: on the head of a
   release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`, that
   is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, once per head.
-  DFXswiss/agent never has such an entry (its ADR-2559).
+  That is a start of the platform itself, which no session asks for, and DFXswiss/agent never has such an entry (its
+  ADR-2559).
   Do not start them there by hand again, except a re-run a person asks for (a check that ended `error`, or any after
   a restart of the controller, ADR-1929 point 6).
   A newer commit cancels the CI of the older one.
@@ -990,8 +992,8 @@ rule yet, it holds all the same.
   defect either.
   Never merge or ask for the merge of a pull request whose light checks did not pass on its head.
   Never
-  set a label to start a heavy suite, and never start one yourself: the runs your pull request touches go through
-  `test.run` (section "What a pull request tests and measures").
+  set a label to start a heavy suite, and never start one yourself unless a person asks for it: the runs your pull
+  request touches go through `test.run` (section "What a pull request tests and measures").
 - The platform's own CI checks of a pull request head, light and heavy, are released by a Review 1 comment of that head
   posted through `github.comment`, or by a defect-free first-run Review 1 comment of the pull request's author on exactly
   that head that the A38 guard counts, whichever device posted it.
