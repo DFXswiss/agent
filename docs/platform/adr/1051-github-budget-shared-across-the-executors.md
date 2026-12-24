@@ -103,7 +103,7 @@ to a reset go on all at once, before the next report brings the new window's vie
 
 The executor goes by the view for `view.VALID_FOR_S` (60 s): the scheduler takes the lower remaining and the earlier
 reset of GitHub's word to it and the view (less what it counted since, `quota.Budget.current`), the hub's floors
-(`quota.Budget.floors`) and the sessions of all executors for the fair share (`quota.Budget.fair`).
+(`quota.Budget.basis`) and the sessions of all executors for the fair share (`quota.Budget.fair`).
 A hub out of reach
 never blocks a request: once the view has run out the executor goes by its own word and its own floors (40 % and 15 %,
 `quota.RESERVE_SHARE`, `quota.FLOOR_READ`).
@@ -289,7 +289,7 @@ The mechanism this addendum changes is in `quota.Budget.hold`: a read below a fl
 The hub's floors hold for `view.VALID_FOR_S` only, are decided anew every `view.NEXT_S`, and fall with the time left in the window (the margin from 15 % to 5 % of the limit, the write lane's need until the reset), so a hold to the reset on one view of them could outlast them.
 The held reads then all went at once at the reset, into the floors of the following window.
 Decision: a request held below a floor of the hub waits at most until the hub's view that named the floor runs out (`quota.Budget.recheck`; the pipeline's own margin before it checks again keeps a short hold from a busy loop); then the scheduler admits it under the next view or holds it again.
-The floors are the hub's under the condition of `quota.Budget.floors`: a view that has not run out, and either its window has not ended or it names the floors of the following window.
+The floors are the hub's under the condition of `quota.Budget.basis`: a view that has not run out, and either its window has not ended or it names the floors of the following window.
 A floor of the daemon's own (no view of the hub, or a view whose window ended without following floors) still held to the reset, since such a floor is a fixed share of the limit while the remaining only falls within a window;
 superseded by the addendum of 2026-12-22 "a hold below the daemon's own floors is checked again too" below (Review 2 of #1906): such a hold lasts at most `quota.OWN_FLOOR_RECHECK_S`, since the next report may bring a view.
 GitHub's own 0 (the rate gate) still holds to the reset.
@@ -434,8 +434,9 @@ The daemon's word is the item of its report (`routes.post_report`, the last item
 The platform's view, the monitoring and every other reader of `store.views` go by the newest word's window as before.
 The store runs the same statements either way, and no contract, lane, rate or floor formula changes.
 
-- The daemon decides its limit, remaining, reset, floors, their end and the sessions together in one place (`quota.Budget.basis`), so every one of them comes from the window of the figures it goes by; `current`, `floors`, `low`, `left`, `fair`, `recheck` and `hold` read them from there.
-- A word of another window than the answered view's, heard after the report, that shows more used than the view has no floors of the hub yet: it is compared with the view's floors of a window from its start (`following`), the highest the hub's floors reach for the rates it measured, so no read passes that window's write reserve, and with the daemon's own floors where a view names none.
+- The daemon decides its limit, remaining, reset, floors, their end and the sessions together in one place (`quota.Budget.basis`), so every one of them comes from the window of the figures it goes by; `current`, `low`, `left`, `fair`, `recheck` and `hold` read them from there, and no other place decides floors.
+- A word of another window than the answered view's, heard after the report, that shows more used than the view has no floors of the hub yet: it is compared with the view's floors of a window from its start (`following`), the highest the hub's floors reach for the rates it measured, and with the daemon's own floors where a view names none.
+- Where that word's limit is higher than the view's, each of those floors is scaled up to it and rounded up, so no read passes that window's write reserve: a floor's limit parts grow in proportion to the limit, and its rate parts do not depend on it.
 - Such a hold ends at the latest when that view runs out (`view.VALID_FOR_S`, 60 s; `quota.Budget.recheck`), and the next answer (`view.NEXT_S`, 10 s) is the view of the new word's window with its own floors.
 - A new word that shows less used than the answer is no mismatch: the daemon goes by the answer, its reset and its floors.
 - A daemon's word of an ended window or with limit 0 gives the newest word's window; an old reading of a window that has not ended still counts, as for the daemon.
@@ -453,7 +454,7 @@ Which of the paths above named it is not recorded either, so this addendum chang
 
 Open: whether GitHub's two resets of one installation are two buckets or two readings of one bucket; the data suggests two budgets in use, and neither the code nor GitHub's documentation shows it.
 Tests: `tests/platform/hub/test_github_budgets_one_window.py` uses the recorded limit, remainders and resets and sets the order of `seen` per case, as the two cases the data shows: the newest word in another window than the daemon's own, and the newest word in its own window.
-It covers the view and the daemon's scheduler, the most used of a window, ended and old words, a word heard after the answer in both directions and switching back and forth, and one table of cases that pins `view.goes_by_own` against `quota.Budget.current`.
+It covers the view and the daemon's scheduler, the most used of a window, ended and old words, a word heard after the answer in both directions and switching back and forth, a later word of a higher limit than the view's, and one table of cases that pins `view.goes_by_own` against `quota.Budget.current`.
 `tests/platform/hub/monitoring/test_github_budgets_one_window.py` takes two devices through the route and the store with the platform's view unchanged, and one device with two reporters whose row holds the later window; `tests/platform/runner/github/test_budget_floor_log.py` takes the daemon's line; each is red on the state before.
 
 ## Rejected alternatives

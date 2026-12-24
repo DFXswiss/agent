@@ -169,7 +169,7 @@ class Result:
     """The first holds of a read or a write in the measured hour: second, lane, cause, wait, the executor's view."""
     trace: list[tuple[object, ...]] = field(default_factory=list)
     """Every five minutes of the measured hour: the second, GitHub's remaining and what the first executor goes by
-    (`quota.Budget.current`)."""
+    with its floors (`quota.Budget.basis`)."""
 
 
 @dataclass
@@ -288,8 +288,8 @@ class _Replay:
         """The seconds the scheduler or the rate gate holds a request (None: it goes), counted by cause."""
         wait = budget.hold(lane, session, now)
         reason = "fair"
-        current = budget.current(now)
-        if current is not None and current[1] < budget.floors(current[0], now).get(lane, -1):
+        found = budget.basis(now)
+        if found is not None and found.remaining < found.floors.get(lane, -1):
             reason = "floor"  # below its floor: until the reset or the hub's view's end, own floor 60 s (`recheck`)
         if wait is None and lane != "write" and budget.blocked_until > now:
             wait, reason = budget.blocked_until - now, "gate"
@@ -357,8 +357,7 @@ class _Replay:
             now = float(second)
             if second % 300 == 0 and second >= self.measured:
                 budget = self.budgets[0]
-                floors = budget.floors(budget.limit or self.limit, now)
-                self.result.trace.append((second - self.measured, self.github.remaining, budget.current(now), floors))
+                self.result.trace.append((second - self.measured, self.github.remaining, budget.basis(now)))
             for device in range(DEVICES + 1):
                 if hub and now >= reported[device]:
                     self.answer(device, now)

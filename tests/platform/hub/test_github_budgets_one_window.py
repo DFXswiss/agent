@@ -13,6 +13,8 @@ runner runs, so the hub's rule and the daemon's cannot drift apart unseen.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from agent_hub.github_budgets import view
@@ -200,6 +202,24 @@ def test_a_later_word_of_another_window_never_admits_a_read_below_that_window_s_
     assert after is not None
     assert (after.remaining, after.reset, after.floors["read"]) == (3600, B_RESET, reserve(B_RESET))
     assert budget.hold("read", None, NOW + 11) is not None  # below that window's write reserve: still held
+
+
+def test_a_later_word_of_a_higher_limit_meets_the_following_floors_scaled_to_its_limit() -> None:
+    """Review 1 of #2416: answered for a window of limit 5 000, whose following read floor is 3 750, the daemon hears
+    3 800 left of 7 850 in the window to 01:58:07, whose write reserve is about 3 870. Red without the scaling: the
+    read went at 3 800, above 3 750 and below that window's write reserve."""
+    low = word("a", 1500, A_RESET, NOW - 10, limit=5000)
+    answered = merged([low, B], low)
+    assert (answered.limit, answered.following["read"]) == (5000, 3750)
+    budget = daemon(low, answered)
+    heard(budget, 3800, B_RESET, NOW + 1)
+    found = budget.basis(NOW + 2)
+    assert found is not None
+    assert (found.limit, found.remaining, found.reset) == (DFX, 3800, B_RESET)
+    assert found.floors["read"] == math.ceil(answered.following["read"] * DFX / 5000)
+    assert found.floors["read"] >= reserve(B_RESET) > 3800  # at least the write reserve of the word's window
+    assert budget.hold("read", None, NOW + 2) is not None
+    assert budget.hold("write", None, NOW + 2) is None  # a write never waits
 
 
 def test_switching_back_and_forth_keeps_the_remaining_and_the_floors_of_one_window() -> None:

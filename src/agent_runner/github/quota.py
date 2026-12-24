@@ -50,7 +50,7 @@ request): every request has a lane - `write` (every write method, every request 
 mint of an App token: a step that began writing finishes), `background` (the types of work of `BACKGROUND_KINDS`:
 nobody waits for them at the moment) or `read` (a step a person waits for). Writes always go, and a write is sent once
 even while this daemon's rate gate is closed (`client.GitHubClient._gate_wait`): GitHub, not a daemon's possibly old
-word, refuses it. Reads and background work wait below their floor (`Budget.floors`): the hub's while its shared view
+word, refuses it. Reads and background work wait below their floor (`Budget.basis`): the hub's while its shared view
 holds, else `FLOOR_READ` (15 %, the write reserve) and `RESERVE_SHARE` (40 %) of the limit. Below
 `FAIR_FROM` (50 %), and only while the budget is used faster than its window passes (`Budget.behind`: less of it left
 than of the hour), a session that spent more than its even part of the window (`Budget.fair`: the limit without the
@@ -526,9 +526,11 @@ class Budget:
         comes with its reset, floors, end and sessions, and so does a word of its window (the same reset, or none
         named). A word of another window, heard after the report, has no floors of the hub yet: it gets the view's
         floors of a window from its start (`Shared.following`, the highest the hub's floors reach for the rates it
-        measured) until that view runs out (`Basis.until`), and the next answer is the view of its window
-        (`agent_hub.github_budgets.view.window_for`); without them the daemon's own floors. Without a view the word
-        and `floors`. None while neither names a budget (the quota is full)."""
+        measured), each scaled up to the word's own limit where that is higher than the view's (the hub's floors grow
+        with the limit at most in proportion), until that view runs out (`Basis.until`), and the next answer is the
+        view of its window (`agent_hub.github_budgets.view.window_for`); without them the daemon's own floors.
+        Without a view the word with the hub's floors `_named` names, else the daemon's own. None while neither names
+        a budget (the quota is full)."""
         local: tuple[int, int, float | None] | None = None
         limit, remaining, reset = self.limit, self.remaining, self.reset
         if limit is not None and remaining is not None and limit > 0 and (reset is None or reset > now):
@@ -542,7 +544,9 @@ class Budget:
         if local[2] is None or local[2] == found.reset:  # the view's window: its floors, their end and its sessions
             floors = self._kept(local[0], found.floors)
             return Basis(local[0], local[1], found.reset, floors, found.until, found.sessions)
-        return self._basis_of(local, found.following or None)
+        scale = max(local[0] / found.limit, 1.0)  # a word of a higher limit: the following floors scaled to it
+        following = {lane: math.ceil(floor * scale) for lane, floor in found.following.items()}
+        return self._basis_of(local, following or None)
 
     def _basis_of(self, word: tuple[int, int, float | None], named: Mapping[str, int] | None) -> Basis:
         """`word` with the hub's floors `named` until its view runs out, or with the daemon's own floors (None)."""
@@ -560,17 +564,10 @@ class Budget:
         found = self.current(now)
         return None if found is None else found[1] / found[0]
 
-    def floors(self, limit: int, now: float) -> dict[str, float]:
-        """The remaining below which a read and background work wait: the hub's (`Shared.floors`) while its view
-        holds, the hub's floors of the following window (`Shared.following`) once its reset passed while the view
-        still holds, else `FLOOR_READ` and `RESERVE_SHARE` of the limit. With the hub's floors also the floor of the
-        fair share (`fair`) when the hub named it; the daemon has none of its own (E-76: the hub decides it). The
-        scheduler takes its floors from `basis`, which decides them with the remaining."""
-        return self._kept(limit, self._named(now))
-
     def _named(self, now: float) -> dict[str, int] | None:
-        """The hub's floors while its view holds (`Shared.until`): of its window while that has not ended, else those
-        of the following window (`Shared.following`); None when it names none."""
+        """The hub's floors of a word that `basis` takes without a view to go by: while the hub's view has not run out
+        (`Shared.until`), the floors of its window while that has not ended, else those of the following window
+        (`Shared.following`); None when it names none."""
         found = self.shared
         if found is None or found.until <= now:
             return None
@@ -578,8 +575,9 @@ class Budget:
 
     @staticmethod
     def _kept(limit: int, named: Mapping[str, int] | None) -> dict[str, float]:
-        """The floors as the scheduler compares them: the hub's `named` ones (`fair` only where it names it), else
-        `FLOOR_READ` and `RESERVE_SHARE` of `limit`."""
+        """The floors as the scheduler compares them: the hub's `named` ones (`fair` only where it names it; the daemon
+        has no floor of the fair share of its own, E-76: the hub decides it), else `FLOOR_READ` and `RESERVE_SHARE` of
+        `limit`."""
         if named is None:
             return {"read": limit * FLOOR_READ, "background": limit * RESERVE_SHARE}
         kept = {"read": float(named.get("read", 0)), "background": float(named.get("background", 0))}

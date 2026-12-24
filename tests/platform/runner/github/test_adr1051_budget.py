@@ -55,6 +55,13 @@ def local(remaining: int, *, reset: float = 3600.0) -> quota.Budget:
     return quota.Budget(limit=LIMIT, remaining=remaining, reset=reset, window=reset)
 
 
+def floors_of(budget: quota.Budget, now: float) -> dict[str, float]:
+    """The floors the scheduler goes by (`Budget.basis`, the one place that decides them)."""
+    found = budget.basis(now)
+    assert found is not None
+    return found.floors
+
+
 # -- lanes -----------------------------------------------------------------------------------------------------------
 
 
@@ -155,22 +162,23 @@ def test_a_view_that_ran_out_or_whose_window_ended_is_not_used() -> None:
 
 def test_the_floors_are_the_hub_s_while_its_view_holds() -> None:
     budget = local(4000)
-    assert budget.floors(LIMIT, 100.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert floors_of(budget, 100.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
     budget.shared = shared(4000, floors={"read": 1234, "background": 4321})
-    assert budget.floors(LIMIT, 100.0) == {"read": 1234.0, "background": 4321.0}
+    assert floors_of(budget, 100.0) == {"read": 1234.0, "background": 4321.0}
     budget.shared = shared(4000, floors={})
-    assert budget.floors(LIMIT, 100.0) == {"read": 0.0, "background": 0.0}
+    assert floors_of(budget, 100.0) == {"read": 0.0, "background": 0.0}
 
 
 def test_after_the_reset_the_floors_of_the_following_window_hold_until_the_next_view() -> None:
-    """The operations held to the reset go on all at once; they must not use the new window's write reserve."""
-    budget = local(4000, reset=3600.0)
+    """The operations held to the reset go on all at once; they must not use the new window's write reserve. The word
+    is the new window's (reset 7 200), heard after the view of the window that ended."""
+    budget = local(4000, reset=7200.0)
     budget.shared = shared(100, reset=3600.0, until=3650.0, following={"read": 2500, "background": 5000})
-    assert budget.floors(LIMIT, 3600.0) == {"read": 2500.0, "background": 5000.0}
-    assert budget.floors(LIMIT, 3649.0) == {"read": 2500.0, "background": 5000.0}
-    assert budget.floors(LIMIT, 3650.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert floors_of(budget, 3600.0) == {"read": 2500.0, "background": 5000.0}
+    assert floors_of(budget, 3649.0) == {"read": 2500.0, "background": 5000.0}
+    assert floors_of(budget, 3650.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
     budget.shared = shared(100, reset=3600.0, until=3650.0, following={})
-    assert budget.floors(LIMIT, 3610.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert floors_of(budget, 3610.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
 
 
 def test_writes_never_wait_reads_and_background_wait_below_their_floors() -> None:
@@ -261,11 +269,11 @@ def test_a_view_about_to_run_out_ends_the_hold_with_it_and_never_waits_past_the_
 
 
 def test_after_the_hub_s_window_ended_without_following_floors_the_own_floor_is_checked_again() -> None:
-    """The floors are then the daemon's own (`Budget.floors`): their hold lasts at most `OWN_FLOOR_RECHECK_S`."""
+    """The floors are then the daemon's own (`Budget.basis`): their hold lasts at most `OWN_FLOOR_RECHECK_S`."""
     now = 3610.0
     budget = local(1000, reset=7200.0)
     budget.shared = shared(1000, reset=3600.0, until=now + 40.0, following={})
-    assert budget.floors(LIMIT, now) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert floors_of(budget, now) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
     assert budget.hold("read", "s", now) == quota.OWN_FLOOR_RECHECK_S
     budget.shared = shared(1000, reset=3600.0, until=now + 40.0, following={"read": 2000, "background": 4000})
     assert budget.hold("read", "s", now) == 40.0  # the hub's floors of the following window: the next view decides
@@ -427,7 +435,7 @@ def test_the_fair_share_holds_only_below_the_hub_s_floor_of_it() -> None:
     # without a view at all: the daemon's own floors and the fair share of before
     alone = local(2000)
     alone.spent.update({"busy": 3000, "quiet": 10})
-    assert alone.floors(LIMIT, now) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert floors_of(alone, now) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
     assert alone.hold("read", "busy", now) == pytest.approx(paced)
     # not behind, or at least half left: no hold whatever the floor says
     ahead = local(2000)
@@ -455,7 +463,7 @@ def test_the_floor_of_the_fair_share_leaves_writes_and_background_as_they_were()
     following.shared = shared(
         100, reset=3600.0, until=3650.0, following={"read": 2000, "fair": 3000, "background": 4000}
     )
-    assert following.floors(LIMIT, 3610.0) == {"read": 2000.0, "fair": 3000.0, "background": 4000.0}
+    assert floors_of(following, 3610.0) == {"read": 2000.0, "fair": 3000.0, "background": 4000.0}
 
 
 def test_a_single_session_s_even_part_is_the_limit_without_the_write_reserve() -> None:
