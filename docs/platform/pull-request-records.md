@@ -843,6 +843,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   The session that posts the answer, and every reader of the comment below, depend on it.
   Replaced by: while `records_decide` is on, the prompt asks for the extended `review.verdict` with its clear half and for no comment; while it is off, the prompt stays as today.
   Precondition: the switches `pull_records` and `records_decide`, in the one activation.
+  Built: the hub sets `Order.records` from `records_decide` (`src/agent_hub/coordinator/store.py:500`), and then `run_prompt` puts `RECORD_PART` in place of the comment's part (`src/agent_hub/coordinator/texts.py:733`) and the loop is `RECORD_LOOP` (`src/agent_hub/coordinator/texts.py:592`).
 - `src/agent_hub/ghmirror/compare.py:151`: the mirror compares each review row the reader parsed with the review the mirror projected from the same comment.
   The mirror's open reasons depend on it.
   Replaced by: nothing; no comparison of a comment with a record exists, and the comparison of the mirror stays while review comments are mirrored.
@@ -854,6 +855,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   The merge gate, Ready and the guard of open pull requests depend on it.
   Replaced by: the count of open merge blockers of the review record.
   Precondition: the switch `finding_classes`, after the record of a review.
+  Built: with `finding_classes` on a v2 block counts `merge_blockers` in place of `blocks_merge` (`src/agent_hub/pulls/a38_reviews.py:570`), and the stored flag of the row is that count (`blocks_merge_of`, `src/agent_hub/pulls/store.py:801`).
 - `src/agent_hub/automerge/rules/review.py:182` and `src/agent_runner/github/review_rule.py:267`: the merge refuses a head whose Review 2 reports defects (`review2_defects`).
   Replaced by: the merge condition of the section "The rules that change", no open merge blocker at the head.
   Precondition: the switch `finding_classes`.
@@ -870,9 +872,11 @@ A place that reads only what people write by hand stays, and its entry says so.
   The merge assessment, the plan of the pull request flow, the coordinator, the supervision and the Pull Requests page read those rows.
   Replaced by: the record, which writes the same rows in the transaction that stores it; the reader no longer writes review rows from new comments.
   Precondition: the switch `records_decide`.
+  Built: for a listed coordinated repository the reader reads `records_decide` (`src/agent_hub/pulls/reader.py:299` and `src/agent_hub/pulls/reader.py:447`), and the rows of comments then neither count nor heal.
 - `src/agent_hub/coordinator/machine.py:219`, `src/agent_hub/coordinator/store.py:243`, `src/agent_hub/supervision/facts.py:86`, `src/agent_hub/pulls/read.py:128`, `src/agent_hub/openpulls/store.py:252` and `src/agent_hub/automerge/hubfacts.py:875`: these read the rows of `hub.core_review` and the review columns of `hub.core_pull`, and the coordinator names a review by its comment ID.
   Replaced by: the same rows with the record as their source; where a reader names the source, it names the record.
   Precondition: the switch `records_decide`.
+  Built: every assessment that decides by the kept facts takes Review 1 and Review 2 from the review columns of the records (`src/agent_hub/automerge/review_columns.py:118`), and a coordinator text names the hub's record where a review row names no comment (`src/agent_hub/coordinator/texts.py:665`).
 - `src/agent_hub/automerge/rules/guard.py:201`, `src/agent_hub/automerge/rules/guard_reviews.py:295`, `src/agent_hub/automerge/hubfacts.py:616` and `src/agent_hub/automerge/declared.py:205`: auto-merge reads the comments of the pull request from GitHub, selects the counted Review 1 and Review 2 as the guard does, and reads the line `Auto-merge class confirmed: <class>` from their text.
   The automatic merge of a pull request in a class depends on it.
   Replaced by: the review records of the head and the auto-merge class each confirms in its clear half.
@@ -886,6 +890,7 @@ A place that reads only what people write by hand stays, and its entry says so.
 - `src/agent_hub/prflow/plan.py:34`: the hub's flow dispatches the light checks of a head after a clean Review 1, read from `hub.core_pull`.
   It is already the replacement of the CI gate workflow; its input becomes the record.
   Precondition: the switch `records_decide`.
+  Built: with `records_decide` the passes take the reviews from the review columns of the records (`src/agent_hub/prflow/jobs.py:211`), and a clean Review 1 record of the head starts `ci_dispatch` (`src/agent_hub/prflow/plan.py:279`).
 - `src/agent_runner/workvm/full_suite.py:112`: a device holds the full suite until a succeeded `github.comment` of the head counted as a defect-free Review 1.
   Replaced by: the Review 1 record of the head, read from the hub.
   Precondition: the switch `records_decide`.
@@ -894,6 +899,7 @@ A place that reads only what people write by hand stays, and its entry says so.
 - `src/agent_runner/github/a38_report.py:84`: a local CI report is posted only when its run started after the defect-free Review 1 comment of the head.
   Replaced by: the time of the Review 1 record of the head.
   Precondition: the switch `records_decide`.
+  Built otherwise: in a coordinated core repository the report is the `local_ci` record, which alone counts, so the executor checks and posts nothing (`src/agent_runner/github/comments.py:108`); the order check reads the comments only for a report of a repository the hub keeps no row of (`not_core`, `src/agent_hub/operations/register.py:102`).
 - `src/agent_runner/github/label_ci.py:197`, with the hub's check `src/agent_hub/operations/labels.py:70`: a device reads the comments for a defect-free Review 1 of the current head before an operation may add the label `ci`.
   Replaced by: the Review 1 record of the head, until the label starts nothing in the repository (below).
   Precondition: the switch `records_decide`.
@@ -965,18 +971,22 @@ The comments of every coordinated repository end together with `records_decide` 
   At `src/agent_runner/github/review_once.py:239`, `src/agent_runner/operations/register.py:40`, `src/agent_hub/operations/register.py:1145`, `src/agent_hub/operations/reviews.py:188` and `src/agent_runner/subagents/guest_features.py:446`.
   Replaced by: the uniqueness of the record row and its refusal `review_recorded`; `hub.review_claim` keeps its rows.
   Precondition: the switch `records_decide`, in the one activation.
+  Built: with `records_decide` the hub ends a review comment of a pull request whose review the record decides (`src/agent_hub/operations/register.py:912`, `src/agent_hub/operations/reviews.py:350`), and the device names the refusal (`src/agent_runner/operations/failures.py:96`).
 - `src/agent_runner/contexts/involvement.py:118`: a `github.comment` with `a38_review` gives the task the role `reviewed` on the pull request.
   Replaced by: the role `reviewed` from the `review.verdict` that gives the record.
   Precondition: the switch `records_decide`, in the one activation.
+  Built: `review.verdict` gives the role `reviewed` (`src/agent_runner/contexts/involvement.py:86`).
 - `.github/workflows/ci-after-review-1.yml:68` and `.github/workflows/ci-after-review-1.yml:92`: the CI gate runs on every new comment and dispatches the light checks for a defect-free Review 1 comment of a trusted poster ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
   Replaced by: the hub's job `ci_dispatch` on the Review 1 record; the workflow ends.
   Precondition: the switch `records_decide`, in the one activation, which also starts the light checks on the record.
 - `src/agent_runner/github/comments.py:40`, `src/agent_hub/coordinator/machine.py:200`, `src/agent_hub/coordinator/texts.py:285` and `src/agent_hub/prflow/triggers.py:72`: the label `ci` is set on a draft right before its Review 1 comment, by the device or by the hub, so the CI gate starts.
   Replaced by: nothing; the light checks start on the record, and the label starts nothing.
   Precondition: the switch `records_decide`, in the one activation.
+  Built: while the record decides the coordinator gives no job for the label (`src/agent_hub/coordinator/machine.py:1087`) and ends an open write of it (`src/agent_hub/coordinator/writes.py:404`); the device sets the label only before a review comment, of which none is posted then.
 - `src/agent_hub/coordinator/writes.py:271`, `src/agent_hub/coordinator/texts.py:576` and `src/agent_hub/coordinator/machine.py:200`: the hub posts the review comment of a clean review run it started, built from facts.
   Replaced by: the `review` record the reviewing subagent gives; the hub's write of it ends, because the hub cannot author the sealed half.
   Precondition: the switch `records_decide`, in the one activation.
+  Built: `record_review` records nothing while the record decides (`src/agent_hub/coordinator/writes.py:294`), and an open write of a review comment is ended (`src/agent_hub/coordinator/writes.py:404`).
 - `src/agent_hub/github_echo.py:443`: the hub recognises a comment the platform wrote when its `issue_comment` delivery comes back.
   Replaced by: nothing for records, of which no write is left; it stays for the writes that remain.
   Precondition: the switch `records_decide`, in the one activation.
