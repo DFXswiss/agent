@@ -48,10 +48,14 @@ Writes
   listed coordinated repository in every cycle, without a selection, so its next cycle recomputes the decision with
   Review 1 and Review 2 of the review columns (`agent_hub.automerge.review_columns`). The record's row of
   `hub.core_review` moves the pull request's `changed_at` (trigger `core_review_changed`), as a parsed review comment
-  does, which only makes the kept facts of the head stale until the reader builds them again
-  (`agent_hub.automerge.hubfacts.fresh`); until then the decision names the missing facts (fail closed). A fixed
-  number of statements, each by a key or one index range; no GitHub call and no stored decision in the caller's
-  transaction. The caller sends the frame `pulls` after its commit when the answer says `changed`.
+  does, which makes the kept facts of the head stale until the reader reads the pull request again and builds them
+  after that read (`agent_hub.automerge.hubfacts.fresh`: a build takes the reader's `read_at`, which the record does not
+  move); until then the decision names the missing facts (fail closed). Nothing on GitHub changes with a record, so
+  no delivery asks for that read: the answer says `read` when the row was written, and the caller puts the pull
+  request into the reader's queue after its commit (the signal `agent_hub.pulls.signals.RECORDED`, E-93: the central
+  reader alone reads). A fixed number of statements, each by a key or one index range; no GitHub call and no stored
+  decision in the caller's transaction. The caller sends the frame `pulls` after its commit when the answer says
+  `changed`.
 - `insert_visual` (migration `20261223202000_pull_record_visual`): a record of the kind `visual_review` with its clear
   facts (`Visual`, `check_visual`) on the one insert path (`insert_record` with `NewRecord.visual`) in one transaction
   of at most four statements - the organization of the giver's task, the pull request's row held to the end, the record,
@@ -1431,10 +1435,13 @@ def reopen_todo(
 @dataclass(frozen=True)
 class Decided:
     """What `decide_review` did: whether the review columns of the pull request changed (the caller sends the frame
-    `pulls` after its commit). The dispatch of the light checks of a clean Review 1 is planned and recorded inside it
-    (`prflow.jobs.plan_record` and `prflow.jobs.record_planned`); its outcome is no part of the answer."""
+    `pulls` after its commit), and whether it wrote the record's row of `hub.core_review` (`read`): that row moved the
+    pull request's `changed_at`, so the caller puts the pull request into the reader's queue after its commit
+    (`agent_hub.pulls.signals.RECORDED`). The dispatch of the light checks of a clean Review 1 is planned and recorded
+    inside it (`prflow.jobs.plan_record` and `prflow.jobs.record_planned`); its outcome is no part of the answer."""
 
     changed: bool
+    read: bool = False
 
 
 def decide_review(connection: Any, stored: Stored, *, switches: Any, now: datetime) -> Decided:
@@ -1485,7 +1492,7 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
         changed = kept.write_reviews(connection, record.repo, record.number, now)
         if planned is not None:
             flow.record_planned(connection, planned, switches=switches, now=now)
-    return Decided(changed)
+    return Decided(changed, read=True)
 
 
 # ----------------------------------------------------------------------------------------------------------- reads

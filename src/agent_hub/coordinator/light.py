@@ -5,6 +5,7 @@ requests in the clear (ADR-1137), so the coordinator's job names the repository,
 
 `workflows_of(repo)`: the light workflows of a repository (its name in any case), none for another one.
 `takes_base(repo, workflow)`: whether a light workflow also takes the input `base`, as its repository's gate passes it.
+`runs_of(repo)`: the names the runs of those workflows carry on GitHub (`RUNS`), none for another repository.
 """
 
 from __future__ import annotations
@@ -19,6 +20,17 @@ LIGHT: Mapping[str, tuple[str, ...]] = MappingProxyType(
     }
 )
 """The light workflows per repository (lower case), each a file name below `.github/workflows`."""
+RUNS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "dfxswiss/agent": ("platform-pr-check", "platform-static"),
+        "dfxswiss/app": ("PR CI",),
+    }
+)
+"""The workflow names of the runs of `LIGHT`, per repository: the `name:` of each workflow file, which GitHub gives its
+runs and the hub's reader keeps in `hub.core_check.workflow` (`agent_hub.pulls.graphql`); the file name is not kept
+there. DFXswiss/app's `pr.yml` is named `PR CI` (its develop at 27b1c2a0b), so the file name says nothing of the run.
+Only a run of one of these is a run of the light checks (`agent_hub.prflow.store.read_pull`): a skipped
+`cancel older runs (<target>) / nothing to run` of the canceller (ADR-957) lies on every head of DFXswiss/agent."""
 WITH_BASE: frozenset[tuple[str, str]] = frozenset({("dfxswiss/app", "pr.yml")})
 """The light workflows that also take the input `base`, the pull request's base branch, as the gate of their repository
 passes it (DFXswiss/app's `ci-after-review-1.yml`: without it `pr.yml` runs the whole Jest suite instead of the tests
@@ -33,6 +45,11 @@ def manual_retry(repo: str) -> bool:
 def workflows_of(repo: str) -> tuple[str, ...]:
     """The light workflows of `repo` (module docstring)."""
     return LIGHT.get(repo.lower(), ())
+
+
+def runs_of(repo: str) -> tuple[str, ...]:
+    """The workflow names of the light checks' runs of `repo` (`RUNS`), its name in any case."""
+    return RUNS.get(repo.lower(), ())
 
 
 def takes_base(repo: str, workflow: str) -> bool:
