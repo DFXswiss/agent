@@ -456,6 +456,13 @@
       ]
     },
     {
+      "name": "hub/calls",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/calls/"
+      ]
+    },
+    {
       "name": "hub/capacity",
       "kind": "platform",
       "paths": [

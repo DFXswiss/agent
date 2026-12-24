@@ -1395,6 +1395,13 @@ def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
     assert (f"touched {what} not checked" in capsys.readouterr().err) == (not actions and guard == 2)
 
 
+def test_the_merge_queue_leaves_the_rows_of_the_branch_to_its_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A squashed commit does not show which rows the branch entered; the endpoints are judged there as well."""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    monkeypatch.setattr(TOOL.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1))
+    assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0]
+
+
 @pytest.mark.parametrize(
     "path",
     [

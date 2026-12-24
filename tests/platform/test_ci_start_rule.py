@@ -149,7 +149,7 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_results_check.py": "2555b83475f96a520792fe423afc1a531d7c35ace78d12fec69deb145f19e933",
     "scripts/heavy_tests.py": "3d4ca7715268adb7d06bf59e84586a5b4f1a2a03c53dc1790f717b99884296c7",
     "scripts/last_test_results.py": "f9c6f199530f4fd06404ec8670f35dced5f64f7973eaf9645f77fd5ff50f79a8",
-    "scripts/measure_response_time.py": "bbbc31d9dee1ac2593a9fdb7018ec84a5304e1719ef3949177e314877d4a1e25",
+    "scripts/measure_response_time.py": "f33167903279e9d3b1636fbe191ffb06237f82d901611074a62a6395ced646bc",
     "scripts/response_times.py": "6ec8d271d72b8c75ff3fc64bb4f256d1ad32215a3a81e8cc8d8e026ccea0b239",
     "scripts/response_times_check.py": "38864f4e55a57183343f9d2fad9ee8aaa6c5cd4267eaf8de288dc51c4a9c6d98",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",

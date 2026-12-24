@@ -55,8 +55,9 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
    Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): a run with a failed test is entered as failed, and one without the report of each of its tests without a result.
 8. Results may also be handed in piece by piece (owner's decision), through the same script, which merges them row by row, the newer run first.
    What the script takes today: the reports of pytest, Vitest, Playwright and Go, for a test with cases together with the list of its cases.
-   A row `job::` it takes only from the complete list of jobs of one run of `heavy-results`; single job rows need a change of the script, which is later work.
-   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): the script takes no report of Go, and a new test in an existing run needs no row of its own.
+   When this was decided, it took a row `job::` only from the complete list of jobs of one run of `heavy-results`.
+   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): each of the three runs that are a job of `platform-web` may also be entered by itself, from its own commands (point 7 there).
+   The script takes no report of Go, and a new test in an existing run needs no row of its own.
 
 ### The heavy results check
 
