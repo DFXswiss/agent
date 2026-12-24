@@ -10,7 +10,7 @@ hostchrome/isolation,2026-12-24T20:50:39Z,217.695,1,pass
 hub volume/automation and boards,2026-12-24T13:32:14Z,187.823,4,fail
 hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail
-hub/agents,2026-12-24T22:26:30Z,118.338,2,fail
+hub/agents,2026-12-24T22:50:13Z,117.949,2,pass
 hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass
 hub/attention,2026-12-24T14:29:04Z,397.616,4,fail
 hub/audit,2026-12-24T13:57:43Z,201.502,4,fail
