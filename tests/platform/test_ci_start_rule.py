@@ -206,13 +206,13 @@ WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "389077a7c5db695df250ec3ab2f822e5518db065e97a1cddeaefdcccf924dfd8",
     f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
-    f"{WF}ci-cancel-test.yml": "6a7f091141089433221db6d9c3afa7768eba4c05382864bba7f85a261625bf64",
-    f"{WF}ci-cancel-platform-runner.yml": "3d8a7d3f4c409259ced23d820506b03c97abdc68c73d2db9bcafa45580c24f0c",
-    f"{WF}ci-cancel-platform-web.yml": "4352dbcef7ea7b9f637c29988c1c3e9425bbc8a95366d119d9e634904325752d",
-    f"{WF}ci-cancel-platform-web-e2e.yml": "7aaecc438dc406845cb6ed5c089e8005b46351b34b21a82f20ea44df4f6dc7b4",
-    f"{WF}ci-cancel-platform-static.yml": "7644dd4e74a4cb2f3927cc395df81be14e92200eae79a95b043525f10d2c5fac",
-    f"{WF}ci-cancel-platform-pr-check.yml": "3a540c5c7f652d34188c8ed7c54d181fb2867800a84705da23c462a71790047f",
-    f"{WF}ci-cancel-nothing.yml": "f5d2bce0222a7edd5019226a52760aceb2f9cad8c343a5bc3d38ad34b439aa7b",
+    f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
+    f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
+    f"{WF}ci-cancel-platform-web.yml": "d8124c2f3d0c79615fd7d147c20f607faf43bc784eb927b9b2a2cc1b96ea656c",
+    f"{WF}ci-cancel-platform-web-e2e.yml": "a305b9817f482e288dcde794d9dea792509caf8f5f8531fd9884dfc0f682d195",
+    f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
+    f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
+    f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
     f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
     f"{WF}{RELEASE_SUITES_FILE}": "22d6ae25d18161a278962cd686168ac9d9fc01848e05f0c0fcef2df5a8340b65",
@@ -3391,16 +3391,16 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-closed-key-is-the-merge-ref",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-static"]["concurrency"].update({"group": "platform-static-${{ github.ref }}"}),
+        link("platform-static.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": "platform-static-${{ github.ref }}"}),
         "canceller group",
     ),
     (
         "X-closed-fork-joins-a-branch",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-runner"]["concurrency"].update(
+        link("platform-runner.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
             {
-                "group": d["jobs"]["platform-runner"]["concurrency"]["group"].replace(
+                "group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace(
                     "github.event.pull_request.head.repo.full_name == github.repository && ", ""
                 )
             }
@@ -3409,13 +3409,9 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-closed-release-pr-cancels-develop",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-pr-check"]["concurrency"].update(
-            {
-                "group": d["jobs"]["platform-pr-check"]["concurrency"]["group"].replace(
-                    "github.head_ref != 'develop' && ", ""
-                )
-            }
+        link("platform-pr-check.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
+            {"group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace("github.head_ref != 'develop' && ", "")}
         ),
         "canceller group",
     ),

@@ -135,6 +135,7 @@ jobs:
           RESULT: pending
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
@@ -166,7 +167,7 @@ jobs:
               ;;
             cancelled)
               state=error description=cancelled
-              tip=$(gh api "$api/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha 2> /dev/null || true)
+              tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
               limit=""
               if [[ "$job" =~ ^[0-9]+$ ]]; then
                 limit=$(gh api "$api/check-runs/$job/annotations" \
@@ -194,8 +195,8 @@ jobs:
           fi
           echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
           exit 1
-      # TRIAL, removed before review (pull request "The checks of a pull request show what runs"): does GitHub list a
-      # check run the dispatched run creates itself through the Checks API in the pull request's checks?
+      # TRIAL for one dispatch by a person, removed by the next commit of pull request #2526: does GitHub list a check
+      # run the dispatched run creates itself through the Checks API in the pull request's checks?
       - name: Trial - open a check run of the dispatched run
         if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
@@ -237,8 +238,6 @@ jobs:
           case "$RESULT" in success) c=success ;; failure) c=failure ;; *) c=cancelled ;; esac
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$TRIAL_CHECK_RUN" -f status=completed -f conclusion="$c" \
             -f completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --jq '{id, status, conclusion, started_at, completed_at}'
-      # The result of a dispatched run as its commit status (ADR-2111): the one step after a failure, pinned whole by
-      # tests/platform/test_ci_start_rule.py; it runs no code of the head, and a failed post fails the job.
       - name: Report the result of the dispatched run as a commit status
         if: always() && github.event_name == 'workflow_dispatch'
         env:
@@ -247,6 +246,7 @@ jobs:
           RESULT: ${{ job.status }}
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
@@ -278,7 +278,7 @@ jobs:
               ;;
             cancelled)
               state=error description=cancelled
-              tip=$(gh api "$api/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha 2> /dev/null || true)
+              tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
               limit=""
               if [[ "$job" =~ ^[0-9]+$ ]]; then
                 limit=$(gh api "$api/check-runs/$job/annotations" \

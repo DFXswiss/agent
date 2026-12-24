@@ -79,7 +79,7 @@ case "$RESULT" in
     ;;
   cancelled)
     state=error description=cancelled
-    tip=$(gh api "$api/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha 2> /dev/null || true)
+    tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
     limit=""
     if [[ "$job" =~ ^[0-9]+$ ]]; then
       limit=$(gh api "$api/check-runs/$job/annotations" \
@@ -108,15 +108,15 @@ fi
 echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
 exit 1
 """
-"""The script of the two status steps of each light job (#2526): the description says what is happening. `pending`
-reads `running since HH:MM UTC` from the start of this job (the attempt's job whose runner is this one) and adds
-`usually about N min`, the median of the last ten successful dispatched runs of the workflow, rounded, at least 1;
-`success` reads `passed in M:SS`; `failure` names the first failed step of the attempt (`failed: <step>`); `cancelled`
-reads `cancelled by a newer commit` when the branch's tip is no longer the head, `cancelled by the time limit` when
-GitHub's annotation of this job says it exceeded its maximum execution time, else `cancelled`; it reads no limit of its
-own, so a change of `timeout-minutes` needs no change here. Every read is
-`|| true`: a read that fails leaves the shorter text, never a failed step. The description is cut to the 140
-characters GitHub keeps; the post, its three tries and the end are those of `STATUS_RUN`. The context names stay."""
+"""The script of the two status steps of each light job (#2526): the description says what is happening. `pending` reads
+`running since HH:MM UTC` from the start of this job (the attempt's job whose runner is this one) and adds `usually
+about N min`, the median of the last ten successful dispatched runs of the workflow, rounded, at least 1; `success`
+reads `passed in M:SS`; `failure` names the first failed step of the attempt (`failed: <step>`); `cancelled` reads
+`cancelled by a newer commit` when the tip of the branch (`BRANCH`, the run's `github.ref_name`) is no longer the head,
+`cancelled by the time limit` when GitHub's annotation of this job says it exceeded its maximum execution time, else
+`cancelled`; it reads no limit of its own, so a change of `timeout-minutes` needs no change here. Every read is
+`|| true`: a read that fails leaves the shorter text, never a failed step. The description is cut to the 140 characters
+GitHub keeps; the post, its three tries and the end are those of `STATUS_RUN`. The context names stay."""
 
 LIGHT_PERMISSIONS = {"actions": "read", "checks": "read", "contents": "read", "statuses": "write"}
 """The job permissions of a light job: `actions: read` for the reads of its own run's jobs and of the workflow's last
@@ -276,6 +276,7 @@ def needs_workdir(job: dict[str, Any]) -> bool:
 
 def _light(kind: str, name: str, job_name: str) -> dict[str, Any]:
     step = status_step(kind, LIGHT_CONTEXTS[(name, job_name)], head_input=True)
+    step["env"]["BRANCH"] = "${{ github.ref_name }}"
     step["run"] = LIGHT_RUN
     return step
 

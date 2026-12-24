@@ -424,7 +424,7 @@ def run_light(tmp_path: Path, env: dict[str, str]) -> tuple[int, list[str], str]
         "GITHUB_REPOSITORY": "DFXswiss/agent",
         "GITHUB_RUN_ID": "42",
         "GITHUB_RUN_ATTEMPT": "1",
-        "GITHUB_REF_NAME": "feature",
+        "BRANCH": "feature",
         "GITHUB_WORKFLOW_REF": "DFXswiss/agent/.github/workflows/platform-static.yml@refs/heads/feature",
         "CONTEXT": "platform-static / static (workflow_dispatch)",
         "COMMIT": COMMIT,
