@@ -17,9 +17,10 @@ other than `Z` is turned into UTC. The person or session that operates the hub f
 Every `hub.request` line counts, never only the slow ones. An endpoint (`<method> <route>`) whose newest line is newer
 than its row gets that line's duration and time; an endpoint without a newer line keeps its row; a route of the hub the
 file does not hold yet is added. What is no route of the hub, such as `(unmatched)` for the requests no route serves,
-gets no row and is named on standard error. A line never replaces a newer or equally old row, so feeding the same log twice, or an
-older one, changes nothing. Lines that are no `hub.request` line are ignored; a `hub.request` line without a timestamp
-in front or with a field that does not parse is skipped and counted on standard error. Standard library only.
+gets no row and is named on standard error. A line never replaces a newer or equally old row, so feeding the same log
+twice, or an older one, changes nothing. Lines that are no `hub.request` line are ignored; a `hub.request` line without
+a timestamp in front or with a field that does not parse is skipped and counted on standard error. Standard library
+only.
 
     python3 scripts/response_times.py --routes
 

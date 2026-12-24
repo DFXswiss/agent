@@ -517,7 +517,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   `scripts/response_times.py` writes it from the hub's own request lines; nobody writes a value by hand.
   A pull request that adds or removes a route also runs `python3 scripts/response_times.py --routes`, which adds the row or removes the old one.
   `tests/platform/test_response_times.py` fails while a route has no row or a row has no route; it judges no value.
-- `python3 -I scripts/response_times_check.py` says whether every route has a measurement that is at most 74 hours old, names every one that is due and every one over 100 ms, and until when a passed check holds.
+- `python3 -I scripts/response_times_check.py` says whether every route has a measurement that is at most 72 hours old, names every one that is due and every one over 100 ms, and until when a passed check holds.
   It measures nothing, and no workflow requires it yet.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 

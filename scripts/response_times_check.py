@@ -1,4 +1,4 @@
-"""The response-time check: was every route of the hub measured within the last 74 hours?
+"""The response-time check: was every route of the hub measured within the last 72 hours?
 
     python3 -I scripts/response_times_check.py [--root <checkout>] [--json <file>]
 
@@ -8,9 +8,9 @@ judge than the one this script lies in; its files are read as data and none of i
 check yet.
 
 It passes only when every route has a row whose measurement has a time that is not in the future and at most
-`MAX_AGE_HOURS` old. `0,0` is no measurement and never a fast one. Anything it cannot read does not pass (`REASONS`). There is no margin: `valid_until` is the time at
-which the oldest measurement of a passed check gets older than that, and whoever uses the verdict later compares that
-time with the clock.
+`MAX_AGE_HOURS` old. `0,0` is no measurement and never a fast one. Anything it cannot read does not pass (`REASONS`).
+There is no margin: `valid_until` is the time at which the oldest measurement of a passed check gets older than that,
+and whoever uses the verdict later compares that time with the clock.
 
 A duration over `BUDGET_MS` (rule E-87) does not decide this check, but every report names each one with its count. A
 row without a route decides nothing either and is named as well; `tests/platform/test_response_times.py` refuses it.
@@ -37,7 +37,7 @@ from typing import Any, NamedTuple
 SCHEMA = "response-times-check/v1"
 MESSAGE = 140
 """The longest description GitHub takes for a commit status."""
-MAX_AGE_HOURS = 74
+MAX_AGE_HOURS = 72
 """How old a measurement may be. The one place of this number for the response times."""
 BUDGET_MS = 100.0
 """The bound of every hub call (rule E-87, ADR-1191). It is reported here, not judged."""

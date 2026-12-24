@@ -1,4 +1,4 @@
-"""`scripts/response_times_check.py` passes only when every route of the hub has a measurement at most 74 hours old,
+"""`scripts/response_times_check.py` passes only when every route of the hub has a measurement at most 72 hours old,
 names every measurement over 100 ms without judging it, and measures nothing."""
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ NOW = datetime(2026, 12, 27, 12, tzinfo=UTC)
 HEADER = "endpoint,duration_ms,measured_at"
 A, B, WS = "GET /a", "PUT /b/{id}", "GET /ws"
 FRESH = "2026-12-27T11:00:00.000Z"
-LIMIT = "2026-12-24T10:00:00.000Z"
-"""Exactly 74 hours before `NOW`."""
+LIMIT = "2026-12-24T12:00:00.000Z"
+"""Exactly 72 hours before `NOW`."""
 ROWS = (f"{A},3.0,{FRESH}", f"{B},100.0,{LIMIT}", f"{WS},5.0,{FRESH}")
 
 
@@ -65,18 +65,18 @@ def out(root: Path) -> dict[str, object]:
 def test_it_passes_with_every_route_measured_and_says_until_when(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A measurement of exactly 74 hours still counts: there is no margin."""
+    """A measurement of exactly 72 hours still counts: there is no margin."""
     assert judged(root, *ROWS) == 0
     first = capsys.readouterr().out.splitlines()[0]
     assert first == (
-        "All 3 routes measured within 74 h; oldest 2026-12-24T10:00Z, valid until 2026-12-27T12:00Z; 0 over 100 ms"
+        "All 3 routes measured within 72 h; oldest 2026-12-24T12:00Z, valid until 2026-12-27T12:00Z; 0 over 100 ms"
     )
     assert out(root) == {
         "schema": "response-times-check/v1",
         "verdict": "passed",
         "message": first,
         "now": "2026-12-27T12:00:00.000Z",
-        "max_age_hours": 74,
+        "max_age_hours": 72,
         "routes": 3,
         "oldest": LIMIT,
         "valid_until": "2026-12-27T12:00:00.000Z",
@@ -91,7 +91,7 @@ def test_it_passes_with_every_route_measured_and_says_until_when(
     [
         (None, "no_row"),
         (f"{B},0,0", "not_measured"),
-        (f"{B},3.0,2026-12-24T09:59:59.999Z", "too_old"),
+        (f"{B},3.0,2026-12-24T11:59:59.999Z", "too_old"),
         (f"{B},3.0,2026-12-27T12:00:00.001Z", "future"),
         (f"{B},,", "unreadable"),
         (f"{B},3.0,0", "unreadable"),
