@@ -462,8 +462,9 @@ def _family_access(
     2026-12-21, `access.org_record`: one indexed probe), which every session of the organization runs on - for an
     admin's private organization also the record of an organization `admin` it is served for (ADR-1907,
     `shared.admin_orgs` without a device, as the decision places its sessions: `shared.ADMIN_RECORDS`, one statement,
-    only when `org` holds none); for the relayed family (`google`) only the API key record sealed to a central executor
-    (`agent_hub.agents.relay.has_record`)."""
+    only when `org` holds none). A further record of the organization, or of one it is served for, counts while a device
+    of `org` runs sessions on it (`_further_record`, ADR-1882). For the relayed family (`google`) only the API key
+    record sealed to a central executor (`agent_hub.agents.relay.has_record`)."""
     rows = [row for row in combinations.ALLOWED if row.family == family]
     if not any(row.relayed for row in rows):
         return {
@@ -473,6 +474,7 @@ def _family_access(
                 and org is not None
                 and (
                     access.org_record(connection, org, row.credential_kind) is not None
+                    or _further_record(connection, org, admin, row.credential_kind)
                     or _admin_record(connection, org, admin, row.credential_kind)
                 )
             )
@@ -480,6 +482,17 @@ def _family_access(
         }
     pinned = next(row for row in rows if row.kind == combinations.API_KEY)
     return {combinations.API_KEY: relay.has_record(connection, user, pinned, root_key)}
+
+
+def _further_record(connection: Connection, org: UUID, admin: Sequence[str], kind: str) -> bool:
+    """The organization `org`, or for an admin's private organization one of `admin` it is served for, holds a further
+    record of `kind` that a device of `org` can run a session on (`shared_rule.takes_further`, ADR-1882); asked only
+    when `org` holds no primary one."""
+    if not shared_rule.takes_further(connection, org):
+        return False
+    return bool(shared_rule.org_further(connection, org, kind)) or bool(
+        shared_rule.admin_further(connection, org, admin, kind)
+    )
 
 
 def _admin_record(connection: Connection, org: UUID, admin: Sequence[str], kind: str) -> bool:

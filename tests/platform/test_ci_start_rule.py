@@ -10,12 +10,12 @@ request's (develop -> staging or staging -> main, ADR-957; no review comments by
 job of `QUEUE_FILES` also for the merge queue of develop, on the merge result of a pull request that enters it at its
 merge (ADR-1458), and a
 dispatched job whose `inputs.head != github.sha` fails closed in its first step, without checkout. A newer commit
-cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: each of its jobs
-enters the group of one light workflow or heavy suite of the branch and only calls `ci-cancel-nothing.yml`, whose job
-is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end). A heavy
-suite starts only on a person's order, by hand or as part of `heavy-results.yml`: no push, pull request, schedule or
-gate starts one, and no release needs one on its head (ADR-2559; `RELEASE_GATE_STARTS` is empty); the deploy workflows
-keep their serialization.
+cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: its one job starts a
+chain of links `ci-cancel-<target>.yml`, each entering the group of one light workflow or heavy suite of the branch and
+calling the next, ending in `ci-cancel-nothing.yml`, whose job is skipped by `if: false`; a heavy suite a person
+started by hand on develop, staging or main runs to its end). A heavy suite starts only on a person's order, by hand or
+as part of `heavy-results.yml`: no push, pull request, schedule or gate starts one, and no release needs one on its head
+(ADR-2559; `RELEASE_GATE_STARTS` is empty); the deploy workflows keep their serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and

@@ -142,9 +142,10 @@ The light jobs keep the commit status, and the trial steps were removed before r
 2. The description says what is happening instead of a fixed word:
    - `pending`: `running since HH:MM UTC, usually about N min`, the start of its own job and the median of the last ten successful dispatched runs of the workflow;
    - `success`: `passed in M:SS`, from the start of its own job;
-   - `failure`: `failed: <step>`, the name of the first failed step of the run;
+   - `failure`: `failed: <step>`, the name of the first failed step of its own job;
    - a cancelled job: `cancelled by a newer commit` when the branch's tip is no longer the head, `cancelled by the time limit` when its job carries GitHub's annotation of the exceeded time limit, else `cancelled`.
 3. Each part comes from a read of the run through the API; a failed read only shortens the text to the word before it, and the description is cut at 140 characters.
+   Without a read start the description is only `running` or `passed`, never a time the step could not read.
    No read decides the state, and the head, the context and the link are as in decision 2.
    Values of the event still reach the script only through `env`; text read from the API goes only into `jq` filters and `-f` fields.
 4. For these reads each light job holds `actions: read` and `checks: read` besides `contents: read` and `statuses: write`.

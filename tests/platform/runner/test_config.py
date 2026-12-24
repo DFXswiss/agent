@@ -1018,6 +1018,19 @@ def test_the_class_of_the_device_changes_no_size_the_hub_decides(base: dict[str,
     assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib, cfg.vm_disk_gib, cfg.workvm_max_cpus) == (16, 49152, 240, 16)
 
 
+def test_only_a_persons_limit_holds_a_test_vm(base: dict[str, str]) -> None:
+    """ADR-2054 as corrected on 2026-12-24: the default of `workvm.max_size` holds no test VM, a person's value of the
+    device does; without the hub's word (an older hub) the limit holds as before."""
+    cfg = load(base)
+    assert (cfg.workvm_max_cpus, cfg.workvm_run_limit) == (8, None)
+    decided.install({"workvm.max_size": 4, "workvm.max_size_by_person": True})
+    assert cfg.workvm_run_limit == 4
+    decided.install(
+        base={name: value for name, value in decided.PLATFORM.items() if name != "workvm.max_size_by_person"}
+    )
+    assert cfg.workvm_run_limit == 8
+
+
 @pytest.mark.parametrize(
     ("field", "read"),
     [

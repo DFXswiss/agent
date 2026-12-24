@@ -361,5 +361,6 @@ Everything else of the correction of 2026-12-14 holds, as the points below resta
 - Open: no tool for the approval exists yet.
   Until it does, a production release is a manual step of an operator after the approval.
 - Two approvals are to return later, by a new decision of the owner; until then one is enough.
-- Designs that are proposed and not in operation keep their two approval keys ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md), [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), the planned two-key gate); they do not set the rule of today's manual release.
+- The one-step release of this repository ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md)) needs one approval as well (amended on 2026-12-24).
+- The other proposed designs keep their two approval keys ([ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), the planned two-key gate); they do not set the rule of today's manual release.
 - DEV (`develop`) and STG (`staging`) follow their branch by themselves today, without approval; a two-key gate for all environments is planned.

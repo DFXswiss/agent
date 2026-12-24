@@ -281,11 +281,11 @@
         },
         "work_vm_one_core": {
           "type": "boolean",
-          "description": "ADR-1836 (contracts/changes/ADR-1836.md): ordinary work VMs have exactly one core - the device state names work_max_cpus 1 and the runner refuses a larger ordinary size; test VMs of test.run and CI VMs keep their sizes unless work_vm_one_core_all is on; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1836 (contracts/changes/ADR-1836.md): ordinary work VMs have exactly one core - the device state names work_max_cpus 1 and the runner refuses a larger ordinary size; test VMs of test.run and CI VMs keep their sizes; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "work_vm_one_core_all": {
           "type": "boolean",
-          "description": "ADR-2054 (contracts/changes/ADR-2054.md): every work VM has exactly one core, the test VM of test.run included (owner decision of 2026-12-22, KONZEPT E-97) - the device state names work_max_cpus 1 with the scope run, and POST /v1/device/work-start ends a start of the kind work above one core with impossible and the reason cap; this rule does not touch CI VMs, which keep their cores; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2054 (contracts/changes/ADR-2054.md): every work VM has exactly one core (owner decision of 2026-12-22, KONZEPT E-97) - the device state names work_max_cpus 1, and POST /v1/device/work-start ends a start of the kind work above one core with impossible and the reason cap; this rule does not touch the test VM of test.run (corrected on 2026-12-24) or CI VMs, which keep their cores; absent from a hub older than the feature, which a client reads as off"
         },
         "merge_requests": {
           "type": "boolean",

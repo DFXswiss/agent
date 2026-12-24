@@ -1,0 +1,6 @@
+{
+  "summary": "The size of a work VM (work_vm_cpus) no longer covers the test VM of test.run, whose cpus is vm_cpus again: it was counted in by a wrong reading of the owner's words, corrected on 2026-12-24 (KONZEPT E-97, ADR-2054); the work VMs keep exactly 1 core.",
+  "parts": [
+    "contracts/common.json#/$defs/work_vm_cpus"
+  ]
+}

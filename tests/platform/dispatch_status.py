@@ -59,29 +59,39 @@ now=$(date -u +%s)
 read -r start job < <(gh api "$jobs" \
   --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | "\(.started_at | fromdate) \(.id)"][0] // empty' \
   2> /dev/null || true) || true
-if ! [[ "$start" =~ ^[0-9]+$ ]]; then start="$now"; fi
-took=$((now - start))
+if ! [[ "$start" =~ ^[0-9]+$ ]]; then start=""; fi
+if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
 case "$RESULT" in
   pending)
-    state=pending description="running since $(date -u -d "@$start" +%H:%M) UTC"
-    file="${GITHUB_WORKFLOW_REF%@*}"
+    state=pending description=running
+    if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
+    file="${GITHUB_WORKFLOW_REF%%@*}"
     usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
       --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
         | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
     if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
     ;;
-  success) state=success description="passed in $((took / 60)):$(printf %02d $((took % 60)))" ;;
+  success)
+    state=success description=passed
+    if [ -n "$start" ]; then
+      took=$((now - start))
+      description="passed in $((took / 60)):$(printf %02d $((took % 60)))"
+    fi
+    ;;
   failure)
     state=failure description=failed
-    part=$(gh api "$jobs" --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name][0] // empty' \
-      2> /dev/null || true)
+    part=""
+    if [ -n "$job" ]; then
+      part=$(JOB_ID="$job" gh api "$jobs" --jq '[.jobs[] | select((.id | tostring) == $ENV.JOB_ID) | .steps[]?
+        | select(.conclusion == "failure") | .name][0] // empty' 2> /dev/null || true)
+    fi
     if [ -n "$part" ]; then description="failed: $part"; fi
     ;;
   cancelled)
     state=error description=cancelled
     tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
     limit=""
-    if [[ "$job" =~ ^[0-9]+$ ]]; then
+    if [ -n "$job" ]; then
       limit=$(gh api "$api/check-runs/$job/annotations" \
         --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' 2> /dev/null || true)
     fi
@@ -110,8 +120,10 @@ exit 1
 """
 """The script of the two status steps of each light job (#2526): the description says what is happening. `pending` reads
 `running since HH:MM UTC` from the start of this job (the attempt's job whose runner is this one) and adds `usually
-about N min`, the median of the last ten successful dispatched runs of the workflow, rounded, at least 1; `success`
-reads `passed in M:SS`; `failure` names the first failed step of the attempt (`failed: <step>`); `cancelled` reads
+about N min`, the median of the last ten successful dispatched runs of the workflow, rounded, at least 1 (the workflow's
+file from `GITHUB_WORKFLOW_REF` up to its first `@`, so a branch name with `@` keeps it); `success` reads
+`passed in M:SS`; without a read start both say only `running` or `passed`, never a time they could not read; `failure`
+names the first failed step of this job (`failed: <step>`), never a step of another job; `cancelled` reads
 `cancelled by a newer commit` when the tip of the branch (`BRANCH`, the run's `github.ref_name`) is no longer the head,
 `cancelled by the time limit` when GitHub's annotation of this job says it exceeded its maximum execution time, else
 `cancelled`; it reads no limit of its own, so a change of `timeout-minutes` needs no change here. Every read is

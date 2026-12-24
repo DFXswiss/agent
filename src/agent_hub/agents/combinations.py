@@ -35,7 +35,7 @@ the workgroup default (`agent_hub.agents.defaults`), the placement (`agent_hub.s
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from agent_hub.agents import programs
@@ -111,6 +111,10 @@ class Combination:
     program: str
     family: str
     kind: str
+    needs: str | None = field(default=None, compare=False)
+    """A device feature the session needs besides the program's runtime (`runtime_feature`), None as a rule: a reviewer
+    whose only usable subscription is a further record of its organization (`agent_hub.agents.review_child`, ADR-1882).
+    No part of the row: two combinations are equal whatever they need."""
 
     def as_json(self, model_id: str | None) -> dict[str, Any]:
         """`combination` of a task answer and `agent_default` of a workgroup answer, with the model (null: the
