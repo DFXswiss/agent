@@ -2463,6 +2463,7 @@ log appends (`log.<type>`), `event.append`, `task.create`, `task.close`, `sessio
 `operation.<state>`, `credential.put`, `credential.delete`, `device_request.<state>`, `device.enroll`,
 `device.certify`, `device.connect`, `device.disconnect`, `device.pause` and `device.resume {since}` (a platform operator
 closed a device for new sessions or opened it again, ADR-075 addendum 11; the reason stays on the device row;
+`replaced` in the detail of `device.pause`: the release request whose pause the operator took over;
 with the actor `hub` and `release` and `commit` in the detail: the platform did so for a production release, addendum 12),
 `whiteboard.notify`, `ping.delivered`,
 `hook.denied` (metadata only: session, tool name), `request.refused`, `request.write`, `audit.repeat` (ADR-072), `event.append_batch` (the session's own events of one session and scope, summarised by the audit job;
