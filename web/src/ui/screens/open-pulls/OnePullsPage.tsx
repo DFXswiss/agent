@@ -376,12 +376,7 @@ function PersonCounts({
       id: 'person',
       header: t('pulls.stale.people.person'),
       cell: (entry) => (
-        <Link
-          className={CHIP}
-          to={to(entry.person)}
-          data-testid="pulls.one.person"
-          data-person={entry.person}
-        >
+        <Link className={CHIP} to={to(entry.person)} data-testid="pulls.one.person" data-person={entry.person}>
           <span className="font-medium [overflow-wrap:anywhere]">{personName(t, directory, entry.person)}</span>
         </Link>
       ),
