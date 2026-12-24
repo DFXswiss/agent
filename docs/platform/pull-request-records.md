@@ -710,8 +710,8 @@ Every switch stays off until the one activation turns them on together; no step 
   The row is keyed by organization, repository and number, so a public repository's records stay visible to the members of the organization only.
   The hub tells every device in its answer of the core repositories that it keeps these rows, and a device names the head only then and only for a creation or push it knows the head of; a push without an open pull request names none and fills no row.
   The row moves only to a later registration, and at a new head its count of open merge blockers is that of the review records of the new head.
-  This step lands in two pull requests: the first builds the rows, the records, their routes and the to-dos, and the second builds the light checks on the record, Ready from the record and the prompts of the sessions.
-  The switch `pull_records_all_repositories` stays off until the second pull request is merged.
+  This step lands in two pull requests: the first builds the rows, the records, their routes and the to-dos, and the second builds the light checks on the record, Ready from the record and the prompts of the sessions (section "Light checks, Ready and the prompts outside the core repositories", which may split it into three).
+  The switch `pull_records_all_repositories` stays off until the second pull request, or the last of its parts, is merged.
   Until then a review of such a pull request stays a comment; only where the switch is on before then, on a test hub, a review is also stored as a record beside its comment.
   With the switch on a review of such a pull request is stored as a record; without a row it is accepted as today, at another head it is refused as `stale_head`, from a session of another task as `not_reviewer`, and a second one of the same run as `review_recorded`.
   A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row.
@@ -720,6 +720,34 @@ Every switch stays off until the one activation turns them on together; no step 
 
 Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), `pull_page_link`, one per kind of record other than `review` (`pull_records_visual_review` for the kind `visual_review`, section "The visual review as a record"), and `pull_records_all_repositories`.
 No switch ends the comments of one repository.
+
+### Light checks, Ready and the prompts outside the core repositories
+
+The second pull request of the step "All other repositories" decides what the hub cannot take from its own reader there: it keeps no facts of such a repository beyond the row, and its App writes to none of them.
+Everything below acts only while `pull_records_all_repositories` is on, for a pull request with a row of `hub.pull_record_pull`; with the switch off such a pull request behaves as before.
+
+- The facts of Ready come from the device of the session that asks for it, as its head does.
+  The device's pre-check of `github.update_pull_request` reads the pull request at GitHub today; for such a pull request it also reads its timeline and names in clear whether the pull request is open and the newest draft event of a person that no person's Ready released, with that person's account and time.
+  It reads that event by the rule the hub applies to its own timeline of a core pull request (`draft_hold`), and the hub decides from it as from its own: the draft events of the account the operation acts as hold nothing.
+  A timeline the device cannot read names nothing, and the hub refuses `facts_unavailable`.
+- Ready of such a pull request follows the records: the row names the session's task, the device read an open draft at exactly the row's head, no person's draft hold stands, and a Review 1 record and a Review 2 record exist at that head with no open merge blocker.
+  The Review 2 model is no condition there: the hub decides that model from a repository's guard configuration it reads, and it reads none outside the list.
+- Who writes such a Ready waits for a person's decision, and Ready from the records lands only after it.
+  The hub's own writer writes only where the organization's App is installed, which never holds outside the list; the other writer is the device of the session that asked for it, with the GitHub account that operation acts as, after the hub accepted it.
+  Whichever writes, the decision stays the hub's, as for the core repositories: exactly the head the hub accepted, nothing without that answer and never a rule of the writer's own.
+  Until then `draft` false of such a pull request stays refused with `not_coordinated`, as before.
+- The light checks of such a repository are the workflows its trusted `.github/pr-guard.json` on the default branch names in `lifecycle.light_workflows`, the key the hub's flow and the CI controller dispatch for a coordinated repository.
+  The checks of `.agent/ci.json` belong to the platform's own CI controller, which runs only for its registered repositories, so they start none there.
+  A repository without that key has no light checks the platform starts; its workflows run on their own triggers.
+- Their start is a start of `hub.ci_start`, the start of checks as an action, with the origin `record`: the transaction that stores a Review 1 record without a merge blocker at the row's head stores it open, with the row's task, the operation that gave the record and its device, and no names of checks.
+  That device takes it as the CI controller takes a person's start, reads the light workflows of the trusted default branch with that operation's account and dispatches each whose file at the head declares the input `head`, with exactly the inputs it declares among `pr`, `head` and `base`; no request of the hub waits for GitHub.
+  It dispatches no workflow the pull request's branch changed or added since the default branch, since that file would run with the repository's secrets, and none of a fork's head, of another base than `develop` or of a long-lived branch, the rules of the CI controller.
+  The CI controller leaves the starts of the origin `record` to those devices, and a start nobody took within an hour reads `expired`, as every start.
+  A repository whose own workflows still read review comments is listed for the overview only and stays wholly on comments, as above.
+- The prompts: while the switch is on, the session rules and the coordinator's hand-back of such a pull request ask for the review record of `review.verdict` and for no review comment.
+  The session rules state it by the switch, as they state the records of the core repositories by theirs.
+- The three parts are independent of each other: the prompts and the start of the light checks land first, Ready from the records after the decision on its writer.
+  The switch stays off until all three are merged.
 
 ### The one activation
 

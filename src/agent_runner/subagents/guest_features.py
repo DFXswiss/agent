@@ -671,6 +671,11 @@ RECORDS_RULES = Change("RECORDS-RULES")
 file with their blocks (`sessions-create.request.json#/properties/harness/properties/rule_switches`,
 `agent_guest.harness.switched`): an older guest refuses the field (its contract is closed), so it is sent only to a
 guest with this change (`agent_runner.rules.switches`)."""
+RECORDS_ALL_RULES = Change("RECORDS-ALL-RULES")
+"""The guest change that also takes the switch `pull_records_all_repositories` in `harness.rule_switches` (the records
+of the pull requests outside the core repositories, docs/platform/pull-request-records.md, "Light checks, Ready and the
+prompts outside the core repositories"): a guest with `RECORDS_RULES` alone refuses that value (its enum is closed), so
+it is sent only to a guest with this change (`agent_runner.rules.switches`)."""
 WORK_THROUGH = Change("WORK-THROUGH")
 """The one guest change of ADR-2194 (the switch `work_through`, one guest version step): the guest takes the hub's
 question rule and early-stop rule with the start of a main session. An older guest refuses both fields (its contract is

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner never reads the light-check starts the record of a first review queues outside the core repositories, so those light checks expire unstarted"}

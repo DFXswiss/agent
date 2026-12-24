@@ -5577,6 +5577,8 @@ covers that.
   - Items: none - tells whether a label list or a request names the label `ci` (facts for the hub)
 - Module: `src/agent_runner/github/labeller.py`
   - Items: GA-55
+- Module: `src/agent_runner/github/light_starts.py`
+  - Items: none - carries out the light-check starts the hub queued for this device outside the core repositories (`agent_hub.cistart.records`); the light workflows, the dispatch inputs and the refusals are the rules of `ci/light.py` (EE-01), and it decides nothing else
 - Module: `src/agent_runner/github/listing.py`
   - Items: GA-46
 - Module: `src/agent_runner/github/merge.py`

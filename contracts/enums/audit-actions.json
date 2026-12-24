@@ -1162,6 +1162,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.light_starts",
+      "group": "read"
+    },
+    {
       "action": "read.device.launcher_orders",
       "group": "read"
     },
