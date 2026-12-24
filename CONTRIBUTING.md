@@ -514,12 +514,12 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
 - The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and the pull request that repairs it (ADR-1191 section 7).
   It keeps one file per entry and one file per route and method in [hub-call-inventory/](docs/platform/hub-call-inventory/README.md), so pull requests that change different calls change different files.
   `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry file and route file there.
-- [`docs/platform/measurements/response-times.csv`](docs/platform/measurements/response-times.csv) holds one row for every route of the hub: the duration of its newest measurement and the time of that measurement, both `0` while the route was never measured.
-  `scripts/response_times.py` writes it from the hub's own request lines; nobody writes a value by hand.
-  A pull request that adds or removes a route also runs `python3 scripts/response_times.py --routes`, which adds the row or removes the old one.
-  `tests/platform/test_response_times.py` fails while a route has no row or a row has no route; it judges no value.
-- `python3 -I scripts/response_times_check.py` says whether every route has a measurement that is at most 72 hours old, names every one that is due and every one over 100 ms, and until when a passed check holds.
-  It measures nothing, and no workflow requires it yet.
+- The rule for the measured response times is in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures); this repository adds only these commands:
+  - The list is [`docs/platform/measurements/response-times.csv`](docs/platform/measurements/response-times.csv); after adding or removing a route, `python3 scripts/response_times.py --routes` adds or removes its row.
+  - `python scripts/response_times_touched.py --list` names the endpoints a change touches; `platform-pr-check` runs it without `--list` as the check.
+  - `python scripts/measure_response_time.py "<endpoint>"` measures one endpoint with a PostgreSQL of its own (`apt-get install -y postgresql`) and prints the line that `python3 scripts/response_times.py` enters.
+  - `python3 -I scripts/response_times_check.py` names every endpoint that is due.
+  - A test's database is mostly smaller than production's, so a measured value can lie below production's.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
