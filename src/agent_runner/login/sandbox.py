@@ -13,7 +13,8 @@ Every automatic login drives its own browser, nothing is shared between logins:
   on the central executor's Linux host, removed with the login; the page calls are those of `ProcessSandbox`.
 
 Both answer the same calls: `goto`, `evaluate` (the JSON text of a script's value), `type` and `click` at a CSS
-selector, `click_at` a viewport point, `picture` (the viewport as JPEG, at most `IMAGE_BYTES`, or None) and `observe`
+selector, `click_at` a viewport point, `picture` (the visual viewport without scrollbars, the `view` of
+`pages.CLASSIFY`, as JPEG, at most `IMAGE_BYTES`, or None) and `observe`
 (a script's value and the picture of the same moment, one helper call in the login VM). Every
 failure is `SandboxError` with a short reason (never a page text or secret); the automation treats it as
 `browser_failed`.
