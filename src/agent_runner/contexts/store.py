@@ -838,7 +838,7 @@ OBSERVED = (
 )
 """The newest observation of the state of the candidate pull request `found.number` of `repo` of each kind this
 device's store keeps, stated at or before `at`, each one probe of an index of runner migration
-`20261224090005_operation_pull_state` (`operation_pull_state`, `operation_pull_created`): a `github.update_issue` that
+`20261224091000_operation_pull_state` (`operation_pull_state`, `operation_pull_created`): a `github.update_issue` that
 closed or reopened it, a `github.get_pull_request` that read it closed or open, a `github.get_issue` that read it as a
 pull request closed or open (its plain `state` and `pull_request`, `operations.records.REFERENCES`), a
 `github.create_pull_request` that opened it or found it open (open at its time), and the outcome `merged` or `closed` of

@@ -14,13 +14,13 @@ So the probe of the reads of #9001 walks every newer read without `state`, and #
 Measured, `ROUNDS` times each: the statement of `pull_of_branch` with `open_only` that names the new pull request for
 the measured task, and the one with `others` that finds only the closed #9001 of the other task, each call at most
 `BOUND_MS`. The plan of both reads the newest observation of each candidate number by the two indexes of runner
-migration `20261224090005_operation_pull_state`. Marked `timing`: CI runs it without coverage tracing."""
+migration `20261224091000_operation_pull_state`. Marked `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
 import time
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -117,10 +117,10 @@ async def measure(ck: Any, now: datetime, *, others: bool) -> tuple[int | None, 
 async def plans(ck: Any, now: datetime) -> list[str]:
     """The plans of both measured calls."""
     async with ck.contexts.sessions.transaction() as conn:
-        explaining: Any = Explaining(conn)
+        explaining = Explaining(conn)
         for others in (False, True):
             await store.pull_of_branch(
-                explaining, TASK, REPO, BRANCH, at=now, others=others, timed=not others, open_only=True
+                cast(Any, explaining), TASK, REPO, BRANCH, at=now, others=others, timed=not others, open_only=True
             )
     return explaining.plans
 

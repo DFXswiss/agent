@@ -1,4 +1,4 @@
--- 20261224090005_operation_pull_state: indexes of the observed state of a pull request in runner.operation, so a reused branch reads the newest observation of each candidate by index (#2439)
+-- 20261224091000_operation_pull_state: indexes of the observed state of a pull request in runner.operation, so a reused branch reads the newest observation of each candidate by index (#2439)
 --
 -- `agent_runner.contexts.store.pull_of_branch` with `open_only` (a push or rebase of a pull request outside the core
 -- repositories while the hub keeps them) leaves out a candidate pull request whose newest observed state at the push is
