@@ -22,12 +22,17 @@ nothing when none ran. A test with cases gets its values only when the given rep
 such a report needs its list; of a case in several reports the last run counts. `vitest list` reads the source, so it
 names the cases of `it.each` by their template (`reads %s`): a name of a report that only a template of the same file
 fits is a case of that row. No value is guessed.
+
+`tests/platform/heavy-suites.json` says which rows are light and which heavy suite the others belong to. A test it puts
+in neither is refused, so no row stays outside of the heavy results check (`scripts/heavy_results_check.py`), whose
+`--list` writes the tests of the source as a file for `--prune`.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import importlib.util
 import io
 import json
 import re
@@ -36,6 +41,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
 from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +52,19 @@ PYTEST_ROOTS = ("", "tests/platform/")
 GO_TEST = re.compile(r"(?:Test|Fuzz|Example)\w*")
 PLACEHOLDER = re.compile(r"%[a-zA-Z#$]|\$\{[^}]*\}|\$[A-Za-z_][\w.]*")
 """What stands for a value in the title of a Vitest test: of `it.each`, or of a template literal in the source."""
+
+
+def _heavy_tests() -> ModuleType:
+    """`scripts/heavy_tests.py` (`scripts/` is no package, and `python3 -I` leaves it out of the path)."""
+    spec = importlib.util.spec_from_file_location("last_test_results_heavy", Path(__file__).with_name("heavy_tests.py"))
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+heavy_tests = _heavy_tests()
 
 
 class Run(NamedTuple):
@@ -288,6 +307,15 @@ def merged(old: Rows, found: Iterable[Rows], prune: bool = False) -> Rows:
     return {name: run for name, run in rows.items() if name in named or not prune}
 
 
+def claimed(rows: Rows) -> Rows:
+    """`rows`, when the definition of the heavy suites puts every one of them in a suite or among the light tests."""
+    definition = heavy_tests.load(ROOT)
+    for name in rows:
+        if definition.suite_of(name) is None:
+            raise ReportError(f"{name}: neither light nor in a heavy suite of {heavy_tests.DEFINITION}")
+    return rows
+
+
 def text_of(rows: Rows) -> str:
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
@@ -315,7 +343,7 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
             else:
                 cases.append(read(text, args.cores, root))
         where = ""
-        found = [*tables, rows_of(cases)]
+        found = [claimed(rows) for rows in (*tables, rows_of(cases))]
     except ReportError as error:
         print(f"{where}{error}", file=sys.stderr)
         return 1
