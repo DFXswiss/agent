@@ -2521,6 +2521,9 @@
   "src/agent_hub/evaluation/decide.py": {
    "MAX_BLOCKERS": "answer"
   },
+  "src/agent_hub/evaluation/cli.py": {
+   "DAYS_MAX": "time"
+  },
   "src/agent_hub/pulls/handoff.py": {
    "BRANCH_MAX": "external",
    "GITHUB_ID_MAX": "integer",
