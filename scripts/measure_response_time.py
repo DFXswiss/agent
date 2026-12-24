@@ -248,7 +248,9 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
                 continue
             row = found[endpoint]
             line = next(line for line in lines if times.measurement(line) == row)
-            times.update(file, lines, [endpoint])
+            replaced, added, *_ = times.update(file, lines, [endpoint])
+            if not replaced + added:
+                raise Unmeasured(f"{file} holds a newer row: is the clock of this machine right?")
             over = f", over {BOUND_MS:.0f} ms" if float(row.duration_ms) > BOUND_MS else ""
             print(f"{endpoint}: {row.duration_ms} ms{over}, measured {times.written(row.measured_at)} in {test}")
             print(line)

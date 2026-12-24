@@ -375,6 +375,26 @@ def test_what_was_not_measured_is_said_and_writes_nothing(
     assert not file.exists()
 
 
+def test_a_measurement_older_than_the_row_is_not_said_to_be_entered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / "times.csv"
+    file.write_text(f"{HEADER}GET /a,1.0,{NEW}\n", "utf-8")
+
+    def run_test(test: str, postgres: str, log: Path) -> int:
+        log.write_text(request(OLD, "/a", "2.0") + "\n", "utf-8")
+        return 0
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first"])
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["GET /a", "--file", str(file)]) == 2
+    said = capsys.readouterr()
+    assert (said.out, "holds a newer row" in said.err) == ("", True)
+    assert file.read_text("utf-8") == f"{HEADER}GET /a,1.0,{NEW}\n"
+
+
 def test_a_line_whose_call_fails_is_no_measurement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

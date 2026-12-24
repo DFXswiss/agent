@@ -201,16 +201,16 @@ CALLS: dict[str, Call] = {
     "GET /v1/orgs/{org}/sprints/{sprint}": Call("reader", "sprint_running", answer={"sprint": ...}),
     "GET /v1/orgs/{org}/sprints/{sprint}/health": Call("reader", "sprint_running", answer={"health": ...}),
     "GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown": Call(
-        "reader", "sprint_running", answer={"report.days": ..., "report.rebuilding": False}
+        "reader", "sprint_running", answer={"report.figures.remaining": ..., "report.rebuilding": False}
     ),
     "GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup": Call(
-        "reader", "sprint_running", answer={"report.days": ..., "report.rebuilding": False}
+        "reader", "sprint_running", answer={"report.figures.scope": ..., "report.rebuilding": False}
     ),
     "GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved": Call(
-        "reader", "sprint_running", answer={"report.days": ..., "report.rebuilding": False}
+        "reader", "sprint_running", answer={"report.figures.created": ..., "report.rebuilding": False}
     ),
     "GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow": Call(
-        "reader", "sprint_running", answer={"report.days": ..., "report.rebuilding": False}
+        "reader", "sprint_running", answer={"report.figures.open": ..., "report.rebuilding": False}
     ),
     "POST /v1/community/epochs": Call("member", "community_empty", body="{body}"),
     "POST /v1/deploy-targets/{id}/proposals": Call("deploy", "deploy", body="{proposal}", status=201),

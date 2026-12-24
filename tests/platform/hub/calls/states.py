@@ -27,6 +27,7 @@ from tests.platform.hub.central import test_central as central
 from tests.platform.hub.central import test_minted as minted_tokens
 from tests.platform.hub.central import test_renewals as renewals
 from tests.platform.hub.centralbuilds import test_routes as builds
+from tests.platform.hub.centralbuilds import test_store as build_rules
 from tests.platform.hub.ciplace import test_routes as ciplace
 from tests.platform.hub.community.conftest import Community
 from tests.platform.hub.contexts import test_pr_links as pr_links
@@ -56,6 +57,7 @@ from tests.platform.hub.repos.test_repos import SEALED as SEALED_WATCH
 from tests.platform.hub.sprints import support as sprints
 from tests.platform.hub.sprints.support import scrum
 from tests.platform.hub.subscriptions import test_org_kas as org_kas
+from tests.platform.hub.subscriptions import test_org_owned as org_owned
 from tests.platform.hub.usage.support import Meter
 
 
@@ -323,7 +325,7 @@ def credentials(stage: Stage) -> CredentialDesk:
 def kas(stage: Stage) -> None:
     """An admin's own login from before, sealed again for the organization."""
     studio, admin = Studio(credentials(stage)), stage.scene.admin
-    org_kas._first_key(studio)
+    org_owned._first_key(studio)
     own = org_kas._own(studio, admin)
     record = org_kas._org_record(studio, own["header"]["id"], 2, admin, body=org_kas.OWN_BODY)
     stage.values["body"] = {"record": record, "expected_version": 1}
@@ -332,7 +334,7 @@ def kas(stage: Stage) -> None:
 def kas_stored(stage: Stage) -> None:
     """The organization's login, stored by the admin."""
     studio = Studio(credentials(stage))
-    org_kas._first_key(studio)
+    org_owned._first_key(studio)
     stage.values["record"] = org_kas._stored(studio)
 
 
@@ -394,8 +396,8 @@ def central_build(stage: Stage, state: str, runner: Actor | None = None) -> Cred
     ok(central.post(desk, central.certificate(desk, executor)))
     central.features(desk, executor, build_store.FEATURE)
     renewals.online(desk, executor)
-    stage.monkeypatch.setattr(seams, "rules", lambda connection: [builds.item()])
-    stage.monkeypatch.setattr(seams, "channel", lambda connection, device: builds.CHANNEL)
+    stage.monkeypatch.setattr(seams, "rules", lambda connection: [build_rules.item()])
+    stage.monkeypatch.setattr(seams, "channel", lambda connection, device: build_rules.CHANNEL)
     device = None if runner is None else runner.id
     stage.values["build"] = builds._waiting(desk, executor, state=state, device=device)
     stage.clients["executor"] = desk.client(executor)
@@ -411,7 +413,7 @@ def building(stage: Stage) -> None:
     desk = central_build(stage, loop.BUILDING, runner)
     central.features(desk, runner, build_store.DEVICE_FEATURE)
     with stage.hub.pool.connection() as connection, connection.transaction():
-        builds._fixed_task(connection)
+        build_rules._fixed_task(connection)
     stage.clients["platform"] = desk.client(runner)
 
 
