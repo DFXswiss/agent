@@ -56,10 +56,12 @@ to a runner that announces `wait.self_pull` (`subagents.remote.FEATURE`), so wha
 for it itself. A key a wraps run stored wakes the loop (`keys_stored`, called by `reconcile.wraps.sync_wraps`), so a
 scope held for it goes on at once. A scope that became pullable - a workgroup the device got during a pull, or one a
 reconcile run's verified logs added or gave back (`scopes_added`, called by `reconcile.engine.Engine.run_once`) - wakes
-it too. A pull that raised, or that left a scope blocked by a failing consumer or begin, is tried again after
-`RETRY_FIRST_S`, then after twice the wait before, up to `PERIOD_S`; a pull without either forgets the wait. That holds
-for every pull, whoever started it (the loop, the connect hook, a start or refresh that pulls for itself): each pull
-sets the loop's next wait from its end (`Inbox.next_wait`) and ends the wait the loop is in (`Inbox.rearm`). A held
+it too; a scope a pull that raised set out to cover counts as covered, so it waits for the retry below instead. A pull
+that raised, or that left a scope blocked by a failing consumer or begin, is tried again after `RETRY_FIRST_S`, then
+after twice the wait before, up to `PERIOD_S` (`sync.backoff.Backoff` without jitter); a pull without either forgets
+the wait. That holds for every pull, whoever started it (the loop, the connect hook, a start or refresh that pulls for
+itself): each pull sets the loop's next wait from its end (`Inbox.next_wait`) and ends the wait the loop is in
+(`Inbox.rearm`). A held
 scope (`_Held`, a key the hub has no wrap of yet) and a stopped org do not count: a stored key or a reconcile run wakes
 them. So a failure that lasts is asked about at most once a second at first and then ever more rarely, never faster
 than the `events` hints of a busy workgroup (one pull per 0.6 to 0.75 s before ADR-1191), and the added wait after the
@@ -91,6 +93,7 @@ from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.reconcile import logs, wire, wraps
 from agent_runner.reconcile.engine import Run, describe
+from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.runtime import runtime
 
 TARGET = "/v1/device/pull"
@@ -231,14 +234,17 @@ class Inbox:
         for its request only then)."""
         self.failing = False
         """The newest pull raised or left a scope blocked by a failing consumer or begin (`loop`, module docstring)."""
-        self.wait_s: float | None = None
-        """The loop's wait after the newest of a series of such pulls; None after a pull without either."""
+        self.retry = Backoff(base=RETRY_FIRST_S, cap=PERIOD_S, jitter=0.0)
+        """The retry series (`_wait_after`): `RETRY_FIRST_S` doubling to `PERIOD_S`, reset after a pull without
+        failure; without jitter, so no wait is shorter than `RETRY_FIRST_S` or longer than `PERIOD_S`."""
         self.next_wait = PERIOD_S
         """The loop's wait from the end of the newest pull, whoever started it (`_settle`, module docstring)."""
         self.rearm = asyncio.Event()
         """Set at the end of every pull: the loop starts its wait again with `next_wait` (`loop`)."""
         self.pulled: frozenset[str] = frozenset()
-        """The scopes the newest pull covered (`scopes_added`)."""
+        """The scopes the newest pull covered, and those a pull that raised set out to cover (`scopes_added`)."""
+        self.tried: frozenset[str] = frozenset()
+        """The scopes the running or newest pull set out to cover, once its book was loaded (`pull_all`)."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.inbox {text}\n")
@@ -274,6 +280,9 @@ class Inbox:
             try:
                 handled, failed = await self._pull(sync)
             except Exception:
+                # the scopes it set out to cover count as pulled: the retry series asks for them again, so no reconcile
+                # run starts a pull at once for them while pulls keep raising (`scopes_added`)
+                self.pulled |= self.tried
                 self._settle(failing=True)
                 raise
             self._settle(failing=failed)
@@ -290,9 +299,11 @@ class Inbox:
         """One pull under the lock: the number of events handled, and whether a scope stayed blocked by a failing
         consumer or begin."""
         book = book_for(self.context)
+        self.tried = frozenset()
         async with session(self.context.pool) as conn:
             async with book.lock:
                 await book.ensure_loaded(conn)
+            self.tried = frozenset(book.pull_scopes())
             run = Run(context=self.context, sync=sync, book=book)
             self.started += 1
             number = self.started
@@ -360,7 +371,7 @@ class Inbox:
         cursors: dict[str, int],
         refreshed: list[bool],
         blocked: set[str],
-        failed: set[str] | None = None,
+        failed: set[str],
     ) -> int:
         advanced = 0
         for item in items:
@@ -381,8 +392,7 @@ class Inbox:
             except Exception as exc:
                 self.line(f"consumer_failed scope={item.scope_id} seq={item.scope_seq} error={describe(exc)}")
                 blocked.add(item.scope_id)
-                if failed is not None:
-                    failed.add(item.scope_id)
+                failed.add(item.scope_id)
                 continue
             cursors[item.scope_id] = item.scope_seq
             advanced += 1
@@ -739,10 +749,9 @@ class Inbox:
         blocked by a failing consumer or begin; else `RETRY_FIRST_S` after the first such pull of a series and twice the
         wait before after each further one, at most `PERIOD_S`."""
         if not self.failing:
-            self.wait_s = None
+            self.retry.reset()
             return PERIOD_S
-        self.wait_s = RETRY_FIRST_S if self.wait_s is None else min(self.wait_s * 2, PERIOD_S)
-        return self.wait_s
+        return self.retry.next()
 
     async def loop(self, stopping: asyncio.Event) -> None:
         """Pull every `PERIOD_S` and on request until `stopping`; a failed pull is logged and tried again after a wait

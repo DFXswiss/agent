@@ -619,7 +619,7 @@ def test_a_blocked_scope_is_pulled_again_after_a_doubling_wait_until_a_pull_drai
             first = pull.RETRY_FIRST_S
             assert env.clock.sleeps == [first, 2 * first, 4 * first, PERIOD_S]
             assert [e.scope_seq for e in recorder.seen] == [1]
-            assert (inbox.failing, inbox.wait_s) == (False, None)
+            assert (inbox.failing, inbox.retry.failures) == (False, 0)
             assert env.log().count("runner.inbox consumer_failed scope=") == 3
 
     asyncio.run(body())
@@ -692,7 +692,7 @@ def test_a_failed_pull_of_another_caller_shortens_the_loops_wait_to_the_retry(ri
             await until(lambda: len(sleeps) == 4)
             assert [e.scope_seq for e in recorder.seen] == [1]
             assert sleeps[-1] == PERIOD_S
-            assert (inbox.failing, inbox.wait_s) == (False, None)
+            assert (inbox.failing, inbox.retry.failures) == (False, 0)
             env.context.stopping.set()
             await asyncio.wait_for(looping, 5)
 
@@ -716,6 +716,29 @@ def test_a_scope_the_verified_logs_add_wakes_the_inbox(rig: Rig) -> None:
             pull.scopes_added(env.context, env.context.org_book)
             assert inbox.trigger.is_set()
             pull.scopes_added(object(), env.context.org_book)  # a daemon without an inbox
+
+    asyncio.run(body())
+
+
+def test_a_scope_a_raising_pull_set_out_to_cover_waits_for_the_retry(rig: Rig) -> None:
+    """ADR-1191: a pull that raises counts the scopes it set out to cover as pulled (`Inbox.pulled`), so while pulls
+    keep raising a reconcile run does not start a pull at once for each of them (`pull.scopes_added`); the retry series
+    asks for them again."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            await inbox.pull_all()
+            inbox.pulled = frozenset({spec.org})  # the workgroup came after the newest pull that ended
+            env.hub.scripted = [(500, {"error": "unavailable"}, {})]
+            with pytest.raises(HubRefusal):
+                await inbox.pull_all()
+            assert inbox.pulled == frozenset(env.context.org_book.pull_scopes())
+            assert inbox.failing
+            inbox.trigger.clear()
+            pull.scopes_added(env.context, env.context.org_book)
+            assert not inbox.trigger.is_set()
 
     asyncio.run(body())
 
