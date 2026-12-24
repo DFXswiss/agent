@@ -5376,6 +5376,7 @@
    "/$defs/revert/properties/number/maximum": "integer"
   },
   "contracts/api/device-core-repos.response.json": {
+   "/properties/reached/maxItems": "answer",
    "/properties/repositories/maxItems": "answer"
   },
   "contracts/api/device-pr-involvement-post.request.json": {
