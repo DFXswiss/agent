@@ -152,7 +152,8 @@ def test_a_record_of_another_kind_decides_nothing(writer: psycopg.Connection[Any
 
 def test_a_clean_review_1_record_sets_the_review_facts_once(writer: psycopg.Connection[Any], scene: Scene) -> None:
     stored, decided = decide(writer, review(scene))
-    assert decided == store.Decided(True)
+    # the review row was written: the registration puts the pull request into the reader's queue (`read`)
+    assert decided == store.Decided(True, read=True)
     # the row of the record: no comment, the author of the pull request (the coordinator reads the author's reviews)
     assert reviews(writer, scene) == [(1, HEAD, "no_defect", 0, None, None, "dev-one", None, stored.record.id)]
     assert columns(writer, scene)[:7] == (1, "no_defect", HEAD, True, 0, None, None)
@@ -197,7 +198,7 @@ def test_a_review_2_of_another_model_than_the_policy_s_counts_for_nothing(
     monkeypatch.setattr(pulls, "review2_model", lambda repo, base: "model-policy")
     before = columns(writer, scene)
     _stored, decided = decide(writer, one_model(review(scene, run=2)))
-    assert decided == store.Decided(True)
+    assert decided == store.Decided(True, read=True)
     after = columns(writer, scene)
     assert (after[5:8], after[:4]) == ((None, None, "model-policy"), before[:4])
     assert "review" not in [kind for kind, _cause in changes(writer, scene)]
@@ -291,7 +292,8 @@ def facts_of(owner: psycopg.Connection[Any], scene: Scene, **changes: Any) -> No
         " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, now(), now())",
         (scene.repo, NUMBER, scene.org, HEAD, kept_facts(**changes)),
     )
-    owner.execute("UPDATE hub.core_repo SET reader = 'ok' WHERE id = %s", (scene.repo,))  # the reader reads it
+    # the reader reads it; a reading reader has its reconciliation period (`core_repo`'s check of `reader = 'ok'`)
+    owner.execute("UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60 WHERE id = %s", (scene.repo,))
 
 
 def recorded(writer: psycopg.Connection[Any], scene: Scene) -> list[tuple[str, str, str, str]]:
@@ -321,6 +323,55 @@ def test_a_clean_review_1_record_records_the_dispatch_of_the_light_checks(
         planned = flow.plan_record(writer, scene.repo, NUMBER, HEAD, switches=FLOW, now=NOW)
         assert flow.record_planned(writer, planned, switches=FLOW, now=NOW) == "known"
     assert len(recorded(writer, scene)) == 1
+
+
+TARGETS = ("platform-web", "platform-pr-check", "platform-runner", "test", "platform-web-e2e", "platform-static")
+CHAIN = (
+    "cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / platform-pr-check"
+)
+CANCELLER = (*(f"cancel older runs ({target}) / nothing to run" for target in TARGETS), f"{CHAIN} / nothing to run")
+"""The canceller's skipped runs on every head of DFXswiss/agent (ADR-957), workflow `ci cancel`: the six check runs of
+#2474 at e539dff8a and the one row of its chain (ADR-957, addendum "One canceller row"), seen on #2526 at 1bc6fda0."""
+Run = tuple[str, str, str, str | None]
+"""A check run of the head: its workflow, name, status and conclusion."""
+
+
+def check_run(owner: psycopg.Connection[Any], scene: Scene, run: Run) -> None:
+    """A check run of the scene's head as the reader keeps it (`hub.core_check`), with a GitHub ID of its own."""
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) VALUES (%s, %s, %s, %s, 'check_run', %s, %s, %s, %s,"
+        " (SELECT count(*) + 1 FROM hub.core_check), now())",
+        (uuid7(), scene.org, scene.repo, HEAD, *run),
+    )
+
+
+@pytest.mark.parametrize(
+    ("runs", "started"),
+    [
+        ((), True),  # only the canceller's skipped runs: the start of #2474 that never happened
+        ((("platform-static", "static", "completed", "skipped"),), True),  # a light workflow's skipped run is none
+        ((("agent-core DEV", "build", "completed", "success"),), True),  # another workflow's run is none
+        ((("platform-pr-check", "check", "in_progress", None),), False),  # the light checks run already
+        ((("platform-static", "static", "completed", "failure"),), False),
+    ],
+    ids=["canceller-only", "light-skipped", "other-workflow", "light-running", "light-failed"],
+)
+@pytest.mark.usefixtures("chained")
+def test_the_cancellers_skipped_runs_never_hold_back_the_start_on_the_record(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, runs: tuple[Run, ...], started: bool
+) -> None:
+    """Cause 1 of #2474 (develop e539dff8a): the head carried the canceller's six skipped runs, any check run counted as
+    a seen light check (`prflow.store.read_pull`), and the clean Review 1 record started nothing. Now only a run of a
+    light workflow of the repository (`light.RUNS`) that was not skipped holds the start back."""
+    for name in CANCELLER:
+        check_run(owner, scene, ("ci cancel", name, "completed", "skipped"))
+    for run in runs:
+        check_run(owner, scene, run)
+    facts_of(owner, scene)  # after the runs, whose rows move the pull request's time of change
+    decide(writer, review(scene), FLOW)
+    key = plan.intent_key(NAME, NUMBER, HEAD, "ci_dispatch", plan.RECORDS)
+    assert recorded(writer, scene) == ([("ci_dispatch", intents.LIVE, key, HEAD)] if started else [])
 
 
 def test_the_dispatch_is_live_whether_or_not_the_organization_has_a_writer_of_prflow_live(
@@ -606,19 +657,20 @@ def test_every_statement_of_the_decision_reads_by_key_or_one_index_range(
         kept.WRITE,
     } <= statements
     expected = {
-        store.COORDINATED: "core_repo_pkey",
-        kept.PULL: "core_pull_repo_id_number_key",
-        kept.REPO: "core_repo_pkey",
+        # by the primary key, or by the organization's range of its repositories: both one bounded index read
+        store.COORDINATED: ("core_repo_pkey", "core_repo_org"),
+        kept.PULL: ("core_pull_repo_id_number_key",),
+        kept.REPO: ("core_repo_pkey",),
         # the review row of each record of the head by the record's unique key
-        pulls.HEAD_REVIEWS: "core_review_record",
-        pulls.RECORD_COUNTS: "core_review_number",
-        kept.WRITE: "core_pull_repo_id_number_key",
+        pulls.HEAD_REVIEWS: ("core_review_record",),
+        pulls.RECORD_COUNTS: ("core_review_number",),
+        kept.WRITE: ("core_pull_repo_id_number_key",),
     }
     for query, found in explaining.plans:
         if query in expected:  # the flow's own statements are those of its passes, planned there
             assert "Seq Scan" not in found, found
             assert "Sort" not in found, found
-            assert expected[query] in found, found
+            assert any(index in found for index in expected[query]), found
         if query == pulls.HEAD_REVIEWS:
             # the records of the head: one range of an index of `hub.pull_record` by pull request and head, never the
             # pull request's many kept review rows

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-rule-switch.response.json",
+  "title": "POST /v1/orgs/{org}/rules/{rule}/switch response",
+  "description": "The rule after the switch: its state, and its version counted up when the switch changed it.",
+  "type": "object",
+  "properties": {
+    "rule": {
+      "$ref": "objects.json#/$defs/automation_rule"
+    }
+  },
+  "required": [
+    "rule"
+  ],
+  "additionalProperties": false
+}

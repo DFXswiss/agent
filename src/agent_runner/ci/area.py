@@ -164,7 +164,7 @@ from agent_runner.ci import starts as ci_starts
 from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH, external_command
 from agent_runner.ci.build import SHA as BUILD_SHA
 from agent_runner.ci.build import command as build_command
-from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
+from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MIN
 from agent_runner.ci.github import ARCHIVE_MAX, REF
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
@@ -187,6 +187,12 @@ POLL_S = 5.0
 LOST_S = LOST_SECONDS
 """A check ends `error` (`vm_lost`) only when its VM gave no answer at all for this long (HOT-45, like a test run)."""
 KEEP_S = 3600.0
+ORDER_TIMEOUT_MAX = 21600
+"""The longest `timeout_seconds` a check or build order may carry into the area (`spec_of`, `Area.build`): the bound
+from before the addendum of 2026-12-24 to ADR-1849, kept as the transport bound: a check order an older controller
+placed from a `.agent/ci.json` it read with the former bound still runs, and the VM's life cuts it
+(`lifetime.Lifetime.work_until`). New definitions and build rules ask for at most `definition.TIMEOUT_MAX`; the central
+executor refuses a stored rule above it before it orders a build."""
 NUMBER_MAX = 2**31 - 1
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
 FETCH_SCRIPT = (
@@ -392,7 +398,7 @@ def spec_of(value: object, vm_class: str | None = None) -> Spec:
         or (cwd != "." and (CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/")))
         or not isinstance(timeout, int)
         or isinstance(timeout, bool)
-        or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX
+        or not TIMEOUT_MIN <= timeout <= ORDER_TIMEOUT_MAX
     ):
         raise LinkRefused("request_invalid")
     return Spec(name, command, cwd, cpus, timeout)
@@ -843,7 +849,7 @@ class Area:
             or BUILD_SHA.fullmatch(sha) is None
             or not isinstance(timeout, int)
             or isinstance(timeout, bool)
-            or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX
+            or not TIMEOUT_MIN <= timeout <= ORDER_TIMEOUT_MAX
             or not isinstance(limit, int)
             or isinstance(limit, bool)
             or not BUILD_MAX_BYTES[0] <= limit <= BUILD_MAX_BYTES[1]

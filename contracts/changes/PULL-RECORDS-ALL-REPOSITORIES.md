@@ -4,7 +4,7 @@ The concept is [pull request records](../../docs/platform/pull-request-records.m
 
 Additive contract change (ADR-027 section 3) behind the feature switch `pull_records_all_repositories` (`src/agent_hub/features.json`, off), which acts only together with `pull_records`.
 While the switch is off the hub answers no new field, ignores a new field of a device, and every existing answer stays as it was.
-This step lands in two pull requests; the switch stays off until the second, #2399 (the prompts of the sessions), is merged and the owner has decided the hub's access to those repositories or that the step goes without it.
+This step lands in two pull requests, the second being #2399 (the prompts of the sessions); the owner decided that it goes first without the hub's own access to those repositories, whose own way follows later behind a switch of its own.
 
 ## Added
 

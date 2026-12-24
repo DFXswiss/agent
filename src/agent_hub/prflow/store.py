@@ -34,8 +34,13 @@
   transition, so the planner records the next attempt under a new key. `transition_shown`: the
   reader showed the result of that newest holding `ready` or `draft_hold` of the head - the view is a draft after a
   hold or Ready after a Ready, or the reader recorded that `draft` change after the intent (`hub.core_pull_change`),
-  so a person's next Ready click on a held head is held back again. `light_seen`: the reader keeps a check run of the
-  head (`hub.core_check`); a commit status - the hub's own `agent/hub` among them - is no run.
+  so a person's next Ready click on a held head is held back again. `light_seen`: the reader keeps a run of a light
+  check of the head (`hub.core_check`): a check run of one of the repository's light workflows (`light.runs_of`, by
+  the workflow name the reader keeps) that was not skipped, in any other state. Any other check run is none - above all
+  the canceller's skipped `cancel older runs / ... / nothing to run` that lies on every head of DFXswiss/agent
+  (ADR-957), which the record's start must never take for a run of the light checks - and so is a commit status, the
+  hub's own `agent/hub` among them. A repository whose light workflows `light.RUNS` does not name has no known run, so
+  its start is recorded once per head (`plan.record_dispatch`), never held back on a guess.
 - `record_new`: the planned intents in a mode (`SHADOW` or `LIVE`), once per key and organization
   (`INSERT ... ON CONFLICT DO NOTHING`); the intents that were new. A start of the light checks marked while the
   review records decide (`plan.hub_starts`) is always `LIVE`: the hub carries it out itself (`prflow.dispatch`).
@@ -56,6 +61,7 @@ from uuid import UUID
 
 from psycopg import Connection
 
+from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 
 from .events import LEFT_LIMIT, View
@@ -91,8 +97,8 @@ _ENDED = (
 _PULL = (
     "SELECT p.org_id, r.full_name, r.alias, p.head_sha, p.base, p.head, p.state, p.draft, p.labels, p.updated_at,"
     " p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha,"
-    " EXISTS (SELECT 1 FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
-    "   AND c.kind = 'check_run'),"
+    " ARRAY(SELECT c.workflow FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
+    "   AND c.kind = 'check_run' AND c.conclusion IS DISTINCT FROM 'skipped'),"
     " (SELECT (f.facts->>'fork')::boolean FROM hub.core_pull_facts f"
     "   WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha),"
     " (SELECT i.head_sha FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
@@ -141,7 +147,7 @@ _RECORD = (
 @dataclass(frozen=True)
 class Pull:
     """One pull request as the job plans it: its organization, the names its repository is listed by, its view and
-    whether the reader saw any check run of its head."""
+    whether the reader saw a run of a light check of its head (module docstring, `light_seen`)."""
 
     org_id: UUID
     repo_id: UUID
@@ -203,7 +209,9 @@ def read_pull(connection: Connection[Any], repo_id: UUID, number: int) -> Pull |
         cycle=int(row[14]),
         left=left,
     )
-    return Pull(cast(UUID, row[0]), repo_id, str(row[1]), row[2], view, bool(row[11]))
+    # the workflows of the head's check runs that were not skipped; only a light workflow's is a run of the light checks
+    light_seen = not frozenset(light.runs_of(view.repo)).isdisjoint(row[11])
+    return Pull(cast(UUID, row[0]), repo_id, str(row[1]), row[2], view, light_seen)
 
 
 def _shown(connection: Connection[Any], pull: Pull, last: Any) -> bool:

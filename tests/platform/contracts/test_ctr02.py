@@ -537,6 +537,17 @@ def test_nested_result_fields(contracts: Contracts, location: tuple[str, str], e
     assert fields(contracts, *location) == words(expected)
 
 
+@pytest.mark.parametrize("name", ["subagent_max_task_live", "subagent_max_device_waiting"])
+def test_the_waiting_bounds_of_get_context_have_no_0(contracts: Contracts, name: str) -> None:
+    """E-92-V5-WAITING-POSITIVE (the second review of #2046): the hub sends both bounds from 1 to 1000
+    (`agent_hub.config._bounded_int`), so `get_context.limits` admits 1 and refuses 0 for each."""
+    limits = {"$ref": ID_BASE + "mcp/objects.json#/$defs/output_get_context/properties/limits"}
+    validator = contracts.validator("mcp/objects.json").evolve(schema=limits)
+    base = {"subagent_max_depth": 5, "subagent_max_parallel": 0, "subagent_max_total": 0}
+    assert list(validator.iter_errors({**base, name: 1})) == []
+    assert list(validator.iter_errors({**base, name: 0})) != []
+
+
 def test_existing_pull_request_is_a_duplicate_without_original(contracts: Contracts) -> None:
     """03-api.md section 9: an open PR found by the executor ends succeeded with existing true; MCP says duplicate."""
     result = {"number": 7, "url": "https://github.example/p/7", "id": 77, "draft": False, "existing": True}
@@ -866,8 +877,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "workvm.release": ("scope", "released workvm_id in_use", "", None),
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
-        "kind command cwd timeout_seconds cpus vault",
-        "run_id state exit_code duration_ms ready_ms summary log tail reason resources lifetime",
+        "kind command cwd timeout_seconds cpus vault files files_from",
+        "run_id state exit_code duration_ms ready_ms summary log tail reason resources lifetime files files_from",
         "",
         None,
     ),

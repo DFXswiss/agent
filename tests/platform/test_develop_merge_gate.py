@@ -237,7 +237,7 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
     for step in steps:
         # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
         # (tests/platform/test_dispatch_status.py)
-        if "run" not in step or step["run"] == dispatch_status.STATUS_RUN:
+        if "run" not in step or step["run"] in (dispatch_status.STATUS_RUN, dispatch_status.LIGHT_RUN):
             continue
         env = {**runner, **_env(step, event, ref)}
         script = STUBS + str(step["run"])
@@ -270,19 +270,36 @@ def test_a_feature_dispatch_and_a_queue_run_cover_every_check_a_push_runs(
     pushed = _checks_of("push", f"refs/heads/{branch}", tmp_path)
     assert {"platform-lint", "platform-types", "scripts/light_consistency.py platform"} <= pushed
     # Only light checks run automatically (ADR-1998): the web and E2E static checks, the web consistency and UI tests
-    # and the release build check of the web client left the push run; the release suites run them on the release head
-    # (tests/platform/test_release_gate.py).
+    # and the release build check of the web client left the push run, and so did the check of the launcher (amendment
+    # of 2026-12-24); the release suites run them on the release head (tests/platform/test_release_gate.py).
     moved = {
         "platform-static-web",
         "scripts/light_consistency.py web",
         "scripts/light_consistency.py ui",
         "platform-web-check",
+        "launcher-check",
     }
     assert pushed & moved == set()
     dispatched = _checks_of(event, ref, tmp_path)
     assert pushed - dispatched == set()
     # a feature pull request keeps them in the job `check`
     assert moved <= dispatched
+
+
+@pytest.mark.parametrize(("branch", "every_part"), [("develop", True), ("staging", False), ("main", True)])
+def test_a_dispatch_on_staging_runs_what_its_push_runs_and_one_on_develop_or_main_every_check(
+    tmp_path: Path, branch: str, every_part: bool
+) -> None:
+    """ADR-1998, amendment of 2026-12-24: a person's dispatch on staging runs exactly the checks the push run of
+    staging runs, since the release gate requires the jobs of platform-web.yml at that head
+    (tests/platform/test_release_gate.py). No gate requires them at a head of develop or main, so a dispatch there
+    still runs the web checks, the release build check and the launcher check."""
+    ref = f"refs/heads/{branch}"
+    pushed = _checks_of("push", ref, tmp_path)
+    dispatched = _checks_of("workflow_dispatch", ref, tmp_path)
+    assert pushed <= dispatched
+    more = {"platform-static-web", "platform-web-check", "launcher-check"}
+    assert dispatched - pushed >= more if every_part else dispatched == pushed
 
 
 def test_the_model_sees_a_check_that_only_a_push_runs(tmp_path: Path) -> None:
