@@ -5687,6 +5687,7 @@
   "contracts/api/task-todos.response.json": {
    "/properties/next_after/anyOf/0/maximum": "integer",
    "/properties/open_todos/maximum": "open",
+   "/properties/review_runs/maxProperties": "page",
    "/properties/todos/maxItems": "page"
   },
   "contracts/api/workgroup-ci-starts.response.json": {
