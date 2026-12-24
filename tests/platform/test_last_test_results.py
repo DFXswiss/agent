@@ -70,7 +70,8 @@ def events(*rows: dict[str, object]) -> str:
 def playwright(**projects: dict[str, object]) -> str:
     tests = [{"projectName": name, **test} for name, test in projects.items()]
     page = {"title": "page", "specs": [{"title": "opens", "file": "a.spec.ts", "tests": tests}]}
-    return json.dumps({"config": {}, "suites": [{"title": "a.spec.ts", "suites": [page]}]})
+    file = {"title": "a.spec.ts", "suites": [page]}
+    return json.dumps({"config": {"rootDir": "/repository/web/e2e"}, "suites": [file]})
 
 
 def attempt(status: str) -> dict[str, object]:
@@ -145,6 +146,28 @@ def test_the_projects_of_playwright_are_cases_of_one_row() -> None:
     desktop, mobile = (results.read(playwright(**{name: passed}), "4") for name in ("desktop", "mobile"))
     assert results.rows_of([listed, desktop]) == {PAGE_ROW: NEVER}
     assert results.rows_of([listed, desktop, mobile]) == {PAGE_ROW: Run(AT, "3.000", "4", "pass")}
+
+
+def test_a_playwright_report_belongs_to_the_suite_of_its_configuration() -> None:
+    text = playwright(desktop={"status": "expected", "results": [attempt("passed")]})
+    second = results.read(text.replace("/web/e2e", "/e2e/platform"), "4")
+    assert second == {("e2e/platform/a.spec.ts > page > opens", "desktop"): Run(AT, "1.500", "4", "pass")}
+    with pytest.raises(results.ReportError, match="/repository/elsewhere: no Playwright suite"):
+        results.read(text.replace("/web/e2e", "/elsewhere"), "4")
+
+
+@pytest.mark.parametrize(
+    ("rows", "name"),
+    [
+        ([{"Action": "start"}, {"Action": "fail", "Elapsed": 0}], "launcher/internal/a"),
+        ([{"Action": "start"}], "launcher/internal/a"),
+        ([{"Action": "run", "Test": "TestA", "Time": AT}], "launcher/internal/a::TestA"),
+    ],
+    ids=["not built", "package cut off", "test cut off"],
+)
+def test_a_go_run_that_broke_off_is_refused(root: Path, rows: list[dict[str, object]], name: str) -> None:
+    with pytest.raises(results.ReportError, match=f"^{name}: did not run to its end"):
+        results.read(events(*rows), "1", root)
 
 
 def test_go_test_functions_hold_their_subtests(root: Path) -> None:
