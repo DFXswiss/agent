@@ -201,7 +201,7 @@ GET /v1/device/core-pulls/{owner}/{name}/{number},423.9,2026-12-24T08:57:38.916Z
 GET /v1/device/core-repos,148.9,2026-12-24T08:58:09.199Z
 GET /v1/device/core-reviews/{owner}/{name}/{head},249.1,2026-12-24T08:58:00.464Z
 GET /v1/device/credentials/{owner}/{kind},175.3,2026-12-24T08:58:08.707Z
-PUT /v1/device/credentials/{owner}/{kind},0,0
+PUT /v1/device/credentials/{owner}/{kind},25.0,2026-12-24T17:27:25.957Z
 GET /v1/device/early-stop-rule,0,0
 POST /v1/device/enroll,0,0
 GET /v1/device/fix-orders,155.9,2026-12-24T08:58:08.089Z
@@ -236,7 +236,7 @@ GET /v1/device/notices,192.1,2026-12-24T08:58:08.175Z
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z
 POST /v1/device/operations,768.1,2026-12-24T08:58:08.345Z
 POST /v1/device/orchestrator-pairings,0,0
-POST /v1/device/outbox,170.9,2026-12-24T08:58:09.267Z
+POST /v1/device/outbox,58.7,2026-12-24T19:09:08.800Z
 GET /v1/device/personal-rules/{owner},0,0
 POST /v1/device/platform-join,0,0
 GET /v1/device/platform-key,7.2,2026-12-24T08:58:07.067Z
@@ -254,6 +254,7 @@ POST /v1/device/renewal-handovers,0,0
 POST /v1/device/renewal-handovers/confirm,0,0
 GET /v1/device/requests/{id},0,0
 POST /v1/device/requests/{id}/picture,0,0
+POST /v1/device/requests/{id}/release-review,0,0
 POST /v1/device/requests/{id}/responses,0,0
 POST /v1/device/run-placements/cancel,0,0
 POST /v1/device/run-placements/report,0,0
@@ -332,7 +333,7 @@ GET /v1/me/credentials,0,0
 POST /v1/me/credentials/rotate,0,0
 DELETE /v1/me/credentials/{kind},0,0
 GET /v1/me/credentials/{kind},0,0
-PUT /v1/me/credentials/{kind},0,0
+PUT /v1/me/credentials/{kind},21.3,2026-12-24T17:28:22.916Z
 GET /v1/me/devices,0,0
 GET /v1/me/github-identities,38.2,2026-12-24T08:57:53.785Z
 GET /v1/me/host,0,0

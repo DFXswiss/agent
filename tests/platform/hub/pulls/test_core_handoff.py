@@ -641,7 +641,9 @@ def test_a_push_to_the_base_keeps_the_marks_of_the_last_read_and_no_bound_takes_
     listed(writer)
     opened(writer)
     writer.execute("UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true WHERE number = 12")
-    writer.execute("UPDATE hub.core_repo SET reader = 'ok', reconciled_at = NULL, coordinated = true")
+    writer.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reconciled_at = NULL, coordinated = true"
+    )
     later = device_pull.FRESH_S + 60
     pushed = FIXED_NOW + timedelta(seconds=later)
     hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100), 2, at=later)

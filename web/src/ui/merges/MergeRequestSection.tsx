@@ -40,7 +40,14 @@ import {
 } from '../../core/merges/api';
 import { type Line, lineOf, needsApproval } from '../../core/merges/conditions';
 import { nextReadIn, requestOf, WATCH_MS } from '../../core/merges/live';
-import { isLive, type MergeEvent, type MergeRequest, type RequestState, reasonKey } from '../../core/merges/model';
+import {
+  isLive,
+  type MergeEvent,
+  type MergeRequest,
+  type RequestState,
+  reasonKey,
+  reasonValues,
+} from '../../core/merges/model';
 import type { ConditionTree as Tree } from '../../core/merges/tree';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import { requestErrorCode } from '../../core/requests/client';
@@ -104,7 +111,7 @@ function Reason({ code, testId }: { readonly code: string; readonly testId: stri
   const { t } = useI18n();
   return (
     <span className="flex min-w-0 flex-col" data-testid={testId} data-reason={code}>
-      <span>{t(reasonKey(code))}</span>
+      <span>{t(reasonKey(code), reasonValues(code))}</span>
       <details className="text-xs text-gray-500">
         <summary className="min-h-11 cursor-pointer py-3">{t('merge.reason')}</summary>
         {t('merge.reason.code', { code })}

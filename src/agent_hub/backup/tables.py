@@ -495,6 +495,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_request", "wg_id = ANY(%(wgs)s)"),
     TableRule("release_approval", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("release_fact", "org_id = %(org)s"),
+    # the GitHub approval each release approval ordered (20261224102037_release_review)
+    TableRule("release_review", "wg_id = ANY(%(wgs)s)"),
+    TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)

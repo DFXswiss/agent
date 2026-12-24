@@ -132,6 +132,7 @@ LISTED = {
         "tests/platform/test_develop_merge_gate.py",
         "tests/platform/test_dispatch_status.py",
         "tests/platform/test_docs.py",
+        "tests/platform/test_due_tests.py",
         "tests/platform/test_environment_twin.py",
         "tests/platform/test_event_bounds.py",
         "tests/platform/test_fixed_limits.py",
@@ -154,6 +155,7 @@ LISTED = {
         "tests/platform/test_release_ancestry.py",
         "tests/platform/test_response_times.py",
         "tests/platform/test_response_times_check.py",
+        "tests/platform/test_response_times_touched.py",
         "tests/platform/test_results_workflow.py",
         "tests/platform/test_review_hold.py",
         "tests/platform/test_runner_coordination.py",
@@ -340,8 +342,8 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 def test_the_light_job_runs_every_listed_test() -> None:
     """Every feature gets the platform suite in check, and the web suite when it changes what the web checks read
-    (ADR-2546). A push runs no web or UI command (ADR-1998): the job `vitest` of platform-web.yml runs them, and both
-    releases need its fresh result (ADR-2559)."""
+    (ADR-2546). A push runs no web or UI command (ADR-1998): the job `vitest` of platform-web.yml runs them, and the
+    release into main needs its fresh result (ADR-2559)."""
     steps = check_job()["steps"]
     python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
     install = step_index(steps, run=TOOL.INSTALL.replace(" install ", " install -q ", 1))
@@ -1318,7 +1320,14 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
     monkeypatch.setenv("GITHUB_ACTIONS", "")
     assert TOOL.main([suite]) == 3
     expected = TOOL.command(suite, LISTED[suite])
-    guard = [([sys.executable, "-I", *TOOL.RAISE_GUARD], ROOT, False)] if suite == "platform" else []
+    guard = (
+        [
+            ([sys.executable, "-I", *TOOL.RAISE_GUARD], ROOT, False),
+            *(([sys.executable, *check], ROOT, False) for check in TOOL.TOUCHED_GUARDS.values()),
+        ]
+        if suite == "platform"
+        else []
+    )
     assert runs == [*guard, (expected, ROOT if suite == "platform" else ROOT / "web", False)]
     assert capsys.readouterr().out == "+ " + " ".join(expected) + "\n"
 
@@ -1327,6 +1336,7 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
     "case",
     [
         ("true", 1, 0, 1),  # a finding of the guard fails the run, also when the tests pass
+        ("true", -9, 0, -9),  # so does a guard a signal ended
         ("", 1, 0, 1),
         ("true", 2, 0, 2),  # no history in the job is a failure
         ("", 2, 0, 0),  # no history on a laptop or in a work VM: said, and the tests decide
@@ -1344,7 +1354,7 @@ def test_the_platform_run_takes_the_raise_guard(
         if TOOL.RAISE_GUARD[0] in command:
             guards.append(command)
             return subprocess.CompletedProcess(command, guard)
-        return subprocess.CompletedProcess(command, tests)
+        return subprocess.CompletedProcess(command, tests if "pytest" in command else 0)
 
     monkeypatch.setenv("GITHUB_ACTIONS", actions)
     monkeypatch.setattr(TOOL.subprocess, "run", run)
@@ -1353,6 +1363,43 @@ def test_the_platform_run_takes_the_raise_guard(
     assert ("runner raises not checked" in capsys.readouterr().err) == (not actions and guard == 2)
     # only the job fetches develop's history; a laptop's or a work VM's clone is checked as it is
     assert guards == [[sys.executable, "-I", *TOOL.RAISE_GUARD, *(["--fetch"] if actions else [])]]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("true", 1, 0, 1),  # what is touched and not renewed fails the run, also when the tests pass
+        ("true", -9, 0, -9),  # so does a guard a signal ended
+        ("", 1, 0, 1),
+        ("true", 2, 0, 2),  # not judged in the job is a failure
+        ("", 2, 0, 0),  # no history elsewhere: said, and the tests decide
+        ("true", 0, 0, 0),
+        ("true", 1, 4, 4),
+    ],
+)
+@pytest.mark.parametrize("what", ["endpoints", "heavy test runs"])
+def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], what: str, case: tuple[str, int, int, int]
+) -> None:
+    actions, guard, tests, code = case
+
+    def run(command: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
+        if "pytest" in command:
+            return subprocess.CompletedProcess(command, tests)
+        return subprocess.CompletedProcess(command, guard if TOOL.TOUCHED_GUARDS[what][0] in command else 0)
+
+    monkeypatch.setenv("GITHUB_ACTIONS", actions)
+    monkeypatch.setattr(TOOL.subprocess, "run", run)
+    monkeypatch.setattr(TOOL, "unfit", lambda root: [])
+    assert TOOL.main(["platform"]) == code
+    assert (f"touched {what} not checked" in capsys.readouterr().err) == (not actions and guard == 2)
+
+
+def test_the_merge_queue_leaves_the_rows_of_the_branch_to_its_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A squashed commit does not show which rows the branch entered; the endpoints are judged there as well."""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    monkeypatch.setattr(TOOL.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1))
+    assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0]
 
 
 @pytest.mark.parametrize(

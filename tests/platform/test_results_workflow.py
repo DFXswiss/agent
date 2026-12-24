@@ -392,16 +392,47 @@ def test_a_commit_that_is_not_on_develop_is_refused(tmp_path: Path, origin: dict
 
 # --- the job `enter` ------------------------------------------------------------------------------------------------
 
-FAKE_ENTRY = """import sys
-arguments = sys.argv[1:]
-with open("calls", "a") as calls:
-    print(*arguments, file=calls)
-if any("bad" in argument for argument in arguments):
-    sys.exit("a report the script refuses")
+
+def read_blob(repo: Path) -> tuple[subprocess.CompletedProcess[str], str]:
+    output = repo / "output"
+    output.touch()
+    env = {"RESULTS": RESULTS, "GITHUB_OUTPUT": str(output)}
+    done = bash(step("enter", "The result file the pull request replaces")["run"], repo, env)
+    return done, output.read_text(encoding="utf-8")
+
+
+def test_the_blob_is_the_one_of_the_committed_result_file(tmp_path: Path) -> None:
+    file = tmp_path / RESULTS
+    file.parent.mkdir(parents=True)
+    file.write_text(f"{HEADER}\n", encoding="utf-8")
+    git(tmp_path, "init", "--quiet")
+    git(tmp_path, "add", RESULTS)
+    git(tmp_path, "commit", "--quiet", "-m", "results")
+    blob = git(tmp_path, "hash-object", RESULTS)
+    # the file of the commit counts, not the one in the directory
+    file.write_text("changed\n", encoding="utf-8")
+    done, output = read_blob(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert output == f"blob={blob}\n"
+
+
+def test_a_blob_git_cannot_name_fails_the_step(tmp_path: Path) -> None:
+    git(tmp_path, "init", "--quiet")
+    git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "no result file")
+    done, output = read_blob(tmp_path)
+    assert done.returncode != 0
+    assert RESULTS in done.stderr
+    assert output == ""
+
+
+FAKE_ENTRY = """import json, sys
+with open("call", "w") as call:
+    json.dump(sys.argv[1:], call)
+print("hub/tasks: pass")
 """
 
 
-def test_a_refused_report_holds_back_only_itself_and_no_older_result_stays(tmp_path: Path) -> None:
+def test_one_call_enters_every_report_and_no_older_result_stays(tmp_path: Path) -> None:
     reports, lists = tmp_path / "reports", tmp_path / "lists"
     good = [
         "e2e-shard-main-1/report.json",
@@ -409,7 +440,7 @@ def test_a_refused_report_holds_back_only_itself_and_no_older_result_stays(tmp_p
         "results-test-1/results.xml",
         "results-vitest/vitest-results.json",
     ]
-    for name in (*good, "results-bad/results.xml", "e2e-shard-main-1/coverage/other.json"):
+    for name in (*good, "e2e-shard-main-1/coverage/other.json"):
         (reports / name).parent.mkdir(parents=True, exist_ok=True)
         (reports / name).touch()
     lists.mkdir()
@@ -418,29 +449,22 @@ def test_a_refused_report_holds_back_only_itself_and_no_older_result_stays(tmp_p
     (tmp_path / "scripts" / "last_test_results.py").write_text(FAKE_ENTRY, encoding="utf-8")
     file = tmp_path / RESULTS
     file.parent.mkdir(parents=True)
-    launcher = "launcher/cmd::TestRuns,2026-12-01T00:00:00Z,0.1,4,pass"
-    outside = "e2e/platform/specs/a.spec.ts > opens,2026-12-01T00:00:00Z,0.1,4,pass"
-    older = "tests/test_a.py::test_b,2026-12-01T00:00:00Z,0.1,4,pass"
-    file.write_text(f"{HEADER}\n{outside}\n{launcher}\n{older}\n", encoding="utf-8")
-    env = {"RESULTS": RESULTS, "REPORTS": str(reports), "LISTS": str(lists), "RUNNER_TEMP": str(tmp_path)}
+    file.write_text(f"{HEADER}\nhub/tasks,2026-12-01T00:00:00Z,0.1,4,pass\n", encoding="utf-8")
+    summary = tmp_path / "summary"
+    env = {"RESULTS": RESULTS, "REPORTS": str(reports), "LISTS": str(lists), "GITHUB_STEP_SUMMARY": str(summary)}
     done = bash(step("enter", "Enter the reports")["run"], tmp_path, env)
     assert done.returncode == 0, done.stderr
-    assert file.read_text(encoding="utf-8") == f"{HEADER}\n{outside}\n{launcher}\n"
-    assert done.stdout.count("::warning::") == 1
-    assert "::warning::results-bad/results.xml cannot be entered" in done.stdout
-    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
-    # all at once, each one alone, then those the script takes; always with the lists
-    assert len(calls) == 1 + len(good) + 1 + 1
-    assert all(call.startswith("--cores ") and call.endswith("/lists/legacy.txt") for call in calls)
-    entered = [word.removeprefix(f"{reports}/") for word in calls[-1].split()[2:-1]]
-    assert entered == sorted(good)
-    assert not any("other.json" in call for call in calls)
+    assert file.read_text(encoding="utf-8") == f"{HEADER}\n"
+    option, _cores, leave_out, *given = json.loads((tmp_path / "call").read_text(encoding="utf-8"))
+    assert (option, leave_out) == ("--cores", "--leave-out")
+    assert given == [*(f"{reports}/{name}" for name in good), f"{lists}/legacy.txt"]
+    assert summary.read_text(encoding="utf-8") == "hub/tasks: pass\n"
+    (tmp_path / "scripts" / "last_test_results.py").write_text("raise SystemExit(1)", encoding="utf-8")
+    assert bash(step("enter", "Enter the reports")["run"], tmp_path, env).returncode == 1
 
 
-FAKE_CHECK = """import pathlib, sys
-if "--list" in sys.argv:
-    pathlib.Path(sys.argv[-1]).touch()
-print("Heavy tests: 1 failed")
+FAKE_CHECK = """import sys
+print("Heavy test runs: 1 failed")
 sys.exit({code})
 """
 
@@ -450,24 +474,23 @@ def test_a_red_verdict_is_a_result_but_a_file_that_cannot_be_judged_is_not(
     tmp_path: Path, code: int, ends: int
 ) -> None:
     (tmp_path / "scripts").mkdir()
-    (tmp_path / "scripts" / "last_test_results.py").write_text(FAKE_ENTRY, encoding="utf-8")
     (tmp_path / "scripts" / "heavy_results_check.py").write_text(FAKE_CHECK.format(code=code), encoding="utf-8")
     summary = tmp_path / "summary"
     env = {"RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(summary)}
-    done = bash(step("enter", "Drop the rows")["run"], tmp_path, env)
+    done = bash(step("enter", "Judge the file")["run"], tmp_path, env)
     assert done.returncode == ends, done.stderr
     if ends == 0:
-        assert (tmp_path / "calls").read_text(encoding="utf-8") == f"--prune {tmp_path / 'source.csv'}\n"
-        assert summary.read_text(encoding="utf-8") == "Heavy tests: 1 failed\n"
+        assert summary.read_text(encoding="utf-8") == "Heavy test runs: 1 failed\n"
 
 
 # --- the job `open` -------------------------------------------------------------------------------------------------
 
-MESSAGE = "Heavy tests: 1 failed"
+MESSAGE = "Heavy test runs: 1 failed"
 FAKE_GH = """#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
+[ -z "$FAILS" ] || case "$*" in *"$FAILS"*) exit 1 ;; esac
 case "$*" in
-  "pr create"*) echo https://github.com/DFXswiss/agent/pull/9 ;;
+  *"/pulls --input"*) echo https://github.com/DFXswiss/agent/pull/9 ;;
   *"/pulls?state=open"*) cat "$PULLS" ;;
   *DELETE*) exit "$DELETED" ;;
 esac
@@ -497,9 +520,16 @@ def check(cwd: Path, blob: str = "b" * 40) -> subprocess.CompletedProcess[str]:
     return bash(step("open", "Check what")["run"], cwd, {"BLOB": blob})
 
 
-def open_pull(cwd: Path, pulls: list[list[dict[str, Any]]], deleted: int = 0) -> subprocess.CompletedProcess[str]:
+def open_pull(
+    cwd: Path, pulls: list[list[dict[str, Any]]], deleted: int = 0, fails: str = ""
+) -> subprocess.CompletedProcess[str]:
+    """The step with a stand-in for `gh`, whose call that holds `fails` ends with an error."""
     if subprocess.run(["bash", "-c", "command -v jq"], capture_output=True, check=False).returncode:
-        pytest.skip("needs jq, as the runner images have it")
+        missing = "needs jq, as the runner images have it"
+        # GitHub sets `CI`: a skip there would let the job pass without these tests
+        if os.environ.get("CI"):
+            pytest.fail(missing)
+        pytest.skip(missing)
     (cwd / "pulls").write_text(json.dumps(pulls), encoding="utf-8")
     tools = cwd / "bin"
     tools.mkdir()
@@ -510,6 +540,7 @@ def open_pull(cwd: Path, pulls: list[list[dict[str, Any]]], deleted: int = 0) ->
         "CALLS": str(cwd / "calls"),
         "PULLS": str(cwd / "pulls"),
         "DELETED": str(deleted),
+        "FAILS": fails,
         "COMMIT": SHA,
         "BLOB": "b" * 40,
         "RESULTS": RESULTS,
@@ -537,12 +568,17 @@ def test_it_opens_one_draft_with_the_result_file_alone(tmp_path: Path) -> None:
         "branch": "heavy-results/7-2",
         "sha": "b" * 40,
     }
-    body = tmp_path / "body.md"
-    # without a checkout `gh pr create` needs the repository by name
-    head = "--repo DFXswiss/agent --draft --base develop --head heavy-results/7-2"
-    assert calls[2] == f"pr create {head} --title {TITLE} --body-file {body}"
+    text = (tmp_path / "body.md").read_text(encoding="utf-8")
+    # through the API, which needs no checkout
+    assert calls[2] == f"api repos/DFXswiss/agent/pulls --input {tmp_path / 'pull.json'} --jq .html_url"
+    assert json.loads((tmp_path / "pull.json").read_text(encoding="utf-8")) == {
+        "title": TITLE,
+        "head": "heavy-results/7-2",
+        "base": "develop",
+        "draft": True,
+        "body": text,
+    }
     assert len(calls) == 4
-    text = body.read_text(encoding="utf-8")
     assert f"- Tested commit: {SHA}\n- Run: {RUN} (attempt 2)\n" in text
     assert f"- Verdict of the heavy results check: `{MESSAGE}`\n" in text
 
@@ -562,6 +598,33 @@ def test_its_title_and_text_keep_the_rule_of_every_pull_request(tmp_path: Path) 
 
 
 @pytest.mark.parametrize("deleted", [0, 1])
+@pytest.mark.parametrize("fails", ["api -X PUT", "/pulls --input"])
+def test_a_run_that_opens_no_pull_request_deletes_the_branch_it_created(
+    tmp_path: Path, fails: str, deleted: int
+) -> None:
+    hand_over(tmp_path)
+    older = pull(5, "heavy-results/6-1", "0a1b2c3d - Heavy test results of develop (run 6)")
+    done = open_pull(tmp_path, [[older]], deleted, fails)
+    assert done.returncode == 1
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert fails in calls[-2]
+    assert calls[-1] == "api -X DELETE repos/DFXswiss/agent/git/refs/heads/heavy-results/7-2"
+    assert sum("DELETE" in call or "pr close" in call for call in calls) == 1
+    assert done.stdout.count("::warning::the branch heavy-results/7-2 of this run was not deleted") == deleted
+
+
+@pytest.mark.parametrize("fails", ["/git/refs -f", "pr close"])
+def test_a_branch_this_run_did_not_create_or_whose_pull_request_is_open_stays(tmp_path: Path, fails: str) -> None:
+    hand_over(tmp_path)
+    older = pull(5, "heavy-results/6-1", "0a1b2c3d - Heavy test results of develop (run 6)")
+    done = open_pull(tmp_path, [[older]], fails=fails)
+    assert done.returncode == 1
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert fails in calls[-1]
+    assert not any("DELETE" in call for call in calls)
+
+
+@pytest.mark.parametrize("deleted", [0, 1])
 def test_it_closes_only_the_older_pull_requests_it_opened_and_deletes_their_branches(
     tmp_path: Path, deleted: int
 ) -> None:
@@ -576,6 +639,11 @@ def test_it_closes_only_the_older_pull_requests_it_opened_and_deletes_their_bran
             pull(14, "heavy-results/6-1-more", ours),
             pull(15, "heavy-results-run", ours),
             pull(16, "heavy-results/6-1", "0a1b2c3d - The heavy results run"),
+            # newer than this run 7 in its attempt 2, which may be a re-run
+            pull(17, "heavy-results/8-1", "0a1b2c3d - Heavy test results of develop (run 8)"),
+            pull(18, "heavy-results/10-1", "0a1b2c3d - Heavy test results of develop (run 10)"),
+            pull(19, "heavy-results/7-3", TITLE),
+            pull(6, "heavy-results/7-1", TITLE),
         ],
         # the title before the rule of the prefix
         [pull(4, "heavy-results/3-1", "Heavy test results of develop 0a1b2c3d (run 3)")],
@@ -589,14 +657,16 @@ def test_it_closes_only_the_older_pull_requests_it_opened_and_deletes_their_bran
     assert calls == [
         f"pr close 5 {comment}",
         f"{delete}/heavy-results/6-1",
+        f"pr close 6 {comment}",
+        f"{delete}/heavy-results/7-1",
         f"pr close 4 {comment}",
         f"{delete}/heavy-results/3-1",
     ]
-    assert done.stdout.count("::warning::the branch") == 2 * deleted
+    assert done.stdout.count("::warning::the branch") == 3 * deleted
 
 
 ROW = "tests/test_a.py::test_b,2026-12-24T09:00:00Z,0.100,4,pass"
-CONTROL = "it holds a control character"
+CONTROL = "it holds a control or invisible character"
 COLUMNS = "line 3 has not the 5 columns of the header"
 
 
@@ -614,6 +684,11 @@ COLUMNS = "line 3 has not the 5 columns of the header"
         *(
             (f"{HEADER}\n{row}\n".encode(), CONTROL)
             for row in ("a\tb,,,,", "a\x1b[2Jb,,,,", "a\0b,,,,", "a\u0085b,,,,")
+        ),
+        # bidi override and isolate, zero-width space, byte order mark, line and paragraph separator
+        *(
+            pytest.param(f"{HEADER}\na{character}b,,,,\n".encode(), CONTROL, id=f"U+{ord(character):04X}")
+            for character in "\u202e\u2066\u200b\ufeff\u2028\u2029"
         ),
         *(
             (f"{HEADER}\n{ROW}\n{row}\n".encode(), COLUMNS)
@@ -677,3 +752,28 @@ def test_the_verdict_reaches_the_text_as_plain_characters_in_bounds(tmp_path: Pa
     assert done.returncode == 0, done.stderr
     text = (tmp_path / "body.md").read_text(encoding="utf-8")
     assert f"- Verdict of the heavy results check: `{shown}`\n" in text
+
+
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+@pytest.mark.parametrize(
+    ("verdict", "shown"),
+    [
+        (b"", ""),
+        (b"no newline", "no newline"),
+        (b"\nsecond line", ""),
+        (b"a\nb\nc\n", "a"),
+        (b"one \r\ntwo\n", "one "),
+        ("a\xe9\uff21/\\z".encode() + b"\xff\xc3\n", "a/z"),
+        # only the first 1000 bytes count, a removed one as well
+        (b"#" * 999 + b"ab\n", "a"),
+        (b"\0" * 999 + b"ab\n", "a"),
+        (b"#" + b"a" * 141 + b"\n", "a" * 140),
+    ],
+)
+def test_the_verdict_is_the_same_for_every_form_of_its_file(
+    tmp_path: Path, verdict: bytes, shown: str, locale: str
+) -> None:
+    hand_over(tmp_path, verdict=verdict)
+    [lines] = re.findall(r"^first=.*\nverdict=.*$", step("open", "Open the pull request")["run"], re.MULTILINE)
+    done = bash(f"set -euo pipefail\n{lines}\nprintf '%s' \"$verdict\"", tmp_path, {"LC_ALL": locale})
+    assert (done.returncode, done.stdout) == (0, shown), done.stderr

@@ -15,12 +15,13 @@ other than `Z` is turned into UTC. The person or session that operates the hub f
     docker logs --timestamps <hub container> 2>&1 | python3 scripts/response_times.py
 
 Every `hub.request` line counts, never only the slow ones. An endpoint (`<method> <route>`) whose newest line is newer
-than its row gets that line's duration and time; an endpoint without a newer line keeps its row; a route of the hub the
+than its row gets that line's duration and time; an endpoint without a newer line keeps its row; a measured route the
 file does not hold yet is added. What is no route of the hub, such as `(unmatched)` for the requests no route serves,
 gets no row and is named on standard error. A line never replaces a newer or equally old row, so feeding the same log
-twice, or an older one, changes nothing. Lines that are no `hub.request` line are ignored; a `hub.request` line without
-a timestamp in front or with a field that does not parse is skipped and counted on standard error. Standard library
-only.
+twice, or an older one, changes nothing. Only a row whose time lies in the future (the clock of a machine was wrong)
+gives way to any line whose time does not. Lines that are no `hub.request` line are ignored; a `hub.request` line
+without a timestamp in front or with a field that does not parse is skipped and counted on standard error. Standard
+library only.
 
     python3 scripts/response_times.py --routes
 
@@ -34,14 +35,17 @@ of no route goes, named on standard error. The routes are those of the hub call 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
+import fcntl
 import importlib.util
 import io
 import math
 import os
 import re
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+import tempfile
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -76,10 +80,13 @@ class Row(NamedTuple):
 
 
 def newer(row: Row, held: Row | None) -> bool:
-    """Whether the measurement `row` replaces the row `held`: only when it is newer, or nothing was measured yet."""
+    """Whether the measurement `row` replaces the row `held`: only when it is newer, nothing was measured yet, or the
+    time of `held` alone lies in the future, which no measurement has."""
     if held is None or held.measured_at is None:
         return True
-    return row.measured_at is not None and row.measured_at > held.measured_at
+    if row.measured_at is None:
+        return False
+    return row.measured_at > held.measured_at or row.measured_at <= datetime.now(UTC) < held.measured_at
 
 
 def inventory() -> ModuleType:
@@ -118,8 +125,12 @@ def timestamp(text: str) -> datetime | None:
         return None
     if moment.tzinfo is None:
         return None
+    try:
+        moment = moment.astimezone(UTC)
+    except OverflowError:  # an offset that leads out of the years 1 to 9999
+        return None
     # the file keeps milliseconds, so times compare at milliseconds: an older line of the same millisecond never wins
-    return moment.astimezone(UTC).replace(microsecond=moment.microsecond // 1000 * 1000)
+    return moment.replace(microsecond=moment.microsecond // 1000 * 1000)
 
 
 def written(moment: datetime) -> str:
@@ -144,7 +155,8 @@ def measurement(line: str) -> Row | None:
     moment, ms = timestamp(found.group("at")), duration(found.group("ms"))
     if moment is None or ms is None:
         return None
-    return Row(f"{found.group('method')} {found.group('route')}", ms, moment)
+    # `NEVER` is no duration in the file, so a whole `0` gets the decimal the hub writes
+    return Row(f"{found.group('method')} {found.group('route')}", "0.0" if ms == NEVER else ms, moment)
 
 
 def newest(lines: Iterable[str]) -> tuple[dict[str, Row], int]:
@@ -223,42 +235,58 @@ def held_in(path: Path) -> dict[str, Row]:
     return read(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
+@contextlib.contextmanager
+def alone(path: Path) -> Iterator[None]:
+    """Hold the file at `path` from reading to writing: a second run waits, so neither loses the row of the other. The
+    lock is on the directory, because the file itself is replaced."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(directory)
+
+
 def store(path: Path, rows: Sequence[Row]) -> None:
     """Write the file at `path` (created when missing) in one replace."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text_of(rows), encoding="utf-8")
-    os.replace(temporary, path)
+    with tempfile.TemporaryDirectory(prefix=".response-times-", dir=path.parent) as directory:
+        temporary = Path(directory, path.name)
+        temporary.write_text(text_of(rows), encoding="utf-8")
+        os.replace(temporary, path)
 
 
 def update(path: Path, lines: Iterable[str], routes: Iterable[str]) -> tuple[int, int, int, list[str]]:
     """Merge the measurements of `routes` in `lines` into the file at `path` (created when missing) and write it in one
     replace; the counts of the rows replaced, the rows added and the `hub.request` lines skipped, and the measured
     endpoints that are none of `routes`."""
-    held = held_in(path)
     found, skipped = newest(lines)
     wanted = set(routes)
-    rows = merged(held, {name: row for name, row in found.items() if name in wanted})
+    with alone(path):
+        held = held_in(path)
+        rows = merged(held, {name: row for name, row in found.items() if name in wanted})
+        store(path, rows)
     added = sum(1 for row in rows if row.endpoint not in held)
     replaced = sum(1 for row in rows if row.endpoint in held and row != held[row.endpoint])
-    store(path, rows)
     return replaced, added, skipped, sorted(found.keys() - wanted)
 
 
 def complete(path: Path, routes: Iterable[str]) -> tuple[list[str], list[str]]:
     """Give the file at `path` exactly one row for each of `routes`; the endpoints that got a row without a measurement
     and those whose row went."""
-    held, wanted = held_in(path), set(routes)
-    gone = sorted(held.keys() - wanted)
-    missing = sorted(wanted - held.keys())
-    kept = {name: row for name, row in held.items() if name in wanted}
-    store(path, merged(kept, {name: Row(name) for name in missing}))
+    wanted = set(routes)
+    with alone(path):
+        held = held_in(path)
+        gone = sorted(held.keys() - wanted)
+        missing = sorted(wanted - held.keys())
+        kept = {name: row for name, row in held.items() if name in wanted}
+        store(path, merged(kept, {name: Row(name) for name in missing}))
     return missing, gone
 
 
 def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None) -> int:
     """Merge the `hub.request` lines of standard input into the response-time file, or give every route its row
-    (`--routes`); 2 for a file of another shape."""
+    (`--routes`); 2 for a file of another shape or one that cannot be read or written."""
     parser = argparse.ArgumentParser(description="Merge the hub's request lines into the response-time file.")
     parser.add_argument("--file", type=Path, default=FILE, help="the response-time file (default: %(default)s)")
     parser.add_argument("--routes", action="store_true", help="read no log; give every route of the hub its row")
@@ -274,7 +302,7 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None) -> int:
                 print(f"removed, no route of the hub: {name}", file=sys.stderr)
             return 0
         replaced, added, skipped, foreign = update(args.file, stdin if stdin is not None else sys.stdin, endpoints())
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         print(f"{args.file}: {error}; nothing was written", file=sys.stderr)
         return 2
     print(f"{args.file}: {replaced} rows replaced, {added} added, {skipped} hub.request lines skipped", file=sys.stderr)

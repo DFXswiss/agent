@@ -12,8 +12,9 @@ one transaction and makes no request to GitHub. Its statements: the right (`righ
 `fleet.is_admin` the operator's role; the end reads the operator's role and, for an admin, the member's role as well),
 the open row by the partial unique index `gh_owner_map_open` (`FOR UPDATE`), its one insert or update by the primary
 key, and the audit row, which `agent_hub.audit.chain.append_audit` writes in three statements (the audit lock, the
-chain's head and the insert): at most six for the request and the confirmation, seven for an admin's end. A request
-whose insert lost the race reads the open row once more and writes no audit row (four). A refused right takes two
+chain's head and the insert): at most six for the request and the confirmation, seven for an admin's end. A repeated
+request or confirmation reads the right and the open row and writes nothing (two). A request whose insert lost the
+race reads the open row once more and writes no audit row (four). A refused right takes two
 for the request (the member's role and whether the organization exists, `rights.require`), one for the confirmation
 (the operator's role) and three for the end (the operator's role, the member's role and whether the organization
 exists). The answer is `{id, owner, org_id, confirmed}`, and `ended` for the end; the

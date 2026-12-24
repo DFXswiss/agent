@@ -85,6 +85,8 @@ def test_blockers_are_codes_of_their_form_and_bounded() -> None:
     assert executor.blockers_of("x", many) == list(many[: requests.BLOCKERS_MAX])
     assert requests.blocker_lines(None) is None
     assert requests.blocker_lines(["unknown_code"]) == [{"code": "unknown_code", "text": "See the hub's reason code."}]
+    [named] = requests.blocker_lines(["rule_required_signatures"]) or []
+    assert "(required_signatures)" in named["text"]
     assert requests.blocker_lines(["facts_pending"]) == [
         {"code": "facts_pending", "text": "The hub had no fresh facts of this head within 30 minutes."}
     ]

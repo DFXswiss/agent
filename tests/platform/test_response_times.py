@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import sys
+import threading
 from pathlib import Path
 from types import ModuleType
 
@@ -72,6 +73,12 @@ def test_an_older_or_equally_old_measurement_never_replaces_a_row(tmp_path: Path
     assert text == held
 
 
+def test_a_row_from_the_future_gives_way_to_a_measurement(tmp_path: Path) -> None:
+    held = HEADER + "GET /v1/config,18.0,2999-01-01T00:00:00.000Z\nGET /v1/me,60.9,2999-01-01T00:00:00.000Z\n"
+    _, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/config", "7.5"))
+    assert text == HEADER + "GET /v1/config,7.5,2026-12-24T10:00:00.000Z\nGET /v1/me,60.9,2999-01-01T00:00:00.000Z\n"
+
+
 def test_times_compare_at_the_milliseconds_the_file_keeps(tmp_path: Path) -> None:
     """Review 1 of #2507 at 38862a2d: a line older than the row but in its millisecond never replaces it, and a
     second feed of such a line reports nothing replaced."""
@@ -128,6 +135,11 @@ def test_every_request_counts_not_only_the_slow_ones(tmp_path: Path) -> None:
     )
 
 
+def test_a_whole_zero_is_a_measurement_and_reads_back(tmp_path: Path) -> None:
+    _, text, _ = run(tmp_path, None, line("2026-12-24T10:00:00Z", "GET", "/v1/me", "0"))
+    assert text == HEADER + "GET /v1/me,0.0,2026-12-24T10:00:00.000Z\n"
+
+
 def test_an_offset_is_turned_into_utc(tmp_path: Path) -> None:
     _, text, _ = run(tmp_path, None, line("2026-12-24T11:00:00.5+01:00", "GET", "/v1/me", "2.0"))
     assert text == HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.500Z\n"
@@ -142,12 +154,13 @@ def test_lines_without_a_timestamp_or_with_a_broken_field_are_skipped_and_counte
         line("2026-12-24T10:00:00", "GET", "/v1/me", "1.0"),  # no time zone
         line("2026-12-24T10:00:00Z", "GET", "/v1/me", "fast"),
         line("2026-12-24T10:00:00Z", "GET", "/v1/me", "-1.0"),
+        line("0001-01-01T00:00:00+01:00", "GET", "/v1/me", "1.0"),  # before the year 1 in UTC
         '2026-12-24T10:00:00Z INFO:     127.0.0.1:1 - "GET /v1/me HTTP/1.1" 200 OK\n',  # no hub.request line
     )
     code, text, _ = run(tmp_path, held, *lines)
     assert code == 0
     assert text == held
-    assert "0 rows replaced, 0 added, 4 hub.request lines skipped" in capsys.readouterr().err
+    assert "0 rows replaced, 0 added, 5 hub.request lines skipped" in capsys.readouterr().err
 
 
 def test_feeding_the_same_log_twice_changes_nothing(tmp_path: Path) -> None:
@@ -155,7 +168,34 @@ def test_feeding_the_same_log_twice_changes_nothing(tmp_path: Path) -> None:
     _, first, path = run(tmp_path, None, *lines)
     _, second, _ = run(tmp_path, first, *lines)
     assert first == second
-    assert not path.with_name(path.name + ".tmp").exists()
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_two_runs_at_the_same_time_keep_both_rows(tmp_path: Path) -> None:
+    """The second run waits from its reading on until the first one wrote."""
+    path = tmp_path / "response-times.csv"
+    path.write_text(HEADER + "GET /v1/a,0,0\nGET /v1/me,0,0\n", encoding="utf-8")
+    second = threading.Thread(
+        target=times.update, args=(path, [line("2026-12-24T10:00:01Z", "GET", "/v1/a", "3.0")], ROUTES)
+    )
+    with times.alone(path):
+        held = times.held_in(path)
+        second.start()
+        second.join(0.2)
+        assert second.is_alive()
+        times.store(path, times.merged(held, times.newest([line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0")])[0]))
+    second.join(10)
+    assert path.read_text(encoding="utf-8") == (
+        HEADER + "GET /v1/a,3.0,2026-12-24T10:00:01.000Z\nGET /v1/me,2.0,2026-12-24T10:00:00.000Z\n"
+    )
+
+
+def test_missing_routes_are_said_and_nothing_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(times, "endpoints", lambda: REPOSITORY(tmp_path))
+    assert times.main(["--file", str(tmp_path / "times.csv"), "--routes"]) == 2
+    assert "nothing was written" in capsys.readouterr().err
 
 
 def test_a_file_of_another_shape_is_never_written(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
