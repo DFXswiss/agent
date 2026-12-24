@@ -61,6 +61,12 @@ def _item(writer: psycopg.Connection[Any], number: int) -> None:
 
 
 def _transfer(writer: psycopg.Connection[Any]) -> None:
+    writer.execute("INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'user', %s)", (PERSON, AT))
+    writer.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, %s, 0, 'h')",
+        (ORG, _id(99), PERSON, AT),
+    )
     writer.execute(
         "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
         " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'program', 9, 0, 0, %s, %s)",

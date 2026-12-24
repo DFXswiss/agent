@@ -565,7 +565,7 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    - `addresses` of `GET /v1/orgs/{org}/subscriptions?records=sealed` names the subscriptions of both programs, 401 (201 before).
    - `subscriptions`, `records` and a device's list name one program each, and one transfer moves one program, so their bounds stay.
    - The body of a rotation stays within `EVENT_BATCH_BYTES` (4 MiB), about 10 KB per record at 422 records.
-   - The runner's cache holds 200 entries per owner and kind already; the agent tool and the web client count and show the limit per program with their own changes.
+   - The runner bounds its open login flows per person and kind already (`agent_runner.requests.service.MAX_SLOTS`, 200) and counts no records; the agent tool and the web client count and show the limit per program with their own changes.
 5. **The time.**
    A rotation checks the signature of every record in the request (ADR-1191: every request within 100 ms).
    It decodes each record once (`records.verified_record`) and not up to three times; the figures with both programs full are in [M73](../hub-call-inventory/M73.md).

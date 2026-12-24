@@ -16,4 +16,4 @@ Roll-out: the hub first, then the agent tool and the web client; the switch `org
   While an organization holds more than 200 further subscriptions of both programs together, its rotation of the organization's key (more than 222 records) and its read of the addresses (more than 201) fail there; below that nothing changes for it.
 - An older client shows `size_exceeded` without naming the program.
 - An older hub counts both programs together and refuses earlier; after a rollback the stored records stay and are read, and a rotation of more than 222 records is refused there until the hub is updated again.
-- The runner needs no change for the limit: its cache is bounded per owner and kind (200 entries).
+- The runner needs no change for the limit: it counts no records, and its bound of open login flows is per person and kind already (200).

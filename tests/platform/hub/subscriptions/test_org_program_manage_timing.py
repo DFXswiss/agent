@@ -100,12 +100,14 @@ class Routes:
 
     def __init__(self, desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         self.hub, self.patch = AtHub(desk, monkeypatch), monkeypatch
+        self.limiter = desk.hub.app.state.hub.limiter
         self.requests: dict[str, float] = {}
         self.statements: dict[str, tuple[float, str]] = {}
 
     def once(self, name: str, call: Any) -> None:
         at_hub = timing.Timings()
         self.patch.setattr(timing, "TIMINGS", at_hub)
+        self.limiter._buckets["session"].clear()  # the clock of the test stands still, so no bucket refills
         self.requests[name] = max(self.requests.get(name, 0.0), self.hub.once(call))
         for item in at_hub.snapshot().statements:
             if item.largest > self.statements.get(name, (0.0, ""))[0]:
