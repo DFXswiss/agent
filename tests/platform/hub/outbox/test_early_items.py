@@ -2,16 +2,19 @@
 locks run before it (`agent_hub.outbox.process.early_items`, rule 2), so a push holds the scope head of its workgroup,
 the org rows and the audit lock only for its events and the items after them.
 
-Held: a `runtime` item of an org device (not of a dedicated Mac) and a `metrics` item before which the push holds only
-events, `runtime` and `metrics` items run before the scope heads are locked (`agent_hub.events.store._lock_heads`);
-every other item runs after them, in request order, as before. A reseal stops the push at its event: an early item
-after it is not applied (the attempt is rolled back and the push runs as without early items), an early item before it
-is kept.
+Held: every `runtime` item (of every device and VM) and a `metrics` item before which the push holds only events,
+`runtime` and `metrics` items run before the scope heads are locked (`agent_hub.events.store._lock_heads`); the writes a
+`runtime` chain leaves for after the event phase (a charge, the start of a Mac booking, `ItemContext.after_events`) run
+at the item's place under them, and a refused one fails the push; every other item runs after them, in request order,
+as before. The `runtime` items of one session from two devices write the same `cost_hour` row: neither push waits for
+the other's row while it holds the scope head, so they never deadlock. A reseal stops the push at its event: an early
+item after it is not applied (the attempt is rolled back and the push runs as without early items), an early item
+before it is kept.
 
 The measurement (`timing`): two devices push the same mix into one workgroup at once - session events, `runtime`, a
 `metrics` and a `usage` item, as a runner sends them - with and without a busy Python thread in the hub's process (a
-thread that holds the interpreter about 85 % of the time). Each push's hold of the scope head (from the call that locks
-it to the end of its commit) and its wait for the lock (that call) are measured on the push's thread, once with the
+thread that holds the interpreter about 85 % of the time). Each push's wait for the scope head (the call that locks it)
+and its hold (from the end of that call to the end of its commit) are measured on the push's thread, once with the
 early items and once with none (`early_items` answering nothing: the order of before, events first). The figures are
 printed (`pytest -s`).
 """
@@ -23,14 +26,17 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
 from agent_hub.events import store
 from agent_hub.http import timing
-from agent_hub.outbox import process
+from agent_hub.outbox import process, routes
+from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import RawItem, RuntimeBody
 from agent_hub.outbox.process import Planned, early_items, parse_all
 from tests.platform.hub.events.support import Json
@@ -83,28 +89,36 @@ def held(outbox: Outbox, session: str) -> int:
 
 class Order:
     """For every item the push ran (`process.run_item`): its kind, `origin_seq` and whether the push held its scope
-    heads by then (`store._lock_heads` was called)."""
+    heads by then (`store._lock_heads` was called); and for every early item with writes left for after the event
+    phase (`process.run_after_events`): its `origin_seq` and whether the heads were held when they ran."""
 
     def __init__(self) -> None:
         self.heads = False
         self.ran: list[tuple[str, int, bool]] = []
+        self.after: list[tuple[int, bool]] = []
 
 
 @pytest.fixture
 def order(monkeypatch: pytest.MonkeyPatch) -> Order:
     found = Order()
-    lock_heads, run_item = store._lock_heads, process.run_item
+    lock_heads, run_item, after_events = store._lock_heads, process.run_item, process.run_after_events
 
     def locked(*args: Any, **kwargs: Any) -> Any:
         found.heads = True
         return lock_heads(*args, **kwargs)
 
-    def ran(context: Any, raw: Any, parsed: Any = None) -> Any:
+    def ran(context: Any, raw: Any, parsed: Any = None, **options: Any) -> Any:
         found.ran.append((raw.item_kind, raw.origin_seq, found.heads))
-        return run_item(context, raw, parsed)
+        return run_item(context, raw, parsed, **options)
+
+    def late(context: ItemContext) -> None:
+        if context.after_events:
+            found.after.append((context.origin_seq, found.heads))
+        after_events(context)
 
     monkeypatch.setattr(store, "_lock_heads", locked)
     monkeypatch.setattr(process, "run_item", ran)
+    monkeypatch.setattr(process, "run_after_events", late)
     return found
 
 
@@ -143,33 +157,104 @@ def test_runtime_and_metrics_items_run_before_the_scope_heads_are_taken(outbox: 
     assert rows == [(event["header"]["id"], seq) for seq, event in enumerate(events, start=1)]
 
 
-def test_a_mac_runtime_item_keeps_its_place_after_the_events(outbox: Outbox, order: Order) -> None:
-    """A dedicated Mac's `runtime` item touches its booking, which the minimum of a booking writes after the audit lock
-    (`agent_hub.macbooking.outbox`): it runs after the event phase."""
+def test_a_mac_runtime_item_runs_early_and_starts_its_booking_after_the_events(outbox: Outbox, order: Order) -> None:
+    """A dedicated Mac's `runtime` item writes its consumption before the event phase; the start of its booking, which
+    the minimum of a booking writes after the audit lock (`agent_hub.macbooking.outbox`), follows at its place."""
     _task, session = outbox.session()
     runtime = Runtime(outbox)
     mac = runtime(2, session, vm_id="mac-0000e001", vm_kind="mac", size="mac")
     pushed = [outbox.output(1, session), mac, runtime(3, session)]
     assert {status for _seq, status, _error in outbox.statuses(*pushed)} == {"ok"}
-    assert order.ran == [("runtime", 3, False), ("event", 1, True), ("runtime", 2, True)]
+    assert order.ran == [("runtime", 2, False), ("runtime", 3, False), ("event", 1, True)]
+    assert order.after == [(2, True)]
+    assert held(outbox, session) == 2 * RUNTIME_MS
 
 
-class Pusher:
-    """`platform_device` of a push context, the one fact `early_items` asks of it."""
+def test_a_refused_write_after_the_event_phase_fails_the_push() -> None:
+    """What an early item left for after the event phase is derived from checked values: a refusal there is a server
+    failure of the push, never a rejected item that keeps its consumption."""
+    context = ItemContext(push=cast(Any, None), origin_seq=7, item_kind="runtime")
 
-    def __init__(self, platform: bool) -> None:
-        self.platform = platform
+    def refused() -> None:
+        raise HubError("request_invalid")
 
-    def platform_device(self) -> bool:
-        return self.platform
+    context.after_events.append(refused)
+    with pytest.raises(process.LateWriteRefused):
+        process.run_after_events(context)
+
+
+def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One session's `runtime` items from two devices write the same `cost_hour` row (its key names no device). Device
+    B holds the workgroup's scope head with a Mac item of the session; device A's push writes the session's row and
+    takes the scope head. Before the fix B's Mac item wrote the row after the event phase, under the head A waited
+    for, while A held the row: a deadlock that PostgreSQL broke by aborting one push. Now both write it before the
+    scope head, so A waits for B's commit and nothing deadlocks."""
+    _task, session = outbox.session()
+    other = outbox.scene.other_device
+    _other_task, other_session = outbox.session(other)
+    runtime = Runtime(outbox)
+    deadlocks: list[str] = []
+    holding, release = threading.Event(), threading.Event()
+    original, store_events = process.process, process.store_events  # the route calls `process.process`
+
+    def counted(connection: Any, device: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return original(connection, device, *args, **kwargs)
+        except psycopg.errors.DeadlockDetected:
+            deadlocks.append(str(device))
+            raise
+
+    def heads_held(push: Any, new: Any, parsed: Any) -> Any:
+        phase = store_events(push, new, parsed)
+        if str(push.device) == other.id and not holding.is_set():
+            holding.set()  # B holds the scope head until its commit
+            assert release.wait(30)
+        return phase
+
+    monkeypatch.setattr(routes, "process", counted)
+    monkeypatch.setattr(process, "store_events", heads_held)
+    outbox.hub.clock.advance(0.3)  # the pacer's refill for one push of each device
+    mac = runtime(2, session, vm_id="mac-0000e201", vm_kind="mac", size="mac")
+    items = {
+        "b": (other, [outbox.output(1, other_session, device=other), mac]),
+        "a": (outbox.device, [runtime(1, session), outbox.output(2, session)]),
+    }
+    answers: dict[str, Any] = {}
+
+    def push(name: str) -> None:
+        device, pushed = items[name]
+        answers[name] = outbox.push(*pushed, device=device, pace=False)
+
+    pushes = {name: threading.Thread(target=push, args=(name,)) for name in items}
+    pushes["b"].start()
+    assert holding.wait(30)
+    pushes["a"].start()
+    _until_a_lock_wait(outbox)
+    release.set()
+    for thread in pushes.values():
+        thread.join(60)
+    assert deadlocks == []
+    for name in ("a", "b"):
+        assert answers[name].status_code == 200, answers[name].text
+        assert {result["status"] for result in answers[name].json()["results"]} == {"ok"}
+    assert held(outbox, session) == 2 * RUNTIME_MS
+
+
+def _until_a_lock_wait(outbox: Outbox) -> None:
+    """Until a backend of the hub waits for a lock (device A behind device B), at most 5 s."""
+    until = time.perf_counter() + 5
+    query = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+    while time.perf_counter() < until and int(outbox.desk.rows(query)[0][0]) == 0:
+        time.sleep(0.02)
 
 
 def _planned(*items: Json) -> list[Planned]:
     return [Planned(RawItem.model_validate(raw), b"", resend=False) for raw in items]
 
 
-@pytest.mark.parametrize("platform", [False, True])
-def test_the_early_items_of_a_push(platform: bool) -> None:
+def test_the_early_items_of_a_push() -> None:
     session, end = new_id(), "2026-12-24T12:00:00.000Z"
     metrics = {"samples": [sample("session", session, end)]}
     new = _planned(
@@ -186,9 +271,8 @@ def test_the_early_items_of_a_push(platform: bool) -> None:
     )
     parsed = parse_all(new)
     assert isinstance(parsed[4], RuntimeBody)  # the Mac's item is a valid one
-    found = [entry.origin_seq for entry in early_items(Pusher(platform), new, parsed)]  # type: ignore[arg-type]
-    # a platform device's `runtime` item books into the person's row of the day, which a Mac booking writes late
-    assert found == ([1, 5, 7] if platform else [1, 3, 5, 7, 9])
+    # every valid `runtime` item, also a Mac's, whatever the device: its charge and booking follow the event phase
+    assert [entry.origin_seq for entry in early_items(new, parsed)] == [1, 3, 4, 5, 7, 9]
 
 
 def test_a_reseal_before_an_early_item_applies_nothing_after_it(outbox: Outbox) -> None:
@@ -231,13 +315,14 @@ def test_a_reseal_after_the_early_items_keeps_them(outbox: Outbox, order: Order)
 
 
 class Holds:
-    """Per push, on its thread: the hold of the scope head (from the call that locks it to the end of the commit) and
-    the wait for it (that call)."""
+    """Per push, on its thread: the wait for the scope head (the call that locks it), its hold (from the end of that
+    call to the end of the commit) and both together (from the call to the end of the commit)."""
 
     def __init__(self) -> None:
+        self.spans: list[float] = []
         self.holds: list[float] = []
         self.waits: list[float] = []
-        self._begun: dict[int, float] = {}
+        self._begun: dict[int, tuple[float, float]] = {}
         self._mutex = threading.Lock()
 
     def lock(self, call: Callable[[], Any]) -> Any:
@@ -247,7 +332,7 @@ class Holds:
         finally:
             ended = time.perf_counter()
             with self._mutex:
-                self._begun[threading.get_ident()] = begun
+                self._begun[threading.get_ident()] = (begun, ended)
                 self.waits.append(ended - begun)
 
     def committed(self) -> None:
@@ -255,10 +340,12 @@ class Holds:
         with self._mutex:
             begun = self._begun.pop(threading.get_ident(), None)
             if begun is not None:
-                self.holds.append(ended - begun)
+                self.spans.append(ended - begun[0])
+                self.holds.append(ended - begun[1])
 
     def clear(self) -> None:
         with self._mutex:
+            self.spans.clear()
             self.holds.clear()
             self.waits.clear()
 
@@ -394,6 +481,7 @@ def test_the_hold_of_the_scope_head_by_concurrent_pushes_of_a_runner_mix(
             lines.append(
                 f"early-items gil_busy={loaded} mode={mode} pushes={len(holds.holds)}"
                 f" hold_ms {_figures(holds.holds)} take_heads_ms {_figures(holds.waits)}"
+                f" take_heads_to_commit_ms {_figures(holds.spans)}"
             )
     print("\n" + "\n".join(lines))
     assert all(device.statuses == {"ok"} for device in devices), [device.statuses for device in devices]

@@ -8,7 +8,8 @@ list is in force, the gating of every charge (`agent_hub.billing.outbox`); other
 - `operation_transition` (after the base handler stored the transition): the item ends the `mac.request` that created
   a `pending` booking - `succeeded`: the booking starts at this push's time, with the request's session and task;
   `failed` or `expired`: no Mac was booked, the booking is `void`.
-- `runtime` (after the base handler checked and charged the item): a member's booking (`booked_by`, no operation) has
+- `runtime` (after the base handler checked the item, and after its charge, which follows the event phase of the push
+  like this start, `ItemContext.after_events`): a member's booking (`booked_by`, no operation) has
   no operation that reports its start; the first runtime item of a dedicated Mac (`vm_kind` `mac`) of a session of the
   workgroup from the booking's device starts it, at the item's `from` (never before the booking was made), with the
   item's session and task. Its charge is part 1 of the item (part 0 is the item's own runtime charge).
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
+from functools import partial
 from typing import cast
 from uuid import UUID
 
@@ -94,9 +96,15 @@ def operation_ended(item: ItemContext, body: OperationTransitionBody) -> None:
 def mac_runtime(item: ItemContext, body: RuntimeBody) -> None:
     """Start a member's booking with the first runtime of its Mac (module docstring). An item no session bore (a
     dedicated Mac between tasks, `bearer_kind` `mac`, ADR-1085 D15) starts no booking: the booking starts with an
-    agent's runtime, and the base handler records such an item as unheld consumption."""
+    agent's runtime, and the base handler records such an item as unheld consumption. The booking and its minimum
+    charge follow the event phase of the push, as the item's own charge does (`ItemContext.after_events`, ADR-1191)."""
     if body.vm_kind != "mac" or body.bearer_kind != "session":
         return
+    item.after_events.append(partial(start_booking, item, body))
+
+
+def start_booking(item: ItemContext, body: RuntimeBody) -> None:
+    """The start of a member's booking by a session's Mac runtime item (`mac_runtime`)."""
     row = item.connection.execute("SELECT wg_id, task_id FROM hub.session WHERE id = %s", (body.session_id,)).fetchone()
     assert row is not None  # the base handler checked the session
     booking = store.pending_booked(item.connection, row[0], item.device)

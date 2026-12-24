@@ -131,6 +131,12 @@ class ItemContext:
     persons: dict[tuple[UUID | None, str | None], str | None] = field(default_factory=dict)
     """The attribution of the item's `triggered_by` per task (`agent_hub.billing.outbox.attributed`), computed once
     for the handlers of the item that need it."""
+    after_events: list[Callable[[], None]] = field(default_factory=list)
+    """Writes of the item that follow the event phase of its push, in the push's transaction (ADR-1191): a handler
+    leaves here the writes of rows that a holder of the scope heads or of the audit lock writes as well - a charge into
+    `charge_daily` and `charge_person_daily`, a Mac booking - so an item that runs before the event phase
+    (`agent_hub.outbox.process.early_items`) takes no such row before the scope heads. They run in chain order after the
+    item's chain, at once for an item in its place and at its place for an early item."""
 
     @property
     def connection(self) -> Connection:

@@ -2,7 +2,8 @@
 ADR-037): the capacity a VM reserved for a session, priced at market prices.
 
 The base handler (`agent_hub.billing.outbox.book_runtime`) checks the item - the session belongs to an org the pushing
-device serves, the interval is valid - and charges a platform device's runtime. This extension then records, for every
+device serves, the interval is valid - and leaves the charge of a platform device's runtime for after the event phase
+of the push (`agent_hub.outbox.base.ItemContext.after_events`, ADR-1191). This extension then records at once, for every
 device (an org device is own hardware: it has an equivalent all the same), what the item's session bore of the VM:
 
 - `held`: the item's `runtime_ms` - the session's share of the interval `[from, to)`. The runner's meter splits a VM

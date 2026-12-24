@@ -18,7 +18,9 @@
    over 256 work VMs; it is answered as after a reseal (`acked_through` = the item before, no later result).
 2. **Early items, then the events.** First the early items (`early_items`) run their handler chains as in rule 3, in
    request order, before the event phase, so a push holds the scope heads, the org rows and the audit lock only for
-   its events and the items after them (ADR-1191).
+   its events and the items after them (ADR-1191). The writes such a chain leaves for after the event phase
+   (`ItemContext.after_events`: the charges and the Mac bookings, rows a holder of the scope heads writes too) run at
+   the item's place in rule 3's order (`run_after_events`); one refused there fails the push.
    Then the `event` items among the new items are stored with **one** `append_events` call (their `origin_seq`s, the
    device as author) before every other effect, which keeps the lock order of `agent_hub.events.store` (org rows,
    scope heads, then the audit lock). If that call refuses, the events are stored one by one in savepoints
@@ -465,16 +467,21 @@ stored by the event phase). A chain of only such handlers needs no savepoint, wh
 while the push holds the scope heads (ADR-1191)."""
 
 
-def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> Refusal | None:
+def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None, *, early: bool = False) -> Refusal | None:
     """Rule 3 for one item: None when its chain applied, else its content refusal. A refused session transition is
     logged with the hub's and the reported state and the code (IDs and states only, HOT-44). `parsed` is the item's
-    entry of `parse_all` (None parses its body here)."""
+    entry of `parse_all` (None parses its body here). The writes the chain left for after the event phase
+    (`ItemContext.after_events`) run at once in the item's savepoint, or, for an `early` item, later at its place
+    (`run_after_events`)."""
     try:
         body = parse(raw.item_kind, raw.body) if parsed is None else body_of(parsed)
         chain = chains()[raw.item_kind]
         with nullcontext() if NO_STATEMENTS.issuperset(chain) else item.connection.transaction():
             for handler in chain:
                 handler(item, body)
+            if not early:
+                for write in item.after_events:
+                    write()
     except TransitionRefused as error:
         code = _content_refusal(error)
         LOG.warning(
@@ -493,37 +500,42 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
     return None
 
 
-MAC = "mac"
-"""The `vm_kind` of a dedicated Mac in a `runtime` item (`bodies.RuntimeBody`)."""
 METRICS_FOLLOW = frozenset({"event", "runtime", "metrics"})
 """The kinds a `metrics` item may overtake to run early (`early_items`): none of them writes a row its handler reads."""
 
 
-def early_items(push: PushContext, new: Sequence[Planned], parsed: dict[int, object]) -> list[Planned]:
+class LateWriteRefused(RuntimeError):
+    """A write an early item left for after the event phase (`ItemContext.after_events`) was refused: a server failure
+    of the whole push (`run_after_events`)."""
+
+
+def early_items(new: Sequence[Planned], parsed: dict[int, object]) -> list[Planned]:
     """The new items that run before the event phase (rule 2), in request order (ADR-1191).
 
-    - Every `runtime` item of a device that is no platform device (`PushContext.platform_device`), except one of a
-      dedicated Mac: its chain (`agent_hub.billing.outbox.book_runtime`, `agent_hub.consumption.outbox`,
-      `agent_hub.macbooking.outbox`) reads the session's organization, workgroup and task, the device's row and view
-      and the prices, and writes only `reservation_counter` and `cost_hour` rows of the item's session or
-      `unheld_cost_hour` rows of the device. A platform device's item also books a charge into the person's row of the
-      day (`charge_person_daily`), which the minimum of a Mac booking writes after the audit lock
-      (`agent_hub.macbooking.outbox`), and a Mac's item touches its booking: both stay after the event phase.
+    - Every `runtime` item, of every device and VM: its chain (`agent_hub.billing.outbox.book_runtime`,
+      `agent_hub.consumption.outbox`, `agent_hub.macbooking.outbox`) checks the item, reads the session's organization,
+      workgroup and task, the device's row and view and the prices, and writes the item's consumption - the
+      `reservation_counter` and `cost_hour` rows of its session or the `unheld_cost_hour` rows of the device. These rows
+      have no device in their key, so the items of one session from two devices write the same rows: every writer of
+      them runs here, never after the scope heads. The charge of a platform device's item (`charge_daily`,
+      `charge_person_daily`), which the minimum of a Mac booking writes after the audit lock
+      (`agent_hub.macbooking.outbox`), and the start of a Mac booking are writes the chain leaves for after the event
+      phase (`ItemContext.after_events`): they run at the item's place (`run_after_events`).
     - Every `metrics` item before which the push holds only items of `METRICS_FOLLOW`: its handler
       (`agent_hub.outbox.handlers_metrics`) writes only the rows of the entities the device owns, whose work VMs the
       push claimed already (`claim_workvms`), and reads the device's VMs, sessions and placements, which a
       `vm_state` or `session_transition` item before it may change: after such an item it keeps its place.
 
-    None of these chains takes an org row, a scope head, the audit lock or a task or session row, and no holder of a
-    scope head or of the audit lock writes their rows, so running them before the event phase keeps the lock order of
-    `agent_hub.events.store` (org rows, scope heads, the audit lock, task rows, session rows). An item whose body did
-    not parse is left in its place, where it is refused."""
+    What these items write before the event phase takes no org row, scope head, audit lock, task or session row, and no
+    holder of a scope head or of the audit lock writes those rows, so running them first keeps the lock order of
+    `agent_hub.events.store` (org rows, scope heads, the audit lock, task rows, session rows) and adds no cycle. An
+    item whose body did not parse is left in its place, where it is refused."""
     found: list[Planned] = []
     follows = True
     for entry in new:
         kind, body = entry.item.item_kind, parsed[entry.origin_seq]
         if kind == "runtime":
-            if isinstance(body, RuntimeBody) and body.vm_kind != MAC and not push.platform_device():
+            if isinstance(body, RuntimeBody):
                 found.append(entry)
         elif kind == "metrics" and follows and not isinstance(body, Unparsed):
             found.append(entry)
@@ -570,8 +582,39 @@ def _run_early(push: PushContext, parsed: dict[int, object], early: Sequence[Pla
     ran: Ran = {}
     for entry in early:
         item = ItemContext(push=push, origin_seq=entry.origin_seq, item_kind=entry.item.item_kind)
-        ran[entry.origin_seq] = (item, run_item(item, entry.item, parsed[entry.origin_seq]))
+        ran[entry.origin_seq] = (item, run_item(item, entry.item, parsed[entry.origin_seq], early=True))
     return ran
+
+
+def run_after_events(item: ItemContext) -> None:
+    """The writes an applied early item left for after the event phase (`ItemContext.after_events`), at its place.
+    The item's chain checked its content and wrote its consumption before the event phase; what is left is derived
+    from checked values only, so a refusal here says nothing about the item: it fails the push (`LateWriteRefused`, a
+    server failure the runner retries), which rolls the item's consumption back with it - a rejected item never keeps
+    a write. No savepoint: a failed write ends the push anyway."""
+    try:
+        for write in item.after_events:
+            write()
+    except (HubError, *DATA_REFUSALS) as error:
+        raise LateWriteRefused(f"a write after the event phase was refused (origin_seq {item.origin_seq})") from error
+
+
+def _at_place(
+    push: PushContext,
+    entry: Planned,
+    parsed: object,
+    stored: StoredEvent | None,
+    early: tuple[ItemContext, Refusal | None] | None,
+) -> tuple[ItemContext, Refusal | None]:
+    """Rule 3 for an item at its place: its handler chain, or, for an item that ran before the event phase (rule 2),
+    the writes it left for after it (`run_after_events`)."""
+    if early is None:
+        item = ItemContext(push=push, origin_seq=entry.origin_seq, item_kind=entry.item.item_kind, stored=stored)
+        return item, run_item(item, entry.item, parsed)
+    item, refusal = early
+    if refusal is None:
+        run_after_events(item)
+    return item, refusal
 
 
 RECEIPTS = (
@@ -643,7 +686,7 @@ def process(
     # ADR-631 section 1: the rooms of the session transitions, before the event phase takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
     # rule 2: the items that need none of its locks before the event phase, so the scope heads are held the shortest
-    ran, phase = early_then_events(push, new, parsed, early_items(push, new, parsed))
+    ran, phase = early_then_events(push, new, parsed, early_items(new, parsed))
     outcome = Outcome(acked_through=last, results=[])
     receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = []
     rejected: list[tuple[Planned, str]] = []
@@ -658,13 +701,7 @@ def process(
         code = phase.rejected.get(seq)
         refusal = None if code is None else Refusal(code)
         if refusal is None:
-            early = ran.get(seq)
-            if early is None:
-                stored = phase.stored.get(seq)
-                item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
-                refusal = run_item(item, entry.item, parsed[seq])
-            else:
-                item, refusal = early  # ran before the event phase (rule 2)
+            item, refusal = _at_place(push, entry, parsed[seq], phase.stored.get(seq), ran.get(seq))
             if refusal is None:
                 outcome.effects.extend(item.effects)
                 outcome.after.extend(item.after)
