@@ -972,6 +972,9 @@
   "src/agent_hub/subscriptions/history.py": {
    "MAX_POINTS": "page"
   },
+  "src/agent_hub/subscriptions/rehearsal.py": {
+   "LIMIT_SECONDS": "time"
+  },
   "src/agent_hub/subscriptions/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
   },
@@ -3188,9 +3191,6 @@
    "LIMIT 2": "integer"
   },
   "src/agent_hub/subscriptions/steps.py": {
-   "LIMIT 2": "integer"
-  },
-  "src/agent_hub/subscriptions/stepcourse.py": {
    "LIMIT 2": "integer"
   }
  },

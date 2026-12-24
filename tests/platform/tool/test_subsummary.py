@@ -760,6 +760,20 @@ def test_the_course_is_read_page_after_page_and_printed_once_complete(tool: Tool
     assert found["lines"][0]["points"][0]["free_percent"] == 7.5
 
 
+def test_a_course_the_hub_still_prepares_carries_a_note(tool: Tool, hub: HubFake, account: User) -> None:
+    """`history_page.prepared` false (SUB-COURSE-PREPARED): the course is printed with `note`, and without it again once
+    the hub has prepared it."""
+    seed(hub, account)
+    page = _page([7.5], None, 4)
+    for prepared in (False, True):
+        page["history_page"]["prepared"] = prepared
+        state_of(hub).summary = page
+        code, found = tool.run("subscriptions", "history")
+        assert code == 0, found
+        assert found.get("note") == (None if prepared else subsummary.UNPREPARED)
+        assert found["lines"][0]["points"][0]["free_percent"] == 7.5
+
+
 def test_a_course_that_keeps_starting_again_is_refused(tool: Tool, hub: HubFake, account: User) -> None:
     """Every page starts the course again (the subscriptions change between the pages): after `RESTARTS` the tool
     reports `course_changing` instead of a course; one restart less still ends with the complete course."""
@@ -784,6 +798,7 @@ def test_a_course_that_keeps_starting_again_is_refused(tool: Tool, hub: HubFake,
         {"next": None, "counted": 4, "total": 4},
         {"next": None, "counted": 4, "total": 4, "restarted": "no"},
         {"next": 5, "counted": 4, "total": 4, "restarted": False},
+        {"next": None, "counted": 4, "total": 4, "restarted": False, "prepared": 1},
     ],
 )
 def test_a_malformed_page_of_the_course_is_refused(tool: Tool, hub: HubFake, account: User, page: Any) -> None:
