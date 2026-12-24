@@ -185,12 +185,12 @@ test VMs of `test.run` and the CI VMs keep their sizes; the Claude session hosts
 touched. Off, the device state names `work_max_cpus` null and the sizes are those of the class table. No route is
 behind it."""
 WORK_VM_ONE_CORE_ALL = "work_vm_one_core_all"
-"""Every work VM has exactly one core, the test VM of one `test.run` included (ADR-2054, the owner's decision of
-2026-12-22, `agent_hub.sessions.work_cap`): the device state names `work_max_cpus` 1 also when `work_vm_one_core` is
-off, and `work_cap_scopes` adds the scope `run`; the hub's admission of work starts (`POST /v1/device/work-start`)
-refuses a ticket of the kind `work` above one core with the final answer `impossible` and the reason `cap`, whatever the
-device asks. The rule does not touch the VM of one CI check (kind `ci`), which keeps its cores, or the login VMs. Off,
-the cap is that of `work_vm_one_core` alone. No route is behind it."""
+"""Every work VM has exactly one core, held by the hub as well (ADR-2054, the owner's decision of 2026-12-22,
+`agent_hub.sessions.work_cap`): the device state names `work_max_cpus` 1 also when `work_vm_one_core` is off; the hub's
+admission of work starts (`POST /v1/device/work-start`) refuses a ticket of the kind `work` above one core with the
+final answer `impossible` and the reason `cap`, whatever the device asks. The rule does not touch the test VM of one
+`test.run` (counted in by a wrong reading of the owner's words, corrected on 2026-12-24), the VM of one CI check (kind
+`ci`) or the login VMs. Off, the cap is that of `work_vm_one_core` alone. No route is behind it."""
 CI_CHECK_ANYWHERE = "ci_check_anywhere"
 """A CI check whose controller's device has no room runs on another eligible device of the pull request's workgroup with
 room (ML-20 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-14, `agent_hub.ciplace`). It gates only new
