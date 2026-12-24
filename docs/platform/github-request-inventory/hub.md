@@ -630,9 +630,12 @@ A row that ends gets no new work in any package (ADR-2032 section 9, amendment o
 Rows where only a part ends, so they carry no note:
 
 - H-11: the comment bodies stay for what people write; only the review rows the reader parses from new comments end, because the record writes them.
-- H-34: the timeline stays for a person's draft hold; only its release by a newer first-run review comment ends, replaced by the time of the Review 1 record.
-- H-57, H-58, H-60: the carry and the scope of a later Review 1 keep their tree and comparison reads; only the naming of review comments by ID ends.
-- H-49 to H-51: the feature files of a declared class stay; only the confirmation line read from the review comments ends, with H-32.
+
+Rows that touch reviews and carry no note:
+
+- H-34: nothing of it ends; the timeline stays for a person's draft hold, whose release then follows the time of the Review 1 record instead of a review comment.
+- H-49 to H-51: nothing of them ends; the feature files of a declared class stay, and only the confirmation line, read with H-32, ends.
+- H-57, H-58, H-60: nothing of them ends; the carry and the scope of a later Review 1 keep their tree and comparison reads, and name the earlier reviews by record instead of by comment ID.
 
 ### Counts
 

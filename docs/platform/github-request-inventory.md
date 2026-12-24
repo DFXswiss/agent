@@ -948,7 +948,7 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; th
   The load named below is an estimate derived from a six-hour count of the requests per type, not a measurement.
 
   0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub` (`src/agent_runner/contexts/outcomes.py:228` to `:236`).
-     This step needs no new change; only its review facts end with the records, B-033 and B-035 wholly and B-034 in part ([runner-background.md](github-request-inventory/runner-background.md)).
+     This step needs no new change; only its review facts end with the records, B-033 and B-035 ([runner-background.md](github-request-inventory/runner-background.md)).
   1. The keeper's conflict watch: a round woken by a `push` or `pull_request` event reads only the links of the repositories the events named.
      The tick of 120 seconds still reads every uncovered link (`src/agent_runner/github/events.py:133` to `:144`, `:255` to `:257`, `:341` to `:347`; `src/agent_runner/github/tasks.py:33` to `:39`; `src/agent_runner/github/watch.py:1860` to `:1906`).
      Planned switch: `keeper_event_scope`; this is the largest remaining load.
@@ -963,7 +963,7 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; th
   7. The session reads from the mirror, S9b to S9e, on the routes of #2255.
 
   - Of S7, only the part that would read A38 review comments from the mirror is dropped; the pull reader that stops reading after a delivery stays as planned.
-  - The review-fact parts of S10 and S11 are dropped, because their rows end with the records; in S10 these are the moves of B-060 to B-065 ([runner-background.md](github-request-inventory/runner-background.md), "Rows per package").
+  - The review-fact parts of S10 and S11 are dropped, because their rows end with the records; in S10 these are the moves of B-060 to B-065 and B-067 to B-070, in S11 those of B-028, B-033 and B-035 ([runner-background.md](github-request-inventory/runner-background.md), "Rows per package").
   - S12 has no row of the parts: its read routes keep taking the review rows and review columns the records write, and no route takes a review from a mirrored comment.
   - A package that is only a comparison is not built.
   - The reads of `github.merge_base` stay, because they prepare a write.

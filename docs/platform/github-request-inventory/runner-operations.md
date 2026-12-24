@@ -865,8 +865,11 @@ A row that ends gets no new work in any package (ADR-2032 section 9, amendment o
 Rows where only a part ends, so they carry no note:
 
 - R-053: the write of `github.comment` stays for every comment that is no record; only the post of a review or report comment ends.
-- R-054: the labels and the head stay for the rule of the label `ci`, also its refusal on an issue; only the comment read of R-055 behind it ends.
-- R-029, R-070: `github.get_pull_request` and `github.get_issue` keep giving a session the comments.
+
+Rows that touch comments and carry no note:
+
+- R-029, R-070: nothing of them ends; they keep giving a session every comment.
+- R-054: nothing of it ends; the labels and the head stay for the rule of the label `ci`, also its refusal on an issue, and only the comment read of R-055 behind it ends.
 
 ### Counts
 
