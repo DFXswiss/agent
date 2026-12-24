@@ -67,10 +67,10 @@ def new_answers(
     """The same answers by the change's statements: `placements` once per probation start (every key on probation
     since it), `counted` for every key and reading time."""
     tried: dict[tuple[str, datetime | None], datetime | None] = {}
-    live: dict[str, access.Live] = {}
+    live = access.placements(connection, session, keys, {})
     for since in sinces:
         live = access.placements(connection, session, keys, dict.fromkeys(keys, since))
-        tried.update({(key, since): access._on_probation(live.get(key)) for key in keys})
+        tried.update({(key, since): access._on_probation(live[key]) for key in keys})
     counts = access.counted(connection, session, live, [(key, at) for key in keys for at in times])
     return counts, tried
 
@@ -163,8 +163,9 @@ ORDERS = 120
 
 
 def _random_scene(keys: Keys, template: str, seed: int) -> tuple[str, list[str]]:
-    """`ORDERS` orders of random kind on four subscriptions (one of them asked for by nobody), the asking session's own
-    order among them, and orders whose session the hub does not hold."""
+    """`ORDERS` orders of random kind on four subscriptions, the asking session's own order among them, and orders whose
+    session the hub does not hold; the asking session and the three subscriptions it asks for (the fourth one's orders
+    must count for none of them)."""
     rng = random.Random(seed)
     subscriptions = [str(uuid7()) for _ in range(4)]
     prefix = f"placed-{seed}-{uuid7()}"
@@ -197,7 +198,7 @@ def _random_scene(keys: Keys, template: str, seed: int) -> tuple[str, list[str]]
             cursor.executemany(_ORDER, orders)
     asking = ids[rng.randrange(len(ids))]
     keys.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", asking)
-    return asking, subscriptions
+    return asking, subscriptions[:3]
 
 
 def test_the_database_counts_the_same_on_random_scenes(keys: Keys) -> None:

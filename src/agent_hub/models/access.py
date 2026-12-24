@@ -1040,11 +1040,10 @@ def counted(
 ) -> dict[tuple[str, datetime | None], int]:
     """The placements that count for each pair of a subscription and the time of its reading in `wanted`: the other
     sessions placed on it after the reading, live or ended (`PLACED_SINCE`); without a reading the other live ones
-    (`placements`). One statement for every pair with a reading (after `NO_JIT`), none without one."""
+    (`placements`, which holds every key of `wanted`). One statement for every pair with a reading (after `NO_JIT`),
+    none without one."""
     pairs = list(dict.fromkeys(wanted))
-    found: dict[tuple[str, datetime | None], int] = {
-        (key, None): live[key].count if key in live else 0 for key, at in pairs if at is None
-    }
+    found: dict[tuple[str, datetime | None], int] = {(key, None): live[key].count for key, at in pairs if at is None}
     since = [(key, at) for key, at in pairs if at is not None]
     if since:
         connection.execute(NO_JIT)
@@ -1056,14 +1055,12 @@ def counted(
     return found
 
 
-def _on_probation(live: Live | None) -> datetime | None:
+def _on_probation(live: Live) -> datetime | None:
     """Until when a record on probation (`limits.probation`) is deferred for a further session: one session at a time
     is placed on it, so `limits.PROBATION_SPACING` after the newest placement of another live session that runs on it
     since its probation began (`Live.tried`: the time its order that does not wait was made); None while it is on no
     probation or nobody was placed on it since."""
-    if live is None or live.tried is None:
-        return None
-    return live.tried + limits.PROBATION_SPACING
+    return None if live.tried is None else live.tried + limits.PROBATION_SPACING
 
 
 def _kept(kept: dict[Any, Any], key: Any, read: Callable[[], Any]) -> Any:
@@ -1112,7 +1109,7 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
             if reason == draft.reason
             else None
         )
-        tried = _on_probation(live.get(draft.key))
+        tried = _on_probation(live[draft.key])
         if reason is None and tried is not None and tried > scope.now:
             reason, until = DEFERRED, tried
         if reason is None:
@@ -2060,7 +2057,7 @@ RECORD = (
 )
 """The upsert of a session's current order. `placed_at` (since when the session is on the subscription the order
 names) is kept while a runner carried the former order out and the subscription stays the same, so a new order for
-it is no new placement in the count of the starts in flight (`PLACED`, ADR-818 section 4). The time of an order no
+it is no new placement in the count of the starts in flight (`PLACED_SINCE`, ADR-818 section 4). The time of an order no
 runner carried out is no placement time: the new one brings its own (`record`, `since`)."""
 LOGGED = (
     "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
