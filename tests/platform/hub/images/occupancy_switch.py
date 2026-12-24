@@ -23,16 +23,19 @@ reach `occupancy.counts` and the scenes that take the fixture, each asserting ev
   beside an open grant) of `tests/platform/hub/capacity`;
 - `POST /v1/device/ci-placements/room`: `tests/platform/hub/ciplace/test_routes_timing.py` (also the job's steps);
 - `POST /v1/device/operations` with a `subagent.request`: `tests/platform/hub/models/test_review_child_timing.py`;
-- `POST /v1/device/outbox` with a `session_transition`: `tests/platform/hub/models/test_review2_fallback_timing.py`;
-- `POST /v1/me/telegram/test`: `tests/platform/hub/monitorops/test_notices_timing.py`;
+- `POST /v1/device/outbox` with a `session_transition`:
+  `tests/platform/hub/models/test_review2_fallback_refusal_timing.py`;
+- `POST /v1/me/telegram/test`: `tests/platform/hub/monitorops/test_notices_restarts_timing.py`;
 - `PUT /v1/tasks/{task}/placement` and `PUT /v1/tasks/{task}/model`: `test_occupancy_task_placement_timing.py` and
   `test_occupancy_task_model_timing.py` of `tests/platform/hub/scheduler`;
 - `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}`: `test_occupancy_my_login_timing.py`,
   `test_occupancy_device_login_timing.py` (switch off) and `test_occupancy_my_login_on_timing.py`,
   `test_occupancy_device_login_on_timing.py` (switch on) of `tests/platform/hub/credentials`, on the estate of V48's
   and M54's own measurements (`occupancy_logins.py` there);
-- `POST /v1/device/pr-watch`: `tests/platform/hub/contexts/test_occupancy_pr_watch_timing.py`, on the volume of V17's
-  own measurements; the shared parts of those five in `tests/platform/hub/scheduler/occupancy_calls.py`.
+- `POST /v1/device/pr-watch`: `test_occupancy_pr_watch_timing.py` (switch off) and
+  `test_occupancy_pr_watch_on_timing.py` (switch on) of `tests/platform/hub/contexts`, on the volume of V17's own
+  measurements (`occupancy_pr_watch.py` there); the shared parts of those five in
+  `tests/platform/hub/scheduler/occupancy_calls.py`.
 
 The jobs that reach it are no calls (ADR-1191 section 3): `scheduler.reschedule` and the scheduler's signal thread,
 `capacity.rebalance`, `ciplace.place`, `centralbuilds.loop`, `images.loop`, `failover.watchdog`, `sessions.overflow`,
