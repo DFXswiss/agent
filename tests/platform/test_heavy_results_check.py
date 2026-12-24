@@ -681,7 +681,7 @@ def files_of(root: Path) -> dict[str, bytes]:
     ("name", "what"),
     [
         ("tests/platform/heavy-suites.json", "a file the check reads"),
-        ("light.json", "a file the check reads"),
+        ("tests/light.json", "a file the check reads"),
         ("tests/test_a.py", "a file the check reads"),
         ("web/tests/unit.test.ts", "a file the check reads"),
         ("notes/any.txt", "a file of the repository"),
@@ -714,8 +714,8 @@ def test_no_file_of_the_repository_is_deleted_or_written_over(
 
 def test_a_file_the_check_reads_through_a_link_and_a_broken_definition_stay(repository: Repository) -> None:
     light, definition = repository.out / "light.json", repository.root / "tests/platform/heavy-suites.json"
-    (repository.root / "light.json").rename(light)
-    (repository.root / "light.json").symlink_to(light)
+    (repository.root / "tests/light.json").rename(light)
+    (repository.root / "tests/light.json").symlink_to(light)
     text = light.read_bytes()
     assert repository.check("--json", str(light)) == 2
     assert light.read_bytes() == text
@@ -887,14 +887,14 @@ def test_a_definition_out_of_its_form_is_refused(repository: Repository, change:
         ("heavy-suites.json", '"check": null', '"check": null, "check": null', "check"),
         ("heavy-suites.json", '"root": "tests/"', '"root": "tests/", "root": "web/"', "root"),
         ("heavy-suites.json", '"reason": "needs', '"reason": "x", "reason": "needs', "reason"),
-        ("light.json", '"web": [', '"web": ["tests/a.test.ts"], "web": [', "web"),
+        ("tests/light.json", '"web": [', '"web": ["tests/a.test.ts"], "web": [', "web"),
     ],
 )
 def test_a_key_written_twice_is_not_judged(
     repository: Repository, capsys: pytest.CaptureFixture[str], *, name: str, old: str, new: str, key: str
 ) -> None:
     assert repository.check() == 0
-    path = repository.root / (name if name == "light.json" else f"tests/platform/{name}")
+    path = repository.root / (name if name == "tests/light.json" else f"tests/platform/{name}")
     text = path.read_text(encoding="utf-8")
     assert old in text
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
