@@ -155,20 +155,43 @@ def check_event(event: object, index: str, kind: str, task_id: UUID, wg_id: UUID
             raise HubError("request_invalid", detail={"pointers": [f"{index}/header/{name}"]})
 
 
-def order_todo_ids(todos: Sequence[dict[str, Any]], task_id: UUID, wg_id: UUID) -> list[UUID]:
-    """The IDs of the to-dos of origin `order` a creation carries (`todos`, switch `task_todos`): each item is the
-    sealed `task.todo` of the task in its workgroup scope (`check_event`), and its header `ref` is the to-do's ID, a
-    UUIDv7 named once in the list (`400 request_invalid` at `/todos/<i>/header/ref` otherwise). Only the clear header
-    is read; the text stays sealed."""
-    found: list[UUID] = []
+def event_id(event: dict[str, Any], pointer: str) -> UUID:
+    """The header ID of an event whose header `check_event` checked: a UUIDv7 (`400 request_invalid` at
+    `<pointer>/header/id` otherwise), read before any lookup of the event."""
+    found = event["header"].get("id")
+    if not is_uuid7(found):
+        raise HubError("request_invalid", detail={"pointers": [f"{pointer}/header/id"]})
+    return UUID(found)
+
+
+def order_todo_ids(todos: Sequence[dict[str, Any]], task_id: UUID, wg_id: UUID) -> list[tuple[UUID, UUID]]:
+    """The to-dos of origin `order` a creation carries (`todos`, switch `task_todos`), each as the pair of the to-do's
+    ID and the ID of its text's event: each item is the sealed `task.todo` of the task in its workgroup scope
+    (`check_event`) with a UUIDv7 as its header `id` (`event_id`), and its header `ref` is the to-do's ID, a UUIDv7
+    named once in the list (`400 request_invalid` at `/todos/<i>/header/ref` otherwise). Only the clear header is
+    read; the text stays sealed."""
+    found: list[tuple[UUID, UUID]] = []
     for position, event in enumerate(todos):
         pointer = f"/todos/{position}"
         check_event(event, pointer, TODO_KIND, task_id, wg_id)
+        text_event = event_id(event, pointer)
         ref = event["header"].get("ref")
-        if not is_uuid7(ref) or UUID(ref) in found:
+        if not is_uuid7(ref) or any(UUID(ref) == todo for todo, _ in found):
             raise HubError("request_invalid", detail={"pointers": [f"{pointer}/header/ref"]})
-        found.append(UUID(ref))
+        found.append((UUID(ref), text_event))
     return found
+
+
+def _one_run(results: Sequence[dict[str, Any]]) -> bool:
+    """The events of a repeated creation are the ones its one `append_events` stored: one workgroup scope and
+    consecutive positions in the order of the request (that call holds the scope's head until its commit, so its
+    events take consecutive positions). With the text events bound by `text_event_id`, a prompt or `task.meta`
+    stored later for the task cannot take the place of the creation's own."""
+    first = results[0]
+    return all(
+        item["scope_id"] == first["scope_id"] and item["scope_seq"] == first["scope_seq"] + offset
+        for offset, item in enumerate(results)
+    )
 
 
 def new_session_id(now: datetime) -> UUID:
@@ -262,12 +285,15 @@ def _replayed_create(
     *,
     given: Given,
     todos: Sequence[dict[str, Any]] = (),
-    todo_ids: Sequence[UUID] | None = None,
+    todo_ids: Sequence[tuple[UUID, UUID]] | None = None,
 ) -> dict[str, Any]:
     """The answer to a repeated `POST /v1/tasks` (module docstring), `409 id_conflict` for other content. `todos` are
-    the sealed texts of the to-dos of origin `order` the request carries and `todo_ids` their IDs, None while the
-    switch `task_todos` is off: while it is on the repetition names exactly the task's to-dos of origin `order`, in
-    their order (`records.store.order_todos`, none for a task created without them), else `409 id_conflict`."""
+    the sealed texts of the to-dos of origin `order` the request carries and `todo_ids` their pairs of to-do ID and
+    text event ID (`order_todo_ids`), None while the switch `task_todos` is off: while it is on the repetition names
+    exactly the task's to-dos of origin `order` with the events the creation stored as their texts, in their order
+    (`records.store.order_todos`, none for a task created without them), and its events and texts are the ones the
+    creation stored in its one `append_events`, one run of consecutive positions of the workgroup scope in the order
+    of the request (`_one_run`); anything else is `409 id_conflict` before an event is read, and nothing is written."""
     unchanged()
     found = connection.execute(
         "SELECT wg_id, owner_id, github_identity, placement_device_id, placement_vm_id, analysis, urgency,"
@@ -309,6 +335,8 @@ def _replayed_create(
         except CryptoError as error:
             raise hub_error(error) from None
         results.append({"id": event["header"]["id"], "scope_id": stored[1], "scope_seq": stored[2], "replayed": True})
+    if todos and not _one_run(results):
+        raise HubError("id_conflict")
     first = _first_main(connection, task_id)
     if given.start and first is None:
         raise HubError("id_conflict")  # a captured task repeated with `start`: its answer would name no session
@@ -531,7 +559,8 @@ def create_task(
     (`agent_hub.agents.pinning`). `todos` (switch `task_todos`; the route refuses the field while it is off): the sealed
     `task.todo` texts of the task's first to-dos, origin `order` (docs/platform/pull-request-records.md, "How the
     to-do list is built"), stored with the task's events in the one `append_events` and as to-dos at positions 1 to n
-    in this transaction (`order_todo_ids`, `records.store.add_order_todos`); an ID of an existing to-do is
+    in this transaction (`order_todo_ids`, `records.store.add_order_todos`: `created_by` the signing `author`,
+    `text_event_id` the text's event); an ID of an existing to-do is
     `409 conflict` with the reason `todo_exists` and nothing is created; the answer names their event results as
     `todos`."""
     now = context.clock()
@@ -563,7 +592,7 @@ def create_task(
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
             check_event(event, f"/events/{position}", kind, task_id, wg_id)
-        todo_ids = _order_todos(todos, task_id, wg_id, switches)
+        todo_ids = _order_todos(events, todos, task_id, wg_id, switches)
         known = connection.execute("SELECT 1 FROM hub.task WHERE id = %s", (task_id,)).fetchone()
         if known is not None:
             return Outcome(
@@ -679,7 +708,7 @@ def create_task(
             "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, %s)",
             (task_id, state, now, user),
         )
-        _store_pin_and_todos(connection, (task_id, org_id, user), pinned, todo_ids, now)
+        _store_pin_and_todos(connection, (task_id, org_id, UUID(author or str(user))), pinned, todo_ids, now)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
         detail = _create_detail(
             checked,
@@ -804,23 +833,31 @@ def _store_pin_and_todos(
     connection: Connection,
     new: tuple[UUID, UUID, UUID],
     pinned: Combination | None,
-    todo_ids: Sequence[UUID] | None,
+    todo_ids: Sequence[tuple[UUID, UUID]] | None,
     now: datetime,
 ) -> None:
-    """The rows a new task `(task, organization, creating person)` gets after its own: its pinned combination
+    """The rows a new task `(task, organization, signing author)` gets after its own: its pinned combination
     (`_store_pin`) and its to-dos of origin `order` (`records.store.add_order_todos`, switch `task_todos`; nothing
-    without one)."""
-    task_id, org_id, user = new
+    without one), each with the ID of its text's event and, as `created_by`, the author who signed the creation and
+    every one of its events (the person, or the person's agent with its own identity, ADR-082), so the text of each
+    is the event its `text_event_id` names, whose author is its `created_by`; the responsible person stays the task's
+    owner."""
+    task_id, org_id, signer = new
     _store_pin(connection, task_id, pinned, now)
     if todo_ids:
-        todo_store.add_order_todos(connection, org_id, task_id, todo_ids, by=user, now=now)
+        todo_store.add_order_todos(connection, org_id, task_id, todo_ids, by=signer, now=now)
 
 
-def _order_todos(todos: Sequence[dict[str, Any]], task_id: UUID, wg_id: UUID, switches: Switches) -> list[UUID] | None:
-    """The IDs of the to-dos of origin `order` the creation carries while the switch `task_todos` is on
-    (`order_todo_ids`), None while it is off. The route refuses the field `todos` while the switch is off as an
+def _order_todos(
+    events: Sequence[dict[str, Any]], todos: Sequence[dict[str, Any]], task_id: UUID, wg_id: UUID, switches: Switches
+) -> list[tuple[UUID, UUID]] | None:
+    """The to-dos of origin `order` the creation carries while the switch `task_todos` is on (`order_todo_ids`), None
+    while it is off. While it is on, the header ID of every event is checked before any lookup (`event_id`: `400
+    request_invalid` at `/events/<i>/header/id`). The route refuses the field `todos` while the switch is off as an
     unknown field; a caller that hands texts all the same gets the same answer (`400 request_invalid`)."""
     if switches.enabled(TASK_TODOS):
+        for position, event in enumerate(events):
+            event_id(event, f"/events/{position}")
         return order_todo_ids(todos, task_id, wg_id)
     if todos:
         raise HubError("request_invalid", detail={"pointers": [""]})
@@ -837,7 +874,7 @@ def _stored_again(
     events: Sequence[dict[str, Any]],
     given: Given,
     todos: Sequence[dict[str, Any]],
-    todo_ids: Sequence[UUID] | None,
+    todo_ids: Sequence[tuple[UUID, UUID]] | None,
 ) -> dict[str, Any] | None:
     """The answer of a repeated creation whose events `append_events` found stored already (`_replayed_create`), None
     when it stored them now; `409 id_conflict` when it found only some of them."""

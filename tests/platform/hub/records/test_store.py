@@ -787,31 +787,32 @@ def test_a_todo_under_the_id_its_caller_names(writer: psycopg.Connection[Any], s
 
 def test_the_todos_of_an_order_of_a_new_task(writer: psycopg.Connection[Any], scene: Scene) -> None:
     """The to-dos a task's creation carries (`add_order_todos`) take positions 1 to n in their order, origin `order`,
-    the creating person and the task's count; `order_todos` reads them back by position. An empty list or one above
-    `MAX_ORDER_TODOS` is refused before anything is written, an ID that exists already is `conflict` (`todo_exists`) and
-    nothing of the call stays, a task of another organization is `not_found`."""
-    person, foreign = uuid7(), make_scene(writer)
-    ids = [uuid7() for _ in range(3)]
-    store.add_order_todos(writer, scene.org, scene.task, ids, by=person, now=NOW)
+    the signing author as `created_by`, the ID of each text's event as `text_event_id` and the task's count;
+    `order_todos` reads the pairs back by position. An empty list or one above `MAX_ORDER_TODOS` is refused before
+    anything is written, an ID that exists already is `conflict` (`todo_exists`) and nothing of the call stays, a task
+    of another organization is `not_found`."""
+    signer, foreign = uuid7(), make_scene(writer)
+    pairs = [(uuid7(), uuid7()) for _ in range(3)]
+    store.add_order_todos(writer, scene.org, scene.task, pairs, by=signer, now=NOW)
     rows_found = store.todos_of_task(writer, scene.org, scene.task).rows
     assert [(row.id, row.position, row.origin, row.created_by, row.state) for row in rows_found] == [
-        (todo, position, "order", person, "open") for position, todo in enumerate(ids, start=1)
+        (todo, position, "order", signer, "open") for position, (todo, _) in enumerate(pairs, start=1)
     ]
-    assert (store.order_todos(writer, scene.task), counts(writer, scene)[0]) == (ids, 3)
-    for refused in ([], [uuid7() for _ in range(lists.MAX_ORDER_TODOS + 1)]):
+    assert (store.order_todos(writer, scene.task), counts(writer, scene)[0]) == (pairs, 3)
+    for refused in ([], [(uuid7(), uuid7()) for _ in range(lists.MAX_ORDER_TODOS + 1)]):
         with raises("params_invalid", "order_todos_limit"):
-            store.add_order_todos(writer, foreign.org, foreign.task, refused, by=person, now=NOW)
+            store.add_order_todos(writer, foreign.org, foreign.task, refused, by=signer, now=NOW)
     with raises("conflict", "todo_exists"):
-        store.add_order_todos(writer, foreign.org, foreign.task, [uuid7(), ids[1]], by=person, now=NOW)
+        store.add_order_todos(writer, foreign.org, foreign.task, [(uuid7(), uuid7()), pairs[1]], by=signer, now=NOW)
     with raises("not_found"):
-        store.add_order_todos(writer, scene.org, foreign.task, [uuid7()], by=person, now=NOW)
+        store.add_order_todos(writer, scene.org, foreign.task, [(uuid7(), uuid7())], by=signer, now=NOW)
     assert (store.order_todos(writer, foreign.task), counts(writer, foreign)[0], rows(writer, "task_todo_item")) == (
         [],
         0,
         3,
     )
-    many = [uuid7() for _ in range(lists.MAX_ORDER_TODOS)]
-    store.add_order_todos(writer, foreign.org, foreign.task, many, by=person, now=NOW)
+    many = [(uuid7(), uuid7()) for _ in range(lists.MAX_ORDER_TODOS)]
+    store.add_order_todos(writer, foreign.org, foreign.task, many, by=signer, now=NOW)
     assert store.order_todos(writer, foreign.task) == many
 
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import httpx
@@ -126,9 +127,10 @@ def test_a_creation_with_its_todos_answers_within_100_ms_at_volume(
     clock = Clock()
     for _ in range(RUNS):
         body = _body(desk, new_id())
-        created = clock(CREATE, lambda body=body: writer.post("/v1/tasks", json=body))
+        post = partial(writer.post, "/v1/tasks", json=body)
+        created = clock(CREATE, post)
         assert len(created["todos"]) == lists.MAX_ORDER_TODOS
-        again = clock(REPEATED, lambda body=body: writer.post("/v1/tasks", json=body))
+        again = clock(REPEATED, post)
         assert again["replayed"] is True
     _report(clock, figures)
 

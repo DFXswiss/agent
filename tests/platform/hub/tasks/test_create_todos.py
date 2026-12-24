@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import replace
 from typing import Any
 
@@ -14,6 +15,7 @@ import httpx
 
 from agent_hub.features import TASK_TODOS, Switches
 from agent_hub.records import lists
+from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
@@ -22,6 +24,12 @@ ORDER_ROWS = (
     "SELECT id::text, position, origin, created_by::text, state, session_id FROM hub.task_todo_item WHERE task_id = %s"
     " ORDER BY position"
 )
+TEXT_ROWS = (
+    "SELECT t.id::text, t.created_by::text, t.text_event_id::text, e.author_id::text FROM hub.task_todo_item t"
+    " LEFT JOIN hub.event e ON e.id = t.text_event_id WHERE t.task_id = %s ORDER BY t.position"
+)
+"""Each to-do of origin `order` with its `created_by`, its text's event and the author of that event."""
+EVENTS = "SELECT count(*) FROM hub.event WHERE task_id = %s"
 
 
 def todo_events(desk: Desk, actor: Actor, task: str, count: int) -> list[Json]:
@@ -116,6 +124,81 @@ def test_a_repetition_names_the_same_list(desk: Desk) -> None:
     assert desk.rows("SELECT open_todos FROM hub.task WHERE id = %s", task) == [(2,)]
 
 
+def test_an_own_agent_signs_the_todos_and_its_person_owns_the_task(desk: Desk) -> None:
+    """A creation and a capture by a person's agent with its own identity (ADR-082): each to-do of origin `order` has
+    as `created_by` the agent that signed it and its text's event, and as `text_event_id` that event, so the reader
+    finds the text by the event the row names, signed by `created_by`; the person owns the task."""
+    writer = desk.scene.writer
+    own = own_agent(desk.hub, writer, [desk.scene.draft])
+    assert own.actor.id != writer.id
+    created, captured = new_id(), new_id()
+    cases: list[tuple[str, list[Json]]] = [
+        (created, desk.task_events(own.actor, created)),
+        (captured, desk.task_events(own.actor, captured)[:1]),
+    ]
+    for task, events in cases:
+        todos = todo_events(desk, own.actor, task, 2)
+        response = post(desk, own.actor, task, events, todos=todos)
+        assert response.status_code == 200, response.text
+        assert desk.rows(TEXT_ROWS, task) == [
+            (event["header"]["ref"], own.actor.id, event["header"]["id"], own.actor.id) for event in todos
+        ]
+        assert desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task) == [(writer.id,)]
+
+
+def test_a_repetition_names_the_events_the_creation_stored(desk: Desk) -> None:
+    """A repetition binds to the events the creation stored: a `task.todo` of the same to-do under another event ID
+    (stored meanwhile or not) and a later prompt of the task in place of the creation's are `409 id_conflict`, and
+    nothing is written."""
+    writer = desk.scene.writer
+    task = new_id()
+    meta = desk.task_events(writer, task)[:1]
+    todos = todo_events(desk, writer, task, 2)
+    assert post(desk, writer, task, meta, todos=todos).status_code == 200
+    again = post(desk, writer, task, meta, todos=todos)
+    assert again.status_code == 200, again.text
+    assert again.json()["replayed"] is True
+    substitute = desk.scene.wg_event(writer, "task.todo", task=task, ref=todos[1]["header"]["ref"])
+    assert post(desk, writer, task, meta, todos=[todos[0], substitute]).json() == {"error": "id_conflict"}
+    assert desk.rows(EVENTS, task) == [(3,)]
+    stored = writer.browser.post("/v1/events", json={"events": [{"event": substitute}]})
+    assert stored.status_code == 200, stored.text
+    assert post(desk, writer, task, meta, todos=[todos[0], substitute]).json() == {"error": "id_conflict"}
+    later = desk.prompt_event(writer, task)
+    assert desk.prompt(writer, task, later).status_code == 200
+    assert post(desk, writer, task, [*meta, later], todos=todos).json() == {"error": "id_conflict"}
+    assert desk.rows(EVENTS, task) == [(5,)]
+    assert desk.rows(TEXT_ROWS, task) == [
+        (event["header"]["ref"], writer.id, event["header"]["id"], writer.id) for event in todos
+    ]
+
+
+def test_an_event_without_a_valid_id_is_refused_before_any_lookup(desk: Desk) -> None:
+    """While `task_todos` is on, the header ID of every event and every text is a UUIDv7, checked before any lookup:
+    `400 request_invalid` with its pointer, for a new task and for a repetition alike, and nothing is written."""
+    writer = desk.scene.writer
+    task, fresh = new_id(), new_id()
+    events, todos = desk.task_events(writer, task), todo_events(desk, writer, task, 2)
+    assert post(desk, writer, task, events, todos=todos).status_code == 200
+    lists_of = {task: (events, todos), fresh: (desk.task_events(writer, fresh), todo_events(desk, writer, fresh, 2))}
+    for target, (target_events, target_todos) in lists_of.items():
+        for name, position, value in (("events", 1, None), ("todos", 0, "not-a-uuid"), ("todos", 1, None)):
+            given = {"events": deepcopy(target_events), "todos": deepcopy(target_todos)}
+            header = given[name][position]["header"]
+            if value is None:
+                del header["id"]
+            else:
+                header["id"] = value
+            response = refused(desk, writer, target, given["events"], todos=given["todos"])
+            pointer = f"/{name}/{position}/header/id"
+            assert (response.status_code, response.json()) == (
+                400,
+                {"error": "request_invalid", "detail": {"pointers": [pointer]}},
+            ), (target, pointer)
+    assert (desk.rows(EVENTS, task), len(desk.rows(ORDER_ROWS, task))) == ([(4,)], 2)
+    assert desk.rows("SELECT 1 FROM hub.task WHERE id = %s", fresh) == []
+
+
 def test_a_list_out_of_form_is_refused_with_its_pointer(desk: Desk) -> None:
     writer = desk.scene.writer
     cases: list[tuple[Any, str]] = []
@@ -161,7 +244,8 @@ def test_with_the_switch_off_the_list_is_an_unknown_field(desk: Desk) -> None:
     task = new_id()
     with switched_off(desk):
         unknown = refused(desk, writer, task, desk.task_events(writer, task), unknown=[])
-        for todos in ([], [{"header": {}}], todo_events(desk, writer, task, 1)):
+        lists_given: list[list[Json]] = [[], [{"header": {}}], todo_events(desk, writer, task, 1)]
+        for todos in lists_given:
             response = refused(desk, writer, task, desk.task_events(writer, task), todos=todos)
             assert (response.status_code, response.json()) == (unknown.status_code, unknown.json())
         assert unknown.json() == {"error": "request_invalid", "detail": {"pointers": [""]}}
