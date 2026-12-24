@@ -343,7 +343,7 @@ Every command may be repeated at any time, also in parallel.
 | Exit code | `pause` | `reopen` | `runs` |
 |---|---|---|---|
 | 0 | the device is closed: for this request, by an operator before, or for a newer request | the device is open, or an operator or another request holds it closed and it stays so | the device is connected and runs exactly this commit |
-| 1 | no such runner device, one that belongs to an organization, or another request holds it and the hub cannot prove which is newer | no such runner device, or one that belongs to an organization | not connected, another release, no commit named, no such runner device, or one that belongs to an organization |
+| 1 | no such runner device, one of an organization, or another request holds it and the hub cannot prove which is newer | no such runner device, or one that belongs to an organization | not connected, another release, no commit named, no such runner device, or one that belongs to an organization |
 | 2 | an argument or the hub's configuration is wrong | the same | the same |
 | 3 | the database is not reachable or refused the work: repeat the call | the same | the same |
 | 70 | an unexpected error, a defect of the command: the outcome is unknown, stop the rollout and report it | the same | the same |
