@@ -134,7 +134,8 @@
       "RESERVE_FACTOR": "MI-15"
     },
     "agent_runner.inbox.pull": {
-      "PERIOD_S": "AR-01"
+      "PERIOD_S": "AR-01",
+      "RETRY_FIRST_S": "AR-01"
     },
     "agent_runner.mac.restore": {
       "DFU_POLL": "VM-51",

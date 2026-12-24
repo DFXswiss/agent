@@ -27,7 +27,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 from ..credentials.kit import ALICE, RELEASED_WG, Env, github_body, kit_env, make_record
 from ..sync.fakehub import CONTRACTS
-from .comment_texts import EXAMPLE_MODELS, FIRST_RUN, SECOND_RUN, example
+from .comment_texts import BLOCKING_COUNTED, EXAMPLE_MODELS, FIRST_RUN, SECOND_COUNTED, SECOND_RUN, example
 
 SCHEMAS = SchemaSet(CONTRACTS)
 HEAD = "a" * 40
@@ -403,6 +403,47 @@ def test_the_worked_examples_are_counted_by_the_guard(store_dsn: str) -> None:
         assert (second["a38"]["run"], second["a38"]["signal"]) == ("second", "clear")
         assert github.posted == [example(FIRST_RUN, head=HEAD), example(SECOND_RUN, head=HEAD)]
 
+    with_github(store_dsn, github, body)
+
+
+def test_the_worked_review_2_examples_of_the_counted_shape_are_counted_while_the_switch_is_on(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The production incident of 2026-12-24 (ADR-2294): the worked Review 2 comments a task copies name the shape of
+    the switch `finding_classes` on - `merge_blockers` equal to `defects`, no `blocks_merge` -, which the guard counts
+    while the switch is on and refuses while it is off; the example of the old shape is refused while it is on."""
+    github = GitHub()
+
+    def verified(env: Env, title: str) -> OperationContext:
+        found = context_for(env, params(example(title, head=HEAD)))
+        names = a38_models.expected(EXAMPLE_MODELS[SECOND_RUN])
+        assert names is not None
+        return OperationContext(
+            context=found.context,
+            operation=found.operation,
+            session=found.session,
+            params=found.params,
+            data={a38_models.DATA_KEY: sorted(names.values())},
+            attempt=1,
+            env=None,
+        )
+
+    async def body(env: Env) -> None:
+        review_once.take({"limits": {"api": 11, "finding_classes": True}})
+        for title, signal in ((SECOND_COUNTED, "clear"), (BLOCKING_COUNTED, "blocking")):
+            assert '"merge_blockers":' in example(title)
+            assert "blocks_merge" not in example(title)
+            result = await EXECUTORS["github.comment"](verified(env, title))
+            assert (result["a38"]["run"], result["a38"]["signal"]) == ("second", signal)
+        with pytest.raises(OperationFailed) as old:
+            await EXECUTORS["github.comment"](verified(env, SECOND_RUN))
+        assert "review blocks_merge is replaced by merge_blockers" in str(old.value.message)
+        review_once.take({"limits": {"api": 11, "finding_classes": False}})
+        with pytest.raises(OperationFailed):
+            await EXECUTORS["github.comment"](verified(env, SECOND_COUNTED))
+        assert github.posted == [example(SECOND_COUNTED, head=HEAD), example(BLOCKING_COUNTED, head=HEAD)]
+
+    monkeypatch.setattr(review_once, "_SWITCH_HELD", [False])
     with_github(store_dsn, github, body)
 
 

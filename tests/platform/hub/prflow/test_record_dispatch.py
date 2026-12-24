@@ -63,6 +63,7 @@ def test_off_the_planner_plans_the_start_exactly_as_before() -> None:
         ({}, HEAD, True),  # a light check of the head was seen: they run already
         ({"head_ref": "develop", "base": "staging"}, HEAD, False),  # a release step, not the ordinary route
         ({"head_ref": "staging", "base": "develop"}, HEAD, False),  # a branch of the chain
+        ({"repo": "DFXswiss/backend"}, HEAD, False),  # the platform runs its light checks itself (`light.PLATFORM`)
     ],
 )
 def test_no_dispatch_where_the_planner_plans_none(changes: dict[str, object], head: str, light_seen: bool) -> None:

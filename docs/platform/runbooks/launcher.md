@@ -78,7 +78,12 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 
 ## 3. Checks
 
-- Light check of every pull request: `make launcher-check` (job `check` of `platform-pr-check.yml`): `gofmt`, `go vet` for Linux and darwin, the Go tests, `TestDropAsRoot` as root where sudo needs no password, and the darwin/arm64 build at `launcher/build/agent-launcher-darwin-arm64`.
+- Light check of every pull request: `make launcher-check`.
+  The job `check` of `platform-pr-check.yml` runs it in the merge queue and on a feature pull request that changes what it reads (`launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or the workflow file), never on a push.
+  A feature pull request that changes none of them gets the line "no launcher check needed" in the group of the part instead.
+  On the release head the job `e2e static` of `platform-web.yml` runs it (ADR-1998 as amended 2026-12-24).
+  After the check, the part runs the guard of `tests/platform/launcher` that reads the build (`python3 -I scripts/light_consistency.py launcher`).
+  It runs `gofmt`, `go vet` for Linux and darwin, the Go tests, `TestDropAsRoot` as root where sudo needs no password, and the darwin/arm64 build at `launcher/build/agent-launcher-darwin-arm64`.
 - The guards of `tests/platform/launcher/` read the source, the plist, the installation and the build (L1 to L8) and the order vectors the hub's own code signs (`test_order_vectors.py`).
 - After a change of the hub's signing or of `contracts/launcher/objects.json`: `python3 -I tests/platform/launcher/test_order_vectors.py` writes `launcher/internal/orders/testdata/vectors.json` anew; the Go tests then show whether the launcher still reads every order.
 - The Go tests run on Linux; everything the darwin system calls answer is read by untagged code (`launcher/internal/host/parse.go`) that they test on synthetic buffers.

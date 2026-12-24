@@ -88,8 +88,9 @@ these differences only (`Device.systemd`):
 - no image and no work VM (the host runs no VM of any kind): `images` is `unchanged` and `workvm=not_installed`;
 - the login parts belong to the central executor (ADR-538 section 2, never a legacy path): the `login` extra stays,
   without a Chromium on the host (the browser of a login runs in its container), Claude Code follows the pin and is
-  installed when missing (as root into `HUB_NPM_PREFIX`, whose `bin` the unit's `PATH` searches first; a red names
-  npm's last line, or the program and version the `PATH` finds instead), and the second agent program's login
+  installed when missing (without npm, which the host does not have: the native package `images/versions.json` pins,
+  checked against its SHA-256, as root at `HUB_CLAUDE`, whose directory the unit's `PATH` searches first; a red names
+  its cause, or the program and version the `PATH` finds instead), and the second agent program's login
   program follows the release's `linux-arm64` pin (the golden's musl build, `images/versions.json` `codex_tarball_*`)
   like a Mac's, installed at the same fixed path; a release without a Linux pin reports `not_pinned` (`hub_host_pin`);
 - before anything changes, a switch checks that the login container image the release will run with carries the
@@ -196,10 +197,12 @@ stripped (rule E-62, ADR-538): a release gives it neither the extra nor the brow
 WORKVM_INSTALLED = ".workvm-installed"
 """Below the base: the release `workvm install` last ran with (`host`)."""
 CLAUDE_PACKAGE = "@anthropic-ai/claude-code"
-HUB_NPM_PREFIX = "/usr/local"
+HUB_CLAUDE = Path("/usr/local/bin/claude")
 """Where Claude Code goes on the hub host: its unit's `PATH` searches `/usr/local/bin` first
-(`agent_runner.service.unit_text`). Without it npm takes its own global prefix, which a Node of another source places
-elsewhere (`/usr`), and a program left in `/usr/local/bin` would hide every new install."""
+(`agent_runner.service.unit_text`), so no program elsewhere hides it."""
+CLAUDE_MEMBER = "package/claude"
+"""The program in the native package of Claude Code (`claude_code_native_tarball_url` of `images/versions.json`, the
+Linux arm64 build the golden installs as well)."""
 HOST_TOOLS = Path("/Library/Application Support/DFXAgentRunner/host")
 """The login programs of the host (`install/layout.py` `Layout.host_tools`; this script cannot import the runner): the
 second agent program goes to `<HOST_TOOLS>/codex-<sha12>/codex`, linked as `<HOST_TOOLS>/bin/codex`, the absolute
@@ -429,6 +432,7 @@ class System:
     system_name: Callable[[], str] = platform.system
     """The device's architecture and system: which pinned build of the second program it gets (`program_build`)."""
     host_tools: Path = HOST_TOOLS
+    hub_claude: Path = HUB_CLAUDE
     mounted: Callable[[Path], bool] = mounted
     """Whether the volume of the slot homes hangs at `WORKVM_HOME` (`Device.workvms`)."""
     executable: Callable[[Path], bool] = lambda path: os.path.isfile(path) and os.access(path, os.X_OK)
@@ -1721,15 +1725,62 @@ def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
 def claude_pin(device: Device, sha: str) -> str:
     """`claude_code` of `images/versions.json` of the release commit (the golden's pin), read from the device's clone:
     a device whose runner and images the release keeps has no release directory of it."""
-    git = ["git", "-C", str(device.repo), "show", f"{sha}:images/versions.json"]
-    done = device.system.run(device.as_user(git))
-    try:
-        pin = json.loads(done.stdout)["claude_code"] if done.returncode == 0 else None
-    except (ValueError, KeyError, TypeError):
-        pin = None
+    pin = image_pins(device, sha).get("claude_code")
     if not isinstance(pin, str) or not VERSION.fullmatch(pin):
         raise Red("claude_pin_unreadable", EXIT_IMAGES)
     return pin
+
+
+def image_pins(device: Device, sha: str) -> dict[str, object]:
+    """`images/versions.json` of the release commit from the device's clone; empty when it cannot be read."""
+    git = ["git", "-C", str(device.repo), "show", f"{sha}:images/versions.json"]
+    done = device.system.run(device.as_user(git))
+    try:
+        found = json.loads(done.stdout) if done.returncode == 0 else None
+    except ValueError:
+        found = None
+    return found if isinstance(found, dict) else {}
+
+
+def hub_claude_code(device: Device, sha: str, pin: str) -> None:
+    """Claude Code on the hub host, which has no npm (2026-12-24: two releases ended red `claude_install`): the native
+    package `images/versions.json` of the release pins, downloaded as root and refused unless its SHA-256 is the pin's
+    (`claude_digest`). Its program is written beside `System.hub_claude` (root-owned 0755), must answer the pin's
+    version as the runner account and only then replaces what is there, in one step: every red keeps the former
+    program."""
+    pins = image_pins(device, sha)
+    url, digest = pins.get("claude_code_native_tarball_url"), pins.get("claude_code_native_tarball_sha256")
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise Red("claude_pin_unreadable", EXIT_IMAGES)
+    if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
+        raise Red("claude_pin_unreadable", EXIT_IMAGES)
+    try:
+        tarball = device.system.fetch(url, MAX_TARBALL)
+    except Red:
+        raise Red("claude_download", EXIT_IMAGES) from None
+    if hashlib.sha256(tarball).hexdigest() != digest:
+        raise Red("claude_digest", EXIT_IMAGES)
+    try:
+        content = program_binary(tarball, CLAUDE_MEMBER)
+    except Red:
+        raise Red("claude_archive", EXIT_IMAGES) from None
+    target = device.system.hub_claude
+    fresh = target.with_name(f".{target.name}.new")
+    try:
+        fresh.unlink(missing_ok=True)
+        fresh.write_bytes(content)
+        fresh.chmod(0o755)
+        done = device.system.run(device.with_env([str(fresh), "--version"]))
+        if done.returncode != 0 or done.stdout.split()[:1] != [pin]:
+            device.system.out(f"release.host claude_install_output {plan_cause(done)}")
+            raise Red("claude_install", EXIT_IMAGES)
+        os.replace(fresh, target)
+    except OSError as failed:
+        device.system.out(f"release.host claude_install_output {type(failed).__name__} errno={failed.errno}")
+        raise Red("claude_install", EXIT_IMAGES) from None
+    finally:
+        with contextlib.suppress(OSError):
+            fresh.unlink(missing_ok=True)
 
 
 def claude_code(device: Device, sha: str) -> str:
@@ -1738,32 +1789,31 @@ def claude_code(device: Device, sha: str) -> str:
     and a device stripped per ADR-538 never gets one back), `current` when it already is that version, else (another
     version, one that is there and does not answer - a broken install -, or none on a device of the legacy path, which
     fails every subscription login without it) `npm install -g` as the administrator (`System.admin`) into the
-    daemon's `PATH`, checked afterwards. So the legacy path's login program is provisioned and follows the pin with
-    every release, never by hand (runner-installation.md §1, KONZEPT E-50)."""
+    daemon's `PATH`, on the hub host the pinned native package without npm (`hub_claude_code`), checked afterwards. So
+    the legacy path's login program is provisioned and follows the pin with every release, never by hand
+    (runner-installation.md §1, KONZEPT E-50)."""
     found = host_claude(device)
     if found is None and not device.login_path:
         return "absent"
     pin = claude_pin(device, sha)
     if found == pin:
         return "current"
-    install = ["/usr/bin/env", f"PATH={device.env.get('PATH', '')}", "npm", "install", "-g", f"{CLAUDE_PACKAGE}@{pin}"]
     if device.systemd:
-        # the hub host's global npm prefix (`/usr/local`) is root's, and the service account holds no sudo of any kind;
-        # named, so the program lands in the directory the unit's `PATH` searches first (`HUB_NPM_PREFIX`)
-        argv = [*install[:-1], "--prefix", HUB_NPM_PREFIX, install[-1]]
+        hub_claude_code(device, sha, pin)
     else:
         admin = device.system.admin()
         if not admin or admin == "root" or not ACCOUNT.fullmatch(admin):
             raise Red("claude_admin_unknown", EXIT_IMAGES)
-        argv = ["sudo", "-u", admin, "-H", "--", *install]
-    done = device.system.run(argv)
-    if done.returncode != 0:
-        device.system.out(f"release.host claude_install_output {plan_cause(done)}")
-        raise Red("claude_install", EXIT_IMAGES)
+        path = f"PATH={device.env.get('PATH', '')}"
+        install = ["/usr/bin/env", path, "npm", "install", "-g", f"{CLAUDE_PACKAGE}@{pin}"]
+        done = device.system.run(["sudo", "-u", admin, "-H", "--", *install])
+        if done.returncode != 0:
+            device.system.out(f"release.host claude_install_output {plan_cause(done)}")
+            raise Red("claude_install", EXIT_IMAGES)
     after = host_claude(device)
     if after != pin:
-        # npm installed, but the daemon's `PATH` finds another program first, or none (2026-12-24: two releases ended
-        # red `claude_install` while the doctor still found 2.1.330): name which one, so the cause is in the log
+        # installed, but the daemon's `PATH` finds another program first, or none: name which one, so the cause is in
+        # the log
         where = device.system.run(device.with_env(["/bin/sh", "-c", "command -v claude"])).stdout.strip()
         device.system.out(f"release.host claude_found={where or 'none'} version={after or 'none'} wanted={pin}")
         raise Red("claude_install", EXIT_IMAGES)
