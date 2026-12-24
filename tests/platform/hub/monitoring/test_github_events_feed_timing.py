@@ -16,8 +16,9 @@ last `seq` with two new deliveries (`steady`, what nearly every read after a hin
 (`page`), and the first read of a daemon without `after` (`start`). Measured in alternating rounds on the same seed:
 develop's five statements (`develop_feed`, their text as on develop at a01838b1) and the one statement; printed per path
 the statements per request by shape, the route's statement time per request (the time its transaction holds the device
-lane's connection) and max / p99 / median per request. Asserted: the same answers, four statements fewer per request,
-and the bound of 100 ms for every request and statement of the one statement."""
+lane's connection) and max / p99 / median per request. Asserted: the same answers, the route's own statements five
+before and one now (`feed_shape`), and the bound of 100 ms for every request of the one statement and every statement
+under the route."""
 
 from __future__ import annotations
 
@@ -57,7 +58,7 @@ ROUNDS = 2
 ROUTE = "github-events"
 FEED_ROWS = 1_000_000
 SEALED = "A" * 300
-"""A sealed text of about the size the relay writes for a delivery's routed fields (`platformkey.seal_github_delivery`)."""
+"""A sealed text of about the size the relay writes (`platformkey.seal_github_delivery`)."""
 FEED = f"""
 INSERT INTO hub.github_delivery (seq, delivery_id, hook_id, event, action, epoch, sealed, sent_at, received_at)
 SELECT i, 'feed-' || i, h.id, CASE WHEN i %% 3 = 0 THEN 'pull_request' ELSE 'check_run' END,
@@ -104,6 +105,16 @@ def develop_feed(device: UUID) -> Callable[..., dict[str, Any]]:
     return read
 
 
+FEED_MARKS = ("GITHUB_DELIVERY", "GITHUB_HOOK", "PLATFORM_KEY", "RUNNER_VERSION", "RECEIVED_AT")
+"""What names a statement of the route's own transaction in its shape's first 70 characters (`shapes`): the feed's
+tables, and the columns of the device's row (`device.row.READ`) and of the page."""
+
+
+def feed_shape(text: str) -> bool:
+    """Whether the shape `text` is one of the route's own statements (`FEED_MARKS`)."""
+    return any(mark in text.upper() for mark in FEED_MARKS)
+
+
 def route_seconds(found: timing.Timings) -> float:
     """The seconds of every statement under the feed's route so far."""
     return sum(entry.seconds for entry in found.snapshot().statements if ROUTE in entry.owner)
@@ -135,6 +146,7 @@ def test_the_feed_answers_in_one_statement_at_production_volume(
     answers: dict[tuple[str, str], Any] = {}
     durations: dict[str, list[float]] = {}
     per_request: dict[str, float] = {}
+    feed_statements: dict[str, float] = {}
     held: dict[str, float] = {}
     for round_ in range(ROUNDS):
         for variant, read in variants.items():
@@ -153,6 +165,7 @@ def test_the_feed_answers_in_one_statement_at_production_volume(
                 answers[(variant, name)] = answer.json()
                 made = shapes(found, ROUTE) - start
                 per_request[label] = sum(made.values()) / CALLS
+                feed_statements[label] = sum(n for t, n in made.items() if feed_shape(t)) / CALLS
                 held[label] = (route_seconds(found) - seconds) / CALLS * 1000
                 print("statements per request", label, per_request[label], {t: n / CALLS for t, n in made.items()})
                 print("statement ms per request", label, round(held[label], 2))
@@ -164,8 +177,11 @@ def test_the_feed_answers_in_one_statement_at_production_volume(
     assert answers[("one", "page")]["more"] is True
     assert (answers[("one", "start")]["events"], answers[("one", "start")]["next"]) == ([], top)
     assert answers[("one", "start")]["hooks"]  # the active `owner` hooks, as develop names them (above)
-    for name in positions:
-        assert per_request[f"one {name}"] == per_request[f"develop {name}"] - 4, per_request
+    # the route's own statements: develop's five (the device's row, the end, the epoch, the page, the hooks), now one;
+    # every other statement of a request (the key, the nonce, `COMMIT`) is the same in both
+    assert {label: feed_statements[label] for label in sorted(feed_statements)} == {
+        f"{variant} {name}": (5 if variant == "develop" else 1) for variant in variants for name in positions
+    }, feed_statements
     where, params = store._active(now)
     page = {**params, "after": newest[2], "limit": store.FEED_LIMIT}
     print("plan FEED steady", plan(owner, store.FEED.format(where=where), page))
