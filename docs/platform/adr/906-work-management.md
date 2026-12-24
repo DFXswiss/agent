@@ -889,6 +889,26 @@ the contract changes `contracts/changes/WM-05.md`).
   configuration page with the quick filters (WM-19), the card and drag and drop (WM-06), sprints, the backlog, the unit
   a board counts in and the refusal to archive a board with an active sprint (WM-07).
 
+**Built by WM-20: the status board of a topic and its sub-pages** (the specification is 06-web.md §12.1h).
+
+- *What it is.*
+  The view `board` of a topic, `/o/:org/topics/:topic/board` (`web/src/ui/screens/board/topic-views.ts`, the extension point of section 10, "Built by WM-18"), the first view after the summary, with the full list of one column `/o/:org/topics/:topic/board/columns/:column` and the list of the lanes `/o/:org/topics/:topic/board/lanes`.
+  The client reads WM-05's routes `GET /v1/orgs/{org}/topics/{topic}/boards`, `GET …/boards/{board}/view`, `GET …/columns/{column}/cards` and `GET …/lanes`, the sealed `board.profile` of the organization and WM-02's moves of a task (`GET /v1/tasks/{task}/transitions`), and writes with `PUT /v1/tasks/{task}/fields` and `POST /v1/tasks/rank`.
+  It adds no hub route, table, migration, event kind, audit action, notification kind or command (agent-parity.md, rows `boards` and `task-rank`).
+  The third mode of the task overview is named "Situation board" while the feature is on, so that "Board" names one thing; its mode and its code in saved views stay `board`.
+- *Settled here because the design left it open.*
+  1. A drop on a column writes the column's first status, in the column's order, that one of the task's moves leads to, else the column's first status, which the hub judges and refuses in its own words; the client judges no transition.
+     The card's place is before the column's first card, in the same request (`rank` of the fields route, one request as this section asks).
+     A move within a column is the rank alone, with the arrows "Move up" and "Move down" before or after the neighbour (`POST /v1/tasks/rank`).
+  2. The WIP mark shows the column's limit and, when the hub marks it, "Over its limit of {n}"; the hub's `wip_count` is never shown, because it counts tasks a reader may not read (invariant 7).
+  3. The quick filters switched on are one query, each in parentheses and joined by `AND`, through the query module of WM-11; only its hub part goes to the hub, and a filter with a part only the browser could evaluate, an order or a problem is not applied, because the board's figures are the hub's: the page says so and reads the board without it.
+     The filters switched on are kept in `?qf=`, so a filtered board is a link.
+  4. A board with a swimlane shows the heads of its columns and its first ten lanes, each closed until asked for (C6) and then read with `lane=`; `?lane=` shows one lane as the board, and "Show all {n} lanes" leads to their list.
+  5. On a phone one column at a time with the column switch; from `md` the columns side by side, as wide as each other, never scrolled sideways (C12).
+  6. After a move every part of the board shown (the board and each open lane) is read again; only the newest read of a part writes its answer.
+- *Not built here, with the package that owns it:* the configuration page of a board with its quick filters (WM-19), so the board links no configuration yet; the sprint's name, its choice and its health on a Scrum board (WM-21).
+- *100 ms (ADR-1191), reported and not hidden:* the view is the violation `V21` at 500,000 tasks of a topic (a median of 221.7 ms; within the limit at 100,000), the cards and the lanes are `V32` (not measured in CI), the fields route of a drop is `V39`, and the reads of a topic's boards, of one board and of a task's moves are not measured; this package raises no limit and records no violation.
+
 ### 4. Sprints, the backlog and story points
 
 **Decision.**

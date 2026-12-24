@@ -5836,6 +5836,41 @@ a condition `web/src/core/work/rule-text.ts`.
   The access is checked as each request of a save is sent, an event after its sealing, also in the dialog of a rule's
   name: a request already on its way cannot be recalled, and the hub refuses what the reader may no longer do.
 
+### 12.1h The status board of a topic (WM-20; [ADR-906](../adr/906-work-management.md) §§3, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on (`src/agent_hub/features.json`); off, and on a hub from before it, its routes are the not-found page, the view is not in the topic's navigation, the overview's third mode keeps its label "Board", and nothing of it is read.
+The board is the hub's (`core/work/board.ts`): the client counts nothing of its own, and every figure the page shows is an answer of the hub.
+
+- **The board.**
+  `/o/:org/topics/:topic/board` is the view `board` of a topic's shell (§12.1a, the first view after the summary).
+  It reads `GET /v1/orgs/{org}/topics/{topic}/boards` and the view of the chosen board, `GET /v1/orgs/{org}/boards/{board}/view`, at every visit with the reader's zone in `tz` (read again for the UTC day once the hub refused the zone).
+  With several boards a choice names them (`?board=`, else the hub's first); the name of a board and of its columns is its sealed `board.profile`, else "Board" for the computed default board, "Unnamed board" for another one, and a column without a name is named by its statuses (invariant 16).
+  The summary shows the hub's figures: the tasks, by category, and the estimate in the board's unit (story points or remaining time; a board that counts tasks shows no second figure).
+  A Scrum board says whether it has an active sprint; the sprint itself is the backlog's (WM-21).
+- **The columns.**
+  Each column shows its name, the hub's count for the reader, its WIP limit ("Limit {n}") and, when the hub marks it, "Over its limit of {n}"; the hub's count of all tasks of the column is never shown, so no reader learns of tasks they cannot read.
+  A column shows its first ten cards by rank, each with its key and title as the link to the task and the ticket parts of §5.1a; with more, "Show all {n}" leads to the column's full list.
+  From `md` the columns stand side by side, as wide as each other, without scrolling sideways; on a phone one column at a time, chosen with the column switch.
+- **Swimlanes.**
+  A board with a swimlane (person, epic or urgency) shows the heads of its columns and its first ten lanes, each with its name and the hub's count, closed by default (C6) and opened on request with its own columns, read with `lane=`.
+  The lane of the cards without a value is named "Nobody", "No epic" or "No urgency".
+  "Show all {n} lanes" leads to the list of the lanes; `?lane=` shows one lane as the board, with "Show every lane".
+- **Quick filters.**
+  The board's pinned quick filters stand as switches, the others behind "More filters ({n})"; the ones switched on are kept in `?qf=`.
+  They are one query - each in parentheses, joined by `AND` -, resolved and split by the query module of §5.1a (WM-11), and only its hub part goes with every read of the board as `query`.
+  A filter whose query has a part only the browser could evaluate, an order or a problem is not applied, because the board's figures are the hub's: the page says so, and reads the board without it.
+  The quick filters are edited on the configuration of a board (WM-19); this page links no configuration while that page does not exist.
+- **Moving a card** (a writer of the task's workgroup).
+  The shared drag and drop of §12.3a with the columns as its places: the handle, by pointer, touch and keyboard, or "Move to …" moves a card to another column, the arrows "Move up" and "Move down" move it in its column.
+  A move to another column is one `PUT /v1/tasks/{task}/fields`: the column's first status in its order that a move of the task leads to (`GET /v1/tasks/{task}/transitions`), else the column's first status, which the hub judges, with the card's place before the column's first card (`rank`).
+  A move in its column is `POST /v1/tasks/rank` before or after its neighbour.
+  The card waits at its drop place with the pending mark, and the counts stay the hub's, until the hub answered; then every part of the board shown is read again, or the card stands at its old place with the refusal in words.
+  The focus stays on the control the move came from.
+- **The full list of a column** `/o/:org/topics/:topic/board/columns/:column` (list id `topic.board.cards`, the sub-page shell): every card of the column in the hub's order, of the board, the lane and the quick filters of the address, read in pages of 50 (`GET …/columns/{column}/cards`, "Load more"), with a search over key and title.
+- **The list of the lanes** `/o/:org/topics/:topic/board/lanes` (list id `topic.board.lanes`, the sub-page shell): every lane of the board's swimlane in the hub's order with its count, read in pages of 50 (`GET …/lanes`), each leading to its lane on the board.
+- **The situation board.**
+  While the feature is on, the third mode of the task overview (§5.1a) is named "Situation board" ("Situationsboard"), so that "Board" names one thing; its mode and its code in saved views stay `board`.
+
 ### 12.2 Performance budget
 
 Initial JS ≤ 300 KiB gzip (route-level code splitting: every screen except sign-in, the start redirect and not-found,

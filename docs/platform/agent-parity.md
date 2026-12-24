@@ -1325,7 +1325,9 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `topic list --org`, `task key --key --org`, `task search --org --query`, `task overview --search`, `task capture --wg --topic` followed by `task hierarchy --task --type --parent`
   - State: done
 - Action: boards
-  - Screen: – (agent only until the board page of work package WM-20 and the configuration pages of WM-19: the boards of a topic with their columns, status map, WIP limits, swimlane and quick filters, the computed default board, and the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3)
+  - Screen: screens/board (the status board of a topic, WM-20: `/o/:org/topics/:topic/board` with `?board=`, `?lane=` and `?qf=`, the full list of a column `/o/:org/topics/:topic/board/columns/:column` and the full list of the lanes `/o/:org/topics/:topic/board/lanes`;
+    the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes, its quick filters applied as the hub part of a query, a card moved by drag and drop, the keyboard or its menu with `PUT /v1/tasks/{task}/fields` (status and rank) or `POST /v1/tasks/rank`;
+    the configuration of a board with its columns, status map, WIP limits, swimlane and quick filters stays agent only until the configuration page of WM-19; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3, 06-web.md §12.1h)
   - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters --unit`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes --sprint`
   - State: done
 - Action: sprints
@@ -1760,6 +1762,16 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: task-time
 - Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
   - Actions: task-time
+- Route: `GET /v1/orgs/{org}/topics/{topic}/boards`
+  - Actions: boards
+- Route: `GET /v1/orgs/{org}/boards/{board}`
+  - Actions: boards
+- Route: `GET /v1/orgs/{org}/boards/{board}/view`
+  - Actions: boards
+- Route: `GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards`
+  - Actions: boards
+- Route: `GET /v1/orgs/{org}/boards/{board}/lanes`
+  - Actions: boards
 - Route: `GET /v1/orgs/{org}/boards/{board}/sprints`
   - Actions: sprints
 - Route: `GET /v1/orgs/{org}/sprints/{sprint}`
