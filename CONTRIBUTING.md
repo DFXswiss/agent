@@ -712,8 +712,11 @@ Which heavy tests a pull request or a release needs, how they run and where thei
 What exists only here:
 
 - [`tests/platform/heavy-suites.json`](tests/platform/heavy-suites.json) defines the suites and the heavy test runs, `docs/platform/test-results.csv` holds one row per run ([ADR-2663](docs/platform/adr/2663-one-row-per-heavy-test-run.md)).
+- `python3 scripts/due_tests.py list --base origin/develop` names the runs a change touches, and without `--base` everything a release still needs.
+- `platform-pr-check` runs `python3 scripts/due_tests.py check`, which fails while a touched run is not renewed or did not pass.
+- `python3 scripts/due_tests.py run "<run>"` starts one run by itself, enters its row and prints a line; a checkout that did not run it itself enters that line with `python3 scripts/due_tests.py enter`.
 - `python3 -I scripts/heavy_results_check.py` names the runs that are due; `python3 scripts/heavy_tests.py` names all runs, and with the name of one it prints the commands that start it.
-- `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come only from the list of jobs of a run of `heavy-results`.
+- `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come from their commands or from the list of jobs of a run of `heavy-results`.
 - `gh workflow run heavy-results.yml`, started by a person, runs all heavy suites on the newest commit of develop, or with `-f commit=<full SHA>` on that one, and opens a draft pull request with their rows.
 - The release gate reads the rows for `staging` -> `main` as its item `heavy results`; it does not judge the response times yet.
 - `gh workflow run platform-heavy-results-check.yml`, started by a person on develop, posts the status `heavy results check` on the head of `develop` -> `staging`; it informs and is required nowhere.
@@ -935,6 +938,7 @@ Details go in `<details>`.
 The language of the title, the details and every other text of a pull request follows the one language rule of this file ("Public repository" at the top); the `DE:` block above is one of its named exceptions.
 
 The pull request of `heavy-results.yml` has no session and carries the first eight characters of the tested commit in the place of the session id; every other rule of this section holds for it.
+The hub reads that place of a title as the prefix of a task as well, so it takes the pull request for one of a task whose ID starts with the same eight characters.
 
 Exempt: the release pull requests of the release automation (`develop` -> `staging` and `staging` -> `main`, from this repository's own branch, opened by the release bot).
 

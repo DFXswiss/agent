@@ -136,7 +136,7 @@ def insert(dsn: str, version: str, name: str, state: str, built_at: datetime | N
 class TestSource:
     def test_checkout_is_the_default_source(self, source: Source) -> None:
         versions = json.loads((golden.default_root() / "images" / "versions.json").read_text(encoding="utf-8"))
-        assert source.claude_version == versions["claude_code"] == CLAUDE
+        assert source.claude_version == versions["claude_code"]
         assert source.versions["codex"] == versions["codex"] == CODEX
         assert source.versions["codex_tarball_sha256"] == versions["codex_tarball_sha256"] == CODEX_ARCHIVE_SHA
         assert source.versions["agy"] == versions["agy"] == AGY

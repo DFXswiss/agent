@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from psycopg.types.json import Jsonb
 
 from agent_core.signing import b64url_encode
 from agent_hub.crypto.ids import uuid7
@@ -299,16 +300,20 @@ def facts(
     parents: tuple[str, str] | None = (BASE, HEAD),
     tree: str = TREE,
     read_at: datetime | None = None,
+    approved: list[int] | None = None,
+    no_access: list[int] | None = None,
 ) -> None:
     """The background facts of the release pull request as the job `release.facts` keeps them."""
     desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
     merge = None if parents is None else "c" * 40
     desk.execute(
         "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head, tree,"
-        " read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, number) DO UPDATE SET"
+        " read_at, approved_by, approved_no_access) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::bigint[],"
+        " %s::bigint[]) ON CONFLICT (org_id, number) DO UPDATE SET"
         " head_sha = EXCLUDED.head_sha, main_sha = EXCLUDED.main_sha, merge_sha = EXCLUDED.merge_sha,"
         " parent_base = EXCLUDED.parent_base, parent_head = EXCLUDED.parent_head, tree = EXCLUDED.tree,"
-        " read_at = EXCLUDED.read_at",
+        " read_at = EXCLUDED.read_at, approved_by = EXCLUDED.approved_by,"
+        " approved_no_access = EXCLUDED.approved_no_access",
         desk.org,
         NUMBER,
         head,
@@ -318,6 +323,25 @@ def facts(
         None if parents is None else parents[1],
         None if parents is None else tree,
         read_at or hub.clock(),
+        approved or [],
+        no_access or [],
+    )
+
+
+def github_facts(checkpoints: Checkpoints, kept: dict[str, Any] | None = None, *, approvals: int = 1) -> None:
+    """The reader's facts of the head as the merge executor reads them (`hub.core_pull_facts`), built one second from
+    now: `kept`, else facts that name nothing but the number of GitHub approvals."""
+    now = checkpoints.outbox.hub.clock() + timedelta(seconds=1)
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, %s,"
+        " GREATEST(%s, p.read_at, p.changed_at) FROM hub.core_pull p WHERE p.number = %s"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET facts = EXCLUDED.facts, built_at = EXCLUDED.built_at,"
+        " source_read_at = EXCLUDED.source_read_at",
+        Jsonb({"approvals": approvals} if kept is None else kept),
+        now,
+        now,
+        NUMBER,
     )
 
 
@@ -339,11 +363,13 @@ def approve(
     signature: str | None = None,
     wg: Any = None,
     deliver: bool = True,
+    review: Any = None,
 ) -> tuple[int, Any]:
     """`POST .../release-approvals` by `actor` (an actor of the scene or an agent client): the device proposes
     `release` first unless `seq` and `proposal_sig` are given, and the key's sealed signature entry goes into the
     device's mailbox first unless `deliver` is false (the order of the web client, device first), stored by the
-    approving person (an agent client: the scene's writer, whose agent it is in these suites)."""
+    approving person (an agent client: the scene's writer, whose agent it is in these suites). `review` is the sealed
+    `github.release_review` handed in with it."""
     if seq is None or proposal_sig is None:
         seq, proposal_sig = device.propose(release)
     if deliver and _parses(release):
@@ -356,6 +382,8 @@ def approve(
         "credential_id": authenticator.credential_id,
         "signature": signature or authenticator.approve(release),
     }
+    if review is not None:
+        body["review"] = review
     client = getattr(actor, "browser", actor)
     return error(client.post(path(checkpoints, wg), json=body))
 

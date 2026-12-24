@@ -12,7 +12,8 @@
 # lanes, the hubs, PostgreSQL and the instrumented build shared four cores: run 50335808712 ended at 90 minutes with 78
 # failures). The job `merge` proves that the shards ran every test of the whole suite exactly once and runs the gates
 # of a whole run over the merged data: the volume gate, the calm-page guard and the merged coverage gate with the raw
-# Vitest coverage of the job `vitest`. The result file has a row for each required job (ADR-2559).
+# Vitest coverage of the job `vitest`. The tests of the shards are heavy test runs with a row each; `merge` has none
+# (ADR-2663).
 name: platform-web-e2e
 
 on:
