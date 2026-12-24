@@ -45,8 +45,9 @@ that acts in such an organization with an assigned workgroup and announced `mode
 alone, so for an owner without an own subscription it found nothing to open, ruled no device out, and could place the
 session on a device of the private organization only, where the decision then found no access (the production
 incident on main 1d4513e: `combination_unavailable`, detail `credential`). Now, while the switch
-`admin_private_accesses` of the caller's configuration is on and the workgroup's organization is private
-(`agent_hub.scheduler.load`, read with the workgroup's organization in one statement), the placement asks the same one
+`admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
+decision reads it) and the workgroup's organization is private (`agent_hub.scheduler.load`, read with the workgroup's
+organization in one statement), the placement asks the same one
 rule for every candidate at once (`shared.admin_orgs_by_device`, `ON_DEVICE` in one statement; the volume bound over
 each device's set, `shared.withheld_sets`, fail closed: a withheld set leaves the device with the private organization's
 own accesses). Each device then opens what the decision there may take:

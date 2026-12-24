@@ -1509,8 +1509,8 @@ record in the last 15 minutes (`runner.inbound_rejected` with the source `creden
 its ID, or `<owner>:<kind>` for the owner's own subscription or API key; e.g. `wrap_unauthorized`); a platform device
 that reports token files counts as one that opens one; when no candidate opens one, all stay as they are.
 For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.admin_subscriptions`), while the
-switch `admin_private_accesses` of the caller's configuration is on and the workgroup's organization is private, the
-placement judges each candidate by device, by the one rule of the access decision: `shared.admin_orgs_by_device`
+switch `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
+access decision reads it) and the workgroup's organization is private, the placement judges each candidate by device, by the one rule of the access decision: `shared.admin_orgs_by_device`
 (`ON_DEVICE` over all candidates in one statement) with the volume bound over each device's set
 (`shared.withheld_sets`, fail closed: a withheld set leaves the device with the private organization's own accesses).
 Each candidate then opens what the decision there may take: for a walk of the first program the releases of the
