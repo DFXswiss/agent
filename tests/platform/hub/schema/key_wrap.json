@@ -18,7 +18,7 @@
   "notes": {
     "indexes": [
       "the wraps of a recipient (migration 0001_hub); the lowest wrapped epoch of a device's scopes from the index alone",
-      "since migration 20261224160514_key_wrap_recipient_scope (ADR-1191: the device pull, `pull.WRAPPED`)"
+      "since migration 20261224163938_key_wrap_recipient_scope (ADR-1191: the device pull, `pull.WRAPPED`)"
     ]
   }
 }

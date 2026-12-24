@@ -7,7 +7,7 @@ first scope. By the index `key_wrap_recipient` (`recipient_id` alone) it fetched
 and filtered them, so its cost grew with the wraps stored for the device: Review 2 of #2512 measured 5 to 12 ms warm and
 70 ms on a cold cache with 12,000 wraps in a scratch database. On this seed that read touched 7,655 pages of the table,
 7 to 10 ms warm and 171 to 312 ms on a cold cache (inventory entry V56). The index `key_wrap_recipient_scope` (hub
-migration 20261224160514_key_wrap_recipient_scope) holds every column the read needs: the plan must read only its
+migration 20261224163938_key_wrap_recipient_scope) holds every column the read needs: the plan must read only its
 entries of the view's scopes (`scope_id` in the index condition), without the table, and touch at most `PAGES` pages,
 which bounds the read on a cold cache as well; this test holds that plan and every single read at production volume.
 

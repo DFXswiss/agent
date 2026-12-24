@@ -190,7 +190,7 @@ WRAPPED = (
     " GROUP BY scope, scope_id"
 )
 """The lowest epoch of a wrap stored for the device, per scope of the given IDs: only the index entries of those scopes,
-without the table (index `key_wrap_recipient_scope`, hub migration 20261224160514_key_wrap_recipient_scope)."""
+without the table (index `key_wrap_recipient_scope`, hub migration 20261224163938_key_wrap_recipient_scope)."""
 
 
 class Wrapped:

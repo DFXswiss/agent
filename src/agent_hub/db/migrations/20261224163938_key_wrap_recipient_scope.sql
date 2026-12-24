@@ -1,4 +1,4 @@
--- 20261224160514_key_wrap_recipient_scope: the lowest wrapped epoch of a device's scopes by an index of its wraps per scope
+-- 20261224163938_key_wrap_recipient_scope: the lowest wrapped epoch of a device's scopes by an index of its wraps per scope
 -- requires: 0001_hub
 -- transaction: none
 --
