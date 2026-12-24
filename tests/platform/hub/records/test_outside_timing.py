@@ -29,6 +29,17 @@ from agent_hub.http import timing
 from agent_hub.operations import limits
 from agent_hub.records import outside, store
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.conftest import (
+    checkpoints,
+    desk,
+    fleet,
+    fresh_chains,
+    fresh_state,
+    outbox,
+    published,
+    task_signals,
+    world,
+)
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
 from tests.platform.hub.device.support import Fleet
@@ -84,6 +95,19 @@ ROUTES = (
     "POST /v1/tasks/{task}/todos/{todo}/done",
     REVIEWS,
 )
+__all__ = [
+    "checkpoints",
+    "desk",
+    "fleet",
+    "fresh_chains",
+    "fresh_state",
+    "outbox",
+    "published",
+    "task_signals",
+    "world",
+]
+"""The fixtures of the contexts suites (`tests/platform/hub/contexts/conftest.py`), taken as
+`tests/platform/hub/records/test_outside_hub_timing.py` takes them: for this module alone."""
 
 
 @pytest.fixture(autouse=True)
