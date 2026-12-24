@@ -700,7 +700,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     Audit `pr.ci_start {event, state, reason, checks}`; read audit `read.workgroup.ci_starts`; while the switch is off the routes do not exist (`404`)
 - Endpoint: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` / `POST …/release-approvals` **(ADR-1821, only while the switch `merge_requests` is on)**
   - Right: wg:read / wg:write, a person in the browser only (no agent, `agents.scope.EXCEPTIONS`; a session `403 mode_needs_instruction`)
-  - Request → Response: → `{requests:[release_approval_request]}` / `{target, seq, text, proposal_sig, credential_id, signature}` → `release_approval_request`: one approval of the release text `dfx-agent-release-v1` the device of deploy target `target` proposed as mailbox entry `seq` (`hub.release_request`, `hub.release_approval`).
+  - Request → Response: → `{requests:[release_approval_request], target}` / `{target, seq, text, proposal_sig, credential_id, signature}` → `release_approval_request`: one approval of the release text `dfx-agent-release-v1` the device of deploy target `target` proposed as mailbox entry `seq` (`hub.release_request`, `hub.release_approval`).
+    `target` of the first answer is the production target an operator bound when it is live in this workgroup with its configured device key, else null.
     The caller holds a live release grant of `dfxswiss/agent` into `main` (`403 forbidden` reason `no_grant`); the text parses strictly (`400 request_invalid` at `/text`); the proposal entry exists in the workgroup (`409 conflict` reason `proposal_unknown`), names the text's SHA-256 and `not_after`, and `proposal_sig` is the device's SSHSIG over it (`proposal_mismatch`).
     The trusted configuration of the hub's host holds (`trust_unavailable`) and `target` is its one bound production target with its configured device key (`target_untrusted`); an approval key counts only when the device allowlists it (`403 forbidden` reason `key_not_allowlisted`; [release-gate-trust.md](../runbooks/release-gate-trust.md)).
     The hub's own facts hold (`expired`, `not_open`, `stale_head`, `facts_missing`, `stale_base`, `stale_tree`; a moved or expired request becomes void and answers `request_void` after), the organization is not frozen (`frozen`) and the request is not ordered yet (`request_ordered`).
@@ -2429,6 +2430,9 @@ names its own in `combination_detail` (below).
   record's ID, released by the one rule of the organization's first-program subscriptions (ADR-1882 as amended on
   2026-12-23, `access.released_owners`): the session's device holds that key, and its runner opens the record.
   An organization that holds further `openai_subscription` records (ADR-1882 as amended on 2026-12-24) has its sessions on a device that announced `model.program_records` placed on the usable one with the highest selection figure; every other device gets the primary record alone.
+  A session keeps the usable record it runs on, unless it waits on it or got a `429` there; a record that is deferred, on probation or refused the session lately serves only while no other one is free.
+  Equal figures go to the record with the fewest placements, then to the lower ID.
+  A reviewer of ADR-1882 starts on a further record only on such a device, also after a refusal for lack of capacity.
   A session of an admin's private organization, while the switch `admin_private_accesses` is on, then takes the record of each organization its owner is an active admin of in which its device acts (`access.admin_served`), the first free one, judged and released exactly as for a session of that organization (ADR-1907).
   Its fallback - and the access of the API key kind - is the owner's own record of the pinned kind,
   `openai_api_key` or `openai_subscription`, an owner record under `CK` exactly like `anthropic_api_key` and
@@ -3272,6 +3276,8 @@ one answer carries up to 5000 within the 8 MiB of the signed clients, a caller a
 `mine` per running window (as `five_hour`/`week` of the usage overview) `{since,until,measured,requests,tokens,sessions,token_share,estimated_percent}` of the caller alone (zero without use); `tasks` the caller's tasks with their sessions on it in the running week, newest use first (`last_used_at` the end of the newest five-minute slot, as `last_at` of `by_session`;
 only tasks whose workgroup the caller reads, as `readable` of `by_session`; `tasks_truncated` true when the bound of 100 sessions left some out) (at most 100 sessions).
 The subscriptions the sessions of an admin's private organization may use through the organizations its owner is an active admin of (ADR-1907, while the switch `admin_private_accesses` is on) are in this list already, through those organizations, since the owner is an active member of each: nothing is added.
+`shared` also names every subscription of the second program an organization of the caller holds (ADR-1882), its owner the organization.
+A further one of them that no device of the organization opens yet (none announced `model.program_records`) has, with a reading, the states `{usable:false,binding,release:null}`, as a refused subscription has, and is not usable in the summary.
 Each row of `shared` also carries `address` (ADR-1892 §6c, `subscription_address`): the e-mail address sealed for the members of one of the caller's organizations through which the caller sees it, or `missing` with the reason (`admins`, `owner`, `admins_login`, `owner_login`, `outside`, `absent`), exactly one of the two; never a plain address.
 `own_addresses:[{id,kind,version,sealed,due}]` names the addresses stored for each of the caller's own records, the record version they belong to and the organizations where one is due (`own_subscription_address`).
 Of the owner only `owner_id` of an organization share; no name, no address, nothing of other people but the measured percentage |
@@ -5563,6 +5569,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Only while the feature `placed_test_runs` is on; off, a ticket of the kind `run` is `400 request_invalid` but its `close`, and no device state names `run_placements`, so runners run their test runs as before.
     Its answer is `{state: placed, placement_id, device_id, placement_state, duplicate, reason, outcome}` or `{state: unplaced, reason}` (`pending`, `turn`, `busy`, `disk`, `refused`, `ineligible`); it is never granted on its caller, and the run's order, workspace and result pass between the devices on their sockets (§6.2).
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
+    **ML-16** (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer `waiting` of a judgement of the kinds `work` and `ci` adds `held_back` `{reason, short, disk: {need_mib, free_mib}, memory: {need_mib, free_mib}, cores: {need, device}, message}`.
+    It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; a poll before the retry time answers `waiting` without it, and an older runner ignores it.
     A signed device polls a session-owned ticket, refuses its grant or closes it.
     The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.
     The answer `impossible` of WORK-DISK is `{state, reason, need_mib, max_mib, message}`.

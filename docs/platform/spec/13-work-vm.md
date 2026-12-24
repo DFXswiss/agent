@@ -1142,7 +1142,11 @@ machine-id at first boot (cloud-init new instance-id).
   - and adds them to the device counters `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total`
     and `agent_runner_workvm_start_<phase>_seconds_total` (08-monitoring.md section 3).
     `held_back` names what held the
-    start back at its last look in the queue (`turn`, `cpu`, `memory`, `disk`, `slot`; `none`).
+    start back at its last look in the queue (`turn`, `cpu`, `memory`, `disk`, `slot`; `none`), or, for a start the hub
+    admits, the reason the hub named last in `held_back` of its answer `waiting` (`turn`, `busy`, `disk`; its `refused`
+    keeps the reason of the device's own check; ML-16, contracts/changes/ML-16-WORK-START-HELD-BACK.md).
+    While such a start waits, the answer `starting` of `workvm_exec` and `workvm_browse` gives the hub's sentence of
+    `held_back` in place of "Waiting for central VM assignment" (a hub before ML-16 names none).
     A failed start logs
     `start_failed` as before and is not counted.
 - Slow start (owner, 2026-12-03): a request (new or stopped VM) that waited longer than 60 s in the queue logs
