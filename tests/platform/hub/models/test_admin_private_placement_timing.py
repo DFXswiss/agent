@@ -16,16 +16,22 @@ None of the three bounds the sessions it places in one request but the report's 
 `REALISTIC` session per request (`TRIES` requests, each held to `BOUND`) and with a heavy number (`HEAVY_TRIES`
 requests): `PLACEMENT_HEAVY` waiting sessions of one workgroup, `CREDENTIAL_HEAVY` failed tasks of one owner, and the
 report's own bound `WATCH_HEAVY` (`ITEMS_MAX`). The heavy series are printed with the slowest request and the cost per
-session placed, and not asserted: the routes place them inside the request already without the switch, each session
-costs about 25 ms there, so a request of about four sessions or more crosses the bound, and that overrun is recorded as
-the open violation V-PR2397 of `docs/platform/hub-call-inventory` for the owner's decision (bound the sessions per
-request, or hand them to the job that places waiting sessions), as `test_admin_private_access_timing.RELEASED` leaves
-the volume of 5 x 200 candidates to V6, V7 and V33. The access decisions a request leaves for after its answer run on
-the real notification worker (`real_decisions`), drained after each request outside the measure, as production runs
-them. The volume is an estimate, not a reading of production."""
+session placed, and not asserted: the routes place them inside the request already without the switch, so a request of
+a few sessions or more crosses the bound, and that overrun is recorded as the open violation V-PR2397 of
+`docs/platform/hub-call-inventory`, whose repair is its own pull request (V-PR2397), as
+`test_admin_private_access_timing.RELEASED` leaves the volume of 5 x 200 candidates to V6, V7 and V33. The access
+decisions a request leaves for after its answer run on the real notification worker (`real_decisions`), drained after
+each request outside the measure, as production runs them. The volume is an estimate, not a reading of production.
+
+**Before and after (ADR-1191 section 6).** Each route runs twice on the same scene (`SWITCHES`): with the switch
+`admin_private_accesses` on, every placement judged by the one rule, and with it off in the hub's configuration (the
+routes' and the one the hub bound, `agent_hub.scheduler.settings`), where the placement makes exactly the statements it
+made before #2397 and the rule is never read (`_judged` stays empty). The switch-off figures are the figures before the
+change; they are printed beside those with the switch on, and their single-session series is held to `BOUND` as well."""
 
 from __future__ import annotations
 
+import dataclasses
 import secrets
 from collections.abc import Callable, Iterator
 from datetime import timedelta
@@ -33,21 +39,24 @@ from typing import Any
 
 import pytest
 
+from agent_hub.config import HubConfig, load_config
 from agent_hub.contexts import watch
 from agent_hub.crypto import context as crypto
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.features import Switches
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import settings
 from agent_hub.sessions import model_retry
 from tests.platform.hub import statement_budget
-from tests.platform.hub.conftest import HubDatabase, real_decisions
+from tests.platform.hub.conftest import HubDatabase, hub_environ, real_decisions
 from tests.platform.hub.contexts.support import WK
 from tests.platform.hub.contexts.test_pr_links import BODY_KEY
 from tests.platform.hub.contexts.test_pr_watch import KEY, NOTICE
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_admin_private_access import WITHOUT
 from tests.platform.hub.models.test_admin_private_access_timing import (
     ANY_LINE,
     BOUND,
@@ -90,6 +99,29 @@ HIDDEN = timedelta(days=3650)
 """How far `not_before` holds a waiting session back until its request (`scheduler.reschedule` skips it until then)."""
 MODEL_KIND = "anthropic_api_key"
 """The model credential the owner stores (`model_retry.MODEL_KINDS`); the scene's owner holds no primary one."""
+SWITCHES = pytest.mark.parametrize("switches", [None, WITHOUT], ids=["admin-private-on", "admin-private-off"])
+"""Each route with the switch `admin_private_accesses` on (the test hub's switches, `tests/platform/hub/conftest.py`)
+and off in the test hub's configuration (`WITHOUT`): the figures after and before #2397 (module docstring)."""
+
+
+def _on(switches: Switches | None) -> bool:
+    """Whether the test hub runs with the switch on (`SWITCHES`)."""
+    return switches is None
+
+
+@pytest.fixture
+def hub_config(migrated_db: HubDatabase, start_credit: str, switches: Switches | None) -> HubConfig:
+    """The models suites' hub configuration (`tests/platform/hub/billing/conftest.py`) with the feature switches of the
+    test (`SWITCHES`), as `test_admin_private_access.hub_config` builds it: the routes and the configuration the hub
+    binds (`bound`) both read them."""
+    config = load_config(
+        hub_environ(
+            migrated_db,
+            AGENT_HUB_BILLING_START_CREDIT_USD=start_credit,
+            AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY="",
+        )
+    )
+    return config if switches is None else dataclasses.replace(config, features=switches)
 
 
 @pytest.fixture(autouse=True)
@@ -170,13 +202,14 @@ def _series(
         return _hub_each(lambda: call(current[0]), caplog, len(groups), prepared, checked, line=ANY_LINE)
 
 
-def _report(route: str, per_request: int, found: list[tuple[float, float]], readings: int) -> str:
+def _report(route: str, per_request: int, found: list[tuple[float, float]], readings: int, *, on: bool) -> str:
     """The line of one series: the slowest request by the hub's measure, of how many, the cost per session placed."""
     slowest = max(hub for hub, _client in found) * 1000
+    switch = "on" if on else "off"
     return (
-        f"\nE-87 {route} ({per_request} session(s) per request, private organization, a private-only device beside):"
-        f" hub {slowest:.1f} ms (slowest of {len(found)}), {slowest / per_request:.1f} ms per session; readings"
-        f" {readings}; every request hub ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
+        f"\nE-87 {route} (switch {switch}, {per_request} session(s) per request, private organization, a private-only"
+        f" device beside): hub {slowest:.1f} ms (slowest of {len(found)}), {slowest / per_request:.1f} ms per session;"
+        f" readings {readings}; every request hub ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
     )
 
 
@@ -186,18 +219,23 @@ def _measured(
     series: dict[int, list[list[Any]]],
     run: Callable[[list[list[Any]]], list[tuple[float, float]]],
     route: str,
+    *,
+    on: bool,
 ) -> dict[int, list[tuple[float, float]]]:
-    """Each series of `series` (sessions per request: groups) run by `run`, its readings of the rule checked (at least
-    one per session placed, each judging the serving and the private-only device and finding an organization served)
-    and its line printed."""
+    """Each series of `series` (sessions per request: groups) run by `run`, its readings of the rule checked and its
+    line printed: with the switch on at least one reading per session placed, each judging the serving and the
+    private-only device and finding an organization served; with it off none (the statements before #2397)."""
     found: dict[int, list[tuple[float, float]]] = {}
     lines = []
     for per_request, groups in series.items():
         judged.clear()
         found[per_request] = run(groups)
-        assert len(judged) >= per_request * len(groups), (route, per_request, judged)
-        assert _beside_each(trio, judged, exactly=False), (route, per_request, judged)
-        lines.append(_report(route, per_request, found[per_request], len(judged)))
+        if on:
+            assert len(judged) >= per_request * len(groups), (route, per_request, judged)
+            assert _beside_each(trio, judged, exactly=False), (route, per_request, judged)
+        else:
+            assert judged == [], (route, per_request, judged)
+        lines.append(_report(route, per_request, found[per_request], len(judged), on=on))
     print("".join(lines))
     return found
 
@@ -235,17 +273,21 @@ def waiting_sessions(keys: Keys, trio: Trio) -> tuple[Trio, list[tuple[str, str]
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
+@SWITCHES
 def test_a_placement_choice_re_placing_waiting_sessions_of_the_private_organization_is_measured(
     keys: Keys,
     waiting_sessions: tuple[Trio, list[tuple[str, str]]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
+    switches: Switches | None,
 ) -> None:
     """`PUT /v1/tasks/{task}/placement` ("Choose automatically") of a task of the private organization: after its commit
     the request re-places every waiting session of the workgroup (`scheduler.reschedule`, `load.choose_reaching`), each
-    judged by the one rule over the serving and the private-only device. Before each request its group's sessions are
-    released (`not_before` cleared): `REALISTIC` (the task's own session) in `TRIES` requests and `PLACEMENT_HEAVY` in
-    `HEAVY_TRIES`. Each request placed its whole group, every session on the serving device."""
+    judged by the one rule over the serving and the private-only device while the switch is on. Before each request its
+    group's sessions are released (`not_before` cleared): `REALISTIC` (the task's own session) in `TRIES` requests and
+    `PLACEMENT_HEAVY` in `HEAVY_TRIES`. Each request placed its whole group: with the switch on every session on the
+    serving device, with it off on one of the two online devices, as before #2397."""
+    on = _on(switches)
     trio, started = waiting_sessions
     judged = _judged(monkeypatch)
     writer = keys.bill.scene.writer
@@ -264,16 +306,22 @@ def test_a_placement_choice_re_placing_waiting_sessions_of_the_private_organizat
             "SELECT device_id::text, count(*) FROM hub.session WHERE id = ANY(%s::uuid[]) GROUP BY device_id",
             [session for _, session in group],
         )
-        assert found == [(trio.serving.id, len(group))], found
+        if on:
+            assert found == [(trio.serving.id, len(group))], found
+        else:
+            assert {str(device) for device, _ in found} <= set(trio.beside), found
+            assert sum(int(count) for _, count in found) == len(group), found
 
+    route = "PUT /v1/tasks/{task}/placement"
     found = _measured(
         trio,
         judged,
         {REALISTIC: realistic, PLACEMENT_HEAVY: heavy},
         lambda groups: _series(keys, groups, caplog, before=release, call=put, after=placed),
-        "PUT /v1/tasks/{task}/placement",
+        route,
+        on=on,
     )
-    _within(found, "PUT /v1/tasks/{task}/placement")
+    _within(found, f"{route}, switch {'on' if on else 'off'}")
 
 
 @pytest.fixture
@@ -321,17 +369,21 @@ def _model_record(keys: Keys, record: str, version: int) -> dict[str, Any]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
+@SWITCHES
 def test_a_model_credential_continuing_failed_tasks_of_the_private_organization_is_measured(
     keys: Keys,
     failed_tasks: tuple[Trio, list[tuple[str, str]]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
+    switches: Switches | None,
 ) -> None:
     """`PUT /v1/me/credentials/anthropic_api_key` of the owner: in its transaction the hub creates and places the
     attempt of every task of the owner that failed for want of model access (`model_retry.after_credential`,
-    `retry.start`, `load.decide`), each judged by the one rule. Before each request its group's tasks become `failed`:
-    `REALISTIC` in `TRIES` requests and `CREDENTIAL_HEAVY` in `HEAVY_TRIES`; the record is sealed outside the measure.
-    Each request continued its whole group, no attempt on the private-only device."""
+    `retry.start`, `load.decide`), each judged by the one rule while the switch is on. Before each request its group's
+    tasks become `failed`: `REALISTIC` in `TRIES` requests and `CREDENTIAL_HEAVY` in `HEAVY_TRIES`; the record is sealed
+    outside the measure. Each request continued its whole group; with the switch on no attempt on the private-only
+    device."""
+    on = _on(switches)
     trio, started = failed_tasks
     judged = _judged(monkeypatch)
     writer = keys.bill.scene.writer
@@ -361,8 +413,9 @@ def test_a_model_credential_continuing_failed_tasks_of_the_private_organization_
     def continued(group: list[tuple[str, str]]) -> None:
         placed = _newest_on(keys, [task for task, _ in group])
         assert sum(count for _, count in placed) == len(group), placed
-        assert trio.private_only.id not in dict(placed), placed
-        assert "None" not in dict(placed), placed
+        if on:
+            assert trio.private_only.id not in dict(placed), placed
+            assert "None" not in dict(placed), placed
         [(attempts,)] = keys.rows(
             "SELECT count(*) FROM hub.session s JOIN hub.session_transition t ON t.session_id = s.id AND t.seq = 1"
             " WHERE s.task_id = ANY(%s::uuid[]) AND t.reason = %s",
@@ -371,14 +424,16 @@ def test_a_model_credential_continuing_failed_tasks_of_the_private_organization_
         )
         assert attempts == len(group), attempts
 
+    route = "PUT /v1/me/credentials/{kind}"
     found = _measured(
         trio,
         judged,
         {REALISTIC: realistic, CREDENTIAL_HEAVY: heavy},
         lambda groups: _series(keys, groups, caplog, before=failed, call=put, after=continued),
-        "PUT /v1/me/credentials/{kind}",
+        route,
+        on=on,
     )
-    _within(found, "PUT /v1/me/credentials/{kind}")
+    _within(found, f"{route}, switch {'on' if on else 'off'}")
 
 
 def _tag(number: int) -> str:
@@ -436,16 +491,20 @@ def ended_links(keys: Keys, trio: Trio) -> tuple[Trio, list[tuple[str, str]]]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
+@SWITCHES
 def test_a_conflict_report_starting_sessions_of_the_private_organization_is_measured(
     keys: Keys,
     ended_links: tuple[Trio, list[tuple[str, str]]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
+    switches: Switches | None,
 ) -> None:
     """`POST /v1/device/pr-watch` by the private-only device with one conflict item and its notice per link of the
     group: for each the hub starts the task's next main session (`watch._wake`, `_start`, `load.decide`) over the three
-    devices, judged by the one rule. `REALISTIC` item in `TRIES` requests and `WATCH_HEAVY` (`watch.ITEMS_MAX`) in
-    `HEAVY_TRIES`. Every item answered `started`, and no new main session landed on the private-only device."""
+    devices, judged by the one rule while the switch is on. `REALISTIC` item in `TRIES` requests and `WATCH_HEAVY`
+    (`watch.ITEMS_MAX`) in `HEAVY_TRIES`. Every item answered `started`; with the switch on no new main session landed
+    on the private-only device."""
+    on = _on(switches)
     trio, linked = ended_links
     judged = _judged(monkeypatch)
     desk = keys.bill.meter.desk
@@ -482,13 +541,16 @@ def test_a_conflict_report_starting_sessions_of_the_private_organization_is_meas
         assert [item.get("wake") for item in answers[0]["items"]] == ["started"] * len(group), answers[0]
         placed = _newest_on(keys, [task for task, _ in group])
         assert sum(count for _, count in placed) == len(group), placed
-        assert trio.private_only.id not in dict(placed), placed
+        if on:
+            assert trio.private_only.id not in dict(placed), placed
 
+    route = "POST /v1/device/pr-watch"
     found = _measured(
         trio,
         judged,
         {REALISTIC: realistic, WATCH_HEAVY: heavy},
         lambda groups: _series(keys, groups, caplog, before=ticked, call=report, after=started),
-        "POST /v1/device/pr-watch",
+        route,
+        on=on,
     )
-    _within(found, "POST /v1/device/pr-watch")
+    _within(found, f"{route}, switch {'on' if on else 'off'}")

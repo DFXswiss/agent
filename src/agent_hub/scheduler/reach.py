@@ -317,8 +317,9 @@ def admin_subscriptions(
     subscription (`Walk.further`); None when the one rule serves no organization on any of `devices`
     (`agent_hub.subscriptions.shared.admin_orgs_by_device`: an owner who is no admin, a lost admin role, no candidate
     that acts in an admin organization, or every candidate's set withheld by the volume bound) - the session is then
-    judged as one of any organization. The caller asks it only while the switch `admin_private_accesses` of its
-    configuration is on and only for a private organization."""
+    judged as one of any organization. The caller asks it only while the switch `admin_private_accesses` of the
+    configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the decision reads it), never by the
+    configuration of the route or job that places, and only for a private organization."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
     private = str(org)

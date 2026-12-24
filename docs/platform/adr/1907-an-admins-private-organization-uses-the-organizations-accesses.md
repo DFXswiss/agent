@@ -100,7 +100,7 @@ They read the session's own organization; for a session of P they also read the 
   - `POST /v1/device/outbox` with a session transition: the attempt after a capacity refusal (`sessions.retry.start`), the successor of an interrupted session (`transitions._continue`) and the next session after an end (`prompts.carry_over`) (V2);
   - the same route before the locks: the room of a released session's end (`prompts.move_plan`) and of a turn's end with `move_after_turn` (`rebalance.prepare_after_turn`) (V2);
   - `POST /v1/device/work-start`: the plan of a move the admission weighs (`capacity.starts._move`, `room.plan`, V23);
-  - `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` with a model credential of a user: the attempt of each of the owner's tasks that failed for want of model access (`sessions.model_retry.after_credential`, V48 and M54, V-PR2397);
+  - `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` with a model credential of a user: the attempt of each of the owner's tasks that failed for want of model access (`sessions.model_retry.after_credential`, V48 and V-PR2397);
   - `POST /v1/me/telegram/test`: the owner's ended orchestrator session placed again (`monitorops.orchestrator.place`, V42);
   - `POST /v1/device/pr-watch`: a session started for a conflict (`contexts.watch._start`, V17, V-PR2397);
   - `PUT /v1/tasks/{task}/placement`: the waiting sessions of the workgroup placed again after the commit (`scheduler.reschedule`, V-PR2397).
@@ -114,7 +114,11 @@ They read the session's own organization; for a session of P they also read the 
   The figures are in the entries named above, in `tests/platform/hub/models/test_admin_private_access_timing.py` and in `tests/platform/hub/models/test_admin_private_placement_timing.py`.
   A whole placement of such a session took at most 10.6 ms (`load.decide`) and 6.1 ms (`load.elsewhere`) in the first file.
   A route that places several sessions in one request (`model_retry.after_credential`, `contexts.watch`, `scheduler.reschedule`) pays a placement per session, as it pays the placement without the switch, and bounds their number only by the report's items (`contexts.watch.ITEMS_MAX`).
-  Driven in the second file, `PUT /v1/tasks/{task}/placement`, `PUT /v1/me/credentials/{kind}` and `POST /v1/device/pr-watch` cross 100 ms from about four sessions in one request on; that is recorded as the open violation V-PR2397 of the hub-call inventory, whose repair (a bound per request, or the placement after the answer) changes when a caller sees a session placed and is left to the owner.
+  Driven in the second file, `PUT /v1/tasks/{task}/placement`, `PUT /v1/me/credentials/{kind}` and `POST /v1/device/pr-watch` cross 100 ms from about four sessions in one request on; that is recorded as the open violation V-PR2397 of the hub-call inventory.
+  The second file drives each route also with the switch off, where the placement makes exactly the statements before #2397, and V-PR2397 holds the figures before and after (ADR-1191 section 6), develop 6b89102 among them.
+  One session per request, slowest of 20 (develop / switch off / switch on): the placement choice 29.3 / 14.9 / 35.3 ms, the credential write 23.5 / 19.2 / 31.0 ms, the conflict report 28.1 / 15.7 / 32.2 ms.
+  The heavy series cross 100 ms on develop and with the switch off as well (at most 293.3, 259.4 and 1,469.4 ms on develop), so the overrun is older than #2397; in the same run the rule adds about 10 to 14 ms per session placed (22.4, 21.1 and 21.1 against 12.6, 6.8 and 7.9 ms).
+  Its repair is the pull request V-PR2397 names, which places these sessions after the answer.
 - Every reader takes the switch from its own configuration and passes it on: a route the request's (`config.features`), a job the job's, the decision and the placement the configuration the hub bound (`agent_hub.scheduler.settings`, `Facts.admin_on`).
   Without that binding no decision is made and the placement judges as with the switch off; so right after a start the views answer by their configuration and no decision is made before the binding.
 
