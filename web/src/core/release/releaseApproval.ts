@@ -28,7 +28,9 @@ import type { RequestsContext } from '../requests/client';
 import { type Entry, type Listed, openEntry, postSignature, readEntries, signatureEntry } from '../deploy/mailbox';
 import { NS_PROPOSAL, signedData, verifyDeviceSignature, wrapAssertion } from '../deploy/sshsig';
 import type { DeployTarget } from '../deploy/targets';
+import type { Envelope } from '../crypto/request';
 import type { ApprovalKey } from './approvalKeys';
+import { type GithubApproval, githubApprovalOf } from './releaseReview';
 import {
   checkTime,
   parseRelease,
@@ -180,6 +182,8 @@ export interface ApprovalRequest {
   readonly count: number;
   readonly state: ApprovalState;
   readonly mergeRequest: MergeRequest | null;
+  /** The GitHub approval the ordering approval released (ADR-1821 section 7); null without one. */
+  readonly githubApproval: GithubApproval | null;
   /** Why the hub counts fewer approvals than it stored, or why the request is void (for example a key withdrawn
    *  from the target's allowlist after its approval); null when the hub names none. */
   readonly reason: string | null;
@@ -191,6 +195,8 @@ export function approvalOf(value: unknown): ApprovalRequest {
   const { request_id: id, pull, approvals, count, state } = value;
   const merge = value.merge_request ?? null;
   const reason = value.reason ?? null;
+  const github = githubApprovalOf(value.github_approval);
+  if (github === undefined) return invalid();
   if (!(reason === null || (typeof reason === 'string' && /^[a-z_]{1,40}$/.test(reason)))) return invalid();
   if (typeof id !== 'string' || !REQUEST_ID.test(id) || !Number.isSafeInteger(pull) || (pull as number) < 1) {
     return invalid();
@@ -222,6 +228,7 @@ export function approvalOf(value: unknown): ApprovalRequest {
     count: count as number,
     state: state as ApprovalState,
     mergeRequest: merge as MergeRequest | null,
+    githubApproval: github,
     reason: reason as string | null,
   };
 }
@@ -315,14 +322,53 @@ export class SendFailed extends Error {
  *  ADR-1821): the same approval is sent again, its same entry posted to the mailbox first. */
 export const UNDELIVERED = 'signature_undelivered';
 
+/** The reasons of a refused merge request after which the hub takes a new approval of the same release text
+ *  (`agent_hub.release.review.RENEWABLE`, ADR-1821 section 7): only the GitHub approval was missing. */
+export const RENEWABLE: readonly string[] = [
+  'review_not_connected',
+  'review_no_access',
+  'review_refused',
+  'review_stale',
+  'review_invalid',
+  'review_unreachable',
+  'review_facts_missing',
+  'review_unanswered',
+  'approvals_missing',
+];
+
+/** Whether the ordered request may be approved again: its merge request ended for want of the GitHub approval. */
+export const renewable = (request: ApprovalRequest | null): boolean => {
+  const merge = request?.mergeRequest ?? null;
+  return merge !== null && merge.state === 'refused' && merge.reason !== null && RENEWABLE.includes(merge.reason);
+};
+
+/** The key that approves again: one that counts for the request already, so its count stays, else one that does not. */
+export const againKey = (keys: readonly ApprovalKey[], request: ApprovalRequest): ApprovalKey | null => {
+  const unused = unusedKeys(keys, request);
+  return keys.find((key) => !unused.includes(key)) ?? unused[0] ?? null;
+};
+
 /** Sends a kept approval: the sealed entry to the device's mailbox (`POST .../signatures`, skipped once stored), then
  *  the same signature to the hub (`POST release-approvals`). Answers the hub's request; any failure rejects with
  *  `SendFailed` carrying what was stored - after `signature_undelivered` the entry counts as not stored, so the next
- *  send posts the same entry again (the mailbox answers a repeat with its `seq`). */
-export async function send(context: Context, signed: Signed): Promise<ApprovalRequest> {
+ *  send posts the same entry again (the mailbox answers a repeat with its `seq`). `seal` seals the GitHub approval of
+ *  the same act (`releaseReview.sealReview`, null without a central executor), anew on every try: a sealed request is
+ *  valid for minutes only, and the hub releases one for the approval that orders the merge, never a second one. A
+ *  `seal` that fails (the device list does not read, a hub before this purpose) never holds the approval up: it goes
+ *  without the GitHub approval, and `unsealed` tells the page, which says so. */
+export async function send(
+  context: Context,
+  signed: Signed,
+  seal: (signed: Signed) => Promise<Envelope | null> = () => Promise.resolve(null),
+  unsealed: () => void = () => undefined,
+): Promise<ApprovalRequest> {
   let current = signed;
   try {
     if (current.stored === null) current = { ...current, stored: await postSignature(context, current.entry) };
+    const review = await seal(current).catch(() => {
+      unsealed();
+      return null;
+    });
     const { proposal, key, signature } = current;
     const answer = await context.client.request('POST', approvalsPath(current.wg), {
       body: {
@@ -332,6 +378,7 @@ export async function send(context: Context, signed: Signed): Promise<ApprovalRe
         proposal_sig: proposal.sig,
         credential_id: key.credentialId,
         signature,
+        ...(review && { review }),
       },
     });
     const request = approvalOf(isPlainObject(answer) && 'request' in answer ? answer.request : answer);
@@ -342,8 +389,10 @@ export async function send(context: Context, signed: Signed): Promise<ApprovalRe
   }
 }
 
-/** Whether the hub counted the key of a kept approval for its request (then nothing needs to be sent again). */
+/** Whether the hub counted the key of a kept approval for its request (then nothing needs to be sent again). A request
+ *  that may be approved again holds the key of its first approval, so there it did not take this one yet. */
 export const counted = (signed: Signed, request: ApprovalRequest | null): boolean =>
   request !== null &&
   request.requestId === signed.proposal.request.requestId &&
+  !renewable(request) &&
   request.approvals.some((item) => item.fingerprint === signed.key.fingerprint);

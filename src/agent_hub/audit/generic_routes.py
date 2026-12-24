@@ -19,7 +19,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   per second and replaced by the next; who watches is audited as `read.stream.browser`, KOR-44), and
   `POST /v1/device/requests/{id}/picture` (the newest picture of a check for humans of a login, relayed only and
   replaced by the next, at most 80 per login; the `verify` response that follows and the request's transitions are the
-  trace, ADR-100 amendment of 2026-12-12);
+  trace, ADR-100 amendment of 2026-12-12), and
+  `POST /v1/device/requests/{id}/release-review` (the central executor's question whether it may write the GitHub
+  approval of a release, asked every few seconds while it waits; a permission is kept in `hub.release_review`, its
+  own record with every change in `hub.row_history`, and its outcome comes with the response, ADR-1821 section 7);
 * it only marks the caller: joining the community and its read position (`POST /v1/community/join`,
   `PUT /v1/community/read`, KOR-26), and the read time of direct messages (`PUT /v1/direct-messages/read`, ADR-1050;
   a send writes its own `direct_message.send` row); the posts, deletions, keys and moderation write their own
@@ -110,6 +113,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/v1/subscriptions/{id}/addresses"),
         ("POST", "/v1/device/sessions/{session}/browser/live"),
         ("POST", "/v1/device/requests/{id}/picture"),
+        ("POST", "/v1/device/requests/{id}/release-review"),
         ("POST", "/v1/telemetry/ui"),
         ("POST", "/v1/github/webhooks"),
         ("POST", "/v1/device/github-budgets"),
