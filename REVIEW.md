@@ -67,6 +67,7 @@ Each finding names its `class`, the `harm` of a merge blocker and, for a to-do i
 The optional `automerge_class` names the auto-merge class the run confirms (section "The declared class of auto-merge").
 The sealed half is the `summary` of the verdict: the text of the review, each finding with its file and line and what is wrong, the prompt of each lane and the evidence; it names no file content, patch or diff, and the hub never reads it.
 The hub counts the findings per class itself, and a record counts only for exactly its head: a later head, also one that only merged the base or only changed Markdown, gets its own Review 1 and Review 2 records.
+Only a head that changes nothing but screenshot baselines keeps the records of the reviewed head, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
 A refused record stores nothing, and its refusal (`params_invalid`, `review_record=<reason>`) names what to correct: `review_recorded`, `findings_limit`, `harm_missing`, `open_todos_limit`, `review_facts`, `finding`, `stale_head` or `not_reviewer`.
 Members of the organization read the records on the page of the pull request; a visitor without an account reads none.
 

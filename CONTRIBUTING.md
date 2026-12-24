@@ -373,7 +373,9 @@ The review does not change files.
   The one exception is a person's merge order (ADR-1433, next rule): a pull request it covers needs no class.
   - `tests`: every changed file is a test file of the class of the trusted `.github/auto-merge.json` (the acceptance and measurement records of the class `markdown` count as tests); the paths alone decide.
   - The hub never judges the kind of a change: it has no means to recognise the kind of a pull request.
-    The authoring session declares the class in the pull request's text (inside `<details>`), and Review 1 and Review 2 each confirm it at the head with one line `Auto-merge class confirmed: <class>` or report a wrong class as a defect.
+    The authoring session declares the class in the pull request's text (inside `<details>`), and Review 1 and Review 2 each confirm it at the head in the field `automerge_class` of their record or report a wrong class as a defect (`REVIEW.md`, "The declared class of auto-merge").
+    Only where the review stays a comment does the run write one line `Auto-merge class confirmed: <class>` into its comment instead, outside the machine block.
+    While records decide, the hub takes the class only from the counted Review 1 and Review 2 record of exactly the head, never from a comment.
   - `bugfix`: declared with one line `Auto-merge class: bugfix`; the hub checks only that the change holds a test of the class `tests` and a change beside it, and touches no CI, deploy, image, dependency, lock, migration, contract or switch file.
     That the test fails without the fix is judged by both reviews.
   - `feature_off`: declared with `Auto-merge class: feature_off` and one line `Feature flag: <name>` per switch of `src/agent_hub/features.json`; the hub checks only that each named switch exists, that no value of `stg` or `prd` changes against the merge base, that each named switch is off there, and that no CI, deploy, image, dependency, lock or migration file changes.

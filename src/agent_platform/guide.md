@@ -1397,11 +1397,13 @@ A bug fix or a switched feature declares its class in the pull request's text, i
 `src/agent_hub/features.json`.
 In DFXswiss/app a switch is a camelCase name of `src/config/feature-flags.ts` with the values of
 `src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21).
-The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
-`Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
-A review that gives its record with `review.verdict` names the class in the record's `automerge_class`, only when the
-pull request's text declares a class and the review confirms it; while records decide, the hub takes the class only
-from the counted Review 1 and Review 2 record of exactly the head.
+The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class in the field
+`automerge_class` of their record of `review.verdict`, only when the pull request's text declares a class and the
+review confirms it at that head, or report a wrong class as a defect (REVIEW.md, "The declared class of auto-merge").
+Only where the review stays a comment does the run write one line `Auto-merge class confirmed: <class>` into its
+comment instead, outside the machine block.
+While records decide, the hub takes the class only from the counted Review 1 and Review 2 record of exactly the head,
+never from a comment.
 The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
 fix, for a feature the switch exists and no value of `stg` or `prd` changes and it is off there, no CI, deploy,
 dependency or migration file.
