@@ -542,10 +542,10 @@ def test_every_pattern_with_marks_has_a_sample_that_needs_them(monkeypatch: pyte
     monkeypatch.undo()
     never = re.compile("(?!)")
     marked = {"IPV4_MARK": IPV4_VIOLATIONS, "IPV6_MARK": IPV6_VIOLATIONS, "IPV6_INTERNAL_MARK": IPV6_VIOLATIONS}
-    for mark, needing in marked.items():
+    for mark, samples in marked.items():
         monkeypatch.setitem(module, mark, never)
-        assert all(text_findings(sample, code=False) == [] for sample in needing), mark
-        assert all(reference_findings(sample, code=False) for sample in needing), mark
+        assert all(text_findings(sample, code=False) == [] for sample in samples), mark
+        assert all(reference_findings(sample, code=False) for sample in samples), mark
         monkeypatch.undo()
 
 
