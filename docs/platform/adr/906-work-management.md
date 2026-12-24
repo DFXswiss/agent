@@ -380,10 +380,12 @@ the contract changes `contracts/changes/WM-02.md`).
      moves and, a few topics per pass, the distinct statuses each topic's tasks hold (below).
      The job's reconciliation keeps what develop's scan gave for free (invariant 6): it goes round every topic of every
      organization for good, 20 per pass (`moves.reconcile`, `SCAN_TOPICS`), reads the statuses each topic's tasks hold
-     outside every lock (`moves.held`), and records, in a transaction of its own that holds the topic's configuration
-     rows `FOR SHARE` as a step does and waits at most 50 ms for a lock, the move of every one of them the tasks still
-     hold that is no live status of its workflow and that no running or failed move names - so it decides by the
-     configuration as committed, and no write of it commits beside the record; its place is kept in
+     outside every lock, one probe per status of the organization that is no live one of the topic's workflow, each its
+     own statement (`moves.held`: a skip scan would read the dead index entries of every status the tasks left in one
+     statement, which ADR-1191 does not allow beyond 100 ms), and records, in a transaction of its own that holds the
+     topic's configuration rows `FOR SHARE` as a step does and waits at most 50 ms for a lock, the move of every one of
+     them the tasks still hold that is no live status of its workflow and that no running or failed move names - so it
+     decides by the configuration as committed, and no write of it commits beside the record; its place is kept in
      `hub.topic_move_scan` and moves on only past a topic it looked at, so a failed pass or a restart loses no topic,
      and after the last topic it starts again.
      So the job finds a change the previous hub code makes during a rolling deploy (it writes no move), a task written
