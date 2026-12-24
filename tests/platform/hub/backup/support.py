@@ -523,6 +523,11 @@ class Estate:
                 (core_repo, org, now, now),
             ),
             (
+                # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
+                "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",
+                (org, ["dfxswiss/agent", "dfxswiss/other"], now),
+            ),
+            (
                 "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts)"
                 " VALUES (%s, %s, %s, 'develop', %s, %s, 'success', '{\"success\": 2}')",
                 (new_id(), org, core_repo, now, "a" * 40),
@@ -1951,6 +1956,13 @@ class Estate:
                 "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
                 " VALUES (%s, 1, 'tag', %s, %s, %s)",
                 (wg, self.task, self.session, now),
+            ),
+            # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2)
+            (
+                "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at,"
+                " state, github_at, read_at, tried_at) VALUES (%s, 1, %s, %s, 'example-org/repo', 5, 'device', %s, %s,"
+                " 'merged', %s, %s, %s)",
+                (wg, "T" * 42 + "Q", org, self.session, now, now, now, now),
             ),
             # its merge state and a conflict notice that waits for a session (ADR-608)
             (

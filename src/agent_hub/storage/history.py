@@ -680,6 +680,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
         "prompt_withdrawal": (Kept(TASK, ("event_id",)),),
         "pr_link": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2, migration
+        # 20261222193000_pr_link_pull): a member's new name or a new state overwrites the row; a read that only moves
+        # the times of the read or the mark of a claim keeps nothing (bump columns)
+        "pr_link_pull": (Kept(WG, ("wg_id", "epoch", "tag"), bumped=("read_at", "tried_at", "claim_id")),),
         "pr_link_watch": (
             Kept(
                 WG,
@@ -692,7 +696,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "told_at",
                     "told_session_id",
                     # columns a write of the hub (`watch.reader_ended` clears `reason` and `conflict_at`) or a device's
-                    # report overwrites, kept since migration 20261222225014_pr_link_watch_reader (E-66)
+                    # report overwrites, kept since migration 20261222225014_pr_link_watch_reader (E-66); also the
+                    # columns `agent_hub.pulls.linked` clears (ADR-1316 D-2, migration 20261222193000_pr_link_pull,
+                    # the same trigger: whichever of the two ran first)
                     "reason",
                     "conflict_at",
                     "repo_id",
@@ -776,6 +782,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # `core_pull_change` and `core_pull_task` are append-only
         # `reconciled_at` moves with every completed reconciliation (ADR-1490, 20261217214854_core_repo_reconciled)
         "core_repo": (Kept(ORG, ("id",), bumped=("read_at", "reconciled_at")),),
+        # the repositories an organization's installation reaches as GitHub last answered (ADR-1316 D-2, migration
+        # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
+        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)

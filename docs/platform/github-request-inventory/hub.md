@@ -86,6 +86,10 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - **E3:** `Scope.refresh_installed` (the same four jobs) and `InstallationTokens.token` ← `AppWriter._token`, only with a provisioning record `writer=yes`.
 - Amended on 2026-12-22: package S1a (#2090) adds one caller to E2 and E3 each, the job `deliveryledger.compare`: `DfxAppProvider.hook_page` (E2) and `AppHookDeliveries.page`, a subclass of `_AppHttp` (E3), list the deliveries of the App's own webhook with its JWT (`GET /app/hook/deliveries`); no new exit.
   The redelivery (`POST /app/hook/deliveries/{id}/attempts`) comes with S1c.
+- Amended on 2026-12-23: ADR-1316 D-2 (#2217) adds the job `pulls.linked` as a caller of the reader client (E1 or E2) and of `Scope.refresh_installed` (E2 or E3); no new exit.
+  `read_pass` → `read_repo` sends `POST /graphql` with the `state` and `updatedAt` of at most 50 named pull requests of one repository (`linked.query`), at most 5 such queries per 60 s pass and only while the reader client's guard is `ok`.
+  A pull request is due again after `RECHECK_OPEN_S` (600 s), a closed one after `RECHECK_CLOSED_S` (6 h), a merged one never; about 300 points per hour at most.
+  A `pull_request` delivery writes the same state at once (`linked.from_delivery`), so the read is the reconciliation behind the deliveries.
 - Amended on 2026-12-23: #2319 adds one caller to E2, the job `pulls.page_link` (`agent_hub.pulls.page_link.TextWriter`), behind the switch `pull_page_link`.
   With the role `coordinator` and the operation `pull.text` it reads one pull request (`GET /repos/{o}/{r}/pulls/{n}`) right before it writes its text with the page line first.
   The write is `PATCH /repos/{o}/{r}/pulls/{n}` with exactly the field `body` (`provider.TEXT_ONLY`).

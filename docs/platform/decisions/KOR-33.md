@@ -215,6 +215,8 @@ only" and "every line must be complete JSON"; the runner accepts archives with a
    column.
    (Since ADR-650 `hub.pr_involvement` is another such table, allowed for the same reason: the same opaque tag with
    a task, session, role and time.)
+   Amended by ADR-1316 D-2 (2026-12-22, ADR-014 amendment): the guard also allows `hub.pr_link_pull`, the one named
+   exception that keeps a tag's repository and number in the clear (no path, URL or title column).
 10. Review 1 decision 6: a chunk refused for a quota writes the hub audit row `session.context_refused {reason,
     scope, limit, used, requested}` (actor the device, result `denied`) in a transaction of its own after the refused
     one was rolled back; every refusal is one row (a runner keeps its local copy and does not retry a `413`).
