@@ -4,7 +4,9 @@ of the pass before), each in a transaction of its own (`store.step`), so it hold
 one decision (ADR-1191 section 3). A new job is told to the device of the task's newest main session after the
 commit (the hint `notice_now`, ADR-1316 P4); the device fetches it with `GET /v1/device/notices`. A job no session can
 take starts a main session (`store.wake`), whose placement hints go out after the same commit. A task whose
-decision fails is logged with its ID and its transaction rolled back; the pass goes on with the next task.
+decision fails is logged with its ID and its transaction rolled back; the pass goes on with the next task. While the hub
+leads every pull request (switch `hub_leads_pulls`), a pass first switches the mode on for the tasks whose open pull
+requests nobody leads (`enrol`), so the same pass decides them.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from agent_hub.jobs import Job
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 
-from . import store, writes
+from . import enrol, store, writes
 
 LOG = logging.getLogger("agent_hub.coordinator")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -32,6 +34,8 @@ at the first task."""
 def sweep(context: Any) -> int:
     """One pass (module docstring); the number of devices told of a new job."""
     now = context.clock()
+    if store.leads(context.config.features):
+        enrol.enrol(context)
     with transaction(context.pool) as connection:
         tasks = store.candidates(connection, SWEEP_LIMIT, _after[0])
     _after[0] = tasks[-1] if tasks else store.FIRST
