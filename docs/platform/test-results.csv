@@ -44,7 +44,7 @@ hub/contexts: pull request links and people,2026-12-24T13:41:48Z,393.597,4,fail
 hub/contexts: pull request watch,2026-12-24T13:40:12Z,291.630,4,fail
 hub/coordinator,2026-12-24T14:05:52Z,706.602,4,fail
 hub/core,2026-12-24T13:45:57Z,676.211,4,fail
-hub/credentials,2026-12-24T19:44:31Z,101.740,1,pass
+hub/credentials,2026-12-24T22:19:24Z,49.608,2,pass
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass
 hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
@@ -66,7 +66,7 @@ hub/merging: merge managers,2026-12-24T14:01:21Z,49.466,4,fail
 hub/messages,2026-12-24T13:34:17Z,207.281,4,fail
 hub/milestones and modes,2026-12-24T13:34:43Z,281.641,4,fail
 hub/models,2026-12-24T13:55:44Z,460.649,4,fail
-hub/models: access,2026-12-24T14:04:18Z,240.805,4,fail
+hub/models: access,2026-12-24T22:17:38Z,116.420,2,pass
 hub/models: organization programs,2026-12-24T21:59:56Z,303.119,2,pass
 hub/models: private admin access,2026-12-24T19:40:08Z,213.038,1,pass
 hub/models: program limits and quotas,2026-12-24T13:49:48Z,441.396,4,fail
@@ -94,7 +94,7 @@ hub/pulls,2026-12-24T13:34:30Z,158.982,4,fail
 hub/pulls: open counts and age filter,2026-12-24T13:45:13Z,231.272,4,fail
 hub/pulls: routes,2026-12-24T13:54:04Z,484.821,4,fail
 hub/records,2026-12-24T13:50:46Z,150.900,4,fail
-hub/requests,2026-12-24T19:43:24Z,95.958,1,pass
+hub/requests,2026-12-24T22:20:02Z,47.193,2,pass
 hub/scheduler,2026-12-24T13:40:12Z,155.284,4,fail
 hub/scheduler: occupancy,2026-12-24T14:27:25Z,138.125,4,fail
 hub/scheduler: placement and reach,2026-12-24T13:49:48Z,230.101,4,fail
