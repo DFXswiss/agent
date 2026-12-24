@@ -23,9 +23,9 @@ working mode's job and a ping, `prompts.wake.wake_vm`; the auto-fix, the obligat
 continuations after a rate limit or a credit stop, a Telegram wake) - so the entry must name it at rest as well.
 
 The statement is driven from the open pull requests, not from the sessions (ADR-1191): it reads the open pull requests
-with a responsible task in the listed core repositories of the listed sessions' organizations (the core repositories
-of an organization, then their open pull requests by the partial indexes of `state = 'open'`), and `of_tasks` keeps
-those whose task is listed. Only a session of the core organization links a pull request
+with a responsible task in the coordinated core repositories of the listed sessions' organizations (the core
+repositories of an organization, then their open pull requests by the partial indexes of `state = 'open'`), and
+`of_tasks` keeps those whose task is listed. Only a session of the core organization links a pull request
 (`agent_hub.pulls.tasks.check_pull`), and a title names a task of the pull request's organization, so a pull
 request's responsible task is always a task of its repository's organization and no pull request of a listed task is
 left out. Its cost follows the open pull requests of those organizations - hundreds - not the listed sessions: reading
@@ -46,12 +46,14 @@ MAX_REPOS = 100
 OPEN_PULL_REPOS = (
     "SELECT p.responsible_task::text, r.full_name FROM hub.core_repo r"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.state = 'open'"
-    " WHERE r.org_id = ANY(%s::uuid[]) AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL"
+    " WHERE r.org_id = ANY(%s::uuid[]) AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND p.responsible_task IS NOT NULL"
 )
-"""The responsible task and repository of each open pull request with one in the listed core repositories of the
-organizations (module docstring); a repository removed from the core list keeps its open rows, which nothing reads any
-more, so it names nothing, like the other reads of open pull requests (`agent_hub.openpulls.store`)."""
+"""The responsible task and repository of each open pull request with one in the listed, coordinated core repositories
+of the organizations (module docstring). A repository removed from the core list keeps its open rows, which nothing
+reads any more, and one the hub reads only for the overview (`coordinated` false) takes no part in coordination and its
+task links (ADR-1516 section 2): neither names anything, like the other reads of a task's open pull requests
+(`agent_hub.openpulls.store`, `agent_hub.prflow.store`)."""
 
 
 def of_tasks(connection: Connection, orgs: Iterable[str], tasks: Iterable[str]) -> dict[str, list[str]]:

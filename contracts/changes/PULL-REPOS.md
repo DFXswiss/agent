@@ -14,6 +14,7 @@ Producer: the hub; consumer: the runner.
 - The hub reads it in one statement driven from the open core pull requests of the listed sessions' organizations (`agent_hub.sessions.pull_repos.of_tasks`), so its cost follows their number, not the number of sessions.
 - It lists the repositories, `owner/name` in lower case, of the open core pull requests whose responsible task is the session's task (`agent_hub.sessions.pull_repos`, ADR-1137 section 6), sorted, at most 100.
 - A pull request of another task, a merged or closed one and one of a repository outside the core list name nothing.
+- Only the listed, coordinated core repositories count: one removed from the core list, and one the hub reads only for the overview (`coordinated` false, ADR-1516 section 2), are outside it, like for the other reads of a task's open pull requests.
 - An older runner reads past the field, so its new VMs' guests still tell such a session to open a pull request its task has: runner raise `PR-2444` (rule E-89).
 - Fixture: `fixtures/api/device-state.response/valid/pull-repos.json`, `invalid/pull-repos-empty.json`.
 

@@ -147,14 +147,19 @@ def test_the_read_is_driven_from_the_open_pull_requests_of_the_organizations(wor
 
 
 def test_an_open_pull_request_of_a_repository_off_the_core_list_names_nothing(world: World, fleet: Fleet) -> None:
-    """A repository removed from the core list keeps its open rows, which nothing reads any more: it names nothing
-    (contracts/changes/PULL-REPOS.md), like the other reads of open pull requests."""
+    """A repository removed from the core list keeps its open rows, which nothing reads any more, and one the hub reads
+    only for the overview (`coordinated` false, ADR-1516 section 2) takes no part in coordination: neither names
+    anything (contracts/changes/PULL-REPOS.md), like the other reads of a task's open pull requests."""
     desk = org_desk(world)
     task, main = desk.started()
     api, old = repo(desk, "example-org/api"), repo(desk, "example-org/old")
-    for number, repo_id in ((1, api), (2, old)):
+    overview = repo(desk, "example-org/overview")
+    for number, repo_id in ((1, api), (2, old), (3, overview)):
         pull(desk, repo_id, number)
         link(desk, repo_id, number, task, "created")
+    named = ["example-org/api", "example-org/old", "example-org/overview"]
+    assert entries(fleet, desk)[main]["pull_repos"] == named
+    desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", overview)
     assert entries(fleet, desk)[main]["pull_repos"] == ["example-org/api", "example-org/old"]
     desk.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", desk.hub.clock(), old)
     assert entries(fleet, desk)[main]["pull_repos"] == ["example-org/api"]
