@@ -2461,7 +2461,6 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
   - Right: org:admin
   - Body / response: `{items?:[{task_id, number}]}` (at most 2000) → `{keys: {topic_id, started_by, started_at, adopted}}`: starts the topic's keys once (`409 conflict`, `detail.reason` `started`, for a second start);
     every task of the topic, in every workgroup, gets a number - first the named ones with theirs (each a task of the topic the admin reads, each task and number once, else `400` at the item and nothing is written), then the others by creation from the highest named number on.
-    A number an ended key of the topic in the organization holds already (a key the repair of hub migration `20261223193552_topic_per_org` ended) is never given again: naming it is `400` at the item's number, and the others are numbered after the highest such number as well.
     A number is 1 to 999999999 (`task_key_number`; above it `400` at the item); a start whose numbers would pass 999999999 - the highest named number plus the topic's other tasks - is `409 conflict` with `detail.reason` `keys_exhausted` and writes nothing.
     It names no last number
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`
