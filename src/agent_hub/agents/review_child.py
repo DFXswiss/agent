@@ -286,6 +286,9 @@ def _access(
         if now is None or not review2_fallback.quota_used_up(
             connection, owner_ref=holder, keys=keys, family=family, model=model, now=now
         ):
+            if primary is None and more:  # without a clock no limit is judged, but only a further record is there
+                assert subscription is not None
+                return replace(subscription, needs=PROGRAM_RECORDS), None
             return subscription, None
     if key:
         return api_key, None

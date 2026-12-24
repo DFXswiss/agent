@@ -456,7 +456,8 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 1. **The device feature.**
    A runner that keeps the organization's records by ID announces `model.program_records` (`features.PROGRAM_RECORDS`); no runner announces it yet.
    The hub orders a further record only to a session on such a device (`Facts.takes_further`), and a view or a reviewer counts one only while an active device assigned to a workgroup of the organization announced it (`shared.takes_further`).
-   On every other device the decision runs the statements and parameters it ran before, so an organization with one record gets exactly the orders it got.
+   On every other device the decision judges the primary record alone by the functions it used before, so an organization with one record gets exactly the orders it got.
+   Only two reads are added there: the session's facts read whether the device announced the feature (one more column of `access.SESSION`), and a view or a review request asks `shared.takes_further`.
 2. **The choice** (`access.org_program_steps`, `_ranked_steps`).
    A lone primary record is judged as before (`_record_step`).
    An organization that holds a further record has each of them judged by its own limits, its own newest reading and its own need of a login; the marks under the organization's family key count for the primary one alone.

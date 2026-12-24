@@ -30,6 +30,7 @@ from tests.platform.hub.models.test_admin_private_access import (
     ON,
     _counted,
     _fillers,
+    _obeying,
     _pass,
     _pinned_session,
     _program_offered,
@@ -104,7 +105,8 @@ def _needs_login(keys: Keys, record: str) -> None:
     now = _desk(keys).hub.clock()
     keys.execute(
         "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
-        " SELECT id, owner_id, 'token_refused', 'manual', %s, %s, %s FROM hub.credential WHERE id = %s",
+        " SELECT id, owner_id, 'token_refused', 'manual', %s, GREATEST(updated_at, %s), %s FROM hub.credential"
+        " WHERE id = %s",
         now, now, keys.device.id, record,
     )  # fmt: skip
 
@@ -297,7 +299,7 @@ def test_a_running_session_keeps_its_record_while_it_is_usable(keys: Keys) -> No
     _mark(keys, primary)
     _again(keys, session)
     assert _order(keys, session)[:3] == ("subscription", "shared", further)
-    keys.execute("DELETE FROM hub.access_limit WHERE access_key = %s", primary)
+    keys.execute("UPDATE hub.access_limit SET ended_at = at WHERE access_key = %s", primary)
     _again(keys, session)
     assert _order(keys, session)[:3] == ("subscription", "shared", further)
 
@@ -461,6 +463,7 @@ def test_a_pass_reads_the_records_of_an_admins_organization_once(keys: Keys, mon
     two locks taken once, and the second session counts the first one's placement."""
     private, primary, first = _program_scene(keys)
     further = _further(keys, keys.org)
+    _obeying(keys)  # only an order a runner carries out is a placement that counts
     _announce(keys, keys.device)
     second = _pinned_session(keys, org_id=private)
     read: list[str] = []
