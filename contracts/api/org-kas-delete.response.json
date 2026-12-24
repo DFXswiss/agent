@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-kas-delete.response.json",
+  "title": "DELETE /v1/orgs/{org}/kas response",
+  "description": "The organization's KAS login is removed (audit credential.delete with owner_kind org); 404 not_found without one.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

@@ -1,6 +1,6 @@
 // The merge grants of a workgroup and the merge freeze of its organization (ADR-1660 sections 1 and 6;
 // contracts/changes/HUB-MERGE-REQUESTS.md): a section of the workgroup's settings, shown only while the hub has the
-// switch `merge_requests` on. Every reader sees who may ask the hub to merge which repository into which base, and
+// switch `merge_requests` on. Every reader sees whose word lets the hub merge which repository into which base, and
 // whether merges are frozen; nothing is granted by a role or by GitHub.
 //
 // Setting and revoking a grant and freezing merges is the right of a merge manager of the organization, a dedicated

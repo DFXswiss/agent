@@ -124,6 +124,9 @@ export const LIST_IDS = [
   'subscriptions.org-waiting',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // the organizations whose KAS login the user manages (ADR-418 as amended on 2026-12-23; one per organization the
+  // user is an active admin of, `/v1/me` names at most 1000)
+  'settings.kas',
   // the full list of the page "Monitors" (ADR-940 P4, at most 100)
   'monitors',
   // the cost monitoring (ADR-1010): every person of the period, the tasks of one person, every task of the period
