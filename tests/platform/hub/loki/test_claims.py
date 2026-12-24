@@ -218,11 +218,9 @@ def test_the_desired_state_asks_for_claims_only_with_a_login_and_a_runner_of_mov
     assert seen == ([("device", "capacity.move")] if login else [])
 
 
-WAITING = (
-    "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database()"
-    " AND wait_event_type = 'Lock' AND pid <> pg_catalog.pg_backend_pid()"
-)
-"""The backends of this database that wait for a lock."""
+WAITING = "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE %s = ANY(pg_catalog.pg_blocking_pids(pid))"
+"""The backends that wait for a lock the given backend holds (the test's writer): only the claim can, so no unrelated
+waiter of the database lets the writer go on early."""
 
 
 def test_a_claim_never_waits_for_a_session_row_under_the_audit_lock(logs: Logs, store: LogStore) -> None:
@@ -232,7 +230,7 @@ def test_a_claim_never_waits_for_a_session_row_under_the_audit_lock(logs: Logs, 
     the cycle (`DeadlockDetected`, the claim answered `500`). Now the claim finds the row held and answers `busy` at
     once, the transition takes the audit lock without waiting, and the same claim is granted after its commit. The
     order of the steps never depends on timing: the transition takes the audit lock only once the claim answered or
-    waits for a lock, so a regression deadlocks on every run."""
+    waits for a lock the transition holds, so a regression deadlocks on every run."""
     from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
     from agent_hub.sessions import taskstate  # noqa: PLC0415
 
@@ -248,7 +246,8 @@ def test_a_claim_never_waits_for_a_session_row_under_the_audit_lock(logs: Logs, 
             writer.execute(f"SELECT id FROM hub.session WHERE id = %s {taskstate.ROW_LOCK}", (remote,))
             claiming = worker.submit(claim, logs, remote, other, 1)
             deadline = time.monotonic() + 10
-            while not claiming.done() and logs.desk.rows(WAITING) == [(0,)] and time.monotonic() < deadline:
+            held = writer.info.backend_pid
+            while not claiming.done() and logs.desk.rows(WAITING, held) == [(0,)] and time.monotonic() < deadline:
                 time.sleep(0.02)
             try:
                 writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
