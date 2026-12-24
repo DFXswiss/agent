@@ -58,6 +58,7 @@ from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy as merging_policy
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
+from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
 from agent_hub.prflow import ready_writer
 from agent_hub.registry import (
@@ -139,12 +140,15 @@ def _configure_registries(config: HubConfig) -> None:
     scheduler_occupancy.bind(config.features)
     # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)
     event_store.configure(config.features.off_kinds())
-    # the sections of `GET /v1/device/state` and the fields of its `decisions` and of its sessions (ADR-820): the first
-    # device state of a process discovered the last two by walking every area, about 3 ms on one core of its cold
-    # first request (V1 of docs/platform/hub-call-inventory/V1.md, ADR-1191)
+    # the sections of `GET /v1/device/state` (30 modules, about 9.4 ms on one CPU), the fields of its `decisions` and of
+    # its sessions (ADR-820, about 3 ms) and the budget check of the operation protocol (about 1.4 ms) are read by the
+    # device calls: discovered here, so that the first device calls of a process discover none of them (V1 of
+    # docs/platform/hub-call-inventory/V1.md, ADR-1191); the outbox chains are discovered with the routers
+    # (`agent_hub.outbox.routes`)
     device_state.configure()
     device_decisions.configure(DECISION_FIELDS)
     device_decisions.configure(SESSION_DECISION_FIELDS)
+    operation_limits.configure()
 
 
 def freeze_start_heap() -> None:

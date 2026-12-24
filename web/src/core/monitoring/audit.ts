@@ -222,6 +222,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'pr.involved',
   'pr.linked',
   'pr.merge_request',
+  'pr.named',
   'pr.outcome',
   'pr.release_approval',
   'pr.same',

@@ -190,9 +190,11 @@ class Reader:
             await scope.judge_due(context, self.app)
             # last the pull requests outside the core repositories, while the hub acts for them (switch
             # `pull_records_outside_hub`, `agent_hub.records.outside_read`); off, it reads nothing
-            from agent_hub.records import outside_read  # noqa: PLC0415 - it imports auto-merge's rules
+            from agent_hub.records import outside_merge, outside_read  # noqa: PLC0415 - they import auto-merge's rules
 
             await outside_read.read_due(context, self._outside(context), self.scope)
+            # and the facts of auto-merge of those ready for the hub's merge (`agent_hub.records.outside_merge`)
+            await outside_merge.build_due(context, self._outside(context), self.scope)
         except Held:
             self.was_held = True
             self.reconciling.clear()  # a pass ended by a hold marks no reconciliation complete

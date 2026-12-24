@@ -7034,7 +7034,7 @@
       }
     },
     "pr_untold": {
-      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, the hub's reader that does not keep the repository of the link's covered pull request current with its cause as read, a named pull request of a covered repository that the hub's records do not tie to the watching task (untied, read by no device), no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
+      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, the hub's reader that does not keep the repository of the link's covered pull request current with its cause as read, a named pull request of a covered repository that the hub's records do not tie to the watching task (untied, read by no device), no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task - except a closed task's link whose named pull request the hub's own read could not read (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): reason reader with the cause as read, since the last report that read the link or its creation",
       "anyOf": [
         {
           "type": "object",
@@ -7082,7 +7082,7 @@
             },
             "read": {
               "$ref": "#/$defs/auto_merge_read_detail",
-              "description": "ADR-1316 P3 and section 4: only with the reason reader - why the hub's reader does not keep the repository of the link's covered pull request current (its App missing or refused, its guard's hold, or its newest failed read with GitHub's code, status, message and the points remaining), source hub"
+              "description": "ADR-1316 P3 and section 4: only with the reason reader - why the hub's reader does not keep the repository of the link's covered pull request current (its App missing or refused, its guard's hold, or its newest failed read with GitHub's code, status, message and the points remaining), source hub; for a closed task's link (ADR-1316 D-2) the hub's own read of its named pull request: the App client's code as the reader records it (invalid_answer also for an answer of another form), not_installed, not_configured without an App, failed before GitHub named the installation's repositories once, or rate_limited (also a hold of the budget, with reset_at), at the time of that read"
             }
           },
           "required": [
@@ -11742,7 +11742,8 @@
             "auto_merge",
             "merge_order",
             "coordinator",
-            "release"
+            "release",
+            "records_outside"
           ]
         },
         "grant_id": {
