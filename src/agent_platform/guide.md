@@ -1327,6 +1327,19 @@ agent-platform pr merge <owner>/<name>#<n>                          # merge now:
 agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending, unclear, ended
 ```
 
+**Start heavy checks** (docs/platform/pull-request-records.md, "The comments end"): `pr ci-start` starts the checks of exactly one head as the comment `/agent-ci run <head sha> [<check> ...]` does - every heavy check of the base's `.agent/ci.json`, or each `--check`, light or heavy.
+It exists only while the hub has the switch `ci_start_action` on; otherwise the command ends `hub_refused` with `ci_start_action_off`, and the comment is the only way.
+The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `not_the_head`, `review1_missing`, `duplicate`).
+The CI controller takes the start on its next poll, at most once.
+`pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
+`--before` with the page's `next` shows older ones.
+Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
+
+```
+agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <name>   # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
+agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
+```
+
 ```
 agent-platform merge target <owner>/<name>#<n> --wg <wg_id>          # base, head, state, draft as the hub keeps them: what you confirm
 agent-platform merge request <owner>/<name>#<n> --wg <wg_id> --base develop --head <sha>   # the full head sha; --release for staging or main; --key <key> repeats a request
@@ -2442,6 +2455,7 @@ agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # u
 agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own login of the second program
 agent-platform subscriptions transfer --org <org_id> --program   # move it to the organization, no new login
 agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
+agent-platform subscriptions addresses [--org <org_id>]          # store the subscriptions' addresses for the members
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage

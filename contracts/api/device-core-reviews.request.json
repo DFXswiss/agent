@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-core-reviews.request.json",
+  "title": "GET /v1/device/core-reviews/{owner}/{name}/{head} request",
+  "description": "query parameters: number, the pull request whose review facts of the head are asked for (optional; without it the hub answers for the one pull request of the repository whose current head is head)",
+  "type": "object",
+  "properties": {
+    "number": {
+      "$ref": "../common.json#/$defs/pull_number"
+    }
+  },
+  "additionalProperties": false
+}

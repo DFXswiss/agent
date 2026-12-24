@@ -13,7 +13,8 @@ reviewed head, the touched files and the open findings; Review 2 stays a full re
   goes on after the last task it looked at.
 - **Findings** (`findings`): the review comments with defects on other heads of the pull request since that Review 1,
   newest first, at most `FINDINGS_MAX` - a Review 2 that found defects, or a record a person posted; Review 1 posts only
-  clean records, so its findings went to the session in the review job and are fixed in the head.
+  clean records, so its findings went to the session in the review job and are fixed in the head. Only rows with a
+  comment ID count: a review row whose source is a review record (pull request records) names no comment.
 - **Judged** (`judge`), with the hub's read-only App (ADR-1137): three comparisons, read without the ETag cache
   (`GitHubApp.rest` `keep` false, E-67) - the interdiff (`compare/{reviewed}...{head}`) and the own diff of each head
   against the base branch (`compare/{base}...{sha}`, which names its merge base). The touched files are the files of
@@ -69,8 +70,11 @@ _DUE = (
 )
 _FINDINGS = (
     "SELECT comment_id FROM hub.core_review WHERE repo_id = %s AND number = %s AND result = 'defects'"
-    " AND head_sha IS DISTINCT FROM %s AND at >= %s ORDER BY at DESC, comment_id DESC LIMIT %s"
+    " AND comment_id IS NOT NULL AND head_sha IS DISTINCT FROM %s AND at >= %s"
+    " ORDER BY at DESC, comment_id DESC LIMIT %s"
 )
+"""The review comments with defects (module docstring, "Findings"): rows with a comment ID only - a row with a review
+record as its source (`hub.core_review.record_id`, pull request records) names no comment."""
 
 
 @dataclass(frozen=True)

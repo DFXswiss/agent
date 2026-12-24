@@ -24,18 +24,29 @@ closed).
   would give unknown.
 - `web_facts(params)`: the facts of a `web.request` (`label_names.adds_ci_text`); it never carries a Review 1.
 - `hub_takes_facts(desired)`: the hub takes `label_ci` (`limits.api` 2); an older hub refuses the unknown field.
+
+**Review 1 from the records** (docs/platform/pull-request-records.md, switch `records_decide`): before the comments,
+`read_facts` reads the hub's review facts of the current head (`reviews`, `review_records.read`). While the hub
+answers that the review records decide for the repository, `review1` is the hub's count of a defect-free Review 1
+record of exactly that head and no comment is read; a read of the hub that failed leaves `review1` unknown, so the
+hub's check refuses, and the message names the failed read (`_records_reason`). While the hub answers that the comments
+decide, the comments are read as above. The registration and the hub's check H3a stay as they are.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from agent_cli.a38_review import REVIEW_BEGIN, parse_review_block
+from agent_runner.github import review_records
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.label_names import adds_ci_text, has_ci
+
+ReviewFacts = Callable[[str, str, int], Awaitable[review_records.Reviews]]
+"""Reads the hub's review facts of `(repository, head, number)` (`review_records.read` with the runner's context)."""
 
 LABEL_TYPES = ("github.create_issue", "github.update_issue", "github.update_pull_request")
 """Every `github.*` operation type that sets labels (a test compares them with the contracts)."""
@@ -81,6 +92,10 @@ class Facts:
     head: str | None = field(default=None, compare=False)
     reviewed: tuple[str, ...] | None = field(default=None, compare=False)
     unwritable: bool = field(default=False, compare=False)
+    records: bool = field(default=False, compare=False)
+    """The review records decide for the repository: `review1` is the hub's answer (`review_records`)."""
+    unread: str | None = field(default=None, compare=False)
+    """Why the hub's review facts did not read while the records may decide (`review_records.Reviews.unread`)."""
 
     def registration(self) -> dict[str, bool | None]:
         """`label_ci` of the registration (`contracts/api/device-operations.request.json`)."""
@@ -89,7 +104,8 @@ class Facts:
     def detail(self) -> dict[str, Any]:
         """The facts behind a refusal, kept in the pre-check data (`DETAIL`) for its message."""
         reviewed = None if self.reviewed is None else list(self.reviewed)
-        return {"head": self.head, "reviewed": reviewed, "unwritable": self.unwritable}
+        found = {"head": self.head, "reviewed": reviewed, "unwritable": self.unwritable}
+        return {**found, "records": self.records, "unread": self.unread} if self.records else found
 
 
 # -- Review 1, as the gate reads it ------------------------------------------------------------------------------
@@ -179,11 +195,19 @@ async def _reviews(
 
 
 async def read_facts(
-    client: GitHubClient, repo: str, number: int, kind: str, *, pull: Mapping[str, Any] | None = None
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    kind: str,
+    *,
+    pull: Mapping[str, Any] | None = None,
+    reviews: ReviewFacts | None = None,
 ) -> Facts:
     """The facts of an update (`kind`: `github.update_pull_request` or `github.update_issue`) whose labels name `ci`
     (module docstring); what does not read stays unknown. `pull`: GitHub's answer of the pull request the same
-    pre-check read already (`text_gate._pull_of`, ADR-2032 pull request B), taken instead of reading it again."""
+    pre-check read already (`text_gate._pull_of`, ADR-2032 pull request B), taken instead of reading it again.
+    `reviews`: the hub's review facts of a head (`review_records.read` with the runner's context; module docstring,
+    "Review 1 from the records"); None: the comments."""
     is_pull = kind == "github.update_pull_request"
     path = f"/repos/{repo}/pulls/{number}" if is_pull else f"/repos/{repo}/issues/{number}"
     try:
@@ -200,6 +224,18 @@ async def read_facts(
     head = found.get("sha") if isinstance(found, Mapping) else None
     if not isinstance(head, str) or SHA.fullmatch(head) is None:
         return Facts(requested=True, present=False)
+    return await _head_facts(client, (repo, number, head), reviews)
+
+
+async def _head_facts(client: GitHubClient, pull: tuple[str, int, str], reviews: ReviewFacts | None) -> Facts:
+    """The facts of the current head `head` of the pull request `(repo, number, head)` without `ci`: from the hub's
+    count of the head's Review 1 record while the records decide (a read that failed leaves `review1` unknown, and the
+    hub refuses), else from the comments."""
+    repo, number, head = pull
+    hub = review_records.COMMENTS if reviews is None else await reviews(repo, head, number)
+    if hub.records:
+        review1 = None if hub.unread is not None else hub.clean(1)
+        return Facts(requested=True, present=False, review1=review1, head=head, records=True, unread=hub.unread)
     review1, reviewed, unwritable = await _reviews(client, repo, number, head)
     return Facts(requested=True, present=False, review1=review1, head=head, reviewed=reviewed, unwritable=unwritable)
 
@@ -209,6 +245,26 @@ RULE = (
     " an issue (ADR-983); the platform sets it itself right before it posts a defect-free Review 1 comment on a draft"
     " (ADR-1145)."
 )
+RECORDS_RULE = (
+    " While the review records decide, the label ci is added to a pull request only once the hub counts a defect-free"
+    " Review 1 record of its current head (docs/platform/pull-request-records.md), never to an issue (ADR-983)."
+)
+
+
+def _records_reason(repo: object, number: object, head: object, unread: object) -> str:
+    """The missing fact while the review records decide (`Facts.records`): the hub's facts did not read, or the hub
+    counts no defect-free Review 1 record of the current head."""
+    short = head[:12] if isinstance(head, str) else "unknown"
+    if isinstance(unread, str):
+        return (
+            f"the review records decide for {repo}, and the review records of the current head {short} of pull request"
+            f" {repo}#{number} could not be read: {unread}. Try again when the hub answers."
+        )
+    return (
+        f"the review records decide for {repo}, and the hub counts no defect-free Review 1 record of the current head"
+        f" {short} of pull request {repo}#{number}; a review comment without a record counts for nothing. Give"
+        " Review 1 for the current head with review.verdict and its record."
+    )
 
 
 def _short(heads: object) -> str:
@@ -230,6 +286,8 @@ def message(op_type: str, facts: object, detail: object, repo: object, number: o
         reason = f"issue {repo}#{number} does not carry ci, and the platform never adds ci to an issue."
     elif known.get("present") is None:
         reason = f"pull request {repo}#{number} could not be read at GitHub, so its labels and head are unknown."
+    elif more.get("records") is True:
+        reason = _records_reason(repo, number, head, more.get("unread"))
     elif known.get("review1") is None:
         reason = (
             f"the comments of pull request {repo}#{number} could not be read at GitHub, so its Review 1 is unknown."
@@ -252,7 +310,7 @@ def message(op_type: str, facts: object, detail: object, repo: object, number: o
             f"pull request {repo}#{number} has no defect-free Review 1 comment of a poster with write access for its"
             f" current head {head[:12]}. Post Review 1 for the current head."
         )
-    text = "Label ci not added: " + reason + RULE
+    text = "Label ci not added: " + reason + (RECORDS_RULE if more.get("records") is True else RULE)
     text = "".join(char if " " <= char <= "~" else "?" for char in text)
     return text if len(text) <= 1024 else text[:1021] + "..."
 

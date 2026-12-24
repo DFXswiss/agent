@@ -302,6 +302,7 @@ class Estate:
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
         pull_record, todo_item = new_id(), new_id()
+        outside_pull, outside_record = new_id(), new_id()
         merge_obligation, release_id = new_id(), new_id()
         automation_rule, automation_run = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
@@ -577,6 +578,20 @@ class Estate:
                 (pull_record, org, todo_item),
             ),
             (
+                # a pull request outside the core repositories a session of the task pushed to and its review record
+                # (docs/platform/pull-request-records.md, last step)
+                "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
+                " open_blockers, todos_left, created_at, updated_at)"
+                " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s)",
+                (outside_pull, org, wg, "d" * 40, self.task, now, now, now),
+            ),
+            (
+                "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id,"
+                " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, 3, 'review', %s, %s, %s, %s,"
+                " 1, 1, '{model-x}', 1, 0, 0)",
+                (outside_record, org, wg, outside_pull, "d" * 40, self.session, self.task, now),
+            ),
+            (
                 # the hub's build of the facts of auto-merge of that pull request (ADR-1316 P5)
                 "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
                 " merge_sha, built_at, source_read_at) VALUES (%s, 7, %s, %s, 'develop', '{\"open\": true}', true, %s,"
@@ -584,9 +599,12 @@ class Estate:
                 (core_repo, org, "b" * 40, "c" * 40, now, now),
             ),
             (
-                # the hub's stored decision of that pull request (E-93, ADR-1869 part 1)
+                # the hub's stored decision of that pull request (E-93, ADR-1869 part 1), computed on the first
+                # revision of the organization's freeze below and the first revision of its repository (ADR-2363
+                # point 5)
                 "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
-                " blockers, rule_version, assessed_at) VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s)",
+                " blockers, rule_version, assessed_at, freeze_revision, repo_revision)"
+                " VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s, 1, 1)",
                 (core_repo, org, "b" * 40, "b" * 40, now),
             ),
             (
@@ -962,6 +980,12 @@ class Estate:
                 (company, writer.id, now),
             ),
             (
+                # a GitHub owner the org asked to map, confirmed by an operator (ADR-2032 S3b)
+                "INSERT INTO hub.gh_owner_map (id, owner, org_id, requested_by, requested_at, confirmed_by,"
+                " confirmed_at) VALUES (%s, 'acme-github', %s, %s, %s, %s, %s)",
+                (new_id(), org, writer.id, now, writer.id, now),
+            ),
+            (
                 # the workgroup released for production logs and one log query a session ran (ADR-775)
                 "INSERT INTO hub.logs_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
                 (wg, org, writer.id, now),
@@ -993,6 +1017,13 @@ class Estate:
                 " updated_at, ended_at) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, 'develop', %s, 'user', %s, 'api',"
                 " %s, 'policy-v1', 'backup-key-1', 'merged', 0, %s, %s, %s, %s)",
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now),
+            ),
+            (
+                # a refused start of heavy checks, every column filled (migration 20261223180000_ci_start)
+                "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
+                " created_at, ended_at, device_id) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'], %s,"
+                " 'refused', 'unknown_check', %s, %s, %s)",
+                (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
             ),
             (
                 # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
@@ -1598,6 +1629,12 @@ class Estate:
                 "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
                 " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
                 (self.transfer, self.org_subscription, writer.id, org, now),
+            ),
+            # its address sealed for the org's members (ADR-1892 section 6c)
+            (
+                "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)"
+                " VALUES (%s, %s, 1, %s, 'written', %s, %s)",
+                (self.org_subscription, org, "A" * 496, writer.id, now),
             ),
             # a further mailbox of the writer and its release (KOR-74, ADR-099)
             (

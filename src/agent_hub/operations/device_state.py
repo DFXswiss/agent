@@ -1,13 +1,19 @@
 """The sections `limits` and `remote_children` of `GET /v1/device/state` (ADR-088 section 2, ADR-631 section 7;
 extension point `<area>/device_state.py:SECTION`).
 
-- `limits`: `{"api": 11, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
+- `limits`: `{"api": 12, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
   "subagent_max_runtime_seconds", "release_bases", "release_heads"}` - the release branches the runner measures a
   `github.merge` and an auto-merge candidate against (`agent_hub.operations.releases`) and the subagent limits of
   this hub (`AGENT_HUB_SUBAGENT_*`, 0 = no limit). The limits are the one source of the runner: its pre-check of
   `subagent.request`, the runtime end of children, `get_context.limits` and the harness context. `pull_page_link`
   (PR-2279) is the hub's switch of that name, which the device's rule of pull request texts takes
-  (`agent_runner.github.pull_page.publish`). A runner that gets no
+  (`agent_runner.github.pull_page.publish`); `finding_classes` (ADR-2294) is the hub's switch of that name, with
+  which the guard's code on the device reads the review comments (`agent_runner.github.review_once.take`);
+  `pull_records`, `task_todos` and `records_decide` are the hub's switches of those names, which with `finding_classes`
+  state the session rules (`agent_runner.rules.switches.take`, `agent_guest.harness.switched`). While `records_decide`
+  is true, and before the device read its first state since its start, a place of the device that waits for a review
+  also reads the review facts from the hub (`agent_runner.github.review_records.publish`,
+  `agent_hub.pulls.device_reviews`). A runner that gets no
   section (an older hub) does no local pre-check and shows the limits as unknown.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
@@ -27,10 +33,10 @@ from typing import Any
 
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.features import PULL_PAGE_LINK
+from agent_hub.features import FINDING_CLASSES, PULL_PAGE_LINK, PULL_RECORDS, RECORDS_DECIDE, TASK_TODOS
 from agent_hub.operations import releases, remote
 
-API = 11
+API = 12
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
 the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
@@ -51,7 +57,10 @@ ADR-1932, `agent_hub.operations.readying`); 10: the hub takes `task_todo` in a r
 answers `todo` with the refusal while the task has open to-dos and the switch `task_todos` is on (the second condition
 of a finished task, pull-request-records.md, `agent_hub.records.operations.held`); 11: the hub takes `pull_page` in a
 registration of `github.create_pull_request` and `github.update_pull_request` and answers the address of the pull
-request's page without its number while its switch `pull_page_link` is on (PR-2279, `agent_hub.operations.pullpage`)."""
+request's page without its number while its switch `pull_page_link` is on (PR-2279, `agent_hub.operations.pullpage`);
+12: the hub takes `review_record` in a registration of `review.verdict` and, while its switch `pull_records` is on,
+stores the review record or refuses it with its reason (docs/platform/pull-request-records.md,
+`agent_hub.operations.review_records`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -64,6 +73,14 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "release_heads": list(releases.RELEASE_HEADS),
             # PR-2279: the hub's switch of the page line, which the device's text rules take (`pull_page.publish`)
             "pull_page_link": request.config.features.enabled(PULL_PAGE_LINK),
+            # ADR-2294: the hub's switch of the finding classes, which the guard's code on the device takes
+            # (`review_once.take`)
+            "finding_classes": request.config.features.enabled(FINDING_CLASSES),
+            # pull-request-records.md: the other switches the session rules are stated by (`rule_switches.take`);
+            # `records_decide` also says whether the device reads the reviews from the hub (`review_records.publish`)
+            "pull_records": request.config.features.enabled(PULL_RECORDS),
+            "task_todos": request.config.features.enabled(TASK_TODOS),
+            "records_decide": request.config.features.enabled(RECORDS_DECIDE),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
         "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,

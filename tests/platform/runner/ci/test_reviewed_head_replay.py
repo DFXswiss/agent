@@ -200,7 +200,7 @@ def _assert_b_held(replay: Replay, ticks: int = TICKS) -> None:
         replay.tick()
         assert replay.started(B) == []
     assert len([read for read in replay.github.reviews if read == (7, B)]) - reads >= ticks  # GitHub was read
-    assert replay.link.ops("review")[-1] == {"repo": REPO, "sha": B}  # and the runner's record was asked
+    assert replay.link.ops("review")[-1] == {"repo": REPO, "sha": B, "number": 7}  # and the runner's record was asked
     assert replay.control.metrics.held - held >= 2 * ticks  # `format` and `checks` held in every tick
     for context in ("agent/format", "agent/checks", "agent/ci"):
         assert replay.statuses(B, context)[-1] == ("pending", HELD), context

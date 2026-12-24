@@ -79,12 +79,14 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
-| medium | 193 | 29 | 13 | 235 |
+| medium | 193 | 29 | 14 | 236 |
 | low | 92 | 24 | 89 | 205 |
-| total | 424 | 69 | 106 | 599 |
+| total | 424 | 69 | 107 | 600 |
 
-599 items in 974 modules; 474 modules decide nothing (their line in the module table names why).
+600 items in 974 modules; 474 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
+The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
+AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
 They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
 They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
 On 2026-12-22 the item MI-45 (the device's copy of the orchestrator takeover bound, which #1993 added and the inventory had missed) was added with the verdict "moves" to WP-13; its line numbers refer to fdbfe1d, and it was MI-44 until develop gave that ID to the resource limits of `rlimits.py`.
@@ -3138,6 +3140,17 @@ covers that.
   - Where: `src/agent_runner/orgs/book.py` `OrgBook.extend_org` (351), `OrgBook._relevant` (308), `OrgBook._clashes` (322), `_founder` (77)
   - Decides: a new copy is stored (founder key pinned on first use) only when it assigns this device under its own certification and the org has platform access; a copy that claims IDs or keys of another copy is refused.
   - Package: -
+- ID: AP-01
+  - Risk: medium
+  - Verdict: stays
+  - Kind: admit, policy-check
+  - Where: `src/agent_runner/orgs/book.py` `admin_member` (411); `src/agent_runner/model/hosted.py` `admin_private_on` (89), `admin_orgs` (96), `private_served` (116); `src/agent_runner/relay/resolver.py` `ExecutorResolver.served` (81), used in `ExecutorResolver._ordered_shared` (149) and `ExecutorResolver._shared` (199); `src/agent_runner/relay/tasks.py` (88);
+    the device's direct path `src/agent_runner/model/ordered.py` `_program_org` (171), `_served_opened` (221)
+  - Decides: an order of an admin's private organization on a subscription of another organization is admitted only while the hub's device state names `subscriptions.admin_private` and the verified logs entitle it (ADR-1907 section 4).
+    Such a subscription is a further subscription released for that organization, or its own subscription of the second program, which the session's device (or the relay) opens with that organization's credential key only when its cached record is the ordered one.
+    Entitled means: the session's organization is private with its owner as the only active user member, and the owner is an active admin of that organization, which the device acts in; else the runner and the central relay refuse it as before (`not_released`, `sealed_use`).
+    A check that protects the device from a dishonest hub against its verified logs (ADR-820 section 3 point 3), which stays on the device (ADR-1907, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md)); the relay's part runs on the central executor, which is central (ADR-820 section 1).
+  - Package: -
 - ID: CR-53
   - Risk: medium
   - Verdict: stays
@@ -4421,7 +4434,7 @@ covers that.
   - Verdict: stays
   - Kind: fallback, choose
   - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`
-    For the model rule also: `src/agent_runner/subagents/guest_features.py` `holds_change` (801-809); `src/agent_runner/sessions/start.py` `known_model` (196-221), `model_body` (224-252).
+    For the model rule also: `src/agent_runner/subagents/guest_features.py` `KNOWN_CHANGES` (802), `holds_change` (809-818); `src/agent_runner/sessions/start.py` `known_model` (195-220), `model_body` (223-251).
   - Decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working, the former limits of the hosted orchestrator's start for a guest without `ORCHESTRATOR-LIFETIME`).
     By the hub's rule `decisions.model_guest_changes` (decisions/CLI-355.md decision 9, amendment of 2026-12-23) it also decides a visible failure for a required or bound model the program of the VM's golden does not know - a role model is bound with the session's first order - or a start without `--model` for such a model that is an unbound preference.
     That failure never counts against a restored checkpoint (`sessions.failure.model_step`).
@@ -5634,6 +5647,8 @@ covers that.
   - Items: RG-02
 - Module: `src/agent_runner/github/review_once.py`
   - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
+- Module: `src/agent_runner/github/review_records.py`
+  - Items: none - reads the hub's review facts of a head (pull request records, switch `records_decide`, `agent_hub.pulls.device_reviews`), which decide whether the records or the comments count; a read that fails counts no review, so the place that asked holds
 - Module: `src/agent_runner/github/review_rule.py`
   - Items: RG-02
 - Module: `src/agent_runner/github/revoke.py`
@@ -5876,7 +5891,7 @@ covers that.
 - Module: `src/agent_runner/model/gateways.py`
   - Items: DV-03, MQ-29, MQ-38, MQ-39, MQ-40, MQ-51
 - Module: `src/agent_runner/model/hosted.py`
-  - Items: MQ-42
+  - Items: AP-01, MQ-42
 - Module: `src/agent_runner/model/journal.py`
   - Items: none - handler registration only
 - Module: `src/agent_runner/model/limits.py`
@@ -5886,7 +5901,7 @@ covers that.
 - Module: `src/agent_runner/model/operator.py`
   - Items: MQ-24, MQ-25, MQ-26, MQ-27
 - Module: `src/agent_runner/model/ordered.py`
-  - Items: MQ-33
+  - Items: AP-01, MQ-33
 - Module: `src/agent_runner/model/orders.py`
   - Items: none - parsing of the hub's access order
 - Module: `src/agent_runner/model/pauses.py`
@@ -6027,7 +6042,7 @@ covers that.
 - Module: `src/agent_runner/orgs/audit.py`
   - Items: none - reports refusals only
 - Module: `src/agent_runner/orgs/book.py`
-  - Items: CR-47, CR-48, CR-49, RV-03
+  - Items: AP-01, CR-47, CR-48, CR-49, RV-03
 - Module: `src/agent_runner/orgs/db.py`
   - Items: none - store session helper
 - Module: `src/agent_runner/orgs/keys.py`
@@ -6231,13 +6246,13 @@ covers that.
 - Module: `src/agent_runner/relay/loop.py`
   - Items: MQ-54
 - Module: `src/agent_runner/relay/resolver.py`
-  - Items: MQ-54
+  - Items: AP-01, MQ-54
 - Module: `src/agent_runner/relay/secrets.py`
   - Items: MQ-54
 - Module: `src/agent_runner/relay/server.py`
   - Items: MQ-54
 - Module: `src/agent_runner/relay/tasks.py`
-  - Items: MQ-54
+  - Items: AP-01, MQ-54
 - Module: `src/agent_runner/relay/wires.py`
   - Items: none - the wires of the providers (a protocol format)
 - Module: `src/agent_runner/requests/__init__.py`

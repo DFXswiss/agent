@@ -61,10 +61,11 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   /app/installations/{id}``, ``GET /repos/{owner}/{repo}/installation`` (``404`` when the App is not installed there)
   and ``POST /app/installations/{id}/access_tokens`` (``{repositories?, permissions?}`` narrow the token; ``201
   {token: "ghs_…", expires_at (one hour), permissions, repository_selection, repositories?}``; ``422`` for a
-  repository or permission the installation lacks). An installation token acts as the bot user ``<slug>[bot]``: it
-  reaches only its repositories (``404`` otherwise; a public repository's data it reads like anyone, as at GitHub),
-  writes only with its permissions (``403 Resource not accessible
-  by integration``), has no user routes (``GET /user`` and the others are ``403``), lists ``GET
+  repository or permission the installation lacks), and the App's webhook (ADR-2032 S1): ``GET /app/hook/deliveries``,
+  ``POST /app/hook/deliveries/{id}/attempts`` and ``GET /app/hook/config`` (`hookdeliveries.HookLedger`). An
+  installation token acts as the bot user ``<slug>[bot]``: it reaches only its repositories (``404`` otherwise; a
+  public repository's data it reads like anyone, as at GitHub), writes only with its permissions (``403 Resource not
+  accessible by integration``), has no user routes (``GET /user`` and the others are ``403``), lists ``GET
   /installation/repositories``, and expires (``401 Bad credentials``). Pull requests, comments and reviews it creates
   are the bot's (``user.type`` ``Bot``). ``POST …/git/commits`` with it and without ``author``, ``committer`` and
   ``signature`` makes the bot author and committer (``<bot id>+<slug>[bot]@users.noreply.github.com``) and is
@@ -307,6 +308,8 @@ ROUTES = (
     Route("GET", "/app/installations/{installation_id}", "api", "app_installation"),
     Route("POST", "/app/installations/{installation_id}/access_tokens", "api", "app_access_token"),
     Route("GET", "/app/hook/deliveries", "api", "app_hook_deliveries"),
+    Route("POST", "/app/hook/deliveries/{attempt_id}/attempts", "api", "app_hook_redeliver"),
+    Route("GET", "/app/hook/config", "api", "app_hook_config"),
     Route("GET", "/installation/repositories", "api", "token_repositories"),
     Route("GET", "/repos/{owner}/{repo}/installation", "api", "repo_installation"),
     Route("GET", "/repos/{owner}/{repo}", "api", "repository"),
@@ -445,6 +448,8 @@ JWT_ROUTES = frozenset(
         "app_access_token",
         "repo_installation",
         "app_hook_deliveries",
+        "app_hook_redeliver",
+        "app_hook_config",
     }
 )
 """The routes an App answers with its JWT (ADR-681); every other route refuses a JWT."""
@@ -1405,6 +1410,28 @@ class _Handler(DoubleHandler):
             headers.append(("link", f'<{self.double.urls.api}{call.entry.path}?{query}>; rel="next"'))
         return 200, items, headers
 
+    def _r_app_hook_redeliver(self, call: Call) -> Result:
+        """``POST /app/hook/deliveries/{id}/attempts`` with the App's JWT (ADR-2032 S1c,
+        `hookdeliveries.HookLedger.redeliver`): ``202`` with an empty object once the delivery was sent again, ``404``
+        for an attempt the App's webhook does not list, ``422`` while the hook is not active, and the status a test set
+        with `HookLedger.refuse`."""
+        assert call.app is not None
+        status = self.double.hooks.redeliver(
+            call.app.id, int(call.params["attempt_id"]), sink=self.double.hook_sink, now=int(self.double.clock())
+        )
+        if status == 202:
+            return 202, {}, []
+        return status, {"message": "Redelivery is not possible for this delivery"}, []
+
+    def _r_app_hook_config(self, call: Call) -> Result:
+        """``GET /app/hook/config`` with the App's JWT (ADR-2032 S1c): the URL the App's webhook posts to, ``404`` for
+        an App without a webhook."""
+        assert call.app is not None
+        hook = self.double.hooks.hook(call.app.id)
+        if hook is None:
+            raise not_found()
+        return 200, {"url": hook.url, "content_type": "json", "insecure_ssl": "0"}, []
+
     def _r_repo_installation(self, call: Call) -> Result:
         """``GET /repos/{owner}/{repo}/installation`` with the App's JWT: the App's installation that covers the
         repository, ``404`` when there is none (or the repository does not exist)."""
@@ -1790,6 +1817,7 @@ class _Handler(DoubleHandler):
         repo = call.the_repo
         value = call.params["tree"]
         kind = repo.objects.kind(value)
+        commit: str | None = None
         if kind == "tree":
             sha = value
         else:
@@ -1798,6 +1826,8 @@ class _Handler(DoubleHandler):
                 raise not_found()
             sha = repo.tree_of(commit)
         payload = render.tree(self.double.urls, repo, sha, recursive="recursive" in call.query)
+        if commit is not None:  # GitHub names the commit it was asked with, not the tree it lists (seen 2026-12-24)
+            payload["sha"], payload["url"] = commit, payload["url"].replace(sha, commit)
         if call.fault is not None and call.fault.kind == "truncated":
             payload["tree"] = payload["tree"][: call.fault.limit]
             payload["truncated"] = True

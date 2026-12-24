@@ -1,7 +1,8 @@
 """The storage of the records of a pull request and the to-dos of a task (docs/platform/pull-request-records.md,
 migration `20261223134000_pull_records`), shared by the parts that build on it. Each part calls it behind its switch
 (`pull_records`, `task_todos`, `finding_classes`, `records_decide`): the to-do list of `task_todos` through
-`agent_hub.records.todos`.
+`agent_hub.records.todos`; the review records of `review.verdict` (`agent_hub.operations.review_records`) and the
+record routes (`agent_hub.records.routes`) behind `pull_records`.
 
 Every function is one bounded statement, or a fixed number of statements in one transaction (a savepoint when the
 caller holds a transaction already), each served by an index of the migration; a refusal raises `HubError` before
@@ -63,17 +64,34 @@ Reads (`PAGE` rows a page, keyset pagination)
   record of every other kind at a head (one statement, each row the first of a range of `pull_record_head`);
   `findings` of a record (at most `MAX_FINDINGS`); `todos_of_task` by position; `todos_of_pull` the to-dos a pull
   request left, newest first; `todo` one to-do by its ID; `open_todos` the kept count of a task (its primary key, no
-  read counts rows). Every read names the organization and answers only its rows. The ranges' indexes do not name the
-  organization, so every read of a range first reads the organization of the row that owns the range by its key (the
-  repository for the ranges of a pull request, the task for its to-dos, the record for its findings) and reads no
-  range for another organization: two statements, an empty answer in one.
+  read counts rows); `pull_of` a pull request of a listed core repository by `owner/name` and number, with its head
+  and counts (two rows by key). Every read names the organization and answers only its rows. The ranges' indexes do
+  not name the organization, so every read of a range first reads the organization of the row that owns the range by
+  its key (the repository for the ranges of a pull request, the task for its to-dos, the record for its findings) and
+  reads no range for another organization: two statements, an empty answer in one.
+
+Review records (switch `pull_records`; while `records_decide` is off the review comment decides)
+- `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
+- Nothing compares a review record with a review comment (docs/platform/pull-request-records.md, "The one
+  activation": one hard switch, no comparison phase). The columns `core_pull.record_agreed` and `record_differed` of
+  migration `20261223190000_pull_record_agreement` are retired: no code writes or reads them, and they keep their
+  values.
+
+Pull requests outside the core repositories (switch `pull_records_all_repositories`, migration
+`20261223213000_pull_record_pull`)
+- A record names the row of `hub.pull_record_pull` instead of a repository (`NewRecord.outside`, `Record.outside`):
+  `insert_record` holds that row (`LOCK_OUTSIDE`) instead of the row of `hub.core_pull` and writes its counts
+  (`OUTSIDE_COUNTS`), its to-dos name the row (`task_todo_item.pull_id`); `records_of_pull` and `todos_of_pull` read
+  the ranges of the row with `outside`; `outside_of` reads the row by key, `outside_names` names rows of a page of
+  to-dos, `review_recorded_outside` probes the review record of a run. The registration calls no `decide_review` for
+  such a record.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
@@ -91,10 +109,14 @@ RECORD_COLUMNS: LiteralString = (
     "id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes, models, blockers, todos,"
     " hints"
 )
+READ_COLUMNS: LiteralString = RECORD_COLUMNS + ", pull_id"
+"""The columns a read of a record answers: `RECORD_COLUMNS` and the row of `hub.pull_record_pull` a record of a pull
+request outside the core repositories names instead of a repository (migration `20261223213000_pull_record_pull`)."""
 FINDING_COLUMNS: LiteralString = "record_id, position, class, harm, todo_id"
 TODO_COLUMNS: LiteralString = (
     "id, task_id, position, origin, record_id, record_position, repo_id, number, session_id, created_by, created_at,"
-    " state, state_at, done_repo_id, done_number, done_head_sha, done_session_id, done_by, dropped_by"
+    " state, state_at, done_repo_id, done_number, done_head_sha, done_session_id, done_by, dropped_by, pull_id,"
+    " done_pull_id"
 )
 
 INSERT_RECORD: LiteralString = (
@@ -103,6 +125,14 @@ INSERT_RECORD: LiteralString = (
     " %(hints)s) ON CONFLICT (repo_id, number, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
 )
 """The record; nothing for a second review record of the run and head (`pull_record_review`)."""
+INSERT_OUTSIDE_RECORD: LiteralString = (
+    "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run,"
+    " passes, models, blockers, todos, hints) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(kind)s,"
+    " %(head)s, %(session)s, %(task)s, %(at)s, %(run)s, %(passes)s, %(models)s, %(blockers)s, %(todos)s, %(hints)s)"
+    " ON CONFLICT (pull_id, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
+)
+"""The record of a pull request outside the core repositories (`NewRecord.outside`: `repo` is its row of
+`hub.pull_record_pull`); nothing for a second review record of the run and head (`pull_record_outside_review`)."""
 COUNT_OPEN: LiteralString = (
     "UPDATE hub.task SET open_todos = open_todos + %(n)s WHERE id = %(task)s AND open_todos + %(n)s <= %(max)s"
     " RETURNING wg_id"
@@ -126,6 +156,11 @@ LOCK_PULL: LiteralString = "SELECT org_id FROM hub.core_pull WHERE repo_id = %s 
 """The pull request's row, held to the end of the transaction before the record is written (key
 `core_pull_repo_id_number_key`), so two records of one pull request are written one after the other and the second
 statement after the wait reads the first's record; its organization, which the caller compares."""
+LOCK_OUTSIDE: LiteralString = "SELECT org_id FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
+"""`LOCK_PULL` of a pull request outside the core repositories: its row of `hub.pull_record_pull` (primary key)."""
+OUTSIDE_ORG: LiteralString = "SELECT org_id FROM hub.pull_record_pull WHERE id = %s"
+"""The organization of a pull request outside the core repositories (primary key), compared before a range of its
+records or to-dos is read."""
 TODOS_OWNED: LiteralString = (
     "SELECT count(*) FROM hub.task_todo_item WHERE id = ANY(%(ids)s) AND task_id = %(task)s AND org_id = %(org)s"
 )
@@ -135,7 +170,7 @@ another transaction does not hold it up, and the caller refuses a missing or for
 inserted or any to-do is changed."""
 REOPEN_DONE: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'open', state_at = %(now)s, done_repo_id = NULL, done_number = NULL,"
-    " done_head_sha = NULL, done_session_id = NULL, done_by = NULL"
+    " done_head_sha = NULL, done_session_id = NULL, done_by = NULL, done_pull_id = NULL"
     " WHERE id = ANY(%(ids)s) AND task_id = %(task)s AND org_id = %(org)s AND state = 'done' RETURNING id"
 )
 """The done to-dos of the named task and organization that findings of a review record find not done, by their keys
@@ -145,11 +180,13 @@ RECORD_ORG: LiteralString = "SELECT org_id FROM hub.pull_record WHERE id = %s"
 """The organization of a record (primary key), compared before its findings are read."""
 INSERT_TODOS: LiteralString = (
     "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id, record_position, repo_id,"
-    " number, session_id, created_at, state, state_at) SELECT u.id, %(org)s, %(wg)s, %(task)s, u.position, 'review',"
-    " %(record)s, u.record_position, %(repo)s, %(number)s, %(session)s, %(now)s, 'open', %(now)s"
+    " number, session_id, created_at, state, state_at, pull_id) SELECT u.id, %(org)s, %(wg)s, %(task)s, u.position,"
+    " 'review', %(record)s, u.record_position, %(repo)s, %(number)s, %(session)s, %(now)s, 'open', %(now)s, %(pull)s"
     " FROM unnest(%(ids)s::uuid[], %(positions)s::integer[], %(record_positions)s::smallint[])"
     " AS u(id, position, record_position)"
 )
+"""The to-dos a review record opens; their pull request of origin is the record's repository (`repo`), or for a pull
+request outside the core repositories its row of `hub.pull_record_pull` (`pull`), the other one null."""
 INSERT_FINDINGS: LiteralString = (
     "INSERT INTO hub.pull_finding (record_id, position, org_id, class, harm, todo_id)"
     " SELECT %(record)s, u.position, %(org)s, u.class, u.harm, u.todo_id"
@@ -166,7 +203,19 @@ PULL_COUNTS: LiteralString = (
     " WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
 )
 """The counts of the pull request whose row `LOCK_PULL` holds (key `core_pull_repo_id_number_key`; each run one probe
-of `pull_record_review`, read in this statement's snapshot, taken after the lock)."""
+of `pull_record_review`, read in this statement's snapshot, taken after the lock). `open_blockers` is the sum of the
+two records' counts: a finding has no identity across records, so a blocker both runs name counts twice, and the merge
+condition `merge_blockers` reads only whether it is above 0."""
+OUTSIDE_COUNTS: LiteralString = (
+    "UPDATE hub.pull_record_pull p SET open_blockers = CASE WHEN p.head_sha = %(head)s THEN"
+    " COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
+    " AND r.kind = 'review' AND r.run = 1), 0)"
+    " + COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
+    " AND r.kind = 'review' AND r.run = 2), 0)"
+    " ELSE p.open_blockers END, todos_left = p.todos_left + %(opened)s, updated_at = %(now)s WHERE p.id = %(repo)s"
+)
+"""`PULL_COUNTS` of a pull request outside the core repositories, whose row `LOCK_OUTSIDE` holds (primary key; each run
+one probe of `pull_record_outside_review`)."""
 INSERT_TODO: LiteralString = (
     "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, session_id, created_by, created_at,"
     " state, state_at) VALUES (%(id)s, %(org)s, %(wg)s, %(task)s, %(position)s, %(origin)s, %(session)s, %(by)s,"
@@ -175,8 +224,8 @@ INSERT_TODO: LiteralString = (
 """The new to-do; nothing for an ID that exists already (primary key), which the caller refuses (`todo_exists`)."""
 FINISH: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'done', state_at = %(now)s, done_repo_id = %(repo)s,"
-    " done_number = %(number)s, done_head_sha = %(head)s, done_session_id = %(session)s, done_by = %(by)s"
-    " WHERE id = %(todo)s AND state = 'open' RETURNING " + TODO_COLUMNS
+    " done_pull_id = %(pull)s, done_number = %(number)s, done_head_sha = %(head)s, done_session_id = %(session)s,"
+    " done_by = %(by)s WHERE id = %(todo)s AND state = 'open' RETURNING " + TODO_COLUMNS
 )
 DROP: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'dropped', state_at = %(now)s, dropped_by = %(by)s"
@@ -184,7 +233,7 @@ DROP: LiteralString = (
 )
 REOPEN: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'open', state_at = %(now)s, done_repo_id = NULL, done_number = NULL,"
-    " done_head_sha = NULL, done_session_id = NULL, done_by = NULL, dropped_by = NULL"
+    " done_head_sha = NULL, done_session_id = NULL, done_by = NULL, dropped_by = NULL, done_pull_id = NULL"
     " WHERE id = %(todo)s AND state IN ('done', 'dropped') RETURNING " + TODO_COLUMNS
 )
 
@@ -205,24 +254,42 @@ COORDINATED: LiteralString = (
 """The record's repository is one whose Ready, CI and merge the hub decides: listed and coordinated, the scope of the
 flow (`agent_hub.prflow.store`) and of the stored decision (`agent_hub.evaluation.decide`); primary key."""
 
-RECORD: LiteralString = "SELECT " + RECORD_COLUMNS + " FROM hub.pull_record WHERE id = %s AND org_id = %s"
+RECORD: LiteralString = "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE id = %s AND org_id = %s"
 RECORDS_OF_PULL: LiteralString = (
-    "SELECT " + RECORD_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
     " AND org_id = %(org)s ORDER BY at DESC, id DESC LIMIT %(limit)s"
 )
 RECORDS_OF_PULL_BEFORE: LiteralString = (
-    "SELECT " + RECORD_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
     " AND org_id = %(org)s AND (at, id) < (%(at)s, %(id)s) ORDER BY at DESC, id DESC LIMIT %(limit)s"
 )
 """A page of the records of a pull request, newest first (`pull_record_by_pull`, read backwards)."""
+RECORDS_OF_OUTSIDE: LiteralString = (
+    "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE pull_id = %(repo)s AND org_id = %(org)s"
+    " ORDER BY at DESC, id DESC LIMIT %(limit)s"
+)
+RECORDS_OF_OUTSIDE_BEFORE: LiteralString = (
+    "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE pull_id = %(repo)s AND org_id = %(org)s"
+    " AND (at, id) < (%(at)s, %(id)s) ORDER BY at DESC, id DESC LIMIT %(limit)s"
+)
+"""A page of the records of a pull request outside the core repositories, newest first (`pull_record_outside_by_pull`,
+read backwards; `repo` is its row of `hub.pull_record_pull`)."""
 HEAD_RECORDS: LiteralString = (
     "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[]) AS k(kind, run)"
-    " CROSS JOIN LATERAL (SELECT " + RECORD_COLUMNS + " FROM hub.pull_record p WHERE p.repo_id = %(repo)s"
+    " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.repo_id = %(repo)s"
     " AND p.number = %(number)s AND p.head_sha = %(head)s AND p.kind = k.kind AND (k.run = 0 OR p.run = k.run)"
     " AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
 )
 """The review record of each run and the newest record of every other kind at a head: at most seven rows, each the
 first of a range of `pull_record_head` (a review range holds at most its two runs)."""
+HEAD_RECORDS_OUTSIDE: LiteralString = (
+    "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[]) AS k(kind, run)"
+    " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.pull_id = %(repo)s"
+    " AND p.head_sha = %(head)s AND p.kind = k.kind AND (k.run = 0 OR p.run = k.run)"
+    " AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
+)
+"""`HEAD_RECORDS` of a pull request outside the core repositories (`repo` is its row of `hub.pull_record_pull`): at
+most seven rows, each the first of a range of `pull_record_outside_head`."""
 FINDINGS: LiteralString = (
     "SELECT " + FINDING_COLUMNS + " FROM hub.pull_finding WHERE record_id = %s AND org_id = %s ORDER BY position"
     " LIMIT %s"
@@ -242,10 +309,46 @@ TODOS_OF_PULL_BEFORE: LiteralString = (
 )
 """A page of the to-dos a pull request left, newest first (`task_todo_item_pull`, read backwards; the to-dos of one
 record take ascending IDs in the order of their findings)."""
+TODOS_OF_OUTSIDE: LiteralString = (
+    "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE pull_id = %(repo)s AND org_id = %(org)s"
+    " ORDER BY id DESC LIMIT %(limit)s"
+)
+TODOS_OF_OUTSIDE_BEFORE: LiteralString = (
+    "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE pull_id = %(repo)s AND org_id = %(org)s"
+    " AND id < %(id)s ORDER BY id DESC LIMIT %(limit)s"
+)
+"""`TODOS_OF_PULL` of a pull request outside the core repositories (`task_todo_item_outside`, read backwards)."""
+OUTSIDE_PULL: LiteralString = (
+    "SELECT id, repo, number, head_sha, task_id, open_blockers, todos_left, created_at, updated_at"
+    " FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s"
+)
+"""The row of a pull request outside the core repositories of the organization by `owner/name` in lower case and number
+(one row by the key `pull_record_pull_key`)."""
+OUTSIDE_NAMES: LiteralString = "SELECT id, repo FROM hub.pull_record_pull WHERE id = ANY(%s)"
+"""`owner/name` of the rows of pull requests outside the core repositories a page of to-dos names (primary key)."""
+REVIEW_RECORDED_OUTSIDE: LiteralString = (
+    "SELECT blockers, todos, models FROM hub.pull_record WHERE pull_id = %s AND head_sha = %s AND run = %s"
+    " AND kind = 'review'"
+)
+"""`REVIEW_RECORDED` of a pull request outside the core repositories (`pull_record_outside_review`, one probe)."""
 TODO: LiteralString = "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE id = %s AND org_id = %s"
 """One to-do of the organization by its ID (primary key)."""
 OPEN_TODOS: LiteralString = "SELECT open_todos FROM hub.task WHERE id = %s AND org_id = %s"
 """The kept count of open to-dos of a task of the organization (primary key): no read counts rows."""
+REVIEW_RECORDED: LiteralString = (
+    "SELECT blockers, todos, models FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s"
+    " AND run = %s AND kind = 'review'"
+)
+"""The review record of a run at a head, if any (`pull_record_review`, one probe): the check of a new review record."""
+PULL_OF: LiteralString = (
+    "SELECT p.repo_id, p.head_sha, p.open_blockers, p.todos_left, p.contained_open_todos"
+    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+    " WHERE r.org_id = %s AND r.full_name = %s AND r.unlisted_at IS NULL AND r.coordinated AND p.number = %s"
+)
+"""A pull request of a listed core repository of the organization, by `owner/name` in lower case and number, with its
+head and the counts of its records: two rows by key (`core_repo_listed_name`, `core_pull_repo_id_number_key`), the
+same pull requests the route `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers
+(`agent_hub.pulls.read.PULL`)."""
 
 
 # ---------------------------------------------------------------------------------------------------------- shapes
@@ -265,7 +368,8 @@ class Finding:
 class NewRecord:
     """The clear half of a record (docs/platform/pull-request-records.md, "What a record is"); the facts of a review
     (`run`, `passes`, `models`, `findings`) only for `review`. Its sealed half is the giver's event of the workgroup
-    with the record's ID as its reference."""
+    with the record's ID as its reference. `outside`: a pull request outside the core repositories, whose row of
+    `hub.pull_record_pull` `repo` names instead of a row of `hub.core_repo` (switch `pull_records_all_repositories`)."""
 
     org: UUID
     wg: UUID
@@ -280,11 +384,12 @@ class NewRecord:
     passes: int | None = None
     models: tuple[str, ...] = ()
     findings: tuple[Finding, ...] = ()
+    outside: bool = False
 
 
 @dataclass(frozen=True)
 class Record:
-    """A row of `hub.pull_record`."""
+    """A row of `hub.pull_record`; `outside` as of `NewRecord` (`repo` its row of `hub.pull_record_pull`)."""
 
     id: UUID
     org: UUID
@@ -300,6 +405,7 @@ class Record:
     passes: int | None
     models: tuple[str, ...] | None
     counts: dict[str, int] | None
+    outside: bool = False
 
     def api(self) -> dict[str, Any]:
         """The record in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes")."""
@@ -361,14 +467,22 @@ class Todo:
     done_session: UUID | None
     done_by: UUID | None
     dropped_by: UUID | None
+    pull: UUID | None = None
+    """The pull request of origin outside the core repositories (its row of `hub.pull_record_pull`), else None."""
+    done_pull: UUID | None = None
+    """The pull request outside the core repositories a done to-do is done by (its row of `hub.pull_record_pull`;
+    `done_repo` is None then), else None."""
 
     def api(self) -> dict[str, Any]:
-        """The to-do in an answer of the Agent API; the route names `repo` and `done.repo` by `owner/name`."""
+        """The to-do in an answer of the Agent API; the route names `repo` and `done.repo` by `owner/name` (the pull
+        request of origin outside the core repositories by the name of its row, `agent_hub.records.todos.shown`)."""
 
         def text(value: UUID | None) -> str | None:
             return None if value is None else str(value)
 
-        origin_pull = None if self.repo is None else {"repo_id": str(self.repo), "number": self.number}
+        origin_pull = None
+        if self.repo is not None or self.pull is not None:
+            origin_pull = {"repo_id": text(self.repo), "number": self.number}
         done = None
         if self.state == "done":
             done = {
@@ -415,14 +529,16 @@ class Page:
 
 
 def _record(row: Sequence[Any]) -> Record:
+    """A record of `READ_COLUMNS`: a row without a repository names its row of `hub.pull_record_pull` (`outside`)."""
     counts = None
     if row[5] == "review":
         counts = {"merge_blocker": int(row[13]), "task_todo": int(row[14]), "hint": int(row[15])}
+    outside = row[3] is None
     return Record(
         id=row[0],
         org=row[1],
         wg=row[2],
-        repo=row[3],
+        repo=row[16] if outside else row[3],
         number=int(row[4]),
         kind=row[5],
         head=row[6],
@@ -433,6 +549,7 @@ def _record(row: Sequence[Any]) -> Record:
         passes=None if row[11] is None else int(row[11]),
         models=None if row[12] is None else tuple(row[12]),
         counts=counts,
+        outside=outside,
     )
 
 
@@ -453,6 +570,13 @@ def _new_id(at: datetime) -> UUID:
 
 
 # ---------------------------------------------------------------------------------------------------------- writes
+
+
+def check(new: NewRecord) -> None:
+    """The clear facts of `new` against the closed lists and limits, as `insert_record` checks them first
+    (`params_invalid` with the reason); for a caller that decides before it writes (`agent_hub.operations.
+    review_records`)."""
+    _check(new)
 
 
 def _check(new: NewRecord) -> None:
@@ -552,13 +676,15 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
             counted = todo_task
         if new.task is not None and new.task != counted:
             _task_of(connection, new.org, new.task)  # the giver's task is one of the record's organization
-        pull = connection.execute(LOCK_PULL, (new.repo, new.number)).fetchone()
+        # a pull request outside the core repositories: its row of `hub.pull_record_pull` (`NewRecord.outside`)
+        locked = LOCK_OUTSIDE if new.outside else LOCK_PULL
+        pull = connection.execute(locked, (new.repo,) if new.outside else (new.repo, new.number)).fetchone()
         if pull is None or pull[0] != new.org:
             raise HubError("not_found")
         if reopened:  # only with a `todo_task` (checked above)
             _owned(connection, new.org, todo_task, reopened)
         inserted = connection.execute(
-            INSERT_RECORD,
+            INSERT_OUTSIDE_RECORD if new.outside else INSERT_RECORD,
             {
                 "id": record_id,
                 "org": new.org,
@@ -594,7 +720,8 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
                         "wg": wg,
                         "task": todo_task,
                         "record": record_id,
-                        "repo": new.repo,
+                        "repo": None if new.outside else new.repo,
+                        "pull": new.repo if new.outside else None,
                         "number": new.number,
                         "session": new.session,
                         "now": new.at,
@@ -621,8 +748,8 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
             )
         if review:
             connection.execute(
-                PULL_COUNTS,
-                {"head": new.head, "opened": len(opening), "repo": new.repo, "number": new.number},
+                OUTSIDE_COUNTS if new.outside else PULL_COUNTS,
+                {"head": new.head, "opened": len(opening), "repo": new.repo, "number": new.number, "now": new.at},
             )
     record = Record(
         id=record_id,
@@ -639,6 +766,7 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
         passes=new.passes,
         models=tuple(new.models) if review else None,
         counts=counts if review else None,
+        outside=new.outside,
     )
     return Stored(record, findings, [todo_of[i] for i in opening], reopened)
 
@@ -700,13 +828,16 @@ def _close(
     statement: LiteralString,
     params: dict[str, Any],
     repo: UUID | None = None,
+    pull: UUID | None = None,
 ) -> Todo:
     """An open to-do done or dropped and the task's count, the task's row first; a done to-do names a repository of
-    the organization."""
+    the organization, or a row of `hub.pull_record_pull` of the organization (`pull`)."""
     with connection.transaction():
         _todo_of(connection, org, task, todo)
         if repo is not None:
             _repo_of(connection, org, repo)
+        if pull is not None and not _owns(connection, OUTSIDE_ORG, pull, org):
+            raise HubError("not_found")
         if connection.execute(COUNT_CLOSED, (task,)).fetchone() is None:
             raise _refuse("conflict", "todo_state")
         row = connection.execute(statement, {**params, "todo": todo}).fetchone()
@@ -721,18 +852,21 @@ def finish_todo(
     task: UUID,
     todo: UUID,
     *,
-    repo: UUID,
+    repo: UUID | None,
     number: int,
     head: str,
     now: datetime,
     session: UUID | None = None,
     by: UUID | None = None,
+    pull: UUID | None = None,
 ) -> Todo:
-    """An open to-do done by the pull request `number` of `repo` at `head`, marked by a session or a person."""
-    if (session is None and by is None) or number <= 0 or SHA_RE.fullmatch(head) is None:
+    """An open to-do done by the pull request `number` of `repo` at `head` - or, outside the core repositories, by the
+    pull request of the row `pull` of `hub.pull_record_pull` (`repo` None) -, marked by a session or a person."""
+    named = (repo is None) != (pull is None)  # exactly one of the two (`task_todo_item_done`)
+    if (session is None and by is None) or number <= 0 or SHA_RE.fullmatch(head) is None or not named:
         raise _refuse("params_invalid", "done")
-    params = {"now": now, "repo": repo, "number": number, "head": head, "session": session, "by": by}
-    return _close(connection, org, task, todo, statement=FINISH, params=params, repo=repo)
+    params = {"now": now, "repo": repo, "pull": pull, "number": number, "head": head, "session": session, "by": by}
+    return _close(connection, org, task, todo, statement=FINISH, params=params, repo=repo, pull=pull)
 
 
 def drop_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, by: UUID, now: datetime) -> Todo:
@@ -830,33 +964,50 @@ def record(connection: Any, org: UUID, record_id: UUID) -> Record | None:
     return None if row is None else _record(row)
 
 
+def coordinated(connection: Any, org: UUID, repo: UUID) -> bool:
+    """Whether the repository `repo` of the organization is listed and coordinated (`COORDINATED`, primary key): the
+    repositories whose records the routes answer, as `PULL_OF` holds for the records of a pull request."""
+    return connection.execute(COORDINATED, (repo, org)).fetchone() is not None
+
+
 def records_of_pull(
-    connection: Any, org: UUID, repo: UUID, number: int, before: tuple[datetime, UUID] | None = None
+    connection: Any,
+    org: UUID,
+    repo: UUID,
+    number: int,
+    before: tuple[datetime, UUID] | None = None,
+    *,
+    outside: bool = False,
 ) -> Page:
     """A page of the records of a pull request of the organization, newest first; `before` is the `next` of the page
-    before. A repository of another organization is an empty page, read by its key alone."""
-    if not _owns(connection, REPO_ORG, repo, org):
+    before. A repository of another organization is an empty page, read by its key alone. `outside`: `repo` is the row
+    of a pull request outside the core repositories (`hub.pull_record_pull`, `RECORDS_OF_OUTSIDE`)."""
+    if not _owns(connection, OUTSIDE_ORG if outside else REPO_ORG, repo, org):
         return Page([])
     params: dict[str, Any] = {"org": org, "repo": repo, "number": number, "limit": lists.PAGE + 1}
+    first, later = (RECORDS_OF_PULL, RECORDS_OF_PULL_BEFORE)
+    if outside:
+        first, later = (RECORDS_OF_OUTSIDE, RECORDS_OF_OUTSIDE_BEFORE)
     if before is None:
-        rows = connection.execute(RECORDS_OF_PULL, params).fetchall()
+        rows = connection.execute(first, params).fetchall()
     else:
-        rows = connection.execute(RECORDS_OF_PULL_BEFORE, {**params, "at": before[0], "id": before[1]}).fetchall()
+        rows = connection.execute(later, {**params, "at": before[0], "id": before[1]}).fetchall()
     found = [_record(row) for row in rows[: lists.PAGE]]
     return Page(found, (found[-1].at, found[-1].id) if len(rows) > lists.PAGE else None)
 
 
-def head_records(connection: Any, org: UUID, repo: UUID, number: int, head: str) -> list[Record]:
+def head_records(
+    connection: Any, org: UUID, repo: UUID, number: int, head: str, *, outside: bool = False
+) -> list[Record]:
     """The review record of each run and the newest record of every other kind at `head` of a pull request of the
     organization, in the order of `RECORD_KINDS` (Review 1 before Review 2); none for a repository of another
-    organization, read by its key alone."""
-    if not _owns(connection, REPO_ORG, repo, org):
+    organization, read by its key alone. `outside` as of `records_of_pull` (`HEAD_RECORDS_OUTSIDE`)."""
+    if not _owns(connection, OUTSIDE_ORG if outside else REPO_ORG, repo, org):
         return []
     kinds = [kind for kind in lists.RECORD_KINDS for _ in (lists.REVIEW_RUNS if kind == "review" else (0,))]
     runs = [run for kind in lists.RECORD_KINDS for run in (lists.REVIEW_RUNS if kind == "review" else (0,))]
-    rows = connection.execute(
-        HEAD_RECORDS, {"kinds": kinds, "runs": runs, "org": org, "repo": repo, "number": number, "head": head}
-    ).fetchall()
+    params = {"kinds": kinds, "runs": runs, "org": org, "repo": repo, "number": number, "head": head}
+    rows = connection.execute(HEAD_RECORDS_OUTSIDE if outside else HEAD_RECORDS, params).fetchall()
     found = [_record(row) for row in rows]
     return sorted(found, key=lambda item: (lists.RECORD_KINDS.index(item.kind), item.run or 0))
 
@@ -870,6 +1021,120 @@ def findings(connection: Any, org: UUID, record_id: UUID) -> list[FindingRow]:
     return [_finding(row) for row in rows]
 
 
+@dataclass(frozen=True)
+class Counts:
+    """The counts of the records of a pull request (`hub.core_pull`): merge blockers at the head, to-dos left and open
+    to-dos of the contained tasks."""
+
+    open_blockers: int
+    todos_left: int
+    contained_open_todos: int
+
+    def api(self) -> dict[str, Any]:
+        """The counts in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes")."""
+        return {
+            "open_blockers": self.open_blockers,
+            "todos_left": self.todos_left,
+            "contained_open_todos": self.contained_open_todos,
+        }
+
+
+@dataclass(frozen=True)
+class PullOf:
+    """A pull request the record routes read (`pull_of`): its repository's row, its head and its counts."""
+
+    repo: UUID
+    head: str
+    counts: Counts
+
+
+def pull_of(connection: Any, org: UUID, full_name: str, number: int) -> PullOf | None:
+    """The pull request `number` of the listed core repository `full_name` (`owner/name` in lower case) of the
+    organization with its head and counts (`PULL_OF`), None for an unknown one."""
+    row = connection.execute(PULL_OF, (org, full_name, number)).fetchone()
+    if row is None:
+        return None
+    return PullOf(row[0], row[1], Counts(*(int(value) for value in row[2:])))
+
+
+def pull_extension(connection: Any, org: UUID, full_name: str, number: int, *, head: str) -> dict[str, Any]:
+    """The fields `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds while `pull_records` is on: `counts` and
+    `head_records`, the review record of each run and the newest record of every other kind at `head` (`pull_of`,
+    `head_records`: three rows by key and one statement of at most seven rows). `head` is the head the route's own
+    read returned (`head_sha` of its answer), never the head `pull_of` reads again: a push that moves the head between
+    the two statements (each reads the rows committed when it starts) would otherwise answer the records of the new
+    head beside the old head. The stored decision (`hub.core_pull_decision`) is not served: serving it is the change
+    of its own that ADR-1869 names. `not_found` for an unknown pull request, as the route's own read answers it."""
+    pull = pull_of(connection, org, full_name, number)
+    if pull is None:
+        raise HubError("not_found")
+    found = head_records(connection, org, pull.repo, number, head)
+    # the merge blockers at the answer's head: those of its review records, so a kept count of an older head
+    # (the column is written only for a record at the current head) is never served
+    blockers = sum((item.counts or {}).get("merge_blocker", 0) for item in found if item.kind == "review")
+    counts = replace(pull.counts, open_blockers=blockers)
+    return {"counts": counts.api(), "head_records": [item.api() for item in found]}
+
+
+@dataclass(frozen=True)
+class Outside:
+    """A pull request outside the core repositories (`outside_of`): its row of `hub.pull_record_pull`."""
+
+    id: UUID
+    repo: str
+    number: int
+    head: str
+    task: UUID
+    open_blockers: int
+    todos_left: int
+    created_at: datetime
+    updated_at: datetime
+
+    def api(self) -> dict[str, Any]:
+        """The row in the first page of the records route (docs/platform/pull-request-records.md, "Shapes")."""
+        return {
+            "repo": self.repo,
+            "number": self.number,
+            "head_sha": self.head,
+            "task_id": str(self.task),
+            "counts": {"open_blockers": self.open_blockers, "todos_left": self.todos_left},
+            "created_at": format_time(self.created_at),
+            "updated_at": format_time(self.updated_at),
+        }
+
+
+def outside_of(connection: Any, org: UUID, full_name: str, number: int) -> Outside | None:
+    """The pull request `number` of `full_name` (`owner/name` in lower case) outside the core repositories of the
+    organization (`OUTSIDE_PULL`, one row by key), None without its row."""
+    row = connection.execute(OUTSIDE_PULL, (org, full_name, number)).fetchone()
+    if row is None:
+        return None
+    return Outside(row[0], row[1], int(row[2]), row[3], row[4], int(row[5]), int(row[6]), row[7], row[8])
+
+
+def outside_names(connection: Any, pulls: Sequence[UUID]) -> dict[UUID, str]:
+    """`owner/name` of rows of `hub.pull_record_pull` (`OUTSIDE_NAMES`, at most a page of keys)."""
+    if not pulls:
+        return {}
+    return {row[0]: row[1] for row in connection.execute(OUTSIDE_NAMES, (list(pulls),)).fetchall()}
+
+
+ReviewFacts = tuple[int, int, tuple[str, ...]]
+"""The facts of a review record: merge blockers, to-dos and the model of each lane."""
+
+
+def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: int) -> ReviewFacts | None:
+    """The review record of `run` at `head` of a pull request (`REVIEW_RECORDED`), None without one."""
+    row = connection.execute(REVIEW_RECORDED, (repo, number, head, run)).fetchone()
+    return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
+
+
+def review_recorded_outside(connection: Any, pull: UUID, head: str, run: int) -> ReviewFacts | None:
+    """`review_recorded` of a pull request outside the core repositories, by its row (`REVIEW_RECORDED_OUTSIDE`)."""
+    row = connection.execute(REVIEW_RECORDED_OUTSIDE, (pull, head, run)).fetchone()
+    return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
+
+
 def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0) -> Page:
     """A page of the to-dos of a task of the organization by position; `after` is the `next` of the page before (a
     position). A task of another organization is an empty page, read by its key alone."""
@@ -880,17 +1145,20 @@ def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0) -> Pag
     return Page(found, found[-1].position if len(rows) > lists.PAGE else None)
 
 
-def todos_of_pull(connection: Any, org: UUID, repo: UUID, number: int, before: UUID | None = None) -> Page:
+def todos_of_pull(
+    connection: Any, org: UUID, repo: UUID, number: int, before: UUID | None = None, *, outside: bool = False
+) -> Page:
     """A page of the to-dos a pull request of the organization left, with their state, newest first; `before` is the
     `next` of the page before (a to-do's ID). A repository of another organization is an empty page, read by its key
-    alone."""
-    if not _owns(connection, REPO_ORG, repo, org):
+    alone. `outside` as of `records_of_pull` (`TODOS_OF_OUTSIDE`)."""
+    if not _owns(connection, OUTSIDE_ORG if outside else REPO_ORG, repo, org):
         return Page([])
     params: dict[str, Any] = {"org": org, "repo": repo, "number": number, "limit": lists.PAGE + 1}
+    first, later = (TODOS_OF_OUTSIDE, TODOS_OF_OUTSIDE_BEFORE) if outside else (TODOS_OF_PULL, TODOS_OF_PULL_BEFORE)
     if before is None:
-        rows = connection.execute(TODOS_OF_PULL, params).fetchall()
+        rows = connection.execute(first, params).fetchall()
     else:
-        rows = connection.execute(TODOS_OF_PULL_BEFORE, {**params, "id": before}).fetchall()
+        rows = connection.execute(later, {**params, "id": before}).fetchall()
     found = [_todo(row) for row in rows[: lists.PAGE]]
     return Page(found, found[-1].id if len(rows) > lists.PAGE else None)
 
