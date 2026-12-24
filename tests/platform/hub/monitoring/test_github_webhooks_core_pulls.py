@@ -105,8 +105,11 @@ def test_a_signed_delivery_changes_the_stored_pull_request_at_once(watch: Watch,
     failed = gh.deliver("check_run", gh.check_run(repo(), run, "completed", 1200, [12]), secret)
     assert send(watch, failed).status_code == 200
     assert state(watch) == [(12, "01a274bd - Add a thing", False, "open", HEAD, "failure", "red", "delivery")]
+    # a check reads no field of the pull request: the row keeps the payload's `seq`, its change row the check's
     seq = int(watch.desk.rows("SELECT delivery_seq FROM hub.core_pull")[0][0])
-    assert seq == int(watch.desk.rows("SELECT max(seq) FROM hub.github_delivery")[0][0])
+    newest = int(watch.desk.rows("SELECT max(seq) FROM hub.github_delivery")[0][0])
+    assert seq < newest
+    assert int(watch.desk.rows("SELECT max(delivery_seq) FROM hub.core_pull_change")[0][0]) == newest
 
     # the delivery itself stays sealed as ADR-798 keeps it
     assert [item[1:4] for item in stored(watch)] == [

@@ -8,10 +8,12 @@ earlier heads) and `TODOS` to-dos of their records; the measured pull request wi
 Measured, `ROUNDS` times each: the involvement row of a push that names the head (`POST /v1/device/pr-involvement`, the
 row moves to the round's head), the review record of the round's head (`POST /v1/device/operations`, H3f outside,
 accepted), the first page of its records with the row and the records of its head and the page after it, the findings
-of the round's record, the first page of its to-dos, and a person's to-do of the task done by it at the round's head
-(`POST /v1/tasks/{task}/todos/{todo}/done`). Every request and every statement of those routes must hold the bound, no
-percentile (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: CI runs it
-without coverage tracing."""
+of the round's record, the first page of its to-dos, a person's to-do of the task done by it at the round's head
+(`POST /v1/tasks/{task}/todos/{todo}/done`), and the device's review facts of the round's head with and without the
+number and of the round's earlier head without it (`GET /v1/device/core-reviews/...`, `agent_hub.pulls.device_reviews`
+outside the core list, #2433). Every request and every statement of those routes must hold the bound, no percentile
+(ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: CI runs it without
+coverage tracing."""
 
 from __future__ import annotations
 
@@ -70,6 +72,9 @@ SEEDED = ("hub.pull_record_pull", "hub.pull_record", "hub.task_todo_item")
 FINDINGS = "GET /v1/orgs/{org}/records/{record}/findings"
 """The findings of a record outside the core repositories: the record, its row's name (`store.OUTSIDE_NAMES`, primary
 key) and the organization's list (`outside.LISTED`, `core_repo_listed_name`), then its findings."""
+REVIEWS = "GET /v1/device/core-reviews/{owner}/{name}/{head}"
+"""The device's review facts of a head outside the core list: whether the device's one organization lists the
+repository, the row by number or head, and the review records of the row's head."""
 ROUTES = (
     "POST /v1/device/pr-involvement",
     "POST /v1/device/operations",
@@ -77,6 +82,7 @@ ROUTES = (
     FINDINGS,
     "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos",
     "POST /v1/tasks/{task}/todos/{todo}/done",
+    REVIEWS,
 )
 
 
@@ -153,8 +159,35 @@ def test_every_call_outside_the_core_repositories_stays_below_100_ms(
         marked, ms = _timed(partial(writer.post, path, json={"repo": REPO, "number": 1, "head_sha": head}))
         assert marked.status_code == 200, marked.text
         took.setdefault("todo done", []).append(ms)
+        _device_reads(ops.fleet.client(ops.device), head, _head(ROUNDS + 1), took)
     _reads_the_list(figures)
+    _reads_the_rows(figures)
     _report(figures, took)
+
+
+def _device_reads(device: Any, head: str, earlier: str, took: dict[str, list[float]]) -> None:
+    """The device's review facts of the round's head with and without the number (the row and the Review 1 record of
+    the round) and of the head the pull request was created at without it (no row has it any more: the comments
+    decide)."""
+    base = f"/v1/device/core-reviews/{REPO}"
+    for case, target in (("reviews", f"{base}/{head}?number=1"), ("reviews by head", f"{base}/{head}")):
+        answer, ms = _timed(partial(device.get, target))
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["pull"] == {"number": 1, "head_sha": head}
+        assert answer.json()["review1"]["counts"] is True
+        took.setdefault(case, []).append(ms)
+    answer, ms = _timed(partial(device.get, f"{base}/{earlier}"))
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"records": False, "reason": "not_core"}
+    took.setdefault("reviews of no row", []).append(ms)
+
+
+def _reads_the_rows(figures: timing.Timings) -> None:
+    """The device's read outside the core list runs every statement of `agent_hub.records.outside` it names (compared
+    by the hub's shape digest of each statement, `timing.shape_of`), so `_report` holds each of them to the bound."""
+    digests = {kept.shape.digest for kept in figures.snapshot().statements if kept.owner == REVIEWS}
+    for statement in (outside.LISTED, outside.BY_NUMBER, outside.BY_HEAD, outside.REVIEWS):
+        assert timing.shape_of(statement).digest in digests, digests
 
 
 def _findings(reader: Any, org: object, first: dict[str, Any]) -> float:

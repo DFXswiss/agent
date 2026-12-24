@@ -423,12 +423,14 @@ def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: M
     order = state.order
     assert (state.step, order.kind, order.head) == ("review_1", "review_1", HEAD)
     [job] = _jobs(ops)
+    # the hub's notices route names the finding classes while its switch `finding_classes` is on (ADR-2294)
+    classes = ops.hub.app.state.hub.config.features.enabled(features.FINDING_CLASSES)
     assert job == {
         "id": str(order.id),
         "kind": "coordinator",
         "session_id": session,
         "prompt_id": str(prompt_id(order.id, UUID(session))),
-        "text": texts.text(order, REPO, NUMBER),
+        "text": texts.text(order, REPO, NUMBER, classes=classes),
         "line": "the coordinator of the task's pull request has a job for this session.",
         "covers": [str(order.id)],
     }

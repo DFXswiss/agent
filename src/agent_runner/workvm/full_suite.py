@@ -40,10 +40,13 @@ the platform is unknown here; the message says to post it through `github.commen
 the hub answers that the review records decide for the repository, the comment counts for nothing: the run may start
 only when the hub counts a defect-free Review 1 record of exactly that head (`held_by_records`, `HELD_RECORD`), and a
 read of the hub that failed holds it with its reason (`UNREAD`). Without the head's pull request the hub answers no
-review, so the head of an earlier bundle whose pull request moved on is held as well. While the hub answers that the
-comments decide - the switch off, a repository outside the coordinated core list - the comment decides as above. The
-CI controller's `review` (`ci.area`) takes the same answer of the hub first and asks `reviewed` only while the
-comments decide.
+review, so the head of an earlier bundle whose pull request moved on is held as well. A repository outside the
+coordinated core list answers the same way while the hub keeps its pull requests (switch
+`pull_records_all_repositories`, `agent_hub.pulls.device_reviews`): the Review 1 record of the head of its row decides
+there, and `HELD_RECORD` names review.verdict, never a comment. While the hub answers that the comments decide - the
+switch off, a repository outside the coordinated core list whose pull request the hub keeps no row of at that head -
+the comment decides as above. The CI controller's `review` (`ci.area`) takes the same answer of the hub first and
+asks `reviewed` only while the comments decide.
 """
 
 from __future__ import annotations
