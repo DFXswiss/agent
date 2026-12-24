@@ -113,8 +113,12 @@ GUARD_REMOVED = (
     "DFXswiss/wallet-api",
     "DFXswiss/packages",
     "DFXswiss/docs",
+    "DFXswiss/wdk-protocol-fiat-dfx",
+    "DFXswiss/agent-core",
+    "DFXswiss/tools",
 )
-"""The repositories the runner's file names in `a38.inline` and `a38.guard_removed` (hub-only merge, 2026-12-18)."""
+"""The repositories the runner's file names in `a38.inline` and `a38.guard_removed` (hub-only merge, 2026-12-18; the
+last three since their guard workflows were retired, ADR-871 addendum of 2026-12-24)."""
 
 SHIPPED: Mapping[str, Any] = {
     "schema": "approval-policy/v1",

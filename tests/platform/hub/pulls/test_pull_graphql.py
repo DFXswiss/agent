@@ -519,14 +519,14 @@ def test_what_makes_a_listed_pull_request_differ() -> None:
     base = "develop"
 
     def differs(row: store.Stored | None, pull: graphql.Listed, counting_base: str | None) -> bool:
-        return reader._differs(row, pull, counting_base, (), no_model)
+        return reader._differs(row, pull, counting_base, no_model)
 
     assert not differs(stored(), listed(), base)
     # the runs of a row with a Review 2 comment rest on the policy's model of the base: another one now reads it again
     seen = stored(review2_seen=True, review2_model="model-a")
-    assert not reader._differs(seen, listed(), base, (), lambda wanted: "model-a" if wanted == base else None)
-    assert reader._differs(seen, listed(), base, (), lambda wanted: "model-b")
-    assert reader._differs(seen, listed(), base, (), no_model)
+    assert not reader._differs(seen, listed(), base, lambda wanted: "model-a" if wanted == base else None)
+    assert reader._differs(seen, listed(), base, lambda wanted: "model-b")
+    assert reader._differs(seen, listed(), base, no_model)
     assert not differs(stored(review2_model="model-a"), listed(), base)  # no Review 2 comment: the model is no matter
     assert differs(stored(unmodelled=True), listed(), base)  # a Review 2 row whose model was never read
     assert differs(None, listed(), base)
@@ -549,22 +549,19 @@ def test_what_makes_a_listed_pull_request_differ() -> None:
     assert not differs(stored(counted=False, head="develop", base="main", pull_class="release"), listed(), "main")
 
 
-def test_a_stored_class_or_merge_ready_the_current_waiver_list_no_longer_gives_differs() -> None:
+def test_a_stored_class_or_merge_ready_the_facts_no_longer_give_differs() -> None:
     base = "develop"
-    # Review 1 alone: merge-ready only while the author is on the waiver list (matched without case)
+    # Review 1 alone, merge-ready under the one-review waiver of before (ADR-1153 took it from `merge_ready`): the row
+    # differs, whoever the author is, so it heals at the next reconciliation
     one_review: dict[str, Any] = {"author": "dev-one", "review2_result": None, "review2_head_sha": None}
-    waived = stored(**one_review)
-    assert not reader._differs(waived, listed(), base, ("DEV-ONE",), no_model)
-    assert reader._differs(waived, listed(), base, (), no_model)
-    assert reader._differs(waived, listed(), base, ("dev-two",), no_model)
-    # the healed row (read again under the empty list) no longer differs; under the old list it would again
+    assert reader._differs(stored(**one_review), listed(), base, no_model)
+    # the healed row no longer differs
     healed = stored(**one_review, pull_class="waiting", merge_ready=False)
-    assert not reader._differs(healed, listed(), base, (), no_model)
-    assert reader._differs(healed, listed(), base, ("dev-one",), no_model)
+    assert not reader._differs(healed, listed(), base, no_model)
     # a stored class alone that the facts do not give differs as well
-    assert reader._differs(stored(pull_class="waiting"), listed(), base, (), no_model)
+    assert reader._differs(stored(pull_class="waiting"), listed(), base, no_model)
     draft = stored(draft=True, pull_class="draft", merge_ready=False)
-    assert not reader._differs(draft, listed(), base, (), no_model)
+    assert not reader._differs(draft, listed(), base, no_model)
 
 
 def test_with_records_a_row_of_a_comment_orders_no_read_for_its_model_or_flag() -> None:
@@ -573,9 +570,9 @@ def test_with_records_a_row_of_a_comment_orders_no_read_for_its_model_or_flag() 
     then, so it orders none. Off, it orders its read as before; anything else that differs still does."""
     base = "develop"
     for row in (stored(unmodelled=True), stored(unflagged=True)):
-        assert reader._differs(row, listed(), base, (), no_model)
-        assert not reader._differs(row, listed(), base, (), no_model, records=True)
-        assert reader._differs(row, listed(comments=1), base, (), no_model, records=True)
+        assert reader._differs(row, listed(), base, no_model)
+        assert not reader._differs(row, listed(), base, no_model, records=True)
+        assert reader._differs(row, listed(comments=1), base, no_model, records=True)
 
 
 def test_with_records_only_a_review_2_of_the_current_head_rests_on_the_policy_model() -> None:
@@ -599,20 +596,20 @@ def test_with_records_only_a_review_2_of_the_current_head_rests_on_the_policy_mo
         pull_class="waiting",
         merge_ready=False,
     )
-    assert not reader._differs(pushed, listed(), base, (), model_a, records=True)
-    assert not reader._differs(pushed, listed(), base, (), no_model, records=True)
-    assert reader._differs(pushed, listed(comments=1), base, (), model_a, records=True)
+    assert not reader._differs(pushed, listed(), base, model_a, records=True)
+    assert not reader._differs(pushed, listed(), base, no_model, records=True)
+    assert reader._differs(pushed, listed(comments=1), base, model_a, records=True)
     # off: the Review 2 comment of any head rests on the model, as before
-    assert reader._differs(pushed, listed(), base, (), model_a)
+    assert reader._differs(pushed, listed(), base, model_a)
     # a Review 2 record of the current head, counted under model-a
     current = stored(review2_seen=True, review2_model="model-a")
-    assert not reader._differs(current, listed(), base, (), model_a, records=True)
-    assert reader._differs(current, listed(), base, (), model_b, records=True)
-    assert reader._differs(current, listed(), base, (), no_model, records=True)
+    assert not reader._differs(current, listed(), base, model_a, records=True)
+    assert reader._differs(current, listed(), base, model_b, records=True)
+    assert reader._differs(current, listed(), base, no_model, records=True)
     # one counted while the policy named no model: a model named now reads it again
     unnamed = stored(review2_seen=True, review2_model=None)
-    assert not reader._differs(unnamed, listed(), base, (), no_model, records=True)
-    assert reader._differs(unnamed, listed(), base, (), model_a, records=True)
+    assert not reader._differs(unnamed, listed(), base, no_model, records=True)
+    assert reader._differs(unnamed, listed(), base, model_a, records=True)
 
 
 def no_model(base: str) -> str | None:

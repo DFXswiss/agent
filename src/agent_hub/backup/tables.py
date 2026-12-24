@@ -175,7 +175,8 @@ class TableRule:
     where: str
     append_only: bool = False
     seeded: bool = False
-    """The migration inserts a row (an empty database holds it; restore replaces it by the exported row)."""
+    """The migration inserts a row (an empty database holds it), or a trigger of a table restored before it does while
+    the restore inserts that table's rows; the restore replaces them by the exported rows."""
     columns: Mapping[str, str] = field(default_factory=dict)
     """SQL expressions that replace stored columns in the export (a value that must not leave the hub as it is);
     `%(now)s` is the export time."""
@@ -273,6 +274,11 @@ RULES: tuple[TableRule, ...] = (
     # own type refers to them
     TableRule("issue_type", ORG_ROWS),
     TableRule("topic_type", ORG_ROWS),
+    # the version of each list (migration 20261223132236_topic_type_list_version), after the lists: the trigger of
+    # topic_type counts each restored list at 1, and those rows give way to the exported versions (`seeded`), so a
+    # restored list keeps the version a caller read before and none is handed out again for another list; `xact`, the
+    # source's transaction that counted last, is exported as 0, which no transaction has, so the next write counts
+    TableRule("topic_type_list", ORG_ROWS, seeded=True, columns={"xact": "0::bigint"}),
     # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
     # to the workflow's status; before the task rows, because a task's sprint refers to a sprint of a board
     TableRule("board", ORG_ROWS),
@@ -504,8 +510,13 @@ RULES: tuple[TableRule, ...] = (
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
-    # the binding of a login request to its record (migration 20261224005232_request_binding), with its request
-    TableRule("request_binding", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
+    # the binding of a login request to its record (migration 20261224005232_request_binding), with its request;
+    # append-only: the writer may select and insert, never update or delete
+    TableRule(
+        "request_binding",
+        "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))",
+        append_only=True,
+    ),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     # the orders of the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03, migration
@@ -582,6 +593,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_address", "org_id = %(org)s", append_only=True),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # its steps per owner (migration 20261224091001_subscription_step)
+    TableRule("subscription_step", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
@@ -603,6 +616,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("quota_limit", "owner_id = ANY(%(users)s)"),
     TableRule("operator_quota", DEVICE_ROWS),
     TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
+    TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224091001_subscription_step)
     TableRule("dfx_issuer", DEVICE_ROWS),
     TableRule("dfx_key", ORG_ROWS),
     TableRule("dfx_key_cost", ORG_ROWS),
@@ -682,6 +696,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pr_link_notice", WG_ROWS),
     # the hub's own outcome of a link beside the booked one (ADR-1316 P8, `tasks.hub_outcomes`): after its link
     TableRule("pr_link_outcome_compare", WG_ROWS),
+    # the hub's booking of a link's outcome from its own state (ADR-1316 P8, `tasks.hub_booking`): after its link; a
+    # restored hub keeps the device's report off the links it booked
+    TableRule("pr_link_outcome_booking", WG_ROWS),
     # auto-merge (ADR-695 section 10): the setting of a link and the hub's decision state, after their link
     TableRule("pr_link_auto_merge", WG_ROWS),
     TableRule("auto_merge_state", WG_ROWS),
@@ -712,6 +729,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("ui_health_slot", ALL_ROWS),
     # the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8), hub-wide counts of kinds and kept (E-66)
     TableRule("pr_link_outcome_compare_day", ALL_ROWS),
+    # the device's items for links the hub booked per UTC day (ADR-1316 P8), hub-wide counts, kept like the above
+    TableRule("pr_link_outcome_report_day", ALL_ROWS),
     # what the hub deleted or overwrote (rule E-66, `HISTORY_ROWS`)
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),
@@ -836,6 +855,12 @@ EXCLUDED: Mapping[str, str] = {
         "the sessions that spent a read of their own of the platform's GitHub budget per window (neither background"
         " work nor writes count), for the fair share: no org's export, and a past window counts for nothing"
     ),
+    "subscription_step_fill": (
+        "the hub-wide cursor of the one-time backfill of the step tables (migration"
+        " 20261224093006_subscription_step_fill): no org's data; the migration seeds its row (`EXCLUDED_SEEDED`), so a"
+        " restore target holds it at the start and the hub fills again, which writes the step rows the restore holds"
+        " already"
+    ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
         " with the IDs of other orgs it could not fill yet: no org's data; the job's first pass writes its row (no row:"
@@ -891,6 +916,16 @@ EXCLUDED: Mapping[str, str] = {
         "the one row of the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept),"
         " which the job enters at its first pass: a restored hub's job starts it again"
     ),
+    "task_count_by": (
+        "the kept counts per workgroup, dimension (person, topic, owner, pair, responsible person), value and key,"
+        " derived from hub.task and hub.task_attention (ADR-108 section 1b part 2, migration"
+        " 20261223162335_task_counts_by): the job tasks.counts counts a restored hub's workgroups again"
+    ),
+    "task_count_by_closed": (
+        "the kept counts of the closed tasks per dimension, value and quarter hour, derived from hub.task and"
+        " hub.task_attention (ADR-108 section 1b part 2, migration 20261223162335_task_counts_by): the job"
+        " tasks.counts counts them again"
+    ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
@@ -913,12 +948,13 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position", "subscription_step_fill"})
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
-`20261222201947_github_mirror`: the positions of the mirror's projector and comparison): a
+`20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
+`20261224093006_subscription_step_fill`: the backfill's cursor at its start): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
-table."""
+table, and a restored hub's backfill runs again."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 
@@ -979,7 +1015,8 @@ def array_type(data_type: str, udt_name: str) -> str:
 
 
 def schema_tables(connection: psycopg.Connection[Any]) -> dict[str, Table]:
-    """Every table of the schema `hub` with its columns and primary key, from the catalog."""
+    """Every table of the schema `hub` with its columns and primary key, from the catalog: the key's own columns, not
+    the ones a covering key only carries (`INCLUDE`, `indnkeyatts`; migration 20261224091001_subscription_step)."""
     columns: dict[str, list[Column]] = {}
     for table, name, data_type, udt in connection.execute(
         "SELECT table_name, column_name, data_type, udt_name FROM information_schema.columns"
@@ -995,7 +1032,7 @@ def schema_tables(connection: psycopg.Connection[Any]) -> dict[str, Table]:
         " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
         " CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ordinality)"
         " JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum"
-        " WHERE n.nspname = %s AND i.indisprimary GROUP BY c.relname",
+        " WHERE n.nspname = %s AND i.indisprimary AND k.ordinality <= i.indnkeyatts GROUP BY c.relname",
         (SCHEMA,),
     ):
         keys[str(table)] = tuple(key)

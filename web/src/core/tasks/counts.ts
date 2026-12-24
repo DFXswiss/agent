@@ -100,8 +100,38 @@ export function countsTarget(
   return query === '' ? target : `${target}?${query}`;
 }
 
+/** Why the hub answers no counters yet (KEPT-COUNTS, `counting`): its counts of a counted workgroup are being built or
+ *  start again (`building`), or more tasks were written since its last round than a request corrects (`marked`). It
+ *  answers this instead of a figure it could not count exactly within a request; never a figure. */
+export type Counting = 'building' | 'marked';
+
+/** The error code of a read of the counters that the hub answered with `counting` (`throwIfCounting`), its reason as
+ *  `detail.reason`: no figure, and no failure either. */
+export const COUNTING = 'counting';
+
+/** How long the counters wait before they ask again while the hub answers `counting` (it ends with the hub's job's
+ *  next steps, within seconds; nothing else may read them again meanwhile). */
+export const COUNTING_RETRY_MS = 5000;
+
+/** Throws `COUNTING` for an answer of the counters that holds `counting` instead of figures, `unavailable` for one
+ *  whose reason is of another form; answers nothing for any other answer. */
+export function throwIfCounting(body: unknown): void {
+  if (!isRecord(body) || body.counting === undefined) return;
+  const reason = isRecord(body.counting) ? body.counting.reason : undefined;
+  if (reason !== 'building' && reason !== 'marked') throw new HubError('unavailable', 200);
+  throw new HubError(COUNTING, 200, { reason });
+}
+
+/** The reason of a failed read that is the hub's `counting` (`throwIfCounting`); null for every other failure. */
+export function countingOfError(error: unknown): Counting | null {
+  if (!(error instanceof HubError) || error.code !== COUNTING || !isRecord(error.detail)) return null;
+  const reason = error.detail.reason;
+  return reason === 'building' || reason === 'marked' ? reason : null;
+}
+
 /** The counters of the shown organizations (and chosen workgroups) as the hub counts them (HOME-TOTALS: the client
- *  adds nothing up); `unavailable` for an answer of another form. */
+ *  adds nothing up); `COUNTING` while the hub is counting them (`throwIfCounting`), `unavailable` for an answer of
+ *  another form. */
 export async function loadCounts(
   context: Pick<TasksContext, 'client'>,
   orgs: readonly string[],
@@ -122,6 +152,7 @@ export async function loadCounts(
     markRefused(zone);
     body = await read(null);
   }
+  throwIfCounting(body);
   if (!isRecord(body) || !isCount(body.total)) throw new HubError('unavailable', 200);
   const byStatus = countsOf(body.by_status, STATUSES);
   const byUrgency = countsOf(body.by_urgency, URGENCIES);

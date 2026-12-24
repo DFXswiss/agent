@@ -6,13 +6,18 @@
 # changes only Markdown) and runs the fast consistency tests of the platform and the web client
 # (a push runs only the platform ones; no PostgreSQL, browser, Docker or internet), in a few minutes; lint, format and
 # types of the platform's Python are platform-static.yml, the second required check (ADR-1921). The web and E2E static
-# checks and the web consistency and UI tests run here for pull requests and the merge queue; a push runs none of them
+# checks and the web consistency and UI tests run here for the merge queue and for a pull request that changes what
+# they read (ADR-2546; the Python checks of the E2E harness for every pull request); a push runs none of them
 # (only light checks run automatically, ADR-1998), and the release head gets them in platform-web.yml of the release
-# suites, which the release gate requires before main. When
-# the change touches what the release build of the web client reads, it also runs the release build checks
+# suites, which the release gate requires before main. The check of the launcher (`make launcher-check`, ADR-2020:
+# format, vet, its Go tests and its darwin build) runs here for the merge queue and for a pull request that changes
+# what the check reads, and no push
+# runs it (ADR-1998, amendment of 2026-12-24): the release head gets it in the job `e2e static` of platform-web.yml.
+# When the change touches what the release build of the web client reads, it also runs the release build checks
 # (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget of
-# web/build/budget.ts; about a minute), on a dispatch on develop, staging or main and every run of the merge queue of
-# develop (ADR-1458) always, so a pull request that crosses the budget cannot be merged. A push runs no release build
+# web/build/budget.ts; about a minute), on a dispatch on develop or main and every run of the merge queue of
+# develop (ADR-1458) always, so a pull request that crosses the budget cannot be merged. A dispatch on staging runs
+# what the push run of staging runs (ADR-1998, amendment of 2026-12-24). A push runs no release build
 # check (ADR-1998): the release head gets the same `npm ci` and `npm run build:check` in the job `web` of
 # platform-web.yml, which the release gate requires before main, and every release build runs build-check.mjs itself
 # and refuses a build that fails it (web/scripts/build.mjs), so no environment deploys such a build. The
@@ -88,7 +93,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 5 || github.event_name == 'push' && 6 || 7 }}
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
@@ -174,61 +179,215 @@ jobs:
       - name: The Markdown files keep one sentence per line (ADR-1040)
         run: python3 -I scripts/check_markdown.py
       # The fast consistency tests (tests/platform/light-consistency.json, scripts/light_consistency.py): they check
-      # repository files and need no PostgreSQL, browser, Docker or internet. The platform tests run before
-      # `npm ci`, whose node_modules the hygiene scan would walk.
+      # repository files and need no PostgreSQL, browser, Docker or internet.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: python3 -m pip install -q -e ".[platform,platform-test]"
-      - name: The fast consistency tests of the platform
-        run: python3 -I scripts/light_consistency.py platform
-      # Node only for the two web steps below, which a push skips (ADR-1998)
+      # Node only for the two web parts of the step below, which a push skips (ADR-1998)
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: github.event_name != 'push'
         with:
           node-version-file: web/.nvmrc
-      # On a feature PR and in the merge queue check runs the web and E2E static checks and the web and UI tests. A push
-      # skips them (ADR-1998): the release suites run them on the release head (platform-web.yml), judged by the gate.
-      - name: The static checks of the web client and the E2E harness
-        run: |
-          if [ "$GITHUB_EVENT_NAME" != push ]; then
-            npm ci --prefix web
-            python3 -I scripts/light_consistency.py web
-            python3 -I scripts/light_consistency.py ui
-            make -j4 --output-sync=target PYTHON=python3 platform-static-web
-          fi
+      # The parts of the check that do not depend on each other run at the same time in this one step, so
+      # the job keeps its limit: the platform tests in the checkout and, beside them in one lane, the web part,
+      # then the launcher check and then the release build part, in a copy of the checkout outside the
+      # workspace. `npm ci` installs only into that copy,
+      # so the checkout never holds a node_modules: the hygiene scan of the platform tests would walk it, and a
+      # tree that `npm ci` is writing would change under the scan. The copy has the head's bytes and a `.git` of
+      # its own, so the fetches of the web parts and the fetch of the platform part (the guard of the runner
+      # raises) never meet in one repository. Every part writes its output into a file of its own and its exit
+      # code beside it. When all parts ended, the step prints each output in a group of its own, never
+      # interleaved, and fails unless every part that had to run left the exit code 0; a part without a result
+      # counts as failed. A cancelled step prints what the parts wrote so far.
+      #
+      # The launcher of ADR-2020 (launcher/, Go, ML-04): format, vet, its Go tests and its darwin build with the Go of
+      # scripts/launcher/go.sh, checked against its pinned SHA-256 (no further action, so no Go setup step). It was
+      # a step of its own before the parts and added its 68 to 87 s to the job. It is a part now, in the copy of the
+      # checkout: its build (launcher/build) lands in the copy, so nothing appears in the checkout while the
+      # platform tests run, and its toolchain and Go's caches are in the home directory. It decides as the release
+      # build part does: a dispatch skips it only when everything its check reads (`launcher_paths`: the launcher,
+      # its scripts, the hub roots of images/launcher its Go tests read, the guards of tests/platform/launcher, the
+      # script that runs the guard of the build, the Makefile and this workflow) is byte-identical to the tip of
+      # develop; a fetch or a comparison that does not succeed runs it (fail closed), a run of the merge queue of
+      # develop always runs it on the merge result, and a dispatch on develop or main always runs it. A push and a
+      # dispatch on staging start no launcher part (ADR-1998, amendment of 2026-12-24): the release suites run
+      # `make launcher-check` on the release head, in the job `e2e static` of platform-web.yml, which the release
+      # gate requires, so no launcher change reaches main unchecked.
+      # When it runs, it starts after the web part, never beside the web and UI tests: in a lane of its own it took
+      # the processor from them, and a hook of tests/ui/setup.ts ran into its 10 s (run 51547383463: the web part
+      # red after 68 s, the launcher check 120 s, the release build part 111 s, the platform tests 357 s, the job
+      # 402 s of its 420 s).
+      # One guard of tests/platform/launcher reads the launcher's build. The platform tests never run it here
+      # (`LAUNCHER_CHECK=skipped`, tests/platform/launcher/source.py): the launcher part runs it itself, right
+      # after the build and on the build of the copy (`scripts/light_consistency.py launcher`), so it waits for
+      # nothing and never reads a build that is still being written.
+      #
+      # On a feature PR and in the merge queue the web part runs the web and E2E static checks and the web and UI
+      # tests. A push runs neither web part (ADR-1998): the release suites run them on the release head
+      # (platform-web.yml), judged by the gate.
+      # A dispatch on a feature branch whose own commits change nothing these checks read (`web_paths`) runs only the
+      # Python checks of the E2E harness, whose mypy follows imports into src/ (ADR-2546). It compares with the merge
+      # base, not with the tip of develop: what develop changed meanwhile was checked with the pull request that
+      # brought it, and the merge result has develop's bytes at every path the branch did not change. So it fetches
+      # develop's history without file contents, as scripts/runner_raises.py does in the checkout. It names develop by
+      # the full ref: git reads the short `origin/develop` as a tag or a branch of that name first, and the checkout
+      # makes a local branch of the head's name, so such a head would be compared with itself. It fails closed: a
+      # fetch or a comparison that does not succeed runs everything, and so do the merge queue and a dispatch on
+      # develop or main.
+      #
+      # A dispatch on staging runs what the push run of staging runs, the platform tests alone (ADR-1998, amendment
+      # of 2026-12-24): a person starts it for a staging head whose push run did not end green, and the release gate
+      # counts it as that head's `check`. The gate requires the jobs `web` and `e2e static` and every other job of
+      # platform-web.yml green at the same head before main, and they run the commands of the web part, the release
+      # build part and the launcher check. A dispatch on develop or main keeps every part: no gate requires the
+      # release suites at such a head. The job still sets up Node for a dispatch on staging (a few seconds): the
+      # condition of that step would compare the ref without case.
+      #
       # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A
       # dispatch skips them only when the web client and every file its build reads are byte-identical to the tip of
       # develop, where the gate's pull requests merge (then the merge result has develop's bytes there, which the
       # pull request that brought them checked). It fails closed: a fetch or a comparison that does not succeed runs
       # them (`git diff --quiet` skips only on exit 0; 1, differs, and above 1, an error, run them), a run of the merge
-      # queue of develop (merge_group, ADR-1458) always runs them on the merge result, and a dispatch on develop,
-      # staging or main always runs them (on develop the comparison would compare the tip with itself). A push skips
+      # queue of develop (merge_group, ADR-1458) always runs them on the merge result, and a dispatch on develop
+      # or main always runs them (on develop the comparison would compare the tip with itself; a dispatch on staging
+      # starts no web part at all, above, and this part alone would still run them there). A push skips
       # them (ADR-1998): the release head gets the same `npm ci` and `npm run build:check` in the job `web` of
       # platform-web.yml, which the release gate requires, and every release build runs build-check.mjs itself and
       # refuses a failing build (web/scripts/build.mjs). bash compares the ref with case, as the first step does: a
       # dispatch on a branch `Develop` passes the first step (it checks only the head) and is compared like any feature
       # branch.
-      - name: The release build checks of the web client
+      - name: The consistency tests, the web checks and the release build checks, at the same time
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
         run: |
-          paths=(web src/agent_platform/guide.md Makefile .github/workflows/platform-pr-check.yml)
-          if [ "$EVENT" = push ]; then
-            echo "a push runs no release build check (ADR-1998): the release suites run it on the release head"
-            exit 0
+          # The parts. `part` below runs each in a subshell and takes its exit code with `||`, so `set -e` does not act
+          # inside a part: its commands are joined with `&&`, or its last command decides.
+          #
+          # Who gets the processor while the lanes run (the runner has few cores), by how tight a part's own time
+          # limits are; `nice` changes no limit and no check. The web and UI tests keep the normal priority: their
+          # hooks and tests have limits of seconds (a hook of tests/ui/setup.ts ran into its 10 s beside four
+          # workers of the platform tests at the same priority, run 51523928787). So does the launcher check: its
+          # Go tests bound their calls by a second or two.
+          # The two never run at the same time: the launcher check starts after the web part ended.
+          # The platform tests step back behind them (`platform_nice`, empty in a run that runs them alone):
+          # their limit is minutes per test.
+          # Lint, types and the build have no limit of their own and step back behind both, so they take from
+          # the platform tests only what those leave. `npm ci` keeps the normal priority: the web tests wait for it.
+          platform_tests() {
+            "${platform_nice[@]}" python3 -I scripts/light_consistency.py platform
+          }
+          web_static() {
+            web_paths=(web e2e/platform contracts src/agent_platform/guide.md
+              docs/platform/calm-pages-work-packages.md tests/platform/light-consistency.json
+              scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)
+            if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \
+              && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \
+              && git fetch --quiet --unshallow --no-tags --filter=blob:none \
+                origin +refs/heads/develop:refs/remotes/origin/develop \
+              && git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "${web_paths[@]}"; then
+              echo "the branch changes nothing the web checks read: only the Python checks of the E2E harness run"
+              nice -n 19 make --output-sync=target PYTHON=python3 platform-static-e2e-py
+              exit
+            fi
+            npm ci --prefix web \
+              && python3 -I scripts/light_consistency.py web \
+              && python3 -I scripts/light_consistency.py ui \
+              && nice -n 19 make -j4 --output-sync=target PYTHON=python3 platform-static-web
+          }
+          web_build() {
+            paths=(web src/agent_platform/guide.md Makefile .github/workflows/platform-pr-check.yml)
+            if [ "$EVENT" = push ]; then
+              echo "a push runs no release build check (ADR-1998): the release suites run it on the release head"
+              exit 0
+            fi
+            if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \
+              && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \
+              && git fetch --no-tags --depth=1 origin refs/heads/develop \
+              && git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}"; then
+              echo "the web client and what its release build reads equal develop: no release build check needed"
+              exit 0
+            fi
+            nice -n 19 make platform-web-check
+          }
+          launcher() {
+            launcher_paths=(launcher scripts/launcher images/launcher tests/platform/launcher
+              scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)
+            if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \
+              && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \
+              && git fetch --no-tags --depth=1 origin refs/heads/develop \
+              && git diff --quiet FETCH_HEAD HEAD -- "${launcher_paths[@]}"; then
+              echo "the launcher and what its check reads equal develop: no launcher check needed"
+              exit 0
+            fi
+            make launcher-check && python3 -I scripts/light_consistency.py launcher
+          }
+          # The parts end here; the rest runs them.
+          title() {
+            case "$1" in
+              platform_tests) echo "The fast consistency tests of the platform" ;;
+              launcher) echo "The check of the launcher (ADR-2020)" ;;
+              web_static) echo "The static checks of the web client and the E2E harness" ;;
+              web_build) echo "The release build checks of the web client" ;;
+            esac
+          }
+          logs="$RUNNER_TEMP/check-parts"
+          tree="$RUNNER_TEMP/check-web"
+          part() {
+            local name="$1" began="$SECONDS" code=0
+            ( "$name" ) > "$logs/$name.log" 2>&1 || code=$?
+            echo "$code $((SECONDS - began))" > "$logs/$name.result"
+            echo "$(title "$name"): ended with exit code $code after $((SECONDS - began)) s"
+          }
+          show() {
+            local name code seconds
+            failed=0
+            for name in "${names[@]}"; do
+              code="" seconds=""
+              if [ -f "$logs/$name.result" ]; then read -r code seconds < "$logs/$name.result" || true; fi
+              echo "::group::$(title "$name") (exit code ${code:-none}, ${seconds:-?} s)"
+              if [ -f "$logs/$name.log" ]; then cat "$logs/$name.log"; fi
+              echo "::endgroup::"
+              if [ "$code" != 0 ]; then
+                echo "::error title=$(title "$name")::exit code ${code:-none}; see the group of this name"
+                failed=1
+              fi
+            done
+          }
+          mkdir "$logs"
+          # Which runs take the platform tests alone: a push (ADR-1998) and a dispatch on staging (amendment of
+          # 2026-12-24). The staging head is the release head: the release gate requires the jobs of platform-web.yml
+          # at exactly that commit before main, and they run every command of the other parts. No gate requires them
+          # at a head of develop or main, so a dispatch there runs every part, as a feature run and the queue do.
+          # bash compares the ref with case, as the first step does: `Staging` is no release head.
+          alone=no
+          if [ "$GITHUB_EVENT_NAME" = push ]; then alone=yes; fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/staging ]; then
+            alone=yes
           fi
-          if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \
-            && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \
-            && git fetch --no-tags --depth=1 origin refs/heads/develop \
-            && git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}"; then
-            echo "the web client and what its release build reads equal develop: no release build check needed"
-            exit 0
+          platform_nice=()
+          names=(platform_tests)
+          if [ "$alone" = no ]; then
+            names+=(web_static web_build launcher)
+            platform_nice=(nice -n 10)
+            # copied before any part starts: the platform tests write into the checkout while they run
+            mkdir "$tree"
+            cp -a "$GITHUB_WORKSPACE/." "$tree/"
           fi
-          make platform-web-check
+          # the platform tests never read the launcher's build: the launcher part, where it runs, runs that guard
+          export LAUNCHER_CHECK=skipped
+          trap 'show; exit 1' INT TERM
+          part platform_tests &
+          if [ "$alone" = no ]; then
+            ( cd "$tree" && { part web_static; part launcher; part web_build; } ) &
+          fi
+          wait
+          trap - INT TERM
+          show
+          exit "$failed"
       # The result of a dispatched run as its commit status (ADR-2111): the one step after a failure, pinned whole by
       # tests/platform/test_ci_start_rule.py; it runs no code of the head, and a failed post fails the job.
       - name: Report the result of the dispatched run as a commit status

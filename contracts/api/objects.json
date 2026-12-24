@@ -7312,14 +7312,49 @@
         },
         "people": {
           "$ref": "#/$defs/task_count_people"
+        },
+        "counting": {
+          "$ref": "#/$defs/task_counts_counting"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "by_status",
+            "by_urgency",
+            "by_overview",
+            "by_situation",
+            "total"
+          ],
+          "not": {
+            "required": [
+              "counting"
+            ]
+          }
+        },
+        {
+          "required": [
+            "counting"
+          ],
+          "maxProperties": 1
+        }
+      ],
+      "additionalProperties": false
+    },
+    "task_counts_counting": {
+      "type": "object",
+      "description": "contracts/changes/KEPT-COUNTS.md (Review 2 of #2239 at b4948d6, finding 1): the answer instead of every figure while the counts the hub keeps cannot answer the request exactly and its workgroups hold more tasks than the hub reads within a request (agent_hub.tasks.kept.PRESENT_MAX); never a figure. reason building: the counts of a counted workgroup are being built or start again (GET /v1/orgs/{org}/tasks/counts/status names it building); marked: more tasks were written since the job's last round than a request corrects (marked of the same route). A client shows that the tasks are being counted and asks again.",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "building",
+            "marked"
+          ]
         }
       },
       "required": [
-        "by_status",
-        "by_urgency",
-        "by_overview",
-        "by_situation",
-        "total"
+        "reason"
       ],
       "additionalProperties": false
     },
@@ -9963,6 +9998,12 @@
           "minimum": 0,
           "maximum": 104,
           "description": "the hub's number of the types it hides"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "description": "the version of the topic's list (hub.topic_type_list), counted up by every change of the list; 0: no list stored yet. A PUT of the list may name it as expected_version"
         }
       },
       "required": [
@@ -9970,7 +10011,8 @@
         "listed",
         "types",
         "offered",
-        "hidden"
+        "hidden",
+        "version"
       ],
       "additionalProperties": false
     },

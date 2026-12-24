@@ -85,6 +85,14 @@
         "subagent_max_runtime_seconds": {
           "$ref": "../common.json#/$defs/count",
           "description": "seconds after a child's creation at which it is failed runtime_exceeded (ADR-088 section 2); 0 = no limit"
+        },
+        "subagent_max_task_live": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "E-92-V5: subagent limit of the hub's settings (ADR-088 section 2, AGENT_HUB_SUBAGENT_MAX_TASK_LIVE): while the hub switch child_anywhere is on, a first child waits for a device only while its task has fewer sessions that have not ended; no 0. Absent from an older hub"
+        },
+        "subagent_max_device_waiting": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "E-92-V5: subagent limit of the hub's settings (ADR-088 section 2, AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING): while the hub switch child_anywhere is on, a first child waits for a device only while fewer first children of the sessions of its parent's device wait without a device; no 0. Absent from an older hub"
         }
       },
       "required": [
@@ -319,6 +327,10 @@
           "type": "boolean",
           "description": "ADR-1849 (contracts/changes/ADR-1849.md): a test or CI VM lives at most 90 minutes from its allocation - the device state names run_vm_lifetime (the bound of 5400 s and its windows) and the runner ends setup and job by then, bounds the collection of the output and deletes the VM at once; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "test_run_files": {
+          "type": "boolean",
+          "description": "ADR-2488 (contracts/changes/ADR-2488.md): a test.run hands over named result files and takes those of earlier runs of its task - the device state names test_run_files (the limits and the time they are kept); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "fleet_device_hardware": {
           "type": "boolean",
           "description": "contracts/changes/FLEET-HARDWARE.md: the table of the platform overview shows the physical RAM in use, the disk with its free space and the disk sums of the total row; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -354,6 +366,10 @@
         "placement_free_figure": {
           "type": "boolean",
           "description": "ADR-2020 D-2020-15, package ML-22: on, every placement orders devices of equal occupancy by their stored free figure (the freer first) while every eligible device has one, and a new session's room on a device with a figure also holds the expected 1-core work VM of every session placed there; off, the placement is as before; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "child_anywhere": {
+          "type": "boolean",
+          "description": "ADR-2020 package ML-17, ADR-1774 gap V5: on, the hub places a subagent's VM on the first usable eligible device with room in the one order of every candidate, its parent's device judged like any other, and with none lets it wait without a device or denies the request; off, the decision of before, stated in 03-api.md section 4.6.2 with every case in which the parent's device keeps the child, another device takes it or the request is denied; a first child left waiting without a device from a time it was on is ended stopped (reason capacity_exhausted while its request lives), never placed; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "coordinator_default": {
           "type": "boolean",
@@ -462,6 +478,10 @@
         "guest_hub_link": {
           "type": "boolean",
           "description": "ML-06, first part (contracts/changes/ML-06.md, ADR-2020 D-2020-7 and D-2020-9): the guest of a work VM speaks to the hub itself - the routes POST and GET /v1/device/guest-links, POST /v1/device/guest-links/end, POST /v1/guest/enroll and POST /v1/guest/health; a device takes a link the hub reads live as the VM's answer instead of asking the VM itself; off, the routes do not exist and every device asks its work VMs itself as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pr_outcomes_book": {
+          "type": "boolean",
+          "description": "ADR-1316 P8, second slice: the comparison's pass books the hub's own outcome of each covered link of an open task whose kind differs, and the device's report of a link the hub booked is counted per day as agreeing or differing instead of written while the link stays covered, and taken again once it left coverage, except over a merge the hub booked; off, every device report books as before; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

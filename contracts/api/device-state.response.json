@@ -184,6 +184,50 @@
           ],
           "description": "ADR-1849 (the switch run_vm_lifetime): the hard lifetime of the VM of one test.run and of one CI check or central build, from its allocation (its start, transfer and setup included, its wait in the device's queue not), and its two windows before the deadline; the runner ends setup and job by the deadline minus both windows on its own monotonic clock, bounds the collection of the output to finalize_seconds and deletes the VM at once; null while the switch is off and absent from an older hub, and then the runner keeps its behaviour of before; a value the runner cannot read refuses the run or check visibly (decision_missing run_vm_lifetime), never a bound of the device's own"
         },
+        "test_run_files": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "max_files": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000,
+                  "description": "the most files one run hands over"
+                },
+                "max_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 536870912,
+                  "description": "their most bytes"
+                },
+                "task_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1099511627776,
+                  "description": "the most bytes the runs of one task keep on a device"
+                },
+                "keep_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2592000,
+                  "description": "how long the files of a run are kept from its end"
+                }
+              },
+              "required": [
+                "max_files",
+                "max_bytes",
+                "task_bytes",
+                "keep_seconds"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-2488 (the switch test_run_files): the limits of the result files a test.run hands over (files) and how long the device of its session keeps them for a later run of the task (files_from); null while the switch is off and absent from an older hub, and then a run that names either is refused (params_invalid); a value the runner cannot read refuses such a run visibly (decision_missing test_run_files), never limits of the device's own"
+        },
         "warm_pool": {
           "type": "boolean",
           "description": "ADR-1824 (the switch warm_vm_pool): true, the device keeps its warm reserve VMs - the warm session VM and the warm work VMs - ready before any demand; false, it creates a VM only for a request, clones, refills and pre-starts no reserve and gives back the ready reserve VMs it holds (goldens, work VM bases and assigned VMs stay); absent from an older hub, which the runner reads as false; a value that is no boolean is kept off and reported visibly (decision_missing), never ignored"
@@ -700,6 +744,17 @@
               "rest_at_limit": {
                 "const": true,
                 "description": "the hub's order for a main session whose unit has a lifetime (task 01a29fc0): when RuntimeMaxSec ends its unit while it rests between turns, the session ends suspended, as after the idle suspend, not failed; the runner passes it to the guest as limits.rest_at_limit; absent means it fails as before"
+              },
+              "pull_repos": {
+                "type": "array",
+                "description": "main sessions only, in every state, suspended included, since the runner builds every start and resume from it (contracts/changes/PULL-REPOS.md): the repositories, owner/name in lower case (hub.core_repo.full_name), in which the session's task has an open pull request the hub knows (the open core pull requests whose responsible task it is, agent_hub.sessions.pull_repos), sorted; the runner passes them to a guest with the change PULL-REPOS as pull_repos of the start, so the guest does not tell the session to open a pull request its task has. Absent: none, or an older hub",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+                },
+                "minItems": 1,
+                "maxItems": 100,
+                "uniqueItems": true
               },
               "agent_program": {
                 "type": "string",
@@ -1449,7 +1504,7 @@
         },
         "limits": {
           "type": "object",
-          "description": "subagent limits of the hub's settings (ADR-088 section 2; KOR-45), 0 = no limit: the one source of the runner's pre-check, the runtime end of children, get_context.limits and the harness context; always sent by a hub of this release, optional in the schema for older hubs",
+          "description": "subagent limits of the hub's settings (ADR-088 section 2; KOR-45), 0 = no limit except subagent_max_task_live and subagent_max_device_waiting, which have no 0: the one source of the runner's pre-check, the runtime end of children, get_context.limits and the harness context; always sent by a hub of this release, optional in the schema for older hubs",
           "properties": {
             "api": {
               "type": "integer",
@@ -1467,6 +1522,14 @@
             },
             "subagent_max_runtime_seconds": {
               "$ref": "../common.json#/$defs/count"
+            },
+            "subagent_max_task_live": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "E-92-V5: the hub setting AGENT_HUB_SUBAGENT_MAX_TASK_LIVE (ADR-088 section 2): while the hub switch child_anywhere is on, a first child waits for a device only while its task has fewer sessions that have not ended; no 0; the runner names it in the sentence of a denied limit_exceeded and shows it in get_context.limits and the harness context. Absent (an older hub): not shown"
+            },
+            "subagent_max_device_waiting": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "E-92-V5: the hub setting AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING (ADR-088 section 2): while the hub switch child_anywhere is on, a first child waits for a device only while fewer first children of the sessions of its parent's device wait without a device, which bounds the waiting children of remote_children (at most 1000 of its 10000 entries); no 0; the runner names it in the sentence of a denied limit_exceeded and shows it in get_context.limits and the harness context. Absent (an older hub): not shown"
             },
             "release_bases": {
               "type": "array",
@@ -2081,7 +2144,7 @@
               },
               "reason": {
                 "$ref": "../common.json#/$defs/error_code",
-                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted). Listed only to a device that announced subagent.retry"
+                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted for the hub's next attempt; for a first child that waits since its registration because no usable eligible device had room, rule E-92, the scheduler's typed reason: capacity_exhausted, device_outdated, device_offline, load_unknown, credit_exhausted or keys_pending). Listed only to a device that announced subagent.retry"
               }
             },
             "required": [

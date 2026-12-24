@@ -193,6 +193,16 @@ def without_lifetime(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def without_files(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `RUN_FILES` accepts: a `test.run` result without `files` and
+    `files_from` (ADR-2488). A result without them is returned as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and str(result.get("run_id", "")).startswith("tr-"):
+        out["result"] = {key: value for key, value in result.items() if key not in ("files", "files_from")}
+    return out
+
+
 def task_scope(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest before `MAC_BOOKING` accepts: a `mac.request` result of a Mac of the
     workgroup's booking (scope `workgroup`, ADR-1106) names scope `task`, the scope such a guest knows; the Mac is the
@@ -225,7 +235,7 @@ async def answer_for(
     `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_lifetime` before
-    `RUN_LIFETIME`, `without_move_codes` without
+    `RUN_LIFETIME`, `without_files` before `RUN_FILES`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_question_codes` without
@@ -264,6 +274,7 @@ def older_forms(
         (RESOURCES, without_resources),
         (RELEASE_IN_USE, without_in_use),
         (RUN_LIFETIME, without_lifetime),
+        (RUN_FILES, without_files),
         (WAITING, without_waiting),
         (VERIFICATION, without_verification),
         (SHA256, without_sha256),
@@ -296,6 +307,10 @@ VERIFICATION = Change("FIX-03")
 """The guest change that knows GitHub's verification in the results of `github.push` (`commits`) and `github.rebase`
 (`written`), and `github.list_commits` (FIX-03)."""
 
+RUN_FILES = Change("ADR-2488")
+"""The guest change that knows the result files of a `test.run`: `files` and `files_from` in its parameters and its
+result (ADR-2488)."""
+
 WAITING = Change("HOT-52-waiting")
 """The guest change that knows `waiting` in a `pending` operation answer (HOT-52)."""
 END_TURN = Change("CHECKPOINT-CAUSE")
@@ -312,6 +327,11 @@ WAKE_NOTE = Change("WAKE-NOTE")
 SUBAGENT_RETRY = Change("SUBAGENT-RETRY")
 """The guest change that knows `reason` and `cause` in the failed and the running answer of `get_subagent_result`
 (`subagents.retries`): a guest without it gets these answers without the fields."""
+
+WAITING_BOUNDS = Change("E-92-V5-WAITING-LIMITS")
+"""The guest change that knows the optional `subagent_max_task_live` and `subagent_max_device_waiting` in
+`get_context.limits` (E-92-V5, ADR-088 section 2): a guest without it gets the limits without them
+(`agent_runner.subagents.limits.context_limits`), as its contract allows no further field."""
 
 
 def move_code(code: Any) -> Any:

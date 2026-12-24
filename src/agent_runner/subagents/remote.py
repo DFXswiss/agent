@@ -119,6 +119,10 @@ from agent_runner.sync.outbox import order_lock
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 ITEM = "child_prompt"
+FEATURE = "wait.self_pull"
+"""The device feature this runner announces (`sync.ws.FEATURES`): `_settled` and `_late` ask for their own pull, so the
+hub leaves out the `events` hint of a kind no device consumes for this device (ADR-1191,
+`agent_hub.device.features.SELF_PULL`)."""
 ROUTED = "routed"
 ACCEPTED = "accepted"
 REFUSED_STEP = "refused"
@@ -891,6 +895,9 @@ class Remote:
         if mark is None:
             mark = inbox.started
             self.ends[key] = (seen, mark)
+            # the pull that settles it begins now: the hub hints only kinds a device consumes (ADR-1191), so no hint
+            # of another kind may be what starts it
+            inbox.request()
         return inbox.drained.get(wg_id, 0) > mark
 
     async def _ping(self, child: RemoteChild, key: str, instruction_id: str | None) -> None:
@@ -919,7 +926,7 @@ class Remote:
         if child.parent_id != caller.id or child.task_id != caller.task_id:
             return None
         entry = listing(self.env.desired).get(child.session_id) or {}
-        code = entry.get("reason") if isinstance(entry.get("reason"), str) else None
+        code = retries.listed_reason(entry, child.session_id, self.line)
         async with store_session(reader(self.env.db)) as conn:
             newest = (await instructions.newest(conn, [child.session_id])).get(child.session_id)
             if child.state in ENDING:
@@ -1103,6 +1110,8 @@ class Remote:
         now = self.env.clock()
         sighted = self.sighted.setdefault(key, now)
         inbox = inbox_for(self.env.context)
+        if key not in self.first_pull and inbox is not None:
+            inbox.request()  # the pull whose drain starts the clock begins now, not with a hint of another kind
         first = self.first_pull.setdefault(key, -1 if inbox is None else inbox.started)
         if now - sighted >= PARAMS_CEILING_S:
             waited = PARAMS_CEILING_S  # the scope never drained: the outer bound ends the wait

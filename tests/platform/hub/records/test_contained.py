@@ -559,7 +559,7 @@ def _github_pull(number: int, *, state: str, base: str, head: str) -> Pull:
 def _read(connection: Any, scene: Scene, number: int, *, on: bool, state: str, base: str, head: str) -> bool:
     """The reader writes a pull request in full; whether it queued the repository."""
     found = _github_pull(number, state=state, base=base, head=head)
-    context = pull_store.Context(frozenset(), (), count_contained=on)
+    context = pull_store.Context(frozenset(), count_contained=on)
     connection.statements.clear()
     with connection.transaction():
         pull_store.write_pull(connection, _kept_repo(scene.org, scene.repo), found, context, cause="read", now=NOW)

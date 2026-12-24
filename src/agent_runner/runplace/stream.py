@@ -13,6 +13,9 @@ for `run.paired` and then exchanges records. A record is one kind byte and its b
 - `R` the result: canonical JSON `{"sealed", "sig"}` (`seal.seal_result`, `seal.sign_result`), target to source;
 - `T` the source took the result (the target may drop its sealed copy).
 
+The result of a run that hands files over (ADR-2488) is followed by their archive as `P` records and `D`, target to
+source; `T` then covers both.
+
 **Fragments and flow control.** A record travels as fragments of at most `FRAGMENT_BYTES` (`run.data`, base64url,
 `more` while it goes on), so every frame stays under the device socket's frame bound; the receiving end puts them
 together again up to `RECORD_MAX`. Every fragment costs one credit the receiving end granted (`run.credit`): an end
