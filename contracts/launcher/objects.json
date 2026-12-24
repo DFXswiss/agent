@@ -55,8 +55,8 @@
         },
         "address": {
           "type": "string",
-          "description": "https address of the image at the archive channel of the central executor that keeps it",
-          "pattern": "^https://[!-~]{1,2040}$"
+          "description": "https address of the image at the archive channel of the central executor that keeps it: at most 2048 characters, only those RFC 3986 lets a URI carry unescaped (no quotation mark, backslash, <, >, ^, backquote, {, | or }), so each is one byte of the stored order (agent_hub.launcher.models.ADDRESS_CHARS)",
+          "pattern": "^https://[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]{1,2040}$"
         }
       },
       "required": [

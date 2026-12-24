@@ -64,7 +64,16 @@ ADDRESS_MAX = 2048
 """The one bound of an image's address in characters (ML-05), `https://` included: `ADDRESS_PATTERN` is the form of
 `$defs/start_image/address` (`StartImage`) and of the addresses and channels of `GET /v1/device/images` and
 `GET /v1/platform/images` (`agent_hub.images.store`, which reads both from here)."""
-ADDRESS_PATTERN = rf"^https://[!-~]{{1,{ADDRESS_MAX - len('https://')}}}$"
+ADDRESS_CHARS = r"A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-"
+"""The characters of an address (the class of `ADDRESS_PATTERN`): those RFC 3986 lets a URI carry unescaped - the
+unreserved ones, the delimiters and `%` of a percent-encoding - and no other printable ASCII (not the quotation mark,
+the backslash, `<`, `>`, `^`, the backquote, `{`, `|` or `}`). Each is one byte of UTF-8 and is written unescaped in
+JSON, where the quotation mark and the backslash would take two, so an address of `ADDRESS_MAX` characters takes
+exactly `ADDRESS_MAX` bytes in a stored order: a start order's parameters (`hub.launcher_order.spec`, at most 4,096
+bytes as text, migration `20261222201830_launcher_orders`) hold its 2,048 bytes beside the fixed rest of the largest
+start order, under 300 bytes, so the stored bound holds by construction (the largest start order is queued by
+`orders.enqueue` in `tests/platform/hub/launcher/test_launcher.py`)."""
+ADDRESS_PATTERN = rf"^https://[{ADDRESS_CHARS}]{{1,{ADDRESS_MAX - len('https://')}}}$"
 
 Uuid7 = Annotated[
     str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")

@@ -69,7 +69,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^https://[!-~]{1,2040}$"
+              "pattern": "^https://[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]{1,2040}$"
             },
             {
               "type": "null"
@@ -146,7 +146,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^https://[!-~]{1,2040}$"
+              "pattern": "^https://[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]{1,2040}$"
             },
             {
               "type": "null"

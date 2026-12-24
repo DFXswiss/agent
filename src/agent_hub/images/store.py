@@ -103,7 +103,8 @@ others. Every request reads that record (`serving`, `serves`): the executors ver
 at most `EXECUTORS_MAX`, then online now and with a usable channel (`_carries`, `usable_channel`), each statement
 bounded whatever the history; it never verifies a certificate or the platform log itself (ADR-1191). An executor the
 job no longer verifies serves nothing after the next pass, and none serves longer than `FRESH_S` after the last
-verification. An executor whose newest channel cannot carry an image (a query or a fragment) serves nothing at once:
+verification. An executor whose newest channel cannot carry an image (a query or a fragment, or no room for the
+complete address of an image within the bound) serves nothing at once:
 the placement passes it over, the job sends its live builds back (`EXECUTOR_LOST`), its reports publish nothing, and
 the hub reports the channel as a warning, also while no image is published.
 
@@ -249,7 +250,7 @@ URL_RE = re.compile(ADDRESS_PATTERN)
 """The one form of an address (and of a channel) in every contract, the launcher's (`ADDRESS_PATTERN` and
 `ADDRESS_MAX` of `agent_hub.launcher.models`): `$defs/start_image/address` of `contracts/launcher/objects.json` and the
 addresses and channels of `GET /v1/device/images` and `GET /v1/platform/images`. A channel the executor reported may
-be as long, so an address built from it can exceed the bound: it then counts as none (`bounded`)."""
+be as long, so an address built from it can exceed the bound: such a channel is no usable channel (`usable_channel`)."""
 PLACE_LIMIT = 2
 """Waiting builds one placement pass ranks at most, those tried longest ago first; the rest wait for the next pass. The
 placement holds the audit lock from its reads of the live builds to its commit and reads the scheduler's candidates of
@@ -578,8 +579,8 @@ def _channels(connection: Connection, executors: Iterable[UUID]) -> dict[UUID, s
 
 
 def bounded(url: str | None) -> str | None:
-    """`url` when it has the one form of an address of the contracts (`URL_RE`: https, printable, at most
-    `ADDRESS_MAX` characters), else None: an address or channel beyond it counts as none."""
+    """`url` when it has the one form of an address of the contracts (`URL_RE`: https, the characters of
+    `ADDRESS_CHARS`, at most `ADDRESS_MAX` characters), else None: an address or channel beyond it counts as none."""
     return url if url is not None and URL_RE.fullmatch(url) is not None else None
 
 
@@ -588,19 +589,34 @@ CHANNEL_REFUSED = ("?", "#")
 is no usable channel (`usable_channel`), since a path appended after it would land in the query or the fragment."""
 
 
+ANY_SHA256 = "0" * 64
+"""A SHA-256 as an image's address names it: every one has 64 hex characters (`agent_hub.launcher.models.Sha256`), so
+whether an address is within the contracts' form (`bounded`) never depends on which image it names."""
+
+
+def _image_address(channel: str, sha256: str) -> str:
+    """The one construction of an image's address from a channel (`ADDRESS`, the channel without its trailing `/`)."""
+    return ADDRESS.format(channel=channel.rstrip("/"), sha256=sha256)
+
+
 def usable_channel(channel: str | None) -> str | None:
-    """`channel` when it has the one form of the contracts (`bounded`) and nothing after its path (`CHANNEL_REFUSED`),
-    else None: a path of the archive channel (`ADDRESS`) is appended to it as text, so it must end with its path."""
+    """`channel` when it has the one form of the contracts (`bounded`), nothing after its path (`CHANNEL_REFUSED`) and
+    room for the complete address of an image (`_image_address` of `ANY_SHA256` within `bounded`), else None: a path of
+    the archive channel (`ADDRESS`) is appended to it as text, so it must end with its path, and a channel that gives
+    no address within the bound carries no image. The one decision of `_carries` (the placement, the job's loss check
+    and the executor's reports), of `address` and of the channel a build names (`Serving.channel`)."""
     found = bounded(channel)
-    return None if found is None or any(mark in found for mark in CHANNEL_REFUSED) else found
+    if found is None or any(mark in found for mark in CHANNEL_REFUSED):
+        return None
+    return found if bounded(_image_address(found, ANY_SHA256)) is not None else None
 
 
 def address(channel: str | None, sha256: str) -> str | None:
-    """The address of an image at its executor's archive channel (`ADDRESS`); None without a usable channel
-    (`usable_channel`: also one with a query or a fragment) or when the address would exceed the contracts' bound
-    (`bounded`): then no start order names the image and the routes answer null."""
+    """The address of an image at its executor's archive channel (`_image_address`); None without a usable channel
+    (`usable_channel`: also one with a query or a fragment, or without room for the address within the contracts'
+    bound): then no start order names the image and the routes answer null."""
     usable = usable_channel(channel)
-    return None if usable is None else bounded(ADDRESS.format(channel=usable.rstrip("/"), sha256=sha256))
+    return None if usable is None else bounded(_image_address(usable, sha256))
 
 
 _UNUSABLE: dict[UUID, str] = {}
@@ -610,8 +626,9 @@ process last reported them (`_unusable`)."""
 
 def _unusable(executor: UUID, channel: str, *, usable: bool) -> None:
     """Report once per change, as a warning `images.address unusable`, that the channel of a verified, online executor
-    gives its images no address within the contracts' bound (`ADDRESS_MAX`), or none at all (a query or a fragment,
-    `usable_channel`, which also ends its serving, `_carries`): its images are then named in no start order
+    gives its images no address within the contracts' bound (`ADDRESS_MAX`), or none at all (a query or a fragment):
+    no usable channel (`usable_channel`), which also ends its serving (`_carries`); its images are then named in no
+    start order
     and every read answers their address null. A usable channel again ends the report, so the next unusable one is
     reported anew (as the runner logs a value of the hub it cannot use once per change)."""
     if usable:
@@ -624,10 +641,11 @@ def _unusable(executor: UUID, channel: str, *, usable: bool) -> None:
 
 
 def _carries(executor: UUID, channel: str | None) -> bool:
-    """Whether `executor`'s newest reported `channel` can carry the transfer of an image (`usable_channel`): the one
-    decision of `serving` and `serves`, so the placement, the loss check of the job and the executor's reports agree.
-    An executor without a usable channel serves no images; a reported channel that is not usable is reported
-    (`_unusable`), also while no published image names it."""
+    """Whether `executor`'s newest reported `channel` can carry the transfer of an image (`usable_channel`, which also
+    asks for room for the complete address of an image within the bound): the one decision of `serving` and `serves`,
+    so the placement, the loss check of the job and the executor's reports agree. An executor without a usable channel
+    serves no images; a reported channel that is not usable is reported (`_unusable`), also while no published image
+    names it."""
     if channel is None:
         return False
     if usable_channel(channel) is None:

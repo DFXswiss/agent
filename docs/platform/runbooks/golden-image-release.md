@@ -77,12 +77,18 @@ Release order of part 1, the hub alone:
    Switched on again, the job's loss check reaches every live build in turn and ends or places again what went stale meanwhile.
 4. Order a build only after part 2 is released: `agent-hub platform image-build --key-file <root key> --hub <hub> --kind golden --commit <sha> --task <fixed task>`.
    Until a device announces `vm.image_build` and an executor `central.images`, the build waits `waiting`, which `images` shows.
-   Prerequisite: a device that builds reports measured disk figures in its capacity (`disk_container_free_mib` and the other measured figures with `disk_measured_s`); a runner whose disk measurement fails reports none and takes no build.
-   A runner that reports the figures without `disk_measured_s`, or the time without complete figures, keeps the disk of each started build promised until the build ends or a complete measurement follows.
-   When only such devices could take a build, `images` shows it as `waiting (unmeasured_disk)` and the hub logs `images.placement unmeasured build=<id> devices=<count>` once per pass of the job.
-   Recovery: repair the disk measurement of the runners that should build (`agent_runner.vm.diskfit` measures it), and the next pass of the job places the build and clears the reason.
-   A device whose disk measurement fails while it holds a live build keeps that build's disk promised: until it reports measured figures again, no work start, placed work VM, placed run or session placement is admitted on it by its disk (a work start waits with the reason `disk`), and its next measured heartbeat admits them again.
-   An executor whose archive channel has a query or a fragment serves no images: the hub logs `images.address unusable executor=<id>` once per change, places no build with it and sends its live builds back to waiting (`executor_lost`); recovery: the executor reports its channel without them.
+   Prerequisite: a device that builds reports complete measured disk figures in its capacity (`disk_container_free_mib` with its growth, each volume's free space with its growth, and the time `disk_measured_s`).
+   The hub tells three cases apart (`ranked_device` in `agent_hub.centralbuilds.store`, `capacity.disk.judge`, `scheduler.diskroom.IMAGE_RESERVED_SQL`).
+   No measured disk figure at all (none, or only the legacy room `workvm_disk_room_mib`): the device takes no build.
+   When the job's pass places a build on no device and at least one device the placement would judge (online, `vm.image_build` announced, its class offers the build's size) is of this case, `images` shows it as `waiting (unmeasured_disk)` and the hub logs `images.placement unmeasured build=<id> devices=<count>` once per pass; the next pass without such a device clears the reason.
+   Incomplete pairs (a volume's free space without its growth or the other way round, or the work volume's pair without the container's): the disk is judged `later`, so the device takes no build, but it is not counted as unmeasured.
+   The build then keeps the reason it waited with before (none for a new one, for example `refused` or `executor_lost`), `unmeasured_disk` aside, which the pass clears, and the hub logs nothing about it.
+   Complete pairs without `disk_measured_s`: the device is judged by its figures less the hub's reservations, as a measured one, and takes a build when it has room.
+   A promise the placement made stays whole on its device while the build is live: a build whose VM has not started always, and a started one until a heartbeat with complete figures and a `disk_measured_s` at least 60 seconds after its start; in none of the three cases is it released.
+   In the first two cases that promise also blocks every other admission by disk on the device - no work start (it waits with the reason `disk`), placed work VM, placed run or session placement - until it reports complete figures again; in the third case they are admitted by its figures less the whole promise.
+   Recovery: repair the disk measurement of the runners that should build (`agent_runner.vm.diskfit` measures it), and the next pass of the job places the build.
+   A usable archive channel has no query or fragment and leaves room for the complete address of an image: the channel, `/archive/v1/images/` and the 64 characters of the SHA-256 within 2,048 characters.
+   An executor without a usable channel serves no images: the hub logs `images.address unusable executor=<id>` once per change, places no build with it and sends its live builds back to waiting (`executor_lost`); recovery: the executor reports a usable channel.
    An executor of part 2 sends a `stored` report again after `503 unavailable` with `Retry-After` (the kind's publications were held).
 
 ## The first golden with a boot key (ADR-538 step P3, part 1)

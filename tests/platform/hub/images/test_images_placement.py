@@ -1455,9 +1455,41 @@ def test_the_images_of_several_serving_executors_have_their_own_addresses(placin
     assert listed == {OTHER_SHA: f"{CHANNEL}/archive/v1/images/{OTHER_SHA}", SHA: seen[1]["address"]}
 
 
+ROOM = ADDRESS_MAX - len(store.ADDRESS.format(channel="", sha256=SHA))
+"""The length of the longest channel with room for the complete address of an image (`store.usable_channel`)."""
+AT_ROOM = "https://archive.example/" + "a" * (ROOM - len("https://archive.example/"))
+"""A channel of exactly `ROOM` characters: its images' addresses have exactly `ADDRESS_MAX` characters."""
+BEYOND = AT_ROOM + "a"
+"""One character beyond `ROOM`: a channel within the bound of an address that gives no image an address."""
+UNUSABLE = ["https://archive.example/base?region=ch", "https://archive.example/base#part", BEYOND]
+"""Channels that cannot carry an image (`store.usable_channel`): a query, a fragment, no room for the address."""
+UNUSABLE_IDS = ["query", "fragment", "beyond"]
+
+
+@pytest.mark.parametrize("channel", [AT_ROOM, AT_ROOM + "/"], ids=["room", "slash"])
+def test_a_channel_with_exactly_the_room_of_an_address_carries_the_image(
+    placing: Placing, caplog: pytest.LogCaptureFixture, channel: str
+) -> None:
+    """Review 2 of #2231 at e1f064b: a channel with exactly the room for the complete address of an image (`ROOM`, a
+    trailing `/` aside, which the address drops) is usable: the placement takes its executor, its `stored` report
+    publishes, the image's address has exactly `ADDRESS_MAX` characters, and the channel is not reported."""
+    caplog.set_level(logging.WARNING, logger="agent_hub.images")
+    placing.world.rows(CHANNEL_ROW, placing.executor.id, channel, placing.hub.clock())
+    assert store.usable_channel(channel) == channel
+    build_id = placing.publish()  # placed by the job's placement, published by the executor's `stored` report
+    assert placing.row(build_id)[3:] == (placing.executor.id, 1)
+    found = placing.start_image()
+    assert found is not None
+    assert found["address"] == f"{AT_ROOM}/archive/v1/images/{SHA}"
+    assert len(found["address"]) == ADDRESS_MAX
+    assert not [record for record in caplog.records if record.getMessage().startswith("images.address unusable")]
+
+
 def test_an_address_beyond_the_bound_counts_as_none(placing: Placing, caplog: pytest.LogCaptureFixture) -> None:
     """The image of a channel that gives no address within the bound is named nowhere, and the hub reports that once
-    per change of the channel as a warning, never in silence."""
+    per change of the channel as a warning, never in silence. Since Review 2 of #2231 at e1f064b such a channel is no
+    usable channel (`store.usable_channel`), so a build placed with its executor before the change names no channel and
+    that executor serves no images meanwhile (the placement and the job's loss check: `BEYOND` below)."""
     caplog.set_level(logging.WARNING, logger="agent_hub.images")
     build_id = placing.publish()
     other = _placed(placing, OTHER_COMMIT)  # golden again: the published one stays current until this one publishes
@@ -1478,7 +1510,7 @@ def test_an_address_beyond_the_bound_counts_as_none(placing: Placing, caplog: py
     assert placing.start_image() is None
     seen = placing.client(device).get(IMAGES).json()
     assert [image["address"] for image in seen["images"]] == [None]
-    assert [build["channel"] for build in seen["builds"]] == [long]
+    assert [build["channel"] for build in seen["builds"]] == [None]
     reported = [record.getMessage() for record in caplog.records if record.name == "agent_hub.images"]
     assert reported == [
         f"images.address unusable executor={placing.executor.id} channel_length={len(long)} bound={ADDRESS_MAX}"
@@ -1524,14 +1556,15 @@ def test_a_channel_with_a_query_or_a_fragment_gives_no_address(
     assert [build["channel"] for build in placing.client(device).get(IMAGES).json()["builds"]] == [base]
 
 
-@pytest.mark.parametrize("channel", ["https://archive.example/base?region=ch", "https://archive.example/base#part"])
+@pytest.mark.parametrize("channel", UNUSABLE, ids=UNUSABLE_IDS)
 def test_an_executor_whose_channel_cannot_carry_an_image_takes_no_build(
     placing: Placing, caplog: pytest.LogCaptureFixture, channel: str
 ) -> None:
     """The placement takes an executor only while its channel can carry the image (`store.serving`, `_carries`): as
-    the only executor, one with a query or a fragment in its channel takes no build - the build waits, no attempt is
-    consumed - and the hub reports the channel once, although no image is published yet; beside it, a healthy executor
-    that already keeps a build is chosen, although the other keeps none."""
+    the only executor, one with a query or a fragment in its channel, or one character beyond the room of an address
+    (`BEYOND`, Review 2 of #2231 at e1f064b), takes no build - the build waits, no attempt is consumed - and the hub
+    reports the channel once, although no image is published yet; beside it, a healthy executor that already keeps a
+    build is chosen, although the other keeps none."""
     caplog.set_level(logging.WARNING, logger="agent_hub.images")
     placing.world.rows(CHANNEL_ROW, placing.executor.id, channel, placing.hub.clock())
     build_id = placing.order()["build"]["id"]
@@ -1550,11 +1583,12 @@ def test_an_executor_whose_channel_cannot_carry_an_image_takes_no_build(
     assert placing.row(build_id)[3:] == (healthy.id, 1)
 
 
-@pytest.mark.parametrize("channel", ["https://archive.example/base?region=ch", "https://archive.example/base#part"])
+@pytest.mark.parametrize("channel", UNUSABLE, ids=UNUSABLE_IDS)
 def test_a_build_whose_executor_channel_becomes_unusable_waits_again_as_its_executor_is_lost(
     placing: Placing, channel: str
 ) -> None:
-    """An executor whose newest channel can no longer carry the image during a build serves no images from then on
+    """An executor whose newest channel can no longer carry the image during a build (a query, a fragment, or a channel
+    grown one character beyond the room of an address, `BEYOND`) serves no images from then on
     (`store.serves`, `store.serving`): its `stored` report publishes nothing, the job's next pass sends the build back
     by the rule of a lost executor (`executor_lost`), and the next placement places it on no executor and consumes no
     attempt while that is the only executor."""
