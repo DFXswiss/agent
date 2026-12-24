@@ -1,0 +1,7 @@
+{
+  "state": "rejected",
+  "error_code": "params_invalid",
+  "local_ci_record": {
+    "refused": "stale_head"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "records": [
+    {
+      "id": "01a2a390-0000-7000-8000-000000000003",
+      "number": 2293,
+      "kind": "local_ci",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "session_id": "01a2a384-7973-7b41-b015-8f38fc1fe329",
+      "task_id": "01a2a382-0272-7935-b4af-bdffe24cbff2",
+      "at": "2026-12-23T20:00:00.000Z",
+      "review": null,
+      "local_ci": {
+        "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ran_at": "2026-12-23T19:58:00.000Z",
+        "runner_version": 2347,
+        "private": false,
+        "omitted": null,
+        "passed": false,
+        "counts": {
+          "pass": 1,
+          "fail": 1,
+          "error": 0,
+          "timeout": 0,
+          "not_applicable": 0
+        },
+        "jobs": [
+          {
+            "id": "ruff",
+            "result": "pass",
+            "exit_code": 0,
+            "duration_ms": 4200,
+            "timeout_ms": 600000
+          },
+          {
+            "id": "pytest-unit",
+            "result": "fail",
+            "exit_code": 1,
+            "duration_ms": 91000,
+            "timeout_ms": 1800000
+          }
+        ]
+      }
+    }
+  ],
+  "next": null
+}

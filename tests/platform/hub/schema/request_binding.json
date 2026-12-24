@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["request_id", "uuid"],
+    ["credential_id", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the record a program.login's first stored write named, outside the request's row (ADR-1882 amendment, follow-up",
+      "of #2325, migration 20261224005232_request_binding); no foreign key to device_request: its check would lock the",
+      "request's row (FOR KEY SHARE), the lock the credential write must not take; kept like its request, never",
+      "updated or deleted"
+    ]
+  }
+}

@@ -124,8 +124,16 @@ def _renewal_due(body: dict[str, Any], now: float) -> float | None:
 
 def _own_program(account: Account) -> tuple[str, int, dict[str, Any]] | None:
     """`(record ID, version, body)` of the caller's own subscription login of the second program, opened with its
-    `CK` after the check of its author (a device the verified logs entitle to the caller's `CK` logged it in,
-    `credentials.author_key`); None without one."""
+    `CK` after the check of its author (`_own_program_record`); None without one."""
+    found = _own_program_record(account)
+    return None if found is None else (found[0], found[1], found[3])
+
+
+def _own_program_record(account: Account) -> tuple[str, int, str, dict[str, Any]] | None:
+    """`(record ID, version, signature, body)` of the caller's own subscription login of the second program, opened
+    with its `CK` after the check of its author (a device the verified logs entitle to the caller's `CK` logged it in,
+    `credentials.author_key`); the signature (`sig`) of the stored record binds a write of its address
+    (`subaddresses`). None without one."""
     from agent_platform import credentials  # noqa: PLC0415 - credentials imports the device requests of this tool
 
     try:
@@ -134,7 +142,7 @@ def _own_program(account: Account) -> tuple[str, int, dict[str, Any]] | None:
         if error.fields.get("hub_error") == "not_found":
             return None
         raise
-    record = answer.get("record")
+    record: Any = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (account.user_id, PROGRAM_KIND):
         raise subscriptions.Unverifiable("header_invalid")
@@ -151,7 +159,7 @@ def _own_program(account: Account) -> tuple[str, int, dict[str, Any]] | None:
         raise subscriptions.Unverifiable(error.code) from None
     if not isinstance(opened, dict):
         raise subscriptions.Unverifiable("params_invalid")
-    return str(checked["id"]), int(str(checked["version"])), opened
+    return str(checked["id"]), int(str(checked["version"])), str(record["sig"]), opened
 
 
 def _program_rows(answer: dict[str, Any]) -> list[dict[str, Any]]:
@@ -481,7 +489,25 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
     program = _program_id(account, org, to_org=target is None) if pending else None
     moved = [_move(account, org, job, record_id, target, program=record_id == program) for record_id in pending]
     final = _job(account, org, job)
-    return {"org_id": org, "transfer": final["transfer"], "moved": moved, "items": final["items"]}
+    items = final["items"]
+    return {"org_id": org, "transfer": final["transfer"], "moved": _stored(moved, items), "items": items}
+
+
+def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any]]:
+    """`moved` with the reason the hub stored for each failed item (the job's final read): the hub leaves an item that
+    had already failed - for example released by a new start (`released`) - as it is when a late `PUT {failed}` names
+    another reason (`orgowned.fail_item`), so the local error of that late write is not the item's reason (Review 2
+    of #2266, finding 10)."""
+    reasons = {
+        str(item.get("subscription_id")): item.get("reason")
+        for item in items
+        if isinstance(item, dict) and item.get("state") == "failed" and isinstance(item.get("reason"), str)
+    }
+    found: list[dict[str, Any]] = []
+    for entry in moved:
+        stored = reasons.get(entry["id"]) if entry.get("state") == "failed" else None
+        found.append(entry if stored is None else {**entry, "reason": stored})
+    return found
 
 
 def _back(account: Account, org: str, job: str) -> dict[str, Any]:
