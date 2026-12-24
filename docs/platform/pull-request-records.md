@@ -224,7 +224,7 @@ How it decides the details the order left open:
   The reader checks the answer against its whole contract first: exactly the contract's keys, the asked head and pull request, at most 20 records of at most 32 jobs, every value in its pattern, closed list and bounds, and a time that is a date; anything else is an unreadable answer, never an exception.
   Each record is then written as the report comment its run would have posted (`agent_cli.local_ci_gate.as_comments`): created at its `ran_at`, by the pull request's author, with the changed paths of the guard's own inventory.
   The guard judges these comments with its own selection of the newest qualifying report (`a38_guard.select_gate_report`) and its own report gate (`a38.verify_report`, the report's facts, the independent confirmation of an omission), so no second selection exists.
-  Because a rebuilt report names the guard's own changed paths, the gate's comparison of the report's paths with the pull request's always holds for it and decides nothing.
+  Because a rebuilt report names the guard's own changed paths, the gate's comparison of the report's paths with the pull request's holds for it whenever the guard knows its inventory, and decides nothing then; without the inventory the gate refuses the report as it refuses any other.
   An omitted suite still counts only where the guard confirms it on its own, from the pull request's files (`pull_is_markdown_only`), whatever the record says.
   A record names no job name and no command.
   The written report names the trusted policy's name and command of a job only where the record's digest equals the digest of that policy job.

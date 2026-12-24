@@ -508,8 +508,8 @@ def test_the_closing_record_of_a_pass_stays_below_100_ms(
     quiet(migrated_db, *(f"hub.{table}" for table in ("core_pull_task", "core_repo", "core_pull", "pull_record")))
     pool, task_id, now = ops.hub.pool, UUID(task), _now(ops)
     switches = ops.hub.app.state.hub.config.features
-    heads = iter(f"{n:040x}" for n in range(1, 2 * CALLS + 1))
-    head = next(heads)
+    heads = iter(f"{n:040x}" for n in range(1, CALLS + 1))
+    head = ""  # each written call takes the next head in its reset; the calls after them repeat the last one
 
     def decided(at: str) -> list[store.Decision]:
         job = machine.Order(id=UUID(uuid7()), kind=machine.CLOSING, head=at, at=now, recorded=True)

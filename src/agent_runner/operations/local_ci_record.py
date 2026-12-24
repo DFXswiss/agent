@@ -13,8 +13,8 @@ H3g).
   facts: the repository and number of the comment, the report's head and base, the time it recorded (`ran_at`), whether
   it says the repository is private, why it omitted its jobs (`OMITTED`) and per job its ID, result, exit code,
   duration and time limit in milliseconds and the digest of the job's definition the run executed
-  (`agent_cli.local_ci_gate.job_digest` of the ID, name, command and time limit the report names) - never a command, a
-  job's name or a file. A report the parser refuses, of
+  (`agent_cli.local_ci_gate.job_digest` of the ID, name, command and exact time limit in seconds the report names) -
+  never a command, a job's name or a file. A report the parser refuses, of
   schema `dfx-local-ci/v1`, of another repository, with more than `MAX_JOBS` jobs or a time out of the bounds of the
   hub's columns names only `{repo, number, unreadable: true}` (`UNREADABLE`), so the hub knows that the comment is a
   report.
