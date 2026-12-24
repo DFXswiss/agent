@@ -8,7 +8,8 @@ answers at once. The CI area relays the controller's two calls to the hub over t
 - `HubStarts.open`: `GET /v1/device/ci-starts`, the open starts of the workgroups the device is assigned to whose head
   is still the head of the open pull request, oldest first, at most `STARTS_MAX` (one line of the socket). While the
   hub answers `404 not_found` (the switch is off) the read rests for `OFF_S` and answers none, so a hub without the
-  switch is asked once per `OFF_S`, not on every poll.
+  switch is asked once per `OFF_S`, not on every poll; a read with `fresh` asks it also while the read rests, which the
+  controller does only for a new comment command (`Controller.comments_fresh`).
 - `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` `unknown_check`; the hub ends an open
   start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,

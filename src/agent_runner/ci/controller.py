@@ -115,8 +115,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    until the hub offers the action (the runner's `starts` answers `action` true, the hub's switch `ci_start_action`,
    turned on in the one activation): from then on a new command is handled and starts nothing (`comments_end`,
    `ci.order_dropped reason=start_action`), also one of another head, and the action alone starts checks; while that
-   read fails a new command waits unseen for the next poll. Before a command starts checks the controller reads the
-   action afresh once per poll (`comments_fresh`), since the runner's read rests after the hub answered `404`.
+   read fails a new command waits unseen for the next poll. Before a command starts checks, and when a command of
+   another head is read the first time, the controller reads the action afresh, at most once per poll
+   (`comments_fresh`), since the runner's read rests after the hub answered `404`.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -1364,8 +1365,9 @@ class Controller:
     False while the hub does not offer it, the runner relays no `action` or is older - the command works as before."""
     comments_fresh: bool = False
     """Whether this poll's `comments_end` comes from a fresh read (`_read_starts` with `fresh`): `_orders` reads afresh
-    once per poll, and only when a new command would start checks, since the runner's read rests for `OFF_S` of
-    `agent_runner.ci.starts` after the hub answered that the action does not exist."""
+    once per poll, and only when a new command would start checks or a command of another head is read the first
+    time, since the runner's read rests for `OFF_S` of `agent_runner.ci.starts` after the hub answered that the action
+    does not exist."""
     start_intents: dict[str, StartIntent] = field(default_factory=dict)
     """Start ID -> a hub's start whose end the hub has not confirmed yet (`_starts`, at most `ORDERS_SEEN_MAX`, oldest
     out first); kept in the ledger (`starts`), so a restart asks its end again instead of taking it anew."""
@@ -2282,10 +2284,13 @@ class Controller:
         for order in sorted(found, key=lambda order: order.comment_id):
             if order.comment_id in self.seen:
                 continue
+            fresh = self.comments_end is False and not self.comments_fresh
             if heads.get(order.number) != order.sha:
+                if fresh and order.comment_id not in self.dropped:
+                    await self._read_starts(fresh=True)  # read once, when the command is new: the read may rest
                 self._other_head(repository, order)
                 continue
-            if self.comments_end is False and not self.comments_fresh:
+            if fresh:
                 await self._read_starts(fresh=True)  # the runner's read may rest from before the activation
             if self.comments_end is None:
                 continue  # not marked seen: the next poll reads the hub's starts again (`_read_starts`)

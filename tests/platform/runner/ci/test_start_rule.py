@@ -305,13 +305,20 @@ def test_a_command_waits_while_the_start_action_cannot_be_read(tmp_path: Path) -
 
 class RestingLink(FakeLink):
     """The runner's read of the hub's starts rests after a `404` (`agent_runner.ci.starts.OFF_S`): the plain read
-    relays `action` false although the hub offers the action already; only a read with `fresh` asks the hub."""
+    relays `action` false although the hub offers the action already (`on`); only a read with `fresh` asks the hub."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.on = True
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
         if op != "starts":
             return await super().call(op, **body)
         self.calls.append((op, body))
-        return {"starts": [], "action": body.get("fresh") is True}
+        failing = self.fail.get("fresh") if body.get("fresh") is True else None
+        if failing:
+            raise failing.pop(0)
+        return {"starts": [], "action": self.on and body.get("fresh") is True}
 
 
 def _fresh_reads(link: Any) -> int:
@@ -354,6 +361,45 @@ def test_a_command_of_another_head_read_while_the_action_is_on_never_applies(tmp
     for _ in range(3):
         _tick(control)
     assert ("suite" in [name for _number, _sha, name in _started(link)]) is False
+
+
+def test_a_command_of_another_head_read_while_the_read_rests_never_applies(tmp_path: Path) -> None:
+    """The two cases together: the activation while the runner's read rests, and a command of another head. Read the
+    first time, the command gets a fresh read, is handled while the action is on, and starts nothing after the way
+    back when its head is pushed back."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    control.link = link
+    github.open = [Pull(7, NEW, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    assert _fresh_reads(link) == 1
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    link.on = False  # the way back
+    github.open = [Pull(7, SHA, "develop")]  # the head pushed back
+    for _ in range(3):
+        _tick(control)
+    assert ("suite" in [name for _number, _sha, name in _started(link)]) is False
+
+
+def test_a_command_waits_while_the_fresh_read_fails(tmp_path: Path) -> None:
+    """The plain read answers the action off from its rest, the fresh read fails: whether the action is on is
+    unknown, so the command stays unseen and starts nothing; the next poll reads afresh again and decides it."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    link.on = False
+    link.fail["fresh"] = [LinkDown("x")]
+    control.link = link
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    assert not any(line.startswith(("ci.order ", "ci.order_dropped")) for line in logs)
+    assert 1 not in control.seen
+    for _ in range(3):
+        _tick(control)
+    assert _fresh_reads(link) == 2
+    assert logs.count("ci.order number=7 checks=1") == 1
+    assert (7, SHA, "suite") in _started(link)
 
 
 def test_a_command_of_another_head_applies_later_while_the_action_is_off(tmp_path: Path) -> None:
