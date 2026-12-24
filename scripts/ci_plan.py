@@ -156,7 +156,7 @@ def plan_comparison(given: str, root: Path = REPO_ROOT) -> int:
     return 0
 
 
-def unmeasured(cover: str,measured: Iterable[str]) -> list[str]:
+def unmeasured(cover: str, measured: Iterable[str]) -> list[str]:
     """The changed modules of `cover` (the `--include` patterns `outputs` writes, `*/<path>`) that no file of the
     coverage data `measured` is (module docstring); none for the whole gate (`""`) or nothing to gate (`none`)."""
     if cover in ("", "none"):
