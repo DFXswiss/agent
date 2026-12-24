@@ -67,7 +67,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 - **Due** (`due`): an open pull request of a listed core repository that a link of an open task names (an involvement
   row with a task link of `hub.core_pull_task`, ADR-1137 section 6) and that is not set `off`, or the pull request of
   a task with the working mode `coordinator` (ADR-1417, `_COORDINATED`), or one a live merge request of the hub's
-  merge executor names (ADR-1688, `_REQUESTED`), when it has no row yet,
+  merge executor names (ADR-1688, `_REQUESTED`), or one whose current head has a review record (`_RECORDED`: the
+  orchestration assesses every open pull request on these facts, also one no task link names), when it has no row yet,
   its head moved, the reader recorded a change since the build (`hub.core_pull.changed_at` - a change of the pull
   request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
   webhook delivery - after `source_read_at`; a reconciliation that changes nothing is none), or the build is older than
@@ -930,6 +931,17 @@ _REQUESTED = (
 )
 """A live merge request of the hub's merge executor names the pull request (ADR-1660, `merge_request_live`): its
 facts are built for the executor's assessment (ADR-1688), also for a release pull request no task link names."""
+_RECORDED = (
+    "(SELECT true FROM hub.pull_record x WHERE x.repo_id = p.repo_id AND x.number = p.number"
+    " AND x.head_sha = p.head_sha AND x.kind = 'review' LIMIT 1) IS NOT NULL"
+)
+"""A review record of the pull request's current head exists (docs/platform/pull-request-records.md; at most two rows of
+the unique index `pull_record_review`), a scalar probe of exactly that head per open pull request: an `EXISTS` beside
+the other conditions of the `OR` became a hashed subplan that read every review record of the hub on each pass, which
+grows with the records (ADR-1191). The hub's pull request orchestration assesses every open pull request of a
+listed coordinated repository (`agent_hub.prflow.store.candidates`) on these facts, also one a person opened by a push
+of their own that no task link names (DFXswiss/agent#2501: both review records kept, the assessment `pending` for more
+than twenty minutes because its facts were never due). The facts merge nothing by themselves."""
 _CONFLICTED = (
     f"(p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha AND {_COORDINATED})"
 )
@@ -979,7 +991,7 @@ _DUE = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND r.read_error IS NULL"
-    f" AND ({_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED})"
+    f" AND ({_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_RECORDED})"
     " AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     " OR f.source_read_at < p.changed_at OR f.built_at < %(stale)s)"
     # by `_RANK`: a finished pull request is never behind the rebuild of an unfinished one (incident of 2026-12-22)
