@@ -594,7 +594,7 @@ def _pull_state(row: Sequence[Any], *, now: datetime | None = None, covered: boo
     merged_at, closed_at, as_of = ends
     until = None if as_of is None else as_of + timedelta(seconds=FRESH_S)
     fresh = now is not None and until is not None and now <= until
-    if fresh:
+    if fresh and until is not None:
         found["ended_at"] = format_time(merged_at) if derived == "merged" and merged_at is not None else None
         found["served_until"] = format_time(until)
     if covered and now is not None:
