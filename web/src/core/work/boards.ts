@@ -317,8 +317,19 @@ export function checkedWip(text: string): number | null | undefined {
   return value >= 1 && value <= WIP_MAX ? value : undefined;
 }
 
+/** The characters of `text` as the contracts count them (code points, as a JSON Schema length or pattern does), not the
+ *  UTF-16 units of a JavaScript string. */
+const characters = (text: string): number => [...text].length;
+
 const isName = (value: unknown): value is string =>
-  typeof value === 'string' && value.length > 0 && value.length <= 60 && !/[\r\n]/.test(value);
+  typeof value === 'string' && value.length > 0 && characters(value) <= 60 && !/[\r\n]/.test(value);
+
+/** A board's name as the person typed it, trimmed; null when it breaks the rule of `board.profile` (1-60 characters,
+ *  one line). */
+export function checkedBoardName(text: string): string | null {
+  const name = text.trim();
+  return isName(name) ? name : null;
+}
 
 /** The body of the hub's `PUT` of `draft` over `board` with the column names of the profile (an empty name: the
  *  column is named by its statuses), or the first problem: a name or a limit out of its rule. */
@@ -376,7 +387,7 @@ function quickFilterOf(value: unknown): QuickFilter | null {
     return null;
   }
   if (typeof value.id !== 'string' || !UUID7.test(value.id) || !isName(value.name)) return null;
-  if (typeof value.query !== 'string' || value.query.length === 0 || value.query.length > QUERY_MAX) return null;
+  if (typeof value.query !== 'string' || value.query.length === 0 || characters(value.query) > QUERY_MAX) return null;
   if (!(value.pinned === undefined || typeof value.pinned === 'boolean')) return null;
   return { id: value.id, name: value.name, query: value.query, pinned: value.pinned === true };
 }
@@ -433,19 +444,84 @@ export function profileBody(profile: BoardProfile): {
   };
 }
 
+/** The newest profile read first already is what a change asks: nothing is sealed (`writeBoardProfile`). */
+class Unchanged extends Error {}
+
 /** Seals the profile `change` builds from the newest profile of `board` (null: none in form), read first and refused
- *  while it is locked (`locked`). */
+ *  while it is locked (`locked`); a `change` that answers null seals nothing, because the newest profile already is
+ *  what it asks - so a write repeated after a lost answer that arrived seals no second event. Answers whether an event
+ *  was sealed. */
 export async function writeBoardProfile(
   context: TasksContext,
   org: string,
   board: string,
-  change: (held: BoardProfile | null) => BoardProfile,
-): Promise<void> {
-  await changeOrgEvent(context, org, BOARD_KIND, board, (state) => {
-    const held = boardProfile(state.events[org], board);
-    if (held.kind === 'locked') throw new SendError('locked');
-    return profileBody(change(held.kind === 'set' ? held.profile : null));
-  });
+  change: (held: BoardProfile | null) => BoardProfile | null,
+): Promise<boolean> {
+  try {
+    await changeOrgEvent(context, org, BOARD_KIND, board, (state) => {
+      const held = boardProfile(state.events[org], board);
+      if (held.kind === 'locked') throw new SendError('locked');
+      const next = change(held.kind === 'set' ? held.profile : null);
+      if (next === null) throw new Unchanged();
+      return profileBody(next);
+    });
+  } catch (error) {
+    if (error instanceof Unchanged) return false;
+    throw error;
+  }
+  return true;
+}
+
+/** The column names of the newest profile `newest` with only the names the dialog changed since it opened them
+ *  (`opened`) set to what it holds now (`typed`; a missing one: cleared), for the live columns `live`; every other name
+ *  stays as the newest profile holds it, so another writer's name since the dialog opened is kept. Null: the dialog
+ *  changed no name. */
+export function changedColumnNames(
+  newest: ReadonlyMap<string, string>,
+  opened: ReadonlyMap<string, string>,
+  typed: ReadonlyMap<string, string>,
+  live: readonly string[],
+): Map<string, string> | null {
+  const names = new Map(newest);
+  let changed = false;
+  for (const id of live) {
+    const now = typed.get(id);
+    if (now === opened.get(id)) continue;
+    changed = true;
+    if (now === undefined) names.delete(id);
+    else names.set(id, now);
+  }
+  return changed ? names : null;
+}
+
+const sameFilter = (a: QuickFilter, b: QuickFilter): boolean =>
+  a.name === b.name && a.query === b.query && a.pinned === b.pinned;
+
+/** The quick filters of the newest profile `newest` with only the filters the dialog changed since it opened them
+ *  (`opened`) as it holds them now (`saved`): a changed one in its place (appended when another writer removed it), a
+ *  removed one gone, an added one appended; every other filter stays as the newest profile holds it. Null: the dialog
+ *  changed no filter. */
+export function changedFilters(
+  newest: readonly QuickFilter[],
+  opened: readonly QuickFilter[],
+  saved: readonly QuickFilter[],
+): QuickFilter[] | null {
+  const before = new Map(opened.map((item) => [item.id, item]));
+  const kept = new Set(saved.map((item) => item.id));
+  const removed = opened.filter((item) => !kept.has(item.id)).map((item) => item.id);
+  const changed = new Map(
+    saved
+      .filter((item) => {
+        const was = before.get(item.id);
+        return was === undefined || !sameFilter(was, item);
+      })
+      .map((item) => [item.id, item]),
+  );
+  if (removed.length === 0 && changed.size === 0) return null;
+  const result = newest.filter((item) => !removed.includes(item.id)).map((item) => changed.get(item.id) ?? item);
+  const placed = new Set(result.map((item) => item.id));
+  for (const item of changed.values()) if (!placed.has(item.id)) result.push(item);
+  return result;
 }
 
 /** A quick filter as typed, checked: a name, and a query of 1 to `QUERY_MAX` characters that the query parser of the
@@ -459,7 +535,7 @@ export function checkedFilter(
   const name = typed.name.trim();
   const query = typed.query.trim();
   if (!isName(name)) return { problem: 'name' };
-  if (query.length === 0 || query.length > QUERY_MAX) return { problem: 'query' };
+  if (query.length === 0 || characters(query) > QUERY_MAX) return { problem: 'query' };
   try {
     if (parse(query).order.length > 0) return { problem: 'order' };
   } catch (error) {

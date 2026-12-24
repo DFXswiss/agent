@@ -12,9 +12,13 @@
 // (`version_conflict`, `conflict` `archived`): the dialog says so, saves nothing and reads the board again on request.
 // A change repeated after its first `PUT` got no answer names the version read before as well; the hub's refusal then
 // cannot tell the dialog's own first change from another writer's, so the dialog says that the earlier save may have
-// arrived (`UNSURE`), never that nothing was saved. When the settings of a stored board are saved and its name is not,
-// the dialog says so and closes, as the columns' dialog does; a new board saved again after a lost answer with other
-// settings than the hub may hold is said as such (`ADDED_UNSURE`), never as added.
+// arrived (`UNSURE`), never that nothing was saved; so is a save that sends nothing while an earlier change of the
+// dialog got no answer. When the settings of a stored board are saved and its name is not, the dialog says so and keeps
+// the name to save again, at the version the hub answered; a new board saved again after a lost answer with other
+// settings than the hub may hold is said as such (`ADDED_UNSURE`), never as added. A name, column names and quick
+// filters are written over the newest profile read at the save: a name it already holds is not sealed again, and only
+// the names and filters changed in the dialog replace the newest ones, so another writer's since the dialog opened
+// stay. A dialog with nothing to write closes.
 //
 // Not offered here, and said where it matters: the archive and restore of a board and the change of a Scrum board to
 // Kanban (hub-call inventory `V31`, `V40`), which stay with the agent tool (`board archive`, `board unarchive`,
@@ -24,17 +28,17 @@ import { uuid7 } from '../../../core/encoding/ids';
 import { HubError } from '../../../core/net/signedFetch';
 import { isRecord } from '../../../core/registry';
 import { SendError } from '../../../core/tasks/send';
-import { checkedName } from '../../../core/work/config';
 import { isCategory } from '../../../core/work/codes';
 import {
   type Board,
   boardProfile,
-  type BoardProfile,
   type BoardSettings,
+  changedColumnNames,
+  changedFilters,
+  checkedBoardName,
   checkedFilter,
   columnsBody,
   columnsDraft,
-  type ColumnsDraft,
   type HeldProfile,
   LIVE_BOARDS,
   LIVE_COLUMNS,
@@ -111,10 +115,10 @@ const mayHaveArrived = (error: unknown): boolean =>
 
 /** Sends the `PUT` of a stored board's change for a dialog; `sent` remembers an earlier one of the dialog without an
  *  answer, so a version refusal of the repeat is said as unsure (`UNSURE`), never as "nothing was saved". */
-async function putChange(sent: { current: boolean }, put: () => Promise<unknown>): Promise<void> {
+async function putChange<T>(sent: { current: boolean }, put: () => Promise<T>): Promise<T> {
   const repeat = sent.current;
   try {
-    await put();
+    return await put();
   } catch (error) {
     if (mayHaveArrived(error)) sent.current = true;
     if (repeat && writeCode(error) === CONFLICT) throw new SendError(UNSURE);
@@ -410,7 +414,6 @@ function SettingsDialog({
 }: DialogProps & { readonly topic: string; readonly board: Board | null; readonly keys: readonly string[] }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
   const scope = useStore((state) => state.events[org], app.store);
   const held = board === null ? ({ kind: 'none' } as const) : boardProfile(scope, board.id);
   const [name, setName] = useState(held.kind === 'set' ? held.profile.name : '');
@@ -418,19 +421,26 @@ function SettingsDialog({
   const [swimlane, setSwimlane] = useState(board?.swimlane ?? 'none');
   const [unit, setUnit] = useState(board?.estimateUnit ?? 'tasks');
   // a new board takes its ID once, so a repeated save after a lost answer is the same board; its name, once sealed in
-  // this dialog, is not sealed again by a repeat (`named`)
+  // this dialog, is not sealed again by a repeat (`named`), and a name whose answer was lost is not sealed twice either
+  // (`writeName` reads the newest profile first and seals nothing when it already holds the name)
   const [id] = useState(() => board?.id ?? uuid7());
   const named = useRef('');
   // the settings of each `PUT` of a new board that got no answer: the hub may hold any of them
   const unanswered = useRef<BoardSettings[]>([]);
-  // a change of a stored board whose `PUT` got no answer (`putChange`)
+  // a stored board as the hub last answered it in this dialog: a later change is sent at its version
+  const stored = useRef(board);
+  // a change of a stored board whose `PUT` got no answer (`putChange`): the hub may hold other settings than shown
   const lost = useRef(false);
   const [problem, setProblem] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ readonly code: string; readonly key: string } | null>(null);
   const prefix = `topicconfig.board-${id}`;
+  const fail = (code: string, key = 'topicconfig.boards.failed-save') => {
+    setFailure({ code, key });
+    setBusy(false);
+  };
   const save = async () => {
-    const typed = checkedName(name);
+    const typed = checkedBoardName(name);
     // a new board is named; a stored one keeps its name when the field stays empty
     if (typed === null && (board === null || name.trim() !== '')) {
       setProblem(true);
@@ -441,14 +451,16 @@ function SettingsDialog({
     setFailure(null);
     const settings: BoardSettings = { mode, swimlane, unit };
     const before = held.kind === 'set' ? held.profile.name : null;
-    const writeName = async () => {
-      if (typed === null || typed === before || typed === named.current || held.kind === 'locked') return;
-      await writeBoardProfile(app.tasks, org, id, (newest) => ({
-        name: typed,
-        columns: newest?.columns ?? new Map(),
-        quickFilters: newest?.quickFilters ?? [],
-      }));
+    // whether the name is now as typed through this save: sealed, or found already sealed by an earlier write of it
+    const writeName = async (): Promise<boolean> => {
+      if (typed === null || typed === before || typed === named.current || held.kind === 'locked') return false;
+      await writeBoardProfile(app.tasks, org, id, (newest) =>
+        newest?.name === typed
+          ? null
+          : { name: typed, columns: newest?.columns ?? new Map(), quickFilters: newest?.quickFilters ?? [] },
+      );
       named.current = typed;
+      return true;
     };
     // a board without a readable name (none yet, or locked) is named by no stand-in text in the notice
     const label = typed ?? before;
@@ -473,21 +485,34 @@ function SettingsDialog({
         done(true);
         return;
       }
-      const changed = board.mode !== mode || board.swimlane !== swimlane || board.estimateUnit !== unit;
-      if (changed) await putChange(lost, () => putBoard(app.tasks, org, id, settingsBody(board, settings)));
+      const current = stored.current ?? board;
+      const changed = current.mode !== mode || current.swimlane !== swimlane || current.estimateUnit !== unit;
+      if (changed) {
+        stored.current = await putChange(lost, () => putBoard(app.tasks, org, id, settingsBody(current, settings)));
+        lost.current = false;
+      } else if (lost.current) {
+        // an earlier change got no answer and may have arrived: the hub may hold other settings than the dialog
+        // shows, so nothing is said as saved
+        throw new SendError(UNSURE);
+      }
+      let nameSaved = false;
       try {
-        await writeName();
+        nameSaved = await writeName();
       } catch (error) {
-        if (!changed) throw error;
-        // the settings are stored: the failure of the name says so, as the columns' dialog does, and the section is
-        // read again, so no later save of this dialog sends the version it read before
-        onSaved('failed', t('topicconfig.boards.name-failed', { reason: reason(writeCode(error)) }));
+        // settings stored in this dialog stay saved: the failure of the name says so, and the dialog keeps the name
+        // to save again, at the version the hub answered
+        if (stored.current === board) throw error;
+        fail(writeCode(error), 'topicconfig.boards.name-failed');
+        return;
+      }
+      // nothing written (nothing changed, or a name this browser cannot read and no other change): the dialog closes
+      if (!changed && !nameSaved && stored.current === board) {
+        onClose();
         return;
       }
       done(false);
     } catch (error) {
-      setFailure(saveCode(error));
-      setBusy(false);
+      fail(saveCode(error));
     }
   };
   return (
@@ -578,12 +603,7 @@ function SettingsDialog({
           </p>
         )}
         {failure !== null && (
-          <Failure
-            code={failure}
-            failed="topicconfig.boards.failed-save"
-            onConflict={onConflict}
-            testId="topicconfig.board.failed"
-          />
+          <Failure code={failure.code} failed={failure.key} onConflict={onConflict} testId="topicconfig.board.failed" />
         )}
         <DialogActions>
           <button
@@ -604,20 +624,6 @@ function SettingsDialog({
   );
 }
 
-/** The names of a profile's columns after a save: the archived ones kept, the live ones as typed. */
-function columnNames(held: BoardProfile, draft: ColumnsDraft, typed: ReadonlyMap<string, string>): Map<string, string> {
-  const names = new Map(held.columns);
-  for (const item of draft.columns) {
-    const name = typed.get(item.id);
-    if (name === undefined) names.delete(item.id);
-    else names.set(item.id, name);
-  }
-  return names;
-}
-
-const sameNames = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>) =>
-  a.size === b.size && [...a].every(([key, name]) => b.get(key) === name);
-
 /** The dialog of a board's columns: their order, names and limits, and the column each status stands in. */
 function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps & { readonly board: Board }) {
   const { app } = useAppEnv();
@@ -629,7 +635,9 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
     app.store,
   ).statuses;
   const held = boardProfile(scope, board.id);
-  const [draft, setDraft] = useState(() => columnsDraft(board, held.kind === 'set' ? held.profile.columns : new Map()));
+  // the profile as the dialog opened it: a save writes only the names changed since, over the newest profile
+  const [opened] = useState(() => (held.kind === 'set' ? held.profile : null));
+  const [draft, setDraft] = useState(() => columnsDraft(board, opened?.columns ?? new Map()));
   const [problem, setProblem] = useState<{ readonly problem: 'name' | 'wip'; readonly column: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -666,10 +674,13 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
     }
     // the columns are stored: a failure of their names says so and leaves the columns as saved
     try {
-      if (held.kind === 'set' && !sameNames(columnNames(held.profile, draft, built.names), held.profile.columns)) {
+      if (opened !== null) {
+        const live = draft.columns.map((item) => item.id);
+        // another writer's names since the dialog opened stay: only the names changed here are written
         await writeBoardProfile(app.tasks, org, board.id, (newest) => {
-          const base = newest ?? held.profile;
-          return { ...base, columns: columnNames(base, draft, built.names) };
+          const base = newest ?? opened;
+          const columns = changedColumnNames(base.columns, opened.columns, built.names, live);
+          return columns === null ? null : { ...base, columns };
         });
       }
       onSaved('done', t('topicconfig.boards.columns-saved'));
@@ -854,16 +865,16 @@ function FiltersDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
   const { t } = useI18n();
   const scope = useStore((state) => state.events[org], app.store);
   const held = boardProfile(scope, board.id);
-  const [filters, setFilters] = useState<readonly QuickFilter[]>(() =>
-    held.kind === 'set' ? held.profile.quickFilters : [],
-  );
+  // the profile as the dialog opened it: a save writes only the filters changed since, over the newest profile
+  const [opened] = useState(() => (held.kind === 'set' ? held.profile : null));
+  const [filters, setFilters] = useState<readonly QuickFilter[]>(() => opened?.quickFilters ?? []);
   const [problem, setProblem] = useState<{ readonly id: string; readonly text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const change = (id: string, part: Partial<QuickFilter>) =>
     setFilters((before) => before.map((item) => (item.id === id ? { ...item, ...part } : item)));
   const save = async () => {
-    if (held.kind !== 'set') return;
+    if (held.kind !== 'set' || opened === null) return;
     const checked: QuickFilter[] = [];
     for (const item of filters) {
       const found = checkedFilter(item);
@@ -881,11 +892,19 @@ function FiltersDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
     setBusy(true);
     setFailure(null);
     try {
-      await writeBoardProfile(app.tasks, org, board.id, (newest) => ({
-        ...(newest ?? held.profile),
-        quickFilters: checked,
-      }));
-      onSaved('done', t('topicconfig.boards.filters-saved'));
+      // another writer's filters since the dialog opened stay: only the filters changed here are written
+      const sealed = await writeBoardProfile(app.tasks, org, board.id, (newest) => {
+        const base = newest ?? opened;
+        const quickFilters = changedFilters(base.quickFilters, opened.quickFilters, checked);
+        if (quickFilters === null) return null;
+        // the other writer's filters and these would pass the bound of the contract: said as a board changed
+        // meanwhile, with "Reload"
+        if (quickFilters.length > QUICK_FILTERS_MAX) throw new SendError(CONFLICT);
+        return { ...base, quickFilters };
+      });
+      // nothing changed in the dialog: it closes, as "Name and mode" does
+      if (!sealed) onClose();
+      else onSaved('done', t('topicconfig.boards.filters-saved'));
     } catch (error) {
       setFailure(saveCode(error));
       setBusy(false);
