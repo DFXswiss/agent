@@ -126,7 +126,7 @@
       "the open tasks of a due day for the job, the due days in the order a rule reads them",
       "(count_xid): the tasks marked since the watermark of the kept counts (20261223094946_task_counts_kept_index)",
       "(wg_id, (count_xid + 0)), here and on hub.task_attention: the marks of the workgroups a counter request reads,",
-      "bounded before they are de-duplicated, by a key only that read names (20261224091001_task_counts_wg_xid_index)"
+      "bounded before they are de-duplicated, by a key only that read names (20261224093005_task_counts_wg_xid_index)"
     ],
     "checks": [
       "ADR-906 section 3, migration 20261214072649_boards: the form of a rank, and the offset of an organization's",
