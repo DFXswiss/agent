@@ -115,13 +115,13 @@
       "maxItems": 200
     },
     "addresses": {
-      "description": "only with the query records=sealed (ADR-1892 section 6c as amended on 2026-12-23): every subscription record of the organization, also its login of the second agent program, with its address sealed for the members and whether one is due (missing, cleared by a login with a new account, or under an older epoch), which an admin's client writes with PUT /v1/subscriptions/{id}/addresses",
+      "description": "only with the query records=sealed (ADR-1892 section 6c as amended on 2026-12-23): every subscription record of the organization, at most 200 of the first program and 201 of the second (ADR-1882, amendment of 2026-12-24), with its address sealed for the members and whether one is due (missing, cleared by a login with a new account, or under an older epoch), which an admin's client writes with PUT /v1/subscriptions/{id}/addresses",
       "type": "array",
       "items": {
         "$ref": "objects.json#/$defs/own_subscription_address"
       },
       "minItems": 0,
-      "maxItems": 201
+      "maxItems": 401
     },
     "rotation_due": {
       "type": "boolean"

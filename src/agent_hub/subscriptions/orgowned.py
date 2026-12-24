@@ -52,7 +52,7 @@ KIND = records.SUBSCRIPTION
 TO_ORG, TO_USER = "to_org", "to_user"
 DIRECTIONS = (TO_ORG, TO_USER)
 MAX_ITEMS = records.MAX_SUBSCRIPTIONS
-"""At most this many records per job: every further subscription an owner holds."""
+"""At most this many records per job: every further subscription of one program an owner holds."""
 MAX_JOBS = 20
 """The jobs `transfers_of` lists, newest first."""
 MIRRORS = (
@@ -245,14 +245,15 @@ def _item_owners(connection: Connection, org: UUID, user: UUID, direction: str, 
 
 _PENDING_FURTHER = (
     "SELECT count(*) FROM hub.subscription_transfer_item WHERE to_owner = %s AND state = 'pending' AND further"
+    " AND further_kind = %s"
 )
-"""The pending items of further subscriptions towards an owner (`start_transfer`'s bound), by the partial index
-`subscription_transfer_item_further_pending` (the migration `20261223172212_subscription_transfer_item_further`), no
-join: an item is marked `further` when it is inserted, and a deleted record ends its pending items (the trigger
-`credential_ends_transfer_items`), so every row read counts, and a start keeps their number within `MAX_ITEMS`. A
-pending item of a primary record of `PROGRAM_KINDS` is no further subscription and is not read; the store would mark one
-of an organization's further record of the kind (`20261224093007_org_program_subscriptions`), which no job moves
-(`movable`)."""
+"""The pending items of further subscriptions of one program towards an owner (`start_transfer`'s bound), by the partial
+index `subscription_transfer_item_further_kind_pending` (the migration `20261224162500_transfer_item_program`), no join:
+an item is marked `further` with its program (`further_kind`) when it is inserted, and a deleted record ends its pending
+items (the trigger `credential_ends_transfer_items`), so every row read counts, and a start keeps their number within
+`MAX_ITEMS`. A pending item of a primary record of `PROGRAM_KINDS` is no further subscription and is not read; the store
+would mark one of an organization's further record of the kind, which no job moves (`movable`), and it would count
+against the second program alone."""
 
 
 def _lock_owners(connection: Connection, user: UUID, org: UUID) -> None:
@@ -395,15 +396,16 @@ def start_transfer(
     # `subscription_transfer_item_one_pending`): a deletion of a record then ends at most one item and one job (the
     # trigger `credential_ends_transfer_items`), whatever jobs and targets named it
     _reserve_program(connection, org=org, user=user, logins=[item.record_id for item in owners], now=now)
-    # the new owner holds at most `MAX_SUBSCRIPTIONS` further subscriptions: its own and those of its pending items
-    # (ADR-1892); a primary record of `PROGRAM_KINDS` is no further subscription and counts in no such bound, neither
-    # as an item of this job nor as a pending item of another one
+    # the new owner holds at most `MAX_SUBSCRIPTIONS` further subscriptions of a program: its own and those of its
+    # pending items (ADR-1892), each program by itself (ADR-1882, the owner decision of 2026-12-24); a primary record of
+    # `PROGRAM_KINDS` is no further subscription and counts in no such bound, neither as an item of this job nor as a
+    # pending item of another one, and the further ones a job moves are the first program's (`movable`)
     target = owners[0].target
     further = sum(1 for item in owners if item.kind == KIND)
     if further:
-        pending = connection.execute(_PENDING_FURTHER, (target,)).fetchone()
-        if records.held_subscriptions(connection, target) + int(cast(tuple[int], pending)[0]) + further > MAX_ITEMS:
-            raise HubError("size_exceeded")
+        pending = int(cast(tuple[int], connection.execute(_PENDING_FURTHER, (target, KIND)).fetchone())[0])
+        if records.held_subscriptions(connection, target, KIND) + pending + further > MAX_ITEMS:
+            raise records.program_full(KIND)
     inserted = connection.execute(
         "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, created_at,"
         " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
@@ -576,8 +578,8 @@ def put_item(
         return records.Change(version=stored.version, devices=(), stored=False)
     if state != "pending" or stored is None or stored.owner.id != source:
         raise HubError("conflict", detail={"reason": "transfer_item_moved"})
-    if kind == KIND and records.held_subscriptions(connection, target) >= MAX_ITEMS:
-        raise HubError("size_exceeded")
+    if kind == KIND and records.held_subscriptions(connection, target, KIND) >= MAX_ITEMS:
+        raise records.program_full(KIND)
     if kind in PROGRAM_KINDS and connection.execute(_PRIMARY_HELD, (target, [kind])).fetchone() is not None:
         raise HubError("conflict", detail={"reason": "exists"})
     # a renewal of the login stored meanwhile (the provider rotates its refresh token) is a newer version: the client

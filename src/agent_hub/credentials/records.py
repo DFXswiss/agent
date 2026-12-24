@@ -46,13 +46,13 @@ program an organization holds (`ORG_PRIMARY_KINDS`), by its ID (`make_primary` a
 `agent_hub.subscriptions`): a new user `github` record becomes primary only when the user has no primary record, a new
 `claude_subscription` record never (ADR-090 section 1: measure only until its owner switches it on, and no endpoint
 moves its mark), nor a new `openai_subscription` record of an organization; the first program's records of an owner and
-its further ones of the second program count together (`held_subscriptions`); more than `MAX_RECORDS[kind]` records of
-one owner are `size_exceeded`. A user's first `mailbox` record becomes primary too (ADR-099 section 2). A
-`personal_rules` record of `put_identity` is the user's record for one workgroup (`wg`, ADR-478 section 3) and never
-primary: the primary one is the general record of ADR-344 that the endpoints from before address; the audit of a
-workgroup record names `wg_id`. A company `github` record may hold a GitHub App (ADR-681): its public part, App ID and
-slug, is kept in `github_app` with the version that names it (removed by a version without it, gone with the record) and
-shown in the metadata.
+its further ones of the second program each have a limit of their own (`held_subscriptions`, `program_full`); more than
+`MAX_RECORDS[kind]` records of one owner are `size_exceeded`. A user's first `mailbox` record becomes primary too
+(ADR-099 section 2). A `personal_rules` record of `put_identity` is the user's record for one workgroup (`wg`, ADR-478
+section 3) and never primary: the primary one is the general record of ADR-344 that the endpoints from before address;
+the audit of a workgroup record names `wg_id`. A company `github` record may hold a GitHub App (ADR-681): its public
+part, App ID and slug, is kept in `github_app` with the version that names it (removed by a version without it, gone
+with the record) and shown in the metadata.
 
 **Telegram bot.** A write of the user's `telegram_bot` record names the bot's numeric ID (`bot_id`, the prefix of the
 sealed token) in plaintext; it is required for this kind and refused for every other kind (`request_invalid`, pointer
@@ -124,9 +124,10 @@ USER, ORG = "user", "org"
 MAX_GITHUB_RECORDS = 20
 """At most this many `github` records per owner (ADR-078 section 1)."""
 MAX_SUBSCRIPTIONS = 200
-"""At most this many subscription records per owner (`held_subscriptions`): the `claude_subscription` records, a user's
-primary one included (ADR-090 section 1; 40 until 2026-12-04), and an organization's further subscriptions of the second
-program (ADR-1882, amendment of 2026-12-24); the one primary record of that program is not counted."""
+"""At most this many subscription records per owner and program (`held_subscriptions`): the `claude_subscription`
+records, a user's primary one included (ADR-090 section 1; 40 until 2026-12-04), and, counted apart, an organization's
+further subscriptions of the second program (the owner decision of 2026-12-24, ADR-1882); the one primary record of that
+program is not counted."""
 MAX_MAILBOXES = 200
 """At most this many `mailbox` records per user (ADR-099 section 2; a technical bound, at least `MAX_SUBSCRIPTIONS`)."""
 MAX_PERSONAL_RULES = 200
@@ -139,7 +140,9 @@ MAX_RECORDS = {
 }
 _LEGACY = "owner_kind = 'user' AND is_primary"
 """The records the endpoints from before address: user-owned primary ones (every record of a single kind is)."""
-ORG_PRIMARY_KINDS = frozenset({"openai_subscription"})
+PROGRAM_SUBSCRIPTION = "openai_subscription"
+"""The kind of a subscription of the second agent program."""
+ORG_PRIMARY_KINDS = frozenset({PROGRAM_SUBSCRIPTION})
 """The kinds an organization holds one primary record of (ADR-1882 as amended on 2026-12-21: the second agent program's
 subscription login held by the organization like its Claude subscriptions, ADR-1892), sealed under the organization's
 credential key: the device routes address it with the organization as owner (`put_record`, `get_record`,
@@ -147,7 +150,10 @@ credential key: the device routes address it with the organization as owner (`pu
 Its further records of these kinds (amendment of 2026-12-24) are addressed by their ID like its first-program
 subscriptions (`agent_hub.subscriptions.routes`)."""
 SUBSCRIPTION_KINDS = frozenset({SUBSCRIPTION}) | ORG_PRIMARY_KINDS
-"""The kinds the routes by record ID of `agent_hub.subscriptions.routes` serve (`load_subscription`)."""
+"""The kinds the routes by record ID of `agent_hub.subscriptions.routes` serve (`load_subscription`), one per agent
+program, each with its own limit of `MAX_SUBSCRIPTIONS`."""
+PROGRAM_FULL = {SUBSCRIPTION: "first_program_full", PROGRAM_SUBSCRIPTION: "second_program_full"}
+"""The reason of `program_full` per kind of `SUBSCRIPTION_KINDS`."""
 ORG_SINGLE_KINDS = ORG_PRIMARY_KINDS | {KAS}
 """Every kind an organization holds one primary record of: those of `ORG_PRIMARY_KINDS` and, since the owner decision
 of 2026-12-23 (ADR-418 and ADR-1892 as amended), its KAS login (`kas`), which only the routes of
@@ -334,15 +340,20 @@ def _is_primary(connection: Connection, record_id: UUID) -> bool:
     return bool(row is not None and row[0])
 
 
-def held_subscriptions(connection: Connection, owner: UUID) -> int:
-    """The subscriptions of the owner that count against `MAX_SUBSCRIPTIONS`: every record of the first program and the
-    further ones of the second program (the index of the owner's records)."""
+def held_subscriptions(connection: Connection, owner: UUID, kind: str) -> int:
+    """The subscriptions of one program (`kind`) the owner holds that count against its `MAX_SUBSCRIPTIONS`: every
+    record of the first program, the further ones of the second (the index of the owner's records by kind)."""
     row = connection.execute(
-        "SELECT count(*) FROM hub.credential WHERE owner_id = %s"
-        " AND (kind = %s OR (kind = ANY(%s::text[]) AND NOT is_primary))",
-        (owner, SUBSCRIPTION, sorted(ORG_PRIMARY_KINDS)),
+        "SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s AND NOT (is_primary AND %s)",
+        (owner, kind, kind in ORG_PRIMARY_KINDS),
     ).fetchone()
     return int(cast(tuple[int], row)[0])
+
+
+def program_full(kind: str) -> HubError:
+    """The refusal of one more subscription of the program `kind` beyond its `MAX_SUBSCRIPTIONS`: `size_exceeded` whose
+    reason names the program (`PROGRAM_FULL`), since the other program's limit may have places left."""
+    return HubError("size_exceeded", detail={"reason": PROGRAM_FULL[kind]})
 
 
 def _insert(
@@ -355,11 +366,11 @@ def _insert(
     now: datetime,
     primary: bool,
 ) -> UUID:
-    """Store a new record (`size_exceeded` beyond `MAX_RECORDS` and, for a subscription, beyond `MAX_SUBSCRIPTIONS`
-    over both programs; `409 id_conflict` for a used ID)."""
+    """Store a new record (`size_exceeded` beyond `MAX_RECORDS` and, for a subscription, beyond the
+    `MAX_SUBSCRIPTIONS` of its program, `program_full`; `409 id_conflict` for a used ID)."""
     if kind == SUBSCRIPTION or (kind in ORG_PRIMARY_KINDS and not primary):
-        if held_subscriptions(connection, owner.id) >= MAX_SUBSCRIPTIONS:
-            raise HubError("size_exceeded")
+        if held_subscriptions(connection, owner.id, kind) >= MAX_SUBSCRIPTIONS:
+            raise program_full(kind)
     elif kind in MAX_RECORDS:
         count = connection.execute(
             "SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s", (owner.id, kind)

@@ -96,10 +96,12 @@ from agent_hub.credentials.eligibility import eligible_device_ids, holds, is_eli
 from agent_hub.credentials.records import (
     MAX_SUBSCRIPTIONS,
     ORG_PRIMARY_KINDS,
+    PROGRAM_SUBSCRIPTION,
     device_key,
     held_subscriptions,
     identity_key,
     load_subscription,
+    program_full,
 )
 from agent_hub.crypto import request as request_format
 from agent_hub.crypto.encoding import canonical, format_time
@@ -624,9 +626,9 @@ def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UU
     """The subscription a `program.login` names (`slot`, ADR-1882 amendment of 2026-12-24): a stored one of `owner` - of
     the organization the request names, else the sender's own primary one - or, for an organization, a new further one
     while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid` (pointer `/slot`);
-    a new one beyond `MAX_SUBSCRIPTIONS` is `size_exceeded` before anybody signs in. The device must keep the program's
-    subscriptions by their ID (`model.program_records`): an older runner would write the login into the primary record,
-    so it is `409 peer_outdated` with that device."""
+    a new one beyond the program's `MAX_SUBSCRIPTIONS` is `size_exceeded` (`program_full`) before anybody signs in. The
+    device must keep the program's subscriptions by their ID (`model.program_records`): an older runner would write the
+    login into the primary record, so it is `409 peer_outdated` with that device."""
     outdated = outdated_devices(connection, [str(device_id)], PROGRAM_RECORDS)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated})
@@ -634,8 +636,8 @@ def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UU
     named = found is not None and found.kind in ORG_PRIMARY_KINDS and found.owner.id == owner
     if not named and (found is not None or not org or not create):
         raise HubError("request_invalid", detail={"pointers": ["/slot"]})
-    if found is None and held_subscriptions(connection, owner) >= MAX_SUBSCRIPTIONS:
-        raise HubError("size_exceeded")
+    if found is None and held_subscriptions(connection, owner, PROGRAM_SUBSCRIPTION) >= MAX_SUBSCRIPTIONS:
+        raise program_full(PROGRAM_SUBSCRIPTION)
 
 
 def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UUID, slot: UUID | None) -> UUID | None:

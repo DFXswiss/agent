@@ -732,15 +732,17 @@ class TransferItemBody(BaseModel):
 
 class RotateBody(BaseModel):
     """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2): `records` holds every record the
-    organization can hold - its subscriptions of both programs (`records.MAX_SUBSCRIPTIONS`), its `github` records and
-    one primary record per kind of `records.ORG_SINGLE_KINDS` (ADR-1882 as amended on 2026-12-21; its KAS login, ADR-418
-    as amended on 2026-12-23)."""
+    organization can hold - its subscriptions, `records.MAX_SUBSCRIPTIONS` of each program (ADR-1882, the owner decision
+    of 2026-12-24), its `github` records and one primary record per kind of `records.ORG_SINGLE_KINDS` (ADR-1882 as
+    amended on 2026-12-21; its KAS login, ADR-418 as amended on 2026-12-23)."""
 
     model_config = ConfigDict(extra="forbid")
     epoch: Annotated[int, Field(strict=True, ge=1, le=2147483647)]
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
     records: list[dict[str, Any]] = Field(
-        max_length=records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
+        max_length=len(records.SUBSCRIPTION_KINDS) * records.MAX_SUBSCRIPTIONS
+        + records.MAX_GITHUB_RECORDS
+        + len(records.ORG_SINGLE_KINDS)
     )
 
 
