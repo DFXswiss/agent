@@ -714,6 +714,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "release": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
             "commit": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "replaced": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
         },
         "required": [],
     },
@@ -3806,7 +3807,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "run_stream.close": {
         "properties": {
-            "phase": [{"type": "string", "enum": ["workspace", "result"]}],
+            "phase": [{"type": "string", "enum": ["workspace", "result", "calls"]}],
             "reason": [{"type": "string", "enum": ["source_left", "target_left", "flow", "expired"]}],
             "seconds": [{"type": "integer", "minimum": 0}],
             "bytes": [{"type": "integer", "minimum": 0}],
@@ -3814,7 +3815,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["phase", "reason", "seconds", "bytes"],
     },
     "run_stream.connect": {
-        "properties": {"phase": [{"type": "string", "enum": ["workspace", "result"]}]},
+        "properties": {"phase": [{"type": "string", "enum": ["workspace", "result", "calls"]}]},
         "required": ["phase"],
     },
     "runner.alert": {

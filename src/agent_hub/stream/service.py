@@ -49,7 +49,7 @@ from agent_hub.device.features import SELF_PULL
 from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
-from agent_hub.features import PLACED_TEST_RUNS
+from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ANYWHERE
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
@@ -81,6 +81,7 @@ from agent_hub.stream.sse import (
     watchable,
 )
 from agent_hub.stream.ws import HINT_BUFFER, INTERNAL, POLICY, RESTART, DeviceSocket
+from agent_hub.workplace import stream as workstream
 
 LOG = logging.getLogger("agent_hub.stream")
 LEASES_OWNER = "live.leases"
@@ -553,7 +554,10 @@ class StreamService:
 
     async def _admit_run_end(self, device: UUID, placement: UUID, phase: str, role: str) -> bool:
         """Whether an end may join a placed run's stream (`agent_hub.runplace.stream.admitted`), checked in a worker
-        thread with the statements of a short call; never while the switch `placed_test_runs` is off (no statement)."""
+        thread with the statements of a short call; never while the switch `placed_test_runs` is off (no statement).
+        An end of the phase `calls` belongs to a placed work VM instead (`_admit_call_end`)."""
+        if phase == runstream.CALLS:
+            return await self._admit_call_end(device, placement, role)
         if not self.context.config.features.enabled(PLACED_TEST_RUNS):
             return False
         try:
@@ -570,9 +574,33 @@ class StreamService:
             return False
         return True
 
+    async def _admit_call_end(self, device: UUID, placement: UUID, role: str) -> bool:
+        """Whether an end may join a placed work VM's calls stream (`agent_hub.workplace.stream.admitted`), one
+        statement in a worker thread; never while the switch `work_vm_anywhere` is off (no statement; `on_frame`
+        refuses the phase before already). A source's end hints the target (`work.call`), whose runner then joins its
+        end within the pairing time; the hint carries the placement's ID only."""
+        if not self.context.config.features.enabled(WORK_VM_ANYWHERE):
+            return False
+        try:
+            target = await asyncio.to_thread(
+                self._transaction,
+                workstream.admitted,
+                device,
+                placement,
+                phase=runstream.CALLS,
+                role=role,
+                now=self.context.clock(),
+            )
+        except HubError:
+            return False
+        if role == "source":
+            hint(target, workstream.HINT, {"placement_id": str(placement)})
+        return True
+
     async def _audit_run_stream(self, action: str, device: UUID, placement: UUID, detail: Any) -> None:
         """One audit row of a placed run's stream (`run_stream.connect`, `run_stream.close`), written in a worker
-        thread; the device is the actor and the attempt the target."""
+        thread; the device is the actor and the attempt the target (a placed work VM's placement for the phase
+        `calls`)."""
         entry = AuditRow(
             at=self.context.clock(),
             actor_kind="device",
@@ -580,7 +608,7 @@ class StreamService:
             action=action,
             result="ok",
             device_id=device,
-            target_kind="run_placement",
+            target_kind="work_placement" if detail.get("phase") == runstream.CALLS else "run_placement",
             target_id=str(placement),
             detail=dict(detail),
         )
@@ -605,7 +633,13 @@ class StreamService:
 
         async def on_frame(frame: Any) -> None:
             runplace_store.served(self.context.clock())
-            await runstream.CHANNELS.frame(socket, frame, admit=self._admit_run_end, audit=self._audit_run_stream)
+            await runstream.CHANNELS.frame(
+                socket,
+                frame,
+                admit=self._admit_run_end,
+                audit=self._audit_run_stream,
+                calls=self.context.config.features.enabled(WORK_VM_ANYWHERE),
+            )
 
         sender = asyncio.create_task(socket.send_loop())
         receiver = asyncio.create_task(socket.receive_loop(window, on_heartbeat, on_frame))
