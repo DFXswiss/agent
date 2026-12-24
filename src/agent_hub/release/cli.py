@@ -1,19 +1,26 @@
-"""Operator CLI of a production rollout: `agent-hub release pause|reopen|runs|devices` (ADR-075 addendum 12).
+"""Operator CLI of a production rollout: `agent-hub release pause|reopen|runs|canary|devices` (ADR-075 addendum 12,
+ADR-1821 section 11).
 
 Run on the hub host with the hub's environment (like `agent-hub ghmirror rebuild`); it talks to the hub database
-directly, so it works whether or not the hub serves. The rules are in `agent_hub.release.rollout`.
+directly, so it works whether or not the hub serves. The rules are in `agent_hub.release.rollout` and, for the canary,
+in `agent_hub.release.canary`.
 
 - `pause <device> <commit> <request>`: close the device for new sessions for this release request;
-- `reopen <device> <commit> <request>`: open it again, only if this request closed it;
+- `reopen <device> <commit> <request>`: open it again, only if this request closed it; a canary of the request that has
+  not started yet runs no more, so the canary comes before the first `reopen` of a rollout;
 - `runs <device> <commit>`: prove that the device is connected and its runner runs exactly this release;
+- `canary <device> <commit> <request>`: let the canary task of the request run on this closed device, and say what
+  became of it: 0 only once the device made a commit GitHub reports as verified; the first call binds the canary to the
+  device, a repeated one answers the same canary; the placement and the result need the hub to serve;
 - `devices`: one JSON line with every runner device, whether it is online, its release commit and its pause.
 
 `<device>` is the hub's device ID, `<commit>` the release commit (40 lower-case hex), `<request>` the ID of the release
-request (64 lower-case hex, `agent_hub.release.text.request_id`). The first three print one sentence on stdout and may
+request (64 lower-case hex, `agent_hub.release.text.request_id`). All but `devices` print one sentence on stdout and may
 be repeated at any time, also in parallel.
 
 Exit codes: 0 done and proven, 1 not (nothing was changed; stdout says why), 2 usage or configuration error, 3 the
-database is not reachable or refused the work (for `pause` and `reopen` the outcome is then unknown: repeat the call).
+database is not reachable or refused the work (for `pause`, `reopen` and `canary` the outcome is then unknown: repeat
+the call), 75 the canary has no result yet (repeat the call).
 """
 
 from __future__ import annotations
@@ -32,21 +39,25 @@ import psycopg
 from psycopg_pool import PoolTimeout
 
 from agent_hub.clock import system_clock
-from agent_hub.config import ConfigError, load_config
+from agent_hub.config import ConfigError, HubConfig, load_config
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.db.pool import open_pool, transaction
-from agent_hub.release import rollout
+from agent_hub.release import canary, rollout
 from agent_hub.release.text import SHA
 
 EXIT_NOT_DONE = 1
 EXIT_USAGE = 2
 EXIT_UNAVAILABLE = 3
+EXIT_RUNNING = 75
+"""The canary has no result yet (`EX_TEMPFAIL`): ask again."""
 CONNECT_TIMEOUT_SECONDS = 30.0
 CLOCK: list[Callable[[], datetime]] = [system_clock]
 """The clock of the commands (tests replace it)."""
 REQUEST = re.compile(r"[0-9a-f]{64}")
 
-Work = Callable[[psycopg.Connection[Any], argparse.Namespace, datetime, int], "rollout.Outcome | list[dict[str, Any]]"]
+Work = Callable[
+    [psycopg.Connection[Any], argparse.Namespace, datetime, HubConfig], "rollout.Outcome | list[dict[str, Any]]"
+]
 
 
 def device_argument(text: str) -> UUID:
@@ -70,20 +81,28 @@ def request_argument(text: str) -> str:
     return text
 
 
-def _pause(connection: Any, args: argparse.Namespace, now: datetime, _online: int) -> rollout.Outcome:
+def _pause(connection: Any, args: argparse.Namespace, now: datetime, _config: HubConfig) -> rollout.Outcome:
     return rollout.pause(connection, args.device, args.commit, args.request, now)
 
 
-def _reopen(connection: Any, args: argparse.Namespace, now: datetime, _online: int) -> rollout.Outcome:
-    return rollout.reopen(connection, args.device, args.commit, args.request, now)
+def _reopen(connection: Any, args: argparse.Namespace, now: datetime, _config: HubConfig) -> rollout.Outcome:
+    found = rollout.reopen(connection, args.device, args.commit, args.request, now)
+    if found.done:  # the rollout goes on or ends: a canary that has not started yet runs no more
+        canary.stop(connection, args.request, now)
+    return found
 
 
-def _runs(connection: Any, args: argparse.Namespace, now: datetime, online: int) -> rollout.Outcome:
-    return rollout.runs(connection, args.device, args.commit, now, online)
+def _runs(connection: Any, args: argparse.Namespace, now: datetime, config: HubConfig) -> rollout.Outcome:
+    return rollout.runs(connection, args.device, args.commit, now, config.device_online_seconds)
 
 
-def _devices(connection: Any, _args: argparse.Namespace, now: datetime, online: int) -> list[dict[str, Any]]:
-    return rollout.devices(connection, now, online)
+def _canary(connection: Any, args: argparse.Namespace, now: datetime, config: HubConfig) -> rollout.Outcome:
+    online, switches = config.device_online_seconds, config.features
+    return canary.run(connection, args.device, args.commit, args.request, now=now, online=online, switches=switches)
+
+
+def _devices(connection: Any, _args: argparse.Namespace, now: datetime, config: HubConfig) -> list[dict[str, Any]]:
+    return rollout.devices(connection, now, config.device_online_seconds)
 
 
 def command(args: argparse.Namespace) -> int:
@@ -100,7 +119,7 @@ def command(args: argparse.Namespace) -> int:
         )
         try:
             with transaction(pool) as connection:
-                found = work(connection, args, CLOCK[0](), config.device_online_seconds)
+                found = work(connection, args, CLOCK[0](), config)
         finally:
             pool.close()
     except PoolTimeout:
@@ -111,13 +130,13 @@ def command(args: argparse.Namespace) -> int:
         return EXIT_UNAVAILABLE
     if isinstance(found, rollout.Outcome):
         print(found.text)
-        return 0 if found.done else EXIT_NOT_DONE
+        return 0 if found.done else EXIT_RUNNING if found.running else EXIT_NOT_DONE
     print(json.dumps({"devices": found}, separators=(",", ":")))
     return 0
 
 
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:
-    """Add `release pause`, `release reopen`, `release runs` and `release devices`."""
+    """Add `release pause`, `release reopen`, `release runs`, `release canary` and `release devices`."""
     parser = subparsers.add_parser("release", help="the runner devices in a production rollout")
     commands = parser.add_subparsers(dest="release_command", metavar="command", required=True)
 
@@ -135,4 +154,5 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     add("pause", "close a device for new sessions for a release request", _pause, "device", "commit", "request")
     add("reopen", "open a device this release request closed", _reopen, "device", "commit", "request")
     add("runs", "prove that a connected device runs a release commit", _runs, "device", "commit")
+    add("canary", "run the release's canary task on a closed device", _canary, "device", "commit", "request")
     add("devices", "print every runner device with its release commit and pause", _devices)

@@ -98,6 +98,10 @@ device assigned later holds only the epochs from its assignment on and would end
 (monitor #1635 on 2026-12-18). Every decision of a session of a task (`decide` with `task`, `elsewhere`) applies it
 after the runtime and model filters; the monitor's own placement (`agent_hub.monitorops.placement`) passes its task
 too.
+
+A canary task (ADR-1821 section 11, `agent_hub.scheduler.canary`): until one of its sessions had a device, every device
+counts as offline for it except the one its operator command named, and that one, closed for the release, counts as
+online for this task alone (`held`, in `inputs` and in `agent_hub.scheduler.reschedule`).
 """
 
 from __future__ import annotations
@@ -115,11 +119,20 @@ from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.features import TASK_MODEL, outdated_devices
-from agent_hub.features import CHILD_ANYWHERE, MAC_BOOKING, MULTI_AGENT, PLACEMENT_FREE_FIGURE, VM_CLASSES, Switches
+from agent_hub.features import (
+    CHILD_ANYWHERE,
+    MAC_BOOKING,
+    MULTI_AGENT,
+    PLACEMENT_FREE_FIGURE,
+    RELEASE_CANARY,
+    VM_CLASSES,
+    Switches,
+)
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import diskroom, health, occupancy, reach, settings
+from agent_hub.scheduler.canary import with_canary
 from agent_hub.scheduler.core import (
     FREE_CPU,
     FREE_DISK,
@@ -147,19 +160,22 @@ _bound: dict[str, bool] = {
     "vm_classes": False,
     "placement_free_figure": False,
     "child_anywhere": False,
+    "release_canary": False,
 }
 
 
 def bind(switches: Switches) -> None:
     """Keep whether this hub process serves the booking of a dedicated Mac (ADR-1106): only then is the device of a
     workgroup's live booking the preference of `inputs`; whether it places by device class (`class_allows`,
-    ADR-1085 D15); whether it places by the free figure (`free_placement`, ML-22); and whether a child is placed by the
-    one order of every candidate (`child_anywhere`, ML-17). The app binds its switches when it is built
-    (`agent_hub.app.create_app`); code that runs without an app places as a hub with all four off."""
+    ADR-1085 D15); whether it places by the free figure (`free_placement`, ML-22); whether a child is placed by the
+    one order of every candidate (`child_anywhere`, ML-17); and whether a canary task may take its device (`held`,
+    ADR-1821 section 11). The app binds its switches when it is built (`agent_hub.app.create_app`); code that runs
+    without an app places as a hub with all five off."""
     _bound["mac_booking"] = switches.enabled(MAC_BOOKING)
     _bound["vm_classes"] = switches.enabled(VM_CLASSES)
     _bound["placement_free_figure"] = switches.enabled(PLACEMENT_FREE_FIGURE)
     _bound["child_anywhere"] = switches.enabled(CHILD_ANYWHERE)
+    _bound["release_canary"] = switches.enabled(RELEASE_CANARY)
 
 
 def free_placement() -> bool:
@@ -864,6 +880,7 @@ def inputs(
         candidates(connection, wg_id, now, online_seconds, reserved_now=reserved_now) if read is None else read,
         owner,
     )
+    found = held(connection, found, task, now, online_seconds)
     needed = runtime if runtime is not None else runtime_of(connection, task)
     kept = with_runtime(connection, found, needed)
     if found and not kept:
@@ -876,6 +893,14 @@ def inputs(
         pin = None if booked is None else Pin(booked, None)
     kept, preferred = pinned(kept, pin)
     return Inputs(kept, preferred)
+
+
+def held(
+    connection: Connection, found: list[Candidate], task: UUID | str | None, now: datetime, online_seconds: int
+) -> list[Candidate]:
+    """The candidates for a session of `task` under the hold of a canary task (`agent_hub.scheduler.canary`), with the
+    switch the app bound; every other task's candidates are unchanged."""
+    return with_canary(connection, found, task, now=now, online_seconds=online_seconds, on=_bound["release_canary"])
 
 
 @dataclass(frozen=True)

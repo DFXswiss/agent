@@ -624,6 +624,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "release_canary": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }

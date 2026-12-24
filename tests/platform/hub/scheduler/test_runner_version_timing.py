@@ -15,8 +15,8 @@ device state of the old device (`GET /v1/device/state`, also announcing `run.pla
 follow-up prompt to a resting main session on the old device (`POST /v1/tasks/{task}/prompts`) and the pass of the
 failover sweep that continues it (`failover.sweep.sweep` with `failover.outdated.sweep`); since RUNNER-NOT-UPDATED also
 the version stored on a connection (`runner_version.record`, with `runner_below_since`), the session rows of a task
-(`rows.task_sessions`, with `runner_not_updated`) and the cut-off of an event (`events.store.session_device`); and what a production rollout runs on the devices
-(`release.rollout`, `_rollout_figures`).
+(`rows.task_sessions`, with `runner_not_updated`) and the cut-off of an event (`events.store.session_device`);
+and what a production rollout runs on the devices (`release.rollout`, `_rollout_figures`).
 
 With `E87_BASE=1` the same estate is measured on a hub from before the rule (the figures "before" of the pull
 request): the parts the rule adds are left out there.

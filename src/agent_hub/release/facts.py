@@ -16,6 +16,8 @@
 - **Measured** (ADR-1914 section 2a): every answer of the reader goes into the hub's meter
   (`agent_hub.github_budgets.hub_meter`, lane `read`), and an answer of GitHub's rate limit is a held read, a recorded
   defect, not only a `read_error` that later shows as `facts_missing`.
+- **The canary branch** (`Reader.read_head`): the same reader reads the head of `CANARY_BRANCH`, its parents and whether
+  GitHub reports its signature as valid, only while a canary waits (`agent_hub.release.canary`, section 11).
 """
 
 from __future__ import annotations
@@ -80,6 +82,13 @@ QUERY = (
     " potentialMergeCommit { oid tree { oid } parents(first: 3) { nodes { oid } } } }"
     " ref(qualifiedName: $main) { target { oid } } } }"
 )
+CANARY_BRANCH = "release-canary"
+"""The fixed branch of `dfxswiss/agent` the canary of a rollout commits to (`agent_hub.release.canary`)."""
+HEAD_QUERY = (
+    "query($owner: String!, $name: String!, $branch: String!) { repository(owner: $owner, name: $name) {"
+    " ref(qualifiedName: $branch) { target { oid ... on Commit { signature { isValid state }"
+    " parents(first: 3) { nodes { oid } } } } } } }"
+)
 
 
 @dataclass(frozen=True)
@@ -91,6 +100,16 @@ class Read:
     merge_sha: str | None
     parents: tuple[str, ...]
     tree: str | None
+
+
+@dataclass(frozen=True)
+class Head:
+    """GitHub's answer for the head of the canary branch (`read_head`)."""
+
+    sha: str
+    verified: bool
+    """GitHub reports the commit's signature as valid."""
+    parents: tuple[str, ...]
 
 
 class FactError(Exception):
@@ -181,6 +200,28 @@ def parse_answer(body: Any) -> Read:
     return Read(head, main, _sha(_node(merge, "oid")), parents, _sha(_node(merge, "tree", "oid")))
 
 
+def parse_head(body: Any) -> Head | None:
+    """The head of the canary branch in one GraphQL answer (`HEAD_QUERY`), None without such a branch; `FactError` for
+    an error or a malformed answer."""
+    if not isinstance(body, dict) or body.get("errors"):
+        raise FactError("graphql_error")
+    repository = _node(body, "data", "repository")
+    if not isinstance(repository, dict) or "ref" not in repository:
+        raise FactError("invalid_answer")
+    if repository["ref"] is None:
+        return None
+    target = _node(repository, "ref", "target")
+    nodes = _node(target, "parents", "nodes")
+    if not isinstance(nodes, list):
+        raise FactError("invalid_answer")
+    signature = _node(target, "signature")
+    return Head(
+        _sha(_node(target, "oid")),
+        _node(signature, "isValid") is True and _node(signature, "state") == "VALID",
+        tuple(_sha(_node(item, "oid")) for item in nodes),
+    )
+
+
 class Reader:
     """The job's reader of GitHub with the shared provider (module docstring); one client per pass."""
 
@@ -213,13 +254,19 @@ class Reader:
             raise FactError(f"token_{refused.code}") from None
 
     def read_one(self, org: str, number: int) -> Read:
-        """GitHub's facts of pull request `number` of `dfxswiss/agent` for `org`; a 401 drops the token and asks once
+        """GitHub's facts of pull request `number` of `dfxswiss/agent` for `org`."""
+        return parse_answer(self._post(org, QUERY, {"number": number, "main": "refs/heads/main"}))
+
+    def read_head(self, org: str) -> Head | None:
+        """The head of the canary branch of `dfxswiss/agent` for `org` (ADR-1821 section 11); None when there is no
+        such branch."""
+        return parse_head(self._post(org, HEAD_QUERY, {"branch": f"refs/heads/{CANARY_BRANCH}"}))
+
+    def _post(self, org: str, query: str, variables: dict[str, Any]) -> Any:
+        """The body of GitHub's answer to one GraphQL read of the repository; a 401 drops the token and asks once
         more."""
         owner, name = REPO.split("/", 1)
-        payload = {
-            "query": QUERY,
-            "variables": {"owner": owner, "name": name, "number": number, "main": "refs/heads/main"},
-        }
+        payload = {"query": query, "variables": {"owner": owner, "name": name, **variables}}
         from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`, so the module's imports stay as they are
 
         token = self._token(org)
@@ -246,11 +293,11 @@ class Reader:
         self._measure(answer, body)
         if answer.status_code != 200:
             raise FactError(f"http_{answer.status_code}")
-        return parse_answer(body)
+        return body
 
     def _measure(self, answer: httpx.Response, body: Any) -> None:
         """The answer in the hub's meter (`hub_meter.measure`, lane `read`, ADR-1914 section 2a): GitHub's rate
-        headers, and a held request for GitHub's rate limit (the request itself ADR-2032 S0 counts, `read_one`) - a
+        headers, and a held request for GitHub's rate limit (the request itself ADR-2032 S0 counts, `_post`) - a
         `403`/`429` naming it or a GraphQL `RATE_LIMITED` -, so a refusal that the job keeps only as `facts_missing` is
         a recorded defect."""
         errors = body.get("errors") if isinstance(body, dict) else None

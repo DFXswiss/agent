@@ -346,6 +346,12 @@ most the batch of index entries), and ends each `stopped` - with the reason `cap
 -, never placing it; that request re-runs the scheduler for its workgroup inside itself, as before. The acceptance of
 ADR-1774 section 6 on two devices is the condition for switching it on where it is off - #2036 reverted the change
 without a switch (#1845) because that acceptance had not run. No route is behind it."""
+RELEASE_CANARY = "release_canary"
+"""The canary task of a production rollout on one named runner device (ADR-1821 section 11, `agent_hub.release.canary`):
+on, `POST /v1/tasks` takes `release_request`, the scheduler may place that one task on the device the operator command
+`agent-hub release canary` named, and `GET /v1/workgroups/{wg}/release-approvals` answers `canary`. Off, the field is
+refused, the command fails, a canary task that waits is held and ended by the job `release.facts`, and the answer names
+no `canary`."""
 COORDINATOR_DEFAULT = "coordinator_default"
 """The working mode `coordinator` as the chosen default of a new task (ADR-1417, addendum "The chosen default", the
 owner's order of 2026-12-21): the web client's field "Working modes" of a new task starts with `coordinator` ticked, and
@@ -634,6 +640,7 @@ FEATURES = (
     CI_START_ACTION,
     GITHUB_OWNER_MAP,
     GUEST_HUB_LINK,
+    RELEASE_CANARY,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

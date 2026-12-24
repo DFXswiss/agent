@@ -96,15 +96,16 @@ from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
 from agent_hub.models.allowed import check as check_catalog_model
 from agent_hub.models.allowed import check_task as check_model
-from agent_hub.modes.choice import choose
+from agent_hub.modes.choice import choose, session_agent
 from agent_hub.monitorops import notices as monitor_notices
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.records import store as todo_store
+from agent_hub.release import canary
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, NoPlacement
+from agent_hub.scheduler.core import CATEGORIES, DEVICE_OFFLINE, WAITING_FOR_DEVICE, Decision, NoPlacement
 from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
@@ -247,6 +248,8 @@ class Given:
     combination: pinning.Requested = pinning.NONE
     """The combination fields the request named (ADR-1027): a repetition names the same combination; one that names
     none repeats a task whose model came from its workgroup's default as well."""
+    release_request: str | None = None
+    """The release request whose canary the task is (ADR-1821 section 11): a repetition names the same."""
 
 
 def _same_combination(
@@ -319,7 +322,10 @@ def _replayed_create(
     chosen = (None, None) if isinstance(given.requested, str) else given.requested
     if chosen is not None and (found[3], found[4]) != chosen:
         raise HubError("id_conflict")
-    if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
+    if (
+        hosted.is_hosted_task(connection, task_id) != given.orchestrator
+        or canary.request_of(connection, task_id) != given.release_request
+    ):
         raise HubError("id_conflict")
     if _was_imported(connection, task_id) != given.imported or (
         todo_ids is not None and todo_store.order_todos(connection, task_id) != list(todo_ids)
@@ -436,13 +442,17 @@ def _placed(
     captured: bool,
     model: bool,  # the task's model is chosen (`load.with_model`)
     combination: Combination | None = None,
+    waits: bool = False,
 ) -> tuple[Any, Decision | None]:
     """The stored placement of a new task and the decision for its main session; a captured task has none
-    (ADR-107). A pinned program that not every runner runs places only on a device that announces its runtime
+    (ADR-107), and the canary of a release (`waits`) gets no device before its rollout names one (ADR-1821 section
+    11, `agent_hub.scheduler.canary`). A pinned program that not every runner runs places only on a device that announces its runtime
     (ADR-1027, `agent_hub.scheduler.load.inputs`)."""
     pin = placement.for_new_task(connection, user, wg_id, requested)
     if captured:
         return pin, None
+    if waits:
+        return pin, NoPlacement(DEVICE_OFFLINE)
     runtime = None if combination is None else combination.runtime_feature
     online = context.config.device_online_seconds
     return pin, load.decide(connection, wg_id, now, online, pin=pin, owner=user, runtime=runtime, model=model)
@@ -511,6 +521,28 @@ def _captured(
     return captured
 
 
+def _canary_of(
+    connection: Connection, principal: Principal | None, wg_id: UUID, given: Given, *, captured: bool, handling: str
+) -> UUID | None:
+    """The row of the release request the new task is the canary of (`canary.require`), None for every other task. A
+    canary is an ordinary task with its prompt: never captured, started without a prompt, an analysis or the hosted
+    orchestrator, without a device of the person's choice (the rollout names it) and handled by one session (`400
+    request_invalid` with the pointer); no agent that acts as a session creates one (`403 mode_needs_instruction`)."""
+    if given.release_request is None:
+        return None
+    refused = {
+        "/release_request": captured or given.start or given.analysis is not None or given.orchestrator,
+        "/placement": given.requested is not None and not isinstance(given.requested, str),
+        "/handling": handling == handling_settings.ORCHESTRATOR,
+    }
+    pointers = [pointer for pointer, holds in refused.items() if holds]
+    if pointers:
+        raise HubError("request_invalid", detail={"pointers": pointers})
+    if principal is None or session_agent(connection, principal):
+        raise HubError("mode_needs_instruction")
+    return canary.require(connection, cast(UUID, principal.principal_id), wg_id, given.release_request)
+
+
 def create_task(
     context: HubContext,
     user: UUID,
@@ -532,6 +564,7 @@ def create_task(
     handling: str | None = None,
     combination: pinning.Requested = pinning.NONE,
     todos: Sequence[dict[str, Any]] = (),
+    release_request: str | None = None,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
     `placement.AUTOMATIC`), `author` the
@@ -562,7 +595,8 @@ def create_task(
     in this transaction (`order_todo_ids`, `records.store.add_order_todos`: `created_by` the signing `author`,
     `text_event_id` the text's event); an ID of an existing to-do is
     `409 conflict` with the reason `todo_exists` and nothing is created; the answer names their event results as
-    `todos`."""
+    `todos`. `release_request` (switch `release_canary`; the route refuses the field while it is off): the task is the
+    canary of this release request (`agent_hub.release.canary`, `_canary_of`) and waits without a device."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -576,6 +610,7 @@ def create_task(
         imported=imported,
         handling=handling,
         combination=combination,
+        release_request=release_request,
     )
     actor = Actor("user", user)
     switches = context.config.features
@@ -631,6 +666,7 @@ def create_task(
                 connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
             )
         _lock_and_check_fields(connection, org_id, fields_given)
+        release = _canary_of(connection, principal, wg_id, given, captured=captured, handling=stored_handling)
         stored = append_events(
             connection,
             [*events, *todos],
@@ -665,6 +701,7 @@ def create_task(
             captured=captured,
             model=model_id is not None,
             combination=pinned,
+            waits=release is not None,
         )
         state = IDLE if captured else SCHEDULING
         model_id, by_role = _role_model(
@@ -720,6 +757,8 @@ def create_task(
             todos=len(todo_ids or ()),
         )
         audit(connection, actor, "task.create", task, now, detail=detail)
+        if release is not None:  # before its session exists, so no placement ever sees the task without its hold
+            canary.attach(connection, release, task_id, org=org_id, wg=wg_id, user=user, now=now)
         placement.store_for_new_task(connection, user, (task_id, org_id, wg_id), pin, now=now)
         outcome = Outcome(body={}, stored=stored)
         _choose_modes(

@@ -345,6 +345,8 @@ def _one(
     occupancy.lock(connection)
     found = load.candidates(connection, wg, now, online_seconds)
     owned = load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
+    # a canary task goes only to the device its rollout named (ADR-1821 section 11, `load.held`)
+    owned = load.held(connection, owned, task_id, now, online_seconds)
     # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
     runtime = load.runtime_of(connection, task_id)
     running = load.with_runtime(connection, owned, runtime)

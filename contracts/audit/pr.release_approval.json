@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/pr.release_approval.json",
   "title": "audit detail pr.release_approval",
-  "description": "detail of audit rows with action pr.release_approval: one change of a release request of DFXswiss/agent (ADR-1821 sections 4 to 6): event approved (a verified approval was stored), ordered (the second approval of a distinct key created the merge request) or void (its facts moved or it expired), pull the number of the release pull request, state the request's state after it, reason why it was voided, count its approvals that counted at the event (for void: those that counted until then; the row never changes); the request is target_id (target_kind release_request). Never the release text, a signature or a key. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action pr.release_approval: one change of a release request of DFXswiss/agent (ADR-1821 sections 4 to 6): event approved (a verified approval was stored), ordered (the second approval of a distinct key created the merge request) or void (its facts moved or it expired), or one change of its canary task (ADR-1821 section 11, the task is task_id): canary_created by the approving person, canary_bound to the device the rollout named (device_id), canary_passed, canary_failed or canary_ended without having run, pull the number of the release pull request, state the request's state after it, reason why it was voided or why its canary failed or ended, count its approvals that counted at the event (for void: those that counted until then; the row never changes); the request is target_id (target_kind release_request). Never the release text, a signature or a key. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "event": {
@@ -10,7 +10,12 @@
       "enum": [
         "approved",
         "ordered",
-        "void"
+        "void",
+        "canary_created",
+        "canary_bound",
+        "canary_passed",
+        "canary_failed",
+        "canary_ended"
       ]
     },
     "pull": {
