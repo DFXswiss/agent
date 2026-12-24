@@ -7,8 +7,11 @@ delivery new in the feed (never a replay), with the payload it parsed from the s
 (`hub.github_delivery_raw`). A delivery of a repository that is no listed core repository (`hub.core_repo` with
 `unlisted_at` NULL, matched by its `full_name`) changes nothing.
 
-**Written at once, without a call to GitHub** (the delivery's `seq` in `delivery_seq`, `written_by` `delivery`; every
-change of a pull request's state, head, draft, CI or class is a row of `hub.core_pull_change` with cause `delivery`):
+**Written at once, without a call to GitHub** (every change of a pull request's state, head, draft, CI or class is a
+row of `hub.core_pull_change` with cause `delivery` and the delivery's `seq`). Only a `pull_request` payload marks the
+row as read (`read_at` the hub's time, `written_by` `delivery`, the delivery's `seq` in `delivery_seq`): a check or a
+push of the base reads no field of the pull request, so its write keeps the marks of the last read, and freshness
+bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.facts`) never take it for a read:
 
 - `pull_request`: number, title (cut to 300 characters), author, draft, labels, state (`merged` when GitHub says it was
   merged), base and head branch, head SHA, who merged it and GitHub's four times - when the payload's `updated_at` is
@@ -145,6 +148,17 @@ WRITTEN = (
     "review1_on_head",
     "review2_on_head",
 )
+QUIET = frozenset({"ci", "ci_counts", "class", "merge_ready"})
+"""The written columns whose change alone moves no `changed_at` (the trigger function `hub.core_pull_changed()` of
+migration `20261222190503_core_pull_responsible_task`)."""
+MOVES = tuple(name for name in WRITTEN if name in PULL_COLUMNS and name not in QUIET)
+"""The written columns of `_pulls` whose change moves `changed_at` (`store_pull` without `read`)."""
+CHANGED = (
+    "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s"
+    " AND (changed_at IS NULL OR changed_at < %s)"
+)
+"""Move `changed_at` of a row whose `read_at` stays (as `agent_hub.records.store.VISUAL_CHANGED`): the trigger takes
+`read_at` for a change of a column outside `QUIET` and keeps an own `changed_at` only in an update of none of them."""
 NEW_PULL = {
     "mergeable": None,
     "mergeable_current": False,
@@ -402,9 +416,12 @@ def store_pull(
     values: Mapping[str, Any],
     seq: int,
     now: datetime,
+    read: bool = True,
 ) -> None:
     """Write the pull request `number` with `values` over `old` (None: a new row), its derived fields computed again,
-    and a change row per changed state, head, draft, CI and class."""
+    and a change row per changed state, head, draft, CI and class. `read` False: `values` hold no field of the pull
+    request's payload (a check or a push of its base), so `read_at`, `written_by` and `delivery_seq` stay those of its
+    last read and only a change of a column of `MOVES` moves `changed_at` (`CHANGED`)."""
     row = {**(old if old is not None else NEW_PULL), **values}
     facts = derive.Facts(
         state=row["state"],
@@ -431,12 +448,20 @@ def store_pull(
             f" delivery_seq) VALUES (%s, %s, %s, %s, {', '.join(['%s'] * len(WRITTEN))}, %s, 'delivery', %s)",
             (new_id(now), repo.org_id, repo.id, number, *written, now, seq),
         )
-    else:
+    elif read:
         connection.execute(
             f"UPDATE hub.core_pull SET {', '.join(f'{name} = %s' for name in WRITTEN)}, read_at = %s,"
             " written_by = 'delivery', delivery_seq = %s WHERE repo_id = %s AND number = %s",
             (*written, now, seq, repo.id, number),
         )
+    else:
+        connection.execute(
+            f"UPDATE hub.core_pull SET {', '.join(f'{name} = %s' for name in WRITTEN)}"
+            " WHERE repo_id = %s AND number = %s",
+            (*written, repo.id, number),
+        )
+        if any(old[name] != row[name] for name in MOVES):
+            connection.execute(CHANGED, (now, repo.id, number, now))
     before: Mapping[str, Any] = old if old is not None else {}
     found: list[tuple[str, object, object]] = []
     kind = _state_change(before.get("state"), row["state"])
@@ -574,7 +599,8 @@ def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: da
     changed: list[int] = []
     differs = "head_sha = %s AND (ci IS DISTINCT FROM %s OR ci_counts IS DISTINCT FROM %s)"
     for old in _pulls(connection, repo, differs, (head_sha, ci, Jsonb(counts))):
-        store_pull(connection, repo, old["number"], old, values={"ci": ci, "ci_counts": counts}, seq=seq, now=now)
+        values = {"ci": ci, "ci_counts": counts}
+        store_pull(connection, repo, old["number"], old, values=values, seq=seq, now=now, read=False)
         if old["ci"] != ci and old["state"] == "open":
             changed.append(old["number"])
     return changed
@@ -686,7 +712,7 @@ def _push(hand: Hand) -> list[Read]:
         for old in _pulls(connection, repo, "base = %s AND state = 'open'", (branch,)):
             if old["mergeable_current"]:
                 values = {"mergeable_current": False}
-                store_pull(connection, repo, old["number"], old, values=values, seq=hand.seq, now=hand.now)
+                store_pull(connection, repo, old["number"], old, values=values, seq=hand.seq, now=hand.now, read=False)
             reads.append(Read(Key.pull(repo.id, old["number"]), "base_moved"))
     rows = connection.execute(
         "SELECT number FROM hub.core_pull WHERE repo_id = %s AND head = %s AND state = 'open' ORDER BY number",
