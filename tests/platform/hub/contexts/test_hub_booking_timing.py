@@ -27,7 +27,6 @@ from tests.platform.hub.contexts.test_hub_outcomes_timing import ENDS, _run
 from tests.platform.hub.contexts.test_pr_watch_pull_timing import JOIN
 from tests.platform.hub.quiet import quiet
 
-
 CURRENT = """
 UPDATE hub.core_pull SET read_at = %(now)s WHERE org_id = %(org)s;
 UPDATE hub.pr_link SET outcome_seen_at = LEAST(outcome_seen_at, %(now)s) WHERE wg_id = %(wg)s
