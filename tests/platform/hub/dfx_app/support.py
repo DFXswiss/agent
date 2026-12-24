@@ -112,7 +112,8 @@ class GitHub:
     calls: list[Call] = field(default_factory=list)
     minted: int = 0
     issued: list[str] = field(default_factory=list)
-    """The token each successful default mint answered, in the order of `mints()`."""
+    """The token each successful default mint answered, in their order; a mint refused with 422 or answered by `mint`
+    adds none, so it lines up with `mints()` only where every mint is such a success."""
 
     def _token(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         self.minted += 1

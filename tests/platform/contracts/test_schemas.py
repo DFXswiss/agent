@@ -166,8 +166,8 @@ def _required(contracts: Contracts, rel: str, instance: dict[str, Any]) -> set[s
 
     The alternative that fits is the one `instance` is valid against: an alternative of another state may require a
     field that is optional in the fitting one, as the result of `github.comment` requires `local_ci_record` only where
-    the record alone counts (contracts/changes/PULL-RECORDS-LOCAL-CI.md). Each alternative is checked through a `$ref` to
-    its absolute address, so its own references resolve in its document as everywhere else in this suite."""
+    the record alone counts (contracts/changes/PULL-RECORDS-LOCAL-CI.md). Each alternative is checked through a `$ref`
+    to its absolute address, so its own references resolve in its document as everywhere else in this suite."""
     schema = SCHEMAS[rel]
     uri = ID_BASE + rel + "#"
     required: set[str] = set()
