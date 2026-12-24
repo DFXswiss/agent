@@ -12,7 +12,8 @@ The placement now asks the same facts the access decision reads, per candidate d
 - **Whether the session may run on a subscription** (`preference`): its access preference walks one - `auto` or
   `subscription`, also as the access kind of a task's pinned combination of the first program's family
   (`agent_hub.models.access.plan`); a session on an API key or DFX access needs none, and neither does a task pinned to
-  another family.
+  another family - except a session of an admin's private organization pinned to the second program's subscription
+  (section "An admin's private organization" below).
 - **What it may run on** (`subscriptions`): the organization's further subscriptions the one rule releases for it
   (`agent_hub.subscriptions.shared.released_in`, named by the organization), the owner's own subscription (the primary
   `claude_subscription` record) and, for `auto`, the owner's own API key (the primary `anthropic_api_key` record): the
