@@ -269,8 +269,8 @@ def test_the_warm_up_plans_every_hub_table_in_statements_of_its_batch(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The warm-up of a connection runs one part per `WARM_BATCH` tables of the schema `hub` (`warm_part`), so no
-    statement plans all of them at once (ADR-1191: one over all 296 took 100.3 and 101.0 ms on one CPU); together the
-    parts lock every table of `hub` once for planning, and the connection stays idle with the hub's settings."""
+    statement plans all of them at once (ADR-1191: one over all of them took 100.3 and 101.0 ms on one CPU); together
+    the parts lock every table of `hub` once for planning, and the connection stays idle with the hub's settings."""
     sent: list[str] = []
     real = pool_module._session
 
