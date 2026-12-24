@@ -518,7 +518,7 @@ def test_a_begin_held_for_its_key_starts_no_retry_series_and_a_stored_key_wakes_
             restore = fail_begins(env)
             await inbox.pull_all()  # the begin fails first: `begin_failed`, the retry series starts
             assert env.log().count(f"runner.inbox begin_failed scope={wg}") == 1
-            assert inbox.failing
+            assert inbox.retry.failures == 1
             restore()
             await inbox.pull_all()
             assert wg not in await cursors(env)  # nothing moved
@@ -556,7 +556,7 @@ def test_a_begin_that_stops_its_org_starts_no_retry_series_and_the_org_acting_ag
             restore = fail_begins(env)
             await inbox.pull_all()  # the begin fails first: `begin_failed`, the retry series starts
             assert env.log().count(f"runner.inbox begin_failed scope={wg}") == 1
-            assert inbox.failing
+            assert inbox.retry.failures == 1
             restore()
             world.served[spec.org] = spec.log.entries[:2]
             await inbox.pull_all()
