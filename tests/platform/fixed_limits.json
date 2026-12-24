@@ -3170,6 +3170,8 @@
    "/oneOf/0/properties/merge_target/properties/number/maximum": "integer",
    "/oneOf/0/properties/ready_target/oneOf/0/properties/actor/properties/id/maximum": "integer",
    "/oneOf/0/properties/ready_target/oneOf/0/properties/number/maximum": "integer",
+   "/oneOf/0/properties/ready_target/oneOf/0/properties/outside/properties/draft_events/oneOf/1/items/properties/actor_id/maximum": "integer",
+   "/oneOf/0/properties/ready_target/oneOf/0/properties/outside/properties/draft_events/oneOf/1/maxItems": "answer",
    "/oneOf/0/properties/review_record/properties/findings/maxItems": "answer",
    "/oneOf/0/properties/review_record/properties/models/maxItems": "answer",
    "/oneOf/0/properties/review_record/properties/number/maximum": "integer",

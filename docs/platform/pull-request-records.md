@@ -608,6 +608,27 @@ Every switch stays off until the one activation turns them on together; no step 
 Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), `pull_page_link`, one per kind of record other than `review`, and `pull_records_all_repositories`.
 No switch ends the comments of one repository.
 
+### Ready from the records outside the core repositories
+
+This is the part "Ready from the records" of the second pull request of the step "All other repositories" (contracts/changes/PULL-RECORDS-OUTSIDE-READY.md).
+It acts only while `pull_records_all_repositories` is on, for a pull request of a repository the organization does not list at all and with a row of `hub.pull_record_pull`; with the switch off, without a row or for a listed repository `draft` false stays refused with `not_coordinated`, as before.
+
+- The writer is decided: the device of the session that asked for Ready writes it, with the GitHub account that operation acts as, after the hub accepted it.
+  The hub's own writer writes only where the organization's App is installed, which never holds outside the list.
+  The decision stays the hub's, as for the core repositories: the device writes exactly the head the hub accepted, nothing without that answer and never by a rule of its own.
+- The facts come from that device, as its head does: the pre-check of `github.update_pull_request` reads them at GitHub with the operation's own client and names them in clear beside the target (`ready_target.outside`).
+  They are whether the pull request is open, the state of the checks of its head as `github.get_checks` reports it, whether GitHub can merge it, its draft events newest first and whether the trusted `.github/pr-guard.json` of the default branch sets `lifecycle.auto_ready`.
+  The device names them only when the hub's answer of the core repositories names `ready_outside` and the repository is not on its list.
+- The hub decides, in this order: the row names the session's task (`not_own`), the trusted guard configuration does not set `lifecycle.auto_ready` (`guard_sets_ready`: the A38 guard keeps Ready there), the facts read (`facts_unavailable`), the pull request is open at exactly the row's head (`not_open`, `stale_head`).
+  Then no person's draft hold, read from the device's draft events by the hub's own rule (`draft_hold`; the draft events of the account the operation acts as hold nothing), and a Review 1 record and a Review 2 record at that head without a merge blocker (`review1_missing`, `review2_defects`, `review2_missing`).
+  Last the merge conditions of the head that Ready waits for: no open merge blocker of the row (`merge_blockers`), checks that passed (`checks_not_green`) and no conflict (`conflict`, `mergeability_unknown`).
+  The Review 2 model is no condition there: the hub decides that model from a guard configuration it reads, and it reads none outside the list.
+- Accepted, the hub records nothing and answers `ready_target: {accepted: true, writer: "device", head_sha}`.
+  The device then writes GraphQL `markPullRequestReadyForReview` only while its own read of the pull request names exactly that head, and only under the one sealed permit of `ready_shapes.device_ready`; every other path of the runner still refuses a Ready.
+  When GitHub's answer names another head, a push came between the read and the write: the device puts the pull request back to draft at once and the update fails with `ready_rule=stale_head`.
+- Every statement of the decision is indexed and of one pull request (ADR-1191): `outside.LISTED` on `core_repo_listed_name`, and `outside_ready.READY` on `pull_record_pull_key` with two probes of `pull_record_outside_review`.
+- Merging stays as it is.
+
 ### The one activation
 
 All switches of the coordinated repositories are turned on together in one pull request of DFXswiss/agent, on the owner's order and never by a task on its own.

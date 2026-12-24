@@ -98,6 +98,7 @@ On 2026-12-23 the item GB-50 (the daemon's bound of a hold below its own GitHub 
 The figures were counted again from the summary and the module table at the head of #2145 after its merge of develop 2afa54e, which had brought in an item and module lines no count above included: 599 items, 970 module lines, of which 468 name no item.
 The new item is WV-51 (low, stays, #1776); the ten new module lines are `src/agent_runner/runplace/__init__.py`, `reconcile.py`, `seal.py`, `source.py`, `stream.py`, `target.py` and `wiring.py` (#1776), `src/agent_runner/ci/placed.py` and `src/agent_runner/ci/reconcile.py` (#2098) and `src/agent_runner/metrics/guestdisk.py` (#1865), seven of which name no item.
 They were counted again on 2026-12-23 by #2265, which removed GA-10 and WV-38 with the refusal of test runs for public repositories: 599 items, 974 module lines, of which 474 name no item.
+On 2026-12-24 #2415 added the module line of `src/agent_runner/github/ready_outside.py` (it reads the facts of a Ready outside the core repositories for the hub and decides nothing): one more module line that names no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -5635,6 +5636,8 @@ covers that.
   - Items: RG-01
 - Module: `src/agent_runner/github/ready_target.py`
   - Items: none - names the target of a Ready for the hub (WP-29b of ADR-1932), which decides it and writes it; refuses nothing itself
+- Module: `src/agent_runner/github/ready_outside.py`
+  - Items: none - reads at GitHub the facts of a Ready outside the core repositories and names them to the hub, which decides it; decides nothing itself
 - Module: `src/agent_runner/github/rebase.py`
   - Items: GB-32, GB-33
 - Module: `src/agent_runner/github/reconcile.py`

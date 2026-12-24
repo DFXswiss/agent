@@ -1,0 +1,8 @@
+{
+  "state": "accepted",
+  "ready_target": {
+    "accepted": true,
+    "writer": "device",
+    "head_sha": "dddddddddddddddddddddddddddddddddddddddd"
+  }
+}

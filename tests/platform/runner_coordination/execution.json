@@ -191,6 +191,9 @@
     "agent_runner.github.hubpull": {
       "/v1/device/core-pulls/{owner}/{name}/{number}?session={session}": "execution:session"
     },
+    "agent_runner.github.ready_outside": {
+      "/v1/device/core-repos": "execution:session"
+    },
     "agent_runner.github.review_records": {
       "/v1/device/core-reviews/{owner}/{name}/{head}": "execution:session"
     },
@@ -357,6 +360,7 @@
     "agent_runner.github.push": "execution:session",
     "agent_runner.github.quota": "execution:support",
     "agent_runner.github.reach": "execution:session",
+    "agent_runner.github.ready_outside": "execution:session",
     "agent_runner.github.ready_shapes": "execution:session",
     "agent_runner.github.rebase": "execution:session",
     "agent_runner.github.repos": "execution:session",

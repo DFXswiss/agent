@@ -6380,7 +6380,7 @@ all others → `{}`.
 
 `POST /v1/device/operations`:
 `{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},pull_page?:{repo}}`
-→ `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted}|{refused},review_record?:{accepted}|{refused},pull_page?:{prefix}}` (the ADR-631 fields and `executor_id` below).
+→ `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted,writer?,head_sha?}|{refused},review_record?:{accepted}|{refused},pull_page?:{prefix}}` (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
 `github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `runner_outdated` when its registration names no
@@ -6430,6 +6430,13 @@ reads it - the `actor`'s, bots' and apps' draft events hold nothing -, a decided
 Review 2) and the hub's writer can write for the organization.
 A refusal is `rejected` with `rights_denied` and answers `ready_target:{refused}` (also on a repetition, `replayed` when the facts would pass now); an accepted one records the hub's `ready` intent (mode `hub`, carried out by `agent_hub.prflow.ready`) and answers `ready_target:{accepted:true}`, only with a recorded intent.
 The decision is one statement per registration, reused for the refusal and the answer (ADR-1191): per given tag one probe of the primary key of `hub.pr_link` with workgroup, epoch and tag in the index condition, so it does not grow with the links of the workgroup.
+**Outside the core repositories (switch `pull_records_all_repositories`, contracts/changes/PULL-RECORDS-OUTSIDE-READY.md):** while `GET /v1/device/core-repos` answers `ready_outside`, the device adds `outside: {open, checks, mergeable, draft_events, auto_ready}` to the target of a repository outside that list.
+These are the facts it read at GitHub in its pre-check.
+For a repository the session's organization does not list at all, the hub decides from its row of `hub.pull_record_pull` and these facts instead of `not_coordinated` (`agent_hub.records.outside_ready.READY`: the row by `pull_record_pull_key`, its Review 1 and Review 2 records of the row's head by `pull_record_outside_review`).
+It asks, in this order: the row names the session's task (else `not_own`), the guard configuration does not set `lifecycle.auto_ready` (else `guard_sets_ready`), the facts read (else `facts_unavailable`), and the pull request is open at the row's head.
+Then no person's draft hold, a Review 1 and a Review 2 record of the head without a merge blocker, no open merge blocker of the row (`merge_blockers`), green checks (`checks_not_green`) and no conflict (`conflict`, `mergeability_unknown`).
+Accepted, it records nothing and answers `ready_target:{accepted:true,writer:"device",head_sha}`: the session's device writes the Ready at exactly that head.
+Without a row, with the switch off or for a listed repository the answer stays `not_coordinated`.
 H3f, the review record of a `review.verdict` (docs/platform/pull-request-records.md, "How a review is recorded";
 `agent_hub.operations.review_records`; only while the switch `pull_records` is on, else the field is ignored and the
 registration is decided and answered as before): a runner names
@@ -6831,6 +6838,12 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
     `replayed`); an accepted one records the hub's Ready intent, which the hub's writer carries out
     (`agent_hub.prflow.ready`), and the device writes nothing - the result still shows the draft;
+    outside the core repositories (switch `pull_records_all_repositories`, contracts/changes/PULL-RECORDS-OUTSIDE-READY.md)
+    the pre-check also names the facts it read at GitHub (`ready_outside.facts`), the hub adds the reasons
+    `guard_sets_ready`, `merge_blockers`, `checks_not_green`, `conflict` and `mergeability_unknown`, and an accepted
+    answer with `writer` `device` lets the executor write GraphQL `markPullRequestReadyForReview` itself, only while
+    step 1 read exactly the accepted head and under the one permit `ready_shapes.device_ready`; an answer naming
+    another head goes back to draft at once and the update is `rights_denied` with `ready_rule=stale_head`;
     a registration without `ready_target` is refused `params_invalid` from a runner that announced `ready.hub`, and `runner_outdated` from any other runner below version 7 or of an unknown version (H3e, ADR-1932 amendment of 2026-12-22 point 3); towards a hub below `limits.api` 9 a runner of WP-29b refuses `false` on a draft with `ready_rule=hub_outdated` before any write;
     the registration of an older runner of version 7 or later passes as before and keeps its own Ready rule on the device: there `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
     (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model while in effect, ADR-1932 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), whoever asks and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905);
