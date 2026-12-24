@@ -176,7 +176,8 @@ class TableRule:
     where: str
     append_only: bool = False
     seeded: bool = False
-    """The migration inserts a row (an empty database holds it; restore replaces it by the exported row)."""
+    """The migration inserts a row (an empty database holds it), or a trigger of a table restored before it does while
+    the restore inserts that table's rows; the restore replaces them by the exported rows."""
     columns: Mapping[str, str] = field(default_factory=dict)
     """SQL expressions that replace stored columns in the export (a value that must not leave the hub as it is);
     `%(now)s` is the export time."""
@@ -274,6 +275,11 @@ RULES: tuple[TableRule, ...] = (
     # own type refers to them
     TableRule("issue_type", ORG_ROWS),
     TableRule("topic_type", ORG_ROWS),
+    # the version of each list (migration 20261223132236_topic_type_list_version), after the lists: the trigger of
+    # topic_type counts each restored list at 1, and those rows give way to the exported versions (`seeded`), so a
+    # restored list keeps the version a caller read before and none is handed out again for another list; `xact`, the
+    # source's transaction that counted last, is exported as 0, which no transaction has, so the next write counts
+    TableRule("topic_type_list", ORG_ROWS, seeded=True, columns={"xact": "0::bigint"}),
     # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
     # to the workflow's status; before the task rows, because a task's sprint refers to a sprint of a board
     TableRule("board", ORG_ROWS),

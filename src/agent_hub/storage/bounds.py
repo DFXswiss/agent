@@ -502,6 +502,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "issue_type": ("entity", "one per own issue type of an organization, at most 100 (ADR-906 section 2)"),
         "topic_type": ("entity", "one per type a topic lists, at most 105 per topic (ADR-906 section 2)"),
         "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
+        "topic_type_list": ("latest", "one row per organization and topic with a stored list: the list's version"),
         "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
         "task_follow": ("entity", "one per task whose sub-tasks followed its move to another topic (V39); overwritten"),
         "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),

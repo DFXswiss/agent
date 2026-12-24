@@ -7319,6 +7319,19 @@
       },
       "oneOf": [
         {
+          "type": "object",
+          "description": "the figures, without counting; each field is checked by the properties above",
+          "properties": {
+            "by_status": {},
+            "by_urgency": {},
+            "by_overview": {},
+            "by_situation": {},
+            "by_work_state": {},
+            "done_today": {},
+            "total": {},
+            "groups": {},
+            "people": {}
+          },
           "required": [
             "by_status",
             "by_urgency",
@@ -7326,17 +7339,18 @@
             "by_situation",
             "total"
           ],
-          "not": {
-            "required": [
-              "counting"
-            ]
-          }
+          "additionalProperties": false
         },
         {
+          "type": "object",
+          "description": "counting alone, never a figure",
+          "properties": {
+            "counting": {}
+          },
           "required": [
             "counting"
           ],
-          "maxProperties": 1
+          "additionalProperties": false
         }
       ],
       "additionalProperties": false
@@ -9998,6 +10012,12 @@
           "minimum": 0,
           "maximum": 104,
           "description": "the hub's number of the types it hides"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "description": "the version of the topic's list (hub.topic_type_list), counted up by every change of the list; 0: no list stored yet. A PUT of the list may name it as expected_version"
         }
       },
       "required": [
@@ -10005,7 +10025,8 @@
         "listed",
         "types",
         "offered",
-        "hidden"
+        "hidden",
+        "version"
       ],
       "additionalProperties": false
     },

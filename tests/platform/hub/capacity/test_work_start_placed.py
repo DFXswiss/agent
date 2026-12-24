@@ -520,7 +520,7 @@ def test_an_accepted_or_running_placement_counts_on_its_target(scene: Moves) -> 
     assert store_report(scene, placement, "started") == {"state": "running"}
     assert counted() == {scene.room.id: 1}  # the running placement, its ticket closed
     assert store_report(scene, placement, "ended") == {"state": "ended"}
-    assert counted() == {}
+    assert counted() == {scene.room.id: 0}  # `counts` names every device asked for, an idle one with 0
 
 
 def test_a_running_vm_on_a_silent_target_ends_lost_at_the_poll_of_its_closed_ticket(scene: Moves) -> None:

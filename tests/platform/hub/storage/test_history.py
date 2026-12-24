@@ -1010,7 +1010,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # (20261219170459_release_approvals)
         "release_fact",
         # the pull requests outside the core repositories: overwritten by the next registration and by a stored review
-        # record; a write that changes nothing but `updated_at` keeps nothing (20261223213000_pull_record_pull)
+        # record; a write that changes nothing but `updated_at` keeps nothing (20261223213000_pull_record_pull), nor one
+        # that changes nothing but the time of the hub's read (`read_at`, 20261224101011_pull_record_pull_hub)
         "pull_record_pull",
     }
 

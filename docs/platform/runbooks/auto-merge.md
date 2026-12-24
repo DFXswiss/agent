@@ -263,7 +263,7 @@ every pull request a person set `off`.
 - Shown: `guard` for a pull request of a repository in `a38.guard_removed`
   - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red
-  - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `backend`, `front-api`, `wallet-api`, `packages` and `docs` (ADR-871, addendum of 2026-12-18); no `A38 / report` status is waited for there any more
+  - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and one private repository (ADR-871, addendum of 2026-12-18), and since 2026-12-24 also `wdk-protocol-fiat-dfx`, `agent-core` and another private repository (addendum of 2026-12-24); no `A38 / report` status is waited for there any more
   - In any other repository `guard` means the guard's status `A38 / report (<base>)` is missing, pending or red; a repository whose guard was retired belongs into `a38.inline` and `a38.guard_removed` of the approval policy (a person's change of a protected path)
 - Shown: `review1`
   - Meaning: no Review 1 comment the guard counts names the head, or it reports a defect
@@ -283,7 +283,10 @@ every pull request a person set `off`.
     coordinator role is registered for the organization (`prflow.live.WRITER`, `OrgWriters.writer_of`, ADR-1759
     section 7; the merge executor's `merge` token never writes Ready, ADR-1939 section 2)
   - Remedy: a person marks the draft ready (or pushes a new head); for the writer an operator registers the
-    organization's coordinator-role writer, after which the hub writes the Ready of a head still a draft by itself
+    organization's coordinator-role writer, after which the hub writes the Ready of a head still a draft by itself;
+    while the switch `pull_records_outside_hub` is on, the hub's start registers a Ready-only writer for the
+    organization of its installation itself (`prflow.ready_writer`, docs/platform/pull-request-records.md, "The hub
+    acts outside the core repositories")
 - Audited, not told: `not_ready` with `ready_writer_unavailable` for a watching runner below version 7 or of an unknown
   version
   - Meaning: such a runner's own Ready rule would judge Review 2 with the base's `review2_model`, so the hub gives it no

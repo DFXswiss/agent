@@ -1242,53 +1242,51 @@
       },
       "oneOf": [
         {
+          "type": "object",
+          "description": "a posted comment: a local CI record without posted; each field is checked by the properties above",
+          "properties": {
+            "comment_id": {},
+            "url": {},
+            "a38": {},
+            "local_ci_record": {
+              "type": "object",
+              "properties": {
+                "accepted": {},
+                "refused": {},
+                "message": {}
+              },
+              "additionalProperties": false
+            },
+            "release_record": {}
+          },
           "required": [
             "comment_id",
             "url"
           ],
-          "not": {
-            "required": [
-              "local_ci_record"
-            ],
-            "properties": {
-              "local_ci_record": {
-                "required": [
-                  "posted"
-                ]
-              }
-            }
-          }
+          "additionalProperties": false
         },
         {
+          "type": "object",
+          "description": "the local CI record alone counts: posted false, no comment_id, url or a38",
+          "properties": {
+            "local_ci_record": {
+              "type": "object",
+              "properties": {
+                "accepted": {},
+                "posted": {}
+              },
+              "required": [
+                "accepted",
+                "posted"
+              ],
+              "additionalProperties": false
+            },
+            "release_record": {}
+          },
           "required": [
             "local_ci_record"
           ],
-          "properties": {
-            "local_ci_record": {
-              "required": [
-                "posted"
-              ]
-            }
-          },
-          "not": {
-            "anyOf": [
-              {
-                "required": [
-                  "comment_id"
-                ]
-              },
-              {
-                "required": [
-                  "url"
-                ]
-              },
-              {
-                "required": [
-                  "a38"
-                ]
-              }
-            ]
-          }
+          "additionalProperties": false
         },
         {
           "type": "object",
@@ -1820,6 +1818,170 @@
       ],
       "additionalProperties": false
     },
+    "test_run_files_reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "limit",
+            "task_limit",
+            "not_collected",
+            "not_kept"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "why no result file of the run is kept, else null: limit (more files or bytes than one run may hand over), task_limit (more than the runs of one task may keep), not_collected (the command did not run or was cancelled, the VM did not answer, or its lifetime left no time), not_kept (the device could not store them)"
+    },
+    "test_run_files": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "entries": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "bytes": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "path",
+              "bytes",
+              "sha256"
+            ],
+            "additionalProperties": false
+          },
+          "description": "the first files with size and SHA-256; count and bytes are of all files"
+        },
+        "missing": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "description": "the first named paths no file was found at, and entries left out below a named folder (a link, a special file, a protected name); missing_count is of all"
+        },
+        "missing_count": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "reason": {
+          "$ref": "#/$defs/test_run_files_reason"
+        },
+        "kept_until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "when the files are removed; null when nothing is kept"
+        }
+      },
+      "required": [
+        "count",
+        "bytes",
+        "entries",
+        "missing",
+        "missing_count",
+        "reason",
+        "kept_until"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-2488: the result files of a run that named files, kept on the device of its session, sealed with the task's key"
+    },
+    "test_run_files_from": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "$ref": "#/$defs/test_run_id"
+          },
+          "present": {
+            "type": "boolean"
+          },
+          "count": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "missing_count": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "reason": {
+            "$ref": "#/$defs/test_run_files_reason"
+          }
+        },
+        "required": [
+          "run_id",
+          "present",
+          "count",
+          "missing_count",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "description": "ADR-2488: every run named in files_from, in that order; present false: this device keeps no files of it for this task (unknown, named no files, past its time, or of a session on another device)"
+    },
+    "stored_test_run_files": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "missing_count": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "reason": {
+          "$ref": "#/$defs/test_run_files_reason"
+        },
+        "kept_until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "when the files are removed; null when nothing is kept"
+        }
+      },
+      "required": [
+        "count",
+        "bytes",
+        "missing_count",
+        "reason",
+        "kept_until"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-2488: the result files of a run that named files, kept on the device of its session, sealed with the task's key; as the operation.result event stores them: counts, no path and no hash"
+    },
     "test_run_summary": {
       "anyOf": [
         {
@@ -1959,6 +2121,29 @@
         },
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[^/\u0000-\u001f][^\u0000-\u001f]*$"
+          },
+          "description": "ADR-2488: files and folders of /workspace (relative to it) the platform takes out of the run's VM after the command, whatever its outcome, and keeps for a later run of the same task (files_from); git-ignored files count, links are not followed, all or none within the hub's limits"
+        },
+        "files_from": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/test_run_id"
+          },
+          "description": "ADR-2488: earlier runs of the same task whose result files the run finds in /workspace/.test-runs/<run_id>/<path>; /workspace/.test-runs/runs.json names every one of them, also one whose files are not there (present false), and every missing file"
         }
       },
       "required": [
@@ -2012,6 +2197,12 @@
         },
         "lifetime": {
           "$ref": "#/$defs/test_run_lifetime"
+        },
+        "files": {
+          "$ref": "#/$defs/test_run_files"
+        },
+        "files_from": {
+          "$ref": "#/$defs/test_run_files_from"
         }
       },
       "required": [
@@ -7842,6 +8033,29 @@
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"
         },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[^/\u0000-\u001f][^\u0000-\u001f]*$"
+          },
+          "description": "ADR-2488: files and folders of /workspace (relative to it) the platform takes out of the run's VM after the command, whatever its outcome, and keeps for a later run of the same task (files_from); git-ignored files count, links are not followed, all or none within the hub's limits"
+        },
+        "files_from": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/test_run_id"
+          },
+          "description": "ADR-2488: earlier runs of the same task whose result files the run finds in /workspace/.test-runs/<run_id>/<path>; /workspace/.test-runs/runs.json names every one of them, also one whose files are not there (present false), and every missing file"
+        },
         "command": {
           "$ref": "#/$defs/stored_command"
         },
@@ -8469,6 +8683,12 @@
         },
         "lifetime": {
           "$ref": "#/$defs/test_run_lifetime"
+        },
+        "files": {
+          "$ref": "#/$defs/stored_test_run_files"
+        },
+        "files_from": {
+          "$ref": "#/$defs/test_run_files_from"
         }
       },
       "required": [
