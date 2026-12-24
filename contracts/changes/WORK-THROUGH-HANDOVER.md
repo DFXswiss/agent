@@ -54,8 +54,9 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
 
 ## Guarantees and their limits
 - With a guest of this change a continuation of an early stop runs only at the turn it answers.
-- A registration once more without the mark creates the continuation anew only when the guest refused it at the same turn (`delivery_failed`) and the runner has not read that refusal yet, as a new hand-over after that refusal does.
+- A registration once more without the mark creates the continuation anew in two cases only: when the guest refused it at the same turn (`delivery_failed`) and the runner has not read that refusal yet, as a new hand-over after that refusal does, and when it goes to the guest of another VM than the one that confirmed it.
   If the runner then settles the refusal `held` before the guest accepts the prompt created anew, the hub is told `held` for a continuation that ran at its turn: never one after a newer turn, never one that runs twice.
+  After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there.
 - The guest and the pre-check agree about every start the runner recorded an attempt for and the guest acknowledged in the form that attempt expects.
   An acknowledgement that matches no outstanding attempt in that form - also one that names neither field while no attempt of a guest that names neither is the newest outstanding one - changes nothing and is logged.
   The one remaining exception is a guest with `WORK-THROUGH` alone after a retried start that changed the rule, until the next start.
