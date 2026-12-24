@@ -1863,7 +1863,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (rule, launcher, hard limits with their tests, decisions, open points); inventory and work packages ML-01 to ML-22 in [runner-host-inventory.md](../runner-host-inventory.md); the gap in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-97
   - Ref: [E-97](../KONZEPT.md#e-97)
-  - Rule (short): While the switch `work_vm_one_core_all` is on, every work VM has exactly one core; a larger request or declaration is refused, never rounded, and the hub's admission of work starts refuses a larger start of the kind `work` whatever the device asks.
+  - Rule (short): While the switch `work_vm_one_core_all` is on, every work VM has exactly one core; a larger request or declaration is refused, never rounded, and the hub's admission of work starts refuses a larger start of the kind `work` whatever the device asks, unless the session has a running `test.run` of that device.
     This rule does not touch the test VM of `test.run` (counted in by a wrong reading of the owner's words, corrected on 2026-12-24), the VM of a CI check or a login VM, which keep their cores.
   - Status: gebaut
   - Where: [ADR-2054](../adr/2054-every-work-vm-has-one-core-test-run-included.md): `agent_hub.sessions.work_cap`, `agent_hub.capacity.starts`, `agent_runner.workvm.work_cap`, `agent_runner.workvm.session_request`; switch `work_vm_one_core_all` (`src/agent_hub/features.json`)

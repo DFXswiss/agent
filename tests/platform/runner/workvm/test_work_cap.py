@@ -349,6 +349,13 @@ def sized(world: World, **changes: Any) -> None:
     world.settings = manager_module.Settings(**{**world.settings.__dict__, **changes})
 
 
+async def sizes(vms: WorkVms) -> list[tuple[int, int]]:
+    """The cores and the RAM of every VM the runner recorded, also one that ended."""
+    async with vms.deps.db.connection() as conn:
+        cursor = await conn.execute("SELECT cpus, memory_mib FROM runner.workvm ORDER BY created_at")
+        return [(int(row[0]), int(row[1])) for row in await cursor.fetchall()]
+
+
 @pytest.mark.parametrize(("vm_class", "cpus", "memory_mib"), [("M6", 12, 24_576), ("M5", 16, 49_152)])
 def test_the_default_limit_of_the_device_holds_no_test_run(
     world: World, vm_class: str, cpus: int, memory_mib: int
@@ -357,16 +364,17 @@ def test_the_default_limit_of_the_device_holds_no_test_run(
     size table; every other VM keeps the limit."""
     sized(world, vm_class=vm_class, run_max_cpus=cpus)
 
-    async def body(vms: WorkVms) -> tuple[dict[str, Any], str]:
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], str, list[tuple[int, int]]]:
         capped(vms, None)
         result = await runs_for(vms).execute(ctx({"kind": "unit", "command": "make", "cpus": cpus}))
         with pytest.raises(OperationFailed) as caught:
             await vms.check_new(session(), cpus=cpus)
-        return result, caught.value.code
+        return result, caught.value.code, await sizes(vms)
 
-    result, other = world.run(body)
+    result, other, recorded = world.run(body)
     assert result["state"] == "passed"
-    assert (result["resources"]["cpus"], result["resources"]["memory_mib"]) == (cpus, memory_mib)
+    assert result["resources"]["cpus"] == cpus
+    assert recorded == [(cpus, memory_mib)]
     assert other == "limit_exceeded"
 
 
@@ -407,12 +415,14 @@ def test_a_test_run_without_a_number_gets_exactly_one_core(
     if script is not None:
         world.workspace = {"ci.sh": script}
 
-    async def body(vms: WorkVms) -> dict[str, Any]:
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], list[tuple[int, int]]]:
         command = "make" if script is None else "bash ci.sh"
-        return await runs_for(capped(vms, cap)).execute(ctx({"kind": "unit", "command": command}))
+        result = await runs_for(capped(vms, cap)).execute(ctx({"kind": "unit", "command": command}))
+        return result, await sizes(vms)
 
-    found = world.run(body)["resources"]
-    assert (found["cpus"], found["memory_mib"]) == (1, 2048)
+    result, recorded = world.run(body)
+    assert result["resources"]["cpus"] == 1
+    assert recorded == [(1, 2048)]
 
 
 @pytest.mark.parametrize("source", ["request", "declaration"])

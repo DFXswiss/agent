@@ -439,13 +439,16 @@ Operation types and parameter examples:
   `{"type": "workvm.release", "params": {}}`
 - `test.run` – run tests, lint or formatting checks of a repository, private or public, in a fresh VM with a copy of your
   workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cpus`, `cwd`, `timeout_seconds` up
-  to 86400 and `vault` - items of the agent vault, as for `workvm_exec` below - optional).
+  to 5280 and `vault` - items of the agent vault, as for `workvm_exec` below - optional).
+  5280 seconds is the work time of the run's VM, which lives 90 minutes from its start, the last 2 minutes kept for the
+  output and the deletion: a larger `timeout_seconds` is refused with `params_invalid` and a message that names the
+  limit; split a longer suite into several runs.
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
   be `pending` first.
   While the platform's lifetime rule for test VMs is on, the result also names `lifetime`: the run's VM lives at most
-  90 minutes from its start, so a longer `timeout_seconds` is cut and such a run ends `timed_out` with the reason
-  `lifetime`; split a longer suite into several runs.
+  90 minutes from its start, so a run whose start, transfer and setup leave its job less time than it asked for ends
+  `timed_out` with the reason `lifetime`.
   Its test VM has exactly 1 core unless you name `cpus` (1, 2, 4, 8, 12 or 16, with 2 GiB RAM or more per core) or the
   script's `agent-resources` line names them: the platform never chooses more on its own and never rounds, so name the
   number a suite needs, and more only for a suite that uses them.
