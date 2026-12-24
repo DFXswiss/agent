@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -350,6 +351,32 @@ def test_the_list_of_an_earlier_run_is_gone_when_nothing_is_judged(repository: R
     assert not listed.exists()
 
 
+def test_only_regular_files_and_links_to_them_are_deleted(repository: Repository) -> None:
+    pipe, device, link, file = (repository.root / name for name in ("pipe", "device", "link", "file"))
+    os.mkfifo(pipe)
+    device.symlink_to(os.devnull)
+    file.write_text("of an earlier run", encoding="utf-8")
+    link.symlink_to(file)
+    assert repository.check("--json", str(device)) == 0
+    assert device.is_symlink()
+    repository.definition["schema"] = "v0"  # so that nothing opens the pipe
+    assert repository.check("--list", str(pipe)) == 2
+    assert pipe.is_fifo()
+    assert repository.check("--list", str(link)) == 2
+    assert not link.is_symlink()
+    assert file.read_text(encoding="utf-8") == "of an earlier run"
+
+
+@pytest.mark.parametrize("option", ["--json", "--list"])
+def test_a_link_to_itself_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str], option: str
+) -> None:
+    loop = repository.root / "loop"
+    loop.symlink_to(loop)
+    assert repository.check(option, str(loop)) == 2
+    assert capsys.readouterr().out.startswith("Not judged: [Errno ")
+
+
 def test_a_skip_that_is_not_listed_is_red(repository: Repository) -> None:
     repository.definition["skipped"] = []
     assert repository.verdict(1)["message"] == "Heavy tests: 1 never ran: test_device"
@@ -574,6 +601,7 @@ def test_a_file_the_system_refuses_is_not_judged_and_leaves_no_earlier_verdict(
     assert repository.check("--json", str(target)) == 0
     options = ["--json", str(target)]
     if option == "row":
+        (repository.root / "other").mkdir()
         repository.rows[f"other/{'a' * 300}.spec.ts > x"] = ",,,"
     else:
         (repository.root / "directory").mkdir()
@@ -603,6 +631,11 @@ def test_the_result_file_is_never_written_over(
     assert table.read_bytes() == text
     if option == "--list":
         assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "error"
+    target.write_text("of an earlier run", encoding="utf-8")
+    earlier = "--list" if option == "--json" else "--json"
+    assert check.main([earlier, str(target), option, str(table)], repository.root, NOW) == 2
+    assert not target.exists() or "of an earlier run" not in target.read_text(encoding="utf-8")
+    assert table.read_bytes() == text
 
 
 def test_a_missing_result_file_is_not_judged(repository: Repository) -> None:
@@ -759,6 +792,8 @@ except ImportError:
         ("const row = { test: 1, it: 2 }; let run: typeof it; it('yes', f);", ["yes"]),
         ("const test = mergeTests(a, b); test('yes', f);", ["yes"]),
         ("const a = <i>don't</i>; it('yes', f);", ["yes"]),
+        ("import {it} from'./a'; it('yes', () => {}); const r = 1/2;", ["yes"]),
+        ("import'./a'; it('yes', () => {}); const r = 1/2;", ["yes"]),
         ("const a = /x/.test('it'); b.test(`it('no', f)`); it('yes', f);", ["yes"]),
     ],
 )

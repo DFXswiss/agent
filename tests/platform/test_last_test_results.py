@@ -231,8 +231,10 @@ def job(
 ) -> dict[str, object]:
     """A job as GitHub names it in a run of `heavy-results.yml` on develop; `more` changes what binds it to the run."""
     run = {"run_id": 7, "run_attempt": 1, "head_sha": COMMIT, "head_branch": "develop"}
-    times = {"started_at": AT, "completed_at": end}
-    return {"name": name, "conclusion": conclusion, "workflow_name": "heavy-results", **times, **run, **more}
+    times = {"started_at": AT, "completed_at": end, "workflow_name": "heavy-results"}
+    place = "DFXswiss/agent/actions/runs/7"
+    urls = {"run_url": f"https://api.github.com/repos/{place}", "html_url": f"https://github.com/{place}/job/70"}
+    return {"name": name, "conclusion": conclusion, **times, **run, **urls, **more}
 
 
 CALLED = (
@@ -278,12 +280,15 @@ def test_a_run_without_a_job_of_the_definition_is_refused() -> None:
         results.read(json.dumps({"jobs": [job("another job", "success")]}), "4")
 
 
-def test_a_run_of_one_suite_holds_the_jobs_of_that_suite() -> None:
-    jobs = [job(name, "success", workflow_name="platform-web") for name in ("web", "vitest", "e2e static", "other")]
-    rows = results.read(json.dumps({"total_count": 4, "jobs": jobs}), "4", commit=COMMIT)
-    assert {row for row, _case in rows} == {f"job::platform-web/{name}" for name in ("web", "vitest", "e2e static")}
-    with pytest.raises(results.ReportError, match="job::platform-web/web is not among the jobs of the run"):
-        results.read(json.dumps({"jobs": jobs[1:]}), "4")
+EVIL = "evil/agent/actions/runs/7"
+EVIL_RUN, EVIL_PAGE = f"https://api.github.com/repos/{EVIL}", f"https://github.com/{EVIL}/job/70"
+
+
+def test_the_jobs_of_another_repository_count_only_when_it_is_named() -> None:
+    text = json.dumps({"jobs": [job(name, "success", run_url=EVIL_RUN, html_url=EVIL_PAGE) for name in CALLED]})
+    assert len(results.read(text, "4", repository="evil/agent")) == 6
+    with pytest.raises(results.ReportError, match="is not one of DFXswiss/agent/actions/runs/7"):
+        results.read(text, "4")
 
 
 @pytest.mark.parametrize(
@@ -298,7 +303,14 @@ def test_a_run_of_one_suite_holds_the_jobs_of_that_suite() -> None:
         (6, CALLED, {}, {"run_id": 8}, "do not name one run_id"),
         (6, CALLED, {"head_sha": None}, {}, "do not name one head_sha"),
         (6, CALLED, {}, {"run_attempt": None}, "a job does not name its run_attempt"),
-        (6, CALLED, {"workflow_name": "mine"}, {}, "test / pytest: a job of the workflow mine, not of heavy-results"),
+        (6, CALLED, {"workflow_name": "mine"}, {}, "one of the workflow mine, not of heavy-results"),
+        # a run of one suite, for example of a pull request from the branch develop of a fork
+        (3, ("web", "vitest", "e2e static"), {"workflow_name": "platform-web"}, {}, "one of the workflow platform-web"),
+        (6, CALLED, {"run_url": EVIL_RUN, "html_url": EVIL_PAGE}, {}, "is not one of DFXswiss/agent/actions/runs/7"),
+        (6, CALLED, {}, {"run_url": EVIL_RUN}, "test / pytest: its run_url or html_url is not one of"),
+        (6, CALLED, {}, {"html_url": EVIL_PAGE}, "test / pytest: its run_url or html_url is not one of"),
+        (6, CALLED, {}, {"run_url": None}, "test / pytest: its run_url or html_url is not one of"),
+        (6, CALLED, {}, {"html_url": None}, "test / pytest: its run_url or html_url is not one of"),
     ],
 )
 def test_jobs_that_are_not_all_of_one_run_on_develop_give_no_pass(
@@ -324,13 +336,14 @@ def test_jobs_that_are_not_all_of_one_run_on_develop_give_no_pass(
 def test_a_job_without_an_end_leaves_no_older_pass(root: Path, times: dict[str, object]) -> None:
     row, table, report = "job::test/pytest", root / "results.csv", root / "jobs.json"
     table.write_text(results.text_of({row: Run("2026-12-24T08:00:00Z", "2.000", "4", "pass")}), encoding="utf-8")
-    report.write_text(json.dumps({"jobs": [job("pytest", None, workflow_name="test", **times)]}), encoding="utf-8")
+    jobs = [job("test / pytest", None, **times), *(job(name, "success") for name in CALLED[1:])]
+    report.write_text(json.dumps({"jobs": jobs}), encoding="utf-8")
     assert results.main(["--cores", "4", "--file", str(table), str(report)], root, NOW) == 0
-    assert results.table(table.read_text(encoding="utf-8")) == {row: Run(AT, "0.000", "4", "")}
+    assert results.table(table.read_text(encoding="utf-8"))[row] == Run(AT, "0.000", "4", "")
 
 
 def test_a_job_without_any_time_is_refused() -> None:
-    jobs = [job("pytest", None, workflow_name="test", started_at=None)]
+    jobs = [job("test / pytest", None, started_at=None), *(job(name, "success") for name in CALLED[1:])]
     with pytest.raises(results.ReportError, match="pytest: names no time"):
         results.read(json.dumps({"jobs": jobs}), "4")
 
@@ -411,14 +424,44 @@ def test_a_row_folds_its_cases(first: str, second: str, result: str) -> None:
     assert results.rows_of([report, listed]) == {"t": Run(AT, "1.750", "1", result)}
 
 
-def test_the_repeat_of_a_case_replaces_that_case() -> None:
+def test_the_repeat_of_a_case_replaces_that_case_unless_it_failed() -> None:
     listed = {("t", "[1]"): NEVER, ("t", "[2]"): NEVER}
     report = {("t", "[1]"): Run(AT, "1.000", "1", "pass"), ("t", "[2]"): Run(AT, "9.000", "1", "fail")}
     repeat = {("t", "[2]"): Run(LATER, "2.000", "4", "pass")}
+    assert results.rows_of([listed, repeat, report]) == {"t": Run(LATER, "3.000", "4", "fail")}
+    report["t", "[2]"] = Run(AT, "9.000", "1", "")
     assert results.rows_of([listed, repeat, report]) == {"t": Run(LATER, "3.000", "4", "pass")}
     assert results.rows_of([listed, repeat]) == {"t": Run(LATER, "2.000", "4", "")}
     with pytest.raises(results.ReportError, match="t: has cases"):
         results.rows_of([repeat])
+
+
+@pytest.mark.parametrize("passed_at", ["2026-12-24T08:00:00Z", AT, LATER])
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_failure_in_one_report_of_a_call_is_never_replaced(root: Path, passed_at: str, order: int) -> None:
+    row, table = "tests/test_old.py::test_c", root / "results.csv"
+    last = max(AT, passed_at)
+    table.write_text(results.text_of({row: Run(last, "2.000", "4", "pass")}), encoding="utf-8")
+    reports = []
+    for name, start, inside in (("failed.xml", AT, "<failure/>"), ("passed.xml", passed_at, "")):
+        case = f'<testcase classname="tests.test_old" name="test_c" time="1">{inside}</testcase>'
+        (root / name).write_text(f'<testsuite timestamp="{start}">{case}</testsuite>', encoding="utf-8")
+        reports.append(str(root / name))
+    assert results.main(["--cores", "4", "--file", str(table), *reports[::order]], root, NOW) == 0
+    assert results.table(table.read_text(encoding="utf-8")) == {row: Run(last, "1.000", "4", "fail")}
+
+
+@pytest.mark.parametrize("cut", ["report.xml", "results.csv"])
+def test_a_file_cut_inside_of_a_character_is_refused(root: Path, capsys: pytest.CaptureFixture[str], cut: str) -> None:
+    table, report = root / "results.csv", root / "report.xml"
+    case = '<testcase classname="tests.test_old" name="test_c" time="1"/>'
+    report.write_text(f'<testsuite timestamp="{AT}">{case}</testsuite>', encoding="utf-8")
+    table.write_text(results.text_of({"tests/test_old.py::test_c": NEVER}), encoding="utf-8")
+    (root / cut).write_bytes((root / cut).read_bytes() + "\u00fc".encode()[:1])
+    held = table.read_bytes()
+    assert results.main(["--cores", "4", "--file", str(table), str(report)], root, NOW) == 1
+    assert capsys.readouterr().err.startswith(f"{root / cut}: 'utf-8' codec can't decode")
+    assert table.read_bytes() == held
 
 
 @pytest.mark.parametrize(("first", "result"), [("<failure/>", "fail"), ("", "")])
@@ -465,6 +508,9 @@ def test_the_newer_run_wins_and_a_list_changes_no_result() -> None:
     assert results.merged({"a": new}, [{"a": old}]) == {"a": new}
     assert results.merged({"a": new}, [{"a": NEVER, "b": NEVER}]) == {"a": new, "b": NEVER}
     assert results.merged({"b": NEVER}, [{"b": old}]) == {"b": old}
+    passed = old._replace(result="pass")
+    assert results.merged({"a": old}, [{"a": passed}]) == {"a": old}
+    assert results.merged({"a": passed}, [{"a": old}]) == {"a": old}
 
 
 def test_a_test_no_suite_claims_is_refused(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -493,7 +539,7 @@ def test_a_report_of_every_kind_is_entered(root: Path) -> None:
         "launcher/internal/a::TestA": [events(started, {"Action": "pass", "Test": "TestA", "Elapsed": 1})],
         "tests/test_old.py::test_c": [legacy],
         "tests/platform/hub/test_a.py::test_c": [platform],
-        "job::test/pytest": [json.dumps({"jobs": [job("pytest", "success", workflow_name="test")]})],
+        "job::test/pytest": [json.dumps({"jobs": [job(name, "success") for name in CALLED]})],
     }
     for top in results.PLAYWRIGHT_ROOTS:
         # with its list, which names the projects: the cases of the test
@@ -505,7 +551,8 @@ def test_a_report_of_every_kind_is_entered(root: Path) -> None:
             report.write_text(text, encoding="utf-8")
         assert results.main(["--cores", "4", "--file", str(table), *map(str, reports)], root) == 0, row
         written = results.table(table.read_text(encoding="utf-8"))
-        assert {name: run.result for name, run in written.items()} == {row: "pass"}
+        rows = [f"job::{name.replace(' / ', '/')}" for name in CALLED] if row.startswith("job::") else [row]
+        assert {name: run.result for name, run in written.items()} == dict.fromkeys(rows, "pass")
 
 
 def test_prune_drops_what_nothing_names() -> None:

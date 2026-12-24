@@ -446,6 +446,8 @@ KEPT_NAME = re.compile(r"(?:const|let|var)\s+(?:describe|suite|it|test)\s*(?::[^
 MEMBER_TARGET = re.compile(r"[\w$]\.[\w$]+\s*=\s*$")
 """An assignment to a member, such as `RuleTester.it = it`: the tests its owner registers come from another file."""
 BEFORE_REGEX = {"return", "typeof", "case", "of", "in", "do", "else", "await", "yield", "void", "delete", "throw"}
+BEFORE_STRING = {"from", "import", "as", "extends", "keyof", "satisfies", "is", "default"}
+"""Words with a string right behind them, also without a space (`from'./a'`), next to those of `BEFORE_REGEX`."""
 REGEX = re.compile(r"/(?![*/>])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/[a-z]*")
 SPACE = re.compile(r"(?:\s|//[^\n]*\n|/\*.*?\*/)*", re.DOTALL)
 IDENTIFIER = re.compile(r"[\w$]*")
@@ -489,7 +491,8 @@ def token_end(source: str, at: int, before: int) -> int:
     character of the code before it, which tells a regex from a division."""
     char = source[at]
     if char in "'\"":
-        if before == at - 1 and operand(source, before) and re.match(r"[\w$]", source[before]):
+        word = re.search(r"[\w$]+$", source[max(0, at - 10) : at])
+        if word and before == at - 1 and word.group() not in BEFORE_REGEX | BEFORE_STRING:
             return at + 1  # the apostrophe of a word in the text of JSX (`don't`)
         end = string_end(source, at)
         behind = before < at and (operand(source, before) or source[before] == ">")

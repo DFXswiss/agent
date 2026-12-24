@@ -22,9 +22,10 @@ writes the verdict for programs. `--list` writes the tests of the source in the 
     python3 scripts/last_test_results.py --prune <list>
 
 drops the rows without a test and adds the missing ones. While a test file is not readable, `--list` writes nothing,
-since the rows of its tests would be dropped. Both files of an earlier run are deleted first, and neither may be the
-result file itself. Exit code: 0 passed, 1 not passed, 2 not judged, because the definition, the result file or a test
-file cannot be opened or has another form, or one of the two files was not written.
+since the rows of its tests would be dropped. The two files of an earlier run are deleted first in every case, when they
+are regular files or links to such; the result file itself is refused as either and stays as it is. Exit code: 0 passed,
+1 not passed, 2 not judged, because the definition, the result file or a test file cannot be opened or has another form,
+or one of the two files was not written.
 """
 
 from __future__ import annotations
@@ -33,9 +34,10 @@ import argparse
 import csv
 import importlib.util
 import json
+import os
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -48,7 +50,10 @@ MESSAGE = 140
 NAMED = 20
 """How many tests of a reason the reports name."""
 
-RUN = "run its suite on develop and enter the reports with `scripts/last_test_results.py`"
+RUN = (
+    "run its suite on develop, for a row `job::` by the workflow `heavy-results`, "
+    "and enter the reports with `scripts/last_test_results.py`"
+)
 PRUNE = "write the tests with `--list <file>`, then run `scripts/last_test_results.py --prune <file>`"
 REASONS = {
     "failed": ("failed", f"fix it, then {RUN}"),
@@ -312,13 +317,12 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parser.add_argument("--list", type=Path, help="write the tests of the source to this file")
     args = parser.parse_args(argv)
     held = root / results.RESULTS.relative_to(results.ROOT)
-    for target in filter(None, (args.json, args.list)):
-        if target.resolve() == held.resolve():
-            why = f"--json and --list never write the result file itself: {target}"
-            return not_judged(why, None if target == args.json else args.json)
+    targets = [target for target in (args.json, args.list) if target]
+    itself = [target for target in targets if os.path.realpath(target) == os.path.realpath(held)]
     try:
-        for target in filter(None, (args.json, args.list)):
-            target.unlink(missing_ok=True)  # an earlier verdict must not stay, and an earlier list would drop rows
+        clear(target for target in targets if target not in itself)
+        if itself:
+            raise results.ReportError(f"--json and --list never write the result file itself: {itself[0]}")
         definition = heavy.load(root)
         # the bytes: reading as text would turn other line ends into the ones of the script
         text = held.read_bytes().decode("utf-8")
@@ -333,12 +337,26 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
         if args.json:
             write(args.json, document(verdict))
     except (OSError, ValueError, TypeError, csv.Error) as error:
-        return not_judged(str(error), args.json)
+        return not_judged(str(error), None if args.json in itself else args.json)
     print(message(verdict), summary(verdict, definition, inventory), sep="\n\n", end="")
     if args.list and inventory.unreadable:
         print(f"{args.list} not written: {len(inventory.unreadable)} files not readable", file=sys.stderr)
         return 2
     return 0 if verdict.passed else 1
+
+
+def clear(targets: Iterable[Path]) -> None:
+    """Deletes the files of an earlier run: its verdict must not stay, and its list would drop rows. Anything but a
+    regular file or a link to one stays, such as `/dev/stdout`."""
+    refused: OSError | None = None
+    for target in targets:
+        try:
+            if target.is_file():
+                target.unlink()
+        except OSError as error:
+            refused = error
+    if refused:
+        raise refused
 
 
 def not_judged(why: str, target: Path | None) -> int:
