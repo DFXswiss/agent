@@ -25,26 +25,31 @@ describe('the route of the children while work management is off (WM-08)', () =>
     expect(screenRoutes(taskScreen, featureCheck(config)).map((route) => route.path)).toEqual(BEFORE);
   });
 
-  it('serves the full lists of the children, the watchers, the work logs and the to-dos only while their feature is on', () => {
+  it('serves the full lists of the children, the watchers, the work logs, the rule runs and the to-dos only while their feature is on', () => {
     expect(screenRoutes(taskScreen, featureCheck(switchedOn)).map((route) => route.path)).toEqual([
       ...BEFORE,
       '/o/:org/t/:task/children',
       // WM-17: the full lists of the watchers and of the work logs
       '/o/:org/t/:task/watchers',
       '/o/:org/t/:task/worklogs',
+      // WM-15b: the full list of the runs of the rules on the task
+      '/o/:org/t/:task/rule-runs',
       // the full to-do list of a task, a route of the switch `task_todos`
       '/o/:org/t/:task/todos',
     ]);
   });
 
-  it.each(['watchers', 'worklogs', 'todos'])('shows the not-found page at the address of the %s while off', (page) => {
-    const routes = appRoutes({ ...taskScreen, ...notFound }, {}, featureCheck(switchedOff));
-    const router = createMemoryRouter(routes, { initialEntries: [`/o/o1/t/t1/${page}`], future: ROUTER_FUTURE });
-    render(<RouterProvider router={router} future={PROVIDER_FUTURE} />);
-    expect(router.state.matches.at(-1)?.route.path).toBe('*');
-    expect(screen.getByTestId('notfound.title')).toHaveTextContent('Page not found');
-    router.dispose();
-  });
+  it.each(['watchers', 'worklogs', 'rule-runs', 'todos'])(
+    'shows the not-found page at the address of the %s while off',
+    (page) => {
+      const routes = appRoutes({ ...taskScreen, ...notFound }, {}, featureCheck(switchedOff));
+      const router = createMemoryRouter(routes, { initialEntries: [`/o/o1/t/t1/${page}`], future: ROUTER_FUTURE });
+      render(<RouterProvider router={router} future={PROVIDER_FUTURE} />);
+      expect(router.state.matches.at(-1)?.route.path).toBe('*');
+      expect(screen.getByTestId('notfound.title')).toHaveTextContent('Page not found');
+      router.dispose();
+    },
+  );
 
   it('shows the not-found page at the address of the children while the feature is off', () => {
     const routes = appRoutes({ ...taskScreen, ...notFound }, {}, featureCheck(switchedOff));

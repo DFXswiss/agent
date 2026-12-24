@@ -113,8 +113,8 @@ def _pending(writer: psycopg.Connection[Any], params: tuple[object, ...]) -> obj
 
 
 def _trusted(writer: psycopg.Connection[Any], repo: UUID) -> object:
-    """`dispatch._TRUSTED` of the head of the seeded pull request 1, which has facts."""
-    found = writer.execute(dispatch._TRUSTED, ("merge_policy", "light_workflows", 1, "0" * 39 + "1", repo)).fetchone()
+    """`dispatch._TRUSTED` of the seeded pull request 1, which has facts."""
+    found = writer.execute(dispatch._TRUSTED, ("merge_policy", "light_workflows", 1, repo)).fetchone()
     assert found is not None
     return found
 

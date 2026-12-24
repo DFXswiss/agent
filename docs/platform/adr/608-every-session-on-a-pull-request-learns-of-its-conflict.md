@@ -272,6 +272,21 @@ tie by key, never by a scan of `hub.pr_link_watch` or `hub.pr_link` (ADR-1191).
 Only `hub.core_repo`, the small table of the listed repositories, may be read by a scan (50 rows in one page in the
 timing seed), which the planner prefers to its primary key at that size.
 
+Amended on 2026-12-22 as well (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): a second job of the hub,
+`pulls.linked`, settles every other closed task's link whose pull request the hub knows in the clear
+(`hub.pr_link_pull`: named by a device's involvement row or by a member) and that has no outcome and no open task
+watches: `merged` or `closed` on its watch row when the hub's state of that pull request says so - the reader's
+(ADR-1137) where the reader holds it current (`agent_hub.pulls.held.READER_HOLDS`), else the job's own read with the
+hub's own installation - and `checking` for a stored `closed` the hub reads open again; a stored `merged` is final.
+It writes the same columns as `watch.reader_ended`.
+Where both jobs take a link (a coordinated core repository the
+reader keeps current, a pull request tied to the link's task) they read the same reader row and each leaves a row
+whose state is its target already, so the second writes nothing; where the reader does not keep a core repository
+current, `watch.reader_ended` takes nothing and `pulls.linked` reads the pull request itself (module docstring of
+`agent_hub.pulls.linked`, "Two jobs").
+The task stays closed, no outcome is booked and nothing is told; a link whose pull request the hub cannot read (no
+installation reaches the repository, a read that fails) keeps its stored state and stays open.
+
 ### 5. Visibility
 
 `GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at, current}` per link, and so do

@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.device.features import CAPACITY_MOVE, announced
+from agent_hub.device.features import CAPACITY_MOVE
 from agent_hub.device.state import OMIT, Section, StateRequest
 
 API = 1
@@ -21,7 +21,7 @@ API = 1
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field for the hub and device of `request` (module docstring)."""
-    needed = request.config.loki is not None and announced(request.connection, request.device_id, CAPACITY_MOVE)
+    needed = request.config.loki is not None and request.announced(CAPACITY_MOVE)
     return {"outside_claims": {"api": API} if needed else OMIT}
 
 
