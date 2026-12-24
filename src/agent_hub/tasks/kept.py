@@ -157,16 +157,26 @@ MARKED_SQL = (
 source database may lie above every transaction of the restored one, and it counts as a mark only once this database's
 transactions pass it - the backfill of every restored workgroup counts its tasks anyway."""
 
+_MARK_KEY = "count_xid IS NOT NULL AND {r}.count_xid + 0 >= {w} AND {r}.count_xid + 0 < " + XMAX_SQL
+"""The marks at or above `{w}` of the rows `{r}`, by the expression key of `task_count_wg_xid` and
+`task_attention_count_wg_xid`: only those indexes fit it (`MARKED_IN_SQL`)."""
 MARKED_IN_SQL = (
-    "SELECT m.id FROM ((SELECT t.id FROM hub.task t WHERE t.wg_id = ANY({wgs}) AND t.count_xid >= {w}"
-    " AND t.count_xid < " + XMAX_SQL + " LIMIT {n}) UNION (SELECT a.task_id FROM hub.task_attention a"
-    " WHERE a.wg_id = ANY({wgs}) AND a.count_xid >= {w} AND a.count_xid < " + XMAX_SQL + " LIMIT {n})) m(id)"
+    "SELECT m.id FROM ((SELECT t.id FROM hub.task t WHERE t.wg_id = ANY({wgs}) AND t."
+    + _MARK_KEY.replace("{r}", "t")
+    + " LIMIT {n}) UNION (SELECT a.task_id FROM hub.task_attention a WHERE a.wg_id = ANY({wgs}) AND a."
+    + _MARK_KEY.replace("{r}", "a")
+    + " LIMIT {n})) m(id)"
 )
 """The tasks of the workgroups `{wgs}` marked at or above a watermark `{w}`, for a request: each table's ranges of the
 indexes `task_count_wg_xid` and `task_attention_count_wg_xid` (migration `20261224090001_task_counts_wg_xid_index`),
 read only for the requested workgroups and cut at `{n}` (`READ_PENDING_MAX + 1`) before the two are de-duplicated - the
 marks of other workgroups are never read, and no request reads more than `2 * {n}` marks (Review 2 of #2239 at 3168418,
-finding 1). The answer is exact while neither part reached `{n}`; when one did, the request holds more than
+finding 1). The second key of those indexes is `count_xid + 0`, which only this read names: on the plain column the
+planner took the job's index of every mark (`task_count_xid`) in a generic plan and with the watermark a column of the
+job's row (the state route), and read every mark of the other workgroups (3,010 rows for 10 marks, `tr-a1e39de9616d`);
+with the expression no other index fits, in a generic or a custom plan, on stale or fresh statistics (migration
+`20261224090001_task_counts_wg_xid_index`). The answer is exact while neither part reached `{n}`; when one did, the
+request holds more than
 `READ_PENDING_MAX` marked tasks and takes no correction (`read_kept`, `counted_people`, `status`). A task never changes
 its workgroup (no write of `hub.task.wg_id` after its insert), and its attention record carries the task's workgroup,
 so a mark of either table is found by the workgroup it counts in. The job's fold reads every mark (`MARKED_SQL`)."""
