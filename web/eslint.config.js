@@ -97,7 +97,8 @@ export default tseslint.config(
         'error',
         { selector: 'ImportExpression', message: 'A shared spec loads nothing at run time.' },
         {
-          selector: 'MemberExpression[computed=true] > TemplateLiteral, Property[computed=true] > TemplateLiteral.key',
+          selector:
+            ':matches(MemberExpression, Property)[computed=true] > :matches(TemplateLiteral, TSAsExpression):matches(.property, .key)',
           message: 'A shared spec writes the name of a member as it is, so that the rule below can read it.',
         },
         // each name as `a.name`, `{ name }` and `a['name']`

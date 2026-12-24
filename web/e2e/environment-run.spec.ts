@@ -153,6 +153,7 @@ test('the request guard stops everything else before it leaves, logs it and fail
     // why each check ends as it does: null for one that passes, the guard's own finding, or what a locked member says
     const guard = 'stopped by the request guard';
     const expected: Record<string, string | null> = {
+      'a browser of its own before the first page': 'launch() is not allowed in a run',
       'a context before the test': 'only inside a test',
       'reads and follows a listed redirect': null,
       'another host': guard,
@@ -167,6 +168,7 @@ test('the request guard stops everything else before it leaves, logs it and fail
       'a WebSocket of a worker': guard,
       'a page that opens a RTCPeerConnection': guard,
       'a page that opens a WebTransport': guard,
+      'WebRTC that may send no UDP of its own': null,
       'a redirect without an end': guard,
       'an answer without an end': guard,
       'an error of the page': null,
@@ -225,7 +227,7 @@ test('the request guard stops everything else before it leaves, logs it and fail
     // nothing else reached the server, and the secret stands nowhere in what the run printed or left behind
     expect.soft(kept).toEqual([]);
     expect(received.filter((line) => !paths.some((path) => line === `GET ${path}`))).toEqual([]);
-    expect(text).not.toContain('hidden-value');
+    expect(text).not.toMatch(/hidden-value|printed by a test/);
     expect(of(log, 'console').map((line) => line.text)).toEqual(
       expect.arrayContaining(['said on the page', 'Error: thrown on the page']),
     );

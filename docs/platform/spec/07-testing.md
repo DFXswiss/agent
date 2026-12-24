@@ -912,8 +912,8 @@ Every other spec runs in `ci` only.
   The browser runs behind a local proxy that refuses everything, so a request that bypasses the guard, for example of a worker, ends there and fails the test too.
   WebRTC and WebTransport, which such a proxy does not carry, are switched off in every page; a page that opens one fails the test.
 - **The log**: JSON lines on stdout with the types `run`, `test`, `step`, `request`, `console` and `error`.
-  Each request has its waiting time (`wait_ms`); values that may be secret are removed, also from what goes to stderr.
-  The log is all a run keeps: no trace, no screenshot and no page of a failed test.
+  Each request has its waiting time (`wait_ms`); values that may be secret are removed.
+  The log is all a run keeps: no trace, no screenshot, no page of a failed test and nothing a test prints.
   The run crosses the internet, so it logs the times and asserts no limit; the limit of 100 ms is measured at the hub (ADR-1191).
 - **Topics**: every shared test names its area, its group and a label with `topic(...)`; `web/live-topics.json` is the ordered catalogue of areas and groups.
   The label says to an operator what works, in English and in plain words, with at most 60 characters.

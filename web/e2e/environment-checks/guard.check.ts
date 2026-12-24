@@ -93,6 +93,11 @@ for (const name of ['RTCPeerConnection', 'WebTransport'] as const)
     expect(opened).toBe('NotAllowedError');
   });
 
+// the replaced constructors hide it; without it a WebRTC connection they do not reach sends UDP past the proxy
+test('WebRTC that may send no UDP of its own', ({ launchOptions }) => {
+  expect(launchOptions.args).toContain('--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
+});
+
 test('a redirect without an end', async ({ page }) => {
   await page.goto('/page');
   await attempt(page, '/loop');

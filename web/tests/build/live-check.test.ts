@@ -245,15 +245,15 @@ describe('the reporter', () => {
     expect(err.join('')).toContain('1 tests never ended');
   });
 
-  it('keeps no file of a failed test and no secret a test printed', () => {
-    const { subject, err } = reporter();
+  it('removes the files of a failed test, and only those of the run', () => {
+    const { subject } = reporter();
+    const versioned = `${dir}-versioned.png`;
     const path = join(dir, 'error-context.md');
-    writeFileSync(path, 'token=hidden-value');
-    subject.onTestEnd(testCase('failed'), result([guardLog, { name: 'error-context', path }], 'failed'));
-    expect(existsSync(path)).toBe(false);
-    subject.onStdOut('first token=hidden-value\nsecond\n');
-    subject.onStdErr(Buffer.from('Bearer hidden-value\n'));
-    expect(err).toEqual(['first token=[removed]\nsecond\n', 'Bearer [removed]\n']);
+    for (const file of [versioned, path]) writeFileSync(file, 'token=hidden-value');
+    const files = [versioned, path].map((file) => ({ name: 'a file', path: file }));
+    subject.onTestEnd(testCase('failed'), result([guardLog, ...files], 'failed'));
+    expect([versioned, path].map((file) => existsSync(file))).toEqual([true, false]);
+    rmSync(versioned);
   });
 });
 
@@ -274,10 +274,14 @@ describe('the log', () => {
     expect(redactText('sent to a.b@c.test, then wss://u:p@a.test/x?key=1')).toBe(
       'sent to [removed], then wss://a.test/x?key=[removed]',
     );
+    // addresses joined to one word, plain and encoded
+    for (const joint of ['%2C', '%20', '%0A', '+', '-', '_', ',', ''])
+      expect(redactText(`to a@b.test${joint}c%40d.test.`), joint).not.toMatch(/a@b|c%40d/);
+    expect(redactUrl('https://a.test/x/a@b.test%2Cc@d.test')).toBe('https://a.test/x/[removed]');
     expect(redactText('open wss://u:p@a.test/x now')).toBe('open wss://a.test/x now');
   });
 
-  it('reads a long text in a time that grows with its length only', () => {
+  it('looks for a mail address in a long word once, not from each of its letters', () => {
     // with the square of the length this takes half a minute, far above the limit of a test
     const long = 'w'.repeat(200_000);
     expect(redactText(`${long} a.b@c.test ${long}`)).toBe(`${long} [removed] ${long}`);
@@ -386,6 +390,7 @@ describe('the lint rules of a shared spec', () => {
       ["Reflect.get({}, 'x');", 'no-restricted-globals'],
       ["export const a = (page) => page[`route`]('**', () => {});", 'no-restricted-syntax'],
       ['export const a = ({ [`browser`]: b }) => String(b);', 'no-restricted-syntax'],
+      ["export const a = (page) => page[`route` as 'route']('**', () => {});", 'no-restricted-syntax'],
     ] as const)
       expect(await lint(code), code).toEqual([rule]);
   });

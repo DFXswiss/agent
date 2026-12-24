@@ -175,13 +175,14 @@ const ADDRESS_IN_TEXT = /(?:https?|wss?):\/\/[^\s"'<>)]+/gi;
 
 /**
  * Values that are sensitive under any name: Bearer and Basic values, JWTs and mail addresses, also encoded. A mail address
- * is looked for from the start of a word only, so the time grows with the length of the text and not with its square.
+ * is looked for from the start of a word only, together with the ones joined to it (`a@b.ch%2Cc@d.ch`), so a long word
+ * is read once and not from each of its letters.
  */
 const redactValues = (text: string): string =>
   text
     .replace(/\b(Bearer|Basic)(?:\s|%20|\+)+[A-Za-z0-9._~+/=%-]+/gi, `$1 ${REMOVED}`)
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?/g, REMOVED)
-    .replace(/(?<![\w.%+-])[\w.%+-]+(?:@|%40)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/gi, REMOVED);
+    .replace(/(?<![\w.%+-])(?:[\w.%+-]+(?:@|%40)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})+/gi, REMOVED);
 
 /** The address without user, password, fragment and the values that may carry a secret. */
 export function redactUrl(raw: string): string {
