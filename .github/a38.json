@@ -208,7 +208,7 @@
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
       "job": "web",
-      "reason": "A part of the required light check of platform-pr-check.yml on a runner of its own (ADR-1998, amendment of 2026-12-24): the web and E2E static checks and the web consistency and UI tests, then the release build checks of the web client, of a dispatch or the merge queue (ADR-902, ADR-2546); on a push and a dispatch on staging it starts, decides that the run does not need its work and ends green within seconds, since the release gate judges every job of the run; the job check is green only when it is; not part of the author report."
+      "reason": "A part of the required light check of platform-pr-check.yml on a runner of its own (ADR-1998, amendment of 2026-12-24): the web and E2E static checks, the web consistency and UI tests and the release build checks of the web client on a dispatch or in the merge queue (ADR-902, ADR-2546); a push or a dispatch on staging ends it green within seconds, since the release gate judges every job of the run; the job check is green only when it is; not part of the author report."
     },
     {
       "workflow": ".github/workflows/agent-core-dev.yaml",

@@ -13,7 +13,7 @@
 # launcher-check`, ADR-2020: format, vet, its Go tests and its darwin build) runs in no automatic job (ADR-1998,
 # amendment on runners of their own): the job `e2e static` of platform-web.yml, started by hand, runs it and the guard
 # of its build, its run `web/static checks of the end-to-end tests` of tests/platform/heavy-suites.json holds the row
-# of docs/platform/test-results.csv, and a broken launcher is no longer seen on a pull request.
+# of docs/platform/test-results.csv, and a pull request shows no broken launcher.
 # When the change touches what the release build of the web client reads, it also runs the release build checks
 # (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget of
 # web/build/budget.ts; about a minute), on a dispatch on develop or main and every run of the merge queue of
@@ -298,14 +298,14 @@ jobs:
   # The step runs two checks, each a shell function in a subshell and a group of its own: both run, also when the
   # first fails, and the step fails unless both passed. Each decides by ADR-2546 over its own paths with the one merge
   # base the step asks for first. The web checks: a dispatch on a feature branch whose own commits change nothing they
-  # read (`web_paths`) runs only the Python checks of the E2E harness, whose mypy follows imports into src/. The release
-  # build checks (Makefile `platform-web-check`, web/scripts/build-check.mjs): such a dispatch skips them when the branch
-  # changes neither the web client nor a file its build reads (`paths`, all of them among `web_paths`), so wherever they
-  # run, the web checks installed web/node_modules with the same `npm ci` and they run `npm run build:check` on it; a
-  # checkout without it runs `make platform-web-check`, which installs its own. A push skips both (ADR-1998): develop
-  # gets the same `npm ci` and `npm run build:check` in the job `web` of platform-web.yml, of which the release into main
-  # requires a fresh pass (ADR-2559), and every release build runs build-check.mjs itself and refuses a failing build
-  # (web/scripts/build.mjs).
+  # read (`web_paths`) runs only the Python checks of the E2E harness, whose mypy follows imports into src/. The
+  # release build checks (Makefile `platform-web-check`, web/scripts/build-check.mjs): such a dispatch skips them when
+  # the branch changes neither the web client nor a file its build reads (`paths`, all of them among `web_paths`), so
+  # wherever they run, the web checks installed web/node_modules with the same `npm ci` and they run `npm run
+  # build:check` on it; a checkout without it runs `make platform-web-check`, which installs its own. A push skips both
+  # (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the job `web` of platform-web.yml, of which
+  # the release into main requires a fresh pass (ADR-2559), and every release build runs build-check.mjs itself and
+  # refuses a failing build (web/scripts/build.mjs).
   #
   # `unchanged` compares with the merge base, not with the tip of develop: what develop changed meanwhile was checked
   # with the pull request that brought it, and the merge result has develop's bytes at every path the branch did not
