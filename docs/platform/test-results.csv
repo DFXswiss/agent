@@ -36,7 +36,7 @@ hub/central,2026-12-24T14:01:39Z,379.939,4,fail
 hub/ci start,2026-12-24T15:21:19Z,144.407,4,fail
 hub/community and invites,2026-12-24T13:40:12Z,202.853,4,fail
 hub/contexts,2026-12-24T20:23:10Z,36.420,4,fail
-hub/contexts: core reads and reviews,2026-12-24T20:22:18Z,70.077,4,pass
+hub/contexts: core reads and reviews,2026-12-24T13:40:10Z,240.972,4,fail
 hub/contexts: device records and occupancy,2026-12-24T13:34:13Z,343.407,4,fail
 hub/contexts: hub bookings and outcomes,2026-12-24T15:22:22Z,111.695,4,fail
 hub/contexts: merge obligations,0,0,,
