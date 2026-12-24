@@ -1,7 +1,7 @@
 # ADR-2469: Page the course of the subscription summary
 
 Status: Accepted (2026-12-24), the orchestrator's decision of 2026-12-24 for part 3 of the subscription step table, reversible by the owner.
-Applies the paging of option 2 of ADR-2200 (Proposed) to the course of `GET /v1/me/subscriptions/summary` alone; builds on the step table of #2448 and its backfill of #2458; amends nothing else of ADR-2200.
+Applies the paging of option 2 of ADR-2200 (Accepted 2026-12-24, option 2; #2200) to the course of `GET /v1/me/subscriptions/summary` alone; builds on the step table of #2448 and its backfill of #2458; amends nothing else of ADR-2200.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -17,8 +17,8 @@ With 200 shared subscriptions over 90 days a single answer read every step of ev
 The owner's rule: every request of the Agent API and every statement within 100 ms, each one; a raised limit, a timeout or an error response never excuses an overrun.
 The owner's rule of the summary: the page and the agent tool show the figures as the hub sends them and compute none.
 
-ADR-2200 (Proposed) chooses, for large answers of the Agent API, paging with an opaque cursor, `next` and `restarted`, and a page size of 100.
-It keeps the course prepared by a job in a second format.
+ADR-2200 (Accepted 2026-12-24, option 2) chooses, for large answers of the Agent API, paging with an opaque cursor, `next` and `restarted`, and a page size of 100.
+Its sections 2.1 and 2.5 page the course of the summary from the step table of #2448, and its section 2.4 leaves the course's page size to this pull request, where it is measured and set (`coursepages.PAGE`, point 5).
 
 ## Decision
 
@@ -41,4 +41,4 @@ It keeps the course prepared by a job in a second format.
 - No subscription is capped or dropped: every subscription is reachable through the pages, and a client never shows a part of the course as all of it.
 - A course of many subscriptions takes several requests, each bound by the 100 ms of ADR-1191 on its own; the total time grows with the number of pages.
 - A hub restart between two pages ends the pass: the next page restarts.
-- ADR-2200 stays Proposed; a later acceptance that prepares the course in a second format replaces point 1 of this decision.
+- ADR-2200 is Accepted with option 2 (2026-12-24): its sections 2.1 and 2.5 page the course from the step table as point 1 does, and section 2.4 names this decision as the place of the course's page size (point 5).
