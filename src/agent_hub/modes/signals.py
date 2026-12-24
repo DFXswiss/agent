@@ -7,7 +7,8 @@ workgroup or leaves an organization only through the organization's membership l
 `chosen_by` no longer holds `wg:write` on the task's workgroup (`agent_hub.orgs.rights.can`: removed, access revoked
 or narrowed to `read`, the workgroup archived) is switched off with the reason `chooser_left` by the hub
 (`modes.store.switch_off`, audit `task.mode_off`), with the `task` frame and `reconcile {}` to the task's devices after
-the commit.
+the commit. A mode the hub itself switched on (way `hub`, `agent_hub.coordinator.enrol`) has no chooser whose rights
+count, so it stays.
 
 Like `agent_hub.device.signals` the subscriber reads with the pool of the bound hub context and queues the work on one
 background thread (`wait` drains it); without a bound context it does nothing (the next append looks again). A failure
@@ -41,8 +42,8 @@ def revoke_left(connection: Any, org_id: UUID, now: Any, effects: Effects) -> in
     """Switch off every mode of the org's tasks whose chooser lost `wg:write`; the number switched off."""
     rows = connection.execute(
         "SELECT m.task_id, m.mode, m.chosen_by, t.wg_id FROM hub.task_mode m JOIN hub.task t ON t.id = m.task_id"
-        " WHERE t.org_id = %s AND m.state = 'on' ORDER BY m.task_id, m.mode",
-        (org_id,),
+        " WHERE t.org_id = %s AND m.state = 'on' AND m.way <> %s ORDER BY m.task_id, m.mode",
+        (org_id, store.HUB_WAY),
     ).fetchall()
     count = 0
     for task_id, mode, chooser, wg_id in rows:

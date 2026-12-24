@@ -1,33 +1,42 @@
 """`release rollout --wg --pull`: the steps of a release's rollout as the receiving device reports them (ADR-1821
-section 11), the agent tool's twin of the web client's `web/src/core/release/rollout.ts`.
+section 11), the agent tool's twin of the web client's `web/src/core/release/rollout.ts`; both read the shared cases of
+`contracts/release/rollout-status.json` alike.
 
-The newest release request of the pull request that the hub ordered (`GET /v1/workgroups/{wg}/release-approvals`), the
-workgroup's release target, and the newest status of its mailbox that opens with the reader key, carries the device's
-Ed25519 SSHSIG in `dfx-deploy-status` and names the target. The records are the JSON lines after the five head lines of
-that status text: a later line with the same `n` replaces the earlier one, a record of another request is ignored, and
-one that is not exactly of version 1 is answered as not readable (`record` null under its `n`, else counted in `lost`),
-never guessed. `flow` says in one word what they say together (`flow_of`).
+The newest release request of the pull request that the hub ordered and the production target an operator bound (`GET
+/v1/workgroups/{wg}/release-approvals`; no other target is ever read), and the newest status of that target's mailbox
+that opens with the reader key, carries the device's Ed25519 SSHSIG in `dfx-deploy-status` and names the target. The
+records are the JSON lines after the five head lines of that status text: a later line with the same `n` replaces the
+earlier one, a record of another request is ignored, and one that is not exactly of version 1 is answered as not
+readable (`record` null under its `n`, else counted in `lost`), never guessed or skipped. `flow` says in one word what
+the text says of the release (`report_of`), `why` the target's own reason beside it.
 """
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import quote, urlencode
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_platform import deploy
-from agent_platform.account import Account, unverified
+from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
-from agent_platform.hub import segment
 from agent_platform.vault import _org_of
 from agent_runner.crypto import fields, hpke
-from agent_runner.crypto.encoding import P, b64u_decode, canonical, parse_json, parse_time, require_keys
+from agent_runner.crypto.encoding import (
+    MAX_SAFE_INTEGER,
+    P,
+    b64u_decode,
+    canonical,
+    parse_json,
+    parse_time,
+    require_keys,
+)
 from agent_runner.crypto.errors import CryptoError, fail
 
 NS_STATUS = "dfx-deploy-status"
@@ -44,6 +53,15 @@ CAUSES = {"State unknown: ": "failed", "Not available: ": "not_permitted"}
 INCOMPLETE = "Incomplete: "
 FAULTS = ("failed", "not_permitted")
 DEPLOYED_RE = re.compile(r"(?:[0-9a-f]{64})?")
+USED = "nonce already used"
+"""The end of the gate's reason for a request it ran once and does not run again."""
+GOING_ON = frozenset({"running", "running_faulty", "between", "begun"})
+STALE = timedelta(hours=5)
+"""A flow that still goes on in a report older than this is `stale`: a gate at work reports again at the latest after
+four hours without a new step."""
+CUT_NOTE = (
+    "The target holds more entries than one read follows: a newer report may exist, and this answer may be out of date."
+)
 
 
 def _is_number(value: object) -> bool:
@@ -57,14 +75,14 @@ def _is_device(value: object) -> bool:
 
 def _is_cause(value: object, state: str) -> bool:
     """The cause `state` asks for: null while a step runs or when it did its work, else a text whose known begin fits
-    the state."""
+    the state, without a control character or a lone surrogate."""
     if state in ("running", "done"):
         return value is None
     if not isinstance(value, str) or not 1 <= len(value) <= MAX_CAUSE:
         return False
     if any(value.startswith(begin) and state != of for begin, of in CAUSES.items()):
         return False
-    return all(unicodedata.category(char) != "Cc" for char in value)
+    return all(unicodedata.category(char) not in ("Cc", "Cs") for char in value)
 
 
 def _time(value: object) -> datetime | None:
@@ -94,12 +112,24 @@ def _step(value: dict[str, Any]) -> dict[str, Any] | None:
     if not _is_device(value["device"]) or not _is_cause(value["cause"], state):
         return None
     # the end is written once it is known, and a reopen without a device says that none was paused
-    early = step == "done" and state in ("running", "skipped")
-    if early or (step == "reopen" and value["device"] is None and state != "skipped"):
+    begun_or_none = state in ("running", "skipped")
+    if (step == "done" and begun_or_none) or (step == "reopen" and value["device"] is None and not begun_or_none):
         return None
     if not _is_span(value["started"], ended, state):
         return None
     return {name: value[name] for name in ("n", "step", "device", "state", "started", "ended", "cause")}
+
+
+def _is_exact(value: object) -> bool:
+    """Whether every number of `value` is one the web client reads as well: no integer beyond the safe range and no
+    float with an integral or infinite value."""
+    if isinstance(value, dict):
+        return all(map(_is_exact, value.values()))
+    if isinstance(value, list):
+        return all(map(_is_exact, value))
+    if isinstance(value, float):
+        return math.isfinite(value) and not value.is_integer()
+    return not isinstance(value, int) or abs(value) <= MAX_SAFE_INTEGER
 
 
 def _object(line: str) -> dict[str, Any]:
@@ -107,14 +137,19 @@ def _object(line: str) -> dict[str, Any]:
         value = parse_json(line.encode("ascii"))
     except CryptoError:
         return {}
-    return value if isinstance(value, dict) else {}
+    return value if isinstance(value, dict) and _is_exact(value) else {}
+
+
+def _tail(text: str) -> list[str]:
+    """The lines of a status text after its head."""
+    return text.split("\n")[1 + len(HEAD) :]
 
 
 def parse_rollout(text: str, request_id: str) -> tuple[list[dict[str, Any]], int]:
     """The records of `request_id` in a status text, by `n`, and the count of those that name no usable `n`."""
     found: dict[int, dict[str, Any] | None] = {}
     lost = 0
-    for line in text.split("\n")[1 + len(HEAD) :]:
+    for line in _tail(text):
         if not line.startswith("{"):
             continue
         value = _object(line)
@@ -141,11 +176,19 @@ def _is_whole(rows: list[dict[str, Any]], lost: int) -> bool:
     return lost == 0 and len(seen) == len(rows)
 
 
+def _end_of(steps: list[dict[str, Any]], faulty: bool) -> str:
+    """What a whole flow whose `done` is done says: finished only when every earlier step has ended and the hub was
+    updated; `unclear` when the end contradicts the steps."""
+    if any(step["state"] == "running" for step in steps):
+        return "unclear"
+    if faulty:
+        return "ended_faulty"
+    return "finished" if any((step["step"], step["state"]) == ("hub", "done") for step in steps) else "unclear"
+
+
 def flow_of(rows: list[dict[str, Any]], lost: int) -> str:
-    """What the records together say, the words of the web client's `flowOf`: the step `done` alone ends the flow, and
-    one that was not permitted with a cause that begins with `Incomplete: ` is no success."""
-    if not rows and not lost:
-        return "unreported"
+    """What the records together say (at least one), the words of the web client's `flowOf`: the step `done` alone ends
+    the flow, and one that was not permitted with a cause that begins with `Incomplete: ` is no success."""
     steps = [row["record"] for row in rows if row["record"] is not None]
     end = next((step for step in reversed(steps) if step["step"] == "done"), None)
     faulty = any(step["step"] != "done" and step["state"] in FAULTS for step in steps)
@@ -157,9 +200,41 @@ def flow_of(rows: list[dict[str, Any]], lost: int) -> str:
     if not _is_whole(rows, lost):
         return "unclear"
     if end is not None:
-        return "ended_faulty" if faulty else "finished"
+        return _end_of(steps, faulty)
     runs = "running" if any(step["state"] == "running" for step in steps) else "between"
     return "running_faulty" if faulty else runs
+
+
+def _result_of(text: str, request_id: str) -> tuple[str, str | None]:
+    """What a status text without a record of `request_id` says of it, by its head and its result lines, and the
+    target's reason."""
+    found: dict[str, str | None] = {}
+    for line in _tail(text):
+        kind, _, rest = line.partition(" ")
+        ident, _, reason = rest.partition(" ")
+        if ident == request_id:
+            found.setdefault(kind, reason or None)
+    if text.split("\n")[len(HEAD)] == f"request {request_id}":
+        return "deployed", None
+    if "failed" in found:
+        return "failed", found["failed"]
+    if "running" in found or "approved" in found:
+        return "begun", found.get("running")
+    if "rejected" in found:
+        why = found["rejected"]
+        return ("used", None) if why is not None and why.endswith(USED) else ("rejected", why)
+    return ("other_release" if any(line.startswith("{") for line in _tail(text)) else "unnamed"), None
+
+
+def report_of(text: str, request_id: str, now: datetime) -> dict[str, Any]:
+    """What a status text of the release target (`_status_time`) says of the release `request_id` at `now`: its steps,
+    the count of records that are not readable, `flow` and `why`."""
+    steps, lost = parse_rollout(text, request_id)
+    flow, why = (flow_of(steps, lost), None) if steps or lost else _result_of(text, request_id)
+    time = _status_time(text)
+    if flow in GOING_ON and time is not None and now - deploy._second_time(time) > STALE:
+        flow = "stale"
+    return {"flow": flow, "why": why, "steps": steps, "lost": lost}
 
 
 def _open_status(entry: object, target: str, reader: X25519PrivateKey) -> tuple[str, str]:
@@ -196,6 +271,9 @@ def _status_time(text: str) -> str | None:
         if not line.startswith(name + " "):
             return None
         values[name] = line[len(name) + 1 :]
+    for name, form in (("deployed", deploy.SHA_RE), ("request", deploy.REQUEST_ID_RE)):
+        if values[name] != "none" and form.fullmatch(values[name]) is None:
+            return None
     try:
         deploy._second_time(values["time"])
     except CryptoError:
@@ -222,35 +300,33 @@ def _newest_status(
     return None
 
 
-def release_rollout(account: Account, wg: str, pull: int) -> dict[str, Any]:
-    """`release rollout` (module docstring): `request_id` null while the hub ordered no release of the pull request,
-    `reported` null while the device signed no status; `device` says how many entries of its mailbox were read and
-    when the newest of them arrived, as `release request` does (null while no mailbox was read)."""
+def release_rollout(account: Account, wg: str, pull: int, now: datetime | None = None) -> dict[str, Any]:
+    """`release rollout` (module docstring): `request_id` null (`flow` `not_ordered`) while the hub ordered no release
+    of the pull request, `target` null (`unbound`) while it names no bound target; `unopened` for one whose record does
+    not open here or is not the release's, and `reported` null (`unreported`) while no status of the device is read.
+    `device` says how many entries of its mailbox were read and when the newest of them arrived, as `release request`
+    does (null while no mailbox was read)."""
     org = _org_of(account, wg)
-    query = urlencode({"repo": deploy.RELEASE_REPOSITORY, "number": str(pull)}, quote_via=quote)
-    answer = account.call("GET", f"/v1/workgroups/{segment(wg)}/release-approvals?{query}")
-    requests = answer.get("requests")
-    if set(answer) != {"requests"} or not isinstance(requests, list):
-        raise unverified("response_invalid")
+    requests, bound = deploy.release_approvals(account, wg, pull)
     # the hub answers the newest request first
-    ordered = next((item for item in map(deploy._approval, requests) if item["state"] == "ordered"), None)
-    shown: dict[str, Any] = {"target": None, "request_id": None, "reported": None, "flow": "unreported"}
-    shown.update(steps=[], lost=0, cut=False, device=None)
+    ordered = next((item for item in requests if item["state"] == "ordered"), None)
+    shown: dict[str, Any] = {"target": bound, "request_id": None, "reported": None, "flow": "not_ordered"}
+    shown.update(why=None, steps=[], lost=0, cut=False, note=None, device=None)
     if ordered is None:
         return shown
     shown["request_id"] = ordered["request_id"]
-    target = next(
-        (item for item in deploy._targets(account, org, wg) if item.release and item.shown["retired_at"] is None), None
-    )
-    if target is None or target.reader is None:
-        return shown
-    entries, cut, received = deploy._entries(account, str(target.shown["id"]))
-    shown.update(target=target.shown["id"], cut=cut, device={"entries": len(entries), "last_received": received})
+    if bound is None:
+        return {**shown, "flow": "unbound"}
+    target = deploy._target(account, org, wg, bound)
+    if target.reader is None or not deploy.is_release(target.shown["repository"], target.shown["target"]):
+        return {**shown, "flow": "unopened"}
+    entries, cut, received = deploy._entries(account, bound)
+    shown.update(flow="unreported", cut=cut, note=CUT_NOTE if cut else None)
+    shown["device"] = {"entries": len(entries), "last_received": received}
     status = _newest_status(target, target.reader, entries)
     if status is not None:
         shown["reported"] = status[0]
-        shown["steps"], shown["lost"] = parse_rollout(status[1], ordered["request_id"])
-        shown["flow"] = flow_of(shown["steps"], shown["lost"])
+        shown.update(report_of(status[1], ordered["request_id"], now or datetime.now(UTC)))
     return shown
 
 
@@ -266,8 +342,8 @@ def register(tree: Tree) -> None:
         group,
         "rollout",
         _release_rollout,
-        "the rollout steps of a pull request's ordered release as the target's device signed them, with time, device,"
-        " result and cause",
+        "the rollout steps of a pull request's ordered release as the device of the bound target signed them, with"
+        " time, device, result and cause",
         example="agent-platform release rollout --wg <wg_id> --pull <n>",
         words="rollout schritte ausrollen release produktion status gerät steps rollout",
     )

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-pin-put.request.json",
   "title": "PUT /v1/tasks/{task}/pin request",
-  "description": "Body of PUT /v1/tasks/{task}/pin (ADR-715): empty; the caller pins the task to the top of the view \"Who started whom\".",
+  "description": "Body of PUT /v1/tasks/{task}/pin (ADR-715): empty; the caller pins the task in the view \"Who started whom\", where the hub lists the caller's pinned tasks first, the newest pin first (a repeated pin keeps its time): a pinned task stands first among its creator's tasks, and the card at the top that holds it comes first - its creator's card, or, for a creator inside another task's tree, that tree.",
   "type": "object",
   "properties": {},
   "additionalProperties": false

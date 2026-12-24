@@ -2198,3 +2198,27 @@ describe('badge and notifications', () => {
     expect(durationLabel('en', 3 * 86_400_000)).toBe('3 days');
   });
 });
+
+const deployItem = (wg: string) => ({
+  target: '0190f000-0000-7000-8000-0000000000d1',
+  request: 'ab'.repeat(32),
+  wg,
+  category: 'needs_decision',
+  reason: 'approval',
+  ref: `deploy:0190f000-0000-7000-8000-0000000000d1:${'ab'.repeat(32)}`,
+  link: `/deploy/0190f000-0000-7000-8000-0000000000d1/${'ab'.repeat(32)}`,
+  since: '2026-12-21T09:00:00.000Z',
+  not_after: '2099-12-22T09:00:00.000Z',
+});
+
+describe('the open deploy requests at the head of "Needs a decision" (ADR-849 section 7)', () => {
+  it('lists them first and counts them as entries, so the list does not say nothing waits', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({ items: [deployItem(t.wg)], next_before: null }));
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    const group = screen.getByTestId('attention.group.situation:decision');
+    const row = await within(group).findByTestId('home.situation.deploys.list.item');
+    expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', deployItem(t.wg).link);
+    await waitFor(() => expect(within(group).queryByTestId('attention.empty')).toBeNull());
+  });
+});

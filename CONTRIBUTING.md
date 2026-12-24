@@ -361,6 +361,7 @@ The review does not change files.
   The same holds, without a recorded fallback, for a pull request one of whose tasks cannot start the preferred model at all: neither the task's organization nor its owner holds a record of the model's family.
   For such a task the hub names the base's `review2_model` itself, in `github.get_pull_request` and in the coordinator's `review_2` job.
   Without either, Review 2 must name the preferred model as above; lanes of two models mixed never count.
+  A session records a finished Review 2 on the fallback model as [REVIEW.md](REVIEW.md#how-a-review-is-given) says and never withholds it.
   An `n_a` Review 2 of a Markdown-only pull request names no model (its lanes carry none), so on such a base it does not count either: the merge is refused (the hub's reason `review2`, a device's `review_rule=review2_model`), and a Review 2 with pass lanes of that model is needed.
   A repository's override that leaves out a base the central policy lists keeps that base's reviews and model.
   `one_review_authors` of `.github/pr-guard.json` does not waive Review 2 for a merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, whoever opened the pull request.
@@ -376,6 +377,10 @@ The review does not change files.
   The platform then instructs that task: run the missing reviews at the merged head, post them on the merged pull request, and fix every defect in a follow-up pull request of the task into the base branch.
   The obligation is met only when those review comments exist and, after a Review 2 defect, the fix pull request is merged.
   Until then the task is not done, and the link is shown as "merged, review pending" or "merged, fix pending": on the web page "Pull requests" of the workgroup, whose sub-page "Merged, reviews or fixes pending" lists every such link, in `agent-platform pr list --obligations` and in `pr show` of the pull request.
+- **The hub merges every finished pull request by itself** ([KONZEPT E-60](docs/platform/KONZEPT.md#e-60), supplement of 2026-12-24; [the rule](docs/pull-request-lifecycle.md#the-hub-merges-by-itself)): while the hub's switch `hub_self_merge` is on, a pull request into `develop` whose conditions hold at its head is taken out of draft and merged by the hub at once, and nobody asks it to.
+  The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
+  Into `develop` of this repository the hub then asks for Review 1 and the green checks only, and Review 2 follows the merge (the exception of **Merge** above).
+  A finished pull request that must stay open is set to `off`; a draft alone holds nothing once both reviews are recorded and no session works on it.
 - **Auto-merge only for changes that alter nothing in production** ([ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)): auto-merge is only for tests, for features behind a switch that is off in production, and for bug fixes.
   Bug fixes and features behind a feature switch are merged directly as well, not only pull requests of tests ([correction of ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md#correction-of-2026-12-16-bug-fixes-and-switched-features-merge-too)).
   The platform merges a pull request automatically only when its head is in a class, whatever the pull request's setting, the task's mode or the workgroup switch say; `off` on the pull request always wins.
@@ -672,6 +677,15 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in parts of their own by their measured seconds, the job `realhub`, the Linux guest tests (`platform-guest-linux`) and `combine` with the 100 % gate.
   - The job `realhub`: the tests of `tests/platform/tool/realhub` (a hub, the agent tool and device doubles in one test process) with two workers per part, in as many parts as `plan` computes from their measured seconds (`realhub_parts`); the shards `--ignore` that directory, and their count leaves it out.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
+  - With `-f storage_comparison="<test files>"` it runs only these files, once with the test database on the runner's disk and once in memory; such a run measures the storage and is never a result of the suite.
+    Of a file with a test marked `timing` only the tests with that mark run; its other tests run in no part.
+    An input of blanks alone fails in the job `plan`.
+    Each part prints the server's own time beside every slow statement of the hub (`scripts/slow_statements.py`).
+    There `under 50ms` says that no single entry of the server's log for it (parse, bind or execute, each logged alone) reached 50 ms; together they may have taken more, so it does not clear the server.
+    `n/a` says that the two cannot be compared (a savepoint, a wait of a pipeline, a whole `executemany`), so it says nothing about the server.
+    Such a run always ends red (`combine`), posts no commit status, and the release gate does not count it.
+    Its red check runs stay on the commit it ran on, and auto-merge counts every check run of a head, so start it on a commit of its own that is no pull request's head.
+    It cancels a running `platform-runner` of the same ref, so never start it on `staging`.
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root, and the other tests marked `linux` (the terminal over a real sshd and tmux, the installation block for a new user) in the job `linux-root`; also part of `platform-runner`.
   - Start by hand: `gh workflow run platform-guest-linux.yml --ref <branch>` (Actions -> platform-guest-linux -> Run workflow)
