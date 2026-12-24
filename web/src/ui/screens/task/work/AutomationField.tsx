@@ -7,10 +7,12 @@
 //   (an offer to nobody: any writer) gets "Start an agent" and "Dismiss". "Start an agent" opens the start form of the
 //   task page's "Start agent" (the prompt preset with the title and the description, editable): the agent is started
 //   first and the offer answered `taken` only after that (decision 3 of the coordinator for WM-15b and WM-15c, ADR-906
-//   "Built by WM-15a"), so no offer is taken without an agent started there. Right before the prompt goes, the offer
-//   and the task are read again: an offer no longer open or no longer this reader's, or a task on which the hub no
-//   longer offers `start_agent` (it does only while the task has no main session), sends nothing and closes the form,
-//   which also closes once a read of the section says so - so a prompt never goes to an agent already started. A start
+//   "Built by WM-15a"), so no offer is taken without an agent started there. When the start is chosen and again after
+//   the device step, right before the prompt goes, the offer and the task are read again: an offer no longer open or no
+//   longer this reader's, or a task on which the hub no longer offers `start_agent` (it does only while the task has no
+//   main session), sends nothing and closes the form, which also closes once a read of the section says so - so no
+//   prompt goes to an agent started before that last read; the hub's prompts route has no condition of its own for it,
+//   so the window of that one read remains. A start
 //   whose answer was lost (`answerInDoubt`) is never said as failed and never sent again: the page says that the agent
 //   may have been started and reads the task and the section again. Where the task's main session was created after
 //   the offer (the hub's `main_session_id` and the session's `created_at`), "Answer as taken" is offered, also after a
@@ -66,6 +68,19 @@ import '../../../../core/i18n/lazy/automation';
 const BUTTON =
   'inline-flex min-h-11 items-center rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text hover:bg-theme-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus disabled:opacity-50 md:min-h-8';
 const LINK = 'min-h-11 text-sm text-theme-accent-text underline [overflow-wrap:anywhere] md:min-h-0';
+
+/** The check before a start found the offer or the task changed: nothing is sent. */
+class OfferChanged extends Error {}
+
+/** The check before a start could not be read (`cause`): nothing is sent. */
+class CheckFailed extends Error {
+  readonly failure: unknown;
+
+  constructor(failure: unknown) {
+    super('check failed');
+    this.failure = failure;
+  }
+}
 
 /** What the section read: the newest offer and the first page of the runs. */
 export interface TaskAutomation {
@@ -427,34 +442,48 @@ function OfferPart({
     if (close) focusAfter(() => section.current);
   };
 
-  const start = async (text: string) => {
-    if (pending !== null) return;
-    setFailure(null);
-    setPending('start');
-    say(t('automation.task.offer.starting'));
-    // right before the prompt goes: the offer is still open and this reader's, and the hub still offers a start on the
-    // task (`start_agent`, only while the task has no main session) - so no prompt goes to an agent already started,
-    // by another tab, another person or an earlier start of this one
+  /** The offer is still open and this reader's, and the hub still offers a start on the task (`start_agent`, only while
+   *  the task has no main session): the task as read, or null where the offer or the task changed. A failed read
+   *  throws `CheckFailed`. */
+  const check = async (): Promise<TaskRow | null> => {
     let newest: Offer | null;
     let fresh: TaskRow;
     try {
       [newest, fresh] = await Promise.all([readNewestOffer(app.tasks, row.task_id), loadTask(app.tasks, row.task_id)]);
     } catch (failed) {
-      const reason = error(sendErrorCode(failed)).title;
-      stop({ text: t('automation.task.offer.check-failed', { reason }), reason: 'check' }, false);
-      return;
+      throw new CheckFailed(failed);
     }
-    if (newest?.id !== offer.id || !mayAnswer(newest, me, writer) || !taskAction(fresh, 'start_agent')) {
-      stop({ text: t('automation.task.offer.changed'), reason: 'changed' }, true);
-      onAnswered();
-      return;
-    }
+    return newest?.id === offer.id && mayAnswer(newest, me, writer) && taskAction(fresh, 'start_agent') ? fresh : null;
+  };
+
+  const start = async (text: string) => {
+    if (pending !== null) return;
+    setFailure(null);
+    setPending('start');
+    say(t('automation.task.offer.starting'));
+    // checked twice: at once, so a changed offer closes the form before the device step, and again right before the
+    // prompt goes (`onPosting`, after the device step, which may take seconds) - so no prompt goes to an agent another
+    // tab, another person or an earlier start of this one started meanwhile; the hub's prompts route has no condition
+    // of its own for that, so a window of one read remains between that check and the request
     let posted = false;
     try {
-      await startAgent(app.tasks, fresh, text, undefined, () => {
+      const fresh = await check();
+      if (fresh === null) throw new OfferChanged();
+      await startAgent(app.tasks, fresh, text, undefined, async () => {
+        if ((await check()) === null) throw new OfferChanged();
         posted = true;
       });
     } catch (failed) {
+      if (failed instanceof CheckFailed) {
+        const reason = error(sendErrorCode(failed.failure)).title;
+        stop({ text: t('automation.task.offer.check-failed', { reason }), reason: 'check' }, false);
+        return;
+      }
+      if (failed instanceof OfferChanged) {
+        stop({ text: t('automation.task.offer.changed'), reason: 'changed' }, true);
+        onAnswered();
+        return;
+      }
       if (answerInDoubt(failed, posted)) {
         // the prompt went and its answer was lost: the agent may have been started, so the page never says that the
         // start failed and never sends it again from this form; the task and the section are read again

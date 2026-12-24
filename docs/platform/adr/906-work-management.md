@@ -3777,8 +3777,10 @@ of work management").
      An open offer is always the newest (a rule makes an offer only while none is open on the task), so the section reads one offer (`limit=1`) and shows an answered or lapsed one as one line; the earlier offers stay the agent tool's.
   2. **"Taken" only after an agent was started** (the coordinator's decision 3 above).
      "Start an agent" opens the start form of the task page's "Start agent" (`startPrompt`, `startAgent`), starts the agent, and answers `taken` only after that; a start the hub refused leaves the offer open, and a failed answer after the start offers "Answer as taken again", never a second start.
-     Right before the prompt goes, the offer and the task are read again (follow-up #2628 of the reviews of #2577): an offer no longer open or no longer the reader's, or a task on which the hub no longer offers `start_agent`, sends nothing and closes the form, which also closes once a read of the section says so.
-     The hub offers `start_agent` only while the task has no main session (`agent_hub.sessions.rows.task_actions`), so the form never sends its prompt to an agent already started; `startAgent` is `POST /v1/tasks/{task}/prompts`, a follow-up prompt once a main session exists.
+     The offer and the task are read again when the start is chosen and once more after the device step, right before the prompt goes (`onPosting` of `startAgent`; follow-up #2628 of the reviews of #2577).
+     An offer no longer open or no longer the reader's, or a task on which the hub no longer offers `start_agent`, sends nothing and closes the form, which also closes once a read of the section says so.
+     The hub offers `start_agent` only while the task has no main session (`agent_hub.sessions.rows.task_actions`), so an agent started before that last read gets no prompt from the form; `startAgent` is `POST /v1/tasks/{task}/prompts`, a follow-up prompt once a main session exists.
+     A window of that one read remains between the last read and the request: the prompts route has no condition that refuses a first prompt once a main session exists (its `running_only` is the reverse), and this package adds no hub change, so a start inside it reaches the new agent as a follow-up prompt.
      A start whose answer was lost (`answerInDoubt` of `web/src/core/tasks/send.ts`, as the capture form judges a lost `POST /v1/tasks`) is never said as failed and never sent again from the form: the section says that the agent may have been started and reads the task and itself again.
      Where the task's main session was created after the offer (`main_session_id` and that session's `created_at`, as the hub names them), "Answer as taken" is offered, also after a reload that lost the page's own memory of the start.
      Where the hub does not offer `start_agent` otherwise (an agent works on the task, or none can be started there now), only "Dismiss" is offered, with a sentence that no agent can be started on the task now; the page does not guess which of the hub's reasons holds.
@@ -3806,7 +3808,8 @@ of work management").
   The three routes it calls hold under the measurement of WM-14 (hub-call inventory `M-PR1837`: the runs of a task, the offers and the answer at 500,000 runs and 20,000 offers, at the default page), and the names read to the start under `M-PR2241`.
   The pages of 5 and 1 the section asks for and the pages of 200 of the full list were not measured themselves in this package: not measured.
   The page `index.html` of the new route is `not measured` like the other routes of the web client after the snapshot (hub-call inventory C4).
-  The check before a start (follow-up #2628) also calls `GET /v1/tasks/{task}`, the open violation [V60](../hub-call-inventory/V60.md) (repaired by #1851, a violation until a run of CI measures it within the bound), which the task page already calls when it opens and `startAgent` after every start; it is no new route and no raised limit, and V60 stays open.
+  The check before a start (follow-up #2628) also calls `GET /v1/tasks/{task}` and the newest offer, twice per start (when it is chosen and right before the prompt goes).
+  `GET /v1/tasks/{task}` is the open violation [V60](../hub-call-inventory/V60.md) (repaired by #1851, a violation until a run of CI measures it within the bound), which the task page already calls when it opens and `startAgent` after every start; it is no new route and no raised limit, and V60 stays open.
   The reads of the section every minute while the page is visible add the two calls above per open task page and minute, one read at a time.
 - *Design acceptance.* [design-acceptance/WM-15b](../design-acceptance/WM-15b/README.md).
 - *Reused and added:* section 13, "Reused and added by WM-15b".
@@ -4525,7 +4528,7 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `OFFER_STATES`, `OfferState`, `OfferAnswer`, `TASK_RUNS_SHOWN`, `TASK_RUNS_PAGE`, `Offer`, `parseOffer`, `parseOffers`, `parseTaskRuns` (`web/src/core/work/task-automation.ts:25`, `:26`, `:29`, `:32`, `:35`, `:38`, `:63`, `:82`, `:87`)
 - Added: `readTaskRuns`, `readNewestOffer`, `answerOffer`, `OfferRefusal`, `offerRefusal`, `mayAnswer`, `ruleOfDetail` (`web/src/core/work/task-automation.ts:96`, `:110`, `:118`, `:134`, `:136`, `:146`, `:153`)
   - For: the runs and the newest offer of a task read and checked against their contracts, an answer counted only as the hub confirms it, a refusal in words, who answers an offer, and the rule of a change of the history
-- Added: `TaskAutomation`, `AutomationRead`, `rulePagePath`, `taskRunsPath`, `useTaskAutomation`, `useRuleNames`, `AutomationSection`, `RunLine` (`web/src/ui/screens/task/work/AutomationField.tsx:71`, `:77`, `:84`, `:88`, `:99`, `:159`, `:179`, `:301`)
+- Added: `TaskAutomation`, `AutomationRead`, `rulePagePath`, `taskRunsPath`, `useTaskAutomation`, `useRuleNames`, `AutomationSection`, `RunLine` (`web/src/ui/screens/task/work/AutomationField.tsx:86`, `:92`, `:99`, `:103`, `:114`, `:174`, `:194`, `:316`)
 - Added: `RuleRunsScreen` (`web/src/ui/screens/task/work/RuleRunsScreen.tsx:136`) and its route (`web/src/ui/screens/task/routes.tsx:26`)
 - Changed: `HistoryEntry` with `rule` (`web/src/core/tasks/history.ts:123`), set from the audit row (`:165`), and the history's actor (`web/src/ui/task-tabs/history/HistoryTab.tsx:84`, `:185`)
   - For: the rule named as the one who made a change while the switch is on, the platform as before while it is off
@@ -4540,11 +4543,13 @@ reused element of the web client a file of the package imports it and uses it be
   - For: the section read again when the reader comes back and every minute while visible, as the task page's glance reads
 - Reused: the single flight of the tab "History" (`web/src/ui/task-tabs/history/HistoryTab.tsx:129`)
   - For: one read of the section at a time, and one more for what changed meanwhile
-- Changed: `startAgent` with `onPosting` (`web/src/core/tasks/tickets.ts:456`, `:466`)
-  - For: the moment the prompt goes out, so a failure before it is a failure and one after it a start in doubt
+- Changed: `startAgent` with `onPosting`, awaited right before the request, whose throw sends nothing (`web/src/core/tasks/tickets.ts:456`, `:466`)
+  - For: the check right before the prompt goes, after the device step, and the moment the prompt goes out, so a failure before it is a failure and one after it a start in doubt
 - Added: `automationSignal`, `agentStartedAfter` (`web/src/core/work/task-automation.ts:165`, `:184`)
   - For: the newest notification of the reader about the task's automation as a reason to read the section, and an agent started after the offer from the hub's facts
-- Changed: `useTaskAutomation` (`web/src/ui/screens/task/work/AutomationField.tsx:99`, the signal `:102`, the single flight `:111`, the reads on return `:145`) and `OfferPart` (`:324`: the form closed `:365`, a refusal that says what the offer now shows `:379`, the check before a start `:430`, "Answer as taken" after an agent started after the offer `:532`)
+- Changed: `useTaskAutomation` (`web/src/ui/screens/task/work/AutomationField.tsx:114`, the signal `:117`, the single flight `:126`, the reads on return `:160`) and `OfferPart` (`:339`: the form closed `:380`, the refusal with the offer now `:394`, the check `:448`, the start checked twice `:459`, "Answer as taken" `:561`)
+- Added: `OfferChanged`, `CheckFailed` (`web/src/ui/screens/task/work/AutomationField.tsx:73`, `:76`)
+  - For: a check before the start that found the offer or the task changed, or could not be read, ends it with nothing sent
 - Added: the texts `task.offer.answer-taken`, `task.offer.started-after`, `task.offer.changed`, `task.offer.check-failed`, `task.offer.start-doubt`, `task.refused.answered-now` (`web/src/core/i18n/lazy/automation.en.json:214`, `:215`, `:216`, `:217`, `:218`, `:220`, `web/src/core/i18n/lazy/automation.de.json:214`)
 
 ## 14. Open decisions of the owner
