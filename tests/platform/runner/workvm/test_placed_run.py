@@ -642,7 +642,7 @@ def test_a_result_kept_before_a_restart_is_offered_again_and_nothing_runs_again(
     """B kept the sealed result and restarted before the hub heard `ended` (or before A took it): the next pass
     reports `ended` again and offers the kept copy; A records it, then `T`; B starts no job and drops its copy."""
     from agent_runner.runplace import seal  # noqa: PLC0415
-    from agent_runner.runplace.source import Order  # noqa: PLC0415
+    from agent_runner.runplace.source import Order, _Follow  # noqa: PLC0415
 
     a, b = scene[DEVICE_A], scene[DEVICE_B]
     hub = FakeHub(choose=lambda refused: DEVICE_B)
@@ -723,7 +723,7 @@ def test_a_result_kept_before_a_restart_is_offered_again_and_nothing_runs_again(
             async def record(result: Mapping[str, Any]) -> None:
                 recorded.append(result)
 
-            taken = await asyncio.wait_for(source._result(order, placement, DEVICE_B, record), 10)
+            taken = await asyncio.wait_for(source._result(order, placement, DEVICE_B, record, follow=_Follow()), 10)
             for _ in range(100):
                 if not target.kept:
                     break
