@@ -9,8 +9,9 @@ The hub now names the repositories of the task's open pull requests it knows wit
 
 Producer: the hub; consumer: the runner.
 
-- `api/device-state.response.json` session entry: the new optional `pull_repos`, only when there is one and only on a main session the runner starts or resumes with this answer.
-- Those are a session still to start (`requested`, `vm_assigning`, `vm_ready`), one `resuming` and one with a prompt in `pending_prompts`, for which the runner resumes a resting session (`agent_hub.sessions.pull_repos.starting`).
+- `api/device-state.response.json` session entry: the new optional `pull_repos`, only when there is one and only on a main session, in every state, `suspended` included.
+- The runner builds every start and resume from the device state it holds, also the platform's own resumes of a resting session without a prompt (a working mode's job, a ping, the auto-fix, the obligations, the conflict watch, a continuation, a Telegram wake).
+- The hub reads it in one statement driven from the open core pull requests of the listed sessions' organizations (`agent_hub.sessions.pull_repos.of_tasks`), so its cost follows their number, not the number of sessions.
 - It lists the repositories, `owner/name` in lower case, of the open core pull requests whose responsible task is the session's task (`agent_hub.sessions.pull_repos`, ADR-1137 section 6), sorted, at most 100.
 - A pull request of another task, a merged or closed one and one of a repository outside the core list name nothing.
 - An older runner reads past the field, so its new VMs' guests still tell such a session to open a pull request its task has: runner raise `PR-2444` (rule E-89).
@@ -20,7 +21,7 @@ Producer: the hub; consumer: the runner.
 
 Producer: the runner; consumer: the guest (`src/agent_guest/contract_changes/PULL-REPOS.json`).
 
-- `guest/sessions-create.request.json`: the new optional top-level `pull_repos`, the same list, for a new start, a start again, a resume and a restored start.
+- `guest/sessions-create.request.json`: the new optional top-level `pull_repos`, the same list, for a new start, a start again, a restored start and every resume, with or without a prompt.
 - The runner sends it only for a main session the hub names it for, and only to a guest with the change (`agent_runner.sessions.pull_repos`); an older guest's contract would refuse it, so such a guest keeps the former behaviour.
 - The guest adds the repositories to the task's known pull requests (`agent_guest.draftpr.seed`), so the session's first change of such a repository says nothing and journals no `session.pr_missing`.
 - Fixtures: `fixtures/guest/sessions-create.request/{valid/pull-repos,invalid/pull-repos-upper-case}`.

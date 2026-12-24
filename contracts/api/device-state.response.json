@@ -703,7 +703,7 @@
               },
               "pull_repos": {
                 "type": "array",
-                "description": "only on a main session the runner starts or resumes with this answer - one still to start (requested, vm_assigning, vm_ready), one resuming, one with a prompt in pending_prompts (contracts/changes/PULL-REPOS.md): the repositories, owner/name in lower case (hub.core_repo.full_name), in which the session's task has an open pull request the hub knows (the open core pull requests whose responsible task it is, agent_hub.sessions.pull_repos), sorted; the runner passes them to a guest with the change PULL-REPOS as pull_repos of the start, so the guest does not tell the session to open a pull request its task has. Absent: none, or an older hub",
+                "description": "main sessions only, in every state, suspended included, since the runner builds every start and resume from it (contracts/changes/PULL-REPOS.md): the repositories, owner/name in lower case (hub.core_repo.full_name), in which the session's task has an open pull request the hub knows (the open core pull requests whose responsible task it is, agent_hub.sessions.pull_repos), sorted; the runner passes them to a guest with the change PULL-REPOS as pull_repos of the start, so the guest does not tell the session to open a pull request its task has. Absent: none, or an older hub",
                 "items": {
                   "type": "string",
                   "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"

@@ -1,6 +1,8 @@
 """U-RUN-sessions (contracts/changes/PULL-REPOS.md; `agent_runner.sessions.pull_repos`): the start of a main session
 hands its guest the repositories in which the hub knows an open pull request of its task (`pull_repos` of the device
-state), on the first start and on every resume, and only to a guest with the change `PULL-REPOS`.
+state), on the first start and on every resume - for a prompt, the platform's wake of a `suspended` session
+(`prompts.wake.wake_vm`) and a resume for a notice or an order (`Resumer.resume`) -, and only to a guest with the change
+`PULL-REPOS`.
 
 A child, a session the hub names none for, a list out of the contract's form and an older guest get nothing, and the
 start succeeds in every case. Real store, starter and deliverer of the kits, fake guest and VMs; every request is
@@ -15,6 +17,8 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner.prompts import wake
+from agent_runner.prompts.resume import RESUMED, Resumer
 from agent_runner.sessions import pull_repos
 from agent_runner.sessions.start import Starter
 
@@ -66,19 +70,60 @@ def test_the_resume_hands_the_guest_the_tasks_pull_repos(rig: Rig) -> None:
         pk = await prompts_kit.setup(env, idle_seconds=3600)
         await golden_changes(env, pull_repos.PULLS.name)
         sid = await pk.add_session(state="idle")
-        state = pk.kit.session_env.desired
-        assert state is not None
-        pk.kit.session_env.desired = {
-            **state,
-            "sessions": [
-                {**item, "pull_repos": REPOS} if item["session_id"] == sid else item for item in state["sessions"]
-            ],
-        }
+        _named(pk, sid)
         assert await pk.deliverer.pause([sid]) == {sid: True}
         await _web_prompt(env, pk, sid, 1, "Weiter.")
-        [request] = [value for name, value in pk.guest.calls if name == "create_session"]
-        assert SCHEMAS.errors("guest/sessions-create.request.json", request) == []
-        assert request["pull_repos"] == REPOS
+        assert _resumed(pk)["pull_repos"] == REPOS
+
+    prompts_kit.run(rig, body)
+
+
+def _named(pk: Any, sid: str) -> None:
+    """The device state the runner holds names `REPOS` for the session, as the hub names them in every state."""
+    state = pk.kit.session_env.desired
+    assert state is not None
+    pk.kit.session_env.desired = {
+        **state,
+        "sessions": [
+            {**item, "pull_repos": REPOS} if item["session_id"] == sid else item for item in state["sessions"]
+        ],
+    }
+
+
+def _resumed(pk: Any) -> dict[str, Any]:
+    """The one guest request of the resume, checked against its contract."""
+    [request] = [value for name, value in pk.guest.calls if name == "create_session"]
+    assert SCHEMAS.errors("guest/sessions-create.request.json", request) == []
+    return dict(request)
+
+
+def test_the_platforms_wake_of_a_suspended_session_hands_the_guest_the_pull_repos(rig: Rig) -> None:
+    """`prompts.wake.wake_vm` (a working mode's job, a ping, a monitor run, ADR-1495 section 7) resumes a `suspended`
+    session without a prompt, from the device state the runner holds: the request names the list."""
+
+    async def body(env: Any) -> None:
+        pk = await prompts_kit.setup(env, idle_seconds=3600)
+        await golden_changes(env, pull_repos.PULLS.name)
+        sid = await pk.add_session(state="suspended")
+        _named(pk, sid)
+        await wake.wake_vm(pk.deliverer, sid)
+        assert (await pk.session(sid)).state != "suspended"  # the wake resumed it
+        assert _resumed(pk)["pull_repos"] == REPOS
+
+    prompts_kit.run(rig, body)
+
+
+def test_a_resume_for_a_notice_or_an_order_hands_the_guest_the_pull_repos(rig: Rig) -> None:
+    """`Resumer.resume` without a prompt (a continuation after a rate limit or a credit stop, the conflict watch, the
+    auto-fix's and the obligations' notices) builds the same request: it names the list."""
+
+    async def body(env: Any) -> None:
+        pk = await prompts_kit.setup(env, idle_seconds=3600)
+        await golden_changes(env, pull_repos.PULLS.name)
+        sid = await pk.add_session(state="suspended")
+        _named(pk, sid)
+        assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == RESUMED
+        assert _resumed(pk)["pull_repos"] == REPOS
 
     prompts_kit.run(rig, body)
 

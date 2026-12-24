@@ -3,23 +3,19 @@
 `agent_hub.sessions.pull_repos.of_tasks`, hub call inventory V1) costs a few milliseconds for every single run, on a
 real PostgreSQL; the whole call is measured by `test_device_state_timing.py`.
 
-Volume: the seed of the core pull requests' own timing tests
-(`tests/platform/hub/pulls/routes/test_pulls_read_timing.py` `SEED`: 50 repositories with 1,000 open pull requests
-each, about 303,000 task links of 2,000 tasks, every pull request whose number is not a multiple of 50 with a
-responsible task), far more open pull requests per task than production holds.
-Two scenes, each run `RUNS` times after one warm run:
+The statement is driven from the open pull requests of the listed sessions' organizations, so its cost follows their
+number, not the number of sessions. The volume: `LISTED` listed main sessions of as many tasks of one organization,
+every state of rest among them (the largest device of `test_device_state_timing.py`), `REPOS` core repositories, and
+open core pull requests each created by one of the listed tasks, beside merged and closed ones that the statement never
+reads (`FINISHED` per open one). Two scenes, each run `RUNS` times after one warm run:
 
-- `device_30`: the statement for the tasks of 30 main sessions, each responsible for open pull requests in many
-  repositories;
-- `device_20000`: the read of the device state for 20,000 listed main sessions (the largest device of
-  `test_device_state_timing.py`, scene `original`) of the 2,000 seeded tasks and 18,000 tasks without a pull request,
-  of which `TO_START` are still to start and `PROMPTED` rest with a prompt of the answer, the rest at rest: only those
-  50 are read (`pull_repos.starting`).
+- `open_500`: 500 open core pull requests, the order of the hundreds the core organization holds;
+- `open_5000`: ten times as many, the margin.
 
-The read of the 2,000 seeded tasks alone took a median of 62 ms and at most 94 ms; the bound of a few milliseconds
-(`FEW_S`) holds the read to the sessions it starts. The plan of each scene reads the partial index
-`core_pull_open_responsible` (no sequential read of `hub.core_pull`); the plan and the figures are printed. Marked
-`timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
+Reading per task cost a median of 62 ms and at most 94 ms at 20,000 sessions; the bounds of a few milliseconds
+(`FEW_S` for every run, `MEDIAN_S` for the median) hold the statement to the open pull requests. The plan of each scene
+reads no `hub.core_pull` sequentially; the plan and the figures are printed. Marked `timing`: CI runs it
+without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -34,26 +30,58 @@ import pytest
 from agent_hub.sessions import device_state, pull_repos
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import World, new_id
-from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED, SEEDED
-from tests.platform.hub.pulls.timing_links import TASKS
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.sessions.test_device_state import org_desk
 
 RUNS = 50
-FEW_S = 0.010
-"""Every single run: a small part of the call's 100 ms (ADR-1191 section 1), which the call's other statements share."""
-INDEX = "core_pull_open_responsible"
+FEW_S = 0.020
+"""Every single run: a fifth of the call's 100 ms (ADR-1191 section 1), which the call's other statements share; the
+statement and the pass over the listed sessions' entries together, on one core."""
+MEDIAN_S = 0.010
+"""The median of the runs: the typical cost, apart from a pause of the scheduler or the collector of one run."""
 LISTED = 20_000
-TO_START, PROMPTED = 30, 20
+REPOS = 20
+FINISHED = 10
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
+STATES = ("suspended", "idle", "working", "requested", "resuming")
 
 
-def _task(number: int) -> str:
-    """The ID of the seeded task `number` (`tests/platform/hub/pulls/timing_links._task`)."""
+def _task(number: str) -> str:
+    """The ID of the listed task `number` (1 to `LISTED`)."""
+    return f"('01a2742f-' || lpad(to_hex({number}), 4, '0') || '-7000-8000-' || lpad(to_hex({number}), 12, '0'))::uuid"
+
+
+def _task_id(number: int) -> str:
     return f"01a2742f-{number:04x}-7000-8000-{number:012x}"
 
 
-def _plan(conn: psycopg.Connection[Any], tasks: list[str]) -> Any:
-    row = conn.execute("EXPLAIN (FORMAT JSON) " + pull_repos.OPEN_PULL_REPOS, (tasks,)).fetchone()
+SEED = f"""
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+SELECT {_task("t")}, %(org)s, %(org)s, %(org)s, 'working', %(now)s, %(now)s, %(now)s
+FROM generate_series(1, {LISTED}) t;
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at)
+SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s FROM generate_series(1, {REPOS}) r;
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, r.a[1 + n %% cardinality(r.a)], n, {_task("1 + (n * 37) %% " + str(LISTED))}, {V7}, 'created',
+  'operation', %(now)s
+FROM (SELECT array_agg(id ORDER BY id) AS a FROM hub.core_repo WHERE org_id = %(org)s) r,
+  generate_series(1, %(pulls)s * (1 + {FINISHED})) n;
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
+  updated_at, merged_at, closed_at, class, counted, merge_ready, release, read_at, written_by)
+SELECT {V7}, x.org_id, x.repo_id, x.number, 'Pull ' || x.number, 'author', true,
+  CASE WHEN x.number <= %(pulls)s THEN 'open' WHEN x.number %% 2 = 0 THEN 'merged' ELSE 'closed' END,
+  'develop', 'feature-' || x.number, repeat('b', 40), %(now)s, %(now)s,
+  CASE WHEN x.number > %(pulls)s AND x.number %% 2 = 0 THEN %(now)s::timestamptz END,
+  CASE WHEN x.number > %(pulls)s THEN %(now)s::timestamptz END, 'draft', false, false, false, %(now)s, 'reconcile'
+FROM hub.core_pull_task x WHERE x.org_id = %(org)s
+"""
+"""The tasks, repositories, links and pull requests (module docstring); the links first, so each pull request's insert
+takes its responsible task from its link (the trigger of `20261222190503_core_pull_responsible_task`)."""
+SEEDED = ("hub.task", "hub.core_repo", "hub.core_pull_task", "hub.core_pull")
+
+
+def _plan(conn: psycopg.Connection[Any], orgs: list[str]) -> Any:
+    row = conn.execute("EXPLAIN (FORMAT JSON) " + pull_repos.OPEN_PULL_REPOS, (orgs,)).fetchone()
     assert row is not None
     return row[0]
 
@@ -72,67 +100,49 @@ def _nodes(node: Any) -> list[dict[str, Any]]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-@pytest.mark.parametrize("scene", ["device_30", "device_20000"])
+@pytest.mark.parametrize("pulls", [500, 5000], ids=["open_500", "open_5000"])
 def test_the_pull_repos_of_a_device_are_read_in_a_few_milliseconds(
-    world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any], scene: str
+    world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any], pulls: int
 ) -> None:
     desk = org_desk(world)
-    values = {"org": desk.org, "user": desk.scene.writer.id, "now": desk.hub.clock()}
-    for statement in SEED.split(";"):
-        if statement.strip():
-            owner.execute(statement, values if "%(" in statement else None)
-    quiet(migrated_db, *dict.fromkeys(SEEDED))
-    seeded = [_task(number) for number in range(1, TASKS + 1)]
-    if scene == "device_30":
-        mains = [_main(task, "requested") for task in seeded[:30]]
-    else:
-        # every seeded task listed, the sessions to start and the prompted ones spread over them
-        tasks = seeded + [new_id() for _ in range(LISTED - TASKS)]
-        mains = [_main(task, _state(index)) for index, task in enumerate(tasks)]
-    prompted = {item["session_id"] for item in mains[TO_START * 7 :: 97][:PROMPTED]} if scene != "device_30" else set()
-    read = [
-        item["task_id"] for item in mains if pull_repos.starting(item["state"], prompted=item["session_id"] in prompted)
+    values = {"org": desk.org, "now": desk.hub.clock(), "pulls": pulls}
+    with owner.transaction():
+        owner.execute("SET LOCAL agent_hub.restoring = 'on'")  # no lock per task (the migration's header)
+        for statement in SEED.split(";"):
+            owner.execute(statement, values)
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    quiet(migrated_db, *SEEDED)
+    mains = [
+        {"session_id": new_id(), "task_id": _task_id(n), "org_id": desk.org, "state": STATES[n % len(STATES)]}
+        for n in range(1, LISTED + 1)
     ]
     with desk.hub.pool.connection() as conn:
         request = SimpleNamespace(connection=conn)
-        device_state._pull_repos(request, mains, prompted)  # warm
+        device_state._pull_repos(request, mains)  # warm
         found = {item["session_id"]: item["pull_repos"] for item in mains if "pull_repos" in item}
-        plan = _plan(conn, sorted(set(read)))
+        plan = _plan(conn, [desk.org])
         seconds = []
         for _ in range(RUNS):
             for item in mains:
                 item.pop("pull_repos", None)
             started = time.perf_counter()
-            device_state._pull_repos(request, mains, prompted)
+            device_state._pull_repos(request, mains)
             seconds.append(time.perf_counter() - started)
             assert {item["session_id"]: item["pull_repos"] for item in mains if "pull_repos" in item} == found
     named = sum(len(repos) for repos in found.values())
+    resting = sum(1 for item in mains if "pull_repos" in item and item["state"] in {"suspended", "idle"})
     ordered = sorted(seconds)
     print(
-        f"pull_repos {scene}: {len(mains)} listed main sessions, {len(read)} read, {len(found)} named"
-        f" {named} repositories; runs={RUNS} median_ms={ordered[RUNS // 2] * 1000:.2f} max_ms={ordered[-1] * 1000:.2f}"
-        f"\nplan: {json.dumps(plan)}"
+        f"pull_repos open_{pulls}: {len(mains)} listed main sessions, {len(found)} named {named} repositories"
+        f" ({resting} of them at rest); runs={RUNS} median_ms={ordered[RUNS // 2] * 1000:.2f}"
+        f" max_ms={ordered[-1] * 1000:.2f}\nplan: {json.dumps(plan)}"
     )
-    assert len(read) == (30 if scene == "device_30" else TO_START + PROMPTED), len(read)
-    assert found, "the seed gave no task to start an open pull request"
+    assert len(found) == len({1 + (n * 37) % LISTED for n in range(1, pulls + 1)}), len(found)
+    assert resting, "no session at rest named its repositories"
     assert all(1 <= len(repos) <= pull_repos.MAX_REPOS for repos in found.values())
-    nodes = _nodes(plan)
-    assert any(node.get("Index Name") == INDEX for node in nodes), plan
     assert not any(
-        node.get("Node Type") == "Seq Scan" and node.get("Relation Name") == "core_pull" for node in nodes
+        node.get("Node Type") == "Seq Scan" and node.get("Relation Name") == "core_pull" for node in _nodes(plan)
     ), plan
     over = [round(value * 1000, 2) for value in seconds if value >= FEW_S]
-    assert not over, {f"pull_repos {scene}": over}
-
-
-def _main(task: str, state: str) -> dict[str, Any]:
-    """A main session's entry of the device state, as far as `_pull_repos` reads it."""
-    return {"session_id": new_id(), "task_id": task, "state": state, "depth": 0}
-
-
-def _state(index: int) -> str:
-    """The first `TO_START` of every seventh listed session are still to start; the others rest (`idle` or
-    `suspended`)."""
-    if index % 7 == 0 and index // 7 < TO_START:
-        return "requested"
-    return "idle" if index % 2 else "suspended"
+    assert not over, {f"pull_repos open_{pulls}": over}
+    assert ordered[RUNS // 2] < MEDIAN_S, {f"pull_repos open_{pulls} median": ordered[RUNS // 2]}

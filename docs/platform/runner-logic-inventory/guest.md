@@ -455,7 +455,7 @@
 - inputs: the written path, the answers of `github.commit` and `github.create_pull_request` this guest saw, the repositories the start's `pull_repos` names (the hub's open core pull requests of the task, guest change `PULL-REPOS`, added by `seed` in `_ready`'s journal transaction for a create and a resume alike), a record per task in `guest_meta` of this VM.
 - hub knows today: the hub decides the visible "no PR" mark itself from its pull-request links (`src/agent_hub/sessions/rows.py`, `NO_PR_AFTER`); the guest's record is, by its own docstring, "no copy of the hub's pull-request links", and `FLAG_MINUTES` copies the hub's ten minutes into the notice text.
 - two devices differ: since `PULL-REPOS` a task that moves to another VM or device knows the open core pull requests the hub named with the start.
-  It is still told again for a pull request opened elsewhere after that start, for one that was merged, for one of a repository outside the hub's core list (the hub's opaque links name no repository), and on a resume without a prompt of the device state (a rate-limit continuation, the conflict watch).
+  It is still told again for a pull request opened elsewhere after that start, for one that was merged, for one of a repository outside the hub's core list (the hub's opaque links name no repository).
   If the hub's ten minutes change, the text the session reads is wrong.
 - verdict: moves
 - why: the hub knows the task's pull requests: the guest should only report "repository X was changed"; the hub decides whether the session is told and sends the notice (like a ping), with its own number of minutes.
