@@ -1,0 +1,31 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["step", "integer"],
+    ["ts", "timestamp with time zone"],
+    ["owner_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["general", "double precision"],
+    ["fable", "double precision"]
+  ],
+  "primary_key": ["credential_id", "step", "ts", "owner_id"],
+  "indexes": [
+    "(credential_id, step, ts, owner_id) INCLUDE (at, general, fable)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the figure of a record's newest sample of an owner before the end of each step of the course",
+      "(20261224090005_subscription_step)"
+    ],
+    "primary_key": [
+      "migration 20261224090005_subscription_step"
+    ],
+    "indexes": [
+      "the one index, the primary key covering the payload (20261224090005_subscription_step)"
+    ],
+    "writer": [
+      "derived, written by the sample-insert transaction, the expired steps deleted (20261224090005_subscription_step)"
+    ]
+  }
+}

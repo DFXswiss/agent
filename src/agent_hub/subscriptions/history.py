@@ -72,6 +72,7 @@ from agent_hub.errors import HubError
 from agent_hub.models import limits
 from agent_hub.models.quotas import OPERATOR_DEVICES, further_usage, operator_entry, own_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
+from agent_hub.subscriptions import steps
 from agent_hub.subscriptions.store import FAMILY_KINDS, family_records, reading_of
 
 Connection = psycopg.Connection[Any]
@@ -205,12 +206,40 @@ def record_reading(connection: Connection, owner: UUID, subscription: UUID | Non
         # stored with - no limit held then, so both rules give it the same state
         limit = limits.of(connection, str(subscription), at)
         state, fable = further_usage(windows, at, limit), further_usage(windows, at, limit, fable=True)
-    connection.execute(
+    store_sample(
+        connection,
+        subscription,
+        owner,
+        kind=SUBSCRIPTION,
+        primary=primary,
+        at=at,
+        reading=reading,
+        state=state,
+        fable=fable,
+    )
+
+
+def store_sample(
+    connection: Connection,
+    record: UUID,
+    owner: UUID,
+    *,
+    kind: str,
+    primary: bool,
+    at: datetime,
+    reading: dict[str, Any],
+    state: dict[str, Any],
+    fable: dict[str, Any],
+) -> bool:
+    """Keep the sample of a record of the owner (`UPSERT_SAMPLE`: nothing for a record of another owner or kind, nor
+    for an older measurement of its bucket) and, when it was kept, write its steps in the same transaction
+    (`agent_hub.subscriptions.steps.write_record`); whether it was kept."""
+    stored = connection.execute(
         UPSERT_SAMPLE,
         {
-            "id": subscription,
+            "id": record,
             "owner": owner,
-            "kind": SUBSCRIPTION,
+            "kind": kind,
             "primary": primary,
             "bucket": bucket_start(at),
             "at": at,
@@ -218,7 +247,10 @@ def record_reading(connection: Connection, owner: UUID, subscription: UUID | Non
             "state": Jsonb(state),
             "fable": Jsonb(fable),
         },
-    )
+    ).rowcount
+    if stored:
+        steps.write_record(connection, record, owner, at, (reading, state, fable))
+    return bool(stored)
 
 
 def record_family_reading(connection: Connection, owner: UUID, family: str) -> None:
@@ -235,19 +267,16 @@ def record_family_reading(connection: Connection, owner: UUID, family: str) -> N
     at = parse_time(reading["fetched_at"])
     windows = reading["windows"]
     limit = limits.of(connection, limits.own_key(owner, family), at)
-    connection.execute(
-        UPSERT_SAMPLE,
-        {
-            "id": found.identity.id,
-            "owner": owner,
-            "kind": FAMILY_KINDS[family],
-            "primary": True,
-            "bucket": bucket_start(at),
-            "at": at,
-            "reading": Jsonb(reading),
-            "state": Jsonb(further_usage(windows, at, limit)),
-            "fable": Jsonb(further_usage(windows, at, limit, fable=True)),
-        },
+    store_sample(
+        connection,
+        UUID(str(found.identity.id)),
+        owner,
+        kind=FAMILY_KINDS[family],
+        primary=True,
+        at=at,
+        reading=reading,
+        state=further_usage(windows, at, limit),
+        fable=further_usage(windows, at, limit, fable=True),
     )
 
 
@@ -259,7 +288,17 @@ def record_operator(connection: Connection, device: UUID, snapshot: list[dict[st
     """The samples of the token files of a device's snapshot (module docstring)."""
     for entry in snapshot:
         measured = at if entry["fetched_at"] is None else parse_time(entry["fetched_at"])
-        connection.execute(UPSERT_OPERATOR, (device, entry["name"], bucket_start(measured), measured, Jsonb(entry)))
+        store_file_sample(connection, device, entry["name"], measured, entry)
+
+
+def store_file_sample(connection: Connection, device: UUID, label: str, at: datetime, entry: dict[str, Any]) -> bool:
+    """Keep the sample of a device's token file (`UPSERT_OPERATOR`: nothing for an older measurement of its bucket) and,
+    when it was kept, write its steps in the same transaction (`agent_hub.subscriptions.steps.write_file`); whether it
+    was kept."""
+    stored = connection.execute(UPSERT_OPERATOR, (device, label, bucket_start(at), at, Jsonb(entry))).rowcount
+    if stored:
+        steps.write_file(connection, device, label, at, entry)
+    return bool(stored)
 
 
 def file_sample(at: datetime, entry: dict[str, Any], until: datetime) -> dict[str, Any]:

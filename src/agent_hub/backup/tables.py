@@ -582,6 +582,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_address", "org_id = %(org)s", append_only=True),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # its steps per owner (migration 20261224090005_subscription_step)
+    TableRule("subscription_step", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
@@ -603,6 +605,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("quota_limit", "owner_id = ANY(%(users)s)"),
     TableRule("operator_quota", DEVICE_ROWS),
     TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
+    TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224090005_subscription_step)
     TableRule("dfx_issuer", DEVICE_ROWS),
     TableRule("dfx_key", ORG_ROWS),
     TableRule("dfx_key_cost", ORG_ROWS),
@@ -974,7 +977,8 @@ def array_type(data_type: str, udt_name: str) -> str:
 
 
 def schema_tables(connection: psycopg.Connection[Any]) -> dict[str, Table]:
-    """Every table of the schema `hub` with its columns and primary key, from the catalog."""
+    """Every table of the schema `hub` with its columns and primary key, from the catalog: the key's own columns, not
+    the ones a covering key only carries (`INCLUDE`, `indnkeyatts`; migration 20261224090005_subscription_step)."""
     columns: dict[str, list[Column]] = {}
     for table, name, data_type, udt in connection.execute(
         "SELECT table_name, column_name, data_type, udt_name FROM information_schema.columns"
@@ -990,7 +994,7 @@ def schema_tables(connection: psycopg.Connection[Any]) -> dict[str, Table]:
         " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
         " CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ordinality)"
         " JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum"
-        " WHERE n.nspname = %s AND i.indisprimary GROUP BY c.relname",
+        " WHERE n.nspname = %s AND i.indisprimary AND k.ordinality <= i.indnkeyatts GROUP BY c.relname",
         (SCHEMA,),
     ):
         keys[str(table)] = tuple(key)

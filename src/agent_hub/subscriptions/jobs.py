@@ -1,17 +1,21 @@
 """Jobs of the subscriptions area (ADR-027 section 4): `subscriptions.prune_history` removes the samples of the course
 of "net free" older than their retention (`agent_hub.subscriptions.history.prune`), every 5 minutes like the
-monitoring's rollup pass; `subscriptions.warm_signatures` makes the signature checks of the stored subscription records
-right after the hub's start and every hour after (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision
-finds them made). It is no job `at_start`: it only fills the kept checks, which every verdict makes itself when they
-are missing, so it never holds the start up or stops it (`agent_hub.jobs.runner.JobRunner.prepare`)."""
+monitoring's rollup pass; `subscriptions.prune_steps` removes, every 5 minutes as well, the steps of the course that
+their length no longer keeps, for the next bounded batch of records and devices (`agent_hub.subscriptions.steps.prune`;
+a subscription that is still measured loses them with its next sample already); `subscriptions.warm_signatures` makes
+the signature checks of the stored subscription records right after the hub's start and every hour after
+(`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision finds them made). It is no job `at_start`: it
+only fills the kept checks, which every verdict makes itself when they are missing, so it never holds the start up or
+stops it (`agent_hub.jobs.runner.JobRunner.prepare`)."""
 
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.subscriptions import verdict
+from agent_hub.subscriptions import steps, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
 WARM_SECONDS = 3600.0
@@ -25,6 +29,23 @@ def prune_history(context: Any) -> int:
         return prune(connection, context.clock())
 
 
+class StepSweep:
+    """The job `subscriptions.prune_steps`: one pass of `steps.prune` from where the last pass ended (the last record and
+    device of its batch; from the first again once a batch reached the end). The place lives in the hub's process: after
+    a start the sweep begins at the first record again, which removes nothing twice."""
+
+    def __init__(self) -> None:
+        self.credential: UUID | None = None
+        self.device: UUID | None = None
+
+    def __call__(self, context: Any) -> int:
+        """One pass on the hub clock; the number of steps removed."""
+        with transaction(context.pool) as connection:
+            found = steps.prune(connection, context.clock(), self.credential, self.device)
+        self.credential, self.device = found.credential, found.device
+        return found.removed
+
+
 def warm_signatures(context: Any) -> int:
     """One pass of `verdict.warm`; the number of records judged."""
     return verdict.warm(lambda: transaction(context.pool), context.config.platform_root_key)
@@ -32,5 +53,6 @@ def warm_signatures(context: Any) -> int:
 
 JOBS = (
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
+    Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
     Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0),
 )

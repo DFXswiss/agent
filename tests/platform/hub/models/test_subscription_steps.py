@@ -1,0 +1,327 @@
+"""U-HUB-subscriptions (steps of the course, migration 20261224090005_subscription_step): every sample the hub keeps
+writes, in the transaction that keeps it, the figure of its subscription at the end of every step of 300, 1800, 7200
+and 21600 s it is the newest sample before (`agent_hub.subscriptions.steps`): per record and owner
+(`hub.subscription_step`), per device and token file (`hub.operator_step`). A row is the one function "the newest
+sample that counts before T" (`summary.Series.before`, `summary.FileSeries.before`) at the step's end, with the
+figure the course computes from it (`summary.sample_free`), so every test compares the table with that computation
+from every stored sample. Nothing reads the tables yet (slice 1 of 3)."""
+
+from __future__ import annotations
+
+import random
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
+from agent_hub.monitoring.rollup import bucket_start
+from agent_hub.subscriptions import history, jobs, steps, summary
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_quotas import _subscription
+from tests.platform.hub.models.test_subscription_history import _further, _reading
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.usage.support import Meter, window
+
+Steps = dict[tuple[int, int], tuple[int, float | None, float | None]]
+
+
+def _record_sample(rng: random.Random, at: datetime, device: str) -> tuple[dict[str, Any], ...]:
+    """A reading with the 5 hours, the week and the week of Fable, resets spread over the next hours (so the figure
+    changes between the steps a sample covers), and its states."""
+    resets = [format_time(at + timedelta(minutes=rng.randint(5, 400))) for _ in range(3)]
+    reading = {
+        "fetched_at": format_time(at),
+        "device_id": device,
+        "unreadable": rng.random() < 0.05,
+        "windows": [
+            window("five_hour", rng.randint(0, 100), resets[0]),
+            window("seven_day", rng.randint(0, 100), resets[1]),
+            window("weekly:Fable", rng.randint(0, 100), resets[2]),
+        ],
+    }
+    usable = rng.random() < 0.7
+    state = {"usable": usable, "binding": "five_hour", "release": None if usable else resets[0]}
+    fable = {"usable": usable and rng.random() < 0.8, "binding": "weekly:Fable", "release": resets[2]}
+    if fable["usable"]:
+        fable["release"] = None
+    return reading, state, fable
+
+
+def _store(keys: Keys, record: str, owner: str, at: datetime, values: tuple[dict[str, Any], ...]) -> bool:
+    reading, state, fable = values
+    with transaction(keys.hub.pool) as connection:
+        return history.store_sample(
+            connection,
+            UUID(record),
+            UUID(owner),
+            kind="claude_subscription",
+            primary=False,
+            at=at,
+            reading=reading,
+            state=state,
+            fable=fable,
+        )
+
+
+def _table(meter: Meter, record: str, owner: str) -> Steps:
+    rows = meter.rows(
+        "SELECT step, ts, at, general, fable FROM hub.subscription_step WHERE credential_id = %s AND owner_id = %s",
+        record,
+        owner,
+    )
+    return {(step, summary.ms_of(ts)): (summary.ms_of(at), general, fable) for step, ts, at, general, fable in rows}
+
+
+def _expected(samples: list[summary.Sample], series: Any) -> Steps:
+    """Every step from the one after the first sample to the one that holds the newest: the newest sample before its
+    end (`series.before`) and the figures it gives then (`summary.sample_free`)."""
+    found: Steps = {}
+    first, last = min(sample.at for sample in samples), max(sample.at for sample in samples)
+    for length in steps.STEPS:
+        size = length * 1000
+        start = first // size * size
+        while start <= last // size * size:
+            end = start + size
+            sample = series.before(end)
+            general, fable = summary.sample_free(sample, end, False), summary.sample_free(sample, end, True)
+            found[(length, start)] = (sample.at, general, fable)
+            start += size
+    return found
+
+
+def _reference(meter: Meter, record: str, owner: str) -> Steps:
+    """The steps computed from every stored sample of the record and owner, as the course computes them."""
+    rows = meter.rows(
+        "SELECT at, reading, state, fable_state FROM hub.subscription_sample WHERE credential_id = %s AND owner_id = %s"
+        " ORDER BY at",
+        record,
+        owner,
+    )
+    samples: list[summary.Sample] = [summary.record_sample(summary.ms_of(row[0]), *row[1:]) for row in rows]
+    return _expected(samples, summary.Series(samples))
+
+
+def test_samples_in_any_order_leave_the_figure_of_the_newest_sample_before_every_step_end(keys: Keys) -> None:
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    record = _further(meter, writer)
+    rng = random.Random(20261224)
+    clock = meter.hub.clock()
+    # 30 samples over the last ten hours, at most one per 5-minute bucket, stored in a random order
+    now = bucket_start(clock)
+    times = [now - timedelta(minutes=5 * index, seconds=-rng.randint(0, 299)) for index in rng.sample(range(1, 120), 30)]
+    for moment in times:
+        assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+        assert _table(meter, record, writer.id) == _reference(meter, record, writer.id)
+    assert len(_table(meter, record, writer.id)) > len(times)
+
+
+def test_a_reading_writes_its_steps_in_the_transaction_that_keeps_it(keys: Keys) -> None:
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    record = _further(meter, writer)
+    clock = meter.hub.clock()
+    resets = format_time(clock + timedelta(minutes=20))
+    _reading(meter, writer, record, meter.time(-3000), window("five_hour", 40, resets), window("seven_day", 10))
+    _reading(meter, writer, record, meter.time(-60), window("five_hour", 90, resets), window("seven_day", 20))
+    found = _table(meter, record, writer.id)
+    assert found == _reference(meter, record, writer.id)
+    assert {length for length, _start in found} == set(steps.STEPS)
+    # the steps go with their record
+    meter.execute("DELETE FROM hub.credential WHERE id = %s", record)
+    assert _table(meter, record, writer.id) == {}
+
+
+def test_a_late_sample_rewrites_exactly_the_steps_it_is_the_newest_before(keys: Keys) -> None:
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    record = _further(meter, writer)
+    rng = random.Random(7)
+    start = bucket_start(meter.hub.clock()) - timedelta(hours=8)
+    first, late, last = (start + timedelta(seconds=seconds) for seconds in (17, 95 * 60 + 3, 5 * 3600))
+    for moment in (first, last):
+        assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+    before = _table(meter, record, writer.id)
+    assert _store(keys, record, writer.id, late, _record_sample(rng, late, meter.low.id))
+    after = _table(meter, record, writer.id)
+    assert after == _reference(meter, record, writer.id)
+    assert set(after) == set(before)
+    changed = {key for key in after if after[key] != before[key]}
+    late_ms, last_ms = summary.ms_of(late), summary.ms_of(last)
+    assert changed == {(length, ts) for length, ts in after if late_ms < ts + length * 1000 <= last_ms}
+    assert all(after[key][0] == late_ms for key in changed)
+
+
+def test_an_older_sample_never_overwrites_a_newer_one(keys: Keys) -> None:
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    record = _further(meter, writer)
+    rng = random.Random(11)
+    newer = bucket_start(meter.hub.clock()) - timedelta(minutes=30) + timedelta(seconds=200)
+    assert _store(keys, record, writer.id, newer, _record_sample(rng, newer, meter.low.id))
+    kept = _table(meter, record, writer.id)
+    # an older measurement of the same bucket is no sample, so it writes no step
+    older = newer - timedelta(seconds=90)
+    assert not _store(keys, record, writer.id, older, _record_sample(rng, older, meter.low.id))
+    assert _table(meter, record, writer.id) == kept
+    # the rows themselves take only a sample that is not older: an older one changes none, the same one with the same
+    # figures rewrites none (no dead row), the same one with other figures and a newer one replace them
+    (length, ts), (at, general, fable) = min(kept.items())
+    moment = summary.EPOCH + timedelta(milliseconds=ts)
+    measured = summary.EPOCH + timedelta(milliseconds=at)
+
+    def put(when: datetime, value: float | None) -> None:
+        with transaction(keys.hub.pool) as connection:
+            steps.put_record(connection, UUID(record), UUID(writer.id), [(length, moment, when, value, value)])
+
+    def xmin() -> str:
+        rows = meter.rows(
+            "SELECT xmin::text FROM hub.subscription_step WHERE credential_id = %s AND step = %s AND ts = %s",
+            record,
+            length,
+            moment,
+        )
+        return str(rows[0][0])
+
+    put(measured - timedelta(seconds=1), 1.0)
+    assert _table(meter, record, writer.id) == kept
+    unchanged = xmin()
+    with transaction(keys.hub.pool) as connection:
+        steps.put_record(connection, UUID(record), UUID(writer.id), [(length, moment, measured, general, fable)])
+    assert xmin() == unchanged
+    put(measured, 2.0)
+    assert _table(meter, record, writer.id)[(length, ts)] == (at, 2.0, 2.0)
+    put(measured + timedelta(seconds=1), 3.0)
+    assert _table(meter, record, writer.id)[(length, ts)] == (at + 1000, 3.0, 3.0)
+
+
+def test_a_former_owner_keeps_its_steps_apart(keys: Keys) -> None:
+    """A record that changes its owner: the steps of each owner come from that owner's samples only, so an own record
+    reads its owner's course in the span; the samples of the former owner fill no step of the new one."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    record = _further(meter, writer)
+    rng = random.Random(5)
+    start = bucket_start(meter.hub.clock()) - timedelta(hours=6)
+    for minutes in (3, 21):
+        moment = start + timedelta(minutes=minutes)
+        assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+    former = _table(meter, record, writer.id)
+    meter.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", reader.id, record)
+    for minutes in (122, 140):
+        moment = start + timedelta(minutes=minutes)
+        assert _store(keys, record, reader.id, moment, _record_sample(rng, moment, meter.low.id))
+    assert _table(meter, record, writer.id) == former == _reference(meter, record, writer.id)
+    current = _table(meter, record, reader.id)
+    assert current == _reference(meter, record, reader.id)
+    first = summary.ms_of(start + timedelta(minutes=122))
+    assert min(ts + length * 1000 for length, ts in current) > first
+
+
+def _kept_from(length: int, now: datetime) -> int:
+    size = length * 1000
+    return (summary.ms_of(now) // size - steps.KEPT[length] + 1) * size
+
+
+def test_expired_steps_go_with_the_next_sample_and_the_sweep(keys: Keys) -> None:
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    record, stopped = _further(meter, writer), _further(meter, writer)
+    rng = random.Random(3)
+    clock = meter.hub.clock()
+    old, recent = clock - timedelta(hours=30), clock - timedelta(minutes=1)
+    for moment in (old, recent):
+        assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+    found = _table(meter, record, writer.id)
+    # the sample writes no step older than its lengths keep, and removes the record's steps that expired by its time
+    for length in steps.STEPS:
+        oldest = min(ts for step, ts in found if step == length)
+        assert oldest == max(_kept_from(length, recent), summary.ms_of(old) // (length * 1000) * length * 1000)
+    assert {key: value for key, value in _reference(meter, record, writer.id).items() if key in found} == found
+    # a record without a new sample: the sweep of the job removes its expired steps, a bounded batch per pass
+    gone = clock - timedelta(days=2)
+    assert _store(keys, stopped, writer.id, gone, _record_sample(rng, gone, meter.low.id))
+    entry = _subscription("seat-a", "usable", fetched_at=format_time(gone))
+    with transaction(keys.hub.pool) as connection:
+        assert history.store_file_sample(connection, UUID(keys.issuer.id), "seat-a", gone, entry)
+    assert "subscriptions.prune_steps" in [job.name for job in jobs.JOBS]
+    removed = 0
+    after_record = after_device = None
+    for _ in range(4):
+        with transaction(keys.hub.pool) as connection:
+            pruned = steps.prune(connection, clock, after_record, after_device, batch=1)
+        removed += pruned.removed
+        after_record, after_device = pruned.credential, pruned.device
+    assert removed > 0
+    for subscription in (record, stopped):
+        for length, ts in _table(meter, subscription, writer.id):
+            assert ts >= _kept_from(length, clock)
+    rows = meter.rows("SELECT step, ts FROM hub.operator_step WHERE device_id = %s", keys.issuer.id)
+    assert rows
+    assert all(summary.ms_of(ts) >= _kept_from(step, clock) for step, ts in rows)
+    with transaction(keys.hub.pool) as connection:
+        assert steps.prune(connection, clock, None, None, batch=100).removed == 0
+
+
+def _file_reference(meter: Meter, device: str, label: str) -> Steps:
+    rows = meter.rows(
+        "SELECT at, entry FROM hub.operator_sample WHERE device_id = %s AND label = %s ORDER BY at", device, label
+    )
+    until = max(row[0] for row in rows) + timedelta(days=1)
+    samples: list[summary.Sample] = [
+        summary.file_sample_of(summary.ms_of(at), history.file_sample(at, entry, until)) for at, entry in rows
+    ]
+    return _expected(samples, summary.FileSeries(samples))  # type: ignore[arg-type]
+
+
+def _file_table(meter: Meter, device: str, label: str) -> Steps:
+    rows = meter.rows(
+        "SELECT step, ts, at, general, fable FROM hub.operator_step WHERE device_id = %s AND label = %s", device, label
+    )
+    return {(step, summary.ms_of(ts)): (summary.ms_of(at), general, fable) for step, ts, at, general, fable in rows}
+
+
+def test_a_token_file_keeps_its_steps_per_device_and_a_read_sample_beats_one_never_read(keys: Keys) -> None:
+    meter = keys.bill.meter
+    rng = random.Random(13)
+    device, other = new_id(), new_id()
+    start = bucket_start(meter.hub.clock()) - timedelta(hours=9)
+    moments = [start + timedelta(minutes=5 * index, seconds=rng.randint(0, 299)) for index in range(0, 100, 7)]
+    order = list(enumerate(moments))
+    rng.shuffle(order)
+    for index, moment in order:
+        read = index > 2  # the first three samples are of a device that never read the file
+        resets = format_time(moment + timedelta(minutes=rng.randint(5, 300)))
+        windows = [window("five_hour", rng.randint(0, 100), resets), window("seven_day", rng.randint(0, 100))]
+        entry = _subscription("seat-a", "usable", windows=windows, fetched_at=format_time(moment) if read else None)
+        with transaction(keys.hub.pool) as connection:
+            assert history.store_file_sample(connection, UUID(device), "seat-a", moment, entry)
+        assert _file_table(meter, device, "seat-a") == _file_reference(meter, device, "seat-a")
+    # another device's file of the same label keeps its own steps
+    moment = moments[-1]
+    entry = _subscription("seat-a", "usable", fetched_at=format_time(moment))
+    with transaction(keys.hub.pool) as connection:
+        history.store_file_sample(connection, UUID(other), "seat-a", moment, entry)
+    assert _file_table(meter, device, "seat-a") == _file_reference(meter, device, "seat-a")
+    assert _file_table(meter, other, "seat-a") == _file_reference(meter, other, "seat-a")
+
+
+def test_the_step_tables_have_one_covering_key_and_vacuum_by_fixed_thresholds(keys: Keys) -> None:
+    for table, key in (
+        ("subscription_step", "(credential_id, step, ts, owner_id) INCLUDE (at, general, fable)"),
+        ("operator_step", "(device_id, label, step, ts) INCLUDE (at, read, general, fable)"),
+    ):
+        indexes = keys.rows(
+            "SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indrelid = %s::regclass", f"hub.{table}"
+        )
+        assert [row[0].split(" USING btree ")[1] for row in indexes] == [key]
+        [(options,)] = keys.rows("SELECT reloptions FROM pg_class WHERE oid = %s::regclass", f"hub.{table}")
+        assert {option.split("=")[0] for option in options} >= {
+            "autovacuum_vacuum_scale_factor",
+            "autovacuum_vacuum_threshold",
+            "autovacuum_vacuum_insert_scale_factor",
+            "autovacuum_vacuum_insert_threshold",
+            "autovacuum_analyze_scale_factor",
+            "autovacuum_analyze_threshold",
+        }
