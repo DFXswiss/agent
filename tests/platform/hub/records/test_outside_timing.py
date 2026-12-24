@@ -73,8 +73,8 @@ FINDINGS = "GET /v1/orgs/{org}/records/{record}/findings"
 """The findings of a record outside the core repositories: the record, its row's name (`store.OUTSIDE_NAMES`, primary
 key) and the organization's list (`outside.LISTED`, `core_repo_listed_name`), then its findings."""
 REVIEWS = "GET /v1/device/core-reviews/{owner}/{name}/{head}"
-"""The device's review facts of a head outside the core list: the organizations that list the repository, the row by
-number or head, whether a row of the repository is kept, and the review records of the row's head."""
+"""The device's review facts of a head outside the core list: whether the device's one organization lists the
+repository, the row by number or head, and the review records of the row's head."""
 ROUTES = (
     "POST /v1/device/pr-involvement",
     "POST /v1/device/operations",
@@ -167,8 +167,8 @@ def test_every_call_outside_the_core_repositories_stays_below_100_ms(
 
 def _device_reads(device: Any, head: str, earlier: str, took: dict[str, list[float]]) -> None:
     """The device's review facts of the round's head with and without the number (the row and the Review 1 record of
-    the round) and of the head the pull request was created at without it (no row has it any more, so the kept row of
-    the repository answers `pull` null)."""
+    the round) and of the head the pull request was created at without it (no row has it any more: the comments
+    decide)."""
     base = f"/v1/device/core-reviews/{REPO}"
     for case, target in (("reviews", f"{base}/{head}?number=1"), ("reviews by head", f"{base}/{head}")):
         answer, ms = _timed(partial(device.get, target))
@@ -178,15 +178,15 @@ def _device_reads(device: Any, head: str, earlier: str, took: dict[str, list[flo
         took.setdefault(case, []).append(ms)
     answer, ms = _timed(partial(device.get, f"{base}/{earlier}"))
     assert answer.status_code == 200, answer.text
-    assert answer.json() == {"records": True, "head_sha": earlier, "pull": None, "review1": None, "review2": None}
-    took.setdefault("reviews kept", []).append(ms)
+    assert answer.json() == {"records": False, "reason": "not_core"}
+    took.setdefault("reviews of no row", []).append(ms)
 
 
 def _reads_the_rows(figures: timing.Timings) -> None:
     """The device's read outside the core list runs every statement of `agent_hub.records.outside` it names (compared
     by the hub's shape digest of each statement, `timing.shape_of`), so `_report` holds each of them to the bound."""
     digests = {kept.shape.digest for kept in figures.snapshot().statements if kept.owner == REVIEWS}
-    for statement in (outside.LISTED_IN, outside.BY_NUMBER, outside.BY_HEAD, outside.KEPT, outside.REVIEWS):
+    for statement in (outside.LISTED, outside.BY_NUMBER, outside.BY_HEAD, outside.REVIEWS):
         assert timing.shape_of(statement).digest in digests, digests
 
 

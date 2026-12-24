@@ -9,18 +9,20 @@ While the switch is off every answer stays exactly as it was.
 
 - Contract: `api/device-core-reviews.response.json`
   - Changed: the description; the shape, the keys and the reasons stay.
-  - While the switch is on, a repository that is no listed coordinated core repository answers from the rows of `hub.pull_record_pull` of the device's organizations that do not list it.
+  - While the switch is on, a repository that is no listed coordinated core repository answers from the rows of `hub.pull_record_pull` of the asking task's organization.
+  - The route names no task, so that organization is known only for a device of exactly one organization; a device of several answers `not_core`, so no row of another organization decides.
+  - An organization that lists the repository, also for the overview only, answers `not_core`, and none of its rows is read.
   - One row answers `records` true with its number and head, and `review1` and `review2` from the review records of exactly the row's head (null at another head); every Review 2 record counts there (`counts` true).
-  - Two rows answer `records` true with `pull` null.
-  - No row answers `not_core`, as before; read without `number`, an organization that keeps a row of the repository answers `records` true with `pull` null.
+  - Two rows at one head, read without `number`, answer `records` true with `pull` null.
+  - No row of the pull request, or read without `number` no row at the head, answers `not_core`, as before: a pull request without a row keeps the comment procedure.
 
 ## Hub
 
 - Migration `20261224090002_pull_record_pull_head` adds the index `pull_record_pull_head` (`org_id`, `repo`, `head_sha`) for the read without a number.
-- The statements are `agent_hub.records.outside.LISTED_IN`, `BY_NUMBER`, `BY_HEAD`, `KEPT` and `REVIEWS`, each by key or one bounded index range per organization of the device.
+- The statements are `agent_hub.records.outside.LISTED`, `BY_NUMBER`, `BY_HEAD` and `REVIEWS`, each one probe of a key or one bounded index range.
 
 ## Compatibility
 
 - A runner of every version reads the answer as for a core repository, because the shape stays: the hold of the full suite and the facts of the label `ci` then follow the Review 1 record.
-- A runner of this change names `review.verdict` beside the comment in its refusal of a full suite without a known head.
+- No runner changes its behaviour or its messages while the switch is off.
 - No runner raise: the runner contract does not change, and the hub's `MINIMUM` stays as it is.

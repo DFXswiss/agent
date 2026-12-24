@@ -103,7 +103,7 @@ def test_while_the_records_do_not_decide_nothing_is_read(ops: Ops) -> None:
 def test_without_a_row_the_comments_decide(ops: Ops) -> None:
     _task, session = ops.session()
     assert read(ops) == COMMENTS
-    assert read(ops, number=None) == COMMENTS  # the organization keeps no row of the repository
+    assert read(ops, number=None) == COMMENTS  # no row has the head
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
     assert read(ops, number=NUMBER + 1) == COMMENTS  # another pull request of the repository has no row
     assert read(ops, repo="example-org/elsewhere", number=None) == COMMENTS
@@ -133,9 +133,9 @@ def test_the_review_records_of_the_rows_head_decide(ops: Ops) -> None:
     found = {**nothing, "review1": first, "review2": run(recorded_at(ops, 2), defects=1, model="model-b")}
     assert read(ops) == found
     assert read(ops, number=None) == found
-    # a head other than the row's: no review counts, and without a number no row has it
+    # a head other than the row's: no review counts; without a number no row has it, so the comments decide
     assert read(ops, OTHER) == {**nothing, "head_sha": OTHER}
-    assert read(ops, OTHER, None) == {**nothing, "head_sha": OTHER, "pull": None}
+    assert read(ops, OTHER, None) == COMMENTS
 
 
 def test_a_record_of_an_earlier_head_counts_for_nothing(ops: Ops) -> None:
@@ -147,7 +147,19 @@ def test_a_record_of_an_earlier_head_counts_for_nothing(ops: Ops) -> None:
     assert noted(ops, session, "github.push", "pushed", head=NEWER) == (200, {"replayed": False})
     moved = {"records": True, "head_sha": HEAD, "pull": {"number": NUMBER, "head_sha": NEWER}}
     assert read(ops) == {**moved, "review1": None, "review2": None}
-    assert read(ops, number=None) == {**moved, "pull": None, "review1": None, "review2": None}
+    # without a number the earlier head is the current head of no row: the comments decide
+    assert read(ops, number=None) == COMMENTS
+
+
+def test_a_pull_request_without_a_row_beside_a_kept_one_keeps_the_comments(ops: Ops) -> None:
+    """A pull request of the repository that has no row - its head is the head of none - follows the comment
+    procedure, also read without a number while another pull request of the repository has a row; the kept one at its
+    current head still answers from its records."""
+    _task, session = ops.session()
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    assert read(ops, OTHER, None) == COMMENTS
+    assert read(ops, OTHER, NUMBER + 1) == COMMENTS
+    assert read(ops, number=None)["pull"] == {"number": NUMBER, "head_sha": HEAD}
 
 
 def test_two_pull_requests_of_one_head_need_the_number(ops: Ops) -> None:
