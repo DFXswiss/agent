@@ -222,7 +222,9 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 4. `test_guide_source.py` walks the tree once for its two scans instead of twice and splits only a text that holds the name of a former copy into lines; a test shows that every pattern of a former path ends with that name.
 5. `hub/outbox/test_cut_transition_schema.py` no longer discovers the handler chains before and after each of its 690 tests: they compare a body model with a contract schema and read no chain.
 6. `test_fixed_limits.py` and `migrations/test_positions.py` stay as they are: four fifths of their time is parsing the modules of the hub, the runner and the guest once, and no shortcut around a parse is exact.
-7. The table `tests/platform/shard_seconds` gets the measured proportions of the files of the light list, so the four processes start the files that are longest now first; the sum of their seconds in the table stays what it was, so the plan of the heavy suites keeps its shard counts.
+7. The table `tests/platform/shard_seconds` gets the measured proportions of the files of the light list, so the four processes start the files that are longest now first.
+   The table held `launcher/test_script_scenarios.py`, now the longest file of the list, at 1 s, so it started among the last.
+   The sum of the seconds of these files in the table stays about what it was (295 s before, 300 s now), so the plan of the heavy suites keeps its weights.
 8. No limit, no job, no trigger, no worker count and no budget sum changes, and the workflow file is unchanged.
 
 ### Consequences
