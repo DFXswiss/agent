@@ -224,6 +224,8 @@ How it decides the details the order left open:
   The reader checks the answer against its whole contract first: exactly the contract's keys, the asked head and pull request, at most 20 records of at most 32 jobs, every value in its pattern, closed list and bounds, and a time that is a date; anything else is an unreadable answer, never an exception.
   Each record is then written as the report comment its run would have posted (`agent_cli.local_ci_gate.as_comments`): created at its `ran_at`, by the pull request's author, with the changed paths of the guard's own inventory.
   The guard judges these comments with its own selection of the newest qualifying report (`a38_guard.select_gate_report`) and its own report gate (`a38.verify_report`, the report's facts, the independent confirmation of an omission), so no second selection exists.
+  Because a rebuilt report names the guard's own changed paths, the gate's comparison of the report's paths with the pull request's holds for it whenever the guard knows its inventory, and decides nothing then; without the inventory the gate refuses the report as it refuses any other.
+  An omitted suite still counts only where the guard confirms it on its own, from the pull request's files (`pull_is_markdown_only`), whatever the record says.
   A record names no job name and no command.
   The written report names the trusted policy's name and command of a job only where the record's digest equals the digest of that policy job.
   Otherwise it names a name and command the report gate refuses (`name does not match policy`, `command does not match policy`), as it refuses a report whose run executed another definition.
@@ -234,7 +236,7 @@ How it decides the details the order left open:
   The rule stays true: it refuses only a run that surely started before the review, and a run that started after it is never refused, because a duration rounded down only moves the latest possible start later, by less than one millisecond.
   The one consequence is that a run whose latest possible start lies less than one millisecond before the review is not refused; that is the record's resolution, since a finer unit would only move the same boundary and a stricter one would refuse a valid run.
   While the review records decide as well, that Review 1 is the clean, counting Review 1 record of exactly this head, its time the `review1.at` of the hub's answer of `GET /v1/device/core-reviews` (`agent_runner.github.review_records.Reviews.review1_at`).
-  Without such a record no report counts then (`a38_guard.REVIEW1_UNRECORDED`, fail closed); while the comments decide the reviews, it is the first defect-free Review 1 comment of the head as before.
+  Without such a record no report counts then (`a38_guard.REVIEW1_UNRECORDED`, fail closed), and a run that started before it is refused with a reason that names the record (`a38_guard.REVIEW1_RECORD_LATER`); while the comments decide the reviews, it is the first defect-free Review 1 comment of the head as before.
   A read that fails after the hub said that the records decide for the repository counts no record (fail closed); a device that was never told so leaves the comments deciding, so a hub out of reach changes nothing while the switch is off.
 - The guard's own GitHub workflow has no connection to the hub and keeps reading comments; no coordinated repository runs it any more, so the approval gate carries the judgment ([Repositories that run a guard workflow](#repositories-that-run-a-guard-workflow)).
 - The page shows the record among the other records of the head, with passed or failed and the count of jobs per result, for members only, as every record.
@@ -487,8 +489,14 @@ Operations, the same for a session, a local agent and the hosted orchestrator, a
 | `task.todo_done` | marks one done, with pull request and head | a session of the task, and a person |
 | `task.todo_drop` | drops one | a person only |
 
-A review does not call `task.todo_add` for its findings: the hub writes the to-dos of a review record itself, in the transaction that stores the record, for the task responsible for the pull request (`hub.core_pull_task`, or, outside the core repositories, the task of its row in `hub.pull_record_pull`).
-For a core repository that is the task the database keeps in `hub.core_pull.responsible_task` from `hub.core_pull_task`, read by the pull request's key (`agent_hub.records.review.store_review`); a pull request without one gets no to-do.
+A review does not call `task.todo_add` for its findings: while the switches `finding_classes` and `task_todos` are both on, the hub writes the to-dos of a review record itself, in the transaction that stores the record, for the task responsible for the pull request (ADR-2294 point 6).
+With either switch off a review record opens and reopens no to-do, and its findings are stored as before the switches.
+That is the task the database keeps in `hub.core_pull.responsible_task` from `hub.core_pull_task`, which check H3f reads by the pull request's key without a lock and the registration passes to `agent_hub.records.review.store_review`.
+The registration holds its row where it holds the row of the session's task, both in one statement in the order of their IDs, and the pull request's row after them.
+The held row of the pull request names the responsible task again, only while both switches are on and a finding could open a to-do.
+When it is no longer the task read and held, the registration answers `503 unavailable` with `Retry-After`, stores nothing, and the runner sends it again with its backoff for a `5xx`.
+H3f refuses before anything is written what the storage would refuse: a to-do to open again without a responsible task, of another task or not done (`finding`), and a list that would pass 200 open to-dos (`open_todos_limit`).
+A pull request without a responsible task, and a pull request outside the core repositories, keeps its `task_todo` findings in the record and gets no to-do.
 The reviewer cannot forget it, and the finding and the to-do cannot differ.
 
 ### How the to-do list is built
@@ -617,6 +625,8 @@ Clear columns only; every text is a sealed event.
   A to-do of a pull request outside the core repositories names the row of `hub.pull_record_pull` instead of a repository, both as its pull request of origin and as the pull request it was done by.
   The table is not named `hub.task_todo`, because an index of that name on `hub.task` exists already.
 - `hub.core_pull` gets the count of open merge blockers, the count of to-dos left, and for a release pull request the count of open to-dos of the tasks it contains.
+  The to-dos left (`todos_left`) are the to-dos the review records of the pull request opened as new to-dos, each once, whatever their state now, as the page of the merged pull request shows them with their state.
+  A done to-do a finding opens again is counted by the pull request that first left it, not by the pull request whose review reopened it.
 - `hub.core_review`, `hub.core_pull`, `hub.core_pull_task` and `hub.core_pull_decision` exist for the core repositories only.
   From the last step of the work on, `hub.pull_record` also holds rows of pull requests outside them, with repository and number in clear, and `hub.pull_record_pull` holds one row per such pull request.
   That row holds its head and its task as the device names them in clear when a session of that task creates the pull request, pushes to it or rebases it (the registrations of `github.create_pull_request`, `github.push` and `github.rebase`), never as a review names them, and the counts of open merge blockers and to-dos left.

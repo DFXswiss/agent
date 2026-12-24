@@ -319,6 +319,25 @@ def test_lists_stop_after_their_most_pages(monkeypatch: pytest.MonkeyPatch) -> N
     assert len(hub.calls) == 2
 
 
+def test_the_runs_stop_after_their_most_pages_with_the_first_page_s_total(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`automation runs` against a hub that names a next page on every page reads `PAGES_MAX` pages, no further, keeps
+    the `total` of the first page and returns only the runs of the pages it read."""
+    monkeypatch.setattr(automation, "PAGES_MAX", 2)
+    served = iter(range(100))
+
+    def page(_body: Any) -> dict[str, Any]:
+        number = next(served)
+        return {"runs": [{"run_id": f"r{number}"}], "next_before": f"r{number}", "total": 345 + number}
+
+    hub = Hub({"GET /v1/orgs/": page})
+    found = automation.rule_runs(hub, ORG, RULE, TOPIC)  # type: ignore[arg-type]
+    assert ([item["run_id"] for item in found["runs"]], found["total"]) == (["r0", "r1"], 345)
+    assert [call[1] for call in hub.calls] == [
+        f"/v1/orgs/{ORG}/rules/{RULE}/runs?workgroup={TOPIC}&limit=200",
+        f"/v1/orgs/{ORG}/rules/{RULE}/runs?workgroup={TOPIC}&limit=200&before=r0",
+    ]
+
+
 def test_a_save_without_a_name_or_a_description_seals_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     posted = _events(monkeypatch, [])
     hub = Hub({"PUT /v1/orgs/": lambda body: {"rule": {"rule_id": RULE, **body}}})
@@ -500,6 +519,36 @@ def test_a_stored_rule_version_is_read_within_the_rule_bound(monkeypatch: pytest
         hub = Hub({"GET /v1/orgs/": answer})
         assert _refused(functools.partial(run, hub))[1] == "response_invalid"
         assert [call[0] for call in hub.calls] == ["GET"]
+
+
+def test_the_runs_print_the_hub_s_total_of_the_first_page_and_null_out_of_its_range() -> None:
+    """`automation runs` names the hub's `total` of its first page as given, every page read; a total outside 0 to
+    `RUNS_TOTAL_MAX` (the hub's bound + 1, the contract's `maximum`) or of another form, and none from a hub of before
+    it, is null - never the number of runs the tool read."""
+    pages = iter(
+        [
+            {"runs": [{"run_id": "a"}], "next_before": "a", "total": 345},
+            {"runs": [{"run_id": "b"}], "next_before": None, "total": 346},
+        ]
+    )
+    hub = Hub({"GET /v1/orgs/": lambda _body: next(pages)})
+    found = automation.rule_runs(hub, ORG, RULE, TOPIC)  # type: ignore[arg-type]
+    assert ([item["run_id"] for item in found["runs"]], found["total"]) == (["a", "b"], 345)
+    assert "before=a" in hub.calls[1][1]
+    for given, told in ((0, 0), (10_001, 10_001), (10_002, None), (-1, None), (1.5, None), ("9", None), (True, None),
+                        (None, None)):  # fmt: skip
+        hub = Hub({"GET /v1/orgs/": {"runs": [{"run_id": "a"}], "next_before": None, "total": given}})
+        assert automation.rule_runs(hub, ORG, RULE, TOPIC)["total"] == told, given  # type: ignore[arg-type]
+    hub = Hub({"GET /v1/orgs/": {"runs": [{"run_id": "a"}], "next_before": None}})
+    assert automation.rule_runs(hub, ORG, RULE, TOPIC)["total"] is None  # type: ignore[arg-type]
+
+
+def test_the_bound_of_the_runs_total_is_the_hub_s_and_the_contract_s() -> None:
+    from agent_hub.automation import store  # noqa: PLC0415
+
+    contract = Path(__file__).resolve().parents[3] / "contracts/api/org-rule-runs.response.json"
+    maximum = json.loads(contract.read_text(encoding="utf-8"))["properties"]["total"]["maximum"]
+    assert automation.RUNS_TOTAL_MAX == store.RUNS_TOTAL_MAX + 1 == maximum
 
 
 def test_an_answer_out_of_form_is_response_invalid(monkeypatch: pytest.MonkeyPatch) -> None:

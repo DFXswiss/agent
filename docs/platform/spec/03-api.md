@@ -3000,8 +3000,9 @@ The contracts are `contracts/changes/WM-14.md`.
     Nothing else of the rule is checked again, its people neither, so a rule naming a person who is no longer a member is switched off and on; switched on, it runs as the job runs it: a notice to that person reaches nobody, an assignment to that person is refused at its action (the run `skipped`), a condition whose actor is that person matches no later change
 - Endpoint: `GET /v1/orgs/{org}/rules/{rule}/runs`
   - Right: org:member
-  - Body / response: `?workgroup=&before=&limit=` → `{runs:[automation_run], next_before}`: the runs of the rule on the tasks of one workgroup of the organization the caller reads as a member (`workgroup` required; another one `404` like an unknown one), newest first.
-    `automation_run {run_id, rule_id, rule_version, task_id, trigger, outcome, depth, at}`; `before` a run ID - a position, never a run the hub looks up -, `limit` 1 to 200 (default 50)
+  - Body / response: `?workgroup=&before=&limit=` → `{runs:[automation_run], next_before, total}`: the runs of the rule on the tasks of one workgroup of the organization the caller reads as a member (`workgroup` required; another one `404` like an unknown one), newest first.
+    `automation_run {run_id, rule_id, rule_version, task_id, trigger, outcome, depth, at}`; `before` a run ID - a position, never a run the hub looks up -, `limit` 1 to 200 (default 50).
+    `total` is the number of those runs, the same on every page and counted in the same statement as the rows, at most 10001: the count reads at most 10001 runs, so 10001 means more than 10000; a reader names it and never counts the runs it holds
 - Endpoint: `GET /v1/tasks/{task}/rule-runs`
   - Right: task:read
   - Body / response: `?before=&limit=` → `{runs, next_before}`: the runs of every rule on the task, newest first

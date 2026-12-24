@@ -2300,6 +2300,9 @@ What it settled beyond the decision above:
   the same order; ordered by `id DESC` alone with the rule bound by `=`, the planner walked the primary key backwards
   and filtered every newer run, 204.5 ms at 500,000 runs for a workgroup whose runs are old (hub-call inventory
   `V-PR2285`, pull request #2285).
+  Every page names the total of the rule's runs in that workgroup (`total`), counted in the same statement over the
+  same range of that index and bounded: the count reads at most 10,001 runs, so 10,001 means more than 10,000; a page
+  names it as given and counts nothing of its own (invariant 7; pull request #2407).
   The cursor of a page is a run's ID, a position the hub never looks up, so a page and its cursor tell nothing of a
   run on a task the caller cannot read (invariant 2).
 - **The offer** (`hub.automation_offer`): at most one open offer per task, told to the assignee who may write the task,

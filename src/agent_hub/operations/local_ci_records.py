@@ -8,9 +8,9 @@ the sealed parameters (`local_ci_record` of the registration, `contracts/api/dev
 toward a hub of `limits.api` 13 or later): the repository as `owner/name`, the number, the head and the base, the time
 the run recorded, whether the repository is private, why the report omitted its jobs, and per job its ID, result, exit
 code, duration, time limit and the digest of the job's definition the run executed (`agent_cli.local_ci_gate.
-job_digest`, a SHA-256 of its ID, name, command and time limit). Never a command, a job's name or a file: the hub stores
-and answers only the digest. The hub adds the runner version of the registering device as it keeps it
-(`hub.device.runner_version`, read with the device's features anyway).
+job_digest`, a SHA-256 of its ID, name, command and exact time limit in seconds). Never a command, a job's name or a
+file: the hub stores and answers only the digest. The hub adds the runner version of the registering device as it keeps
+it (`hub.device.runner_version`, read with the device's features anyway).
 
 A report whose machine block the runner cannot read names only `{repo, number, unreadable: true}` (`Unreadable`), so
 the hub knows that the comment is a report.

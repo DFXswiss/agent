@@ -29,6 +29,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
       the stored decision takes it through `engine.HEAD_BLOCKERS` and names neither table nor column itself.
     - The count of the open to-dos a release contains is kept by `records/contained.py`, only while `task_todos` is on
       (`tests/platform/hub/records/test_contained.py`).
+    - The registration of a review record reads the responsible task's count of open to-dos and its done to-dos
+      (`records/review.py`, `OPEN_TODOS`, `DONE`) only while `finding_classes` and `task_todos` are both on
+      (`tests/platform/hub/records/test_review_plan.py`).
     - The records of a pull request outside the core are written by `records/outside.py`, only while
       `pull_records_all_repositories` is on.
     - The hub's closing and notice records (`records/hub_records.py`) write only while `pull_records` and the switch of
@@ -58,6 +61,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "records/hub_records.py",
         "records/operations.py",
         "records/outside.py",
+        "records/review.py",
         "records/routes.py",
         "records/store.py",
         "records/todos.py",
