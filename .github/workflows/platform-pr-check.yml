@@ -24,14 +24,18 @@
 # build. The heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an
 # explicit manual start, and no release needs one on its head (ADR-2559).
 #
-# The parts run on runners of their own (ADR-1998, amendment of 2026-12-24 on the time limits): the job `platform`
-# (`platform tests`), the job `web` (`web checks`) and the job `build` (`release build`: the launcher check, then the
-# release build checks) start at the same time, and the job `check` after them is the required check: it is green only
+# The parts run on runners of their own (ADR-1998, amendment on runners of their own): the job `platform` (`platform
+# tests`), the job `web` (`web checks`) and the job `build` (`release build`: the launcher check, then the release
+# build checks) start at the same time, and the job `check` after them is the required check: it is green only
 # when every part is green. No part stands skipped, since the release gate judges every job of the run: on a push and
 # a dispatch on staging the parts `web` and `build` decide in their second step that the run does not need their work
-# and end green within seconds. Every job has 10 minutes on every event, the owner's limit for light checks; the longest
-# part took 334 s (tests/platform/test_ci_budget.py), and a part over 7 minutes warns in the run. A run holds at most
-# three runners at once.
+# and end green within seconds. A run holds at most three runners at once.
+#
+# The default CI budget (CONTRIBUTING.md): all automatic CI of one push or one pull request update uses at most 10
+# runner-minutes in total, the running time of every job of every workflow summed. tests/platform/test_ci_budget.py
+# holds the measured sum per event, and the job `check` warns when the jobs of its run near the run's share. The
+# `timeout-minutes: 10` of every job is only a safety net against a hung job, never the budget: it lies far above the
+# longest measured healthy run, so no healthy run is cancelled by it; a part over 7 minutes warns in the run.
 #
 # No CI before Review 1 (ADR-902, CONTRIBUTING.md): an ordinary pull request never starts it by an event of its own.
 # The gate ci-after-review-1.yml dispatches it for every pull request once a Review 1 comment names its current head (a
@@ -58,7 +62,7 @@ on:
         description: Pull request number (empty for a branch)
         required: false
         type: string
-      # accepted and without effect: every job has 10 minutes on every event (ADR-1998, amendment of 2026-12-24)
+      # accepted and without effect: the safety net of every job is 10 minutes on every event (ADR-1998)
       extended:
         description: Allow extra time for a manually started light check on this exact head
         required: false
@@ -269,12 +273,13 @@ jobs:
         env:
           PART: platform tests
         run: |
-          # Every light job has 10 minutes; a part over 7 warns, so growth shows before the limit (test_ci_budget.py)
+          # The limit of 10 minutes is a safety net against a hung job; a part over 7 warns long before it, and the job
+          # `check` compares the whole run with its share of the CI budget (test_ci_budget.py)
           if ! [[ "${PART_START:-}" =~ ^[0-9]+$ ]]; then exit 0; fi
           took=$(($(date -u +%s) - PART_START))
-          echo "${PART} took ${took} s of its 600 s"
+          echo "${PART} took ${took} s"
           if [ "$took" -gt 420 ]; then
-            echo "::warning title=${PART}::took ${took} s, over 7 of its 10 minutes; split it before it reaches the limit"
+            echo "::warning title=${PART}::took ${took} s, over 7 minutes; move work to the manual suites before it nears the safety net of 10 minutes"
           fi
 
   # The web part: on a feature run and in the merge queue the web and E2E static checks and the web and UI tests. A
@@ -434,12 +439,13 @@ jobs:
         env:
           PART: web checks
         run: |
-          # Every light job has 10 minutes; a part over 7 warns, so growth shows before the limit (test_ci_budget.py)
+          # The limit of 10 minutes is a safety net against a hung job; a part over 7 warns long before it, and the job
+          # `check` compares the whole run with its share of the CI budget (test_ci_budget.py)
           if ! [[ "${PART_START:-}" =~ ^[0-9]+$ ]]; then exit 0; fi
           took=$(($(date -u +%s) - PART_START))
-          echo "${PART} took ${took} s of its 600 s"
+          echo "${PART} took ${took} s"
           if [ "$took" -gt 420 ]; then
-            echo "::warning title=${PART}::took ${took} s, over 7 of its 10 minutes; split it before it reaches the limit"
+            echo "::warning title=${PART}::took ${took} s, over 7 minutes; move work to the manual suites before it nears the safety net of 10 minutes"
           fi
 
   # The release build part: the check of the launcher, then the release build checks of the web client, on the runs
@@ -615,12 +621,13 @@ jobs:
         env:
           PART: release build
         run: |
-          # Every light job has 10 minutes; a part over 7 warns, so growth shows before the limit (test_ci_budget.py)
+          # The limit of 10 minutes is a safety net against a hung job; a part over 7 warns long before it, and the job
+          # `check` compares the whole run with its share of the CI budget (test_ci_budget.py)
           if ! [[ "${PART_START:-}" =~ ^[0-9]+$ ]]; then exit 0; fi
           took=$(($(date -u +%s) - PART_START))
-          echo "${PART} took ${took} s of its 600 s"
+          echo "${PART} took ${took} s"
           if [ "$took" -gt 420 ]; then
-            echo "::warning title=${PART}::took ${took} s, over 7 of its 10 minutes; split it before it reaches the limit"
+            echo "::warning title=${PART}::took ${took} s, over 7 minutes; move work to the manual suites before it nears the safety net of 10 minutes"
           fi
 
   # The required check `check` (.github/pr-guard.json, the rulesets of staging and main, .github/a38.json, the release
@@ -715,6 +722,31 @@ jobs:
             # the part's name, fixed words, for the description of the commit status of the last step
             echo "FAILED_PART=$failed" >> "$GITHUB_ENV"
             exit 1
+          fi
+      # The default CI budget counts the running time of every automatic job of the event (CONTRIBUTING.md). This run's
+      # share is 600 s less the longest measured other automatic work of its event and a margin of 60 s: 420 s for a
+      # dispatch and the merge queue, 360 s for a push (tests/platform/test_ci_budget.py derives both). The step sums
+      # the running time of every job of this attempt so far, this one included, and warns above the share; it never
+      # fails the job, and a failed read only leaves the comparison out.
+      - name: The running time of this run against its share of the CI budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          share=420
+          if [ "$EVENT" = push ]; then share=360; fi
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          now=$(date -u +%s)
+          took=$(NOW="$now" gh api "$jobs" --jq '[.jobs[] | select(.started_at != null and .conclusion != "skipped")
+            | (if .completed_at then .completed_at | fromdate else $ENV.NOW | tonumber end) - (.started_at | fromdate)
+            | if . > 0 then . else 0 end] | add // 0 | floor' 2> /dev/null || true)
+          if ! [[ "$took" =~ ^[0-9]+$ ]]; then
+            echo "the running time of the jobs of this run could not be read; no comparison with the CI budget"
+            exit 0
+          fi
+          echo "the jobs of this run ran ${took} s together; its share of the 600 s of its event is ${share} s"
+          if [ "$took" -gt "$share" ]; then
+            echo "::warning title=CI budget::the jobs of this run ran ${took} s together, over its share of ${share} s of the 10 runner-minutes of its event; move work to the manual suites (CONTRIBUTING.md, Default CI budget)"
           fi
       # A part cancelled by a newer commit or by its time limit makes the run cancelled, not failed.
       - name: Report the result of the dispatched run as a commit status

@@ -754,24 +754,34 @@ A test that no suite can run is listed under `skipped` in `tests/platform/heavy-
 
 ### Default CI budget
 
-Every light job has **at most 10 minutes**, on every event, and no healthy head may end cancelled by that limit (owner order of 2026-12-24, [ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment on the time limits).
+All automatic CI triggered by one push to a branch or one pull request update must use **at most 10 runner-minutes in total**.
+Sum the running time of all jobs across workflows, including parallel jobs and automatic follow-ups.
 Queue time does not count.
 
 Choose automatic checks by the risk of the change, the value of early feedback and the runner time they cost.
 Prioritize fast checks that catch consequential failures and avoid duplicate work.
-Move all work beyond the limit to manually triggered workflows.
+Move all work beyond the budget to manually triggered workflows.
 Required checks remain required even when run manually.
 
-The light jobs and their limits:
+The budget is held by the measured running time of the jobs ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment on runners of their own).
+The sums of the longest measured running times per event, with their runs in `tests/platform/test_ci_budget.py`:
 
-- `platform-pr-check` runs its parts as jobs on runners of their own, each with 10 minutes: `platform tests` (the JSON and Markdown checks and the platform consistency tests, on every event), `web checks` (the web and E2E static checks and the web consistency and UI tests) and `release build` (the launcher check and the release build checks).
-  A push and a dispatch on `staging` have the work of `platform tests` alone: `web checks` and `release build` still start, since the release gate judges every job of the run and a skipped job fails it, decide in their second step that the run does not need their work and end green within seconds, so a push costs two more jobs of a few seconds.
-- Its job `check` starts after the parts, has 10 minutes and is the required check: it is green only when every part is green.
-- `platform-static` has one job `static` with 10 minutes on every event.
+- Feature PR after Review 1 — 590 s: 13 for the dispatch, 471 for the four jobs of `platform-pr-check` and 106 for `static`.
+- Push to `develop` — 446 s: 264 for `platform tests`, 15 each for `web checks` and `release build` (an estimate until a push run measures them), 4 for `check`, 109 for `static`, 10 for opening release PRs and 29 for checking the release source.
+- Push to `staging` — 464 s: the same as `develop` with 250 for `platform tests`, and 32 for judging the release PR into `main`.
+- Push to `main` — 294 s: 151 for `platform tests`, 15 each for `web checks` and `release build`, 4 for `check` and 109 for `static`.
+
+`tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above 600 s and checks that it names exactly the automatic jobs the workflow files run for each event.
+The job `check` of `platform-pr-check` sums the running time of the jobs of its run and warns above the run's share of the budget, 420 s for a dispatch and 360 s for a push.
+
+- `platform-pr-check` runs its parts as jobs on runners of their own: `platform tests` (the JSON and Markdown checks and the platform consistency tests, on every event), `web checks` (the web and E2E static checks and the web consistency and UI tests) and `release build` (the launcher check and the release build checks).
+  Each part sets itself up, so the parts cost more runner time than one job and less wall time.
+  A push and a dispatch on `staging` have the work of `platform tests` alone: `web checks` and `release build` still start, since the release gate judges every job of the run and a skipped job fails it, decide in their second step that the run does not need their work and end green within seconds.
+- Its job `check` starts after the parts and is the required check: it is green only when every part is green.
+- `platform-static` has one job `static`.
 - A run of `platform-pr-check` holds at most three runners at once (the organization has 20 concurrent jobs).
-
-`tests/platform/test_ci_budget.py` holds that no light job has a limit under 10 minutes and names the measured longest time of each part, each under 7 minutes.
-A part that takes more than 7 minutes warns in its run, so growth is seen before it reaches the limit.
+- The `timeout-minutes` of every light job is 10 on every event: a safety net against a hung job, never the budget, chosen far above the longest measured healthy run so that no healthy run is cancelled.
+  A part that takes more than 7 minutes warns in its run.
 The review gate requests the same `check` for a documentation-only change as for a code change.
 A task in the working mode `coordinator` has the same budget: its light jobs start after Review 1 as well (ADR-1478 as amended on 2026-12-24).
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
@@ -780,7 +790,7 @@ The fast UI tests in `scripts/light_consistency.py` cover the PR overview and re
 On `develop` a burst of merges can replace waiting light runs without interrupting the running ones or serializing merges.
 The release PR takes both results from its current head.
 
-The input `extended` of both light workflows stays accepted and has no effect: every light job has its 10 minutes already.
+The input `extended` of both light workflows stays accepted and has no effect: the safety net of every light job is 10 minutes already.
 A timeout must be investigated and leaves the check unsatisfied.
 The manual workflow `heavy-results.yml` is the entry point for the heavy suites including E2E; neither it nor the heavy results check runs automatically.
 

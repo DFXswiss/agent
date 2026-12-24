@@ -85,9 +85,10 @@ jobs:
       checks: read
       contents: read
       statuses: write
-    # Every light job has 10 minutes on every event, the owner's limit for light checks (CONTRIBUTING.md, "Default CI
-    # budget", tests/platform/test_ci_budget.py); every run does the same work, about 1.5 minutes, so no healthy run
-    # ends at the limit. The input `extended` stays accepted and has no effect.
+    # A safety net against a hung job, never the budget: the default CI budget of CONTRIBUTING.md counts the measured
+    # running time of all automatic jobs of an event, at most 10 runner-minutes in total
+    # (tests/platform/test_ci_budget.py). Every run does the same work, at most 109 s measured, so no healthy run ends
+    # at this limit. The input `extended` stays accepted and has no effect.
     timeout-minutes: 10
     steps:
       - name: The event, branch and head are the ones this job may run for

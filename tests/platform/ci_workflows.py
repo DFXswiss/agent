@@ -78,7 +78,8 @@ NONE = "—"
 # runs are manual starts, not the runs inside its callers, so the mean is no limit and no estimate of one run.
 # A sample shows the work and the limits of its day. The two of platform-static.yml above 120 s (127 s and 129 s) were
 # measured before ADR-1998 (2026-12-22) and before its limit was 2 minutes on every event (the amendment of 2026-12-24),
-# so they are no evidence about that limit; since the later amendment of 2026-12-24 every light job has 10 minutes.
+# so they are no evidence about that limit; since the amendment on runners of their own the limit of every light job is
+# 10 minutes, a safety net against a hung job, and tests/platform/test_ci_budget.py holds the budget by measurement.
 CUTOFF = "2026-12-17T22:14:17Z"
 SAMPLES: dict[str, tuple[tuple[int, str, int], ...]] = {
     "auto-release-pr.yaml": (

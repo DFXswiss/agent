@@ -230,8 +230,8 @@ STAY = {
 RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
 """The step of the job `check` that runs the consistency tests of each suite."""
 PARTS = {"platform": "platform tests", "web": "web checks", "build": "release build"}
-"""The parts of platform-pr-check, each a job on a runner of its own (ADR-1998, amendment of 2026-12-24 on the time
-limits), by ID and name; the job `check` after them is the required check."""
+"""The parts of platform-pr-check, each a job on a runner of its own (ADR-1998, amendment on runners of their own), by
+ID and name; the job `check` after them is the required check."""
 STEPS = {
     "platform": "The fast consistency tests of the platform",
     "web": "The static checks of the web client and the E2E harness",
@@ -778,7 +778,8 @@ def test_both_parts_decide_alike_and_every_later_step_follows_the_decision() -> 
 
 def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() -> None:
     """The results reach the script only through env, the job starts after every part in every run of the light
-    checks (`always()`, so it never stands skipped), and its steps are the head check, the verdict and the status."""
+    checks (`always()`, so it never stands skipped), and its steps are the head check, the verdict, the comparison with
+    the run's share of the CI budget (tests/platform/test_ci_budget.py) and the status."""
     job = pr_job("check")
     assert job["needs"] == list(PARTS)
     assert job["if"].startswith("always() && (")
@@ -786,6 +787,7 @@ def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() 
     assert [step.get("name") for step in steps] == [
         "The event, branch and head are the ones this job may run for",
         VERDICT,
+        "The running time of this run against its share of the CI budget",
         "Report the result of the dispatched run as a commit status",
     ]
     assert steps[1]["env"] == {
@@ -987,8 +989,9 @@ def test_the_planned_platform_tests_stay_below_the_limit_of_the_job() -> None:
 
 
 def test_the_light_job_stays_light() -> None:
-    """Every job of the light check keeps the limit of a light check, 10 minutes on every event (CONTRIBUTING.md,
-    "Default CI budget", tests/platform/test_ci_budget.py), and none calls another script of the repository."""
+    """Every job of the light check keeps its safety net of 10 minutes against a hung job on every event, which is no
+    budget (CONTRIBUTING.md, "Default CI budget", tests/platform/test_ci_budget.py), and none calls another script of
+    the repository."""
     jobs = [pr_job(name) for name in (*PARTS, "check")]
     assert all(job["timeout-minutes"] == 10 for job in jobs)
     scripts = {

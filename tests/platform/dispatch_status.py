@@ -130,7 +130,7 @@ exit 1
 """
 """The script of the two status steps of each light workflow (#2526): the description says what is happening. The times
 start at the earliest start of the attempt's jobs that ran, since the result of platform-pr-check is posted by its last
-job `check`, which starts after the parts (ADR-1998, amendment of 2026-12-24 on the time limits). `pending` reads
+job `check`, which starts after the parts (ADR-1998, amendment on runners of their own). `pending` reads
 `running since HH:MM UTC` and adds `usually about N min`, the median of the last ten successful dispatched runs of the
 workflow, rounded, at least 1 (the workflow's file from `GITHUB_WORKFLOW_REF` up to its first `@`, so a branch name with
 `@` keeps it); `success` reads `passed in M:SS`; without a read start both say only `running` or `passed`, never a time

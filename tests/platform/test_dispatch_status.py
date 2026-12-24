@@ -45,8 +45,8 @@ JOBS = {
 """The jobs of every workflow this change touches: the statuses are steps of the existing jobs, except the job
 `cancelled` after the aggregator of a suite (ADR-2111, amendment of 2026-12-23), one short job of a heavy suite, which
 only a person starts (CONTRIBUTING.md, "Default CI budget"). platform-pr-check runs its parts on runners of their own
-and posts its one status from its first part (`pending`) and its last job `check` (the result) (ADR-1998, amendment of
-2026-12-24 on the time limits)."""
+and posts its one status from its first part (`pending`) and its last job `check` (the result) (ADR-1998, amendment on
+runners of their own)."""
 
 
 def load(name: str) -> dict[Any, Any]:

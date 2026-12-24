@@ -55,9 +55,10 @@ LIGHT_JOBS = frozenset(
         ("platform-pr-check.yml", "check"),
     }
 )
-"""Light jobs: format, lint, types, build, unit tests without services; each under 10 minutes on its own runner. The
-parts `platform`, `web` and `build` of platform-pr-check and its required job `check` after them (ADR-1998, amendment
-of 2026-12-24 on the time limits)."""
+"""Light jobs: format, lint, types, build, unit tests without services, each on its own runner, all automatic jobs of
+an event within the default CI budget of 10 runner-minutes in total (tests/platform/test_ci_budget.py). The parts
+`platform`, `web` and `build` of platform-pr-check and its required job `check` after them (ADR-1998, amendment on
+runners of their own)."""
 LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
 HEAVY_SUITES = frozenset({"test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"})
 """The heavy suites a person starts by hand on a branch; a newer commit of a feature branch cancels them as well, a
@@ -6978,8 +6979,8 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # (`NEED_CONDITION`).
 
 PARTS_JOBS = {"platform": "platform tests", "web": "web checks", "build": "release build"}
-"""The parts of platform-pr-check, each a job on a runner of its own with 10 minutes on every event (ADR-1998,
-amendment of 2026-12-24 on the time limits), by ID and name; the job `check` after them is the required check."""
+"""The parts of platform-pr-check, each a job on a runner of its own with a safety net of 10 minutes against a hung job
+(ADR-1998, amendment on runners of their own), by ID and name; the job `check` after them is the required check."""
 BUILD_STEP = "The check of the launcher and the release build checks of the web client"
 """The step of the part `build`: the launcher check, then the release build checks, both shell functions of its script
 (`_part`) after the merge base and its comparison; tests/platform/test_light_consistency.py runs the step with

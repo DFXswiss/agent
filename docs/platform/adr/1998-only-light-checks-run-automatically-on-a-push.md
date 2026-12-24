@@ -16,7 +16,7 @@ Every sentence below on the release suites or on a required run at the release h
   The push run of `check` keeps the JSON, Markdown and platform consistency checks and sets up no Node.
   The default CI budget of 10 runner-minutes per push stays unchanged, and `static` keeps 3 minutes on every long-lived branch.
   Changed by the amendment of 2026-12-24 on the job limits (below): `static` has 2 minutes on every event, and the push run of `check` has the minute.
-  Changed by the amendment of 2026-12-24 on runners of their own (below): the parts of `platform-pr-check` run as jobs on runners of their own, and every light job has 10 minutes on every event.
+  Changed by the amendment of 2026-12-24 on runners of their own (below): the parts of `platform-pr-check` run as jobs on runners of their own, every light job has a time limit of 10 minutes as a safety net against a hung job, and the default CI budget of 10 runner-minutes in total per push or pull request update is held by the measured running time of all automatic jobs (`tests/platform/test_ci_budget.py`).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -312,19 +312,20 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 - Another worker count or distribution mode: not done, because its effect cannot be measured outside GitHub's runner.
 - A package cache of the whole environment instead of the install: not done without the step times of a push run, which are not measured.
 
-## Amendment of 2026-12-24: the parts of the light check run on runners of their own, with 10 minutes each
+## Amendment of 2026-12-24: the parts of the light check run on runners of their own, within the 10-runner-minute budget
 
 ### Context
 
 - Green runs of `platform-pr-check` took 237 to 457 s, and at least three healthy runs were cut off at the limit: run 51580358544 at 430 s, the run for `c590b7b4` at 431 s, and run 51592347768 on #2581 at 490 s with `extended`, where the 19063 platform tests had passed in 286 s, the web part in 334 s and the launcher check in 88 s, and only the release build of the web client was unfinished.
 - The limits were 7 minutes, 8 with `extended`, and 6 and 5 on a push; the parts competed for the processor of one runner.
 - The longest parts measured: the platform tests 321 s (run 51580358544), the web part 334 s (run 51592347768), the launcher check 120 s and the release build checks 111 s (run 51547383463).
+- The job limits were the allocations of the default CI budget, so a job limit was at once the budget and the point where a healthy run was cut off.
 
-### Owner decision of 2026-12-24
+### Owner decision
 
-- In the owner's words: "No risk from a time limit is allowed, a healthy head must never end cancelled by the limit of a light check."
-- The owner's CI concept allows at most 10 minutes for a light check.
-- This supersedes the default CI budget of 10 runner-minutes per push and the limits of decision 6 and of the amendments above.
+- In the owner's words: "kein zeitlimit risiko erlaubt!!!" (no risk from a time limit is allowed).
+- The default CI budget stays as it is: all automatic CI of one push or one pull request update uses at most 10 runner-minutes in total, the running time of every job of every workflow summed (CONTRIBUTING.md, "Default CI budget").
+- So the budget is held by the measured running time of the jobs, and the time limit of a job is no longer an allocation of the budget.
 
 ### Decision
 
@@ -337,19 +338,27 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
    `.github/pr-guard.json`, the rulesets of `staging` and `main`, the hub and the gate `ci-after-review-1.yml` read the job `check` as before; the names of the parts are no required check and start neither with `check` nor with `static` ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md) decision 6).
    `tests/platform/test_develop_merge_gate.py` holds that no job of a light workflow stands skipped on a push to `develop`, `staging` or `main` or on a dispatch on `staging`.
 3. The commit status of a dispatched run stays one, `platform-pr-check / check (workflow_dispatch)`: the part `platform` posts `pending` in its second step, and the job `check` posts the result last (ADR-2111, amendment below).
-4. Every light job, the three parts, `check` and `static` of `platform-static.yml`, has 10 minutes on every event; the input `extended` stays accepted and has no effect.
-5. Each part says its time in its last step and warns when it took more than 7 minutes; `tests/platform/test_ci_budget.py` holds that no light job has a limit under 10 minutes and names the measured longest time of each part, each under 7 minutes.
-6. The concurrency group of the workflow stays, so a newer commit cancels every job of the run; a run holds at most three runners at once, of the organization's 20 concurrent jobs.
+4. Every light job, the three parts, `check` and `static` of `platform-static.yml`, has `timeout-minutes: 10` on every event.
+   This limit is a safety net against a hung job and never the budget: it is set so far above the longest measured healthy run of every job that no healthy run is cancelled by it.
+   The input `extended` stays accepted and has no effect.
+5. The budget is held by measurement: `tests/platform/test_ci_budget.py` names every automatic job of every automatic workflow per event with its longest measured running time and its run, sums each event and fails above 600 s; a second test checks that the list names exactly the automatic jobs the workflow files run for that event.
+   The measured sums: a pull request update 590 s (the dispatch of the gate 13 s, the four jobs of `platform-pr-check` 471 s in run 51618189195, `static` 106 s in run 51635833622), a push to `develop` 446 s, to `staging` 464 s and to `main` 294 s; on a push the two parts without work count 15 s each, an estimate until a push run after the merge measures them.
+6. The job `check` sums the running time of every job of its attempt so far and warns when the sum exceeds the run's share of the budget: 600 s less the longest measured other automatic work of its event and a margin of 60 s, 420 s for a dispatch and the merge queue and 360 s for a push; `tests/platform/test_ci_budget.py` derives both figures from its measurements.
+   Each part also says its time in its last step and warns above 7 minutes, long before its safety net.
+7. The concurrency group of the workflow stays, so a newer commit cancels every job of the run; a run holds at most three runners at once, of the organization's 20 concurrent jobs.
+8. A total above the budget is no reason to raise a figure: work beyond it moves to the manual suites, as CONTRIBUTING.md says.
 
 ### Consequences
 
-- The longest part, the web part, took 334 s on a runner it shared; on its own runner it has 600 s, so a healthy head no longer ends at the limit.
+- The longest part, the web part, took 334 s on a runner it shared; on its own runner its safety net of 600 s lies far above it, so a healthy head no longer ends at the limit.
 - A dispatched run costs up to four jobs instead of one: each part sets up Python, and `web` and `build` set up Node; the runner time per run grows, the wall time shrinks.
+  The sum of all automatic jobs of a pull request update, 590 s at the longest measured times, stays within the 600 s of the budget, with little room: a part that grows shows in the warning of the job `check` and in `tests/platform/test_ci_budget.py`.
 - A push run costs two more jobs of a few seconds each: `web` and `build` start, decide that the run does not need their work and end without a checkout or a setup.
 - A part that fails no longer hides the others: each job shows its own result, and the status names the part that failed (`failed: web checks`).
 
 ### Alternatives
 
-- Raise the limit of the one job: the parts would still compete for one runner, and the owner allows at most 10 minutes.
+- Raise the limit of the one job: the parts would still compete for one runner, and a healthy run could still reach the limit.
+- A budget per job instead of the total: not done; the default CI budget counts the runner time of all automatic jobs of an event, and a limit per job says nothing about that sum.
 - More than three parts: the organization has 20 concurrent jobs, and every dispatched run would hold more of them.
 - A matrix job: its check runs would carry `check (...)` names that the hub's `check_matches` does not take for `check`, and a skipped entry would not show which part it is.
