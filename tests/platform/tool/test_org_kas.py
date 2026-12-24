@@ -1479,9 +1479,9 @@ def test_switched_off_the_tool_behaves_as_before(hub: Hub, monkeypatch: pytest.M
     orgkas.mark_own(cast(Any, alice), listed)
     assert listed == [{"kind": "kas", "status": "verified", "login": KAS_LOGIN}]
     for command in (orgkas.show, orgkas.reveal, orgkas.move, orgkas.delete):
-        with pytest.raises(PlatformError) as off:
+        with pytest.raises(PlatformError) as refused_off:
             command(cast(Any, alice), _args())
-        assert off.value.fields["reason"] == "org_kas_off"
+        assert refused_off.value.fields["reason"] == "org_kas_off"
     dry = SimpleNamespace(id=None, all_missing=True, dry_run=True, wait=0, device=None, org=hub.org)
     with pytest.raises(PlatformError) as named:
         kas_mailbox.from_kas(cast(Any, alice), dry, cast(Any, None))

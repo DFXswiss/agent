@@ -4,9 +4,9 @@ The KAS login of the mail provider belongs to the organization, not to a person:
 record sealed under its credential key, which every active admin reads (and the admins' agents, ADR-1892). While the
 hub's switches `org_kas` and `org_subscriptions` are both on (`features` of `GET /v1/config`; a hub without a field
 counts it as off, a malformed field is `response_invalid` before any owner is chosen, `org_kas_on`; "the switch" below
-means both), the commands below address that record; while it is off, `credentials set-kas` stores the user's own record exactly as
-before, and the other commands and `set-kas --org` answer `hub_refused` with `org_kas_off`. Whatever the switch says,
-the subscription commands name an organization's record under an epoch above every one the caller holds
+means both), the commands below address that record; while it is off, `credentials set-kas` stores the user's own
+record exactly as before, and the other commands and `set-kas --org` answer `hub_refused` with `org_kas_off`. Whatever
+the switch says, the subscription commands name an organization's record under an epoch above every one the caller holds
 `org_key_missing`, and the `next` of `not_in_session` names the refusals of this module; with the switch off,
 `set-kas` reads the switch after the login is found valid (an invalid one keeps its answer of before), so a failure of
 that read is its answer - the changes of existing answers (`agent_platform.orgsubs`, module docstring).

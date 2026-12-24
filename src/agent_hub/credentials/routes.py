@@ -96,13 +96,13 @@ organization's KAS login is on exactly while both switches `org_kas` and `org_su
 admins the organization's key) are on (`org_kas_on`); with either off everything is as with `org_kas` off. While it is
 on, the KAS login is the organization's (`agent_hub.credentials.orgkas`): the routes `/v1/orgs/{org}/kas` serve every
 active admin of the organization (`404 not_found` for anybody else, an unknown or malformed organization, and while it
-is off), and a user's `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned` - a user's record from before stays readable,
-deletable and rotated with the user's `CK` until its owner moves it (`POST /v1/orgs/{org}/kas/move`). The reveal route
-admits only the person's own identity, never an agent with its own identity or one paired to a session (`403
-forbidden` with reason `human_only`, the rule of `vnc.human_only`). A write, delete or move by the caller's agent
-writes the account notification `credential_changed` (target `kas`); the organization's record notes no change for any
-device, since no device reads it (the device routes serve an organization only its records of
-`records.ORG_PRIMARY_KINDS`).
+is off), and a user's `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned` - a user's record from
+before stays readable, deletable and rotated with the user's `CK` until its owner moves it (`POST
+/v1/orgs/{org}/kas/move`). The reveal route admits only the person's own identity, never an agent with its own
+identity or one paired to a session (`403 forbidden` with reason `human_only`, the rule of `vnc.human_only`). A write,
+delete or move by the caller's agent writes the account notification `credential_changed` (target `kas`); the
+organization's record notes no change for any device, since no device reads it (the device routes serve an
+organization only its records of `records.ORG_PRIMARY_KINDS`).
 """
 
 from __future__ import annotations
