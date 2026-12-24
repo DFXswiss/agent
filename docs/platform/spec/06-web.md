@@ -5854,7 +5854,7 @@ The parts are `web/src/ui/screens/task/work/AutomationField.tsx` and `RuleRunsSc
   The person an open offer was made to - for an offer made to nobody, whoever may write the task - gets "Start an agent" and "Dismiss"; everybody else reads the offer only, and the hub judges every answer again.
   "Start an agent" opens the start form of the task page's "Start agent", its prompt preset with the task's title and description and editable; "Start agent" starts the agent first and answers the offer `taken` only after that (`POST /v1/tasks/{task}/offers/{offer}/answer`), so no offer reads as taken without an agent started there.
   A start that fails leaves the offer open and the form as it was, with the reason in words; an answer that fails after the start offers "Answer as taken again" and never a second start.
-  Where an agent already works on the task (the hub does not offer `start_agent`), only "Dismiss" is offered and the section says why.
+  Where the hub does not offer `start_agent` on the task, only "Dismiss" is offered and the section says that no agent can be started on the task now.
   "Dismiss" answers `dismissed` at once, without a confirmation: the offer is the rule's suggestion, and nothing on the task changes with it.
   A refusal is said in words - answered or lapsed meanwhile, not this reader's to answer, no longer there, or the reason of a failure - and the section is read again, since the offer changed meanwhile.
 - **The reads.**

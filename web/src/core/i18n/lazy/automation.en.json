@@ -197,7 +197,7 @@
   "task.person.unknown": "someone",
   "task.offer.to": "Offered to: {person}.",
   "task.offer.to-writers": "Offered to whoever may write this task.",
-  "task.offer.has-agent": "An agent already works on this task, so only \"Dismiss\" is offered.",
+  "task.offer.has-agent": "An agent cannot be started on this task now, so only \"Dismiss\" is offered.",
   "task.offer.start": "Start an agent",
   "task.offer.dismiss": "Dismiss",
   "task.offer.prompt": "Prompt for the agent",

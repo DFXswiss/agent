@@ -154,9 +154,9 @@ test('the offer and the runs of the rules on a task, the offer dismissed, the fu
   await expect(section.getByTestId('task.automation.offer.dismiss')).toBeVisible();
   const runs = section.getByTestId('task.automation.run');
   await expect(runs.first()).toBeVisible();
-  await expect(section.getByTestId('task.automation.run.rule').filter({ hasText: 'Close finished stories' })).toHaveCount(
-    1,
-  );
+  await expect(
+    section.getByTestId('task.automation.run.rule').filter({ hasText: 'Close finished stories' }),
+  ).toHaveCount(1);
   await checks(page);
   await picture(page, info, '01-task-automation', section);
 
@@ -171,7 +171,7 @@ test('the offer and the runs of the rules on a task, the offer dismissed, the fu
     await section.getByTestId('task.automation.offer.cancel').click();
     await expect(start).toBeFocused();
   } else {
-    // an agent already works on the task: only "Dismiss", with the reason
+    // the hub offers no start of an agent on the task (the suite's hub has no device): only "Dismiss", with the reason
     await expect(section.getByTestId('task.automation.offer.has-agent')).toBeVisible();
   }
 

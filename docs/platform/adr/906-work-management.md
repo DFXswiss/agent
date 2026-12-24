@@ -3517,7 +3517,7 @@ of work management").
      An open offer is always the newest (a rule makes an offer only while none is open on the task), so the section reads one offer (`limit=1`) and shows an answered or lapsed one as one line; the earlier offers stay the agent tool's.
   2. **"Taken" only after an agent was started** (the coordinator's decision 3 above).
      "Start an agent" opens the start form of the task page's "Start agent" (`startPrompt`, `startAgent`), starts the agent, and answers `taken` only after that; a failed start leaves the offer open, and a failed answer after the start offers "Answer as taken again", never a second start.
-     Where the hub does not offer `start_agent` (an agent already works on the task), only "Dismiss" is offered, with the reason in a sentence.
+     Where the hub does not offer `start_agent` (an agent works on the task, or none can be started there now), only "Dismiss" is offered, with a sentence that no agent can be started on the task now; the page does not guess which of the hub's reasons holds.
   3. **"Dismiss" asks nothing first.**
      It changes nothing on the task, only the state of the offer, so it is no destructive action of C13 and gets no confirmation.
   4. **The person the offer was made to answers it**: an offer made to nobody is answered by whoever may write the task, and every other reader reads it; the hub judges each answer again and a refusal is said in words with a read of the section.

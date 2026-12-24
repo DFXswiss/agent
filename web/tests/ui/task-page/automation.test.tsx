@@ -274,14 +274,14 @@ describe('the automation of a task on its page', () => {
     expect(screen.queryByTestId('task.automation.offer.dismiss')).toBeNull();
   });
 
-  it('offers only "Dismiss" where an agent already works on the task, and says why', async () => {
+  it('offers only "Dismiss" where the hub offers no start of an agent, and says why', async () => {
     const { t, row } = await world({ actions: [] });
     hub(t, { offer: offer({ offered_to: t.me.id }), runs: [run(0)] });
     mount(t, row);
     await screen.findByTestId('task.automation.offer.dismiss');
     expect(screen.queryByTestId('task.automation.offer.start')).toBeNull();
     expect(screen.getByTestId('task.automation.offer.has-agent')).toHaveTextContent(
-      'An agent already works on this task, so only "Dismiss" is offered.',
+      'An agent cannot be started on this task now, so only "Dismiss" is offered.',
     );
   });
 

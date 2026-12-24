@@ -7,9 +7,9 @@
 //   (an offer to nobody: any writer) gets "Start an agent" and "Dismiss". "Start an agent" opens the start form of the
 //   task page's "Start agent" (the prompt preset with the title and the description, editable): the agent is started
 //   first and the offer answered `taken` only after that (decision 3 of the coordinator for WM-15b and WM-15c, ADR-906
-//   "Built by WM-15a"), so no offer is taken without an agent started there. Where an agent already works on the task
-//   (the hub's `start_agent` is not offered), only "Dismiss" is offered and the section says why. An answered or lapsed
-//   offer is one line: who took or dismissed it, or that it lapsed.
+//   "Built by WM-15a"), so no offer is taken without an agent started there. Where the hub does not offer `start_agent`
+//   on the task, only "Dismiss" is offered and the section says that no agent can be started there now. An answered or
+//   lapsed offer is one line: who took or dismissed it, or that it lapsed.
 // - **The runs**: the newest `TASK_RUNS_SHOWN` runs of every rule on the task, newest first, each with its rule by name
 //   (a link to the rule's page), its outcome in words, its step in a chain and its time; "Show all runs on this task"
 //   leads to the full list (`RuleRunsScreen.tsx`, calm pages C3 and C4) where the hub names a further page - it names no
@@ -245,7 +245,7 @@ function RunsPart({
 export function RunLine({ org, run, name }: { readonly org: string; readonly run: Run; readonly name: string }) {
   const { t } = useI18n();
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm">
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
       <Link to={rulePagePath(org, run.rule)} className={LINK} data-testid="task.automation.run.rule">
         {t('automation.task.run.rule', { name })}
       </Link>

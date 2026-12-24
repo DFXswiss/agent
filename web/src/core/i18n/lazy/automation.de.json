@@ -197,7 +197,7 @@
   "task.person.unknown": "jemandem",
   "task.offer.to": "Angeboten an: {person}.",
   "task.offer.to-writers": "Angeboten an alle, die diesen Task schreiben dürfen.",
-  "task.offer.has-agent": "An diesem Task arbeitet schon ein Agent, darum wird nur \"Verwerfen\" angeboten.",
+  "task.offer.has-agent": "Auf diesem Task kann jetzt kein Agent gestartet werden, darum wird nur \"Verwerfen\" angeboten.",
   "task.offer.start": "Einen Agenten starten",
   "task.offer.dismiss": "Verwerfen",
   "task.offer.prompt": "Prompt für den Agenten",
