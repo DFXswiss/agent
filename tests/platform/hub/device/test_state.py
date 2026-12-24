@@ -59,7 +59,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
         "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
-        # pull-request-records.md: the other switches of the session rules (every feature on)
+        # pull-request-records.md: the other switches of the session rules, `records_decide` also the device's reads
+        # of the review records (every feature on)
         "pull_records": True,
         "task_todos": True,
         "records_decide": True,
