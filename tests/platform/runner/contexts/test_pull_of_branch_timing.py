@@ -9,7 +9,7 @@ measured task's branch, used for a pull request that was closed and again for a 
 
 Measured, `ROUNDS` times: the one statement of `pull_of_branch` that names the new pull request, each call at most
 `BOUND_MS`. The plan reads the newest observation of each candidate by the two indexes of runner migration
-`20261224090004_operation_pull_state`. Marked `timing`: CI runs it without coverage tracing."""
+`20261224090005_operation_pull_state`. Marked `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
