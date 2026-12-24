@@ -726,6 +726,11 @@ In this repository:
 - A pull request into `develop` is held only for the rows of what it touches, the release `staging` -> `main` for all rows of both lists within the last 72 hours, without any deduction.
   The release pull request `develop` -> `staging` waits for no result.
 - Only the pull requests that create the two lists may enter rows without a value.
+- An endpoint is touched when the pull request changes its handler or code this handler calls directly (one level); further levels do not count.
+- A test run is touched when the pull request changes one of its test files or code of the topic the run belongs to by its definition; imports across topics do not count.
+- Central files (configuration, shared helpers, dependencies, the database layer) touch no list by themselves: a check names them in its report as a hint and turns nothing red for them.
+  What they trigger elsewhere is caught by the release `staging` -> `main`, which needs all rows renewed within 72 hours.
+- The touched runs run before Review 1, with `test.run` of the platform in a test VM, singly, never on a GitHub runner; so "no CI before Review 1" stays unbroken.
 
 What the checks enforce today: the release gate judges the results of the heavy tests.
 It does not judge the response times yet, and no light check compares the rows with what a pull request touches yet; until they do, the author and both reviews see to it.

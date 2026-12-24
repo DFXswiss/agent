@@ -176,7 +176,13 @@ It covers two lists: the results of the heavy tests (`docs/platform/test-results
 2. It is red when the row of a touched endpoint or test was not renewed in it, or when a touched test failed.
 3. What it does not touch does not concern it, even when that row is old, empty or failed.
 4. It never needs a whole suite.
-5. The order: the code is finished, what it touches is measured and run singly with `test.run`, the rows are entered, the head is pushed, and then come Review 1 and the light checks of that head.
+   What "touched" means is the owner's decision of the same day, because tracing every import made most pull requests of another repository touch nearly every endpoint, a whole suite through the back door:
+   - An endpoint is touched when the pull request changes its handler or code this handler calls directly (one level); further levels do not count.
+   - A test run is touched when the pull request changes one of its test files or code of the topic the run belongs to by its definition; imports across topics do not count.
+   - Central files (configuration, shared helpers, dependencies, the database layer) touch no list by themselves: the check names them in its report as a hint and turns nothing red for them.
+     What they trigger elsewhere is caught by points 6 to 8.
+5. The order: the code is finished, what it touches is measured and run singly with `test.run` in a test VM, never on a GitHub runner, the rows are entered, the head is pushed, and then come Review 1 and the light checks of that head.
+   So "no CI before Review 1" ([ADR-902](902-no-ci-before-review-1.md)) stays unbroken.
 
 **The release `staging` -> `main`**
 
@@ -202,6 +208,6 @@ It covers two lists: the results of the heavy tests (`docs/platform/test-results
     The gap of point 14 above stays: a green status ends with the next judgement, not with the hour.
 14. Not built yet, each in a pull request of its own:
     - the release gate does not judge the response times;
-    - no light check enforces point 2, so until then the author and both reviews see to it;
+    - no light check enforces point 2, so until then the author and both reviews see to it; before it is merged, the rows each of the last about 80 merges into `develop` touches are counted, and the cut is too coarse when an ordinary pull request touches more than about 10;
     - no command runs only what is due: `scripts/heavy_results_check.py` names it, and `heavy-results.yml` runs all suites at once;
     - `scripts/last_test_results.py` takes a row `job::` only from the complete list of jobs of a run of `heavy-results`.
