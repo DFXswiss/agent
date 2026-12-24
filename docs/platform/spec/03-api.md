@@ -3015,6 +3015,7 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
 - Endpoint: `DELETE /v1/me/credentials/{kind}`
   - Right: user
   - Request → Response: → `{}`; the live row is deleted, its metadata stays in `row_history` without `ct` (E-66); hint `credentials` to all eligible devices (they purge caches); for `telegram_bot` the row of `hub.telegram_bot_use` is not deleted but marked `removed_at` and unclaimed (E-66, ADR-706)
+    `openai_subscription` while the caller has an active `program.login` is `409 conflict` with `detail.reason` `in_use` and nothing is deleted (ADR-1882 as amended, the trigger `credential_login_open`); the request ends within its 15 minutes, then the deletion is repeated
 - Endpoint: `GET /v1/me/telegram` **(ADR-706)**
   - Right: user
   - Request → Response: → `{telegram: null | {bot_id, state, state_at, refused, blocked}}`: the status of the user's Telegram bot of the hosted orchestrator as the device reports it (`state` `unchecked` until a device reports and again after a new record version of the same bot written through `PUT /v1/me/credentials/telegram_bot` or the device write of a link - a `CK` rotation (`records.rotate`)

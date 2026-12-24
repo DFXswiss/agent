@@ -365,6 +365,11 @@ It must work in production as it is now, without the relay.
    Two writes of one request are serialized by the owner's lock (`records.lock_owner`), which each takes before any other lock, and the primary key refuses a second binding anyway.
    The request is read without a lock, as before #2325; a move takes the same owner's lock (`orgowned._lock_owners`), so a write that read its request active commits before any move of that login, and a write that starts after a move finds its request ended.
    A binding in `hub.device_request.credential_id`, written by the hub of #2325 or by the previous hub code during the roll-out or after a rollback, is copied by the migration and honoured as well; the column stays.
+   After a rollback the previous hub code reads the binding from that column alone, so the slot a request wrote stays filled while the request is active.
+   The trigger `credential_login_open` (migration `20261224011451_credential_login_open`) refuses deleting an `openai_subscription` record while its owner has an active `program.login`, for every writer, and the hub answers `409 conflict` with the reason `in_use` (`records.delete_record`).
+   It reads the owner's active login requests by the partial index `device_request_program_login_open` without a lock, so a deletion waits for nothing a request's transition holds.
+   It exempts a backup restore and the release of an unfinished registration, which deletes the owner's credential key before the records (`auth.jobs.USER_ROWS`), so no later write of that owner is verified.
+   No other path empties the slot while a request is active: a move is held by `subscription_transfer_item_login_open`, a rotation updates every record in place, `delete_identity` serves the kinds with further records only, and the organization's record has no deletion.
    The reading of the family's quota stays as decided on 2026-12-22 (variant B, `usage.polling.reads_family`) for every owner of the family, a person or an organization: this decision does not touch it.
 4. **The move without a new login.**
    `agent-platform subscriptions transfer --org <org_id> --program [--dry-run]` moves the person's one primary record of the kind to the organization's one primary record of it, by the job of ADR-1892 section 4 (`subscriptions.orgowned.PROGRAM_KINDS`).
