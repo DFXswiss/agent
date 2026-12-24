@@ -824,7 +824,8 @@ def test_a_refresh_that_raised_after_one_that_returned_keeps_no_slot(rig: Rig, m
 
             monkeypatch.setattr(reconcile_wraps, "sync_wraps", unsure)
             await inbox.pull_all()
-            assert inbox.asked is not None  # the refresh returned
+            earlier = inbox.asked
+            assert earlier is not None  # the refresh returned
             assert inbox.missing == {}  # its only slot was left for later
             profile = seal(spec, "alice", "org.profile", scope="org", label="o2", epoch=2, body={"name": "n"})
             world.add_event(spec.org, 1, profile)
