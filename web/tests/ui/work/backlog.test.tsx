@@ -228,6 +228,56 @@ describe('the backlog of a topic', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('shows the first sprint, one further sprint by its choice and the first three tasks of a sprint (C2)', async () => {
+    const w = await backlogWorld();
+    const [D, E] = ['0190f000-0000-7000-8000-0000000000a4', '0190f000-0000-7000-8000-0000000000a5'];
+    w.rows[D] = task(w.t, D, { issue_type: 'task', status: 'todo' }, 'Payout');
+    w.rows[E] = task(w.t, E, { issue_type: 'task', status: 'todo' }, 'Ledger');
+    const further = [3, 4, 5].map((number) => `0190f000-0000-7000-8000-00000000c00${number}`);
+    const [, S4, S5] = further as [string, string, string];
+    w.sprints = [
+      { id: S1, number: 1, state: 'active' },
+      { id: S2, number: 2, state: 'planned' },
+      ...further.map((id, at) => ({ id, number: at + 3, state: 'planned' as const })),
+    ];
+    w.parts[S1] = { ids: [A, B, C, D, E], count: 6 };
+    w.parts.backlog = { ids: [] };
+    await opened(w);
+    // the first sprint and one further sprint, never all twenty headings; the first three tasks of a sprint
+    expect(screen.getAllByTestId('backlog.part').map((entry) => entry.dataset.part)).toEqual([S1, S2, 'backlog']);
+    expect(tasks(S1)).toEqual([A, B, C]);
+    expect(within(part(S1)).getByTestId('backlog.part.all')).toHaveTextContent('Show all 6');
+    const choice = screen.getByTestId('backlog.further.choice');
+    expect(choice).toHaveAccessibleName('Further sprints (4)');
+    expect(within(choice).getAllByRole('option').map((entry) => entry.textContent)).toEqual([
+      'Sprint 2 (Planned)',
+      'Sprint 3 (Planned)',
+      'Sprint 4 (Planned)',
+      'Sprint 5 (Planned)',
+    ]);
+    expect(choice).toHaveValue(S2);
+    // another one chosen: it shows open, with its acts
+    fireEvent.change(choice, { target: { value: S4 } });
+    expect(screen.getAllByTestId('backlog.part').map((entry) => entry.dataset.part)).toEqual([S1, S4, 'backlog']);
+    expect(within(part(S4)).getByTestId('backlog.sprint.toggle')).toHaveAttribute('aria-expanded', 'true');
+    expect(within(part(S4)).getByTestId('backlog.sprint.archive')).toBeInTheDocument();
+    // a task moved into a sprint the page does not show: that sprint shows, with the task at its drop place
+    w.t.client.on(`PUT /v1/tasks/${A}/fields`, () => {
+      w.parts[S1] = { ids: [B, C, D, E], count: 5 };
+      w.parts[S5] = { ids: [A] };
+      return { task: w.rows[A] };
+    });
+    fireEvent.click(within(item(A)).getByTestId('backlog.task.menu'));
+    fireEvent.click(
+      within(screen.getByTestId('backlog.task.menu.list'))
+        .getAllByTestId('backlog.task.menu.item')
+        .find((entry) => entry.dataset.target === S5)!,
+    );
+    await waitFor(() => expect(tasks(S5)).toEqual([A]));
+    expect(screen.getByTestId('backlog.further.choice')).toHaveValue(S5);
+    expect(tasks(S1)).toEqual([B, C, D]);
+  });
+
   it("leads to a part's full list where it holds more than it shows, and the list reads it page by page", async () => {
     const w = await backlogWorld();
     w.parts[S1] = { ids: [A], count: 7 };
