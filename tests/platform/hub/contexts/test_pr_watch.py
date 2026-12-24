@@ -511,6 +511,53 @@ def test_refused_tasks_ahead_take_no_place_of_the_bound(checkpoints: Checkpoints
     assert sorted(counted) == sorted([(entry[0], 1) for entry in refused] + [(task, 2)])
 
 
+def test_told_conflicts_and_held_task_rows_ahead_take_no_place_of_the_bound(checkpoints: Checkpoints) -> None:
+    """Gap of Review 1 at 3c4e9bf (ADR-2431 decision 7): `_conflict` starts nothing for a notice whose conflict a
+    session of the task was told of (the notice is dropped and answered `told`) nor for a task whose row another
+    transaction holds (`_task_free`, answered `waits`), so `_startable` refuses both before the report's locks.
+    `STARTS_PER_REPORT` such tasks ahead of a startable one take no place of the bound: the startable task starts in the
+    same report, the others start nothing, and the probe of the held rows never waits for them."""
+    desk = checkpoints.outbox.desk
+    checkpoints_wg[0] = str(desk.wg)
+    # the new session lands on the reporting device
+    desk.offline(desk.scene.other_device)
+    key = context.pr_link_key(WK)
+    linked = []
+    for number in range(700, 701 + hub_watch.STARTS_PER_REPORT):
+        task, session = checkpoints.outbox.session()
+        tag = context.pr_link_tag(key, "example-org/example-repo", number)
+        assert device_link(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))[0] == 200
+        linked.append((task, session, tag))
+    told, held_rows, (task, _session, tag) = linked[:3], linked[3:-1], linked[-1]
+    # a live session of each of the first tasks was told of the conflict, then the session ended
+    for _task, live, entry_tag in told:
+        told_item = item(tag=entry_tag, told_session_id=live)
+        assert report(checkpoints, told_item) == (200, {"items": [answer("told", tag=entry_tag)]})
+    for entry in linked:
+        state(checkpoints, entry[1], "stopped")
+    items = [item(tag=entry[2], notice=NOTICE) for entry in linked]
+    expected = [
+        *(answer("told", tag=entry[2]) for entry in told),
+        *(answer("waits", tag=entry[2]) for entry in held_rows),
+        answer("started", tag=tag),
+    ]
+    # another transaction holds the rows of the next tasks `FOR UPDATE` (a write of a task's rank) while the report runs
+    lock = "SELECT 1 FROM hub.task WHERE id = ANY(%s::uuid[]) FOR UPDATE"
+    assert _beside(checkpoints, lock, ([entry[0] for entry in held_rows],), *items) == (
+        True,
+        (200, {"items": expected}),
+    )
+    counted = desk.rows(
+        "SELECT task_id::text, count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND depth = 0"
+        " GROUP BY task_id",
+        [entry[0] for entry in linked],
+    )
+    assert sorted(counted) == sorted([(entry[0], 1) for entry in linked[:-1]] + [(task, 2)])
+    # the told notices are dropped, the held tasks' notices are not kept (the device reports them again), and the
+    # started task's notice waits for its new session
+    assert desk.rows("SELECT tag FROM hub.pr_link_notice") == [(tag,)]
+
+
 def test_a_resting_session_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:
     """Addendum of 2026-12-14 to ADR-076: the task's idle main session failed `agent_exited` after a device restart, so
     the task waits `idle`; a conflict of its pull request starts the task's next main session for the notice, so the

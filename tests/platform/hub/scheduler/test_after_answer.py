@@ -285,6 +285,47 @@ def test_attempts_the_worker_never_created_are_created_by_the_job(
     assert [len(mains(desk, task)) for task in tasks] == [2] * count
 
 
+def due_rows(desk: Desk) -> list[tuple[Any, ...]]:
+    """Every row of `hub.model_retry_due` with all its columns."""
+    return desk.rows("SELECT owner_id, written_at, done_at, writes FROM hub.model_retry_due ORDER BY owner_id")
+
+
+def test_the_worker_continues_nothing_for_an_owner_without_an_open_mark(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect of Review 1 at 3c4e9bf: the worker's `continue_later` for an owner whose mark is done - a second write
+    continued the rest and closed it before the worker ran - or who has no mark at all creates nothing and changes no
+    row: it answers 0, every task keeps its sessions, and the mark stays as it was."""
+    owner = UUID(desk.scene.writer.id)
+    context = desk.hub.app.state.hub
+    count = model_retry.IN_REQUEST + 2
+    tasks = [failed(desk)[0] for _ in range(count)]
+    # no mark: the owner's tasks wait for a write, and the worker creates none of their attempts
+    assert model_retry.continue_later(context, owner) == 0
+    scheduler_signals.wait()
+    assert [len(mains(desk, task)) for task in tasks] == [1] * count
+    assert due_rows(desk) == []
+    # the first write leaves two tasks and marks itself; its worker never runs
+    no_worker(monkeypatch)
+    desk.hub.clock.advance(1)
+    record = uuid7()
+    put_credential(desk, record, 1)
+    scheduler_signals.wait()
+    assert marks(desk) == [(str(owner), True, 0)]
+    # the second write continues the two and closes the mark before the worker runs
+    desk.hub.clock.advance(1)
+    put_credential(desk, record, 2)
+    scheduler_signals.wait()
+    assert all(continued(desk, task) for task in tasks)
+    assert marks(desk) == [(str(owner), False, 0)]
+    kept = due_rows(desk)
+    # the first write's worker runs now: the mark is done, so it creates nothing and changes nothing
+    assert model_retry.continue_later(context, owner) == 0
+    scheduler_signals.wait()
+    assert [len(mains(desk, task)) for task in tasks] == [2] * count
+    assert due_rows(desk) == kept
+
+
 @pytest.mark.parametrize("moved", ["rotation", "transfer"])
 def test_a_credential_change_that_is_no_write_starts_no_attempt(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, cursor: None, moved: str
