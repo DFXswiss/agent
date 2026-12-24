@@ -1,0 +1,17 @@
+# A link of the canceller chain of ci-cancel.yml (ADR-957, amendment of 2026-12-24): its one job holds the concurrency
+# group of platform-web.yml on the branch with `cancel-in-progress: true`, which cancels that target's older run, and
+# calls ci-cancel-platform-web-e2e.yml, the next link. A job that calls a workflow runs on no runner and lists no check of its own. It runs only when called.
+name: ci cancel platform-web
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  cancel:
+    name: platform-web
+    concurrency:
+      group: platform-web-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) || github.ref }}
+      cancel-in-progress: true
+    uses: ./.github/workflows/ci-cancel-platform-web-e2e.yml
