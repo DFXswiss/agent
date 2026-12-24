@@ -132,7 +132,7 @@ class Replay:
 @pytest.fixture
 def replay(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> Replay:
     """The pull requests of the replay (module docstring), the stand-in build and the phases of the pass."""
-    getattr(hubfacts, "_LOOKED", {}).clear()  # the measurement of what waits starts anew (`hubfacts.look`)
+    hubfacts.reset()  # the measurement of what waits starts anew (`hubfacts.look`)
     found = Replay(scene)
     _many(scene, FINISHED_OPEN + 2)
     # the hub's time after the seeded rows' times, so every change of the replay is later than them
@@ -226,7 +226,8 @@ def test_the_facts_of_a_pull_request_that_cannot_be_merged_age_later(replay: Rep
 def test_a_late_head_is_measured_and_named_as_an_error(replay: Replay, caplog: pytest.LogCaptureFixture) -> None:
     """A head whose change waits longer than `LATE_S` (here: three minutes, the reader held meanwhile) is named in an
     error of the reader's measurement (`look`), the gauges show how many wait and how long the oldest, and its build
-    counts as late."""
+    counts as late; the head without any build waits since the reader first found it due (`watch` before the wait)."""
+    hubfacts.watch(replay.scene.context, [replay.scene.repo.id])
     replay.scene.desk.hub.clock.advance(180)
     before = _value(metrics.FACTS.lines(), metrics.FACTS_LATE)
     with caplog.at_level(logging.ERROR, logger="agent_hub.automerge"):
@@ -236,7 +237,7 @@ def test_a_late_head_is_measured_and_named_as_an_error(replay: Replay, caplog: p
     assert _value(lines, metrics.FACTS_WAIT) == 180
     assert _value(lines, metrics.FACTS_LATE) - before == 3
     errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
-    assert errors[0].startswith("pulls.facts late: 3 open heads wait for their facts, the oldest change 180 s ago")
+    assert errors[0].startswith("pulls.facts late: 3 open heads wait for their facts, the oldest 180 s (more than 120")
     assert f"invented-org/invented-core#{support.NUMBER + FINISHED_OPEN} 180 s" in errors[0]
     replay.run()  # built: nothing waits any more at the next measurement
     replay.scene.desk.hub.clock.advance(hubfacts.WAITING_EVERY_S)
@@ -254,6 +255,63 @@ def test_while_the_guard_is_slow_one_build_reads_at_a_time_and_only_changes_are_
     assert set(replay.started["urgent"]) == changed
     assert replay.started["after"] == []
     assert replay.most["urgent"] == 1
+
+
+def test_a_head_that_only_now_became_due_is_not_late_for_its_old_change(
+    replay: Replay, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Reviews 1 and 2 of #2576: a pull request without any build whose change is an hour old - it only now became due,
+    by a new task link, a merge request or a review record - waits since the reader first found it, not since its old
+    change: neither the measure nor its build calls it late."""
+    never = support.NUMBER + FINISHED_OPEN
+    replay.change(never, replay.scene.desk.hub.clock() - timedelta(hours=1))
+    replay.changes.pop(never)
+    before = _value(metrics.FACTS.lines(), metrics.FACTS_LATE)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.automerge"):
+        replay.run()
+    assert never in replay.started["urgent"]
+    assert _value(metrics.FACTS.lines(), metrics.FACTS_LATE) == before
+    assert [record for record in caplog.records if record.levelno == logging.ERROR] == []
+
+
+def test_a_build_that_keeps_failing_is_counted_as_failing_and_never_as_late(
+    replay: Replay, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2576: a build that keeps failing keeps the old head, so it looks changed for ever. It stays last in
+    the order also after `REBUILD_S` and is counted by the gauge of failing builds, never as a late change."""
+    failing = support.NUMBER + FINISHED_OPEN + 1
+    built = replay.build
+
+    async def build(read: Any, repo: str, number: int, **named: Any) -> hubfacts.Built:
+        if number == failing:
+            raise hubfacts.Unbuilt("config_invalid")
+        return await built(read, repo, number, **named)
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    replay.run()
+    replay.changes.pop(failing, None)
+    replay.scene.desk.hub.clock.advance(hubfacts.REBUILD_S + 1)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.automerge"):
+        replay.run()
+    assert failing not in replay.started["urgent"]
+    assert _value(metrics.FACTS.lines(), metrics.FACTS_FAILING) == 1
+    assert not [record for record in caplog.records if f"#{failing}" in record.getMessage()]
+
+
+def test_while_the_guard_holds_the_reader_the_wait_is_measured_and_logged(
+    replay: Replay, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #2576: a pass the guard holds builds nothing, yet the reader measures what waits, so the gauges stay
+    current and a wait the hold causes is logged as late."""
+    hubfacts.watch(replay.scene.context, [replay.scene.repo.id])
+    guard = cast(Any, replay.scene.reader.app).guard
+    setattr(guard, "paused_until", lambda _at: _at + 3600)  # noqa: B010 - the stand-in's guard
+    replay.scene.desk.hub.clock.advance(180)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.automerge"):
+        replay.run()
+    assert replay.started == {"urgent": [], "after": []}
+    assert _value(metrics.FACTS.lines(), metrics.FACTS_WAIT) == 180
+    assert any(record.getMessage().startswith("pulls.facts late: 3 open heads") for record in caplog.records)
 
 
 def _value(lines: list[str], name: str) -> float:

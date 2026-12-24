@@ -20,6 +20,11 @@ workgroup and a certified, online central executor that serves images; doubles o
   always while the device's figures name no time of measurement, whatever else its heartbeats change; a heartbeat
   committed between the reads of a device's figures and of its reservations admits nothing in that pass, also one that
   changes only the clone base; a build records a disk beyond a four-byte integer.
+- Its plan: the pass reads each build's candidates before the placement's lock and judges them after it, so what
+  another transaction commits between the two counts - a work start granted on a device keeps the build off it (to
+  the next device, or none), a promise of disk is never overbooked, work placed on a device ranks the devices by
+  their counts after the lock; a plan none of whose candidates fits any more marks the build tried without a second
+  read of the candidates, and the next pass places it; while the candidates are read the pass holds no audit lock.
 - Its fairness: a build behind two that cannot be placed is placed in the next pass.
 - `run_pass` sends back a build whose executor ended (`executor_lost`) or that is overdue - a built one only after the
   time of its upload too -, ends a live build whose task is gone, leaves a build a report holds to the next pass, and
@@ -53,6 +58,7 @@ import dataclasses
 import json
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -62,10 +68,11 @@ import pytest
 
 import agent_hub.db
 from agent_hub import vm_size
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import disk, room
 from agent_hub.central import buildrule
 from agent_hub.central import store as central_store
-from agent_hub.centralbuilds.store import refusal_hold
+from agent_hub.centralbuilds.store import ranked_device, refusal_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
@@ -132,6 +139,19 @@ GRANT = (
 start; no grant time, so it promises no disk (`diskroom.RESERVED_SQL`)."""
 HEARTBEAT = "UPDATE hub.device SET capacity = capacity || %s::jsonb, updated_at = %s WHERE id = %s RETURNING id"
 """A heartbeat with a changed capacity as the hub stores it (`agent_hub.stream.presence.heartbeat`)."""
+PROMISED_DISK = "UPDATE hub.vm_image_build SET disk_mib = %s WHERE id = %s RETURNING id"
+"""The disk a placement admitted on the build's device (`disk_mib`, its reservation there)."""
+ENDED = (
+    "UPDATE hub.vm_image_build SET state = 'failed', reason = 'exit', ended_at = %s WHERE id = ANY(%s::uuid[])"
+    " RETURNING id"
+)
+"""The builds end, as a device's `failed` report ends them: they hold nothing on their device any more."""
+HELD_AUDIT = (
+    "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()"
+    " AND classid = 0 AND objid = %s AND objsubid = 1"
+)
+"""Whether the calling backend holds the global audit lock (a one-key advisory lock: `classid` the high and `objid` the
+low 32 bits of the key)."""
 RETIRED_HISTORY = """
 WITH b AS (
   INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, device_id,
@@ -709,6 +729,294 @@ def _same(placing: Placing, seconds: int, figures: list[dict[str, Any]]) -> None
     for device, capacity in zip(placing.devices, figures, strict=True):
         placing.desk.online(device, capacity)
     online(placing.central, placing.executor)
+
+
+# --- the plan before the placement's lock -------------------------------------------------------------------------
+
+
+def _between_plan_and_lock(monkeypatch: pytest.MonkeyPatch, write: Callable[[], object]) -> list[bool]:
+    """Run `write` - a write of another connection, committed - once, after the placement pass read its plans and
+    right before it tries the placement's lock (`store._try_lock` with `occupancy.LOCK`); the list it returns names
+    that it ran."""
+    real = store._try_lock
+    ran: list[bool] = []
+
+    def hooked(connection: Any, key: int) -> bool:
+        if key == occupancy.LOCK and not ran:
+            ran.append(True)
+            write()
+        return real(connection, key)
+
+    monkeypatch.setattr(store, "_try_lock", hooked)
+    return ran
+
+
+def _grant(placing: Placing, session: str, device: Actor, number: int) -> None:
+    """An open grant of a work start of `session` on `device` (`GRANT`), as the hub writes one when it grants it, that
+    books all the RAM the device reports free (`HOST_FREE`): a build device may hold several starts at once
+    (`starts.several`, ML-15), so only the grant's RAM keeps a build off it."""
+    now = placing.hub.clock()
+    later = now + timedelta(minutes=2)
+    placing.world.rows(GRANT, session, device.id, f"{number:016x}", HOST_FREE, now, later, now, device.id)
+
+
+def _live(placing: Placing, device: Actor, disk_mib: int | None = None) -> str:
+    """A live build placed on `device` with the serving executor that has not started, with the disk its placement
+    promised there (`disk_mib`, none by default); its ID."""
+    build_id = _row(placing, "placed", device=device.id, executor=placing.executor.id)
+    if disk_mib is not None:
+        placing.world.rows(PROMISED_DISK, disk_mib, build_id)
+    return build_id
+
+
+def test_a_start_granted_between_plan_and_lock_keeps_the_build_off_its_device(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass plans before the placement's lock (`load.candidates`) and judges the plan after it: a work start granted
+    on the first device between the two - another connection, committed - books its RAM (`_grant`; `store._booking`,
+    read after the lock), so the build goes to the second device; a start granted on the second one as well leaves the
+    next build without a device, marked tried."""
+    first, second = placing.devices
+    _task, session = placing.desk.started()
+    build_id = _row(placing, store.WAITING, cpus=4)
+    ran = _between_plan_and_lock(monkeypatch, lambda: _grant(placing, session, first, 1))
+    assert placing.place() == 1
+    assert ran
+    assert placing.row(build_id)[2] == second.id
+    _task, other = placing.desk.started()
+    later = _row(placing, store.WAITING, cpus=4)
+    ran = _between_plan_and_lock(monkeypatch, lambda: _grant(placing, other, second, 2))
+    assert placing.place() == 0
+    assert ran
+    assert placing.row(later)[0] == "waiting"
+    assert _checked(placing, later)
+
+
+PAUSED = (
+    "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s, placement_pause_reason = 'maintenance'"
+    " WHERE id = %s RETURNING id"
+)
+"""Close a device for new sessions, as a platform operator does (`PUT /v1/platform/devices/{id}/pause`)."""
+DECERTIFIED = "UPDATE hub.device SET state = 'decertified' WHERE id = %s RETURNING id"
+"""A device that is no longer active (`load.ASSIGNED`: `d.state = 'active'`)."""
+
+
+def _closed(placing: Placing, device: Actor, how: str) -> None:
+    """Take `device` out of the workgroup's online candidates by `how`: `paused` or `decertified`."""
+    if how == "paused":
+        placing.world.rows(PAUSED, placing.hub.clock(), str(uuid7()), device.id)
+    else:
+        placing.world.rows(DECERTIFIED, device.id)
+
+
+@pytest.mark.parametrize("how", ["paused", "decertified"])
+def test_a_device_closed_between_plan_and_lock_takes_no_build(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The plan names both devices; a device paused by an operator, or no longer active, between the plan and the lock
+    - another connection, committed - is left out after the lock (`load.current` in `ranked_device` with `found`), as a
+    read of the candidates now would leave it out: the build goes to the other device, and once both are closed the
+    next build waits, marked tried."""
+    first, second = placing.devices
+    build_id = _row(placing, store.WAITING, cpus=4)
+    ran = _between_plan_and_lock(monkeypatch, lambda: _closed(placing, first, how))
+    assert placing.place() == 1
+    assert ran
+    assert placing.row(build_id)[2] == second.id
+    later = _row(placing, store.WAITING, cpus=4)
+    ran = _between_plan_and_lock(monkeypatch, lambda: _closed(placing, second, how))
+    assert placing.place() == 0
+    assert ran
+    assert placing.row(later)[:2] == ("waiting", None)
+    assert _checked(placing, later)
+
+
+def test_a_disk_promise_committed_between_plan_and_lock_is_never_overbooked(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first device holds the disk of one and a half builds, the second none. Between the plan and the lock another
+    transaction commits a promise of the disk of one build on the first device (a live build placed there that has not
+    started, `diskroom.IMAGE_RESERVED_SQL`): the reservations are read after the lock by the pass's `diskroom.Reads`
+    (`ranked_device` with `found` and `reads`), so the build is not placed and marked tried; once that promise ended,
+    the next pass places it there."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    need = disk.need_mib(4, "M6")
+    first = placing.devices[0]
+    _beat(placing, 1, need + need // 2)
+    build_id = _row(placing, store.WAITING, cpus=4)
+    promised: list[str] = []
+    ran = _between_plan_and_lock(monkeypatch, lambda: promised.append(_live(placing, first, need)))
+    assert placing.place() == 0
+    assert ran
+    assert placing.row(build_id)[:2] == ("waiting", None)
+    assert _checked(placing, build_id)
+    placing.world.rows(ENDED, placing.hub.clock(), promised)
+    assert placing.place() == 1
+    assert placing.row(build_id)[2] == first.id
+
+
+def test_the_second_build_of_a_pass_counts_the_disk_of_the_first_without_reading_the_reservations_again(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first device holds the disk of one and a half builds, the second none, and the first has the slots and the
+    RAM of both. One pass ranks both builds under one hold of the placement's lock with one `diskroom.Reads`: the
+    first build is placed on the first device, and its disk counts there for the second (`Reads.placed_image`, as a
+    read again would count the build that has not started), so the second waits, marked tried - and the reservations
+    are read once in that pass, not once per build."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    need = disk.need_mib(4, "M6")
+    first = placing.devices[0]
+    _beat(placing, 1, need + need // 2)
+    older = placing.hub.clock() - timedelta(seconds=2)
+    builds = [_row(placing, store.WAITING, cpus=4, created=older + timedelta(seconds=n)) for n in range(2)]
+    real, asked = diskroom.reservations, []
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        asked.append(sorted(args[1]))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(diskroom, "reservations", counted)
+    assert placing.place() == 1
+    assert len(asked) == 1
+    assert placing.row(builds[0])[:3] == ("placed", None, first.id)
+    assert placing.row(builds[1])[:2] == ("waiting", None)
+    assert _checked(placing, builds[1])
+
+
+def test_a_placed_image_counts_only_on_a_device_already_read(placing: Placing, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Reads.placed_image` while the hub counts the image builds: on a device the call read, the build's disk counts
+    in its work and image disk and its RAM in its image RAM; on a device the call has not read it changes nothing, and
+    that device's later read is the one of the database (`diskroom.reservations`), never a figure made up here."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    first, second = (str(device.id) for device in placing.devices)
+    now = placing.hub.clock()
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        reads = diskroom.Reads(connection, now)
+        before = reads.of([first])[first]
+        reads.placed_image(second, 100, 200)
+        reads.placed_image(first, 100, 200)
+        counted = dataclasses.replace(
+            before, work_mib=before.work_mib + 100, image_mib=before.image_mib + 100, image_memory_mib=200
+        )
+        assert before.image_memory_mib == 0
+        assert reads.of([first])[first] == counted
+        assert reads.of([second]) == diskroom.reservations(connection, [second], now)
+
+
+def test_a_placed_image_counts_nothing_while_the_hub_counts_no_image_build(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Reads.placed_image` with the switch `central_images` off (`occupancy.counting_images` false): the reservation
+    of a device the call read stays the one read, as a read again would count no image build either."""
+    monkeypatch.setitem(occupancy._bound, "central_images", False)
+    first = str(placing.devices[0].id)
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        reads = diskroom.Reads(connection, placing.hub.clock())
+        before = reads.of([first])[first]
+        reads.placed_image(first, 100, 200)
+        assert reads.of([first])[first] == before
+
+
+def test_a_ranking_sized_by_the_held_builds_needs_the_reads_of_its_lock(placing: Placing) -> None:
+    """`ranked_device` with `sized` (the images' placement) and without `reads` is refused with a ValueError before it
+    reads anything: the disk reservations of the caller's hold of the placement lock are never read anew per call."""
+    with placing.hub.pool.connection() as connection, pytest.raises(ValueError, match="sized goes only with the reads"):
+        ranked_device(
+            connection,
+            placing.desk.wg,
+            4,
+            store.DEVICE_FEATURE,
+            now=placing.hub.clock(),
+            online_seconds=placing.hub.config.device_online_seconds,
+            sized={},
+        )
+
+
+def test_work_placed_between_plan_and_lock_ranks_the_devices_by_their_counts_after_the_lock(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1452: the second device carries one work unit, the first none, so a build goes to the first. Between the
+    plan and the lock of the next pass another transaction places two units on the first device (live builds, which
+    the occupancy counts while the switch is on): the occupancy is read after the lock (`load.refreshed`), so the build
+    goes to the second device, which now carries fewer."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    first, second = placing.devices
+    _live(placing, second)
+    control = _row(placing, store.WAITING, cpus=4)
+    assert placing.place() == 1
+    assert placing.row(control)[2] == first.id  # nothing between plan and lock: the device that carries fewer
+    placing.world.rows(ENDED, placing.hub.clock(), [control])
+    build_id = _row(placing, store.WAITING, cpus=4)
+    ran = _between_plan_and_lock(monkeypatch, lambda: [_live(placing, first) for _ in range(2)])
+    assert placing.place() == 1
+    assert ran
+    assert placing.row(build_id)[2] == second.id
+
+
+def test_a_plan_none_of_whose_candidates_fits_any_more_waits_for_the_next_pass(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A work start granted on each device between the plan and the lock leaves no planned candidate that fits: both
+    builds are marked tried and not ranked again - the workgroup's candidates are read once per build and pass, never a
+    second time under the lock - and once the grants closed the next pass places both."""
+    sessions = [placing.desk.started()[1] for _ in placing.devices]
+    builds = [_row(placing, store.WAITING, created=placing.hub.clock() - timedelta(seconds=2 - n)) for n in range(2)]
+    real, reads = load.candidates, []
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        reads.append(args[1])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(load, "candidates", counted)
+    pairs = list(zip(sessions, placing.devices, strict=True))
+
+    def granted() -> None:
+        for number, (session, device) in enumerate(pairs, 1):
+            _grant(placing, session, device, number)
+
+    ran = _between_plan_and_lock(monkeypatch, granted)
+    assert placing.place() == 0
+    assert ran
+    assert len(reads) == 2
+    assert [placing.row(build)[0] for build in builds] == ["waiting", "waiting"]
+    assert [_checked(placing, build) for build in builds] == [True, True]
+    closing = "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE session_id = ANY(%s::uuid[]) RETURNING seq"
+    placing.world.rows(closing, placing.hub.clock(), sessions)
+    assert placing.place() == 2
+    assert len(reads) == 4
+
+
+def test_the_pass_holds_no_audit_lock_while_it_reads_the_candidates(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard of ADR-1191 section 3: while the pass reads its workgroup's candidates (`load.candidates`) its own
+    backend holds no global audit lock (`pg_locks` of `pg_backend_pid()`), so no call that appends an audit row waits
+    for that read; it holds the lock when it judges the plan (`load.refreshed`)."""
+    real_candidates, real_refreshed = load.candidates, load.refreshed
+    while_reading: list[int] = []
+    while_judging: list[int] = []
+
+    def held(connection: Any) -> int:
+        row = connection.execute(HELD_AUDIT, (AUDIT_LOCK,)).fetchone()
+        assert row is not None
+        return int(row[0])
+
+    def candidates(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        while_reading.append(held(connection))
+        return real_candidates(connection, *args, **kwargs)
+
+    def refreshed(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        while_judging.append(held(connection))
+        return real_refreshed(connection, *args, **kwargs)
+
+    monkeypatch.setattr(load, "candidates", candidates)
+    monkeypatch.setattr(load, "refreshed", refreshed)
+    build_id = _row(placing, store.WAITING, cpus=4)
+    assert placing.place() == 1
+    assert while_reading == [0]
+    assert while_judging
+    assert set(while_judging) == {1}
+    assert placing.row(build_id)[0] == "placed"
 
 
 def test_a_device_without_measured_disk_figures_takes_no_build(
