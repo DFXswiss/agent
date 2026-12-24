@@ -513,9 +513,10 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
 - The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and the pull request that repairs it (ADR-1191 section 7).
   It keeps one file per entry and one file per route and method in [hub-call-inventory/](docs/platform/hub-call-inventory/README.md), so pull requests that change different calls change different files.
   `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry file and route file there.
-- [`docs/platform/measurements/response-times.csv`](docs/platform/measurements/response-times.csv) holds one row for every route of the hub: the duration of its newest measurement and the time of that measurement, both empty while the route was never measured.
+- [`docs/platform/measurements/response-times.csv`](docs/platform/measurements/response-times.csv) holds one row for every route of the hub: the duration of its newest measurement and the time of that measurement, both `0` while the route was never measured.
   `scripts/response_times.py` writes it from the hub's own request lines; nobody writes a value by hand.
-  A pull request that adds or removes a route also runs `python3 scripts/response_times.py --routes`, which adds the empty row or removes the old one.
+  A pull request that adds or removes a route also runs `python3 scripts/response_times.py --routes`, which adds the row or removes the old one.
+  `tests/platform/test_response_times.py` fails while a route has no row or a row has no route; it judges no value.
 - `python3 -I scripts/response_times_check.py` says whether every route has a measurement that is at most 74 hours old, names every one that is due and every one over 100 ms, and until when a passed check holds.
   It measures nothing, and no workflow requires it yet.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.

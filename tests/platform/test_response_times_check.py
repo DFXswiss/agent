@@ -90,11 +90,12 @@ def test_it_passes_with_every_route_measured_and_says_until_when(
     ("row", "reason"),
     [
         (None, "no_row"),
-        (f"{B},,", "not_measured"),
+        (f"{B},0,0", "not_measured"),
         (f"{B},3.0,2026-12-24T09:59:59.999Z", "too_old"),
         (f"{B},3.0,2026-12-27T12:00:00.001Z", "future"),
-        (f"{B},3.0,", "unreadable"),
-        (f"{B},,{FRESH}", "unreadable"),
+        (f"{B},,", "unreadable"),
+        (f"{B},3.0,0", "unreadable"),
+        (f"{B},0,{FRESH}", "unreadable"),
         (f"{B},fast,{FRESH}", "unreadable"),
         (f"{B},3.0,yesterday", "unreadable"),
         (f"{B},3.0,{FRESH},more", "unreadable"),
@@ -114,7 +115,7 @@ def test_each_reason_does_not_pass_and_names_the_route(
 
 
 def test_a_file_without_a_measurement_has_no_oldest_one(root: Path) -> None:
-    assert judged(root, f"{A},,", f"{B},,", f"{WS},,") == 1
+    assert judged(root, f"{A},0,0", f"{B},0,0", f"{WS},0,0") == 1
     assert out(root)["message"] == "Response times: 3 not measured; no measurement; 0 over 100 ms"
 
 
@@ -151,6 +152,14 @@ def test_what_cannot_be_read_is_not_judged(root: Path, capsys: pytest.CaptureFix
     (root / "docs/platform/measurements/response-times.csv").unlink()
     assert check.main(["--root", str(root)], NOW) == 2
     assert capsys.readouterr().out.splitlines()[-1].startswith("Not judged: ")
+    assert not (root / "docs/platform/measurements/response-times.csv").exists()
+
+
+def test_it_writes_no_file_without_the_option(root: Path) -> None:
+    judged(root, *ROWS)
+    (root / "out.json").unlink()
+    assert check.main(["--root", str(root)], NOW) == 0
+    assert not (root / "out.json").exists()
 
 
 def test_the_message_fits_a_commit_status_with_every_reason() -> None:

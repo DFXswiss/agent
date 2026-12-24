@@ -8,12 +8,12 @@ judge than the one this script lies in; its files are read as data and none of i
 check yet.
 
 It passes only when every route has a row whose measurement has a time that is not in the future and at most
-`MAX_AGE_HOURS` old. Anything it cannot read does not pass (`REASONS`). There is no margin: `valid_until` is the time at
+`MAX_AGE_HOURS` old. `0,0` is no measurement and never a fast one. Anything it cannot read does not pass (`REASONS`). There is no margin: `valid_until` is the time at
 which the oldest measurement of a passed check gets older than that, and whoever uses the verdict later compares that
 time with the clock.
 
 A duration over `BUDGET_MS` (rule E-87) does not decide this check, but every report names each one with its count. A
-row without a route, such as the requests no route serves, decides nothing either and is named as well.
+row without a route decides nothing either and is named as well; `tests/platform/test_response_times.py` refuses it.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs, with every route of each reason: those are the measurements that are due. Exit code: 0
