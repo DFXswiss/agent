@@ -18,7 +18,8 @@ no copy: it reads the section of the desired state of the last reconcile (`Sessi
   only while one more task as large as the largest one there, subagents included, still fits (`vm.room`,
   05-runner.md section 3.3.1).
 - `denied_message(found)`: the sentence of a hub `denied` `limit_exceeded` of `subagent.request` with the current
-  limits (the hub's answer does not name the limit).
+  limits (the hub's answer does not name the limit); with the optional `subagent_max_task_live` of a hub of E-92-V5
+  (`SubagentLimits.max_task_live`), the bound of the live sessions of a task while a first child waits for a device.
 - `values(found)`: `(depth, running, total, runtime)` for the harness line, None each when unknown; `running` is 0
   (no limit) whenever the limits are known.
 - `context_limits(found, current_guest)`: `get_context.limits`; for a guest before ADR-088 (`guest_features`) the
@@ -38,6 +39,8 @@ SECTION = "limits"
 SERVICE_ATTRIBUTE = "session_service"
 """`sessions.service.ATTRIBUTE` (not imported: the session start reads this module; a test compares them)."""
 FIELDS = ("subagent_max_depth", "subagent_max_total", "subagent_max_runtime_seconds")
+TASK_LIVE = "subagent_max_task_live"
+"""The optional field of the section (E-92-V5), absent from an older hub."""
 OLD_GUEST_MAX_DEPTH = 2
 OLD_GUEST_MAX_PARALLEL = 3
 OLD_GUEST_MAX_TOTAL = 10
@@ -52,6 +55,10 @@ class SubagentLimits:
     max_depth: int
     max_total: int
     max_runtime_seconds: int
+    max_task_live: int | None = None
+    """`subagent_max_task_live` (E-92-V5): while the hub's switch `child_anywhere` is on, a first child waits for a
+    device only while its task has fewer sessions that have not ended; None from a hub that sends none. Only the hub
+    enforces it (a denied `limit_exceeded`); the runner names it in that answer (`denied_message`)."""
 
 
 def _count(value: object) -> int | None:
@@ -70,7 +77,8 @@ def of(desired: Mapping[str, Any] | None) -> SubagentLimits | None:
     depth, total, runtime = numbers
     if depth is None or total is None or runtime is None:
         return None
-    return SubagentLimits(max_depth=depth, max_total=total, max_runtime_seconds=runtime)
+    task_live = _count(found.get(TASK_LIVE)) or None  # optional, and never 0 (E-92-V5)
+    return SubagentLimits(max_depth=depth, max_total=total, max_runtime_seconds=runtime, max_task_live=task_live)
 
 
 def current(context: Any) -> SubagentLimits | None:
@@ -113,20 +121,23 @@ def total_refusal(found: SubagentLimits | None, total: int) -> str | None:
 
 
 def _phrases(found: SubagentLimits) -> list[str]:
-    return [
+    phrases = [
         f"depth {found.max_depth}" if found.max_depth else "no depth limit",
         f"{found.max_total} per task" if found.max_total else "no limit per task",
         f"runtime at most {found.max_runtime_seconds} s" if found.max_runtime_seconds else "no runtime limit",
     ]
+    if found.max_task_live is not None:
+        phrases.append(f"a child waits for a device only below {found.max_task_live} live sessions of its task")
+    return phrases
 
 
 def denied_message(found: SubagentLimits | None) -> str:
     """The answer to a hub `denied` `limit_exceeded` of `subagent.request` (module docstring)."""
     current_values = "not known on this device" if found is None else ", ".join(_phrases(found))
     return (
-        "A subagent limit of this platform is reached (settings subagent_max_depth,"
-        f" subagent_max_total; current limits: {current_values}). Stop a subagent with subagent.stop or wait until"
-        " one ends."
+        "A subagent limit of this platform is reached (settings subagent_max_depth, subagent_max_total,"
+        f" subagent_max_task_live; current limits: {current_values})."
+        " Stop a subagent with subagent.stop or wait until one ends."
     )
 
 

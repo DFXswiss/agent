@@ -134,6 +134,7 @@ def test_config(hub: HubHarness) -> None:
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
         "subagent_max_runtime_seconds": 0,
+        "subagent_max_task_live": 20,  # no 0: the sessions of a task while a first child waits (#2046)
     }
     assert body["defaults"] == {"platform": "deepseek/deepseek-v4.1-flash-1017"}
     assert body["models"]["platform"] == ["deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4-pro"]

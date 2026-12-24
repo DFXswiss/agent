@@ -86,7 +86,6 @@
     "(id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))",
     "(origin_operation_id) WHERE ((origin_operation_id IS NOT NULL) AND (retry_of IS NULL))",
     "(created_at, id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND (parent_session_id IS NOT NULL) AND (retry_of IS NULL))",
-    "(wg_id, created_at, id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND (parent_session_id IS NULL))",
     "(wg_id, created_at, id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND ((parent_session_id IS NULL) OR (retry_of IS NOT NULL)))",
     "(task_id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))",
     "(task_id) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))"
@@ -154,7 +153,6 @@
       "V57, migration 20261222182519_session_active_order: the newest open sessions of a workgroup, the ended ones",
       "ADR-1191, #2307, migration 20261223174512_session_origin_first: the first child of a repeated registration",
       "ADR-1191, #2046, migration 20261223212858_session_waiting_first: the first children left waiting, oldest first",
-      "ADR-1191, #2046, migration 20261223230755_session_waiting_main: the waiting main sessions of a workgroup",
       "ADR-1191, #2046, migration 20261223230756_session_waiting_ordinary: the waiting sessions but the first children",
       "ADR-1191, #2046, migration 20261224093000_session_task_live: the sessions of a task that have not ended",
       "ADR-1191, #2046, migration 20261224093001_session_release_open_task: the open release marks of a task"

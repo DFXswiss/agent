@@ -326,15 +326,17 @@ CHILD_ANYWHERE = "child_anywhere"
 to the first usable eligible device with room in the one order of every candidate, its parent's device judged like any
 other with no preference and no fallback, and with none it waits without a device until the sweep places it
 (`agent_hub.scheduler.reschedule`) or ends it after `agent_hub.sessions.child_retry.OVERDUE`, or its request is denied
-`workvm_unavailable` where no device could ever start it or its task holds
-`agent_hub.operations.placement.TASK_LIVE_MAX` sessions that have not ended already.
+`workvm_unavailable` where no device could ever start it, or `limit_exceeded` where its task holds as many sessions
+that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows; `PUT /v1/tasks/{task}/placement`
+runs no re-run of the scheduler itself but queues it on the scheduler's signal thread
+(`agent_hub.scheduler.signals.on_workgroup`).
 Off, the decision of before decides (`agent_hub.operations.placement._beside_parent`, `docs/platform/spec/03-api.md`
 section 4.6.2); no new child waits without a device, no read of the
 waiting sessions or of their workgroups takes a first child left without a device from a time the switch was on, and
 the background job reads at most a batch of them per pass from where its last pass stopped
 (`agent_hub.scheduler.reschedule.end_leftovers`, `agent_hub.sessions.child_retry.leftovers`: one statement that reads at
 most the batch of index entries), and ends each `stopped` - with the reason `child_anywhere_off` while its request lives
--, never placing it. The acceptance of
+-, never placing it; that request re-runs the scheduler for its workgroup inside itself, as before. The acceptance of
 ADR-1774 section 6 on two devices is the condition for switching it on where it is off - #2036 reverted the change
 without a switch (#1845) because that acceptance had not run. No route is behind it."""
 COORDINATOR_DEFAULT = "coordinator_default"

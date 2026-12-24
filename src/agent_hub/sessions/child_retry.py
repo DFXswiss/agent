@@ -386,18 +386,17 @@ def candidates(
 
 WAITING_SQL = (
     "SELECT p.device_id::text, c.retry_of IS NOT NULL, c.subagent_setting_model IS NOT NULL,"
-    " o.state IN ('accepted', 'executing'), sc.agent_program FROM hub.session c"
+    " o.state IN ('accepted', 'executing'), sc.agent_program, c.created_at FROM hub.session c"
     " JOIN hub.session p ON p.id = c.parent_session_id JOIN hub.operation o ON o.id = c.origin_operation_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = c.id WHERE c.id = %s"
 )
 """A child's parent's device, whether it is an attempt, whether it took the subagent setting, whether its
-`subagent.request` still lives and its own program (a review child of ADR-1882) - one statement by primary keys
-(`waiting`), run for every waiting session while the hub switch `child_anywhere` is on, and while it is off only for
-a first child left from a time it was on (`LEFTOVER_SQL`), which the sweep ends. The sweep runs it after the global
-audit lock, taken without waiting (`agent_hub.scheduler.reschedule`), which the writers of an operation's state take
-before they change it
-(`agent_hub.outbox.handlers_operation.handle`, `agent_hub.operations.jobs`), so the liveness it reads holds until the
-sweep's commit."""
+`subagent.request` still lives, its own program (a review child of ADR-1882) and its creation (`Waiting.overdue`) - one
+statement by primary keys (`waiting`), run for every waiting session while the hub switch `child_anywhere` is on,
+and while it is off only for a first child left from a time it was on (`LEFTOVER_SQL`), which the sweep ends. The
+sweep runs it after the global audit lock, taken without waiting (`agent_hub.scheduler.reschedule`), which the
+writers of an operation's state take before they change it (`agent_hub.outbox.handlers_operation.handle`,
+`agent_hub.operations.jobs`), so the liveness it reads holds until the sweep's commit."""
 
 LEFTOVER_SQL = (
     "SELECT s.id, s.task_id, s.created_at FROM hub.session s"
@@ -424,8 +423,10 @@ parent, and with the switch off nothing places a child after its registration bu
 
 OVERDUE = timedelta(hours=12)
 """How long a first child waits for a device at most while the switch `child_anywhere` is on (rule E-92, Review 2 of
-#2046 at 76f27565, finding 2): the job ends an older one `stopped` with `REASON`
-(`agent_hub.scheduler.reschedule.end_leftovers`), so its parent's request fails before the parent's runner drops the
+#2046 at 76f27565, finding 2): an older one is ended `stopped` with `REASON` instead of placed - by every pass that
+holds its rows (`Waiting.overdue`, `agent_hub.scheduler.reschedule._waiting`: the job, the signal thread and a
+request's pass alike, Review 2 of #2046 at 0420519e, finding 2) and by the job's own batch of the oldest
+(`agent_hub.scheduler.reschedule.end_leftovers`) -, so its parent's request fails before the parent's runner drops the
 request's parameters (`agent_runner.subagents.remote.KEEP_PARAMS`, 24 h) - with room for the wait of the device it
 would start on (`agent_runner.subagents.remote.PARAMS_CEILING_S`, 1 h), as a test ties them. 12 h: a figure for the
 owner's decision."""
@@ -451,6 +452,15 @@ class Waiting:
     runtime: str | None
     """The device feature of its own program (a review child of the second program, ADR-1882): it goes only to a
     device that announced it, as at its creation (`Plan.runtime`); None for a child of its task's program."""
+    created_at: datetime
+    """Its creation (`hub.session.created_at`), from which `overdue` counts its wait."""
+
+    def overdue(self, now: datetime) -> bool:
+        """A first child that has waited `OVERDUE` or longer at the hub time `now`: the pass that holds its rows ends it
+        instead of placing it (`agent_hub.scheduler.reschedule._waiting`), as the job's batch of the oldest ends one
+        created at or before `now - OVERDUE` (`agent_hub.scheduler.reschedule.end_leftovers`). An attempt waits by the
+        rules of its own (ADR-075 section 7), never by this."""
+        return not self.attempt and now - self.created_at >= OVERDUE
 
     @property
     def orphaned(self) -> bool:
@@ -471,7 +481,7 @@ def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
     if row is None:
         return None
     runtime = None if row[4] is None else RUNTIME_FEATURES.get(row[4])
-    return Waiting(str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]), runtime)
+    return Waiting(str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]), runtime, row[5])
 
 
 def waiting_candidates(

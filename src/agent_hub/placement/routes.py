@@ -7,7 +7,9 @@ the workgroup's session VM, which only an admin of its organization changes, `ag
 A changed task choice re-runs the scheduler for the task's workgroup after the commit, so a waiting session follows
 it at once ("Choose automatically" of a task that still waits with a reason given before rule E-78), and sends the
 task's attention record again with a later `updated_at` (`agent_hub.attention.store.announce`; nothing of the record
-depends on the choice any more).
+depends on the choice any more). While the hub switch `child_anywhere` is on, the request only queues that re-run on
+the scheduler's background thread (`agent_hub.scheduler.signals.on_workgroup`) and answers the task as it committed it,
+before the re-run; off, it runs the re-run itself before it answers, as `develop` does.
 """
 
 from __future__ import annotations
@@ -111,15 +113,19 @@ def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | Non
         attention.announce(connection, task.id, now, effects)
         wg = task.wg_id
     effects.flush()
-    # while the switch `child_anywhere` is on (ML-17), main sessions only: the waiting children of the workgroup -
-    # attempts and first children that wait without a device - are the job's and the signal thread's, never this
-    # request's (ADR-1191 section 6; a device chosen for the task binds no child, rule E-78 point 6); off, as before,
-    # except the first children left from a time it was on: the read of the waiting sessions leaves them out in its SQL
-    # (`reschedule.FIRSTS_OUT`) and reads its partial index, which holds none of them (`session_waiting_ordinary`; on,
-    # `session_waiting_main`), and only the background job ends them (`reschedule.end_leftovers`), so their number adds
-    # no statement and no row examined to this request.
-    # The switch as the app bound it (`load.child_anywhere`), the one the placement and the sweep read
-    reschedule.reschedule(context, [wg], children=not load.child_anywhere())
+    # The switch as the app bound it (`load.child_anywhere`), the one the placement and the sweep read. On (ML-17,
+    # Review 2 of #2046 at 0420519e, finding 4): the request runs no pass of the workgroup, which waits for the rows of
+    # other tasks and sessions and for the occupancy lock and grows with the workgroup's waiting sessions (ADR-1191);
+    # it queues the workgroup on the scheduler's background thread (`scheduler_signals.on_workgroup`, the path of the
+    # presence and capacity signals), which places the waiting sessions, the task's own among them, right after it.
+    if load.child_anywhere():
+        scheduler_signals.on_workgroup(wg)
+    else:
+        # off: the pass of `develop` inside the request, except the first children left from a time the switch was on:
+        # its read of the waiting sessions leaves them out in its SQL (`reschedule.FIRSTS_OUT`) and reads its partial
+        # index, which holds none of them (`session_waiting_ordinary`), and only the background job ends them
+        # (`reschedule.end_leftovers`), so their number adds no statement and no row examined to this request
+        reschedule.reschedule(context, [wg])
     with context.pool.connection() as connection:
         return {"task": rows.task_json(connection, task_id)}
 

@@ -28,9 +28,10 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
   count of the sessions of a task that have not ended (`placement.task_full`, `_task_counts`) with `OTHERS` waiting
   first children of other tasks on other devices beside it - for the parent's task at its bound (the worst case) and
   for a task below it (the common case) -, the parent's `GET /v1/device/state`
-  and `PUT /v1/tasks/{task}/placement`, which re-runs the scheduler for the workgroup inside the request while
-  `TRIES` children wait, with the switch on and then rolled off (the read of the waiting sessions leaves the children
-  out in its SQL, `reschedule.FIRSTS_OUT`) - every one held to the bound.
+  and `PUT /v1/tasks/{task}/placement` while `TRIES` children wait, with the switch on (it queues the re-run of the
+  workgroup on the scheduler's signal thread, `signals.on_workgroup`) and then rolled off (it re-runs the scheduler for
+  the workgroup inside the request, whose read of the waiting sessions leaves the children out in its SQL,
+  `reschedule.FIRSTS_OUT`) - every one held to the bound.
 
 The test runs with the switch `child_anywhere` as the test feature file binds it (on). It also runs on the base of the
 pull request (`develop`), where `placement.order` and `child_retry.waiting` do not exist and it takes their former
@@ -60,6 +61,7 @@ from agent_hub.scheduler import load, reschedule
 from agent_hub.scheduler.core import Candidate
 from agent_hub.sessions import child_retry
 from agent_hub.sessions.taskstate import TaskRow, lock_task
+from agent_hub.usage import binding
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations.support import Ops
@@ -204,7 +206,7 @@ def _full_phase(
     _fresh(ops, owner)
     _waiting_reads(ops, children, head=head, figures=figures)
     if head:
-        _task_counts(ops, owner, task, figures=figures, monkeypatch=monkeypatch)
+        _task_counts(ops, owner, task, figures=figures)
     _fresh(ops, owner)
     _full_requests(ops, task, hub_time=hub_time, figures=figures, monkeypatch=monkeypatch)
 
@@ -330,19 +332,13 @@ waits without a device (the rows of a registration, without their transitions): 
 tasks and devices beside the parent's task while the registration's count of a task's sessions is measured."""
 
 
-def _task_counts(
-    ops: Ops,
-    owner: psycopg.Connection[Any],
-    task: str,
-    *,
-    figures: dict[str, list[float]],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _task_counts(ops: Ops, owner: psycopg.Connection[Any], task: str, *, figures: dict[str, list[float]]) -> None:
     """The registration's count of the sessions of a task that have not ended (`placement.task_full`) with
     `_OTHERS_WAITING` beside it, ended again afterwards so the later steps measure the scene as before: for the
     parent's task at its bound - the worst case: the bound set to the sessions the task holds, its parent, the `TRIES`
-    children placed with room and the `TRIES` that wait, more entries than production's `placement.TASK_LIVE_MAX` -
-    and for one of the other tasks below it (the common case: its parent and its waiting child)."""
+    children placed with room and the `TRIES` that wait, more entries than the default of the hub setting
+    `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` - and for one of the other tasks below it (the common case: its parent and its
+    waiting child)."""
     values: dict[str, Any] = {
         "device": ops.device.id,
         "task": task,
@@ -359,16 +355,16 @@ def _task_counts(
         "SELECT count(*) FROM hub.session WHERE task_id = %s AND state NOT IN ('stopped', 'failed')", task
     )
     assert int(live) > TRIES, live  # at least the parent and the `TRIES` children that wait (`_made`)
-    monkeypatch.setattr(placement, "TASK_LIVE_MAX", int(live))
+    bound = int(live)
     below = UUID(str(made[0][2]))
     with ops.hub.pool.connection() as connection:
-        assert placement.task_full(connection, UUID(task))
+        assert placement.task_full(connection, UUID(task), bound)
         figures[f"placement.task_full (at its bound of {live}, {OTHERS} other tasks waiting)"] = _slowest(
-            lambda: placement.task_full(connection, UUID(task))
+            lambda: placement.task_full(connection, UUID(task), bound)
         )
-        assert not placement.task_full(connection, below)
+        assert not placement.task_full(connection, below, bound)
         figures[f"placement.task_full (a task below its bound, {OTHERS} other tasks waiting)"] = _slowest(
-            lambda: placement.task_full(connection, below)
+            lambda: placement.task_full(connection, below, bound)
         )
     ended = [row[0] for row in made] + [row[1] for row in made]
     with owner.transaction():
@@ -381,8 +377,8 @@ def _full_requests(
     ops: Ops, task: str, *, hub_time: HubTime, figures: dict[str, list[float]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The parent's `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement` while the children wait, the latter
-    with the switch on and then rolled off (the read of the waiting sessions leaves the children out in its SQL,
-    `reschedule.FIRSTS_OUT`)."""
+    with the switch on (the re-run queued on the signal thread) and then rolled off (the re-run inside the request,
+    whose read of the waiting sessions leaves the children out in its SQL, `reschedule.FIRSTS_OUT`)."""
     state: list[float] = []
     for _ in range(TRIES):
         before = len(hub_time.seconds)
@@ -431,7 +427,7 @@ def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
     hub = ops.hub
     # the parent's task holds the `TRIES` children placed with room when its `TRIES` children that wait are registered:
     # its bound of sessions leaves room for all of them (the base has no bound)
-    monkeypatch.setattr(placement, "TASK_LIVE_MAX", 2 * TRIES + 1, raising=False)
+    monkeypatch.setattr(binding, "task_live_max", lambda: 2 * TRIES + 1, raising=False)
     task, parent = _estate(ops, owner)
     quiet(
         migrated_db,

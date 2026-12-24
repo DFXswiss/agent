@@ -302,12 +302,18 @@ existing code of the closed list that an older runner reads, and that says what 
 for the request now, ask again later. It wins over `CHILD_MODEL_REFUSAL`: updating the runner settles both."""
 CHILD_CAPACITY_REFUSAL = "workvm_unavailable"
 """The error code of a `subagent.request` denied because no usable eligible device has room for the child now and the
-child cannot wait for a device: the parent's runner has not announced `capacity.move`, no other active device of the
-workgroup did, or the task holds `agent_hub.operations.placement.TASK_LIVE_MAX` sessions that have not ended already
-(rule E-92, `agent_hub.operations.placement.Waits`, only while the hub switch `child_anywhere` is on; a
+child cannot wait for a device: the parent's runner has not announced `capacity.move` or no other active device of the
+workgroup did (rule E-92, `agent_hub.operations.placement.Waits`, only while the hub switch `child_anywhere` is on; a
 reviewer of its own program, ADR-1882, falls back in `_review_fallback` instead): the same existing code of the closed
 list as `CHILD_VERSION_REFUSAL`, read by every runner, and what is true - no place for a work VM of the child now, ask
 again later. No full or ineligible device is named instead."""
+TASK_LIVE_REFUSAL = "limit_exceeded"
+"""The error code of a `subagent.request` denied because no usable eligible device has room for the child now and its
+task holds as many sessions that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows
+(`agent_hub.operations.placement.Waits.full`, only while the hub switch `child_anywhere` is on): the code of every
+subagent limit of the hub (ADR-088 section 2, check H4, `agent_hub.operations.limits.subagent_limit`), which every
+runner answers with the sentence that names the subagent limits and their settings
+(`agent_runner.subagents.limits.denied_message`) and the task's attention shows as `limit_reached`."""
 
 
 class DedupeRequest(Strict):
@@ -1419,6 +1425,8 @@ def _child_placement(
         old = placement.below_minimum(connection, parent.device_id)
         if old:
             return "denied", CHILD_VERSION_REFUSAL, None
+        if isinstance(device, placement.Waits) and device.full:
+            return "denied", TASK_LIVE_REFUSAL, None  # a subagent limit of the hub's settings (ADR-088 section 2)
         # rule E-92: no full or ineligible device is named for want of one, and this parent cannot wait elsewhere
         return "denied", CHILD_MODEL_REFUSAL if device is None else CHILD_CAPACITY_REFUSAL, None
     return state, error_code, device

@@ -394,9 +394,7 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         + (", d.free_milli" if by_free else "")
         + ASSIGNED
         + " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-        " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL"
-        + structural_sql(run=run)
-        + " ORDER BY d.id"
+        " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL" + structural_sql(run=run) + " ORDER BY d.id"
     )
 
 

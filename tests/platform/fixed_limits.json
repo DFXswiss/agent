@@ -544,6 +544,7 @@
    "DEFAULT_SUBAGENT_LIMITS": "time",
    "DEFAULT_SUBAGENT_MAX_DEPTH": "time",
    "DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS": "time",
+   "DEFAULT_SUBAGENT_MAX_TASK_LIVE": "setting",
    "DEFAULT_SUBAGENT_MAX_TOTAL": "time",
    "GUEST_CHANGES_MAX": "answer",
    "LIMITS": "page",
@@ -561,11 +562,13 @@
    "MAX_SLOW_REQUEST_MS": "setting",
    "MAX_SUBAGENT_RUNTIME_SECONDS": "time",
    "MAX_SUBAGENT_SETTING": "time",
+   "MAX_SUBAGENT_TASK_LIVE": "setting",
    "MAX_TOKENS": "size",
    "context_max_object_bytes": "size",
    "log_max_object_bytes": "size",
    "max_depth": "setting",
    "max_runtime_seconds": "setting",
+   "max_task_live": "setting",
    "max_total": "setting",
    "subagent_limits": "setting"
   },
@@ -834,9 +837,6 @@
   },
   "src/agent_hub/operations/remote.py": {
    "LIST_MAX": "answer"
-  },
-  "src/agent_hub/operations/placement.py": {
-   "TASK_LIVE_MAX": "open"
   },
   "src/agent_hub/orgs/access.py": {
    "PAGE_MAX": "page"
@@ -1789,6 +1789,7 @@
    "OLD_GUEST_MAX_TOTAL": "compat",
    "max_depth": "setting",
    "max_runtime_seconds": "setting",
+   "max_task_live": "setting",
    "max_total": "setting"
   },
   "src/agent_runner/subagents/remote.py": {

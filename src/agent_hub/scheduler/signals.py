@@ -8,7 +8,9 @@ the device, `agent_hub.platform.retire`, ADR-1006) first runs one pass of the de
 (`agent_hub.failover.sweep.sweep`: the sessions of a retired device move or end at once) and then the same
 re-scheduling, both on the one background thread. `log.appended` (`org_id`, `seq`) from the orgs area does it
 for the org's workgroups (a `device_assign` makes a device a candidate), and so does `credit.changed` (`org_id`) from
-the billing area (credit used up or added, KOR-31, ADR-062). Signals carry
+the billing area (credit used up or added, KOR-31, ADR-062). A changed choice of a task's device queues its
+workgroup the same way while the hub switch `child_anywhere` is on (`on_workgroup`, `agent_hub.placement.routes`), so
+that request never runs the pass itself. Signals carry
 identifiers only and no app context: like the reconcile hints of the device area, the subscribers read with the pool
 of a bound hub context (bound by the tasks routes and by the job `scheduler.reschedule`, `agent_hub.scheduler.jobs`)
 and send nothing before one is bound - the job's sweep places those sessions at its next run. A subscriber only queues
@@ -22,12 +24,13 @@ import logging
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
+from uuid import UUID
 
 from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.failover.sweep import sweep as failover_sweep
 from agent_hub.http import timing
-from agent_hub.scheduler.reschedule import BY_DEVICE, BY_ORG, reschedule, waiting_wgs
+from agent_hub.scheduler.reschedule import BY_DEVICE, BY_ORG, BY_WG, reschedule, waiting_wgs
 
 LOG = logging.getLogger("agent_hub.scheduler")
 _context: dict[str, Any] = {}
@@ -89,6 +92,14 @@ def on_retired(_name: str, ids: Mapping[str, Any]) -> None:
 def on_log(_name: str, ids: Mapping[str, Any]) -> None:
     """`log.appended`: the org's workgroups."""
     _queue(BY_ORG, (ids["org_id"],))
+
+
+def on_workgroup(wg_id: UUID) -> None:
+    """One workgroup's waiting sessions, for a request that must not re-run the scheduler itself
+    (`PUT /v1/tasks/{task}/placement` while the hub switch `child_anywhere` is on, `agent_hub.placement.routes`): only
+    queued on the one background thread, like a signal; nothing before a hub context is bound (the job's sweep places
+    them at its next run)."""
+    _queue(BY_WG, (wg_id,))
 
 
 def wait() -> None:

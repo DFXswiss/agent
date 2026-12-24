@@ -81,6 +81,7 @@ DEVICE_FAILOVER_SECONDS = "AGENT_HUB_DEVICE_FAILOVER_SECONDS"
 SUBAGENT_MAX_DEPTH = "AGENT_HUB_SUBAGENT_MAX_DEPTH"
 SUBAGENT_MAX_TOTAL = "AGENT_HUB_SUBAGENT_MAX_TOTAL"
 SUBAGENT_MAX_RUNTIME_SECONDS = "AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS"
+SUBAGENT_MAX_TASK_LIVE = "AGENT_HUB_SUBAGENT_MAX_TASK_LIVE"
 CONTEXT_CLOSED_DAYS = "AGENT_HUB_CONTEXT_CLOSED_DAYS"
 MODES_TEST = "AGENT_HUB_MODES_TEST"
 LOKI_URL = "AGENT_HUB_LOKI_URL"
@@ -153,6 +154,7 @@ KNOWN_VARIABLES = frozenset(
         SUBAGENT_MAX_DEPTH,
         SUBAGENT_MAX_TOTAL,
         SUBAGENT_MAX_RUNTIME_SECONDS,
+        SUBAGENT_MAX_TASK_LIVE,
         CONTEXT_CLOSED_DAYS,
         MODES_TEST,
         LOKI_URL,
@@ -223,6 +225,19 @@ DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS = 0
 """Seconds since a child's creation after which it is failed `runtime_exceeded` (ADR-088 section 2; 0 = no limit)."""
 MAX_SUBAGENT_SETTING = 1_000_000
 MAX_SUBAGENT_RUNTIME_SECONDS = 31_536_000
+DEFAULT_SUBAGENT_MAX_TASK_LIVE = 20
+"""While the hub switch `child_anywhere` is on, a first child waits for a device only while its task has fewer
+sessions that have not ended than this (rule E-92, `agent_hub.operations.placement.task_full`); at it the request is
+denied `limit_exceeded` (`agent_hub.operations.register.TASK_LIVE_REFUSAL`). Why a bound per task: Review 1 of #2046 at
+f128e74b (pass 23) found the former bound per device unbounded in what it read and offered a bound per task as one of
+two fixes; it was chosen as the form that needs no migration, and it counts every session of the task that has not
+ended (no index holds the waiting first children by task). 20, the figure of the bound of before on the waiting first
+children of a device, is the default for the owner's decision; unlike the other subagent limits it has no 0 (no
+limit), since the count must stop at a bound."""
+MAX_SUBAGENT_TASK_LIVE = 1_000
+"""The largest `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE`: the count stops at the setting, so it reads at most this many
+entries of the partial index `session_task_live` (`agent_hub.operations.placement.LIVE_OF_TASK_SQL`, ADR-1191) - the
+bound of the children a task's answer names (`contracts/api/session-get.response.json` `children`, KOR-45)."""
 DEFAULT_SLOW_REQUEST_MS = 1000
 """A request that took longer writes its line `hub.slow`, and an event loop that does not answer for longer writes
 `hub.stall` (`agent_hub.http.timing`, `agent_hub.http.loadwatch`)."""
@@ -254,11 +269,14 @@ class SubagentLimits:
     total (check H4) and publishes them with the runtime in `GET /v1/config` and the device state section `limits`, the
     one source of every runner. How many run at once is no fixed number (ADR-075 addendum 2): the devices' free
     resources decide; `subagent_max_running` stays in the contracts for older runners and clients and is always 0
-    (no limit)."""
+    (no limit). `max_task_live` (`DEFAULT_SUBAGENT_MAX_TASK_LIVE`, 1 to `MAX_SUBAGENT_TASK_LIVE`, no 0) bounds the
+    sessions of a task while a first child of it waits for a device; the hub enforces it at the registration
+    (`agent_hub.operations.placement.task_full`) and publishes it beside the others as `subagent_max_task_live`."""
 
     max_depth: int = DEFAULT_SUBAGENT_MAX_DEPTH
     max_total: int = DEFAULT_SUBAGENT_MAX_TOTAL
     max_runtime_seconds: int = DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS
+    max_task_live: int = DEFAULT_SUBAGENT_MAX_TASK_LIVE
 
     def published(self) -> dict[str, int]:
         return {
@@ -266,6 +284,7 @@ class SubagentLimits:
             "subagent_max_running": 0,
             "subagent_max_total": self.max_total,
             "subagent_max_runtime_seconds": self.max_runtime_seconds,
+            "subagent_max_task_live": self.max_task_live,
         }
 
 
@@ -472,7 +491,7 @@ class HubConfig:
     """`AGENT_HUB_DEVICE_FAILOVER_SECONDS`: a device offline this long has failed (ADR-087 section 1; default 300, at
     least twice `device_online_seconds`)."""
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS
-    """`AGENT_HUB_SUBAGENT_MAX_DEPTH`, `…_TOTAL`, `…_RUNTIME_SECONDS` (ADR-088 section 2)."""
+    """`AGENT_HUB_SUBAGENT_MAX_DEPTH`, `…_TOTAL`, `…_RUNTIME_SECONDS`, `…_TASK_LIVE` (ADR-088 section 2)."""
     retired: tuple[str, ...] = ()
     """Names of `RETIRED_VARIABLES` set in the environment: ignored, named once at the start."""
     context_closed_days: int = DEFAULT_CONTEXT_CLOSED_DAYS
@@ -1133,6 +1152,9 @@ def load_config(
                 SUBAGENT_MAX_RUNTIME_SECONDS,
                 DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS,
                 MAX_SUBAGENT_RUNTIME_SECONDS,
+            ),
+            max_task_live=_bounded_int(
+                environ, SUBAGENT_MAX_TASK_LIVE, DEFAULT_SUBAGENT_MAX_TASK_LIVE, _SECONDS_RE, MAX_SUBAGENT_TASK_LIVE
             ),
         ),
         retired=tuple(sorted(name for name in environ if name in RETIRED_VARIABLES)),

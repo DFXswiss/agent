@@ -30,8 +30,9 @@ holds): while another transaction holds it, the session's transaction is rolled 
 each before its placement); a main session, and every session while the switch is off, is placed after the lock as
 `develop` takes it (`_one`: task row, session row, then a wait for the lock - the order `develop` has). With the switch
 on a first child's task and session rows are only tried as well (`FIRST`; one another transaction holds is rolled back,
-logged `reschedule.child_held` and left for a later pass), and the job ends a first child that waits longer than
-`child_retry.OVERDUE` (`end_leftovers`, with the reason `child_retry.REASON`), before its parent's runner drops the
+logged `reschedule.child_held` and left for a later pass), and a first child that has waited `child_retry.OVERDUE` is
+ended with the reason `child_retry.REASON`, never placed - by every pass that holds its rows (`_waiting`) and by the
+job's own batch of the oldest (`end_leftovers`), with one ending (`_end_first`) -, before its parent's runner drops the
 request's parameters (`agent_runner.subagents.remote.KEEP_PARAMS`). While the switch is off such a child is one left
 from a time it was on: the reads of the waiting sessions and of their workgroups leave every first child out in their
 SQL (`FIRSTS_OUT`), so it is never placed and no request reads it. Only the background job ends them
@@ -43,9 +44,11 @@ the lock ends the pass, and the next pass begins with it again. Its task and ses
 (`_locked` with `tried`: `try_lock_task`, `try_lock_session`, `NOWAIT`): a leftover whose row another transaction
 holds is rolled back, logged `reschedule.leftover_held` and passed over like a failed one, so the pass never waits for
 a row and the placement of the waiting sessions behind it runs; the pass after the batch comes back to the oldest
-takes it again. A request's read of the waiting sessions of its workgroup reads a partial index that holds no first
-child that waits (`MAINS`: `session_waiting_main`, `FIRSTS_OUT`: `session_waiting_ordinary`), so a backlog of such
-children adds no row to the rows it examines (ADR-1191). Each session is handled in its own short transaction under
+takes it again. While the switch is off, a request's read of the waiting sessions of its workgroup
+(`PUT /v1/tasks/{task}/placement`) reads a partial index that holds no first child that waits (`FIRSTS_OUT`:
+`session_waiting_ordinary`), so a backlog of such children adds no row to the rows it examines (ADR-1191); while it is
+on, no request runs a pass: the request queues its workgroup on the signal thread (`agent_hub.scheduler.signals`,
+Review 2 of #2046 at 0420519e, finding 4). Each session is handled in its own short transaction under
 the lock order of the tasks area (task row, then session row, `_turn`); a session that got a device or ended meanwhile
 is skipped. The effects go out after each commit.
 """
@@ -83,11 +86,8 @@ BY_DEVICE = " AND s.wg_id IN (SELECT a.wg_id FROM hub.wg_device a WHERE a.device
 """Restriction of `waiting_wgs` to the workgroups of a device."""
 BY_ORG = " AND s.org_id = %s"
 """Restriction of `waiting_wgs` to the workgroups of an org."""
-MAINS = " AND s.parent_session_id IS NULL"
-"""Restriction of `reschedule` to main sessions (`children` False): the waiting children - attempts after a refusal
-and first children that wait since their registration - are left to the job and the signal thread. Read through the
-partial index `session_waiting_main` (hub migration `20261223230755_session_waiting_main`), which holds exactly the
-waiting main sessions."""
+BY_WG = " AND s.wg_id = %s"
+"""Restriction of `waiting_wgs` to one workgroup (`agent_hub.scheduler.signals.on_workgroup`)."""
 FIRSTS_OUT = " AND (s.parent_session_id IS NULL OR s.retry_of IS NOT NULL)"
 """Restriction of `reschedule` and `waiting_wgs` while the switch `child_anywhere` is off: main sessions and attempts
 after a refusal, never a first child that waits since its registration - only the switch creates one, so off each is a
@@ -109,8 +109,8 @@ def wgs_sql(where: str) -> str:
 
 
 def waiting_wgs(connection: Any, now: datetime, where: str = "", params: tuple[Any, ...] = ()) -> list[UUID]:
-    """The workgroups with waiting sessions at the hub time `now` (all, or restricted by `BY_DEVICE` / `BY_ORG`), as
-    `wgs_sql` reads them."""
+    """The workgroups with waiting sessions at the hub time `now` (all, or restricted by `BY_DEVICE` / `BY_ORG` /
+    `BY_WG`), as `wgs_sql` reads them."""
     found = connection.execute(wgs_sql(where), (now, *params))
     return [UUID(str(row[0])) for row in found.fetchall()]
 
@@ -136,33 +136,23 @@ Turn = Callable[[Any, TaskRow, SessionRow, datetime, Effects], int]
 the effects; the number of sessions it placed (0 or 1)."""
 
 
-def _restriction(*, children: bool, anywhere: bool) -> str:
-    """The restriction of the waiting sessions `reschedule` reads: `MAINS` without children, `FIRSTS_OUT` with the
-    switch `child_anywhere` off, none with it on."""
-    if not children:
-        return MAINS
-    return "" if anywhere else FIRSTS_OUT
-
-
-def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -> int:
-    """Place the waiting sessions of the workgroups (module docstring); the number of sessions placed. `children` False:
-    only main sessions (`MAINS`) - for a caller inside a request (`PUT /v1/tasks/{task}/placement`), whose time must not
-    grow with the waiting children of its workgroup, each of which judges every candidate's room (ADR-1191 section 6);
-    a device chosen for a task binds no child (rule E-78 point 6), and the 15 s job places them. With the switch
+def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
+    """Place the waiting sessions of the workgroups (module docstring); the number of sessions placed. With the switch
     `child_anywhere` off no call reads a first child among the waiting sessions (`FIRSTS_OUT`): the job ends those
-    apart (`end_leftovers`), so neither the statements nor the rows examined here grow with their number."""
+    apart (`end_leftovers`), so neither the statements nor the rows examined here grow with their number. With it on
+    no request calls it (`agent_hub.placement.routes`: the request queues its workgroup on the signal thread)."""
     groups = sorted(set(wg_ids))
     if not groups:
         return 0
     anywhere = load.child_anywhere()
-    # with the switch on also whether a child is a first child (`FIRST`); off the statement of before
-    first = FIRST if anywhere else ""
+    # with the switch on also whether a child is a first child (`FIRST`) and no restriction; off the leftovers out
+    first, restriction = (FIRST, "") if anywhere else ("", FIRSTS_OUT)
     with transaction(context.pool) as connection:
         waiting = connection.execute(
             "SELECT s.id, s.task_id, s.wg_id, s.parent_session_id IS NOT NULL"
             + first
             + _WAITING_FROM
-            + _restriction(children=children, anywhere=anywhere)
+            + restriction
             + " AND s.wg_id = ANY(%s::uuid[]) ORDER BY s.created_at, s.id",
             (context.clock(), groups),
         ).fetchall()
@@ -202,7 +192,9 @@ def end_leftovers(context: Any) -> int:
     it again. While the switch is on a waiting first child is a waiting session that `reschedule` places, and this pass
     ends only one that waits longer than `child_retry.OVERDUE` (Review 2 of #2046 at 76f27565, finding 2) the same way,
     with the reason `child_retry.REASON`: the same statement and batch, and the first younger child ends the pass (the
-    rest are younger still), so the next pass begins with the oldest again."""
+    rest are younger still), so the next pass begins with the oldest again. An overdue child beyond this batch is never
+    placed meanwhile: every pass that holds its rows ends it the same way (`_waiting`,
+    `child_retry.Waiting.overdue`)."""
     anywhere = load.child_anywhere()
     cutoff = context.clock() - child_retry.OVERDUE if anywhere else None
     act: Turn = partial(_leftover, reason=child_retry.REASON) if anywhere else _leftover
@@ -282,20 +274,28 @@ def _leftover(
     another transaction holds it, module docstring). 0: nothing placed."""
     try_audit_lock(connection)
     child = child_retry.waiting(connection, session.id)
+    return _end_first(connection, task, session, child, reason=reason, now=now, effects=effects)
+
+
+def _end_first(
+    connection: Any,
+    task: TaskRow,
+    session: SessionRow,
+    child: child_retry.Waiting | None,
+    *,
+    reason: str,
+    now: datetime,
+    effects: Effects,
+) -> int:
+    """The one ending of a first child that is never placed, whose rows and the global audit lock the caller holds and
+    which it read under them (`child`): `stopped` without a reason once its `subagent.request` ended
+    (`Waiting.orphaned`, or no child at all), else `stopped` with `reason` (`child_retry.SWITCHED_OFF` for a leftover
+    while the switch `child_anywhere` is off, `child_retry.REASON` for one that waited `child_retry.OVERDUE`), which
+    fails its parent's request. Called by `_leftover` and by `_waiting` for an overdue child. 0: nothing placed."""
     if child is None or child.orphaned:
         hub_transition(connection, task, session, STOPPED, now, actor=HUB, effects=effects)
     else:
-        record(
-            connection,
-            task,
-            session,
-            STOPPED,
-            reason,
-            at=now,
-            received_at=now,
-            actor=HUB,
-            effects=effects,
-        )
+        record(connection, task, session, STOPPED, reason, at=now, received_at=now, actor=HUB, effects=effects)
     return 0
 
 
@@ -313,11 +313,15 @@ def _waiting(
     """Place one waiting session (`_one`); 1 when it got a device. `read`: a waiting child (an attempt, or a first child
     that waits since its registration) while the switch `child_anywhere` is on, which is read once (ML-17), and one
     whose `subagent.request` ended meanwhile is ended instead: no device will ever start it, as a waiting child of an
-    ended parent (rule E-92, `Waiting.orphaned`). The global audit lock comes first, only tried (`AuditHeld` while
-    another transaction holds it; `_one` takes it anyway): the child's request then keeps the state read here until the
-    commit (module docstring). A main session, and every session while the switch is off, is read nothing here: `_one`
-    places it after the lock of `develop`, an attempt by the lookups of before the switch (`child_retry.candidates`,
-    whose `fitting` reads the bookings of all candidates at once)."""
+    ended parent (rule E-92, `Waiting.orphaned`). A first child that has waited `child_retry.OVERDUE` is ended as well,
+    never placed (`Waiting.overdue`, `_end_first` with `child_retry.REASON`, the ending of `end_leftovers`): its wait is
+    a condition of the placement decision under its rows, whichever pass comes to it first - the job, the signal thread
+    or a request's pass, and one that comes after a batch of `end_leftovers` left it (Review 2 of #2046 at 0420519e,
+    finding 2). The global audit lock comes first, only tried (`AuditHeld` while another transaction holds it; `_one`
+    takes it anyway): the child's request then keeps the state read here until the commit (module docstring). A main
+    session, and every session while the switch is off, is read nothing here: `_one` places it after the lock of
+    `develop`, an attempt by the lookups of before the switch (`child_retry.candidates`, whose `fitting` reads the
+    bookings of all candidates at once)."""
     child: child_retry.Waiting | None = None
     if read:
         try_audit_lock(connection)
@@ -325,6 +329,8 @@ def _waiting(
     if child is not None and child.orphaned:
         hub_transition(connection, task, session, STOPPED, now, actor=HUB, effects=effects)
         return 0
+    if child is not None and child.overdue(now):
+        return _end_first(connection, task, session, child, reason=child_retry.REASON, now=now, effects=effects)
     return _one(connection, task, (session.id, wg, child), now=now, online_seconds=online_seconds, effects=effects)
 
 

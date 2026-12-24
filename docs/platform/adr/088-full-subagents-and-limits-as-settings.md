@@ -103,10 +103,12 @@ message when one is reached, reporting caps never make monitoring blind), rules 
 | `AGENT_HUB_SUBAGENT_MAX_RUNNING` | 50 | children of one task that have not ended and are not suspended |
 | `AGENT_HUB_SUBAGENT_MAX_TOTAL` | 0 | children of one task in total |
 | `AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS` | 0 | time since a child's creation after which it is failed `runtime_exceeded` |
+| `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` | 20 | sessions of one task that have not ended, below which a first child waits for a device while `child_anywhere` is on; 1 to 1000, no 0 (added 2026-12-24 by #2046, rule E-92) |
 
 - **One source.**
   The hub reads them once, enforces depth, running and total in check H4, publishes all four in
   `GET /v1/config` `limits` and in the device state section `limits` (`GET /v1/device/state`).
+  It enforces `…_MAX_TASK_LIVE` in the child placement of the registration (`agent_hub.operations.placement`, denied `limit_exceeded`) and publishes it in both as the optional `subagent_max_task_live`.
   The runner takes every
   value from the device state: the pre-check, the runtime end, `get_context` and the harness line.
   No component keeps

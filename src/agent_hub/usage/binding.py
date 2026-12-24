@@ -3,9 +3,10 @@
 The budget hook of the operation registration (`agent_hub.operations.limits.BudgetRequest`) and the outbox handlers
 (`agent_hub.outbox.base.ItemContext`) receive the transaction and the hub time, but not the hub configuration. They need
 settings of it: `PLATFORM_BUDGET_USD_PER_ORG_DAY` (budget hook), `DEVICE_ONLINE_SECONDS` (which device polls a
-quota, `quota` items), the platform root key (which central executors take the measurement, ADR-538 step
-P2: `agent_hub.central.store.measuring`) and the feature switches (which credential kinds make an owner,
-`agent_hub.usage.polling.subscription_kinds`). `bind(config)` keeps them for the process: the job
+quota, `quota` items; the placement of a child as well), `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (whether a first child may
+wait for a device, `agent_hub.operations.placement.task_full`), the platform root key (which central executors take
+the measurement, ADR-538 step P2: `agent_hub.central.store.measuring`) and the feature switches (which credential
+kinds make an owner, `agent_hub.usage.polling.subscription_kinds`). `bind(config)` keeps them for the process: the job
 `usage.bind_config` binds them before the app serves its first request (`at_start`, KOR-06; and hourly again), and
 every request of this area binds them again (`GET /v1/device/state`, which every runner fetches on connect and at
 least every 30 s, and `GET /v1/me/quotas`).
@@ -24,7 +25,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.central import store as central_store
-from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, HubConfig
+from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_MAX_TASK_LIVE, HubConfig
 from agent_hub.features import MULTI_AGENT, OFF, Switches
 
 _lock = threading.Lock()
@@ -38,6 +39,7 @@ def bind(config: HubConfig) -> None:
         _state["window"] = config.device_online_seconds
         _state["root"] = config.platform_root_key
         _state["features"] = config.features
+        _state["task_live"] = config.subagent_limits.max_task_live
 
 
 def unbind() -> None:
@@ -61,6 +63,13 @@ def online_window() -> int:
     """`DEVICE_ONLINE_SECONDS` (the default before the first binding)."""
     window: int = _state.get("window", DEFAULT_DEVICE_ONLINE_SECONDS)
     return window
+
+
+def task_live_max() -> int:
+    """`AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (`agent_hub.operations.placement.task_full`; the default before the first
+    binding)."""
+    bound: int = _state.get("task_live", DEFAULT_SUBAGENT_MAX_TASK_LIVE)
+    return bound
 
 
 def root_key() -> bytes | None:
