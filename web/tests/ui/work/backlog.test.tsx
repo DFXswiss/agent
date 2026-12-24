@@ -275,7 +275,7 @@ describe('the backlog of a topic', () => {
   it('says a full sprint in words beside the task at its old place', async () => {
     const w = await backlogWorld();
     w.t.client.on(`PUT /v1/tasks/${B}/fields`, () => {
-      throw new HubError('quota_exceeded', 413, { scope: 'sprint' });
+      throw new HubError('quota_exceeded', 413, { quota: { scope: 'sprint', limit: 50, used: 50 } });
     });
     await opened(w);
     fireEvent.click(within(item(B)).getByTestId('backlog.task.menu'));

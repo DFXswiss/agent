@@ -282,7 +282,10 @@ describe('the acts on a sprint', () => {
   });
 
   it("name the hub's refusals the pages say in their own words", () => {
-    expect(sprintRefusal(new HubError('quota_exceeded', 413, { scope: 'sprint' }))).toBe('capacity');
+    const quota = (scope: string) => new HubError('quota_exceeded', 413, { quota: { scope, limit: 50, used: 50 } });
+    expect(sprintRefusal(quota('sprint'))).toBe('capacity');
+    // the bound of a board's sprints is no full sprint
+    expect(sprintRefusal(quota('board'))).toBeNull();
     expect(sprintRefusal(new HubError('request_invalid', 400, { pointers: ['/sprint_id'] }))).toBe('parent');
     expect(sprintRefusal(new HubError('conflict', 409, { reason: 'sprint_active' }))).toBe('active');
     expect(sprintRefusal(new HubError('conflict', 409, { reason: 'state' }))).toBe('state');

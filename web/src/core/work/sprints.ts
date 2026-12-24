@@ -323,7 +323,8 @@ export async function loadSprint(context: TasksContext, org: string, sprint: str
 export function sprintRefusal(error: unknown): 'capacity' | 'parent' | 'active' | 'state' | null {
   if (!(error instanceof HubError)) return null;
   const detail = isRecord(error.detail) ? error.detail : {};
-  if (error.code === 'quota_exceeded') return 'capacity';
+  // the bound of a board's sprints (scope `board`) has its own words where it can happen: "Create sprint" stays off
+  if (error.code === 'quota_exceeded' && isRecord(detail.quota) && detail.quota.scope === 'sprint') return 'capacity';
   if (error.status === 400 && Array.isArray(detail.pointers) && detail.pointers.includes('/sprint_id')) return 'parent';
   if (error.code === 'conflict' && detail.reason === 'sprint_active') return 'active';
   if (error.code === 'conflict' && detail.reason === 'state') return 'state';
