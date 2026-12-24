@@ -154,6 +154,7 @@ def _job_shape(args: Sequence[str]) -> str | None:
         "apply": lambda a: len(a) == 1 and _root(a[0]),
         "pack": lambda a: len(a) == 1 and _root(a[0]),
         "packfile": lambda a: len(a) == 2 and _absolute(a[0]) and _name(a[1]),
+        "collect": lambda a: len(a) == 2 and all(_DIGITS.fullmatch(item) is not None for item in a),
     }
     check = checks.get(command)
     return command if check is not None and check(rest) else None
@@ -170,6 +171,7 @@ KINDS = (
     "apply",
     "pack",
     "packfile",
+    "collect",
     "browser.call",
     "browser.selftest",
 )

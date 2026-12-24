@@ -2,6 +2,20 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/ops/test.run.params.json",
   "title": "operation test.run params",
-  "description": "Parameters of the operation type test.run (03-api.md section 9, 13-work-vm.md section 12, ADR-080); additionalProperties false.",
-  "$ref": "objects.json#/$defs/params_test_run"
+  "description": "Parameters of the operation type test.run (03-api.md section 9, 13-work-vm.md section 12, ADR-080); additionalProperties false. The properties next to the $ref name the same fields as params_test_run, which checks each of them, and narrow only timeout_seconds (ADR-1849, addendum of 2026-12-24); tests/platform/guest/mcp_tools/test_run_timeout.py keeps both lists of names equal.",
+  "$ref": "objects.json#/$defs/params_test_run",
+  "properties": {
+    "kind": {},
+    "command": {},
+    "cwd": {},
+    "timeout_seconds": {
+      "maximum": 5280,
+      "description": "ADR-1849 (addendum of 2026-12-24): at most the work time of the run's VM - 90 minutes from its allocation less 60 s for the output and 60 s for the deletion; a larger value is params_invalid with the sentence that names the limit (agent_guest.run_timeout), never cut. params_test_run keeps 86400, the bound of the whole parameters events carried before 2026-12-12"
+    },
+    "cpus": {},
+    "vault": {},
+    "files": {},
+    "files_from": {}
+  },
+  "additionalProperties": false
 }

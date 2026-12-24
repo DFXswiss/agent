@@ -297,7 +297,7 @@ Size limits from `04-crypto.md` E8.
     its request (`requested_model`, ADR-818 §5) nor its owner's setting for subagents (`subagent_setting_model`, ADR-1032) named a model while the child has no binding of its own, ADR-631 §7;
     the child's device still drops a listed binding for a child whose request named a model, as its safeguard)
   - Partial index `session_live` (`id`) WHERE `state` NOT IN (`stopped`,`failed`) (rule E-87, hub migration `20261215134311_session_live`): the reads of the live sessions' access orders by their access key (`agent_hub.models.limits._SESSIONS`, `_UNDECIDED`, `_UNSERVED`) start from the live sessions, not from every order ever made.
-    `_SESSIONS` reads only the live sessions of the owners and devices its keys name and the orders whose own key it names (`session_access_key`).
+    `_SESSIONS` reads only the live sessions of the owners and devices its keys name and the orders whose own key it names (`session_access_placed`).
   - Partial index `session_device_occupying` (`device_id`) WHERE `state` IN (`requested`,`vm_assigning`,`vm_ready`,`sandbox_ready`,`agent_starting`,`prompt_delivering`,`working`,`idle`,`resuming`,`stopping`): the sessions that take a place on a device, children included.
     It serves the occupancy count of every placement (`agent_hub.scheduler.occupancy.COUNTS`, ADR-1452); built concurrently, hub migration `20261216220500_central_build_device`.
   - Partial index `session_device_pending` (`device_id`, `wg_id`) WHERE `vm_id` IS NULL AND `state` IN the states of `session_device_occupying`: the sessions that take a place on a device and have no VM yet.
@@ -481,7 +481,9 @@ Size limits from `04-crypto.md` E8.
     The partial index `session_transition_idle` (`session_id`, `at`) `WHERE state = 'idle'` binds an early stop to the idle transition of its device time: at most two rows read, over all of the session's idle transitions (`agent_hub.earlystop.store._TURN_END`; built concurrently, hub migration `20261223213041_session_transition_idle`, #2335).
 - Table: `session_access`
   - Columns: `session_id` PK (no FK), `seq` ≥ 1, `kind` NULL CHECK in (`subscription`,`api_key`,`platform`), `source` NULL CHECK in (`own`,`shared`,`file`), `key` NULL, `wait` jsonb NULL, `cause` jsonb, `applied` bool, `decided_at`, `placed_at` NULL (since when the session is on the subscription `key` names;
-    a later order for the same subscription keeps it, so the session counts once as a start in flight, ADR-818 §4; NULL: `decided_at`); index (`key`) WHERE `key` IS NOT NULL AND `applied` (hub migration 20261210100509_access_decisions)
+    a later order for the same subscription keeps it, so the session counts once as a start in flight, ADR-818 §4; NULL: `decided_at`);
+    index `session_access_placed` (`key`, COALESCE(`placed_at`, `decided_at`)) WHERE `key` IS NOT NULL AND `applied` (rule E-87, hub migration `20261224094832_session_access_placed`, built concurrently; it replaced the index (`key`) of hub migration 20261210100509_access_decisions):
+    a decision counts the placements on a candidate after its reading from it (`agent_hub.models.access.PLACED_SINCE`), and reads the live ones from `session_live` (`PLACED`), never the orders of every session ever placed
   - Notes: the current model access order of a session, decided by the hub (ADR-818 §1, §5; `agent_hub.models.access`): `seq` grows with every new order, `kind` NULL means no access (`cause.reason` says why), `key` is the record ID of a further subscription (`shared`) or `operator:<label>` of a token file (`file`), `wait` is `{until, dfx_choice}`;
     `applied` once a runner carries the order out - only then it is a placement that later choices count (ADR-818 §4, §7); replaced by the newest order, never deleted (the grants hold no DELETE, E-66); every replaced order is kept in `row_history` by the trigger `session_access_history`, selected by its session (§2.10, hub migration `20261210163000_session_access_history`); exported with the org
   - Partial index `session_access_unserved` (`session_id`) WHERE `kind` IS NULL (rule E-87, hub migration `20261217172331_quota_push_indexes`): the orders without an access, which `agent_hub.models.limits._UNSERVED` reads on a quota push, not every order ever kept.
@@ -820,6 +822,15 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `pr_link_outcome_compare_cycle`
   - Columns: `job` text PK (only `contexts.pr_outcomes_compare`), `started_at`, `completed_at` (not before `started_at`)
   - Notes: since 2026-12-23 (ADR-1316 P8, the same migration): one row, the newest complete cycle of the job's passes over every watch row, from the pass that began at the first watch row to the one that reached the last, written by that last window; moved by the job alone; not exported (a position of the job: a restored hub's next complete cycle writes it again)
+- Table: `pr_link_outcome_booking`
+  - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `outcome` text NULL (`merged`, `closed`; null: the hub booked the link open again), `outcome_at` NULL (GitHub's time of it; set exactly with `outcome`), `booked_at`
+  - Notes: since 2026-12-23 (ADR-1316 P8, second slice, hub migration `20261223171153_pr_outcome_booking`): the outcome the hub booked on the link from its own state (`agent_hub.tasks.hub_booking`), written by each booking of the comparison's pass while the switch `pr_outcomes_book` of `src/agent_hub/features.json` is on.
+    While the switch is on and the link stays covered, `POST /v1/device/pr-outcomes` leaves a link with a row alone: the device's item for it is counted in `pr_link_outcome_report_day`, not written.
+    Once the link left coverage (`pr_link_outcome_compare.covered` false), the device's report books it again, except over a merge the hub booked; while the switch is off the device's report books every link again, and the rows stay.
+    A row of a removed link is removed with it (cascade); every change of a watched column and every removal is kept in `row_history` (trigger `pr_link_outcome_booking_history`, E-66); exported with its workgroup
+- Table: `pr_link_outcome_report_day`
+  - Columns: (`day` date, `kind` text (`agrees`, `differs`)) PK, `items` bigint (> 0)
+  - Notes: since 2026-12-23 (ADR-1316 P8, the same migration): per UTC day, how many items of devices' reports for links the hub booked had the hub's outcome at the same second (`agrees`) or not (`differs`), written by the report in one statement; an update only adds; exported hub-wide, as `pr_link_outcome_compare_day`
 - Table: `pr_link_notice`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `task_id` → `task` on delete cascade, `conflict_key` text, `sealed` text (b64u, at most 24000), `created_at`; index `pr_link_notice_task` (`task_id`)
   - Notes: the conflict notice that waits for a session of the task (ADR-608): sealed by the device under the workgroup key (`04-crypto.md` §4.11b, with the person its turn acts for), handed to the device of the task's next live main session and gone once a session took it, the conflict ended or a newer one replaced it
@@ -1029,12 +1040,31 @@ has `SELECT`, `INSERT`, `UPDATE` on the four tables, and every overwritten value
   - Columns: `id` uuid PK (the hub's), `topic_id` uuid NOT NULL, `org_id` uuid NOT NULL, `issue_type` text NOT NULL CHECK in (`epic`,`story`,`task`,`bug`,`subtask`,`custom`), `type_id` uuid NULL FK `issue_type`, `position` integer NOT NULL CHECK ≥ 0, `hidden_at` timestamptz NULL; CHECK `topic_type_custom` (`type_id` set exactly for `custom`);
     unique index `topic_type_one` (`topic_id`, `issue_type`, COALESCE(`type_id`, the nil UUID)); index `topic_type_topic` (`topic_id`, `position`, `id`)
   - Notes: the types a topic offers, in their order; a topic without rows offers the five built-in types; a type taken out of the offer is hidden, never removed; at most 105 rows per topic (one per built-in and stored own type)
+- Table: `topic_type_list` (migration `20261223132236_topic_type_list_version`, `-- requires: 20261212172315_issue_types`)
+  - Columns: `topic_id` uuid NOT NULL, `org_id` uuid NOT NULL, `version` integer NOT NULL CHECK 1 to 2147483647, `xact` bigint NOT NULL (the transaction that counted last, `txid_current()`); PRIMARY KEY (`org_id`, `topic_id`)
+  - Notes: the version of a topic's list, which `PUT …/topics/{topic}/types` compares with `expected_version`; no row: version 0, no list.
+    A topic ref is unique only within its organization (ADR-906 §1), so the version is kept, read and counted per organization and topic: two organizations with the same ref hold two versions.
+    The trigger `topic_type_list_version` (AFTER INSERT OR UPDATE on `topic_type`, for each row) counts it once per transaction that writes the list, whoever writes it - also the previous hub code during a rollout -; the migration installs the trigger first and then counts each list stored before it once (version 1).
+    At 2147483647 the trigger keeps the version instead of counting past it, so no writer fails on the counter; the hub refuses a write that would change such a list (`409 conflict` `version_exhausted`).
+    A cursor: it only grows, its history is the audit rows `topic.types`; a backup carries it after `topic_type` with `xact` 0, and a restore replaces the rows the trigger counts while it inserts the lists by the exported versions, so a restored list keeps its version (§2.10)
 - Table: `topic_key_counter`
   - Columns: `topic_id` uuid PK, `org_id` uuid NOT NULL, `last` bigint NOT NULL DEFAULT 0 CHECK 0 to 999999999, `adopted` integer NOT NULL DEFAULT 0 CHECK ≥ 0, `started_by` uuid NOT NULL, `started_at` timestamptz NOT NULL; index `topic_key_counter_org` (`org_id`, `topic_id` DESC)
   - Notes: exists from the start of a topic's keys; `last` is the highest number given, `adopted` the number of tasks the start named with their numbers; a cursor, its history is `task_key`
 - Table: `task_key`
   - Columns: (`topic_id`, `number`) PK, `number` bigint NOT NULL CHECK 1 to 999999999 (the highest key number, `KEY_NUMBER_MAX`), `task_id` uuid NOT NULL FK `task`, `org_id` uuid NOT NULL, `assigned_at` timestamptz NOT NULL, `ended_at` timestamptz NULL; unique index `task_key_open` (`task_id`) WHERE `ended_at` IS NULL; index `task_key_task` (`task_id`, `assigned_at`)
   - Notes: every key number a task was given in a topic; a number is never given twice; a task that leaves the topic ends its key, which keeps resolving to it
+
+Migration `20261223193552_topic_per_org` (`-- requires: 20261214072649_boards`; ADR-906 §1, "A topic's identity"): a topic ref is unique only within its organization, so a topic's rows are keyed by organization and topic, in one cut.
+`topic_workflow` gets the primary key (`org_id`, `topic_id`), `topic_key_counter` (`org_id`, `topic_id`), `task_key` (`org_id`, `topic_id`, `number`), and the unique index `topic_type_one` becomes (`org_id`, `topic_id`, `issue_type`, COALESCE(`type_id`, the nil UUID)).
+`board` gets the index `board_org_topic` (`org_id`, `topic_id`, `position`, `id`).
+The trigger functions `task_workflow_status` and `task_key_assign` and the function `board_status_key` read the topic's row of the task's or status's own organization.
+Before a key changes, the migration counts the rows more than one organization shares under the old keys: the rows of a ref whose rows in these four tables belong to more than one organization, and a row naming another organization's workflow or status (`topic_workflow`), own type (`topic_type`) or status (a task, a live row of `board_column_status`).
+If it finds one, it fails with SQLSTATE `HM001` and a message naming each such table and its count (`failed migrate: <message>`, §6), and its transaction changes nothing; otherwise it changes no row.
+Migration `20261224022723_topic_per_org_indexes` (`-- requires: 20261223193552_topic_per_org`, built concurrently)
+gives `task` the indexes `task_org_topic_status` (`org_id`, `topic_id`, `status_id`, `status`, `rank`) INCLUDE
+(`wg_id`) and `task_org_topic_rank` (`org_id`, `topic_id`, `rank`), both WHERE `topic_id` IS NOT NULL: a board reads
+the tasks of its topic in its own organization by them (the cards of a column by the statuses that stand in it, the
+first cards of each column by rank).
 
 `task` gains four columns: `issue_type` text NOT NULL DEFAULT `'task'` CHECK in the six codes (every existing task is
 a Task, by the column's default, without a rewrite of its row), `type_id` uuid NULL FK `issue_type` (CHECK
@@ -2578,7 +2608,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_hook_delivered` (a delivery is only added and the newest time only raised, `20261222203238_github_hook_delivered`), `github_budget_count` (counts and holds add up,
     the longer hold and the limit and remaining of the word with the most used win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`), `github_budget_hour` and `github_quota_wait` (counts and waits add up; both `20261221151506_github_capacity`, ADR-1914), `github_call_hour` and `github_task_hour` (requests add up; both `20261221151507_github_breakdown`)
   - Tables (ADR-2032 S3a): `gh_count` (the projector's and the comparison's counts per UTC day; `20261222201947_github_mirror`)
-  - Tables (ADR-1316 P8): `pr_link_outcome_compare_day` (changes of a kind only add up, `20261223040233_pr_outcome_compare`)
+  - Tables (ADR-1316 P8): `pr_link_outcome_compare_day` (changes of a kind only add up, `20261223040233_pr_outcome_compare`), `pr_link_outcome_report_day` (the device's items for links the hub booked only add up, `20261223171153_pr_outcome_booking`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
   - Tables: `github_limit_change` (`20261221151506_github_capacity`, ADR-1914), `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`;
@@ -3009,6 +3039,7 @@ notices: {<session>: text}}`), not in a table of its own.
   - Guest: the golden image version pins the schema; a new schema needs a new golden image
 - Item: Output
   - Hub: one line: `applied <n>`, `unchanged <n>` or `failed <step>`; for the step `files` followed by the rule and every file that breaks it (`failed files: duplicate: 0106_central_executor.sql 0106_production_logs.sql`, both files of a duplicate; the runner's `migration_invalid` still names one file, its error name being a short identifier); never database error text (legacy rule).
+    The one exception is a migration's own refusal (SQLSTATE `HM001`, `agent_hub.db.migrate.REFUSED`): its message names only tables and counts, never a value of a row, and the run prints it as `failed migrate: <message>` (for example the rows of `20261223193552_topic_per_org` that more than one organization shares).
     `agent-hub migrate --plan` applies nothing (read-only transaction, no lock, no widening): `plan <applied> <pending>`, and with `--list` each pending version on its own line, a late one followed by ` late` (ADR-504 §9)
   - Runner: same (no plan)
   - Guest: log line

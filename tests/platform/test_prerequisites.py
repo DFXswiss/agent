@@ -114,6 +114,7 @@ def _constants(path: Path) -> dict[str, str]:
     return found
 
 
+@cache
 def _imported_modules(path: Path) -> dict[str, Path]:
     """`alias -> module file` of `import x.y as z` and `from x import y` (y a module) of a module."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -143,8 +144,10 @@ def _code(node: ast.expr, path: Path) -> str | None:
     return None
 
 
+@cache
 def raised_codes() -> dict[str, list[str]]:
-    """`code -> [file:line, …]` of every code raised in the hub and the runner (module docstring)."""
+    """`code -> [file:line, …]` of every code raised in the hub and the runner (module docstring). Three tests read
+    it and none changes it, so the hub and the runner are parsed once (3 to 4 s of one core each time)."""
     found: dict[str, list[str]] = {}
     for root in SCANNED:
         for path in sorted(root.rglob("*.py")):
