@@ -1,5 +1,5 @@
-"""U-RUN-telegram: a text to an orchestrator that waiting cannot connect is answered at once (ADR-706 section 4,
-amendment of 2026-12-11; 05-runner.md section 17.8).
+"""U-RUN-telegram: a text to an orchestrator that waiting cannot connect is told at once what to do, and kept until
+the orchestrator can take it (ADR-706 section 4, amendments of 2026-12-11 and 2026-12-24; 05-runner.md section 17.8).
 
 The paths #985 left holding a text silently for `inbound.MAX_HOLDS` passes (about six minutes) before "not
 delivered", although waiting could not help or the person could act:
@@ -30,7 +30,7 @@ from agent_runner.sync.backoff import Backoff
 from agent_runner.telegram import bridge, inbound, store, texts
 
 from ..credentials.kit import ALICE
-from .support import CHAT, EVENT, MAIN, ORG, TASK, WG, Rig, connection, guest, message, pairing_of, refusal, run
+from .support import CHAT, EVENT, MAIN, ORG, TASK, WG, Rig, connection, guest, message, page, pairing_of, refusal, run
 
 OTHER_PAIRING = "01a1ee56-5e00-7359-8ec3-2c90dd7ae999"
 """A pairing of the session at the hub that is not the one this device registered."""
@@ -59,8 +59,8 @@ async def held(rig: Rig) -> str:
     return str(found[0][0])
 
 
-def settled(word: str, reason: str) -> str:
-    return f"{word} owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason={reason}"
+def parked(reason: str) -> str:
+    return f"kept owner={ALICE} update_id=1 session_id={MAIN} reason={reason}"
 
 
 def kept(reason: str, attempt: int = 1) -> str:
@@ -90,12 +90,12 @@ def test_a_pairing_that_waits_for_the_owners_approval_answers_at_once(
         delivery.env.failures = [UNCLAIMED] * 3
         rig.hub.orchestrator_views[MAIN] = connection(pairing=pairing_of(MAIN), state="open")
         rig.bot.updates = [message(1, "are you there?"), message(2, "/status")]
-        assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.NOT_APPROVED), (CHAT, texts.NOT_APPROVED)]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_APPROVED))] * 2
         assert delivery.env.handed == []
         assert delivery.resumed == []
-        assert await held(rig) == store.ANSWERED
-        assert settled("not_approved", inbound.OPEN) in rig.env.log()
+        assert await held(rig) == store.HELD
+        assert parked(inbound.OPEN) in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 
@@ -112,11 +112,11 @@ def test_a_pairing_that_expired_answers_at_once(store_dsn: str, monkeypatch: pyt
         delivery.env.failures = [UNCLAIMED] * 3
         rig.hub.orchestrator_views[MAIN] = connection()
         rig.bot.updates = [message(1, "are you there?"), message(2, "/status")]
-        assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.NOT_CONNECTED), (CHAT, texts.NOT_CONNECTED)]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_CONNECTED))] * 2
         assert delivery.env.handed == []
         assert delivery.resumed == []
-        assert settled("not_connected", inbound.EXPIRED) in rig.env.log()
+        assert parked(inbound.EXPIRED) in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 
@@ -174,10 +174,10 @@ def test_a_handed_over_orchestrator_that_is_not_claimed_asks_the_hub(
             assert rig.bot.sent == []
             assert await held(rig) == store.HELD
             return
-        assert await poll(rig) == 0.0
+        assert await poll(rig) == bridge.IDLE_S
         assert delivery.env.handed == [(MAIN, "are you there?")]
-        assert rig.bot.sent == [(CHAT, answer)]
-        assert settled("not_connected", reason) in rig.env.log()
+        assert rig.bot.sent == [(CHAT, page(answer))]
+        assert parked(reason) in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 
@@ -185,27 +185,34 @@ def test_a_handed_over_orchestrator_that_is_not_claimed_asks_the_hub(
 def test_a_voice_message_whose_orchestrator_is_not_claimed_any_more_gets_its_text(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The same for a voice message after its download and hand-over (`_final_handed`): a text Telegram refuses for the
-    bot's pause (`429`) is owed, and the pass after the pause sends only it - one download and one hand-over in all."""
+    """The same for a voice message after its download and hand-over: kept, neither downloaded nor handed over again
+    before `VOICE_HOLD_S`; a text Telegram refuses for the bot's pause (`429`) goes at a later pass, once, and the
+    message is handed over once the orchestrator is claimed."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, row="handed_over")
         delivery = guest(rig, monkeypatch)
-        delivery.env.failures = [UNCLAIMED]
+        delivery.env.failures = [UNCLAIMED, UNCLAIMED]
         rig.hub.orchestrator_views[MAIN] = connection()
         rig.bot.files["voice-file"] = b"OggS audio"
         rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
         voice = {"file_id": "voice-file", "file_unique_id": "v", "duration": 3, "file_size": 10}
         rig.bot.updates = [message(1, None, extra={"voice": voice})]
-        assert await poll(rig) > 0
+        assert await poll(rig) == bridge.IDLE_S
         assert await held(rig) == store.HELD
-        (owed,) = inbound._voice_waits(rig.context).values()
-        assert owed.owed == texts.NOT_CONNECTED
-        rig.env.clock.now += 3
-        assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.NOT_CONNECTED)]
+        assert rig.bot.sent == []
+        rig.env.clock.now += inbound.VOICE_HOLD_S - 1
+        assert await poll(rig) == bridge.IDLE_S
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
-        assert await held(rig) == store.ANSWERED
+        rig.env.clock.now += 1
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_CONNECTED))]
+        rig.env.clock.now += inbound.VOICE_HOLD_S
+        assert await poll(rig) == 0.0
+        assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (3, 3)
+        assert len(set(delivery.env.prompt_ids)) == 1
+        assert await held(rig) == store.ACCEPTED
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_CONNECTED))]
 
     run(store_dsn, monkeypatch, body)
 
@@ -228,23 +235,27 @@ def test_a_refusal_with_a_cause_does_not_ask_the_hub(store_dsn: str, monkeypatch
     run(store_dsn, monkeypatch, body)
 
 
-def test_a_not_claimed_text_after_an_unknown_hand_over_may_have_arrived(
+def test_a_not_claimed_text_after_an_unknown_hand_over_is_kept_with_its_event_id(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An update whose earlier hand-over had an unknown outcome is never told "not connected": "may not have arrived",
-    and no `not_connected` line."""
+    """An update whose earlier hand-over had an unknown outcome is kept as well: its repeat carries the same event ID,
+    so when the first one did arrive the hub refuses the second (`prompt_taken`) and nothing arrives twice."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, row="handed_over")
         delivery = guest(rig, monkeypatch)
-        delivery.env.failures = [UNCLAIMED]
+        taken = GuestRefused("orchestrator", 409, "id_conflict", cause="prompt_taken")
+        delivery.env.failures = [UNCLAIMED, taken]
         rig.hub.orchestrator_views[MAIN] = connection()
         async with rig.env.pool.connection() as conn:
             await store.mark(conn, ALICE, 1, store.DELIVERING, event_id=EVENT)
         rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.IDLE_S
+        assert await rig.rows("SELECT state, unknown FROM runner.telegram_update") == [(store.HELD, True)]
         assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
-        assert "not_connected owner=" not in rig.env.log()
+        assert delivery.env.prompt_ids == [EVENT, EVENT]
+        assert await held(rig) == store.ACCEPTED
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_CONNECTED))]
 
     run(store_dsn, monkeypatch, body)
 
@@ -267,11 +278,11 @@ def test_a_live_pairing_without_a_row_here_answers_at_once(
         delivery = guest(rig, monkeypatch)
         rig.hub.orchestrator_views[MAIN] = connection(pairing=pairing_of(MAIN), state=live)
         rig.bot.updates = [message(1, "are you there?"), message(2, "/status")]
-        assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.NOT_CONNECTED), (CHAT, texts.NOT_CONNECTED)]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_CONNECTED))] * 2
         assert delivery.env.handed == []
         assert delivery.resumed == []
-        assert settled("not_connected", inbound.NO_ROW) in rig.env.log()
+        assert parked(inbound.NO_ROW) in rig.env.log()
         assert await rig.rows("SELECT 1 FROM runner.orchestrator") == []
 
     run(store_dsn, monkeypatch, body)
@@ -286,10 +297,10 @@ def test_a_live_pairing_that_is_not_the_rows_answers_at_once(store_dsn: str, mon
         delivery = guest(rig, monkeypatch)
         rig.hub.orchestrator_views[MAIN] = connection(pairing=OTHER_PAIRING, state="open")
         rig.bot.updates = [message(1, "are you there?")]
-        assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.NOT_CONNECTED)]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_CONNECTED))]
         assert delivery.env.handed == []
-        assert settled("not_connected", inbound.OTHER_PAIRING) in rig.env.log()
+        assert parked(inbound.OTHER_PAIRING) in rig.env.log()
         assert await rig.rows("SELECT pairing_id::text, state FROM runner.orchestrator") == [
             (pairing_of(MAIN), "registered")
         ]
@@ -319,12 +330,12 @@ def test_a_row_written_while_the_hub_was_asked_is_read_again(
 
         monkeypatch.setattr(inbound, "_connection", registering)
         rig.bot.updates = [message(1, "are you there?")]
-        assert await poll(rig) == 0.0
+        assert await poll(rig) == (0.0 if answer is None else bridge.IDLE_S)
         if answer is None:
             assert delivery.env.handed == [(MAIN, "are you there?")]
             assert rig.bot.sent == []
         else:
-            assert rig.bot.sent == [(CHAT, answer)]
+            assert rig.bot.sent == [(CHAT, page(answer))]
             assert delivery.env.handed == []
         assert "pairing_without_row" not in rig.env.log()
 
@@ -351,8 +362,8 @@ def test_a_newer_registration_written_while_the_hub_was_asked_is_read_again(
 
         monkeypatch.setattr(inbound, "_connection", registering)
         rig.bot.updates = [message(1, "are you there?")]
-        assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.NOT_APPROVED)]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_APPROVED))]
         assert "pairing_mismatch" not in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
@@ -376,11 +387,11 @@ def test_a_guest_that_does_not_know_the_session_asks_the_hub(
         delivery.env.failures = [refused]
         rig.hub.orchestrator_views[MAIN] = connection()
         rig.bot.updates = [message(1, "are you there?")]
-        assert await poll(rig) == 0.0
+        assert await poll(rig) == bridge.IDLE_S
         assert delivery.env.handed == [(MAIN, "are you there?")]
-        assert rig.bot.sent == [(CHAT, texts.NOT_CONNECTED)]
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_CONNECTED))]
         assert ("GET", f"/v1/device/sessions/{MAIN}/orchestrator") in rig.hub.routed
-        assert settled("not_connected", inbound.EXPIRED) in rig.env.log()
+        assert parked(inbound.EXPIRED) in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 
@@ -409,9 +420,8 @@ def test_an_active_pairing_whose_claim_the_hub_measured_missing_answers_at_once(
     """After a VM switch the hub names the row's pairing `active` and stores its claim in the session's VM as `missing`
     (the device's measurement it restores, `pairing.claim`), and the guest of the new VM has no claimed orchestrator
     (`state_conflict` without a cause, or `not_found`): the text gets `texts.RECONNECTING` at once after that one
-    hand-over - no `MAX_HOLDS` silent passes, then "not delivered" -, logged `reconnecting` with the reason
-    `pairing_claim_missing`, and the update is settled: a later pass neither hands it over again nor answers it
-    again."""
+    hand-over, once, and is kept with the reason `pairing_claim_missing`: handed over again by itself, and taken once
+    the claim is restored."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, row="handed_over")
@@ -419,14 +429,16 @@ def test_an_active_pairing_whose_claim_the_hub_measured_missing_answers_at_once(
         delivery.env.failures = [refused, refused]
         rig.hub.orchestrator_views[MAIN] = connection(pairing=pairing_of(MAIN), state="active", claim="missing")
         rig.bot.updates = [message(1, "are you there?")]
-        assert await poll(rig) == 0.0
+        assert await poll(rig) == bridge.IDLE_S
         assert delivery.env.handed == [(MAIN, "are you there?")]
         assert rig.bot.sent == [(CHAT, texts.RECONNECTING)]
-        assert await held(rig) == store.ANSWERED
-        assert settled("reconnecting", inbound.CLAIM_MISSING) in rig.env.log()
-        assert kept(inbound.CLAIM_MISSING) not in rig.env.log()
-        await poll(rig)
-        assert delivery.env.handed == [(MAIN, "are you there?")]
+        assert await held(rig) == store.HELD
+        assert parked(inbound.CLAIM_MISSING) in rig.env.log()
+        assert await poll(rig) == bridge.IDLE_S
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "are you there?")] * 3
+        assert len(set(delivery.env.prompt_ids)) == 1
+        assert await held(rig) == store.ACCEPTED
         assert rig.bot.sent == [(CHAT, texts.RECONNECTING)]
 
     run(store_dsn, monkeypatch, body)
@@ -460,7 +472,7 @@ def test_an_active_pairing_without_a_missing_claim_keeps_the_text_and_delivers_i
         assert await poll(rig) == bridge.HOLD_S
         assert rig.bot.sent == []
         assert await held(rig) == store.HELD
-        assert "reconnecting owner=" not in rig.env.log()
+        assert parked(inbound.CLAIM_MISSING) not in rig.env.log()
         assert ("GET", f"/v1/device/sessions/{MAIN}/orchestrator") in rig.hub.routed
         await poll(rig)
         assert delivery.env.handed == [(MAIN, "are you there?"), (MAIN, "are you there?")]
@@ -504,7 +516,7 @@ def test_an_active_pairing_with_a_claimed_guest_delivers_the_text(
         assert delivery.env.handed == [(MAIN, "are you there?")]
         assert await held(rig) == store.ACCEPTED
         assert rig.bot.sent == []
-        assert "reconnecting owner=" not in rig.env.log()
+        assert parked(inbound.CLAIM_MISSING) not in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 
@@ -553,11 +565,11 @@ def test_a_session_waiting_in_its_terminal_answers_at_once(store_dsn: str, monke
         await ready(rig, state=inbound.TERMINAL)
         delivery = guest(rig, monkeypatch)
         rig.bot.updates = [message(1, "are you there?"), message(2, "/status")]
-        assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.FIRST_MESSAGE), (CHAT, texts.FIRST_MESSAGE)]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.FIRST_MESSAGE))] * 2
         assert delivery.env.handed == []
         assert delivery.resumed == []
-        assert settled("first_message", inbound.NO_PROMPT) in rig.env.log()
+        assert parked(inbound.NO_PROMPT) in rig.env.log()
         assert ("GET", f"/v1/device/sessions/{MAIN}/orchestrator") not in rig.hub.routed
 
     run(store_dsn, monkeypatch, body)
@@ -588,8 +600,8 @@ def test_a_first_prompt_stored_long_ago_and_never_routed_is_no_prompt_on_its_way
         await stored_prompt(rig, seconds_ago=int(PROMPT_HOLD_S) + 60)
         guest(rig, monkeypatch)
         rig.bot.updates = [message(1, "are you there?")]
-        assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.FIRST_MESSAGE)]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.FIRST_MESSAGE))]
 
     run(store_dsn, monkeypatch, body)
 

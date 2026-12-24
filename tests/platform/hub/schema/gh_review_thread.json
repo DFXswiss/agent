@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["owner", "text"],
+    ["repository_id", "bigint"],
+    ["number", "integer"],
+    ["resolution", "text"],
+    ["seq", "bigint"],
+    ["written_at", "timestamp with time zone"],
+    ["source", "text"]
+  ],
+  "primary_key": ["id", "owner"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "a review thread by the ID of its first comment and its resolution merged from every delivery that named it, its",
+      "comments' texts no columns (ADR-2032 S3b, #2258, migration 20261223234000_github_mirror_reviews)"
+    ],
+    "primary_key": ["one row per thread and owner whose hook spoke for it (ADR-2032 S3b)"],
+    "writer": [
+      "each delivery's fact is merged into the row; the rows are deleted only by the projector's rebuild of the class projection,",
+      "which replays them from github_delivery_raw (ghmirror/rebuild.py; migration 20261223234000_github_mirror_reviews)"
+    ]
+  }
+}
