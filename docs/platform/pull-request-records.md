@@ -317,6 +317,7 @@ The kind `release` keeps what the platform's session prepared for a release pull
 - The sessions of the pull request are told through the events they already read: the change rows of the pull request and its frame.
 - The claim that reserves the one review comment of a head becomes the uniqueness of the record row, for every pull request whose records the hub stores; elsewhere the claim stays.
 - Auto-merge takes the class a review confirms from the clear half of its record; today it reads the line `Auto-merge class confirmed: <class>` from the comment's text, which the hub cannot read in a sealed half.
+  The record already keeps that class (`hub.pull_record.automerge_class`, DFXswiss/agent#2425): the session names it in `record` of `review.verdict`, its runner names it in clear toward a hub of `limits.api` 14, and the record's answer names it; auto-merge does not read it yet.
 - The carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) and a scoped Review 1 ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) name an earlier review by its record, not by its comment ID, and read its clear facts, not the comment's text.
 - The devices that wait for Review 1 today read it from the comments: the hold of the full suite, the facts of the label `ci`, the order of the local CI report, the merge pre-check, the approval gate and the CI controller.
   They read the Review 1 record of the head from the hub instead.
@@ -325,7 +326,7 @@ The kind `release` keeps what the platform's session prepared for a release pull
   The hub decides and the device applies its answer: `records` false while the switch is off or for a repository that is no listed coordinated core repository, and then the comments decide exactly as before.
   With `records` true only the record holds: no place falls back to a comment, and no comment counts.
   With `records` true the answer names, per run, whether a record of exactly that head exists, the time of the record, its merge blockers, the model of Review 2 and whether the hub counts it and finds it clean, as the review columns count it.
-  The answer names no auto-merge class: the record keeps none yet, and no place of a device needs it.
+  The answer names no auto-merge class: the record keeps the class its review confirms (DFXswiss/agent#2425, section "Shapes"), but no place of a device needs it.
   Without a number the answer is for the one pull request whose current head is the head; an earlier head or a head of two pull requests then names no pull request and no review, so the place holds.
   A device learns the switch from its device state (`limits.records_decide`); once that names it off the device makes no further call, so nothing changes.
   Until a device has read its state once after its start it does not know the switch, so it asks the hub as well and the hub's answer decides: records and comments never decide side by side, also not at the start of a device.
@@ -709,6 +710,7 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
 
 - The registration of a review record carries in clear beside the sealed parameters of `review.verdict`: repository (`owner/name`), number, head, run, the complete passes, the model number of each lane in lane order, the auto-merge class it confirms (null for none), and per finding in order its class, the harm of a merge blocker, and the to-do it finds not done when it reopens one.
   Its counts per class follow from the findings; the hub computes them.
+  The auto-merge class is one of `bugfix`, `feature_off` and `tests` (`agent_hub.records.lists.AUTOMERGE_CLASSES`, the classes a pull request declares); the runner names it only toward a hub of `limits.api` 14, so a runner or hub before it stores none, and a class outside the list is a malformed registration.
   The refusals name their reason: `review_recorded` for a second review record of a run and head, `findings_limit` above 50 findings, `harm_missing` for a merge blocker without its harm, `open_todos_limit` when the task would pass 200 open to-dos; nothing is stored then.
 - A record in an answer: `id`, `number`, `kind`, `head_sha`, `session_id` (null for a record of the hub), `task_id`, `at`, and `review` (null for every other kind) with `run`, `passes`, `models`, `counts` by class and the auto-merge class it confirms (null for none).
   It also has `local_ci` (null for every other kind) with `base_sha`, `ran_at`, `runner_version`, `private`, `omitted`, `passed`, `counts` by result and the `jobs` in order.

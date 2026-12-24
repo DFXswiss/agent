@@ -272,12 +272,21 @@ def _finding(item: object) -> bool:
     )
 
 
+AUTOMERGE_CLASSES = frozenset({"bugfix", "feature_off", "tests"})
+"""`automerge_class` of `contracts/ops/objects.json#/$defs/review_record`: the auto-merge class a review confirms, the
+closed list of the hub (`agent_hub.records.lists.AUTOMERGE_CLASSES`)."""
+
+
 def _record(value: object) -> bool:
     """`review.verdict` `record` (`contracts/ops/objects.json#/$defs/review_record`): run, complete passes, the model
-    number of each lane and the findings in their order."""
+    number of each lane, the findings in their order and, optionally, the auto-merge class the review confirms."""
     return (
         isinstance(value, dict)
-        and set(value) == {"run", "passes", "models", "findings"}
+        and set(value) - {"automerge_class"} == {"run", "passes", "models", "findings"}
+        and (
+            "automerge_class" not in value
+            or (isinstance(value["automerge_class"], str) and value["automerge_class"] in AUTOMERGE_CLASSES)
+        )
         and type(value["run"]) is int
         and value["run"] in (1, 2)
         and type(value["passes"]) is int

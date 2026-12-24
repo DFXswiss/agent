@@ -5146,6 +5146,15 @@
             ],
             "additionalProperties": false
           }
+        },
+        "automerge_class": {
+          "type": "string",
+          "enum": [
+            "bugfix",
+            "feature_off",
+            "tests"
+          ],
+          "description": "the auto-merge class the review confirms, the class of the line Auto-merge class confirmed: <class> of its comment (ADR-1276); absent when it confirms none. Its runner names it in clear in the registration only toward a hub of limits.api 14 or later, and the hub stores it with the review record"
         }
       },
       "required": [
