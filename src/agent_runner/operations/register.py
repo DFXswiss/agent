@@ -227,8 +227,14 @@ class Decision:
     """`review.verdict` with `record`: the hub stored the review record its registration named (check H3f)."""
     record_refused: str | None = None
     """The reason check H3f stored no review record (`review_record: {refused}`): with a rejection the reason of the
-    refusal, with an accepted verdict `not_core` or `not_kept` (the review stays a comment); the session reads its
+    refusal, with an accepted verdict `not_core` (the review stays a comment) or `not_kept` (the session rules say what
+    follows); the session reads its
     sentence (`operations.review_record.message`)."""
+    review_ended: bool = False
+    """A refusal `params_invalid` of a `github.comment` or `web.request` by check H3b because the switch
+    `records_decide` is on and the review record decides (`review_ended: true`,
+    contracts/changes/PULL-RECORDS-REVIEW-ENDED.md): the session reads the sentence that names `review.verdict`
+    (`failures.REVIEW_ENDED`); without it the neutral reason."""
     outdated_needs: str | None = None
     """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
     send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
@@ -240,6 +246,9 @@ class Decision:
 OUTDATED = "runner_outdated"
 """The field of a refusal with the code `runner_outdated` (`{needs}`), answered only to a runner that announced
 `code.runner_outdated` (`agent_runner.sync.ws.FEATURES`)."""
+REVIEW_ENDED = "review_ended"
+"""The flag of a refusal by check H3b of a review comment the review record replaces (`Decision.review_ended`),
+answered only to a runner that announced `review.ended` (`agent_runner.sync.ws.FEATURES`)."""
 NEEDS_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
@@ -683,9 +692,10 @@ DECISION_FIELDS = frozenset(
         review_record.DATA,
         pull_page.DATA,
         OUTDATED,
+        REVIEW_ENDED,
     }
 )
-ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED}
+ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED, REVIEW_ENDED}
 """The fields of an accepted decision."""
 CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """The form of an operation error code (`contracts/enums/operation-error-codes.json`). A refusal with a code of this
@@ -782,13 +792,25 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             original_result_event_id=None if event_id is None else _uuid(event_id),
         )
     code = data.get("error_code")
-    fields = {"state", "replayed", "error_code", dispatch_pull.DATA, ready_target.DATA, review_record.DATA, OUTDATED}
+    fields = {
+        "state",
+        "replayed",
+        "error_code",
+        dispatch_pull.DATA,
+        ready_target.DATA,
+        review_record.DATA,
+        OUTDATED,
+        REVIEW_ENDED,
+    }
     if set(data) - fields or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
     refused = dispatch_pull.parse_refused(data.get(dispatch_pull.DATA))
     needs = parse_outdated(data.get(OUTDATED))
     if needs is not None and code != OUTDATED:
         raise ValueError("decision")  # the contract: the field only with the code
+    ended = data.get(REVIEW_ENDED)
+    if REVIEW_ENDED in data and (ended is not True or (state, code) != ("rejected", "params_invalid")):
+        raise ValueError("decision")  # the contract: const true, only on a rejection params_invalid of check H3b
     return Decision(
         str(state),
         error_code=known_code(code),
@@ -796,6 +818,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         outdated_needs=needs,
         ready_refused=ready_target.parse_refused(data.get(ready_target.DATA)),
         record_refused=review_record.parse_refused(data.get(review_record.DATA)),
+        review_ended=ended is True,
     )
 
 

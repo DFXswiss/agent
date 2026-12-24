@@ -8,12 +8,16 @@
     ["fact_digest", "bytea"],
     ["seq", "bigint"],
     ["written_at", "timestamp with time zone"],
-    ["source", "text"]
+    ["source", "text"],
+    ["owner", "text"]
   ],
+  "primary_key": ["id", "owner"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
+    "primary_key": ["one row per GitHub label ID and owner (ADR-2032 S3b, migration 20261223224127_github_mirror_owner)"],
     "columns": [
-      "a GitHub label as the newest stored delivery names it (ADR-2032 S3a, migration 20261222201947_github_mirror)"
+      "a GitHub label as the newest stored delivery names it (ADR-2032 S3a, migration 20261222201947_github_mirror),",
+      "one row per owner whose hook spoke for it (ADR-2032 S3b, migration 20261223224127_github_mirror_owner)"
     ],
     "writer": [
       "a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which",

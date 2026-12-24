@@ -76,6 +76,7 @@ ALL = frozenset(
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
+        "admin_private_accesses",
         "pulls_one_page",
         "e93_agent_db_authority",
         "pull_decision_read",
@@ -89,6 +90,7 @@ ALL = frozenset(
         "work_vm_anywhere",
         "github_hook_kinds",
         "github_write_echo",
+        "github_delivery_redelivery",
         "github_mirror",
         "pr_outcomes_compare",
         "hub_pull_facts",
@@ -97,9 +99,11 @@ ALL = frozenset(
         "task_todos",
         "finding_classes",
         "records_decide",
+        "pull_records_all_repositories",
         "work_through",
         "github_mirror_checks_model",
         "ci_start_action",
+        "github_owner_map",
         "guest_hub_link",
     }
 )
@@ -194,6 +198,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
+        "admin_private_accesses",
         "pulls_one_page",
         "e93_agent_db_authority",
         "pull_decision_read",
@@ -207,6 +212,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "work_vm_anywhere",
         "github_hook_kinds",
         "github_write_echo",
+        "github_delivery_redelivery",
         "github_mirror",
         "pr_outcomes_compare",
         "hub_pull_facts",
@@ -215,11 +221,15 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "task_todos",
         "finding_classes",
         "records_decide",
+        "pull_records_all_repositories",
         "work_through",
         "github_mirror_checks_model",
         "ci_start_action",
+        "github_owner_map",
         "guest_hub_link",
     )
+    assert features.GITHUB_OWNER_MAP == "github_owner_map"
+    assert features.GITHUB_OWNER_MAP not in features.KIND_FEATURES.values()
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.HUB_PULL_FACTS == "hub_pull_facts"
     assert features.HUB_PULL_FACTS not in features.KIND_FEATURES.values()
@@ -289,6 +299,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.GITHUB_HOOK_KINDS not in features.KIND_FEATURES.values()
     assert features.GITHUB_WRITE_ECHO == "github_write_echo"
     assert features.GITHUB_WRITE_ECHO not in features.KIND_FEATURES.values()
+    assert features.GITHUB_DELIVERY_REDELIVERY == "github_delivery_redelivery"
+    assert features.GITHUB_DELIVERY_REDELIVERY not in features.KIND_FEATURES.values()
     assert (features.STEP_CONFIRMATION, features.STEP_CONFIRMATION in features.KIND_FEATURES.values()) == (
         "step_confirmation",
         False,
@@ -303,6 +315,14 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.VM_LAUNCHER not in features.KIND_FEATURES.values()
     assert features.PLACED_TEST_RUNS == "placed_test_runs"
     assert features.PLACED_TEST_RUNS not in features.KIND_FEATURES.values()
+
+
+def test_the_admin_private_accesses_feature_names_no_sealed_event_kind() -> None:
+    """ADR-1907: an admin's private organization uses the accesses of the organizations its owner is an admin of
+    behind a switch of its own; it names no sealed event kind and no route."""
+    assert features.ADMIN_PRIVATE_ACCESSES == "admin_private_accesses"
+    assert features.ADMIN_PRIVATE_ACCESSES in features.FEATURES
+    assert features.ADMIN_PRIVATE_ACCESSES not in features.KIND_FEATURES.values()
 
 
 def test_the_fleet_hardware_is_a_feature_without_a_kind() -> None:
@@ -424,20 +444,19 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: ai_value, auto_fix_conflicts, ci_check_anywhere, ci_start_action,"
-            " coordinator_base_merge, coordinator_check_triage, coordinator_default, coordinator_light_on_push,"
-            " coordinator_review1_scope,"
-            " coordinator_review_carry, cost_monitoring,"
+            "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, ci_check_anywhere,"
+            " ci_start_action, coordinator_base_merge, coordinator_check_triage, coordinator_default,"
+            " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " finding_classes,"
-            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror,"
-            " github_mirror_checks_model, github_write_echo,"
+            " fleet_device_hardware, github_delivery_ledger, github_delivery_redelivery, github_hook_kinds,"
+            " github_mirror, github_mirror_checks_model, github_owner_map, github_write_echo,"
             " guest_hub_link, head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
-            " pull_decision_read, pull_page_link, pull_records,"
+            " pull_decision_read, pull_page_link, pull_records, pull_records_all_repositories,"
             " pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
@@ -620,6 +639,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "org_subscriptions",
                 "fleet_device_hardware",
                 "head_read_installation",
+                "admin_private_accesses",
                 "pulls_one_page",
                 "e93_agent_db_authority",
                 "pull_decision_read",
@@ -633,6 +653,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "work_vm_anywhere",
                 "github_hook_kinds",
                 "github_write_echo",
+                "github_delivery_redelivery",
                 "github_mirror",
                 "pr_outcomes_compare",
                 "hub_pull_facts",
@@ -641,9 +662,11 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "task_todos",
                 "finding_classes",
                 "records_decide",
+                "pull_records_all_repositories",
                 "work_through",
                 "github_mirror_checks_model",
                 "ci_start_action",
+                "github_owner_map",
                 "guest_hub_link",
             }
         ),

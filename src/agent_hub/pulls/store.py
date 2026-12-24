@@ -50,7 +50,6 @@ from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import a38_reviews, derive, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
-from agent_hub.records import store as records_store
 
 READ_ERRORS = frozenset({"not_installed", "forbidden"})
 MAX_VALUE_BYTES = 1024
@@ -365,9 +364,9 @@ class Context:
 
     heavy: frozenset[str]
     one_review_authors: tuple[str, ...]
-    records: bool = False
-    """The switch `pull_records`: a review comment new to the hub is compared with the review record of its run and
-    head (`agent_hub.records.store.compare_with_record`)."""
+    classes: bool = False
+    """The switch `finding_classes` of the hub (ADR-2294): on, a v2 review block counts `merge_blockers` in place of
+    `blocks_merge` (`a38_reviews.read_comment_once`, `blocks_merge_of`)."""
     records_decide: bool = False
     """The switch `records_decide` for a coordinated repository (the reader sets it only for an entry of
     `core_repos.json`; docs/platform/pull-request-records.md, "The record decides"): the review columns
@@ -479,13 +478,13 @@ def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tu
 
 
 def _write_reviews(
-    connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime, *, records: bool = False
+    connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime, *, classes: bool = False
 ) -> bool:
     """The A38 review comments of `pull` (`hub.core_review`), each with whether it blocks the merge
     (`blocks_merge_of`, written in the same upsert, so a record that reads as Review 1 or invalid now clears its flag
-    with its run and result); True when one is new or changed (the flag alone shows on no read of section 7). With
-    `records` (the switch `pull_records`) a comment new to the hub is compared with the review record of its run and
-    head (`agent_hub.records.store.compare_with_record`)."""
+    with its run and result); True when one is new or changed (the flag alone shows on no read of section 7).
+    `classes` is the switch `finding_classes` (ADR-2294): on, the flag is that of the block's `merge_blockers`. Nothing
+    compares a comment with a review record."""
     rows = connection.execute(
         "SELECT comment_id, run, head_sha, result, defects, model FROM hub.core_review"
         " WHERE repo_id = %s AND number = %s",
@@ -517,17 +516,11 @@ def _write_reviews(
                 comment.author,
                 comment.at,
                 now,
-                blocks_merge_of(comment.body, review),
+                blocks_merge_of(comment.body, review, classes=classes),
             ),
         )
         found = (review.run, review.head, review.result, review.defects, review.model)
         changed = changed or stored.get(comment.comment_id) != found
-        if records and comment.comment_id not in stored:
-            # pull request records: compared where the second of comment and record arrives, once per comment
-            facts = (review.result, review.defects, review.model)
-            records_store.compare_with_record(
-                connection, repo.id, pull.number, review.head, run=review.run, comment=facts
-            )
     # a row of a comment GitHub no longer lists was read too: the pull request is read once for the model, never again
     connection.execute(
         "UPDATE hub.core_review SET model_read = true WHERE repo_id = %s AND number = %s AND NOT model_read",
@@ -628,14 +621,21 @@ def fallback_model(connection: Any, repo: Repo, pull: Pull) -> str | None:
 
 def _fallback(connection: Any, repo: Repo, base: str, number: int) -> str | None:
     """`fallback_model` of the pull request `number` into `base`."""
+    return fallback_of(connection, repo.id, repo.full_name, base, number)
+
+
+def fallback_of(connection: Any, repo_id: UUID, full_name: str | None, base: str, number: int) -> str | None:
+    """`fallback_model` of the pull request `number` of the repository `repo_id` named `full_name` into `base`, for a
+    reader that holds no `Repo` (`agent_hub.pulls.device_reviews`); one statement, only when the policy names a
+    fallback for the base."""
     from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     try:
-        fallback = policy.load().review2_fallback(repo.full_name, base) if repo.full_name else None
+        fallback = policy.load().review2_fallback(full_name, base) if full_name else None
     except ValueError:
         return None
-    if fallback is None or not review2_fallback.for_pull(connection, repo.id, number):
+    if fallback is None or not review2_fallback.for_pull(connection, repo_id, number):
         return None
     return fallback
 
@@ -675,7 +675,9 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         # the record decides: the runs come from the review records of the head, and no comment is parsed into them
         first, second, model = recorded_runs(connection, repo, pull.base, pull.number, pull.head_sha)
     else:
-        found = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in pull.comments]
+        found = [
+            (comment, a38_reviews.read_comment_once(comment.body, classes=context.classes)) for comment in pull.comments
+        ]
         reviewed = [(comment, review) for comment, review in found if review is not None]
         first, second, model = runs(connection, repo, pull.base, pull.number, reviewed)
     ci, counts = _ci(pull.checks)
@@ -772,7 +774,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     checks = _write_checks(connection, repo, pull.head_sha, pull.checks, heavy=heavy, now=now)
     reviews = False
     if not context.records_decide:
-        reviews = _write_reviews(connection, repo, pull, reviewed, now, records=context.records)
+        reviews = _write_reviews(connection, repo, pull, reviewed, now, classes=context.classes)
         mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     return Written(answered or checks or reviews, mergeable_unanswered(pull))
@@ -786,12 +788,13 @@ def mergeable_unanswered(pull: Pull) -> bool:
     return pull.state == "open" and pull.mergeable not in ("MERGEABLE", "CONFLICTING")
 
 
-def blocks_merge_of(body: str | None, review: a38_reviews.Review) -> bool | None:
+def blocks_merge_of(body: str | None, review: a38_reviews.Review, *, classes: bool = False) -> bool | None:
     """Whether a valid Review 2 record blocks the merge, as the guard reads its signal (the gate's own
     `guard_copy._second_run_merge_signal`: true drafts, false clears); None for Review 1, an invalid record and a
     record that gives no signal. The merge gate checks the model of a clearing record before its defects, so a record
     with defects that does not block, of another model, is refused for its model (ADR-1882 decision 8 as amended on
-    2026-12-21, `agent_hub.openpulls.store.review2_due`)."""
+    2026-12-21, `agent_hub.openpulls.store.review2_due`). With the switch `finding_classes` on (`classes`) the signal
+    of a v2 block is its count `merge_blockers` > 0 (ADR-2294), kept in the same boolean column."""
     from agent_hub.automerge.rules.guard_copy import _second_run_merge_signal  # noqa: PLC0415 - the gate's own reading
 
     if review.run != 2 or review.result == "invalid":
@@ -800,7 +803,7 @@ def blocks_merge_of(body: str | None, review: a38_reviews.Review) -> bool | None
         payload = a38_reviews.parse_review_block(body or "")
     except a38_reviews.ReviewError:
         return None
-    return _second_run_merge_signal(payload)
+    return _second_run_merge_signal(payload, classes=classes)
 
 
 def mark_unlisted(connection: Any, repo: Repo, number: int, listed: Sequence[int]) -> None:

@@ -719,7 +719,8 @@ def test_the_device_list_names_the_installations_repositories_from_the_database(
     job(ops, github, scope)
     kept = "SELECT repos, read_at, failed_at FROM hub.installation_reach WHERE org_id = %s"
     assert ops.desk.rows(kept, ops.scene.org) == [(sorted([NAME, "bad name"]), at(ops), None)]
-    assert error(client.get(listed)) == (200, {"org_id": ops.scene.org, "repositories": [NAME]})
+    # the installation's repository is named in the list and again in `reached` (no core repository)
+    assert error(client.get(listed)) == (200, {"org_id": ops.scene.org, "repositories": [NAME], "reached": [NAME]})
     clock[0] = github_access.INSTALLED_SECONDS + 1
     ops.hub.clock.advance(60)
     job(ops, github, scope)
@@ -731,6 +732,30 @@ def test_the_device_list_names_the_installations_repositories_from_the_database(
     # the installation of another organization names nothing
     ops.desk.execute("UPDATE hub.installation_reach SET read_at = %s, org_id = %s", at(ops), new_id())
     assert error(client.get(listed))[1]["repositories"] == []
+
+
+def test_a_head_names_the_pull_request_only_for_the_core_organization_and_keeps_its_record(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Merge of develop 3352aac0 (switch `pull_records_all_repositories`, `agent_hub.records.outside`): a row of the
+    core organization that names a repository its installation reaches with the head keeps both the pull request with
+    the tag (`hub.pr_link_pull`, D-2) and its record (`hub.pull_record_pull`); a row of another organization with a head
+    keeps the record alone and names no pull request for D-2 (`pulls.linked`, "Naming")."""
+    core_org(ops.scene.org)
+    _task, session = ops.session()
+    records = "SELECT repo, number, head_sha FROM hub.pull_record_pull ORDER BY number"
+    pull = {"repo": REPO, "number": 544, "head_sha": "a" * 40}
+    created = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, created, "created", pull=pull) == (200, {"replayed": False})
+    assert named(ops) == [(544, "device", None, None)]
+    assert ops.desk.rows(records) == [(NAME, 544, "a" * 40)]
+    # the same session read as one of another organization: the core organization is another one now
+    core_org(new_id())
+    pushed = done(ops, session, "github.push")
+    other = {"repo": REPO, "number": 614, "head_sha": "b" * 40}
+    assert involve(ops, session, pushed, "pushed", tag=OTHER, pull=other) == (200, {"replayed": False})
+    assert named(ops) == [(544, "device", None, None)]
+    assert ops.desk.rows(records) == [(NAME, 544, "a" * 40), (NAME, 614, "b" * 40)]
 
 
 @pytest.mark.parametrize(

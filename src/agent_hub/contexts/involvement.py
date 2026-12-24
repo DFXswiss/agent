@@ -66,6 +66,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.pulls import linked, tasks
+from agent_hub.records import outside
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 
@@ -177,16 +178,21 @@ def register(
     pull: tuple[str, int] | None = None,
     core_org: str | None = None,
     aliases: Sequence[tuple[int, str]] = (),
+    head: str | None = None,
 ) -> bool:
     """Store a device's row (module docstring); True for a replay. A new row of a role in `LINKING` links a tag
     nothing links yet to the session's task (`store.new_link`; `effects`: the frames of that link). `pull`, the pull
-    request in the clear a device names for a repository of `GET /v1/device/core-repos`, is kept with the row's tag
-    (`pulls.linked.name`, ADR-1316 D-2) and, for a listed coordinated core repository, also writes its task link with a
-    new row, in the same transaction (`pulls.tasks.link_operation`, ADR-1137 section 6; `core_org` the organization of
-    `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing. `aliases`, the tags of the same pull request under the
-    workgroup's other epochs the device holds, mark its links with the oldest one (`same.record`,
-    contracts/changes/PR-LINK-SAME.md), for a new row and a replay alike; their rows are locked before the audit
-    lock."""
+    request in the clear a device names for a repository of `GET /v1/device/core-repos`, is kept with the row's tag for
+    a session of the core organization (`pulls.linked.name`, ADR-1316 D-2) and, for a listed coordinated core
+    repository, also writes its task link with a new row, in the same transaction (`pulls.tasks.link_operation`,
+    ADR-1137 section 6; `core_org` the organization of `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing.
+    `aliases`, the tags of the same pull request under the workgroup's other epochs the device holds, mark its links
+    with the oldest one (`same.record`, contracts/changes/PR-LINK-SAME.md), for a new row and a replay alike; their
+    rows are locked before the audit lock. `head`, the head of `pull` (the route passes it only while
+    `pull_records_all_repositories` is on and only for the roles of `outside.NOTED`): `pull` may then name a repository
+    of any organization; a new row writes the task link of a listed core repository as before, else the row of
+    `hub.pull_record_pull` of a repository the session's organization does not list
+    (`agent_hub.records.outside.note`), under the audit lock; a replay writes nothing."""
     session = store.own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
@@ -203,7 +209,7 @@ def register(
         raise _invalid("/operation_id")
     if role not in ROLES.get(operation[1], frozenset()):
         raise _invalid("/role")
-    if pull is not None:
+    if pull is not None and head is None:
         tasks.check_pull(core_org, session.org_id)  # another organization's row stays opaque (ADR-650)
     # the insert holds the task's row `FOR KEY SHARE` (its foreign key) while it waits for the audit lock below: the
     # writers of the task lock the row `FOR NO KEY UPDATE` (`sessions.taskstate.ROW_LOCK`), which never conflicts with
@@ -234,16 +240,18 @@ def register(
     # (migration `20261214231556_core_pull_claimed`, its lock order), which a close or reopen of the task takes after
     # the audit lock - holding them while waiting for the audit lock would close a cycle with it
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    core = core_org is not None and str(session.org_id) == core_org
     if pull is not None:
-        tasks.link_operation(
+        _pull_rows(
             connection,
-            org_id=session.org_id,
-            task_id=session.task_id,
-            session_id=session.session_id,
+            session,
             operation_id=operation_id,
             role=role,
-            at=operation[3],
             pull=pull,
+            head=head,
+            core=core,
+            at=operation[3],
+            now=now,
         )
     _audit(
         connection,
@@ -258,9 +266,11 @@ def register(
         device_id=device,
     )
     _link(connection, session, device, (epoch, tag), role=role, sealed=sealed, now=now, effects=effects, links=links)
-    if pull is not None:
+    if pull is not None and core:
         # the pull request of the tag in the clear, whatever repository (ADR-1316 D-2): a link of it leaves the open
-        # list once it ended, also after its task closed (`agent_hub.pulls.linked`). Last, after every other lock of
+        # list once it ended, also after its task closed (`agent_hub.pulls.linked`). Only for a session of the core
+        # organization, as `pulls.linked` takes a device's name ("Naming"): another organization's `pull` with a head
+        # (`outside.note`) names nothing for it. Last, after every other lock of
         # this request, in the one order of both lock lists (`agent_hub.contexts.same`: the workgroup's lock, the link
         # rows, the audit lock; `agent_hub.pulls.linked`, "Locks": the link rows, the audit lock, the claim lock, the
         # names lock, the naming rows): the workgroup's lock and the link rows (`same.marked`) and the audit lock are
@@ -310,6 +320,49 @@ def _link(
         # one `pr.same` row per link whose mark the request changed in the end (`same.net`)
         changes = same.net(connection, session.wg_id, links, links.held | {key})
         _mark(connection, session, device, changes, now=now)
+
+
+def _pull_rows(
+    connection: Connection,
+    session: store.SessionRow,
+    *,
+    operation_id: str,
+    role: str,
+    pull: tuple[str, int],
+    head: str | None,
+    core: bool,
+    at: datetime,
+    now: datetime,
+) -> None:
+    """The clear rows a new involvement row with `pull` writes, under the audit lock (`register`): the task link of a
+    core repository (`tasks.link_operation`, which writes none for a repository the hub does not list); with `head`,
+    for a repository the session's organization does not list at all, the row of `hub.pull_record_pull` instead
+    (`outside.note`), and the task link only for a session of the core organization (`core`, as `tasks.check_pull`
+    asks without a head). A repository listed only for the overview gets neither: its review comments decide."""
+    listed = None if head is None else outside.listed(connection, session.org_id, pull[0])
+    if head is not None and listed is None:
+        outside.note(
+            connection,
+            org=session.org_id,
+            wg=session.wg_id,
+            task=session.task_id,
+            pull=pull,
+            head=head,
+            at=at,
+            now=now,
+        )
+        return
+    if head is None or (listed and core):
+        tasks.link_operation(
+            connection,
+            org_id=session.org_id,
+            task_id=session.task_id,
+            session_id=session.session_id,
+            operation_id=operation_id,
+            role=role,
+            at=at,
+            pull=pull,
+        )
 
 
 def _mark(

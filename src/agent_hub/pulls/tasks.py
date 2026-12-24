@@ -93,7 +93,9 @@ answer: the synchronizer asks again every `github_access.INSTALLED_SECONDS`, so 
 not run for an hour."""
 
 
-def device_list(connection: Connection, view: DeviceView, core_org: str | None, now: datetime) -> dict[str, Any]:
+def device_list(
+    connection: Connection, view: DeviceView, core_org: str | None, now: datetime, *, all_repositories: bool = False
+) -> dict[str, Any]:
     """`GET /v1/device/core-repos`: the organization of `AGENT_HUB_CORE_REPOS_ORG` (`org_id`) and its listed core
     repositories (`owner/name`, lower case, sorted) for a device assigned to a workgroup of it - the device names a pull
     request in the clear only for a row of that organization; `org_id` null and an empty list for every other device
@@ -102,10 +104,17 @@ def device_list(connection: Connection, view: DeviceView, core_org: str | None, 
     (`hub.installation_reach`, `agent_hub.pulls.linked.keep_installed`), only while that answer is fresher than
     `INSTALLED_FRESH_S`: while it is stale or missing the device gets the core repositories alone, as before D-2, so it
     names no other pull request until the hub knows again what its installation reaches. The list stays at most
-    `DEVICE_LIST_MAX` names (beyond that the core repositories are kept first), sorted."""
+    `DEVICE_LIST_MAX` names (beyond that the core repositories are kept first), sorted. Those of the installation that
+    are no core repository the answer names again in `reached` (sorted; absent while there is none), so the device
+    treats them as outside the core repositories for `all_repositories` and names their head as for any other.
+    `all_repositories` (switch `pull_records_all_repositories` with `pull_records`, `agent_hub.records.outside`): the
+    answer adds `all_repositories: true` for every device, so the device names `pull {repo, number, head_sha}` also for
+    the creation of and the push to a pull request outside that list; without it the field is absent, as an older hub
+    answers."""
+    extra: dict[str, Any] = {"all_repositories": True} if all_repositories else {}
     org = None if core_org is None else view.org(core_org)
     if org is None or not org.wgs:
-        return {"org_id": None, "repositories": []}
+        return {"org_id": None, "repositories": [], **extra}
     rows = connection.execute(
         "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
         " AND coordinated ORDER BY full_name",
@@ -119,7 +128,9 @@ def device_list(connection: Connection, view: DeviceView, core_org: str | None, 
     installed: list[str] = [] if kept is None else [str(name) for name in kept[0]]
     reached = {name for name in installed if NAMED_RE.fullmatch(name)} - set(core)
     more = sorted(reached)[: max(0, DEVICE_LIST_MAX - len(core))]
-    return {"org_id": core_org, "repositories": sorted(core + more)}
+    if more:
+        extra["reached"] = more
+    return {"org_id": core_org, "repositories": sorted(core + more), **extra}
 
 
 def check_pull(core_org: str | None, org_id: UUID) -> None:

@@ -239,7 +239,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-082 | src/agent_runner/github/bundle.py | bundle | git | `POST <web>/{r}.git/git-upload-pack` (a fetch of protocol version 2) | `github.bundle` executor | Once per operation; never cached. | no lane, no budget | The pack of the head and the base. | Content of fixed SHAs. |
 | R-083 | src/agent_runner/github/commit.py | _parent | REST | `GET /repos/{src}/git/ref/heads/{branch}` | Pre-check of `github.commit` | Once; ETag only. | write, `github.commit`, core | The parent commit, which is the branch head. | Now; a stale head makes a wrong parent. |
 | R-084 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/commits/{sha}` | Commit pre-check, also for the merge parent | Not sent since #2313 (note 22). | write, `github.commit`, core | The parent's tree SHA. | None; immutable. |
-| R-085 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/trees/{parent}?recursive=1` | Same | Once per commit and key, then cached (note 22). | write, `github.commit`, core | The parent's tree (the answer's `sha`) and file list. | None; immutable. |
+| R-085 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/trees/{parent}?recursive=1` | Same | Once per commit and key, then cached (note 22). | write, `github.commit`, core | The parent's file list and its tree, the one the listed entries make. | None; immutable. |
 | R-086 | src/agent_runner/github/commit.py | _blob | REST | **WRITE** `POST /repos/{r}/git/blobs` | Commit executor, rebase (the keeper until ADR-1316 P9a) | One per binary or oversized file; texts go inline. | write, calling type, core | Stores a blob. | A write. |
 | R-087 | src/agent_runner/github/commit.py | _tree | REST | **WRITE** `POST /repos/{r}/git/trees` | Same (`upload_tree`) | One, or two when the inline tree is refused. | write, calling type, core | The new tree. | A write. |
 | R-088 | src/agent_runner/github/commit.py | _create | REST | **WRITE** `POST /repos/{r}/git/commits` | `github.commit` executor | Once. | write, `github.commit`, core | `commit_sha`. | A write. |
@@ -328,12 +328,13 @@ Notes:
     With the switch `hub_pull_facts`: before R-037 (the text rule's read, not the Ready target's) and the first read of R-062 the device asks `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=&operation=` (`hubpull.facts`); while the hub keeps the facts fresh R-037 is not sent.
     Both reads of R-062 are not sent for the first attempt of an update without `draft` whose labels, if any, are one replacement (`pull_update.hub_may_answer`; the second read is replaced by the writes' own answers); every other update and R-050 keep their reads.
 22. 2026-12-23 (ADR-2032, #2313), always: a commit's tree and its file list come from one request, `GET /repos/{r}/git/trees/{commit}?recursive=1` (`merge_base.commit_tree`).
-    GitHub's trees API resolves a commit to its root tree and names that tree in the answer's `sha`; the double answers the same way.
-    That the answer's `sha` is the commit's root tree is GitHub's behaviour; no recorded answer in the repository shows it.
+    Asked with a commit, GitHub's trees API lists its root tree and names the commit in the answer's `sha` (seen on 2026-12-24); the double answers the same way.
+    The tree is the one the listed entries make (`gitobj.listing_root`); a listing GitHub cut (`truncated`) is `size_exceeded`, without another request.
     R-084 and R-095 are no longer sent; R-085 and R-103 take the commit's SHA in place of the tree's.
     So `commit._parent_files`, `merge_base.tree_files` and the tip of `github.rebase` send one request per commit and cache key where they sent two.
     The answer is kept like every answer of an object named by its SHA (`quota.immutable`), so a second read of the same commit on the same daemon and key sends nothing, as before.
-    An answer whose `sha` is the commit's own ID or of another object format names no tree and is `upstream_error`; nothing is written on it.
+    An answer whose `sha` has another object format is `upstream_error`; nothing is written on it.
+    One whose `sha` is neither the commit nor the tree the listed entries make, every subtree as listed, is `upstream_error` as well, so an empty commit keeps exactly the parent's tree (#2342).
 21. 2026-12-23 (ADR-2032, #2299), always: `github.get_pull_request` asks GitHub for the pull request once per operation (R-026 or R-027), also while GitHub computes `mergeable`.
     A `mergeable` still unknown is answered `null` and is never read again in the same operation; the waits of 1 s and 2 s end for this operation, and the conflict watch keeps them (B-003 of the background part).
 
@@ -532,8 +533,12 @@ Counts that depend on data are per page or per item, as the code says.
   - Executor: R-093 per 100, a fact read.
 - `github.rebase`
   - Pre-check: the identity, R-011, the fork route, R-089 twice.
-  - Executor: R-094, R-103 once and twice per commit, R-104 as needed, R-086 and R-087 per commit, R-097 per commit, R-089, [R-078], R-098, R-092 per commit.
+  - Executor: R-094, R-103 once per commit, R-104 as needed, [R-086] and R-087 per commit, R-097 per commit, R-089, [R-078], R-098, R-092 per commit.
+    - R-103 lists the tip, the merge base and each replayed commit, each once.
+    - For an App, R-089 and [R-096] recover an earlier attempt first, and R-097 skips a commit that recovery found written.
+    - [R-086] writes a merged content that is no inline text, and, after a refused or different inline tree, each distinct inline content not already posted, which a second R-087 follows.
   - Fact reads: R-089 (tips).
+    - For an App, R-089 also reads the branch for the recovery, and [R-096] is the recovery's read.
   - Content reads: R-094, R-103, R-104, all cached.
 - `github.merge_base`
   - Pre-check: R-011, the fork route, R-099, R-100, R-101, [R-103, R-102 once or twice].
@@ -624,6 +629,7 @@ Every write of this part, with the reads it does before and after itself:
 - R-086, R-087, R-088, the blobs, the tree and the commit: before R-083, R-085; after none that is counted (note 12).
 - R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit that R-090 did not list (none after a move of up to 250 commits).
 - R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-103, R-104, [R-096], R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
+  - Before them also [R-086] and R-087 per commit, and for an App the recovery's R-089 before [R-096].
 - R-105, a hidden blob: before R-099 to R-104; after none.
 - R-124, re-run: before R-011, R-118, R-123, R-118; after none.
 - R-129, dispatch a workflow: before R-125, R-127, R-128, R-126; after R-118.

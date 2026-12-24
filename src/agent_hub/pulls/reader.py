@@ -65,9 +65,9 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from agent_hub import features, github_access
+from agent_hub import github_access
 from agent_hub.db.pool import transaction
-from agent_hub.features import RECORDS_DECIDE
+from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
 from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
@@ -110,6 +110,13 @@ class Reconciling:
 
     started: datetime
     keys: set[Key]
+
+
+def classes_on(context: Any) -> bool:
+    """The switch `finding_classes` of the hub configuration a job's `context` carries (ADR-2294); off for a context
+    without one (a test's)."""
+    features = getattr(getattr(context, "config", None), "features", None)
+    return features is not None and bool(features.enabled(FINDING_CLASSES))
 
 
 def _owner_name(repo: store.Repo) -> tuple[str, str]:
@@ -433,8 +440,7 @@ class Reader:
         context_of = store.Context(
             frozenset(() if entry is None else entry.heavy_suites),
             self._waiver(repo),
-            # pull request records: a review comment new to the hub is compared with the record of its run and head
-            records=getattr(context.config, "features", features.OFF).enabled(features.PULL_RECORDS),
+            classes_on(context),
             # the record decides only in a coordinated repository (an entry of `core_repos.json`, `coordinated`): a
             # repository the hub reads only for the overview has no records and keeps its comments
             records_decide=entry is not None and context.config.features.enabled(RECORDS_DECIDE),

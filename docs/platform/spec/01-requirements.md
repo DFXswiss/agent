@@ -1877,6 +1877,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-99](../KONZEPT.md#e-99)
   - Rule (short): Where `claude-opus-5-5` was the platform's default for a session without a chosen model, it is `claude-opus-5-6`: the catalog's `first_program_defaults.opus` and DFX's executor and single-session model; the value is the hub's, every explicit or stored choice stays, and the Sonnet, Haiku and Fable defaults stay.
     The catalog names per model the guest change a VM's golden needs for its program to know the model; the runner passes such a model to no guest without it - a required model fails the start visibly, a role model as well because the hub binds it with the session's first order, and only an unbound preference is left out.
+    The release that brings the rule ships with the former values (`claude-opus-5-5`); `claude-opus-5-6` becomes the default with a later change, once every runner device is updated and no VM of an older golden lives.
+    The rollout was carried out on 2026-12-24 (#2367), and `claude-opus-5-6` is the default.
   - Status: built
   - Where: [decisions/CLI-355.md](../decisions/CLI-355.md) decision 9, amendment of 2026-12-23; [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) (amendment of 2026-12-23); `agent_hub.handling.settings.DEFAULTS`, `agent_hub.config.ModelCatalog.guest_changes`, `agent_hub.models.decisions`, `agent_runner.sessions.start.known_model`
 

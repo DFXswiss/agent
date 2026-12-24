@@ -226,13 +226,16 @@ class FakePage:
         self.shots = shots
         self.mouse = FakeMouse()
         self.viewport_size = {"width": 1280, "height": 720}
+        self.view: object = [1265, 720]
+        """The visual viewport the page answers: a window's scrollbar takes 15 pixels of the width."""
+        self.clips: list[object] = []
         self.done: list[str] = []
 
     async def goto(self, url: str, timeout: float) -> None:
         self.done.append(f"goto {url}")
 
     async def evaluate(self, script: str) -> Any:
-        return {"script": script}
+        return self.view if script == sandbox.VIEW_SCRIPT else {"script": script}
 
     async def fill(self, target: str, text: str, timeout: float) -> None:
         raise RuntimeError("no such element")
@@ -240,7 +243,8 @@ class FakePage:
     async def click(self, target: str, timeout: float) -> None:
         self.done.append(f"click {target}")
 
-    async def screenshot(self, *, type: str, quality: int) -> bytes:
+    async def screenshot(self, *, type: str, quality: int, clip: object) -> bytes:
+        self.clips.append(clip)
         return self.shots.pop(0)
 
 
@@ -293,8 +297,10 @@ def test_the_process_sandbox_drives_one_page_and_maps_every_failure(
         await box.click_at(3.0, 4.0)
         with pytest.raises(SandboxError, match="RuntimeError"):
             await box.type("#a", "x")
-        assert await box.picture() == Picture(1280, 720, b"small")
+        # the visual viewport without the scrollbar: the area `view` names, to which a click is scaled
+        assert await box.picture() == Picture(1265, 720, b"small")
         assert await box.picture() is None
+        assert fake_page.clips == [{"x": 0, "y": 0, "width": 1265, "height": 720}] * 5
         await box.close()
         failing = FakePlaywright(FakePage([]), fail=True)
         with pytest.raises(SandboxError, match="RuntimeError"):
@@ -325,7 +331,40 @@ def test_the_process_sandbox_takes_the_pin_and_observes_page_and_picture(
 
     text, picture = asyncio.run(main())
     assert fake.args == ["--ignore-certificate-errors-spki-list=PIN="]
-    assert (json.loads(text), picture) == ({"script": "2"}, Picture(1280, 720, b"shot"))
+    assert (json.loads(text), picture) == ({"script": "2"}, Picture(1265, 720, b"shot"))
+
+
+@pytest.mark.parametrize(
+    ("view", "size", "clip"),
+    [
+        (None, (1280, 720), {"x": 0, "y": 0, "width": 1280, "height": 720}),
+        (["wide", 720], (1280, 720), {"x": 0, "y": 0, "width": 1280, "height": 720}),
+        ([1265.7, 799.2], (1265, 799), {"x": 0, "y": 0, "width": 1265, "height": 799}),
+    ],
+)
+def test_a_page_without_a_readable_view_is_pictured_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, view: object, size: tuple[int, int], clip: object
+) -> None:
+    """The view a page answers is checked: one out of form takes the page's viewport, fractions are cut to whole
+    pixels; without either the picture is the whole page's (no clip)."""
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    fake_page = FakePage([b"shot", b"bare"])
+    fake_page.view = view
+    fake = FakePlaywright(fake_page)
+
+    async def main() -> tuple[Picture | None, Picture | None]:
+        box = await ProcessSandbox.start(lambda: fake, tmp_path / "browser", "https://x.example/", 1.0)
+        try:
+            first = await box.picture()
+            fake_page.view, fake_page.viewport_size = None, None  # type: ignore[assignment]
+            return first, await box.picture()
+        finally:
+            await box.close()
+
+    first, bare = asyncio.run(main())
+    assert first == Picture(*size, b"shot")
+    assert bare == Picture(0, 0, b"bare")
+    assert fake_page.clips == [clip, None]
 
 
 def test_a_missing_login_extra_is_a_sandbox_error() -> None:

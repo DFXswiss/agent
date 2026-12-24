@@ -12909,6 +12909,62 @@
       "additionalProperties": false,
       "description": "a record of a pull request in an answer (docs/platform/pull-request-records.md, Shapes): its clear half; session_id is null for a record of the hub, review null for every kind but review"
     },
+    "pull_record_pull": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "head_sha": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "open_blockers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "todos_left": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "open_blockers",
+            "todos_left"
+          ],
+          "additionalProperties": false
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "head_sha",
+        "task_id",
+        "counts",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false,
+      "description": "a pull request outside the core repositories in the first page of its records (switch pull_records_all_repositories, migration 20261223213000_pull_record_pull): owner/name in lower case, number, the head and the task of the newest registration of github.create_pull_request, github.push or github.rebase, the merge blockers of the review records at that head and the to-dos its records opened"
+    },
     "pull_finding": {
       "type": "object",
       "properties": {
@@ -12982,34 +13038,15 @@
         "contained_open_todos": {
           "type": "integer",
           "minimum": 0
-        },
-        "agreement": {
-          "type": "object",
-          "properties": {
-            "agreed": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "differed": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "agreed",
-            "differed"
-          ],
-          "additionalProperties": false
         }
       },
       "required": [
         "open_blockers",
         "todos_left",
-        "contained_open_todos",
-        "agreement"
+        "contained_open_todos"
       ],
       "additionalProperties": false,
-      "description": "the counts of the records of a pull request (hub.core_pull): merge blockers at the head, to-dos left, open to-dos of the tasks a release contains, and the comparisons of a review record with the review comment of the same head and run that agreed and that differed"
+      "description": "the counts of the records of a pull request (hub.core_pull): merge blockers at the head, to-dos left and open to-dos of the tasks a release contains"
     }
   }
 }

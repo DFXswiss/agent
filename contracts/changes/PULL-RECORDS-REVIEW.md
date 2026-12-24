@@ -37,11 +37,13 @@ No field of an existing answer changes while the switch is off.
 ## Hub
 
 - Check H3f of the registration (`agent_hub.operations.review_records`) checks the facts and stores the record in the accepting transaction (`agent_hub.records.store.insert_record`).
-- An accepted record writes only the record, its findings, the counts and the agreement counters, whatever the switch `records_decide` says; the review comment alone keeps writing `hub.core_review` and the review columns of `hub.core_pull`.
+- An accepted record writes the record, its findings, the counts and the agreement counters.
+- While the switch `records_decide` is on, the record decides in the same transaction (`agent_hub.records.store.decide_review`, DFXswiss/agent#2296): it writes the row of `hub.core_review` with the record as its source and the review columns of `hub.core_pull`, and the frame `pulls` goes out after the commit when they changed; no answer field changes.
+- While `records_decide` is off, the review comment alone keeps writing `hub.core_review` and the review columns of `hub.core_pull`.
 - The counts and records at the head in `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` are those of the `head_sha` of the same answer.
-- `reviews` of that answer, and the findings of the coordinator's Review 1 scope, name review comments only (rows of `hub.core_review` with a comment ID): a row whose source is a review record is never one of them.
+- `reviews` of that answer, and the reviewed head and the findings of the coordinator's Review 1 scope, name review comments only (rows of `hub.core_review` with a comment ID): a row whose source is a review record is never one of them.
 - H3f refuses after the dedupe slot: the same verdict repeated under a new operation ID is a `duplicate`.
-- A repository that is no listed core repository and a pull request without a kept row refuse nothing: the verdict is accepted and the review stays a comment.
+- A repository that is no listed core repository and a pull request without a kept row refuse nothing: the verdict is accepted; in the first case the review stays a comment, in the second the session rules say what follows (DFXswiss/agent#2364).
 - Both routes are members only, also for a public repository; a record of another organization is `404 not_found`.
 - Migration `20261223190000_pull_record_agreement` adds the counts of the comparison of record and comment to `hub.core_pull`.
 

@@ -23,10 +23,13 @@ No runner change: the runner names a pull request for every repository of the hu
   the core repositories alone, as before.
   A device of the organization so names the pull request of its involvement rows of those repositories too (`pull` of
   `POST /v1/device/pr-involvement`).
+  Those that are no core repository the answer names again in `reached` (absent while there is none): while it adds
+  `all_repositories`, the device names their head as for any repository outside the core repositories.
 - `POST /v1/device/pr-involvement`: a row's `pull` writes the task link of ADR-1137 section 6 only for a coordinated
   core repository, as before.
   For every repository the hub also keeps the pull request with the row's tag (`hub.pr_link_pull`, source `device`; a
-  tag named already keeps its first name).
+  tag named already keeps its first name), for a session of the core organization; another organization's `pull` with
+  a head (`all_repositories`) names nothing for it.
 - New `POST /v1/workgroups/{wg}/pr-links/pulls` `{items: [{epoch, tag, repo, number}]}`
   (`api/workgroup-pr-link-pulls-post.*`, right `wg:write`, at most 50 items): a member who opened the links with the
   workgroup key names their pull requests - for the links stored before this change, also of a wiped task no device
