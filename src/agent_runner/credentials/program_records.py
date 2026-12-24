@@ -29,12 +29,12 @@ from psycopg import AsyncConnection
 
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
-from agent_runner.credentials.subscriptions import PROGRAM_KIND as KIND
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
+KIND = subscriptions.PROGRAM_KIND
 API = 9
 """`subscriptions.api` from which the hub lists an organization's records of the second program by ID, answers and takes
 each by its ID and keeps the need of each (`agent_hub.subscriptions.device_state.API`)."""
