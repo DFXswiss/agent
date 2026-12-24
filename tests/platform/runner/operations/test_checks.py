@@ -235,6 +235,29 @@ def test_a_test_run_names_vault_items_in_the_contract_form() -> None:
     assert checks.check(request("test.run", {**params, "vault": [entry] * checks.VAULT_ITEMS_MAX}))
 
 
+def test_a_test_run_names_result_files_in_the_contract_form() -> None:
+    """ADR-2488: `files` and `files_from` of `test.run` have the bounds of `params_test_run` - 1 to 50 distinct relative
+    paths, 1 to 32 distinct run IDs."""
+    base = {"kind": "unit", "command": "pytest"}
+    contract = OBJECTS["params_test_run"]["properties"]
+    assert contract["files"]["maxItems"] == checks.RESULT_FILES_MAX
+    assert contract["files_from"]["maxItems"] == checks.RESULT_RUNS_MAX
+    paths = [f"out/{n}" for n in range(checks.RESULT_FILES_MAX)]
+    runs = [f"tr-{n:012x}" for n in range(checks.RESULT_RUNS_MAX)]
+    good: list[tuple[str, list[str]]] = [("files", paths), ("files", ["x" * 1024]), ("files_from", runs)]
+    for name, value in good:
+        assert checks.check(request("test.run", {**base, name: value}))[name] == value
+    bad: list[tuple[str, object]] = [
+        *(("files", value) for value in ([], "out", [1], [""], ["/out"], ["a\nb"], ["a", "a"], ["x" * 1025])),
+        ("files", [*paths, "more"]),
+        *(("files_from", value) for value in ([], runs[0], ["../" + runs[0]], [runs[0], runs[0]])),
+        ("files_from", [*runs, "tr-ffffffffffff"]),
+    ]
+    for name, wrong in bad:
+        failed = refused("test.run", {**base, name: wrong})
+        assert (failed.code, failed.pointers) == ("params_invalid", [f"/params/{name}"]), wrong
+
+
 def test_the_rule_table_covers_every_type_with_the_contract_keys() -> None:
     assert set(checks.TYPES) == {entry["type"] for entry in INDEX["types"]}
     for op_type, rule in checks.TYPES.items():
