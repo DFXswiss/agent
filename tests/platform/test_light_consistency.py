@@ -6,13 +6,16 @@ the light checks of every pull request: every test of
 `tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
 and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
 file), every listed test exists, the job runs both suites after its fail-closed first step, and the script runs exactly
-the listed tests.
+the listed tests. The job runs the platform tests, the web checks and the release build checks side by side in
+one step: `run_parts` runs that step with stand-ins, so a part whose exit code the step lost, or whose output had
+no group of its own, fails here.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import runpy
 import subprocess
@@ -210,9 +213,21 @@ STAY = {
 
 RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
 """The step of the job `check` that runs the consistency tests of each suite."""
-BUILD_CHECK = "The release build checks of the web client"
-"""The step of the job `check` that runs the checks of a release build (`make platform-web-check`,
-web/scripts/build-check.mjs); tests/platform/test_ci_start_rule.py pins its script."""
+PARTS = "The consistency tests, the web checks and the release build checks, at the same time"
+"""The step of the job `check` that runs the platform tests and, beside them in a copy of the checkout, the web checks
+and then the checks of a release build (`make platform-web-check`, web/scripts/build-check.mjs);
+tests/platform/test_ci_start_rule.py pins the scripts of its parts."""
+TITLES = {
+    "platform": "The fast consistency tests of the platform",
+    "web": "The static checks of the web client and the E2E harness",
+    "build": "The release build checks of the web client",
+}
+"""The group of the step's output that holds the output of each part."""
+STAND_IN = """#!/bin/sh
+echo "{name} $*"
+if [ -n "$FAIL" ]; then case "{name} $*" in *"$FAIL"*) exit 7 ;; esac; fi
+"""
+"""A command of the parts as `run_parts` replaces it: it prints its call, and ends with 7 when that holds `FAIL`."""
 NODE_PROJECT = re.compile(r"tests/(?:core|build|scripts)/[\w./-]+\.test\.ts")
 """The files of the Vitest project `node` (web/vitest.config.ts: `tests/{core,build,scripts}/**/*.test.ts`)."""
 INVENTORY = ROOT / "tests" / "platform" / "light-consistency-inventory.md"
@@ -287,30 +302,163 @@ def test_the_light_job_runs_every_listed_test() -> None:
     """Every feature gets both suites in check. A push runs no web or UI command (ADR-1998): the release head gets them
     in the job `vitest` of platform-web.yml, which the release gate requires before main."""
     steps = check_job()["steps"]
-    platform = step_index(steps, run=RUN["platform"])
     python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
     install = step_index(steps, run=TOOL.INSTALL.replace(" install ", " install -q ", 1))
     node = step_index(steps, uses="actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce")
-    web = step_index(steps, name="The static checks of the web client and the E2E harness")
-    build = step_index(steps, name=BUILD_CHECK)
-    assert 0 < python < install < platform < node < web < build
-    assert "make platform-web-check" in steps[build]["run"]
-    for index in (python, install, platform, web):
+    parts = step_index(steps, name=PARTS)
+    # one step runs the platform tests, the web checks and the release build checks side by side, after both setups
+    assert 0 < python < install < node < parts
+    for index in (python, install):
         assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
-    # a push runs neither web step, so it sets up no Node (ADR-1998)
+    # a push runs neither web part, so it sets up no Node (ADR-1998)
     assert set(steps[node]) == {"uses", "if", "with"}
     assert steps[node]["if"] == "github.event_name != 'push'"
     assert steps[node]["with"]["node-version-file"] == "web/.nvmrc"
-    step = steps[web]
-    assert set(step) == {"name", "run"}
+    step = steps[parts]
+    assert set(step) == {"name", "env", "run"}
     lines = [line.strip() for line in step["run"].splitlines()]
-    assert lines[0] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
-    start = lines.index("npm ci --prefix web")
-    assert lines[start + 1 : start + 3] == [RUN["web"], "python3 -I scripts/light_consistency.py ui"]
+    assert lines[lines.index("platform_tests() {") + 1] == RUN["platform"]
+    start = lines.index("npm ci --prefix web \\")
+    ui = "python3 -I scripts/light_consistency.py ui"
+    assert lines[start + 1 : start + 3] == [f"&& {RUN['web']} \\", f"&& {ui} \\"]
+    assert "make platform-web-check" in lines
+    # the platform tests start on every event, the web parts on every event but a push
+    assert "part platform_tests &" in lines
+    web = lines.index('( cd "$tree" && { part web_static; part web_build; } ) &')
+    assert lines[web - 1] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
     static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"]
     assert "light_consistency" not in yaml.safe_dump(static)
     vitest = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]["vitest"]["steps"]
     assert {"run": "npm run test:coverage"} in vitest
+
+
+def parts_run() -> str:
+    """The script of the parts step of the job `check`."""
+    steps = check_job()["steps"]
+    run: str = steps[step_index(steps, name=PARTS)]["run"]
+    return run
+
+
+def run_parts(
+    tmp_path: Path, *, event: str, fail: str = "", run: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Runs the parts step as GitHub does (`bash --noprofile --norc -eo pipefail`) for `event`, with stand-ins for
+    `python3`, `npm` and `make` first in `PATH` (`STAND_IN`) and a `git` that fails, so a dispatch takes the release
+    build checks; `run` is the script to run instead of the committed one."""
+    work = tmp_path / "work"
+    (work / "web").mkdir(parents=True)
+    (tmp_path / "temp").mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("python3", "npm", "make"):
+        (bin_dir / name).write_text(STAND_IN.format(name=name), encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    (bin_dir / "git").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    (bin_dir / "git").chmod(0o755)
+    script = tmp_path / "step.sh"
+    script.write_text(parts_run() if run is None else run, encoding="utf-8")
+    env = {
+        **os.environ,
+        "EVENT": event,
+        "REF": "refs/heads/feature",
+        "GITHUB_EVENT_NAME": event,
+        "GITHUB_WORKSPACE": str(work),
+        "RUNNER_TEMP": str(tmp_path / "temp"),
+        "FAIL": fail,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+    }
+    return subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        check=False,
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def groups_of(out: str) -> dict[str, tuple[str, str]]:
+    """The groups of the step's output: the title of each with the exit code it names and the text it holds."""
+    found: dict[str, tuple[str, str]] = {}
+    for chunk in out.split("::group::")[1:]:
+        head, _, body = chunk.partition("\n")
+        title, _, rest = head.partition(" (exit code ")
+        found[title] = (rest.partition(",")[0], body.partition("::endgroup::")[0])
+    return found
+
+
+WEB_OUTPUT = (
+    "npm ci --prefix web\n"
+    f"{RUN['web']}\n"
+    "python3 -I scripts/light_consistency.py ui\n"
+    "make -j4 --output-sync=target PYTHON=python3 platform-static-web\n"
+)
+"""What the stand-ins print for the web part when every command passes."""
+
+
+def test_the_parts_run_side_by_side_and_each_output_has_a_group_of_its_own(tmp_path: Path) -> None:
+    """A dispatch runs all three parts; the web parts run in the copy of the checkout, and no output is interleaved."""
+    done = run_parts(tmp_path, event="workflow_dispatch")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert groups_of(done.stdout) == {
+        TITLES["platform"]: ("0", f"{RUN['platform']}\n"),
+        TITLES["web"]: ("0", WEB_OUTPUT),
+        TITLES["build"]: ("0", "make platform-web-check\n"),
+    }
+    assert "::error" not in done.stdout
+    assert (tmp_path / "temp" / "check-web" / "web").is_dir()
+
+
+@pytest.mark.parametrize(
+    ("fail", "part"),
+    [
+        ("light_consistency.py platform", "platform"),
+        ("npm ci", "web"),
+        ("light_consistency.py web", "web"),
+        ("light_consistency.py ui", "web"),
+        ("platform-static-web", "web"),
+        ("platform-web-check", "build"),
+    ],
+)
+def test_a_failing_part_fails_the_step_and_the_other_parts_still_end(tmp_path: Path, fail: str, part: str) -> None:
+    """No exit code of a part running in the background is lost: the step fails, names the part and shows all three."""
+    done = run_parts(tmp_path, event="workflow_dispatch", fail=fail)
+    assert done.returncode == 1, done.stdout + done.stderr
+    codes = {name: groups_of(done.stdout)[title][0] for name, title in TITLES.items()}
+    assert codes == {name: "7" if name == part else "0" for name in TITLES}
+    errors = [line for line in done.stdout.splitlines() if line.startswith("::error")]
+    assert errors == [f"::error title={TITLES[part]}::exit code 7; see the group of this name"]
+
+
+def test_a_push_runs_the_platform_tests_alone_and_copies_nothing(tmp_path: Path) -> None:
+    done = run_parts(tmp_path, event="push")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert groups_of(done.stdout) == {TITLES["platform"]: ("0", f"{RUN['platform']}\n")}
+    assert not (tmp_path / "temp" / "check-web").exists()
+    failed = run_parts(tmp_path / "failed", event="push", fail="light_consistency.py platform")
+    assert failed.returncode == 1, failed.stdout + failed.stderr
+
+
+def test_a_part_without_a_result_counts_as_failed(tmp_path: Path) -> None:
+    """The step passes only on a recorded exit code 0 of every part that had to run, so a part that ended without
+    leaving its result fails it."""
+    old = 'echo "$code $((SECONDS - began))" > "$logs/$name.result"'
+    run = parts_run()
+    assert run.count(old) == 1
+    done = run_parts(tmp_path, event="push", run=run.replace(old, "true"))
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert groups_of(done.stdout) == {TITLES["platform"]: ("none", f"{RUN['platform']}\n")}
+    assert f"::error title={TITLES['platform']}::exit code none; see the group of this name" in done.stdout
+
+
+@pytest.mark.parametrize(("old", "new"), [('exit "$failed"', "exit 0"), ("|| code=$?", "|| code=0")])
+def test_the_part_tests_catch_a_swallowed_exit_code(tmp_path: Path, old: str, new: str) -> None:
+    """Mutation: a step that drops a part's exit code, or its own, passes with a failing part, which the tests above
+    refuse."""
+    run = parts_run()
+    assert run.count(old) == 1
+    done = run_parts(tmp_path, event="workflow_dispatch", fail="platform-web-check", run=run.replace(old, new))
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_the_light_job_stays_light() -> None:
