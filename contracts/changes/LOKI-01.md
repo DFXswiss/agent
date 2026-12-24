@@ -17,8 +17,12 @@ No MCP tool: sessions use `request_operation`.
 - `GET` / `PUT /v1/workgroups/{wg}/logs` (`wg:read` / `org:admin`): the release of a workgroup for production logs and
   the record of its log queries (`workgroup-logs.*`, `workgroup-logs-put.*`); read resource `workgroup.logs`.
 - `GET /v1/device/state`: a session entry gains `logs_read` (boolean, only when true): the hub ran a log query for a
-  session of the task that answered or has not finished, so no session of the task leaves Anthropic; an older runner
-  ignores it and keeps its local mark only.
+  session of the task that answered or has not finished, so no session of the task leaves the permitted provider
+  families (Anthropic only until 2026-12-23); an older runner ignores it and keeps its local mark only.
+  Text only, 2026-12-23 (ADR-775 section 3 as amended on 2026-12-23, the second program's family is a permitted
+  provider family): the descriptions of `logs_read` of `api/device-state.response.json` and of the reason `logs_read`
+  of `access_refused` (`outbox/objects.json`) name the permitted provider families instead of Anthropic; the form of
+  every field and the enums are unchanged.
 
 ## Audit
 Hub actions `loki.read` (detail `{operation_id, owner_id, attempt, outcome, range_start?, range_end?, range_seconds?,

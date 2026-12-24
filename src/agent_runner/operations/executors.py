@@ -23,6 +23,11 @@ and the executor fails one a hub accepted anyway.
 `milestone.list`, `milestone.show`, `milestone.link_pr`, `milestone.link_task` (ADR-1049 section 8): the hub did the
 work when it accepted the registration (`register.milestone_fields` wrote its clear fields); the pipeline keeps the
 hub's answer in `checked`, and the result is that answer, or the operation fails with its error and reason.
+
+`task.todo_list`, `task.todo_add`, `task.todo_done` (pull-request-records.md, switch `task_todos` of the hub): the same
+way (`register.todo_fields`). `task.todo_drop` always fails `rights_denied`: only a person drops a to-do. A
+`task.complete` towards a hub of `limits.api` 10 fails with the hub's refusal while a to-do of the task is open (the
+second condition of a finished task), naming their count.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from typing import Any
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.operations.register import MILESTONE_ANSWER
+from agent_runner.operations.register import MILESTONE_ANSWER, TODO_ANSWER
 from agent_runner.sync.outbox import event_draft
 
 
@@ -63,6 +68,16 @@ async def ask_person(ctx: OperationContext) -> dict[str, Any]:
 async def book_done(ctx: OperationContext) -> dict[str, Any]:
     if ctx.session.depth > 0:
         raise OperationFailed("rights_denied", message="Only the main session of a task may book it as done.")
+    held = (ctx.operation.checked or {}).get(TODO_ANSWER)
+    if isinstance(held, dict) and isinstance(held.get("error"), str):
+        count = held.get("open_todos")
+        raise OperationFailed(
+            str(held["error"]),
+            message=f"The task has {count if isinstance(count, int) else 'some'} open to-dos: mark each done with"
+            " `task.todo_done`; one only a person can drop goes into your last answer as a line `Open for a person:"
+            " drop the to-do <todo_id> | only a person drops a to-do | agent-platform todo drop --task <task_id>"
+            " --todo <todo_id>`.",
+        )
     return {}
 
 
@@ -101,6 +116,46 @@ async def milestone_answer(ctx: OperationContext) -> dict[str, Any]:
     return found
 
 
+TODO_MESSAGES = {
+    "pull": "The pull request is not one of this task as the hub knows it: a to-do is done only by a pull request of"
+    " its own task.",
+    "head": "The head is not the pull request's head the hub knows: name its current head, or ask again once the hub"
+    " has read the push.",
+    "first_refused": "The hub refused this operation's work when it was first registered, and the facts it was refused"
+    " for have changed since: its work was not done; repeat the original work with a new operation.",
+    "todo_state": "The to-do is not open: it is done or dropped already.",
+    "repo": "The repository is no listed and coordinated core repository of the organization: a to-do is done only by"
+    " a pull request of one.",
+    "open_todos_limit": "The task has 200 open to-dos, the most it keeps.",
+}
+"""The sentence of a refused to-do work by its reason (pull-request-records.md)."""
+
+
+async def todo_answer(ctx: OperationContext) -> dict[str, Any]:
+    """`task.todo_list`, `task.todo_add`, `task.todo_done` (pull-request-records.md): the hub did the work when it
+    accepted the registration; the result is its answer as it came, or the operation fails with the answer's error.
+    The executor decides nothing (E-76)."""
+    found = (ctx.operation.checked or {}).get(TODO_ANSWER)
+    if not isinstance(found, dict):
+        raise OperationFailed("upstream_error", message="The hub sent no answer for this to-do operation.")
+    error = found.get("error")
+    if isinstance(error, str):
+        reason = found.get("reason")
+        raise OperationFailed(error, message=TODO_MESSAGES.get(str(reason)) if reason is not None else None)
+    return found
+
+
+async def drop_todo(ctx: OperationContext) -> dict[str, Any]:
+    """`task.todo_drop`: only a person drops a to-do; the hub denies a session's request, and should a hub accept one
+    anyway (00 section 3 B2: the hub is not trusted), the executor fails it `rights_denied`."""
+    raise OperationFailed(
+        "rights_denied",
+        message="Only a person drops a to-do: finish the rest of your work and name it in your last answer as a line"
+        " `Open for a person: drop the to-do <todo_id> | only a person drops a to-do | agent-platform todo drop"
+        " --task <task_id> --todo <todo_id>`.",
+    )
+
+
 EXECUTORS: dict[str, Callable[..., Any]] = {
     "task.set_title": set_title,
     "human.question": ask_person,
@@ -111,4 +166,8 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "milestone.show": milestone_answer,
     "milestone.link_pr": milestone_answer,
     "milestone.link_task": milestone_answer,
+    "task.todo_list": todo_answer,
+    "task.todo_add": todo_answer,
+    "task.todo_done": todo_answer,
+    "task.todo_drop": drop_todo,
 }

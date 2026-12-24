@@ -199,13 +199,13 @@ class RequestClosed(Exception):
 ORG_KINDS = frozenset({"claude.login", "mailbox.check", "program.login", "vnc.open"})
 """The kinds whose sealed body may name an organization as `owner` (ADR-1892): the login and the mailbox check of the
 organization's subscription, and the screen of the check for humans of its login, by an active admin, and the login
-of the organization's subscription of the second agent program (ADR-1882 as amended on 2026-12-21), which only a
-central executor serves and which the handler stores as the organization's `openai_subscription` record under its
-credential key (`Flow.user` is the organization)."""
-CENTRAL_ORG_KINDS = frozenset({"program.login"})
-"""The kinds of `ORG_KINDS` whose request naming an organization only a central executor serves (KONZEPT E-95, as
-`credentials.identities` re-reads the record only there): any other device refuses it `forbidden` before the handler
-starts (`RequestService.org_owner`), whatever log and key it holds."""
+of the organization's subscription of the second agent program (ADR-1882 as amended on 2026-12-21), which every device
+that reads the organization's credential key serves, as `claude.login` (amendment of 2026-12-23), and which the handler
+stores as the organization's `openai_subscription` record under that key (`Flow.user` is the organization)."""
+CENTRAL_ORG_KINDS: frozenset[str] = frozenset()
+"""The kinds of `ORG_KINDS` whose request naming an organization only a central executor serves: none since the
+ADR-1882 amendment of 2026-12-23 - the login of the organization's subscription of the second program takes the rule of
+its first-program subscriptions (`RequestService.org_owner`: the device reads the organization's key)."""
 
 
 def _central(context: Any) -> bool:

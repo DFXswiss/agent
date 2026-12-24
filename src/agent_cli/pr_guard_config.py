@@ -34,7 +34,7 @@ MAX_ONE_REVIEW_AUTHORS = 64
 # (ADR-681 of the platform).
 COMPANY_ACCOUNTS_KEY = "company_accounts"
 # ADR-552 of the platform: a public target's GitHub checks replace the author
-# local-CI report (tests of a public repository never run in a work VM).
+# local-CI report (those checks run on GitHub's runners and stay required).
 PUBLIC_CI_KEY = "public_ci_on_github"
 # ADR-695 of the platform: the bases a pull request may be merged into
 # automatically and the paths whose change always stays with a person.

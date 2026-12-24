@@ -56,17 +56,29 @@ guard's own reading of the file (its status) stays as it is.
 
 **The refusal** (`code`, `refusal_text`): the first of `CODES` that holds, as `review_rule=<code>: <sentence>` inside
 `rights_denied` (the form of `comment_rules=<codes>` of the text rule).
+
+**Review records** (docs/platform/pull-request-records.md, switch `records_decide`): `facts` and `refusal` first read
+the hub's review facts of the head (`reviews`, `review_records.read`). While the hub answers that the review records
+decide for the repository, the facts are the hub's count of the records of exactly that head (`from_records`) and no
+comment is read: `review1` is `ok` for a clean Review 1 record, else `missing`; `review2` is `clean` for a clean
+Review 2 record the hub counts, `model` for one of another model, `defects` for one with merge blockers, else
+`missing`; a read of the hub that failed is `unread` for both. The hub counts the model of Review 2 and the fallback
+itself (`agent_hub.pulls.device_reviews`), and no carry of a visual baseline applies to a record. While the hub
+answers that the comments decide, the comments are read as above.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubClient
+
+ReviewFacts = Callable[[str, str, int], Awaitable[Any]]
+"""Reads the hub's review facts of `(repository, head, number)` (`review_records.read` with the runner's context)."""
 
 NO_GUARD = 0
 """The guard user of the selection: GitHub has no user 0, so no comment is skipped as the guard's own."""
@@ -100,14 +112,36 @@ CODES: Mapping[str, str] = {
     ),
 }
 """The refusal codes in the order they are checked, with their sentence."""
+RECORD_CODES: Mapping[str, str] = {
+    "review_unreadable": "The review records of the head could not be read at the hub; try again.",
+    "review1_missing": (
+        "Review 1 of this head has no clean review record: give Review 1 for exactly this head with review.verdict and"
+        " its record; a review comment without a record counts for nothing while the review records decide."
+    ),
+    "review2_missing": (
+        "Review 2 of this head has no review record: give Review 2 for exactly this head with review.verdict and its"
+        " record (one_review_authors of .github/pr-guard.json does not waive Review 2 for a merge)."
+    ),
+    "review2_defects": (
+        "The Review 2 record of this head names merge blockers: fix every one, then give Review 2 again for the new"
+        " head with review.verdict."
+    ),
+    "review2_model": (
+        "The Review 2 record of this head is not of the model the rules of its base name ({model}): run Review 2 with"
+        " that model and give it with review.verdict for exactly this head."
+    ),
+}
+"""The sentences of the codes while the review records decide (module docstring, "Review records")."""
 PREFIX = "review_rule="
 
 
 @dataclass(frozen=True)
 class Requirement:
-    """The base asks for A38 reviews; `model` is the model number Review 2 must name (None: any)."""
+    """The base asks for A38 reviews; `model` is the model number Review 2 must name (None: any); `fallback` the model
+    it may name instead for a link whose task fell back, as the hub names it (ADR-1882 amendment of 2026-12-23)."""
 
     model: str | None = None
+    fallback: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,9 +152,28 @@ class Reviews:
     review2: str
     first: Mapping[str, Any] | None = None
     second: Mapping[str, Any] | None = None
+    records: bool = False
+    """True for the facts of the review records (`from_records`): the refusals name `RECORD_CODES`."""
 
 
 UNREAD_FACTS = Reviews(UNREAD, UNREAD)
+
+
+def from_records(found: Any) -> Reviews | None:
+    """The facts of the hub's answer `found` (`review_records.Reviews`; module docstring, "Review records"), None while
+    the comments decide for the repository."""
+    if not found.records:
+        return None
+    if found.unread is not None:
+        return Reviews(UNREAD, UNREAD, records=True)
+    second = found.review2
+    if second is None:
+        review2 = MISSING
+    elif not second.counts:
+        review2 = MODEL
+    else:
+        review2 = CLEAN if second.clean else DEFECTS
+    return Reviews(OK if found.clean(1) else MISSING, review2, records=True)
 
 
 def review1_of(first: Mapping[str, Any] | None, reasons: list[str]) -> str:
@@ -148,6 +201,12 @@ def model_named(payload: Mapping[str, Any], model: str) -> bool:
     return bool(passes) and all(lane.get("model_number") == model for lane in passes)
 
 
+def models_named(payload: Mapping[str, Any], model: str, fallback: str | None = None) -> bool:
+    """Whether every pass lane names `model`, or every pass lane names `fallback` - the model the hub named for a link
+    whose task fell back (ADR-1882 amendment of 2026-12-23); lanes of the two models mixed never count."""
+    return model_named(payload, model) or (fallback is not None and model_named(payload, fallback))
+
+
 def review2_of(
     status: str,
     second: Mapping[str, Any] | None,
@@ -155,13 +214,14 @@ def review2_of(
     *,
     head: str,
     carried: frozenset[str] = frozenset(),
+    fallback: str | None = None,
 ) -> str:
     """`review2` of the guard's choice of the newest second run for a merge of `head` (module docstring; no waiver, "No
-    waiver"; "Exactly the merged head"; `carried`: "Visual baselines")."""
+    waiver"; "Exactly the merged head"; `carried`: "Visual baselines"; `fallback`: `Requirement.fallback`)."""
     from agent_cli.a38_review import is_stale_review_reason  # noqa: PLC0415
 
     if status == "clear" and second is not None:
-        return _counted(second, model, head, carried)
+        return _counted(second, model, head, carried, fallback)
     if status == "absent":
         return MISSING
     if status == ANCESTRY_UNAVAILABLE:
@@ -171,7 +231,13 @@ def review2_of(
     return DEFECTS if status == "blocking" else MISSING
 
 
-def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: frozenset[str] = frozenset()) -> str:
+def _counted(
+    second: Mapping[str, Any],
+    model: str | None,
+    head: str,
+    carried: frozenset[str] = frozenset(),
+    fallback: str | None = None,
+) -> str:
     """`review2` of a second run the guard counts as clear (no blocking defect) for a merge of `head`: its model, its
     defects and its head - the one rule of `github.merge` and auto-merge (`automerge.review2_of`). Defects that are no
     integer are no result (`MISSING`: `false == 0` and `0.0 == 0` in Python); any other count than the integer 0 is
@@ -184,7 +250,7 @@ def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: f
         payload = parse_review_block(str(second.get("body") or ""))
     except ReviewError:
         return MISSING
-    if model is not None and not model_named(payload, model):
+    if model is not None and not models_named(payload, model, fallback):
         return MODEL
     defects, named = payload.get("defects"), payload.get("head")
     if isinstance(defects, bool | float):
@@ -196,9 +262,19 @@ def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: f
     return CLEAN if named.lower() == head.lower() or named.lower() in carried else STALE
 
 
-def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None = None) -> Reviews:
+def read_sync(
+    api: Any,
+    repo: str,
+    number: int,
+    head: str,
+    *,
+    model: str | None = None,
+    fallback: str | None = None,
+    classes: bool = False,
+) -> Reviews:
     """The review facts of `head` (module docstring) with the guard's interface `api`; `UNREAD_FACTS` when they do not
-    read, `Transient` raised."""
+    read, `Transient` raised. `fallback`: `Requirement.fallback`; `classes`: the hub's switch `finding_classes`
+    (`review_once.held`, ADR-2294), with which the guard's selection reads a second run by `merge_blockers`."""
     from agent_cli import a38_guard, a38_review, readme_only  # noqa: PLC0415
 
     guard: Any = api
@@ -232,10 +308,12 @@ def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None 
             "covered_at": covered,
             "ancestry_unavailable": unavailable,
             "stale_heads": stale,
+            **({"classes": True} if classes else {}),
         }
         first, reasons = a38_review.select_review_comment(comments, **args)
         status, second = a38_review._second_run_selection(comments, **args)
-        review2 = review2_of(status, second, model, head=head, carried=frozenset(found.lower() for found in visual))
+        carried = frozenset(found.lower() for found in visual)
+        review2 = review2_of(status, second, model, head=head, carried=carried, fallback=fallback)
         named = a38_review._second_run_heads(comments, author_id=snap.author_id, guard_user_id=NO_GUARD)
         if status == "absent" and any(found != head for found in named):
             review2 = STALE  # a second run names another head only (module docstring, "Exactly the merged head")
@@ -259,9 +337,11 @@ def code(reviews: Reviews) -> str | None:
     return found.get(reviews.review2, "review2_missing")
 
 
-def refusal_text(found: str, model: str | None = None) -> str:
-    """`review_rule=<code>: <sentence>` of a code of `CODES`."""
-    return f"{PREFIX}{found}: " + CODES[found].format(model=model or "-")
+def refusal_text(found: str, model: str | None = None, *, records: bool = False) -> str:
+    """`review_rule=<code>: <sentence>` of a code of `CODES`; with `records` the sentence of `RECORD_CODES` where it
+    names one (module docstring, "Review records")."""
+    sentences = RECORD_CODES if records and found in RECORD_CODES else CODES
+    return f"{PREFIX}{found}: " + sentences[found].format(model=model or "-")
 
 
 def central_model(repo: str, base_ref: str) -> str | None:
@@ -283,12 +363,13 @@ GOVERNED_UNKNOWN = "<unknown>"
 on this device yet (`review2_decision.DecisionMissing`); no model number has this form (`approval_policy.MODEL_RE`)."""
 
 
-def governed_model(repo: str, base_ref: str) -> str | None:
+def governed_model(repo: str, base_ref: str, task: str | None = None) -> str | None:
     """The Review 2 model of the centrally governed scope (ADR-1882): for a base of a repository the central approval
-    policy serves that names a Review 2 model, that model - for a base with a preferred one the hub's decision - or
-    `GOVERNED_UNKNOWN` while that decision is not known; None where no central Review 2 model rule applies (a
-    repository the policy does not serve, a base it names no model for, or a policy that does not load), so a review
-    there goes on as before."""
+    policy serves that names a Review 2 model, that model - for a base with a preferred one the hub's decision, for a
+    pull request of `task` the base's model where the hub named the task as one that cannot start the preferred one
+    (`review2_decision.for_task`, second amendment of 2026-12-23) - or `GOVERNED_UNKNOWN` while that decision is not
+    known; None where no central Review 2 model rule applies (a repository the policy does not serve, a base it names no
+    model for, or a policy that does not load), so a review there goes on as before."""
     from agent_runner.github import approval_policy, review2_decision  # noqa: PLC0415
 
     try:
@@ -299,7 +380,7 @@ def governed_model(repo: str, base_ref: str) -> str | None:
     if base is None or base.reviews != "a38" or base.review2_model is None:
         return None
     try:
-        return review2_decision.model(base_ref, base)
+        return review2_decision.for_task(base_ref, base, task)
     except review2_decision.DecisionMissing:
         return GOVERNED_UNKNOWN
 
@@ -323,24 +404,40 @@ async def requirement(client: GitHubClient, repo: str, base_ref: str) -> Require
     return Requirement(review2_decision.model(base_ref, base))
 
 
-async def facts(client: GitHubClient, repo: str, number: int, head: str, need: Requirement) -> Reviews:
+async def facts(
+    client: GitHubClient, repo: str, number: int, head: str, need: Requirement, *, reviews: ReviewFacts | None = None
+) -> Reviews:
     """The review facts of `head` read with `client` in a worker thread (`read_sync`); a transient failure raises its
-    `GitHubError`. No trusted file is read: nothing waives Review 2 (module docstring, "No waiver")."""
-    from agent_runner.github import approval_gate  # noqa: PLC0415 - the gate imports `merge`
+    `GitHubError`. No trusted file is read: nothing waives Review 2 (module docstring, "No waiver"). `reviews`: the
+    hub's review facts of a head (module docstring, "Review records"); None: the comments."""
+    from agent_runner.github import approval_gate, review_once  # noqa: PLC0415 - the gate imports `merge`
 
+    recorded = None if reviews is None else from_records(await reviews(repo, head, number))
+    if recorded is not None:
+        return recorded
     api = approval_gate.GateApi(client, asyncio.get_running_loop())
+    named = {"classes": True} if review_once.held() else {}  # the hub's switch `finding_classes` (ADR-2294)
     try:
-        return await asyncio.to_thread(read_sync, api, repo, number, head, model=need.model)
+        return await asyncio.to_thread(
+            read_sync, api, repo, number, head, model=need.model, fallback=need.fallback, **named
+        )
     except Transient as transient:
         raise transient.error from None
 
 
 async def refusal(
-    client: GitHubClient, repo: str, number: int, *, head: str, base_ref: str, failure: Callable[..., Exception]
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    *,
+    head: str,
+    base_ref: str,
+    failure: Callable[..., Exception],
+    reviews: ReviewFacts | None = None,
 ) -> None:
     """The review check of a merge: raises `failure("rights_denied", message=...)` with `refusal_text` when the A38
     reviews of `head` do not let it merge (module docstring); nothing for a base without them. A policy that does not
-    load refuses as `review_unreadable`."""
+    load refuses as `review_unreadable`. `reviews`: as for `facts`."""
     from agent_runner.github import approval_policy, review2_decision  # noqa: PLC0415
 
     try:
@@ -353,9 +450,11 @@ async def refusal(
         raise failure("rights_denied", message=refusal_text("review_unreadable")) from None
     if need is None:
         return
-    found = code(await facts(client, repo, number, head, need))
+    named: dict[str, Any] = {} if reviews is None else {"reviews": reviews}
+    reviewed = await facts(client, repo, number, head, need, **named)
+    found = code(reviewed)
     if found is not None:
-        raise failure("rights_denied", message=refusal_text(found, need.model))
+        raise failure("rights_denied", message=refusal_text(found, need.model, records=reviewed.records))
 
 
 def report(reviews: Reviews) -> dict[str, str]:

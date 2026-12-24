@@ -1,4 +1,5 @@
-"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `warm_pool`, `run_vm_lifetime`,
+"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `question_rule`, `warm_pool`,
+`run_vm_lifetime`,
 `sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of
 `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
@@ -18,6 +19,10 @@
   a test VM of `test.run` instead of running them in the development VM of `workvm_exec`; null while the switch
   `tests_in_run_vm` is off.
 
+- `question_rule` (ADR-2194): the closed list of what only a person can do
+  (`agent_hub.sessions.question_rule.rule`), which the runner and the guest apply to the questions of a main session;
+  null while the switch `work_through` is off. An older runner reads past the field.
+
 - `warm_pool` (ADR-1824): whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs -
   before any demand: the switch `warm_vm_pool` of the hub's environment (`src/agent_hub/features.json`). False: the
   device creates a VM only for a request and gives back the ready reserve VMs it holds; the runner reads an absent
@@ -29,9 +34,18 @@
   metric samples.
 - `run_vm_lifetime` (ADR-1849): the hard lifetime of a test or CI VM from its allocation and its windows for the output
   and the deletion (`agent_hub.sessions.run_lifetime.policy`); null while the switch `run_vm_lifetime` is off.
+- `test_run_files` (ADR-2488): the limits of the result files of a test run and how long they are kept
+  (`agent_hub.sessions.run_files.policy`); null while the switch `test_run_files` is off.
 
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
+- `review2_fallbacks` (ADR-1882 amendment of 2026-12-23): per task of the device's sessions whose Review 2 fell back to
+  the base's model, the newest reason and the models (`agent_hub.agents.review2_fallback.of_tasks`).
+- `review2_task_models` (ADR-1882 second amendment of 2026-12-23): per task of the device's sessions none of whose
+  accesses can start a preferred Review 2 model in effect, `{preferred: model}` - the base's model the hub decided for
+  the task's pull requests (`agent_hub.agents.review2_fallback.task_models`), which `github.get_pull_request` names;
+  read with `review2_fallbacks` in one statement (`review2_fallback.of_tasks_and_models`), so the request runs no
+  statement more for it (ADR-1191).
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -81,7 +95,12 @@
     nor one whose own session failed `context_overflow` (`context_refused {object_id, reason: "context_overflow"}`,
     ADR-064 section 1a, `start_failures.overflowed`); the task's sessions that failed so are named in
     `overflowed_sessions` whatever is offered or refused (`start_failures.overflowed_sessions`), and the runner
-    restores none of their checkpoints, cached ones included.
+    restores none of their checkpoints, cached ones included;
+  - `pull_repos`, only when there is one, in every state: the repositories (lower-case `owner/name`) in which the task
+    has an open pull request the hub knows (`agent_hub.sessions.pull_repos`: the open pull requests of the core
+    repositories whose responsible task it is, read in one statement driven from the open pull requests), which the
+    runner hands to every start and resume of the session, so a session on a new VM is not told to open a pull request
+    its task has (`agent_guest.draftpr`); runner raise `PR-2444`.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device and a platform operator's choice, `agent_hub.scheduler.load.task_pin`, rule E-78; a
   subagent has none) and `task_closed: true` while its task is closed (the runner deletes
@@ -94,8 +113,11 @@
   failing `agent_exited` with its subagents and its task's work VM (task 01a29fc0, four cases on 2026-12-22); the runner
   passes it to the guest in the start's limits (`agent_runner.sessions.lifetime`).
   `logs_read: true` once the hub ran a production log query for a session of the task that answered or has not
-  finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3): the runner never starts, resumes or moves a
-  session of that task outside Anthropic. The record is never deleted (rule E-66), so the mark outlives the task's
+  finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3 as amended on 2026-12-23): the runner never
+  starts, resumes or moves a session of that task outside the permitted provider families (the first program's family
+  `claude` and the second program's family `openai` on their own access kinds,
+  `agent_hub.agents.combinations.LOG_PROVIDERS`; never DFX access or another family). The record is never deleted (rule
+  E-66), so the mark outlives the task's
   close, the runner's wipe of a closed task and a move to another device.
   `agent_program` while the session's task is pinned to a combination (`hub.task_combination`, ADR-1027 owner decision
   6): every session of the task - a start, a resume, a restart, a failover successor, a subagent - names that program,
@@ -159,6 +181,7 @@ from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import decisions, runner_version
+from agent_hub.device import row as device_row
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import WARM_VM_POOL
@@ -166,7 +189,17 @@ from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.placement import density
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, review2, run_lifetime, test_rule, work_cap
+from agent_hub.sessions import (
+    controls,
+    prompts,
+    pull_repos,
+    question_rule,
+    review2,
+    run_files,
+    run_lifetime,
+    test_rule,
+    work_cap,
+)
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -361,7 +394,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     if row[13]:
         item["task_closed"] = True
     if row[22]:
-        item["logs_read"] = True  # the task's production logs stay with Anthropic (ADR-775 section 3)
+        item["logs_read"] = True  # production logs stay with the permitted provider families (ADR-775 section 3)
     # the program the task is pinned to (ADR-1027 owner decision 6), left out for a task without a pin
     item.update({} if row[23] is None else {"agent_program": row[23]})
     _program(item, row[23], row[24], row[25])
@@ -381,6 +414,18 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
         if overflowed:
             item["overflowed_sessions"] = overflowed  # whatever is offered or refused (ADR-064 section 1a)
     return item
+
+
+def _pull_repos(request: StateRequest, mains: list[dict[str, Any]]) -> None:
+    """`pull_repos` of every main session whose task has an open pull request (module docstring): one statement over
+    the open pull requests of the sessions' organizations, whatever the number of sessions (`pull_repos.of_tasks`)."""
+    found = pull_repos.of_tasks(
+        request.connection, {item["org_id"] for item in mains}, {item["task_id"] for item in mains}
+    )
+    for item in mains:
+        repos = found.get(item["task_id"])
+        if repos:
+            item["pull_repos"] = repos  # the guest of a new VM knows the task's open pull requests
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -444,35 +489,44 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             }
             for p in found.pending
         )
+    _pull_repos(request, mains)
     ids = [item["event_id"] for item in pending]
     agent, withdrawn = prompts.via_agent(request.connection, ids), prompts.withdrawing(request.connection, ids)
-    # the requesting device's row exists: the signature gate admitted it
-    device_class = cast(
-        tuple[str | None, Any],
-        request.connection.execute(
-            f"SELECT {vm_size.class_sql('d')}, d.capacity FROM hub.device d WHERE d.id = %s", (request.device_id,)
-        ).fetchone(),
-    )
+    # the requesting device's row exists: the signature gate admitted it; its class (`vm_size.class_sql`, the stored
+    # `vm_class`) and capacity from the row the device state keeps (`agent_hub.device.row`)
+    device = cast(device_row.DeviceRow, device_row.of(request.connection, request.device_id))
     # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement, only while the
     # device has a session of the hub (no session, no placement)
-    order = density.section(request.connection, request.device_id, request.now, device_class[1]) if sessions else {}
+    order = density.section(request.connection, request.device_id, request.now, device.capacity) if sessions else {}
+    # ADR-1882 amendments of 2026-12-23: the tasks of the device whose Review 2 fell back to the base's model, and those
+    # that cannot start the preferred model at all - one statement for both, only while the device has a session
+    fell_back, task_models = (
+        review2.fallbacks_and_task_models(request.connection, [row[1] for row in listed]) if listed else ({}, {})
+    )
     return {
-        "vm_class": device_class[0],
+        "vm_class": device.vm_class,
         # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
-        "default_cpus": vm_size.default_cpus(device_class[0]),
+        "default_cpus": vm_size.default_cpus(device.vm_class),
         density.FIELD: order,
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),
+        # ADR-2194: what only a person can do, the reasons of a question (null while `work_through` is off)
+        question_rule.FIELD: question_rule.rule(request.config.features),
         # ADR-1824: whether the device keeps warm reserve VMs (the switch `warm_vm_pool`; false: VMs only on demand)
         "warm_pool": request.config.features.enabled(WARM_VM_POOL),
         # ADR-1836: the cores of an ordinary work VM (null while `work_vm_one_core` is off)
         "work_max_cpus": work_cap.work_max_cpus(request.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
+        "report_vm_assignment": work_cap.REPORT_VM_ASSIGNMENT,
         # ADR-1849: the hard lifetime of a test or CI VM (null while `run_vm_lifetime` is off)
         "run_vm_lifetime": run_lifetime.policy(request.config.features),
+        # ADR-2488: the result files of a test run (null while `test_run_files` is off)
+        "test_run_files": run_files.policy(request.config.features),
         # ADR-1882: the hub's Review 2 model of every base with a preferred one, for the device's gates
         review2.FIELD: review2.models(),
+        review2.FALLBACKS: fell_back,
+        review2.TASK_MODELS: task_models,
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -490,12 +544,17 @@ SECTION = Section(
         "default_cpus",
         density.FIELD,
         "test_rule",
+        question_rule.FIELD,
         "warm_pool",
         "work_max_cpus",
         "work_cap_scopes",
         "report_vm_purpose",
+        "report_vm_assignment",
         "run_vm_lifetime",
+        "test_run_files",
         review2.FIELD,
+        review2.FALLBACKS,
+        review2.TASK_MODELS,
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

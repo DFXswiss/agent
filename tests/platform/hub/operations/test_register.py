@@ -472,6 +472,14 @@ CORE_REPO_REFERRERS = (
     # ADR-1153 (migration `20261214132141_merge_obligation`): the obligation a merge without complete and clean reviews
     # opens names the core pull request `(repo_id, number)` it was opened for, bound to a listed core repository
     "merge_obligation",
+    # docs/platform/pull-request-records.md, "Data model" (migration `20261223134000_pull_records`): a record of the
+    # platform names the core pull request `(repo_id, number)` and head it is about, a to-do of a task the pull request
+    # of its origin and the one that did it, each bound to a listed core repository; their texts are sealed events
+    "pull_record",
+    "task_todo_item",
+    # docs/platform/pull-request-records.md, "Releases" (migration `20261224090000_release_todos_due`): the queue of the
+    # count of open to-dos of a release, one row per listed core repository of one organization, no pull request state
+    "release_todos_due",
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
 pull request only of a listed core repository of one organization (`org_id`)."""
@@ -541,6 +549,22 @@ HUB_COLUMNS = (
     " AND a.attnum > 0 AND NOT a.attisdropped"
 )
 """Every column of `HUB_RELATIONS` as (table, column), from the catalog for the same reason."""
+ADR_2032_MIRROR_DEVIATION = ("gh_pull", "gh_pull_event")
+"""A declared deviation from ADR-014, not a table ADR-014 allows: the whole mirror of GitHub's pull request facts of
+ADR-2032 (Proposed), merged with ADR-2032 S3a (#2110, migration `20261222201947_github_mirror`) and written only while
+the switch `github_mirror` is on: every `hub.gh_*` table that migration creates - `gh_repo`, `gh_pull`,
+`gh_pull_event`, `gh_label`, `gh_comment`, `gh_a38_review`, `gh_sync_reason`, `gh_count`, `gh_position`, `gh_compare`
+and `gh_total`. It keeps pull request data in the clear of every repository of a hooked owner, not only of the core
+repositories. The name filter of this test catches `gh_pull` (among them repository_id, number, state, merged, draft,
+head_ref, base_ref, head_sha, base_sha, merge_sha, labels, author_login, merged_by, declared_class and
+declared_switches) and `gh_pull_event` (among them pull_id, repository_id, number, action, actor_login and detail).
+Outside the filter `gh_repo` (among them owner_login and full_name, which resolve a repository_id), `gh_label` (among
+them repository_id and name), `gh_comment` (among them repository_id, number, target `pull` and author_login),
+`gh_a38_review` (among them repository_id, number, head_sha and author_login) and `gh_sync_reason` (among them
+repository_id and object_id, a pull request's GitHub id for kind `pull`) hold the same kind of data; `gh_count`,
+`gh_position`, `gh_compare` and `gh_total` hold counts, positions and causes. Keeping every repository's facts in the
+clear is the open owner decision O-2 of ADR-2032 (section 10); once O-2 is decided this entry goes, or ADR-014 is
+amended to allow the mirror."""
 
 
 def test_no_pull_request_table(ops: Ops) -> None:
@@ -550,8 +574,15 @@ def test_no_pull_request_table(ops: Ops) -> None:
     core repositories: exactly the `hub.core_*` tables of ADR-1137 and its follow-up are allowed, and each keeps state
     only of a listed core repository (`repo_id` references `hub.core_repo`) of one organization (`org_id`). Beside them
     only the organization settings of `CORE_SETTINGS` (ADR-1516) carry the prefix, each with exactly its columns and no
-    reference, so no pull request state. Everywhere else ADR-014 still holds: no other pull request table, and the link
-    tables of other repositories hold no plaintext pull request data."""
+    reference, so no pull request state. Of the outcome comparison of ADR-1316 P8, `pr_link_outcome_compare` keys its
+    rows by a link's opaque tag, `pr_link_outcome_compare_day` by day and kind and `pr_link_outcome_compare_cycle` by
+    the job's name. Everywhere else ADR-014 still holds, with one declared exception: the GitHub mirror of ADR-2032
+    (`ADR_2032_MIRROR_DEVIATION`), which keeps plaintext pull request data while the owner's decision O-2 of ADR-2032 is
+    open. The records of docs/platform/pull-request-records.md (`pull_record`, `pull_finding`, and `task_todo_item`
+    outside the name filter) keep clear facts of a pull request of a listed core repository (`CORE_REPO_REFERRERS`),
+    and from the concept's last step also of a pull request outside them, by its row of `pull_record_pull`. Beside
+    these there is no other pull request table, and the link tables of other repositories hold no plaintext pull
+    request data."""
     tables = ops.desk.rows(
         HUB_RELATIONS + " AND (c.relname LIKE '%%pull%%' OR c.relname LIKE 'pr\\_%%' OR c.relname LIKE '%%\\_pr')"
         " AND c.relname NOT LIKE 'core\\_%%'"
@@ -562,8 +593,16 @@ def test_no_pull_request_table(ops: Ops) -> None:
     # `pr_link_auto_merge` the same tag with the link's auto-merge setting and its extra conditions (ADR-695 section
     # 10); `milestone_pr` names such link rows by their tag (ADR-1049); `pr_fix`, `pr_fix_setting` and `pr_fix_state`
     # hold auto-fix of a conflict only for a pull request of ADR-1137's central state (`pull_id` of `hub.core_pull`,
-    # named without a foreign key, migration `20261214082911_pr_auto_fix`, ADR-1088), so of a core repository
-    assert sorted(tables) == [
+    # named without a foreign key, migration `20261214082911_pr_auto_fix`, ADR-1088), so of a core repository;
+    # `pr_link_outcome_compare` is keyed by a link's opaque tag and epoch (a foreign key to `pr_link`, like
+    # `pr_link_watch`) and holds task_id, kind, covered, left_reason, the hub's and the booked outcome with their times,
+    # hub_since, kind_since and changed_at - no repository, number, branch, title or URL; `pr_link_outcome_compare_day`
+    # holds counts per UTC day and kind, `pr_link_outcome_compare_cycle` the job's name and the start and end of its
+    # newest complete cycle (ADR-1316 P8, migration `20261223040233_pr_outcome_compare`); `pr_link_outcome_booking`
+    # holds a link's workgroup, epoch and tag (a foreign key to `pr_link`) with the outcome the hub booked and its
+    # times, `pr_link_outcome_report_day` counts per UTC day and kind - no repository, number, branch or URL (ADR-1316
+    # P8, second slice, migration `20261223171153_pr_outcome_booking`)
+    allowed = [
         ("milestone_pr",),
         ("pr_fix",),
         ("pr_fix_setting",),
@@ -572,8 +611,25 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pr_link",),
         ("pr_link_auto_merge",),
         ("pr_link_notice",),
+        ("pr_link_outcome_booking",),
+        ("pr_link_outcome_compare",),
+        ("pr_link_outcome_compare_cycle",),
+        ("pr_link_outcome_compare_day",),
+        ("pr_link_outcome_report_day",),
         ("pr_link_watch",),
+        # the records of a core pull request and their findings in the clear facts of
+        # docs/platform/pull-request-records.md (`pull_record.repo_id` references `hub.core_repo`,
+        # `CORE_REPO_REFERRERS`), their texts sealed
+        ("pull_finding",),
+        ("pull_record",),
+        # the last step of docs/platform/pull-request-records.md (migration `20261223213000_pull_record_pull`): one row
+        # per pull request outside the core repositories a task created, pushed to or rebased through the platform, with
+        # repository, number, head and task in the clear, of one organization and behind the switch
+        # `pull_records_all_repositories`; its records and to-dos name that row instead of a core repository
+        ("pull_record_pull",),
     ]
+    # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
+    assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])
     # the core repositories' tables of ADR-1137, the settings of `CORE_SETTINGS`, the records of `CORE_RECORDS`, and no
     # other `core_*` table
     core = ops.desk.rows(HUB_RELATIONS + " AND c.relname LIKE 'core\\_%%'")
@@ -611,7 +667,8 @@ def test_no_pull_request_table(ops: Ops) -> None:
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
         " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_repo'::regclass"
     )
-    assert sorted(name for (name,) in bound) == sorted(
+    # a table may reference it twice (`task_todo_item`: the pull request of origin and the one that did it)
+    assert sorted({name for (name,) in bound}) == sorted(
         (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL) | set(CORE_REPO_REFERRERS) | set(LINK_PULLS)
     )
     by_pull = ops.desk.rows(

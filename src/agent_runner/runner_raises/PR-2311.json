@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner keeps the login of another record of the organization at the same version or a lower one in its gateway and cache, and keeps the former owner's token when the guest refuses the credential of a change of owner, so a move of the second program's login back and another login moved in can leave a session on the former login"}

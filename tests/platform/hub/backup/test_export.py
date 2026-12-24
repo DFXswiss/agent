@@ -98,6 +98,19 @@ VALUES = [
         ["01a20491-a8c7-7645-8beb-c2984e623d82", "01a20491-a8c7-7645-8beb-c2984e623d83"],
     ),
     ("uuid[]", [], []),
+    # GitHub's IDs of the labels of a pull request of the mirror (ADR-2032 S3a)
+    ("int8[]", [31, 2**62], [31, 2**62]),
+    ("int8[]", [], []),
+    # the exits, durations and time limits of a local CI record's jobs; the pull request numbers of a mirrored run
+    ("int4[]", [0, -1, 2**31 - 1, -(2**31)], [0, -1, 2**31 - 1, -(2**31)]),
+    ("int4[]", [], []),
+    # the moments the devices of a central image build refused it (20261223114500_vm_images)
+    (
+        "timestamptz[]",
+        [datetime(2026, 12, 23, 11, 45, 0, 123456, tzinfo=UTC), datetime(2026, 12, 23, 11, 46, tzinfo=UTC)],
+        ["2026-12-23T11:45:00.123456Z", "2026-12-23T11:46:00.000000Z"],
+    ),
+    ("timestamptz[]", [], []),
 ]
 
 
@@ -131,8 +144,14 @@ def test_values_are_written_by_column_type_and_read_back(kind: str, stored: obje
         ("text[]", [1]),
         ("uuid[]", ["01a20491-a8c7-7645-8beb-c2984e623d82"]),
         ("uuid[]", "not-a-list"),
+        ("int8[]", [True]),
+        ("int8[]", "not-a-list"),
         ("ARRAY", ["usb"]),
-        ("int4[]", [1]),
+        ("int4[]", [True]),
+        ("int4[]", "not-a-list"),
+        ("timestamptz[]", ["2026-12-23T11:45:00.000000Z"]),
+        ("timestamptz[]", "not-a-list"),
+        ("int2[]", [1]),
         ("money", 1),
     ],
 )
@@ -173,6 +192,16 @@ def test_a_value_outside_its_form_is_unwritable(kind: str, stored: object) -> No
         ("uuid[]", "01a20491-a8c7-7645-8beb-c2984e623d82"),
         ("uuid[]", ["01A20491-A8C7-7645-8BEB-C2984E623D82"]),
         ("uuid[]", [1]),
+        ("int8[]", "31"),
+        ("int8[]", ["31"]),
+        ("int8[]", [2**63]),
+        ("int4[]", "31"),
+        ("int4[]", [True]),
+        ("int4[]", [2**31]),
+        ("int4[]", [-(2**31) - 1]),
+        ("timestamptz[]", "2026-12-23T11:45:00.000000Z"),
+        ("timestamptz[]", ["2026-12-23T11:45:00.123Z"]),
+        ("timestamptz[]", [1]),
     ],
 )
 def test_a_written_value_outside_its_form_is_invalid(kind: str, written: object) -> None:

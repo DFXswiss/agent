@@ -161,6 +161,11 @@
             "type": "string",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
             "description": "the day the provider retires the model (ADR-641 section 4); optional"
+          },
+          "requires_guest_change": {
+            "type": "string",
+            "pattern": "^[A-Z0-9][A-Za-z0-9._-]{0,63}$",
+            "description": "the guest contract change (src/agent_guest/contract_changes/<name>.json) a VM's golden must hold for its agent program to know this model (decisions/CLI-355.md decision 9, amendment of 2026-12-23): the hub sends it to every device as decisions.model_guest_changes, and the runner passes the model to no guest without that change - a required model, a binding included (the hub binds a role model with the session's first order), fails the start visibly, and only an unbound preference is left out; at most 64 models of a catalog name it (checked by the catalog tests, the bound of decisions.model_guest_changes); optional, absent: any guest"
           }
         },
         "required": [
@@ -170,6 +175,23 @@
         ],
         "additionalProperties": false
       }
+    },
+    "first_program_defaults": {
+      "type": "object",
+      "description": "the models the first agent program takes for its own Opus and Sonnet choice in a session on api_key or subscription access, whatever model it runs (decisions/CLI-355.md decision 9): the hub sends them to every device as decisions.default_models of its device state, and the runner passes them to the guest unchanged; each must be allowed for api_key and subscription (checked by the catalog tests); optional",
+      "properties": {
+        "opus": {
+          "$ref": "common.json#/$defs/model_id"
+        },
+        "sonnet": {
+          "$ref": "common.json#/$defs/model_id"
+        }
+      },
+      "required": [
+        "opus",
+        "sonnet"
+      ],
+      "additionalProperties": false
     },
     "withheld": {
       "type": "object",

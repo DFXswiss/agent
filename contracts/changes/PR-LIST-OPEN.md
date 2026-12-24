@@ -13,7 +13,8 @@ and a `checking` one ten seconds more, before it printed anything.
 ## API (`api/workgroup-pr-links.request.json`)
 - `GET /v1/workgroups/{wg}/pr-links` takes the optional query parameter `state`, whose only value is `open`: only the
   links the hub keeps as open - no `outcome` and no kept `watch` state `merged` or `closed` -, newest first, with the
-  same rows, cursor, task filter and rights as before.
+  same rows, cursor, task filter and rights as before (since PR-LINK-SAME.md without `task` the counted link of each
+  pull request only).
   Any other value is `400 request_invalid` at `/state`.
   Without
   it the list is unchanged.
@@ -30,7 +31,8 @@ and a `checking` one ten seconds more, before it printed anything.
   itself 0.56 ms on `pr_link_open`.
 
 ## Clients
-- `agent-platform pr list` lists the open links (`state=open`); `--all` lists every link as before.
+- `agent-platform pr list` lists the open links (`state=open`; of a workgroup, since PR-LINK-SAME.md, the counted link
+  of each pull request only); `--all` lists every link as before.
   It answers from
   the hub's stored state alone: the state the platform keeps (`watch`) is printed as it is, with `state_current` (the
   hub's `watch.current`; true for a link with an outcome and after a device read), and a link without one has
@@ -39,8 +41,8 @@ and a `checking` one ten seconds more, before it printed anything.
   `--task` reads
   only that task's title events.
   `pr show` and `pr fix-conflicts` are unchanged.
-- The web client's workgroup view (`/o/:org/pulls`, `/o/:org/w/:wg/pulls`) lists the open links (`state=open`); the
-  task tab and the situation view keep the task's own list.
+- The web client's workgroup view (`/o/:org/pulls`, `/o/:org/w/:wg/pulls`) lists the open links (`state=open`; since
+  PR-LINK-SAME.md the counted link of each pull request only); the task tab and the situation view keep the task's own list.
   Every row shows the kept state at once (`watch`,
   `core/pulls/view.ts` `kept`); a device reads only a link whose kept state is not current, one without one and a kept
   conflict, in the background, and its answer replaces the kept state in the row as it arrives (a failed read leaves
@@ -67,6 +69,8 @@ and a `checking` one ten seconds more, before it printed anything.
   device's watch report (`POST /v1/device/pr-watch`) that changed what a reader is shown of a link - a first report,
   another state, another conflict, or a state the hub no longer called current read again -, only to the readers of
   the link's workgroup; a `checking` of a stored state and a report that only confirms a current state send nothing.
+  The hub job `contexts.pr_watch_outcomes` sends it as well, after its commit, for each closed task's link whose watch
+  row it wrote from the hub's own reader (`watch.reader_ended`, ADR-608 amendment of 2026-12-22), with `untold` null.
 - The web client applies it to a link it holds (`core/store/slices/pulls.ts` `frames`): the row of the open "Pull
   requests" view shows the new kept state at once.
 

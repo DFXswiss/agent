@@ -27,7 +27,10 @@ def target(task_id: str, mode: str) -> str:
 def _needs_message(detail: dict[str, object]) -> str:
     names = detail.get("modes")
     named = ", ".join(str(name) for name in names) if isinstance(names, list) else "another mode"
-    return f"The mode needs {named} to be on first; ask the person whether to switch on both."
+    return (
+        f"The mode needs {named} to be on first: switch it on only where the instruction asks for it too; otherwise"
+        " work on without the mode and name in your last answer which modes a person switches on together."
+    )
 
 
 async def execute(ctx: OperationContext) -> dict[str, Any]:

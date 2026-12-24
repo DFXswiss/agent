@@ -532,6 +532,8 @@ export function MembersScreen() {
         </p>
       )}
       {admin && <AccessSummary org={org} read={access} now={now} />}
+      {/* while the hub counts the tasks per person (KEPT-COUNTS) the columns stay out and the page says so calmly */}
+      {counted && people.counting !== undefined && <PeopleStatus people={null} failed={false} counting />}
       <MemberList
         rows={rows}
         admin={admin}

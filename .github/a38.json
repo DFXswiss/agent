@@ -136,9 +136,59 @@
       "reason": "Chooses the platform tests of a manual run (scripts/ci_plan.py over scripts/affected_tests.py; a manual run and a run on the newest staging head of the release suites a person starts (ADR-1065 sections 9 and 11) select everything): a selection step, no test itself; not part of the author report."
     },
     {
+      "workflow": ".github/workflows/platform-runner.yml",
+      "job": "cancelled",
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
+    },
+    {
       "workflow": ".github/workflows/platform-guest-linux.yml",
       "job": "guest-linux",
       "reason": "Reusable Linux-only platform guest tests (root, real kernel); triggered only by workflow_call from a run of platform-runner.yml (by hand, or on the newest staging head by the release suites a person starts, ADR-1065 sections 9 and 11) and by manual workflow_dispatch, never by a pull_request event (ADR-863)."
+    },
+    {
+      "workflow": ".github/workflows/platform-guest-linux.yml",
+      "job": "linux-root",
+      "reason": "The tests marked linux outside of tests/platform/guest_linux as root (the terminal over a real sshd and tmux, the installation block for a new user); like the job guest-linux only by workflow_call from a run of platform-runner.yml or by manual workflow_dispatch, never by a pull_request event (ADR-863)."
+    },
+    {
+      "workflow": ".github/workflows/platform-hub-volume.yml",
+      "job": "volume",
+      "reason": "The hub calls at a volume like production's (make platform-volume, ADR-1191 section 7) on GitHub's hosted runner with its JSON report as an artifact; runs only on a manual start, of a ref a person names or called by heavy-results.yml, never on a pull request, a label, a push, a comment or a schedule (ADR-889); a shared runner, not the dedicated runner ADR-1191 section 7 asks for; not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "commit",
+      "reason": "Fixes the commit of develop that heavy-results.yml tests and refuses one that is not on develop; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "test",
+      "reason": "Calls test.yml on one commit of develop, so its results enter docs/platform/test-results.csv; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; runs on no runner itself and adds no test beyond test.yml."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "platform-runner",
+      "reason": "Calls platform-runner.yml on one commit of develop, so its results enter docs/platform/test-results.csv; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; runs on no runner itself and adds no test beyond platform-runner.yml."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "platform-web",
+      "reason": "Calls platform-web.yml on one commit of develop, so its results enter docs/platform/test-results.csv; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; runs on no runner itself and adds no test beyond platform-web.yml."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "platform-web-e2e",
+      "reason": "Calls platform-web-e2e.yml on one commit of develop, so its results enter docs/platform/test-results.csv; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; runs on no runner itself and adds no test beyond platform-web-e2e.yml."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "platform-hub-volume",
+      "reason": "Calls platform-hub-volume.yml on one commit of develop, so its results enter docs/platform/test-results.csv; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; runs on no runner itself and adds no test beyond platform-hub-volume.yml."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "enter",
+      "reason": "Enters the reports of the heavy suites in docs/platform/test-results.csv and opens the pull request with that file; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
     },
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
@@ -241,6 +291,11 @@
       "reason": "After the shards of the Playwright suite: proves that every test of the whole suite ran exactly once and runs the merged browser coverage gate and the volume gate over every shard's data; part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); not a pull-request test."
     },
     {
+      "workflow": ".github/workflows/platform-web-e2e.yml",
+      "job": "cancelled",
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
+    },
+    {
       "workflow": ".github/workflows/test.yml",
       "job": "shard",
       "reason": "Shards of the legacy pytest suite on GitHub-hosted runners (ADR-552), only in a manual run (workflow_dispatch, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); the job pytest of the same workflow combines their coverage, and the A38 job pytest runs the whole suite in one command."
@@ -251,44 +306,54 @@
       "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards, only in a manual run (ADR-552, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11)."
     },
     {
+      "workflow": ".github/workflows/test.yml",
+      "job": "cancelled",
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
+    },
+    {
       "workflow": ".github/workflows/ci-after-review-1.yml",
       "job": "dispatch",
       "reason": "Gate of No CI before Review 1 (ADR-902): runs on a Review 1 comment of a trusted poster, reads the comment and the pull request through the API, checks out no code and dispatches the light workflows for the verified head; part of the review process, builds and tests nothing, not part of the author report."
     },
     {
       "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-static",
-      "reason": "Canceller of platform-static.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "job": "cancel",
+      "reason": "Canceller (ADR-902, ADR-957): on a push or a closed pull request this job starts the chain of links ci-cancel-<target>.yml that cancels the older runs of every light workflow and heavy suite of the branch; it only calls ci-cancel-test.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-pr-check",
-      "reason": "Canceller of platform-pr-check.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-test.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for test.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-runner.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "test",
-      "reason": "Canceller of test.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-runner.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-runner.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-web.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-runner",
-      "reason": "Canceller of platform-runner.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-web.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-web.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-web-e2e.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-web",
-      "reason": "Canceller of platform-web.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-web-e2e.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-web-e2e.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-static.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-web-e2e",
-      "reason": "Canceller of platform-web-e2e.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-static.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-static.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-pr-check.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/ci-cancel-platform-pr-check.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-pr-check.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
       "workflow": ".github/workflows/ci-cancel-nothing.yml",
       "job": "nothing",
-      "reason": "The workflow every job of ci-cancel.yml calls (ADR-957): its one job is skipped by if: false and takes no runner; tests nothing."
+      "reason": "The end of the canceller chain of ci-cancel.yml (ADR-957): its one job is skipped by if: false and takes no runner; tests nothing."
     }
   ]
 }

@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, ops, review_once, text_gate
+from agent_runner.github import identity, ops, pull_text, review_once, text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
@@ -94,10 +94,17 @@ FILES = f"/repos/{REPO}/pulls/1/files"
 TITLE = "01a27446 - A title"
 
 
-def tried(ref: str, until: str | None = None) -> list[str]:
-    """The paths the gate reads at `ref` in GitHub's order, up to the one found."""
-    found: list[str] = []
+LISTED = httpx.Response(200, json=[{"name": "CONTRIBUTING.md", "type": "file"}])
+"""The listing of `.github` that names `CONTRIBUTING.md` (`pull_text._named`)."""
+
+
+def tried(ref: str, until: str | None = None, *, listed: bool = False) -> list[str]:
+    """The paths the gate reads at `ref` in GitHub's order, up to the one found: the listing of `.github` first, and
+    `.github/CONTRIBUTING.md` only when the listing names it (`listed`)."""
+    found = [f"{pull_text.GITHUB_DIR}@{ref}"]
     for path in text_gate.CONTRIBUTING:
+        if path.startswith(f"{pull_text.GITHUB_DIR}/") and not listed:
+            continue
         found.append(f"{path}@{ref}")
         if path == until:
             break
@@ -297,13 +304,14 @@ def test_the_team_rule_binds_without_a_repository_rule(store_dsn: str) -> None:
 )
 def test_an_unreadable_contributing_md_leaves_the_team_rule(store_dsn: str, answer: httpx.Response) -> None:
     github = GitHub()
+    github.files[".github@develop"] = LISTED
     github.files[".github/CONTRIBUTING.md@develop"] = answer
     github.files["CONTRIBUTING.md@develop"] = contents(AGENT_RULES)  # GitHub's order: .github/ comes first
 
     async def body(env: Env) -> None:
         failed = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY))
         assert "the team rule" in str(failed.message)
-        assert github.seen == [PULL, *tried("develop", ".github/CONTRIBUTING.md")]
+        assert github.seen == [PULL, *tried("develop", ".github/CONTRIBUTING.md", listed=True)]
 
     with_github(store_dsn, github, body)
 
@@ -401,6 +409,7 @@ def test_a_rule_that_cannot_be_read_is_an_upstream_error(store_dsn: str, where: 
     if where == "pull":
         github.pull = answer
     else:
+        github.files[".github@develop"] = LISTED
         github.files[".github/CONTRIBUTING.md@develop"] = answer
 
     async def body(env: Env) -> None:

@@ -80,12 +80,24 @@ AGY_SETTINGS_TARGET = "settings.json"
 AGY_GATEWAY = f"http://127.0.0.1:{PLATFORM_PORT}/model/google"
 Agent = Literal["claude", "codex", "agy"]
 
-# 05 section 10.3: always set, independent of the model access.
+# 05 section 10.3: always set, independent of the model access. `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK`: a request that
+# the provider's safety classifiers flag ends with the refusal instead of moving the session to another model of
+# Claude Code's choice (automatic model fallback; cryptanalysis since 2.1.345), so a session never leaves its model
+# silently (ADR-791). No model ID is fixed here: the models of the agent's own Opus and Sonnet choice come from the
+# hub with the start (`DEFAULT_MODEL_KEYS`, decisions/CLI-355.md decision 9).
 FIXED_MODEL_ENV = (
     ("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{PLATFORM_PORT}/model"),
     ("ANTHROPIC_API_KEY", ""),
     ("CLAUDE_CODE_MAX_RETRIES", "3"),
     ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+    ("CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "1"),
+    # A model the gateway or the provider refuses ends the request visibly instead of Claude Code stepping down to an
+    # older model by itself (measured with 2.1.355: Opus 5.6 -> 5.5 -> 5; decisions/CLI-355.md decision 10).
+    ("CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK", "1"),
+    # No terminal title: since 2.1.337 each title takes a model request on the session's model when non-essential
+    # traffic is off (measured with 2.1.355: two extra requests per prompt, none with this; decisions/CLI-355.md
+    # decision 11). Nothing of the platform reads a session's terminal title.
+    ("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1"),
     ("DISABLE_TELEMETRY", "1"),
     ("DISABLE_ERROR_REPORTING", "1"),
     ("DISABLE_AUTOUPDATER", "1"),
@@ -102,6 +114,10 @@ MODEL_ENV_KEYS = frozenset(
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
     }
 )
+# 05 section 10.3: on `subscription` and `api_key` access only these two, the models the hub decided for the agent's own
+# Opus and Sonnet choice (`decisions.default_models`), passed by the runner unchanged and applied only when sent
+# (decisions/CLI-355.md decision 9); a model passed by ID is not touched by them.
+DEFAULT_MODEL_KEYS = frozenset({"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL"})
 SESSION_ENV = (("TERM", "xterm-256color"), ("LANG", "C.UTF-8"), ("PATH", "/usr/bin:/bin"))
 
 SWAP_MAX = "MemorySwapMax=512M"

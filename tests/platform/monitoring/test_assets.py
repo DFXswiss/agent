@@ -190,6 +190,8 @@ SPEC_RULES = {
     "agent-hub-github-deliveries-fill-disk": "60m",  # ADR-2032 S0: W4 of ADR-1937, the growth of the deliveries
     "agent-hub-github-hook-unhealthy": "5m",  # ADR-2032 S1: a webhook not compared, failing or with gaps
     "agent-hub-github-deliveries-lost": "0m",  # ADR-2032 S1: a delivery GitHub no longer sends
+    "agent-hub-github-redelivery-refused": "0m",  # ADR-2032 S1c: GitHub refused a redelivery of the hub
+    "agent-hub-github-redelivery-failing": "0m",  # ADR-2032 S1c: a redelivery of the hub without GitHub's answer
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-github-identity-foreign": "0m",  # ADR-628
     "agent-runner-outbox-rejected": "0m",  # HOT-44

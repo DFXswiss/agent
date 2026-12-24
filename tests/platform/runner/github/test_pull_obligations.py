@@ -227,6 +227,9 @@ def test_facts_that_do_not_read_keep_what_was_read(
         env = contexts(r, hub, tmp_path)
         assert await outcomes.round(env) == 1
         github.double.world.repos.clear()  # GitHub answers nothing now
+        # the merged head and base are kept in memory only (`Kept.merged`): after a restart the next read reads the
+        # pull request again, and that read fails
+        obligations.kept(env).merged.clear()
         lines: list[str] = []
         monkeypatch.setattr(env, "line", lines.append)
         assert await outcomes.round(env) == 1  # the obligation waits for its reviews: read again, which fails
@@ -292,6 +295,34 @@ def test_the_kept_answer_carries_out_only_what_the_hub_orders() -> None:
     obligations.remember_core(env, None)
     assert obligations.kept(env).core == frozenset()
     assert obligations.kept(env) is obligations.kept(env)
+
+
+def test_the_fallback_model_the_hub_names_reaches_the_read_of_the_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1882 amendment of 2026-12-23: the hub's answer names the model a Review 2 may name for a link whose task fell
+    back (`review2_fallback`); the device keeps it with the answer and reads the facts with it, decides nothing of it,
+    and keeps nothing out of form."""
+    env: Any = type("Env", (), {})()
+    obligations.remember(env, "op", {"read_reviews": True, "review2_fallback": "claude-fable-5-2"})
+    assert obligations.kept(env).owed["op"].fallback == "claude-fable-5-2"
+    order = {"id": OBLIGATION, "state": "review", "instruct": False}
+    obligations.remember(env, "op", {"obligation": order, "read_reviews": True, "review2_fallback": "Bad Model!"})
+    assert obligations.kept(env).owed["op"].fallback is None
+    obligations.remember(env, "op", {"obligation": order, "read_reviews": True, "review2_fallback": "base-1"})
+    assert obligations.kept(env).owed["op"].fallback == "base-1"
+    asked: list[Any] = []
+
+    async def merged_of(client: Any, repo: str, number: int, pulled: Any = None) -> obligations.Merged:
+        return obligations.Merged("a" * 40, "develop", None)
+
+    async def facts_at(client: Any, repo: str, number: int, merged: Any, *, fallback: str | None = None) -> Any:
+        asked.append(fallback)
+        return {"review1": "ok", "review2": "clean"}
+
+    monkeypatch.setattr(obligations, "merged_of", merged_of)
+    monkeypatch.setattr(obligations, "facts_at", facts_at)
+    asyncio.run(obligations.read(env, "op", object(), "o/r", 1))  # type: ignore[arg-type]
+    assert asked == ["base-1"]
+    assert obligations.kept(env).facts["op"] == {"review1": "ok", "review2": "clean"}
 
 
 @pytest.mark.parametrize(("deliverer", "session"), [(None, TASK), ("deliverer", None)])

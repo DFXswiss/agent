@@ -10,6 +10,12 @@ marks a pull request whose text changed outside the platform).
 - **Rule** (`rule_at`): the `Visible summary:`, `Title:` and `Required sections:` lines of the repository's
   `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's own order) at the base branch (`text_rules.repo_rule`); a
   file without the summary line, or no file, is the team rule, which requires no title prefix and no section.
+  `.github/CONTRIBUTING.md` is asked only when the listing of `.github` at the same ref names it (`_named`, as the
+  hub's `text_read._named`): the listing is a `200` kept by its ETag, so its repeat is a `304` GitHub does not count,
+  while the `404` of a missing path is never kept and counted on every read. The rule is the same file in GitHub's
+  order; a repository without `.github` answers the one counted `404` of the listing instead of that of the file (a
+  branch name moves, so its absence is not kept), and a listing that fails, is no list, may be cut or has a malformed
+  entry asks the path as before.
 - **Markdown-only** (`markdown_only`, `compared`): the guard's own definition (`agent_cli.readme_only`): every changed
   path - and the old path of a rename or copy - ends with `.md`, and at least one path changed; a pull request without
   a changed file (a draft opened before any code) is not Markdown-only. An existing pull request: its changed files
@@ -37,8 +43,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_cli import readme_only
-from agent_runner.github import ops, text_rules
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github import ops, pull_page, text_rules
+from agent_runner.github.client import GitHubClient, GitHubError, note_kept
 
 CONTRIBUTING = (".github/CONTRIBUTING.md", "CONTRIBUTING.md", "docs/CONTRIBUTING.md")
 RELEASE_PAIRS = frozenset({("develop", "staging"), ("staging", "main")})
@@ -66,10 +72,41 @@ class Facts:
     """The pull request changes `CEILING` or more files: not Markdown-only (`text_rules.MANY_FILES`)."""
 
 
+GITHUB_DIR = ".github"
+"""The directory of the first of `CONTRIBUTING`, whose listing is read before that path is asked (`_named`)."""
+LISTING_MAX = 1000
+"""GitHub's contents API lists at most this many entries of a directory: a listing this long may be cut."""
+
+
+async def _named(client: GitHubClient, repo: str, query: dict[str, str]) -> bool:
+    """Whether `.github/CONTRIBUTING.md` is to be asked at all: the listing of `.github` at the same ref names an entry
+    `CONTRIBUTING.md`, compared exactly as GitHub's contents API compares a path. Without a `.github` directory (`404`)
+    the path cannot exist. Any other answer - another failure, an answer that is no listing (`.github` a file), a
+    listing that may be cut, an entry that is no object or whose `name` is no string - names the file, so the path is
+    asked as before. A failed listing leaves the step's note as it was (`client.note_kept`): the path's read replaces
+    it, so a refused listing (a `403` or `429` with its wait) never holds the operation or turns a later refusal of the
+    pre-check into the quota's message."""
+    try:
+        with note_kept():
+            answer = await client.request("GET", f"/repos/{repo}/contents/{GITHUB_DIR}", params=query)
+    except GitHubError as error:
+        return error.kind != "not_found"
+    listing = answer.data
+    if not isinstance(listing, list) or len(listing) >= LISTING_MAX:
+        return True
+    if not all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in listing):
+        return True
+    name = CONTRIBUTING[0].rsplit("/", 1)[1]
+    return any(entry["name"] == name for entry in listing)
+
+
 async def contributing(client: GitHubClient, repo: str, ref: str | None) -> tuple[str, str] | None:
-    """The text and path of the repository's `CONTRIBUTING.md` at `ref`, None when it has none."""
+    """The text and path of the repository's `CONTRIBUTING.md` at `ref`, None when it has none; `.github/` only when
+    its listing names the file (`_named`, module docstring)."""
     query = {} if ref is None else {"ref": ref}
     for path in CONTRIBUTING:
+        if path.startswith(f"{GITHUB_DIR}/") and not await _named(client, repo, query):
+            continue
         try:
             answer = await client.request("GET", f"/repos/{repo}/contents/{path}", params=query)
         except GitHubError as error:
@@ -193,6 +230,7 @@ def judged(pull: Mapping[str, Any], facts: Facts) -> list[text_rules.Broken]:
         markdown_only=facts.markdown_only,
         release=facts.release,
         many=facts.many,
+        page_line=pull_page.published(),
     )
 
 

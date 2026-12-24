@@ -141,8 +141,8 @@ def test_an_event_ends_exactly_the_answers_it_can_change() -> None:
     events.apply(cache, waiters, run_item("completed", "completed", "failure"))
     assert gen(scope) != failed
     # a pull request's events end nothing kept (a pull request is never fresh) and start the keeper's round;
-    # a push ends the whole repository
-    other = gen("sha:" + "d" * 40)
+    # a push ends the whole repository but its own answer
+    other, own = gen("sha:" + "d" * 40), gen(quota.REPO_SCOPE)
     assert events.apply(
         cache, waiters, item("pull_request", {"action": "edited", "pull_request": {"number": number}, **repo})
     ) == (False, True)
@@ -152,6 +152,12 @@ def test_an_event_ends_exactly_the_answers_it_can_change() -> None:
     ) == (False, False)
     assert events.apply(cache, waiters, item("push", {"after": sha, **repo})) == (False, True)
     assert gen("sha:" + "d" * 40) != other
+    assert gen(quota.REPO_SCOPE) == own  # a push changes none of the fields the repository's readers take
+    # an event about the repository's settings ends exactly its own answer
+    pushed = gen("sha:" + "d" * 40)
+    settings = {"event": "repository", "action": "edited", "repo": REPO}  # the hub's feed brings none today
+    assert events.apply(cache, waiters, settings) == (False, False)
+    assert (gen(quota.REPO_SCOPE) != own, gen("sha:" + "d" * 40)) == (True, pushed)
     # what names no repository or commit is left alone
     assert events.apply(cache, waiters, {"event": "ping"}) == (False, False)
     assert events.apply(cache, waiters, {"event": "status", "repo": "octo-org/hello"}) == (False, False)
@@ -170,7 +176,11 @@ def test_fresh_windows_grow_only_while_the_owner_s_webhooks_are_live() -> None:
     assert quota.fresh_for("GET", pull, "other") == 0.0
     assert quota.fresh_for("GET", pull, "other", live=True) == 0.0
     assert quota.fresh_for("GET", checks, "github.merge", live=True) == 0.0
-    assert (quota.scope_of(checks), quota.scope_of(pull), quota.scope_of(PATH)) == (f"sha:{'a' * 40}", None, None)
+    assert (quota.scope_of(checks), quota.scope_of(pull), quota.scope_of(PATH)) == (
+        f"sha:{'a' * 40}",
+        None,
+        quota.REPO_SCOPE,
+    )
     cache = quota.ResponseCache()
     assert not cache.is_live(PATH, 100.0)
     assert not cache.is_live(None, 100.0)

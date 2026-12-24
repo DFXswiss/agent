@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner refuses a start, resume or production log read of the second program's own access for a task that has read production logs, which the hub now orders and admits like the first program's"}

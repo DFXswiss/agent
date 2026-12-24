@@ -35,7 +35,12 @@ the waits for the checks of its commit (`Waiters`):
   `workflow_run` (every action); `status`: ends the checks of its commit, wakes their waits;
 - `check_run` otherwise (`in_progress`, `completed` with `success`, `neutral`, `skipped`): nothing - the state of the
   commit's checks stays what it was;
-- `push`: ends everything of the repository (the repository's own answer changes with every push);
+- `push`: ends everything of the repository but its own answer (`GET /repos/{r}`, `quota.REPO_SCOPE`): GitHub
+  changes that answer with every push, but none of the fields its readers take (`quota` module docstring, "Fresh
+  answers");
+- an event about the repository's settings (`SETTINGS_EVENTS`): ends the repository's own answer. The hub's feed brings
+  none of them today (`agent_hub.webhooks.deliveries.EVENTS`), so that answer ends by its window and by this daemon's
+  own writes that are no writes of content;
 - `pull_request`, `pull_request_review`, `issue_comment`: nothing is kept fresh that they change.
 
 So the one state a session reads (`merge.checks_state`: pending, failure, success) is never older than the event that
@@ -86,6 +91,11 @@ MAX_PAGES = 20
 GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 RUN_TOUCH_ACTIONS = frozenset({"created", "rerequested"})
 CHECK_EVENTS = frozenset({"check_suite", "workflow_run", "status"})
+SETTINGS_EVENTS = frozenset(
+    {"repository", "member", "membership", "team", "team_add", "public", "installation_repositories", "fork"}
+)
+"""GitHub's events that may change the repository's own answer (its settings, name, visibility, default branch, the
+rights of its accounts and teams, an installation's repositories, its forks): each ends that answer (`apply`)."""
 
 
 @dataclass
@@ -162,8 +172,11 @@ def apply(cache: quota.ResponseCache, waiters: Waiters, item: Mapping[str, Any])
     sha = item.get("head_sha") if isinstance(item.get("head_sha"), str) else None
     action, state = item.get("action"), item.get("state")
     if event == "push":
-        cache.touch(path)
+        cache.touch(path)  # not the repository's own answer: a push changes none of the fields its readers take
         return False, True
+    if event in SETTINGS_EVENTS:
+        cache.touch(path, quota.REPO_SCOPE)
+        return False, False
     checks = event in CHECK_EVENTS or (
         event == "check_run"
         and (action in RUN_TOUCH_ACTIONS or (action == "completed" and state not in GOOD_CONCLUSIONS))

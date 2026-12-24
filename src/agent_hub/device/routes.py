@@ -129,7 +129,10 @@ async def get_state(context: Context, principal: AnyDevice) -> dict[str, Any]:
     if principal.attributes.get("state") != ACTIVE:
         return state.pending_state(now)
     device = device_id(principal)
-    return await _read(context, lambda connection: state.active_state(connection, device, context.config, now))
+    kind = principal.attributes.get("kind")  # read with the key: no further statement (`keys.resolve_device`)
+    return await _read(
+        context, lambda connection: state.active_state(connection, device, context.config, now, device_kind=kind)
+    )
 
 
 @router.get("/v1/device/logs", auth="device", right="device", read_resource="device.logs")

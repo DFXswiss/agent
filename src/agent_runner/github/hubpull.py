@@ -22,11 +22,26 @@ closed pull request (GitHub's REST word), `mergeable` true or false (null for a 
 hub's display word for GitHub's (`dirty` for a conflict, `draft`, `unstable` while the head's checks fail or run,
 else `clean`; display only, as the contract says), `checks.state` the CI of the head, `url` the pull request's address
 on GitHub, `review2_model` as always, and `hub_read_at` = `as_of`, so the session sees how old the state is.
+
+**The facts of a write** (`facts`, ADR-2032 pull request B): the text rule of `github.update_pull_request`'s pre-check
+(`text_gate`) and its executor's first read where no decision rests on it (`pull_update.hub_may_answer`) read the pull
+request (`GET /repos/{r}/pulls/{n}`) for its base, labels, head and count of changed files. The facts are as old as
+the hub's last read and GitHub guards none of these writes with an expected state, so a decision GitHub does not
+guard - the draft state, the label `ci` before a Review 1 - keeps its read of GitHub. They first ask the same route
+with `operation=<the asking operation>`, which the hub answers only while its switch `hub_pull_facts` is on; the hub
+keeps the same freshness rules as for the brief read without the merge state. The device takes a kept answer in the
+shape of GitHub's answer (`_rest`: `state` `closed` for a merged one with `merged` true, `labels` as `{name}`, `user`
+`{login}`, `base` `{ref, repo: {default_branch}}`) when it holds every field the caller needs (`need`); for
+everything else - `kept` false, a release pull request (GitHub decides `pull_text.release_of`), a field the hub keeps
+none of, a refusal (an older hub or the switch off: `400`), a hub out of reach or an answer outside the contract - it
+returns None and the caller reads GitHub exactly as before, so nothing is less exact than without the hub; nothing
+fails because of this read.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
@@ -46,6 +61,10 @@ REFUSED = "The hub refused the read of the pull request's state ({code}); nothin
 BROKEN = "The hub answered the read of the pull request's state with something that is not its contract."
 STATES = {"open": "open", "merged": "closed", "closed": "closed"}
 CI = frozenset({"success", "failure", "pending", "none"})
+FACTS = "&operation={operation}"
+"""The query of the facts of a write (`facts`)."""
+NODE_RE = re.compile(r"^[A-Za-z0-9_=+/-]{1,128}$")
+"""A node ID as the hub keeps it (`hub.core_pull.node_id`) and `pull_update` sends it (`ready_rule.NODE_ID_RE`)."""
 
 
 def _sha(value: object) -> str | None:
@@ -135,3 +154,56 @@ async def brief(ctx: OperationContext, repo: str, number: int) -> dict[str, Any]
         "brief": True,
         "hub_read_at": facts["as_of"],
     }
+
+
+def _rest(found: Mapping[str, Any], repo: str, number: int) -> dict[str, Any] | None:
+    """The hub's facts of a write in the shape of GitHub's answer of the pull request (module docstring), or None."""
+    head, base, labels, author = _branch(found.get("head")), found.get("base"), found.get("labels"), found.get("author")
+    title, state, draft = found.get("title"), found.get("state"), found.get("draft")
+    default = found.get("default_branch")
+    if found.get("number") != number or head is None or found.get("release") is not False:
+        return None  # another pull request, or a release one: GitHub decides `pull_text.release_of`
+    if not isinstance(title, str) or state not in STATES or type(draft) is not bool or not isinstance(author, str):
+        return None
+    if not isinstance(base, str) or not base or not isinstance(default, str) or not default:
+        return None
+    if not isinstance(labels, list) or not all(isinstance(name, str) for name in labels):
+        return None
+    pull: dict[str, Any] = {
+        "number": number,
+        "title": title,
+        "state": STATES[state],
+        "merged": state == "merged",
+        "draft": draft,
+        "labels": [{"name": name} for name in labels],
+        "head": head,
+        "base": {"ref": base, "repo": {"default_branch": default}},
+        "user": {"login": author},
+        "html_url": f"{WEB}/{repo}/pull/{number}",
+    }
+    node, changed = found.get("node_id"), found.get("changed_files")
+    if isinstance(node, str) and NODE_RE.fullmatch(node):
+        pull["node_id"] = node
+    if type(changed) is int and changed >= 0:
+        pull["changed_files"] = changed
+    return pull
+
+
+async def facts(holder: Any, repo: str, number: int, need: Sequence[str] = ()) -> dict[str, Any] | None:
+    """The hub's facts of the pull request for the write of `holder` (a pre-check request or an operation context:
+    its `context`, `session` and `operation`) in the shape of GitHub's answer when they hold every key of `need`;
+    None: the caller reads GitHub as before (module docstring)."""
+    sync = runtime(holder.context)
+    owner, _, name = repo.partition("/")
+    session, operation = getattr(holder.session, "id", None), getattr(holder.operation, "id", None)
+    if sync is None or not owner or not name or session is None or operation is None:
+        return None
+    query = TARGET + FACTS
+    target = query.format(owner=quote(owner), name=quote(name), number=number, session=session, operation=operation)
+    try:
+        answer = await sync.client.request("GET", target)
+    except (HubTransportError, HubRefusal):
+        return None  # an older hub, the switch off (`400`) or a hub out of reach: GitHub, as before
+    found = answer.get("facts") if isinstance(answer, Mapping) and answer.get("kept") is True else None
+    pull = _rest(found, repo, number) if isinstance(found, Mapping) else None
+    return pull if pull is not None and all(key in pull for key in need) else None

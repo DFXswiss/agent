@@ -1,0 +1,13 @@
+{
+  "summary": "The results of the pull request records (review_record, release_record, local_ci_record, notice_record), the text event of a to-do and three reworded descriptions, merged in #2293, #2340, #2347, #2364, #2412 and #2434 without a complete change file, and the unsorted parts of #2335.",
+  "parts": [],
+  "covers": [
+    "12670b5b1c42f1a5e7bc6661fabd1e7052895b16",
+    "397e1bb90aa434b0a0ca8a84654459104336f74d",
+    "7b1f9ddfeb0cd780f5baf0d4b60bd30cb9c4cfe8",
+    "820e2aab2925348ec3c3bf295ae4f121bf8915a6",
+    "8e8f829a31e5679eb8d6a94c90ddd6f3a5a4a1d1",
+    "d7572e7ddc3cc064a56f1f18e9fb08e06111d5ac",
+    "d7992afca99e9f72e3bf162b8455b62765e84d7c"
+  ]
+}

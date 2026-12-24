@@ -54,6 +54,17 @@ def test_a_request_captures_a_task_for_the_person(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_the_person_sees_the_reason_with_the_request() -> None:
+    """ADR-2194: the reason of the request ends the description of the task captured for the person; a request without
+    one (a session before the rule) keeps its text as it is. The reason fits the description's bound: the text is at
+    most 4,000 characters, the line and a reason name at most 78."""
+    assert register.described({"text": "Which window?"}) == "Which window?"
+    reasoned = register.described({"text": "Which window?", "reason": "reserved_approval"})
+    assert reasoned == "Which window?\n\nWhy only a person can settle it (ADR-2194): reserved_approval"
+    longest = register.described({"text": "x" * 4000, "reason": "r" * 32})
+    assert len(longest) <= 4096
+
+
 def test_without_urgency_and_a_local_rejection_without_request(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env, executors=EXECUTORS)

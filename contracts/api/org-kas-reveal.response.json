@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-kas-reveal.response.json",
+  "title": "POST /v1/orgs/{org}/kas/reveal response",
+  "description": "The reveal is recorded; the client may show the password now.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

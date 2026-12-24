@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["subject", "text"],
+    ["cause", "text"],
+    ["fields", "ARRAY"],
+    ["since", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the comparison's result per row of core_pull and core_review (ADR-2032 S3a, migration",
+      "20261222201947_github_mirror)"
+    ],
+    "writer": [
+      "a fact is replaced by its newer one, a reason closed once, a count added to, a position moved; nothing is",
+      "deleted (E-66, ADR-2032 S3a, migration 20261222201947_github_mirror)"
+    ]
+  }
+}

@@ -17,6 +17,7 @@ from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.service import SessionService
 from agent_runner.startguard import reconcile
+from agent_runner.subagents import limits as subagent_limits
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.room import Room
 
@@ -308,6 +309,121 @@ def test_a_stalled_child_is_set_up_again_on_its_requested_model(rig: Rig) -> Non
     run(rig, body)
 
 
+PREFERRED = "gpt-6.3-astra"
+"""The preferred Review 2 model a request asks for; the kit's ordered DFX platform access does not serve it."""
+DECIDED = "deepseek/deepseek-v4-pro"
+"""The model the hub decided in its place (`child_model`), which the ordered access serves (`test_child_decided_model`
+of the model area does the same with a Claude subscription and `claude-fable-5-2`)."""
+
+
+def fell_back(child: str, model: str | None = DECIDED) -> dict[str, Any]:
+    """The registration answer of a Review 2 fallback (ADR-1882 amendment of 2026-12-23): DFX platform access, ordered
+    for the hub's model, not for the requested one."""
+    return {
+        "state": "accepted",
+        "child_session_id": child,
+        "child_access": order_wire(PLATFORM),
+        "child_model": {"model_id": model, "required": model is not None},
+    }
+
+
+def test_a_child_starts_on_the_model_the_hub_decided_in_place_of_the_requested_one(rig: Rig) -> None:
+    """The defect of the Review 2 fallback: the request names the preferred model, the hub decided the access for its
+    own model (`child_model`). The child starts on the hub's model through `Subagents.start_child` and the session
+    start, and the runner's check refuses nothing. Before the fix the request's model won (`child_desired`), the order
+    does not serve it, and the child failed `model_access_unavailable` after `model_not_served`."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        op = await found.subagent(parent, child=child, decision=fell_back(child), model_id=PREFERRED)
+        assert (op.state, op.result) == ("succeeded", {"session_id": child})
+        stored = await found.stored(child)
+        assert (stored.model_access, stored.model_id, stored.state) == ("platform", DECIDED, "agent_starting")
+        (request,) = creates(found)
+        assert request["model"]["model_id"] == DECIDED
+        lines = "\n".join(found.lines)
+        assert "order_refused" not in lines
+        assert ("failed", "model_access_unavailable") not in await found.ops.kit.transitions(child)
+
+    run(rig, body)
+
+
+def test_a_child_on_the_decided_model_keeps_it_at_its_resume(rig: Rig) -> None:
+    """Its resume and a new order of its gateway (`prompts.resume.child_model`, also read by `model.gateways`) take the
+    model the start took, never the requested one the hub replaced - after the registration answer is forgotten too."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        assert (await found.subagent(parent, child=child, decision=fell_back(child), model_id=PREFERRED)).state == (
+            "succeeded"
+        )
+        senv = found.ops.kit.session_env
+        orders.drop(senv.context, child)  # a restarted daemon: nothing of the answer is remembered
+        kept = await child_model(senv, desired_of(senv, await found.stored(child)))
+        assert (kept.model_id_pref, kept.model_required) == (DECIDED, True)
+
+    run(rig, body)
+
+
+def test_a_stalled_child_on_the_decided_model_is_set_up_again_on_it(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        assert (await found.subagent(parent, child=child, decision=fell_back(child), model_id=PREFERRED)).state == (
+            "succeeded"
+        )
+        senv = found.ops.kit.session_env
+        stored = await found.stored(child)
+        assert stored.state == "agent_starting"
+        # the hub lists the child with its decided model (`session.requested_model`), required
+        listed = replace(desired_of(senv, stored), vm_cpus=4, model_id_pref=DECIDED, model_required=True)
+        senv.desired = {"sessions": [wire(listed)]}
+        service = SessionService(senv)
+        restarts: list[Desired] = []
+
+        async def restart(session: LocalSession, desired: Desired) -> bool:
+            restarts.append(desired)
+            return True
+
+        service.starter.restart = restart  # type: ignore[method-assign]
+        context = SimpleNamespace(subagent_controller=SimpleNamespace(specs={child: object()}))
+        await reconcile._start_again(context, service, await found.stored(child))
+        (again,) = restarts
+        assert (again.session_id, again.model_id_pref, again.model_required) == (child, DECIDED, True)
+
+    run(rig, body)
+
+
+def test_without_a_decided_model_the_requested_one_still_counts(rig: Rig) -> None:
+    """An answer whose `child_model` names no model: the request's model counts as before - here one the ordered access
+    does not serve, refused as before (an answer without `child_model` at all: the first test of this file on a
+    requested model, and `model/test_child_decided_model.py`); a request equal to the decided model starts on it as
+    before."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        unnamed = uuid7()
+        op = await found.subagent(parent, child=unnamed, decision=fell_back(unnamed, None), model_id=PREFERRED)
+        assert op.state == "succeeded"
+        assert (await found.ops.kit.transitions(unnamed))[-1] == ("failed", "model_access_unavailable")
+        assert f"order_refused session_id={unnamed} seq=1 reason=model_not_served" in "\n".join(found.lines)
+        same = uuid7()
+        op = await found.subagent(parent, child=same, decision=fell_back(same), model_id=DECIDED, prompt="again")
+        assert op.state == "succeeded"
+        assert (await found.stored(same)).model_id == DECIDED
+        senv = found.ops.kit.session_env
+        kept = await child_model(senv, desired_of(senv, await found.stored(same)))
+        assert (kept.model_id_pref, kept.model_required) == (DECIDED, True)
+
+    run(rig, body)
+
+
 def test_a_model_outside_the_catalog_goes_to_the_hub_and_its_refusal_starts_nothing(rig: Rig) -> None:
     """The device judges no subagent's model (rule E-76, ADR-1882 amendment of 2026-12-22): a model its packaged
     catalog does not list passes the formal check and registers with the hub (`child_model`), whose check H4b refuses
@@ -365,6 +481,33 @@ def test_a_denied_request_starts_nothing(rig: Rig) -> None:
         assert "budget" in budget.answer["error"]["message"]
 
     run(rig, body)
+
+
+def test_the_denial_names_the_live_sessions_bound_of_a_task_only_when_the_hub_sends_it() -> None:
+    """`subagent_max_task_live` and `subagent_max_device_waiting` are optional in the section (E-92-V5): a hub that
+    sends one has the sentence name its setting and value; without it neither its setting nor a value is named
+    (Review 2 at eb162196, finding 4)."""
+    section = {"api": 1, "subagent_max_depth": 5, "subagent_max_total": 0, "subagent_max_runtime_seconds": 0}
+    without = subagent_limits.of({"limits": section})
+    with_bound = subagent_limits.of({"limits": {**section, "subagent_max_task_live": 20}})
+    both = subagent_limits.of({"limits": {**section, "subagent_max_task_live": 20, "subagent_max_device_waiting": 100}})
+    assert without is not None
+    assert with_bound is not None
+    assert both is not None
+    assert without.max_task_live is None
+    assert with_bound.max_task_live == 20
+    absent = subagent_limits.denied_message(without)
+    assert "live sessions" not in absent
+    assert "subagent_max_task_live" not in absent
+    assert "subagent_max_device_waiting" not in absent
+    assert "subagent_max_device_waiting" not in subagent_limits.denied_message(None)
+    one = subagent_limits.denied_message(with_bound)
+    assert "settings subagent_max_depth, subagent_max_total, subagent_max_task_live;" in one
+    assert "a subagent waits for a device only below 20 live sessions of its task)" in one
+    assert "subagent_max_device_waiting" not in one
+    named = subagent_limits.denied_message(both)
+    assert "subagent_max_task_live, subagent_max_device_waiting;" in named
+    assert "below 20 live sessions of its task and 100 waiting subagents of its parent's device" in named
 
 
 def test_a_grandchild_is_started_through_the_platform_and_a_third_level_is_refused(rig: Rig) -> None:

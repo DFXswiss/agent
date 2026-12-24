@@ -35,21 +35,22 @@ body is parsed only after its signature verified, so a forged delivery costs its
    kept is a replay as well: the hub has it already).
 
 Store first, use afterwards (ADR-1937 section 4.5): a delivery of any event that passes is stored completely and in
-the clear in one statement (`store.store_raw`: GitHub's headers, the body byte for byte, its size and SHA-256) and
-counted by its event, and the answer is `{status: "stored", seq}` with the `seq` of `hub.github_delivery_raw`; GitHub
-only looks at the status code. Nothing that uses the delivery runs in the request: the job `webhooks.relay`
-(`agent_hub.webhooks.relay`) hands it on after the commit - into the feed of the platform devices with its routed
-fields sealed, to the hub's pull reader (`agent_hub.pulls.handoff`, ADR-1137 section 3; never a delivery of an `app`
-hook before ADR-2032 S5, `agent_hub.webhooks.relay.APP_HOOK_HANDOFF`) and as the hint
+the clear and counted by its event in one statement (`store.store_received`: `store.store_raw` - GitHub's headers,
+the body byte for byte, its size and SHA-256 - with its count), and the answer is `{status: "stored", seq}` with
+the `seq` of `hub.github_delivery_raw`; GitHub only looks at the status code. Nothing that uses the delivery runs in
+the request: the job `webhooks.relay` (`agent_hub.webhooks.relay`) hands it on after the commit - into the feed of the
+platform devices with its routed fields sealed, to the hub's pull reader (`agent_hub.pulls.handoff`, ADR-1137 section
+3; never a delivery of an `app` hook before ADR-2032 S5, `agent_hub.webhooks.relay.APP_HOOK_HANDOFF`) and as the hint
 `github_events` to every active platform device - so a reader that fails or is slow neither refuses nor loses a
 delivery, and the request holds no lock beyond its one insert. After the commit the body's size is added to its event
 in memory (`agent_hub.webhooks.sizes`, ADR-2032 S0), without a statement.
 
 **The feed** (`GET /v1/device/github-events`): `store.feed` - the deliveries after `after` (none without it: a device
-that starts reads from the current end), `next`, `more` and the owners of the active hooks with their last delivery.
-The feed carries repositories, commits and pull request numbers of every hooked owner, so only platform devices read it
-(`403 forbidden` for an organization's device): they run the GitHub steps of every organization (ADR-538). A malformed
-`after` is `400 request_invalid`.
+that starts reads from the current end), `next`, `more` and the owners of the active hooks with their last delivery, in
+one statement (`store.FEED`, ADR-1191). The feed carries repositories, commits and pull request numbers of every hooked
+owner, so only platform devices read it (`403 forbidden` for an organization's device, decided on the device's kind the
+key lookup read, `agent_hub.device.keys.resolve_device`, before the route takes a thread or a connection): they run the
+GitHub steps of every organization (ADR-538). A malformed `after` is `400 request_invalid`.
 
 **Hooks**: `POST /v1/platform/github-hooks {owner, kind?, app_id?}` creates one (`store.create_hook`) and answers
 `{id, owner, kind, app_id?, url, content_type, events, secret, rotated}` - `secret` the 64 hex characters to paste into
@@ -75,12 +76,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER
 from agent_hub.db.pool import transaction
-from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.device.keys import ActiveDevice
 from agent_hub.errors import HubError
 from agent_hub.features import GITHUB_HOOK_KINDS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import REQUEST_BODY_BYTES, HubRouter
-from agent_hub.models.dfx import platform_device
+from agent_hub.models.dfx import PLATFORM
 from agent_hub.platform.fleet import is_admin, require_admin
 from agent_hub.webhooks import deliveries, sizes, store
 
@@ -167,6 +168,29 @@ def _parse(body: bytes) -> tuple[object, bytes]:
     return payload, store.body_digest(body)
 
 
+def _verified(
+    context: HubContext, now: Any, signature: str | None, body: bytes
+) -> tuple[store.Hook, object, bytes] | None:
+    """The hook whose active secret verifies the delivery, its JSON (None when it is none) and its digest; None when no
+    secret verifies it. One worker step off the event loop (ADR-1191: before, three - the secrets, the HMACs, the
+    parse): the active secrets in one statement on its own (`store.ACTIVE_SECRETS`, no transaction around it), returned
+    to the pool before the HMACs (one per active secret over up to `MAX_BODY`), then the parse and the digest only for
+    a delivery a secret verified. GitHub signs with the text pasted into its form, which is the secret's hex (the
+    create route answers `secret.hex()`)."""
+    with context.pool.connection() as connection:
+        connection.autocommit = True
+        try:
+            hooks = store.active_secrets(connection, now)
+        finally:
+            if not connection.closed:
+                connection.autocommit = False
+    index = deliveries.signature_valid(signature, body, [deliveries.pasted_key(hook.secret) for hook in hooks])
+    if index is None:
+        return None
+    payload, digest = _parse(body)
+    return hooks[index], payload, digest
+
+
 @router.post(PATH, auth="anon", right="anon", max_body=MAX_BODY, anon_limit="webhook")
 async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     event = request.headers.get("x-github-event")
@@ -184,15 +208,10 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     body = await request.body()
     now = context.clock()
     kinds = context.config.features.enabled(GITHUB_HOOK_KINDS)
-    hooks = await _in_transaction(context, lambda c: store.active_secrets(c, now))
-    # the HMACs (one per active secret over up to MAX_BODY), the parse and the digest run off the event loop; GitHub
-    # signs with the text pasted into its form, which is the secret's hex (the create route answers `secret.hex()`)
-    keys = [deliveries.pasted_key(hook.secret) for hook in hooks]
-    index = await asyncio.to_thread(deliveries.signature_valid, signature, body, keys)
-    if index is None:
+    verified = await asyncio.to_thread(_verified, context, now, signature, body)
+    if verified is None:
         raise await _refuse(context, "signature")
-    hook = hooks[index]
-    payload, digest = await asyncio.to_thread(_parse, body)
+    hook, payload, digest = verified
     if not isinstance(payload, dict):
         raise await _refuse(context, "body")
     app_path = _app_path(hook, kinds)
@@ -224,10 +243,7 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
             if reason is not None:
                 store.count(connection, "refused", reason, now)
                 return reason
-        seq = store.store_raw(connection, raw, now, locked=checked is not None)
-        if seq is not None:
-            store.count(connection, "received", event, now)
-        return seq
+        return store.store_received(connection, raw, now, locked=checked is not None)
 
     seq = await _in_transaction(context, work)
     if isinstance(seq, str):  # counted in the store transaction
@@ -251,14 +267,10 @@ async def get_events(
     principal: ActiveDevice,
     after: Annotated[str | None, Query(pattern=_AFTER_PATTERN)] = None,
 ) -> dict[str, Any]:
-    device, now = device_id(principal), context.clock()
-
-    def work(connection: Any) -> dict[str, Any]:
-        if not platform_device(connection, device):
-            raise HubError("forbidden")
-        return store.feed(connection, None if after is None else int(after), now)
-
-    return await _in_transaction(context, work)
+    if principal.attributes.get("kind") != PLATFORM:  # read with the key: no statement (`keys.resolve_device`)
+        raise HubError("forbidden")
+    now, position = context.clock(), None if after is None else int(after)
+    return await _in_transaction(context, lambda connection: store.feed(connection, position, now))
 
 
 def _user(principal: Any) -> UUID:

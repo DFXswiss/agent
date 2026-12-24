@@ -1,0 +1,54 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 42,
+  "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0",
+  "base": "develop",
+  "state": "open",
+  "stage": "feature",
+  "judged": true,
+  "assessed_at": "2026-12-24T09:00:00.000Z",
+  "done": 1,
+  "points": [
+    {
+      "key": "text",
+      "kind": "text",
+      "state": "met",
+      "name": null,
+      "found": { "code": "text_ok", "values": {} },
+      "read_at": "2026-12-24T09:00:00.000Z",
+      "link": { "kind": "pull" },
+      "children": []
+    },
+    {
+      "key": "checks",
+      "kind": "checks",
+      "state": "running",
+      "name": null,
+      "found": { "code": "checks_part", "values": { "done": 0, "total": 1 } },
+      "read_at": null,
+      "link": null,
+      "children": [
+        {
+          "key": "check-0000000001",
+          "kind": "check",
+          "state": "running",
+          "name": "unit tests",
+          "found": { "code": "check_running_usual", "values": { "minutes": 4, "usual": 5 } },
+          "read_at": "2026-12-24T09:00:00.000Z",
+          "link": { "kind": "run", "id": 101 },
+          "children": []
+        }
+      ]
+    },
+    {
+      "key": "review1",
+      "kind": "review1",
+      "state": "open",
+      "name": null,
+      "found": { "code": "part", "values": { "done": 0, "total": 1 } },
+      "read_at": null,
+      "link": { "kind": "review", "run": 1 },
+      "children": []
+    }
+  ]
+}

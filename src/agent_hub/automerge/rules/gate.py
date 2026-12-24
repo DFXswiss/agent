@@ -50,7 +50,7 @@ MAX_BYTES = 65536
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 CWD = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 COMMAND_MAX = 4096
-TIMEOUT_DEFAULT, TIMEOUT_MIN, TIMEOUT_MAX = 3600, 60, 21600
+TIMEOUT_DEFAULT, TIMEOUT_MIN, TIMEOUT_MAX = 3600, 60, 5280
 RESERVED = frozenset({"ci", "approval"})
 LIGHT, HEAVY = "light", "heavy"
 KINDS = (LIGHT, HEAVY)
@@ -70,7 +70,8 @@ GATE_UNDEFINED = (
 )
 GATE_NO_APP = (
     "This repository's merges need green checks of agent CI, and the CI controller of this device has not named the"
-    " app that posts them yet; try again shortly or ask the operator."
+    " app that posts them yet; try again shortly, and while it stays so ask a person with human.question and the reason"
+    " missing_access (the operator names the app)."
 )
 
 

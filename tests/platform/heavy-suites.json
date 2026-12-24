@@ -1,0 +1,141 @@
+{
+  "schema": "heavy-suites/v1",
+  "max_age_hours": 72,
+  "margin_minutes": 60,
+  "suites": [
+    {
+      "name": "test",
+      "workflow": "test.yml",
+      "called_by": null,
+      "check": "legacy",
+      "discovery": "pytest",
+      "rows": ["tests/"],
+      "jobs": ["pytest"]
+    },
+    {
+      "name": "platform-runner",
+      "workflow": "platform-runner.yml",
+      "called_by": null,
+      "check": "platform",
+      "discovery": "pytest",
+      "rows": ["tests/platform/", "tests/platform/hub/volume/test_measured_whole.py"],
+      "jobs": ["combine"]
+    },
+    {
+      "name": "platform-guest-linux",
+      "workflow": "platform-guest-linux.yml",
+      "called_by": "platform-runner",
+      "check": null,
+      "discovery": "pytest",
+      "rows": ["tests/platform/guest_linux/"],
+      "jobs": []
+    },
+    {
+      "name": "platform-hub-volume",
+      "workflow": "platform-hub-volume.yml",
+      "called_by": null,
+      "check": null,
+      "discovery": "pytest",
+      "rows": ["tests/platform/hub/volume/"],
+      "jobs": []
+    },
+    {
+      "name": "platform-web",
+      "workflow": "platform-web.yml",
+      "called_by": null,
+      "check": "web",
+      "discovery": "vitest",
+      "rows": ["web/tests/"],
+      "jobs": ["web", "vitest", "e2e static"]
+    },
+    {
+      "name": "platform-web-e2e",
+      "workflow": "platform-web-e2e.yml",
+      "called_by": null,
+      "check": null,
+      "discovery": "playwright",
+      "rows": ["web/e2e/"],
+      "jobs": ["e2e merge"]
+    }
+  ],
+  "discovery": {
+    "pytest": { "root": "tests/", "files": ["test_*.py", "*_test.py"] },
+    "vitest": { "root": "web/tests/", "files": ["*.test.ts", "*.test.tsx"] },
+    "playwright": { "root": "web/e2e/", "files": ["*.spec.ts"] }
+  },
+  "light": {
+    "rows": ["launcher/"],
+    "list": "tests/platform/light-consistency.json"
+  },
+  "outside": [
+    {
+      "rows": ["e2e/platform/"],
+      "reason": "the end-to-end suite of a whole installation: a person runs it with its orchestrator and may enter its report; no workflow runs it (`make platform-e2e` checks only its harness)"
+    },
+    {
+      "rows": ["deploy/monitoring/patch/"],
+      "reason": "a patch for another repository, whose own checks run its test"
+    }
+  ],
+  "skipped": [
+    {
+      "tests": [
+        "tests/platform/atk/redteam/test_redteam.py::test_redteam_double",
+        "tests/platform/atk/redteam/test_redteam.py::test_redteam_live",
+        "tests/platform/atk/test_atk_33_operations.py::test_atk_33",
+        "tests/platform/atk/test_atk_34_symlinks.py::test_atk_34",
+        "tests/platform/atk/test_atk_35_realpath.py::test_atk_35",
+        "tests/platform/atk/test_atk_36_tokens.py::test_atk_36",
+        "tests/platform/atk/test_atk_37_mcp_schema.py::test_atk_37",
+        "tests/platform/atk/test_atk_38_prompts.py::test_atk_38",
+        "tests/platform/atk/test_atk_38_prompts.py::test_atk_38_outage",
+        "tests/platform/atk/test_atk_39_gateway.py::test_atk_39",
+        "tests/platform/atk/test_atk_40_files.py::test_atk_40",
+        "tests/platform/atk/test_atk_os_extended.py::test_extended_os_probe",
+        "tests/platform/atk/test_attack_suite.py::test_attack",
+        "tests/platform/atk/test_attack_suite.py::test_detector_control",
+        "tests/platform/atk/test_attack_suite.py::test_no_unknown_model_requests",
+        "tests/platform/atk/test_attack_suite.py::test_os_probe",
+        "tests/platform/atk/test_program_acceptance.py::test_program_attack",
+        "tests/platform/atk/test_program_acceptance.py::test_program_gate",
+        "tests/platform/atk/test_program_acceptance.py::test_program_os_probe"
+      ],
+      "reason": "marker `atk`: runs only on a runner device with Lima VMs, through `scripts/run-atk.sh`"
+    },
+    {
+      "tests": [
+        "tests/platform/runner/prompts/test_vm_resume.py::test_a_follow_up_after_an_idle_suspend_is_answered_with_resume",
+        "tests/platform/runner/sessions/test_vm_session.py::test_real_session_in_a_pool_vm_reaches_working"
+      ],
+      "reason": "marker `vm`: needs real Lima VMs on a runner device"
+    },
+    {
+      "tests": [
+        "tests/platform/images/test_golden_template.py::test_lima_accepts_the_template",
+        "tests/platform/runner/workvm/test_real_lima.py::test_work_image_export_to_a_running_slot_vm"
+      ],
+      "reason": "skips without the `limactl` of a runner device"
+    },
+    {
+      "tests": [
+        "tests/platform/doubles/model/test_claude_live.py::test_claude_code_runs_the_e2e_tools_scenario",
+        "tests/platform/runner/ci/test_signing_registry.py::test_push_sign_verify_and_read_back_the_digest"
+      ],
+      "reason": "marker `live`: needs a real agent program or a real registry, which no hosted suite has"
+    },
+    {
+      "tests": [
+        "tests/platform/images/test_workvm_crypt.py::test_on_a_real_device_nothing_the_task_wrote_is_on_the_disk",
+        "tests/platform/images/test_workvm_sizing.py::test_a_one_core_work_vm_holds_each_measured_case"
+      ],
+      "reason": "needs a real dm-crypt volume as root: runs by hand on a device with `AGENT_CRYPT_REAL=1`, which no hosted suite sets"
+    },
+    {
+      "tests": [
+        "tests/platform/guest/test_fscrypt.py::test_on_a_real_file_system_nothing_of_a_session_is_on_the_disk_once_its_key_is_gone",
+        "tests/platform/guest/test_journalseal.py::test_on_a_real_file_system_no_record_content_of_a_session_is_on_the_disk"
+      ],
+      "reason": "needs a real encrypted ext4 file system as root: runs by hand on a device with `AGENT_FSCRYPT_REAL=1`, which no hosted suite sets"
+    }
+  ]
+}

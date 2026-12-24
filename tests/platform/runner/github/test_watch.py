@@ -1223,9 +1223,9 @@ def test_a_base_that_moves_without_changing_the_rule_reads_the_rule_once_and_tel
             assert len(files.prompts) == 2  # nothing told again
             contents = [path for path in paths if "/contents/" in path]
             assert sorted(contents) == [
-                f"GET /repos/{REPO}/contents/.github/CONTRIBUTING.md",
+                f"GET /repos/{REPO}/contents/.github",
                 f"GET /repos/{REPO}/contents/CONTRIBUTING.md",
-            ]  # the rule: one read for the base, shared by both pull requests
+            ]  # the rule: one read for the base, shared by both pull requests (the listing of `.github` first)
             assert not [path for path in paths if path.endswith("/files")]  # no pull request's files
         await watch.run_once(deliverer)  # the base did not move: not even the rule is read
         assert len(files.prompts) == 2

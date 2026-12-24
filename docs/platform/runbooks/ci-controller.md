@@ -421,8 +421,8 @@ Who may read the task reads the page; nobody else.
   `agent-platform task ci --task <task> --log` prints it, `--job <check_id|job_id>` prints one check, and a session of
   the task reads it with `get_task` and `ci` (or `ci_check`).
   The `ended` row of `ci.job` in the audit names the check (`check_id`) and its job (`job_id`).
-  To see more than the tail, run the command of the check again in a work VM of the task (`workvm_exec`) or as a
-  `test.run`, whose tail the result keeps.
+  To see more than the tail, run the command of the check again as a `test.run`, whose tail the
+  result keeps.
 - **Every check in the audit:** each check that ended has an `ended` row of `ci.job` (`result` its state, `check_id`,
   `job_id`, duration, cores), also one a person's `/agent-ci run` ordered again or the hub's retry schedule repeated;
   each accepted head an `accepted` row and each refused one a `refused` row.
@@ -685,7 +685,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   (everything else; a check without `kind` is heavy).
   A controller older than this rule refuses `kind` (the status
   `agent/ci` reads "invalid at /checks/0"): deploy the controller before a repository's file names kinds.
-- The narrow exception of [ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) concerns only the GitHub Actions light workflows a task in the working mode `coordinator` dispatches on push; this controller's checks stay held as the next point says.
+- A task in the working mode `coordinator` is no exception to the next point ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 - **No CI before Review 1** (ADR-902): no check of a pull request head, light or heavy,
   starts before the defect-free Review 1 comment of exactly that head exists (the same detection as for the heavy
   checks: the runner's record of this device, `ci.review_found source=runner`, else the A38 guard's count at GitHub,

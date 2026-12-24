@@ -57,8 +57,11 @@ exactly that child.
   step `accepted` once the start ran. A child whose request named no model and whose task has none starts bound to
   its parent's family and model (ADR-791 section 2), which the hub lists as its `binding`
   (`agent_hub.sessions.device_state`), as the hub binds a local child to its parent's (ADR-818 section 11); one whose
-  request named a model starts with that model as a required model and without the listed binding, also one to that
-  model, as a local child with a model of its own (`prompts.resume.requested`).
+  request named a model starts with the model the hub decided for it as a required model and without the listed
+  binding, also one to that model, as a local child with a model of its own (`prompts.resume.requested`): towards a
+  hub that decides the model access (`orders.obeys`) the required model its entry lists - the hub's
+  `session.requested_model`, which names the request's model or the one the hub put in its place (the base's model of
+  Review 2, ADR-1882 amendment of 2026-12-23) -, else the request's own (`decided_model`).
 - `_deliver` gives the child the further instructions one per turn, under the child's lock, with the sender line of
   the parent (`turns.Turns.hand_over_waiting`), and answers step `accepted` for each, or step `refused` with the code
   of a hand-over that failed for good (a retryable failure is tried again at the next reconcile), or with
@@ -116,6 +119,10 @@ from agent_runner.sync.outbox import order_lock
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 ITEM = "child_prompt"
+FEATURE = "wait.self_pull"
+"""The device feature this runner announces (`sync.ws.FEATURES`): `_settled` and `_late` ask for their own pull, so the
+hub leaves out the `events` hint of a kind no device consumes for this device (ADR-1191,
+`agent_hub.device.features.SELF_PULL`)."""
 ROUTED = "routed"
 ACCEPTED = "accepted"
 REFUSED_STEP = "refused"
@@ -253,6 +260,20 @@ def chains(desired: Mapping[str, Any] | None) -> dict[str, str]:
         for item in (sessions if isinstance(sessions, list) else [])
         if isinstance(item, Mapping) and item.get("parent_elsewhere") is True and isinstance(item.get("retry_of"), str)
     }
+
+
+def decided_model(desired: Mapping[str, Any] | None, item: Desired, model: object) -> str | None:
+    """The model a child placed here starts on when its request named `model` (its `model_id`), None for a request
+    that named none. Towards a hub that decides the model access (`orders.obeys`) the entry lists that child with the
+    model the hub decided its access for as a required model (`session.requested_model`: the request's, or the one the
+    hub put in its place, the base's model of Review 2, ADR-1882 amendment of 2026-12-23), and its order serves that
+    model: the entry's model counts. The request's own counts only towards an older hub, or an entry that names no
+    required model."""
+    if not isinstance(model, str) or not model:
+        return None
+    if orders.obeys(desired) and item.model_required and item.model_id_pref:
+        return item.model_id_pref
+    return model
 
 
 def with_jobs(desired: Mapping[str, Any] | None) -> set[str]:
@@ -874,6 +895,9 @@ class Remote:
         if mark is None:
             mark = inbox.started
             self.ends[key] = (seen, mark)
+            # the pull that settles it begins now: the hub hints only kinds a device consumes (ADR-1191), so no hint
+            # of another kind may be what starts it
+            inbox.request()
         return inbox.drained.get(wg_id, 0) > mark
 
     async def _ping(self, child: RemoteChild, key: str, instruction_id: str | None) -> None:
@@ -902,7 +926,7 @@ class Remote:
         if child.parent_id != caller.id or child.task_id != caller.task_id:
             return None
         entry = listing(self.env.desired).get(child.session_id) or {}
-        code = entry.get("reason") if isinstance(entry.get("reason"), str) else None
+        code = retries.listed_reason(entry, child.session_id, self.line)
         async with store_session(reader(self.env.db)) as conn:
             newest = (await instructions.newest(conn, [child.session_id])).get(child.session_id)
             if child.state in ENDING:
@@ -966,8 +990,7 @@ class Remote:
             return
         self._forget(item.session_id)
         desired = item  # the hub lists the parent's binding for a child without a model of its own (ADR-791 section 2)
-        model = found.get("model_id")
-        requested = model if isinstance(model, str) and model else None
+        requested = decided_model(self.env.desired, item, found.get("model_id"))
         if requested is not None:
             desired = requested_model(item, requested)
         self.c.specs[item.session_id] = ChildSpec(
@@ -1087,6 +1110,8 @@ class Remote:
         now = self.env.clock()
         sighted = self.sighted.setdefault(key, now)
         inbox = inbox_for(self.env.context)
+        if key not in self.first_pull and inbox is not None:
+            inbox.request()  # the pull whose drain starts the clock begins now, not with a hint of another kind
         first = self.first_pull.setdefault(key, -1 if inbox is None else inbox.started)
         if now - sighted >= PARAMS_CEILING_S:
             waited = PARAMS_CEILING_S  # the scope never drained: the outer bound ends the wait

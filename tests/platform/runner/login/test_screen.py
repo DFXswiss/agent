@@ -1,10 +1,12 @@
 """U-RUN-login (screen, KOR-21): the terminal screen the login reads, against a real recording of `claude setup-token`
-2.1.330 and sequence by sequence.
+2.1.355 and sequence by sequence.
 
-`fixtures/setup-token-2.1.330-wrong-code.json` is the raw PTY output of the real program (window 50 x 1000, no
-account, a deliberately wrong code; the short authorize URL is redacted): `stream` from the start until 12 s after the
-code was typed, `offset_code_typed` the length of the output when the code was typed (the program had already
-answered by the time the PTY was read, so the last frame with the input field ends at the first erase before it).
+`fixtures/setup-token-2.1.355-wrong-code.json` is the raw PTY output of the real program (window 50 x 1000, no
+account, a deliberately wrong code, recorded through the runner's `LoginSession` on Linux arm64; the short authorize
+URL is redacted): `stream` from the start until 12 s after the code was typed, `offset_code_typed` the length of the
+output when the code was typed; the last frame with the input field ends at the first erase after it. Since the
+recording of 2.1.330 (`fixtures/setup-token-2.1.330-wrong-code.json`, kept as the record of KOR-21) the input field
+lost its frame: a row ` >` instead of a box; the labels the login reads are unchanged.
 """
 
 from __future__ import annotations
@@ -18,9 +20,9 @@ import pytest
 from agent_runner.login import full_login, setup_token
 from agent_runner.login.screen import MAX_PARAMS_TEXT, Screen, char_width
 
-RECORDING = json.loads((Path(__file__).parent / "fixtures" / "setup-token-2.1.330-wrong-code.json").read_text())
+RECORDING = json.loads((Path(__file__).parent / "fixtures" / "setup-token-2.1.355-wrong-code.json").read_text())
 STREAM: str = RECORDING["stream"]
-FIRST_ERASE = STREAM.index("\x1b[3C\x1b[2A")
+FIRST_ERASE = STREAM.index("\x1b[3D\x1b[1B\x1b[2K", RECORDING["offset_code_typed"])
 ERROR_ROW = (
     " ✘ OAuth error: That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier "
     "sign-in attempt. Sign in again to get a new code."
@@ -52,12 +54,10 @@ def test_stripping_the_control_sequences_glues_the_words_of_the_real_program() -
 def test_the_input_field_of_the_real_program_is_on_the_reconstructed_screen() -> None:
     lines = screen_of(STREAM[:FIRST_ERASE]).lines()
     assert " Paste code here if prompted" in lines
-    box = lines.index(" Paste code here if prompted") + 1
-    assert (lines[box][:3], lines[box][-2:], len(lines[box])) == (" ╭─", "─╮", 1000)
-    assert (lines[box + 1][:2], lines[box + 1][-1]) == (" │", "│")
+    assert lines[lines.index(" Paste code here if prompted") + 1] == " >"
     assert " Browser didn't open? Use the URL below to sign in (c to copy)" in lines
     assert "https://claude.ai/oauth/authorize?REDACTEDSHORTCODE" in lines
-    assert lines[0] == "Welcome to Claude Code v2.1.330"
+    assert lines[0] == "Welcome to Claude Code v2.1.355"
     assert setup_token.shown(lines, setup_token.PROMPT_LABEL)
     assert not setup_token.shown(lines, setup_token.ERROR_LABEL)
 

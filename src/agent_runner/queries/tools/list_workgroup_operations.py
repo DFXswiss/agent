@@ -43,12 +43,15 @@ async def list_workgroup_operations(call: QueryCall) -> QueryOutcome:
             releases = await guest_features.current_guest(conn, call.session.vm_id, guest_features.RELEASES)
             outdated = await guest_features.current_guest(conn, call.session.vm_id, guest_features.OUTDATED)
             lost = await guest_features.current_guest(conn, call.session.vm_id, guest_features.LOST)
+            questions = await guest_features.current_guest(conn, call.session.vm_id, guest_features.QUESTION_RULE)
         # a guest before HOT-33 knows no `repo_read_only`, one without ADR-631 no `device_short`, one without
         # HOST-BRIDGE no `host_offline`, one without ADR-983 no `label_forbidden`, one without ADR-1145 no
         # `review_duplicate`, one without ADR-1085 no `vm_size_invalid`, one without MERGE-RELEASE-BASE no
         # `merge_release_base`, one without RUNNER-OUTDATED no `runner_outdated`, one without PARAMS-LOST no
-        # `params_lost`
-        current = forks and moves and hosts and labels and reviews and sizes and releases and outdated and lost
+        # `params_lost`, one without WORK-THROUGH no `question_needs_reason`
+        current = (
+            forks and moves and hosts and labels and reviews and sizes and releases and outdated and lost and questions
+        )
         for row in [] if current else rows:
             row["error_code"] = guest_features.code_for(
                 row["error_code"],
@@ -61,6 +64,7 @@ async def list_workgroup_operations(call: QueryCall) -> QueryOutcome:
                 releases=releases,
                 outdated=outdated,
                 lost=lost,
+                questions=questions,
                 op_type=row.get("type"),
             )
         count = len(rows)

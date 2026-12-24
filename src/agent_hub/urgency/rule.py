@@ -101,7 +101,7 @@ only the live sessions of the hub, never the ended history of the organization (
 
 
 def org_figures(
-    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, admin: bool = False
 ) -> tuple[OrgFigure | None, OrgFigure | None]:
     """The figures of an organization in both variants, `(general, fable)`, over its rows read once, as
     `agent_hub.subscriptions.summary` computes them (ADR-1148 section 1: the one place of the figure); the job
@@ -109,9 +109,15 @@ def org_figures(
     on count (ADR-1148 amendment of 2026-12-21): with a live main session on a device, the further subscriptions whose
     owner's records one of these devices opens (`DEVICES`, `summary.org_rows` with `devices`) - a subscription none of
     them opens is no quota of theirs (the incident of 2026-12-21: three subscriptions no task could use raised the
-    figure to 100 %); without one, every subscription as before, since no session is decided then."""
+    figure to 100 %); without one, every subscription as before, since no session is decided then. `admin`: the switch
+    `admin_private_accesses` (`summary.org_rows`, ADR-1907)."""
     devices = [UUID(str(row[0])) for row in connection.execute(DEVICES, {"org": org}).fetchall()]
-    rows = summary.org_rows(connection, org, now, platform, devices or None)
+    # the admin organizations are asked only while the switch is on; off, the call is the former one
+    rows = (
+        summary.org_rows(connection, org, now, platform, devices or None, admin=True)
+        if admin
+        else summary.org_rows(connection, org, now, platform, devices or None)
+    )
     general: OrgFigure | None = summary.org_figure(rows, now, fable=False)
     fable: OrgFigure | None = summary.org_figure(rows, now, fable=True)
     return general, fable
@@ -121,15 +127,20 @@ class Figures:
     """The figures the job `urgency.sweep` computes: each organization's rows are read and both variants computed once
     (`org_figures`) per pass, however often the pass asks (`agent_hub.urgency.store.live_figures`)."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, admin: bool = False) -> None:
         self._found: dict[UUID, tuple[OrgFigure | None, OrgFigure | None]] = {}
+        self.admin = admin
+        """The switch `admin_private_accesses` (`org_figures`, ADR-1907)."""
 
     def both(
         self, connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
     ) -> tuple[OrgFigure | None, OrgFigure | None]:
         """`(general, fable)` of `org`, computed at the first ask of this pass."""
         if org not in self._found:
-            self._found[org] = org_figures(connection, org, now, platform)
+            if self.admin:
+                self._found[org] = org_figures(connection, org, now, platform, admin=True)
+            else:
+                self._found[org] = org_figures(connection, org, now, platform)
         return self._found[org]
 
 
@@ -183,6 +194,16 @@ class Subject:
     """The urgency before the change of the task's urgency this decision is made for, when that change raised it to
     `urgency` (`agent_hub.urgency.task_fields`, trigger `TRIGGER`); None for every other look - only then may the
     figure end an open hold before `HOLD_MIN` (module docstring)."""
+    figure_org: UUID | None = None
+    """The organization whose figure judges the session when it is not `org` (ADR-1907: a session of an admin's
+    private organization on a subscription of an organization its owner is an active admin of,
+    `agent_hub.models.access.figure_org`); None for every other session. `org` stays the organization of the session's
+    hold (`hub.urgency_hold.org_id`)."""
+
+    @property
+    def judged_by(self) -> UUID:
+        """The organization whose figure the rule reads (`figure_org`, else `org`)."""
+        return self.org if self.figure_org is None else self.figure_org
 
     @property
     def variant(self) -> str:
@@ -297,7 +318,7 @@ def judge(
     threshold = THRESHOLDS.get(subject.urgency)
     if cause is not None or threshold is None:
         return _verdict(subject, opened, cause=None if opened is None else cause)
-    found = figure(connection, subject.org, subject.now, subject.fable)
+    found = figure(connection, subject.judged_by, subject.now, subject.fable)
     if found is None:
         return _verdict(subject, opened, cause=None if opened is None else NO_FIGURE)
     read = {"free_percent": found.free_percent, "measured_at": found.measured_at}

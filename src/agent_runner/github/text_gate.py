@@ -53,24 +53,30 @@ lane and machine-block lines.
 
 After all of this, for every type that sets labels (`label_ci.LABEL_TYPES`: `github.update_pull_request`,
 `github.create_issue`, `github.update_issue`), `labelled` reads the facts of the label `ci` into the pre-check data for
-the hub, which decides (ADR-983); it refuses nothing itself.
+the hub, which decides (ADR-983); it refuses nothing itself. While the review records decide, the Review 1 of a pull
+request is the hub's record of its head (`review_records.read`, `label_ci.read_facts`).
 """
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Mapping
+from contextvars import ContextVar
 from typing import Any
 
 from agent_runner.github import (
     a38_models,
+    hubpull,
     identity,
     label_ci,
     label_names,
     ops,
     precheck,
+    pull_page,
     pull_text,
     ready_rule,
     ready_target,
+    review_records,
     text_rules,
     vendor_names,
 )
@@ -90,6 +96,10 @@ FILES_UNREADABLE = (
 )
 NO_PULL = "The pull request does not exist."
 DRAFT_POINTER = "/params/draft"
+PULL = "pull"
+_SEEN: ContextVar[dict[str, dict[str, Any] | None] | None] = ContextVar("text_gate_seen", default=None)
+"""GitHub's answer of the pull request within one pre-check (`checked`, ADR-2032 pull request B): the text rule, the
+Ready target and the facts of the label `ci` each read the same pull request, so it is read once and handed on."""
 READY_UNREADABLE = (
     "The pull request could not be read at GitHub, and the hub's Ready decision needs its head (ADR-1298, ADR-1932);"
     " request the operation again."
@@ -149,23 +159,48 @@ async def labelled(request: PrecheckRequest, result: PrecheckResult) -> Precheck
     else:
         try:
             async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
-                facts = await label_ci.read_facts(client, str(params["repo"]), int(str(params["number"])), kind)
+                repo, number = str(params["repo"]), int(str(params["number"]))
+                if kind != "github.update_pull_request":
+                    facts = await label_ci.read_facts(client, repo, number, kind)
+                else:  # the pre-check's one read of the pull request (`_pull_of`); None: GitHub knows none
+                    pull = await _pull_of(client, request)
+                    facts = label_ci.Facts(requested=True)
+                    if pull is not None:
+                        reviews = functools.partial(review_records.read, request.context)  # `records_decide`
+                        facts = await label_ci.read_facts(client, repo, number, kind, pull=pull, reviews=reviews)
         except (ops.NotConnected, GitHubError):
             facts = label_ci.Facts(requested=True)
     data = {**result.data, label_ci.DATA: facts.registration(), label_ci.DETAIL: facts.detail()}
     return PrecheckResult(dedupe=result.dedupe, data=data)
 
 
-async def _pull_of(client: GitHubClient, request: PrecheckRequest) -> dict[str, Any] | None:
-    """The pull request an update writes to (`GET /pulls/{n}`), None when GitHub knows none."""
+async def _pull_of(
+    client: GitHubClient, request: PrecheckRequest, need: tuple[str, ...] | None = None
+) -> dict[str, Any] | None:
+    """The pull request an update writes to (`GET /pulls/{n}`), None when GitHub knows none. `need`: the hub's facts
+    may stand in when they hold these fields (`hubpull.facts`, ADR-2032 pull request B); None: always GitHub (the Ready
+    target names the repository as GitHub spells it, which the hub does not keep). Within one pre-check (`checked`)
+    GitHub's answer is read once and handed to every step that asks again (`_SEEN`); it is never shared between
+    operations, and the hub's facts are never kept there."""
     params = request.params
+    seen = _SEEN.get()
+    if seen is not None and PULL in seen:
+        return seen[PULL]
+    if need is not None:
+        found = await hubpull.facts(request, str(params["repo"]), int(str(params["number"])), need)
+        if found is not None:
+            return found
+    pull: dict[str, Any] | None = None  # None: no such pull request, the default branch's rule; the update fails there
     try:
         answer = await client.request("GET", f"/repos/{params['repo']}/pulls/{params['number']}")
     except GitHubError as error:
-        if error.kind == "not_found":
-            return None  # no such pull request: the default branch's rule; the update itself fails at GitHub
-        raise
-    return ops.obj(answer.data)
+        if error.kind != "not_found":
+            raise
+    else:
+        pull = ops.obj(answer.data)
+    if seen is not None:
+        seen[PULL] = pull
+    return pull
 
 
 def _base_of(pull: dict[str, Any] | None) -> str | None:
@@ -217,7 +252,7 @@ async def read_facts(
                 return pull_text.Facts(
                     rule, await pull_text.compared(client, repo, base, _head(request, data or {})), False
                 )
-            pull = await _pull_of(client, request)
+            pull = await _pull_of(client, request, ("changed_files",) if files else ())
             rule = await pull_text.rule_at(client, repo, _base_of(pull))
             if pull is None:
                 if files and rule.sections:
@@ -281,8 +316,11 @@ async def _judge_pull(
     titled = [] if title is None else text_rules.title_of(title, facts.rule)
     written: list[text_rules.Broken] = []
     if body is not None:
-        found = text_rules.summary(body, facts.rule, pull=True)
-        written = found + text_rules.required(body, facts.rule, markdown_only=facts.markdown_only, many=facts.many)
+        on = pull_page.published()  # the hub's switch `pull_page_link`, as the hub publishes it (PR-2279)
+        found = text_rules.summary(body, facts.rule, pull=True, page_line=on)
+        written = found + text_rules.required(
+            body, facts.rule, markdown_only=facts.markdown_only, many=facts.many, page_line=on
+        )
     if titled or written:
         pointers = (["/params/title"] if titled else []) + ([POINTER] if written else [])
         broken = list(dict.fromkeys([*titled, *written]))
@@ -335,15 +373,20 @@ async def checked(request: PrecheckRequest) -> PrecheckResult:
     """The model of an A38 review record (`review_models`), no other vendor or model name of AI (`vendor_free`),
     `precheck.repo_access`, the gate (module docstring), then a new pull request only as a draft (`new_pull_draft`)
     and the Ready rule of a draft change (`ready_checked`). The verified model texts go to the executor in the data
-    (`a38_models.DATA_KEY`)."""
-    permitted = await review_models(request)
-    vendor_free(request, permitted)
-    result = await precheck.repo_access(request)
-    await judge(request, result.data)
-    new_pull_draft(request)
-    target = await ready_checked(request)
-    if permitted:
-        result = PrecheckResult(dedupe=result.dedupe, data={**result.data, a38_models.DATA_KEY: sorted(permitted)})
-    if target:
-        result = PrecheckResult(dedupe=result.dedupe, data={**result.data, **target})
-    return await labelled(request, result)
+    (`a38_models.DATA_KEY`). GitHub's answer of the pull request is read once for all of it (`_SEEN`)."""
+    seen = _SEEN.set({})
+    try:
+        permitted = await review_models(request)
+        vendor_free(request, permitted)
+        result = await precheck.repo_access(request)
+        await judge(request, result.data)
+        new_pull_draft(request)
+        target = await ready_checked(request)
+        if permitted:
+            data = {**result.data, a38_models.DATA_KEY: sorted(permitted)}
+            result = PrecheckResult(dedupe=result.dedupe, data=data)
+        if target:
+            result = PrecheckResult(dedupe=result.dedupe, data={**result.data, **target})
+        return await labelled(request, result)
+    finally:
+        _SEEN.reset(seen)

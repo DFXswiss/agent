@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-ci-starts-post.request.json",
+  "title": "POST /v1/workgroups/{wg}/ci-starts request",
+  "description": "Body of POST /v1/workgroups/{wg}/ci-starts (docs/platform/pull-request-records.md \"The comments end\", contracts/changes/CI-START.md): a member with write rights starts the checks checks, light or heavy (absent or empty: every heavy check of the base's .agent/ci.json), of exactly head_sha of pull request number of repo, as the comment /agent-ci run <head sha> [<check> ...] does. Refused 403 forbidden without write rights, 403 mode_needs_instruction for an agent acting as a session, 404 not_found for a pull request the organization does not hold or no task of the workgroup is linked to, 409 conflict with the reason not_open, not_the_head, review1_missing or duplicate. Exists only while the feature ci_start_action is on.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+      },
+      "maxItems": 20,
+      "description": "check names of .agent/ci.json, light or heavy; absent or empty: every heavy check"
+    }
+  },
+  "required": [
+    "repo",
+    "number",
+    "head_sha"
+  ],
+  "additionalProperties": false
+}

@@ -226,13 +226,16 @@ class FakePage:
         self.shots = shots
         self.mouse = FakeMouse()
         self.viewport_size = {"width": 1280, "height": 720}
+        self.view: object = [1265, 720]
+        """The visual viewport the page answers: a window's scrollbar takes 15 pixels of the width."""
+        self.clips: list[object] = []
         self.done: list[str] = []
 
     async def goto(self, url: str, timeout: float) -> None:
         self.done.append(f"goto {url}")
 
     async def evaluate(self, script: str) -> Any:
-        return {"script": script}
+        return self.view if script == sandbox.VIEW_SCRIPT else {"script": script}
 
     async def fill(self, target: str, text: str, timeout: float) -> None:
         raise RuntimeError("no such element")
@@ -240,7 +243,8 @@ class FakePage:
     async def click(self, target: str, timeout: float) -> None:
         self.done.append(f"click {target}")
 
-    async def screenshot(self, *, type: str, quality: int) -> bytes:
+    async def screenshot(self, *, type: str, quality: int, clip: object) -> bytes:
+        self.clips.append(clip)
         return self.shots.pop(0)
 
 
@@ -293,8 +297,10 @@ def test_the_process_sandbox_drives_one_page_and_maps_every_failure(
         await box.click_at(3.0, 4.0)
         with pytest.raises(SandboxError, match="RuntimeError"):
             await box.type("#a", "x")
-        assert await box.picture() == Picture(1280, 720, b"small")
+        # the visual viewport without the scrollbar: the area `view` names, to which a click is scaled
+        assert await box.picture() == Picture(1265, 720, b"small")
         assert await box.picture() is None
+        assert fake_page.clips == [{"x": 0, "y": 0, "width": 1265, "height": 720}] * 5
         await box.close()
         failing = FakePlaywright(FakePage([]), fail=True)
         with pytest.raises(SandboxError, match="RuntimeError"):
@@ -305,7 +311,60 @@ def test_the_process_sandbox_drives_one_page_and_maps_every_failure(
     assert fake.context.closed
     assert fake.exited == 1
     assert fake_page.mouse.clicks == [(3.0, 4.0)]
+    # no certificate pin without SSL_CERT_FILE, and no flag that disguises the browser (ADR-100 section 4)
     assert fake.args == []
+
+
+def test_the_process_sandbox_takes_the_pin_and_observes_page_and_picture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sandbox, "server_pin", lambda _url: "PIN=")
+    fake_page = FakePage([b"shot"])
+    fake = FakePlaywright(fake_page)
+
+    async def main() -> tuple[str, Picture | None]:
+        box = await ProcessSandbox.start(lambda: fake, tmp_path / "browser", "https://x.example/", 1.0)
+        try:
+            return await box.observe("2")
+        finally:
+            await box.close()
+
+    text, picture = asyncio.run(main())
+    assert fake.args == ["--ignore-certificate-errors-spki-list=PIN="]
+    assert (json.loads(text), picture) == ({"script": "2"}, Picture(1265, 720, b"shot"))
+
+
+@pytest.mark.parametrize(
+    ("view", "size", "clip"),
+    [
+        (None, (1280, 720), {"x": 0, "y": 0, "width": 1280, "height": 720}),
+        (["wide", 720], (1280, 720), {"x": 0, "y": 0, "width": 1280, "height": 720}),
+        ([1265.7, 799.2], (1265, 799), {"x": 0, "y": 0, "width": 1265, "height": 799}),
+    ],
+)
+def test_a_page_without_a_readable_view_is_pictured_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, view: object, size: tuple[int, int], clip: object
+) -> None:
+    """The view a page answers is checked: one out of form takes the page's viewport, fractions are cut to whole
+    pixels; without either the picture is the whole page's (no clip)."""
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    fake_page = FakePage([b"shot", b"bare"])
+    fake_page.view = view
+    fake = FakePlaywright(fake_page)
+
+    async def main() -> tuple[Picture | None, Picture | None]:
+        box = await ProcessSandbox.start(lambda: fake, tmp_path / "browser", "https://x.example/", 1.0)
+        try:
+            first = await box.picture()
+            fake_page.view, fake_page.viewport_size = None, None  # type: ignore[assignment]
+            return first, await box.picture()
+        finally:
+            await box.close()
+
+    first, bare = asyncio.run(main())
+    assert first == Picture(*size, b"shot")
+    assert bare == Picture(0, 0, b"bare")
+    assert fake_page.clips == [clip, None]
 
 
 def test_a_missing_login_extra_is_a_sandbox_error() -> None:
@@ -665,6 +724,134 @@ def test_the_check_is_given_up_and_the_log_names_the_page_seen_last(
     with pytest.raises(AutomationFailed, match="human_check"):
         check_human(flow, Scripted([page("challenge", why="widget")], picture=picture), extended=extended)
     assert flow.lines == [f"runner.login {line} request_id=req-1\n" for line in lines]
+
+
+def test_the_helper_sandbox_observes_the_page_and_its_picture_in_one_call() -> None:
+    """2026-12-22: a round of the check for humans asked the login VM twice (the page, then its picture), each through
+    the VM's shell; `observe` asks once."""
+    sent: list[dict[str, Any]] = []
+    jpeg = base64.b64encode(b"\xff\xd8jpeg").decode()
+
+    async def run(payload: bytes) -> ShellResult:
+        sent.append(json.loads(payload))
+        image = {"width": 960, "height": 600, "jpeg": jpeg}
+        return ShellResult(0, answer(result=page("challenge"), image=image), False)
+
+    async def release() -> None:
+        return None
+
+    async def main() -> tuple[str, Picture | None]:
+        return await HelperSandbox(run, release).observe("CLASSIFY")
+
+    text, picture = asyncio.run(main())
+    assert (text, picture) == (page("challenge"), Picture(960, 600, b"\xff\xd8jpeg"))
+    assert len(sent) == 1
+    assert (sent[0]["tool"], sent[0]["picture"], sent[0]["arguments"]["expression"]) == (
+        "browser_evaluate",
+        True,
+        "CLASSIFY",
+    )
+
+
+def test_a_round_of_the_check_looks_once_at_a_sandbox_that_observes() -> None:
+    """With `observe` a round of the check takes the page and its picture in one look, never a second `picture`."""
+
+    class Observing(Scripted):
+        def __init__(self, pages_: list[str]) -> None:
+            super().__init__(pages_, picture=SHOT)
+            self.looks: list[str] = []
+
+        async def picture(self) -> Picture | None:
+            self.looks.append("picture")
+            return SHOT
+
+        async def observe(self, script: str) -> tuple[str, Picture | None]:
+            self.looks.append("observe")
+            return self.pages[self.index], Picture(960, 600, b"\xff\xd8two" + bytes([len(self.looks)]))
+
+    flow = Flow([None, None, follow({"click": {"x": 0.1, "y": 0.25}})])
+    box = Observing([page("challenge"), page("email")])
+    assert check_human(flow, box) == ["verified"]
+    # the first picture when the check starts, then one look per round
+    assert box.looks == ["picture", "observe", "observe", "observe"]
+    assert [body["step"] for body in flow.sent if "step" in body] == ["verify", "verify", "verify"]
+
+
+def test_a_look_the_sandbox_cannot_answer_is_an_unknown_page_and_the_check_goes_on() -> None:
+    """`observe` fails while the page navigates: that round sees an unknown page, which is no verdict - the check
+    neither passes (as it did before 2026-12-22) nor sends a picture, and the next round goes on; the owner's click is
+    scaled to the last check that was shown."""
+
+    class Flaky(Scripted):
+        def __init__(self, pages_: list[str]) -> None:
+            super().__init__(pages_, picture=SHOT)
+            self.failed = False
+
+        async def observe(self, script: str) -> tuple[str, Picture | None]:
+            if not self.failed:
+                self.failed = True
+                raise SandboxError("navigating")
+            return self.pages[self.index], SHOT
+
+    flow = Flow([None, follow({"click": {"x": 0.1, "y": 0.25}})])
+    box = Flaky([page("challenge"), page("email")])
+    assert check_human(flow, box) == ["verified"]
+    assert box.actions == ["click_at 128.0 200.0"]  # scaled to the page the picture showed, not the unknown one
+    assert box.failed
+
+
+def test_a_page_that_stays_unreadable_ends_as_an_unknown_page_long_before_the_check_times_out() -> None:
+    """Review 1 of 2026-12-22: an unreadable round is no verdict, but a page that stays unreadable is bounded like
+    `automation.next_page` bounds it: after `page_timeout` the login ends `unknown_page`, not `human_check` after the
+    check's 180 s."""
+
+    class Unreadable(Scripted):
+        async def observe(self, script: str) -> tuple[str, Picture | None]:
+            raise SandboxError("navigating")
+
+    flow = Flow([])
+    opts = dataclasses.replace(FAST, page_timeout=0.05, verify_tick=0.01, verify_wait=180.0)
+    with pytest.raises(AutomationFailed, match="unknown_page") as failed:
+        check_human(flow, Unreadable([page("challenge")], picture=SHOT), opts=opts)
+    assert failed.value.answer == "unknown_page"
+    assert flow.lines[-1].startswith("runner.login verify_unknown frames=1")
+    assert [body["step"] for body in flow.sent if "step" in body] == ["verify"]  # no picture of an unreadable page
+
+
+def test_the_helper_sandbox_observes_a_page_without_a_picture_or_a_result() -> None:
+    """The helper may take no picture (`image` null) and the script may give no value: `observe` answers `null` and no
+    picture, and the check then takes the picture apart (`HumanCheck.show`)."""
+
+    async def run(payload: bytes) -> ShellResult:
+        return ShellResult(0, answer(result=None, image=None), False)
+
+    async def release() -> None:
+        return None
+
+    async def main() -> tuple[str, Picture | None]:
+        return await HelperSandbox(run, release).observe("CLASSIFY")
+
+    assert asyncio.run(main()) == ("null", None)
+
+
+def test_a_round_without_a_picture_takes_the_picture_apart() -> None:
+    class Blind(Scripted):
+        def __init__(self, pages_: list[str]) -> None:
+            super().__init__(pages_, picture=SHOT)
+            self.pictures = 0
+
+        async def picture(self) -> Picture | None:
+            self.pictures += 1
+            return Picture(960, 600, b"\xff\xd8" + bytes([self.pictures]))
+
+        async def observe(self, script: str) -> tuple[str, Picture | None]:
+            return self.pages[self.index], None
+
+    flow = Flow([None, follow({"click": {"x": 0.1, "y": 0.25}})])
+    box = Blind([page("challenge"), page("email")])
+    assert check_human(flow, box) == ["verified"]
+    assert box.pictures == 2  # the first picture, then the one of the round whose look brought none
+    assert [body["step"] for body in flow.sent if "step" in body] == ["verify", "verify"]
 
 
 def test_the_log_names_the_page_that_ended_the_check() -> None:

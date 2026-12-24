@@ -1,0 +1,62 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["position", "integer"],
+    ["origin", "text"],
+    ["record_id", "uuid"],
+    ["record_position", "smallint"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["session_id", "uuid"],
+    ["created_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["state", "text"],
+    ["state_at", "timestamp with time zone"],
+    ["done_repo_id", "uuid"],
+    ["done_number", "integer"],
+    ["done_head_sha", "text"],
+    ["done_session_id", "uuid"],
+    ["done_by", "uuid"],
+    ["dropped_by", "uuid"],
+    ["pull_id", "uuid"],
+    ["done_pull_id", "uuid"],
+    ["text_event_id", "uuid"]
+  ],
+  "unique": [
+    "task_id, \"position\""
+  ],
+  "indexes": [
+    "(record_id, record_position) WHERE (record_id IS NOT NULL)",
+    "(repo_id, number, id) WHERE (repo_id IS NOT NULL)",
+    "(pull_id, id) WHERE (pull_id IS NOT NULL)"
+  ],
+  "checks": [
+    ["task_todo_item_text_event", "CHECK (((text_event_id IS NULL) OR (origin = 'order'::text)))"]
+  ],
+  "closed": [
+    ["origin", ["order", "review", "person", "session"]],
+    ["state", ["open", "done", "dropped"]]
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "done_repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "one to-do of a task: its position, origin, for a review the record, its finding and the pull request of origin,",
+      "and its state with the pull request and head that did it or the person who dropped it; its text is a sealed",
+      "event; never deleted, every change kept by `hub.keep_row()` (docs/platform/pull-request-records.md, migration",
+      "20261223134000_pull_records); a review's to-do of a pull request outside the core repositories names its row of",
+      "`hub.pull_record_pull` (`pull_id`) instead of a repository, and a to-do done in such a pull request names it",
+      "(`done_pull_id`) (migration 20261223213000_pull_record_pull); a to-do of origin `order` keeps the ID of the event",
+      "of its text that the task's creation stored (`text_event_id`, migration 20261224004804_todo_text_event)"
+    ],
+    "plaintext_allowed": [
+      "the row IDs of listed core repositories (`hub.core_repo`), as every table of ADR-1137"
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/orgs-tasks-counts-status.request.json",
+  "title": "GET /v1/orgs/{org}/tasks/counts/status request",
+  "description": "Query of GET /v1/orgs/{org}/tasks/counts/status (03-api.md section 4.6, ADR-108 section 1b): no parameters.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

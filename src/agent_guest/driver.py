@@ -39,8 +39,10 @@ CLAUDE_BINARY = unit.CLAUDE_BINARY
 MCP_CONFIG = "/opt/agent-guest/mcp.json"
 TOOLS = "Read,Glob,Grep,Edit,Write"
 DISALLOWED_TOOLS = "Bash,Agent,Task,WebFetch,NotebookEdit,Skill"
-# 05 section 10.3: the model variables exist only for the platform access (the runner fills them from the catalog).
+# 05 section 10.3: the model variables of the platform access (the runner fills them from the catalog), and the two
+# default-model variables of the credential accesses (the hub's default models, `unit.DEFAULT_MODEL_KEYS`).
 MODEL_ENV_ACCESS = "platform"
+DEFAULT_MODEL_ACCESS = frozenset({"subscription", "api_key"})
 _ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}")
 _CONFIG_RE = re.compile(r"/[A-Za-z0-9._/-]{1,255}")
@@ -134,7 +136,13 @@ class ClaudeCodeDriver:
         return list(launch.mcp_configs)
 
     def model_env(self, access: str, env: Mapping[str, str]) -> dict[str, str]:
-        """The runner's model variables, checked against the allow-list of 05 section 10.3."""
+        """The runner's model variables, checked against the allow-list of 05 section 10.3: every variable of
+        ``unit.MODEL_ENV_KEYS`` for the platform access; for ``subscription`` and ``api_key`` only both of
+        ``unit.DEFAULT_MODEL_KEYS`` or none (the hub's default models, decisions/CLI-355.md decision 9)."""
+        if env and access in DEFAULT_MODEL_ACCESS:
+            if set(env) != unit.DEFAULT_MODEL_KEYS:
+                raise DriverError("model env of a credential access names only both default models")
+            return dict(env)
         if env and access != MODEL_ENV_ACCESS:
             raise DriverError("model env only for the platform access")
         unknown = sorted(set(env) - unit.MODEL_ENV_KEYS)

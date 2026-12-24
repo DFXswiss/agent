@@ -19,7 +19,8 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
 `KONZEPT.md#e-58`). A row whose outcome is of another form is left out and counted like one that does not open.
 
 - `pr list --wg|--task|--org` pages through `GET /v1/workgroups/{wg}/pr-links?state=open` (newest first, `cursor`;
-  only the links the hub keeps as open, contracts/changes/PR-LIST-OPEN.md; `--all` every link, also of pull requests
+  only the links the hub keeps as open, contracts/changes/PR-LIST-OPEN.md, of a workgroup the counted link of each
+  pull request, PR-LINK-SAME; `--all` every link, also of pull requests
   that ended, and a hub before PR-LIST-OPEN, which refuses `state`, answers every link as well; `--obligations`
   `state=obligation`, the merged pull requests whose merge obligation is open, ADR-1153), for `--org` in every
   workgroup of the org the user can read, and adds each task's verified title (for `--task` read from that task's
@@ -478,10 +479,10 @@ def _pages(
     titles: dict[str, Any],
 ) -> Iterator[dict[str, Any]]:
     """The rows of the workgroup's list, page by page; `listed` `OPEN`: only the links the hub keeps as open
-    (`state=open`, PR-LIST-OPEN), or every link from a hub before it; `OBLIGATION`: only the links whose merge
-    obligation is open (`state=obligation`, ADR-1153); None every link. `titles` collects the hub's `titles` of every
-    page (the newest stored `task.meta` of each listed task) and is emptied with `None` under `OLDER` when a page has
-    none (a hub before it)."""
+    (`state=open`, PR-LIST-OPEN; of a workgroup the counted link of each pull request, PR-LINK-SAME), or every link
+    from a hub before it; `OBLIGATION`: only the links whose merge obligation is open (`state=obligation`, ADR-1153);
+    None every link. `titles` collects the hub's `titles` of every page (the newest stored `task.meta` of each listed
+    task) and is emptied with `None` under `OLDER` when a page has none (a hub before it)."""
     cursor: str | None = None
     state = {} if listed is None else {"state": listed}
     while True:
@@ -563,6 +564,11 @@ def _titled(
         item["title"] = names[str(item["task_id"])]
 
 
+def raw_pages(account: Account, wg: str) -> Iterator[dict[str, Any]]:
+    """The rows of the workgroup's open list as the hub sends them, page by page (`_pages` with `OPEN`; `pr same`)."""
+    return _pages(account, wg, None, OPEN, {})
+
+
 def wg_links(
     account: Account,
     org: str,
@@ -573,7 +579,8 @@ def wg_links(
     fresh: bool = False,
     obligations: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
-    """The opened links of a workgroup (of one task; `open_only`: those the hub keeps as open; `obligations`: those
+    """The opened links of a workgroup (of one task; `open_only`: those the hub keeps as open, of a
+    workgroup the counted link of each pull request; `obligations`: those
     whose merge obligation is open) and the number of rows left out, each with its task's title (`_titled`)."""
     ring = account.keys(org)
     items: list[dict[str, Any]] = []

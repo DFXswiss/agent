@@ -11,6 +11,9 @@ import {
   earlierFrom,
   groupWindow,
   laterFrom,
+  QUESTION_REASONS,
+  questionReason,
+  questionReasonKey,
   reasonKey,
   REASONS,
   selectTaskRows,
@@ -167,7 +170,8 @@ describe('question', () => {
     // verified parameters wait for the hub's row (its device must be their author)
     expect(select(store.getState())).toEqual({ status: 'missing' });
     putOperations(store, [operation('human.question')]);
-    expect(select(store.getState())).toEqual({ status: 'verified', text: 'Which branch?' });
+    // an operation of a session before ADR-2194 names no reason: shown as before
+    expect(select(store.getState())).toEqual({ status: 'verified', text: 'Which branch?', reason: null });
     // another type than the record's reason, an empty question, a row of another type or task is not this question
     const cases: [unknown, string, string][] = [
       [asked('human.approval', 'Deploy?'), 'human.question', 't'],
@@ -188,7 +192,28 @@ describe('question', () => {
     expect(selectQuestion('w', record('t', { reason: 'approval' }))(typed.getState())).toEqual({
       status: 'verified',
       text: 'Deploy?',
+      reason: null,
     });
+  });
+
+  it('carries the reason the question or the approval names (ADR-2194), only one of the closed list', () => {
+    const named = (reason: unknown) => ({
+      operation_id: OP,
+      type: 'human.approval',
+      params: { question: 'Deploy?', reason },
+    });
+    for (const reason of QUESTION_REASONS) {
+      const store = createStore();
+      putEvents(store, 'w', [params(named(reason))]);
+      putOperations(store, [operation('human.approval')]);
+      expect(selectQuestion('w', record('t', { reason: 'approval' }))(store.getState())).toEqual({
+        status: 'verified',
+        text: 'Deploy?',
+        reason,
+      });
+      expect(questionReasonKey(reason)).toBe(`attention.question.reason.${reason}`);
+    }
+    for (const other of ['design', 5, null]) expect(questionReason(other)).toBeNull();
   });
 
   it('is never read for other reasons or without an operation', () => {

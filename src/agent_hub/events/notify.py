@@ -14,8 +14,15 @@ the event with `agent_hub.events.read`. `parse` checks a payload and returns it 
 - the browser frame `event {scope_id, scope_seq, event}` (for a watched kind its own frame, `browser_action`,
   `agent_hub.events.watched`) to the org's browsers through `agent_hub.stream.publish` (the stream
   filters by the scopes and watched sessions of each browser, HUB-07);
-- the device hint `events {scope_id, scope_seq}` to every active device that reads the scope, except the author
-  (not for a watched kind, which device pulls never return);
+- the device hint `events {scope_id, scope_seq}` to every active device that reads the scope, except the author, only
+  for a kind of `HINTED_KINDS`, the kinds a device acts on when it pulls them (ADR-1191, ADR-820: the hub decides what
+  it hints). An event of another kind wakes no pull of a current runner: no device consumes it, it only moves the
+  device's cursor, and the next pull (a hinted one or the runner's period) still returns it, so nothing is withheld.
+  Its `events` hint carries the internal field `UNCONSUMED` (`agent_hub.stream.publish`): the process holding the
+  device's socket removes it and sends the hint only to a runner that did not announce
+  `agent_hub.device.features.SELF_PULL`: such a runner waits for any pull to settle a remote subagent, so it keeps
+  every hint until it updates. A hub process of an earlier release delivers it to every device. Never a watched kind,
+  which device pulls never return;
 - the internal signal `event.appended` (`agent_hub.signals`, ADR-027 section 4) with `event_id`, `org_id`, `scope`,
   `scope_id`, `scope_seq`, `kind`, `author_id`, `notify` (1 for a `whiteboard.entry` sent with `notify:true`, else
   0) and, when set, `wg_id`, `task_id`, `session_id` and `ref` (only when `ref` is identifier text in the sense of
@@ -37,7 +44,7 @@ import psycopg
 from agent_hub import signals
 from agent_hub.crypto.encoding import canonical
 from agent_hub.events import watched
-from agent_hub.stream.publish import Audience, publish
+from agent_hub.stream.publish import UNCONSUMED, Audience, publish
 
 if TYPE_CHECKING:  # the store imports this module
     from agent_hub.events.store import StoredEvent
@@ -49,6 +56,31 @@ PAYLOAD_KEYS = frozenset({"org_id", "scope", "scope_id", "scope_seq", "kind", "s
 _SCOPES = frozenset({"org", "wg"})
 _KIND_RE = re.compile(r"[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63}){0,3}")
 _SIGNAL_TEXT_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+HINTED_KINDS = frozenset(
+    {
+        "prompt",
+        "session.output",
+        "session.status",
+        "whiteboard.entry",
+        "whiteboard.edit",
+        "whiteboard.delete",
+        "device.profile",
+        "org.profile",
+        "wg.profile",
+        "member.profile",
+        "task.meta",
+        "task.agent_name",
+        "settings.workgroup",
+        "settings.skills",
+        "operation.params",
+        "operation.result",
+    }
+)
+"""The kinds the device hint `events` announces: the kinds of the runner's consumers
+(`agent_runner/<area>/consumers.py`, discovered by `agent_runner.inbox.dispatch.consumers`). Every other kind only
+moves a device's cursor, so its hint would wake a pull nobody needs (ADR-1191). A new consumer kind of the runner is
+added here in the same change (`tests/platform/hub/events/test_hinted_kinds.py` fails without it); a kind leaves
+only once no supported runner consumes it."""
 
 
 @dataclass(frozen=True)
@@ -143,7 +175,11 @@ def announce(stored: list[StoredEvent]) -> None:
 def _announce(item: StoredEvent) -> None:
     data = {"scope_id": item.scope_id, "scope_seq": item.scope_seq, "event": item.event}
     publish(Audience("org", UUID(item.org_id)), watched.frame_of(item.kind), data)
-    hinted = () if item.kind in watched.KINDS else sorted(item.devices)  # device pulls never return watched kinds
-    for device in hinted:
-        publish(Audience("device", UUID(device)), "events", {"scope_id": item.scope_id, "scope_seq": item.scope_seq})
+    if item.kind not in watched.KINDS:  # device pulls never return watched kinds
+        hinted: dict[str, object] = {"scope_id": item.scope_id, "scope_seq": item.scope_seq}
+        if item.kind not in HINTED_KINDS:
+            # a kind no device consumes: marked, so it reaches only runners without `wait.self_pull` (docstring)
+            hinted[UNCONSUMED] = True
+        for device in sorted(item.devices):
+            publish(Audience("device", UUID(device)), "events", hinted)
     signals.emit(SIGNAL, **signal_ids(item))

@@ -82,9 +82,12 @@ from agent_hub.features import (
     COORDINATOR_LIGHT_ON_PUSH,
     COORDINATOR_REVIEW1_SCOPE,
     COORDINATOR_REVIEW_CARRY,
+    RECORDS_DECIDE,
     Switches,
 )
 from agent_hub.modes import store as modes
+from agent_hub.pulls import review_source
+from agent_hub.records import hub_records, kinds
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
@@ -239,14 +242,54 @@ def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs,
     return machine.runs_of(judged.get("rerun")), int(judged.get("stale") or 0)
 
 
-_REVIEWS = (
-    "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review WHERE repo_id = %s AND number = %s"
-    " AND head_sha = %s ORDER BY run, at DESC, comment_id DESC"
-)
-"""Every A38 review comment of the head, the newest of each run first (`reviews_of`, `review2_unread`)."""
+_REVIEWS = {
+    records: "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review v WHERE repo_id = %s"
+    f" AND number = %s AND head_sha = %s AND {review_source.row(records)}"
+    " ORDER BY run, at DESC, comment_id DESC, id DESC"
+    for records in (False, True)
+}
+"""The review rows of the head, the newest of each run first (`reviews_of`, `review2_unread`), by the switch
+`records_decide` (`review_source.row`): of the review records while on, of the A38 review comments while off; the rows
+of the other source stay as history and count for nothing."""
 
 
-def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, machine.Review]:
+def review2_fallback_of(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
+    """The base's `review2_model` where a Review 2 of it counts for the pull request beside the decided model: the
+    preferred model is decided and one of the pull request's tasks fell back (ADR-1882 amendment of 2026-12-23,
+    `agent_hub.agents.review2_fallback.for_pull`); None otherwise."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    try:
+        fallback = policy.load().review2_fallback(repo, base)
+    except ValueError:
+        return None
+    if fallback is None or not review2_fallback.for_pull(connection, repo_id, number):
+        return None
+    return fallback
+
+
+def unstartable_model(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
+    """The model the `review_2` job of the pull request names instead of the base's decision (ADR-1882 second amendment
+    of 2026-12-23): the base's `review2_model` while the preferred model is decided and one of the pull request's tasks
+    cannot start it at all (`agent_hub.agents.review2_fallback.unstartable_pulls`); None otherwise, and the job names
+    the base's decision (`texts.review2_model`)."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    try:
+        fallback = policy.load().review2_fallback(repo, base)
+    except ValueError:
+        return None
+    if fallback is None:
+        return None
+    named = review2_fallback.unstartable_pulls(connection, [(repo_id, number)]).get((repo_id, number))
+    return fallback if named == fallback else None
+
+
+def reviews_of(
+    rows: list[tuple[Any, ...]], model: str | None, fallback: str | None = None
+) -> dict[int, machine.Review]:
     """The review of each run the head counts (`_REVIEWS` rows, the newest of each run first): the newest comment of the
     run; for Review 2, where the approval policy names its model for the base (`model`, `texts.review2_model`,
     ADR-1882), only while that newest one is invalid or names the model - a newest valid Review 2 of another model (or
@@ -260,7 +303,15 @@ def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, mach
         if run in seen:
             continue
         seen.add(run)
-        if run == 2 and model is not None and result != machine.INVALID and named != model:
+        # `fallback`: the base's model, which counts as well for a pull request whose task fell back (ADR-1882
+        # amendment of 2026-12-23, `review2_fallback_of`)
+        if (
+            run == 2
+            and model is not None
+            and result != machine.INVALID
+            and named != model
+            and (fallback is None or named != fallback)
+        ):
             continue  # the newest Review 2 names another model: none counts
         found[run] = machine.Review(result=result, comment_id=comment_id, at=at)
     return found
@@ -297,6 +348,41 @@ def gone(newest: Newest, now: datetime) -> bool:
     if newest is None:
         return True
     return newest[1] in openpulls.ENDED and (newest[3] is None or newest[3] <= now - openpulls.GUARD_AFTER)
+
+
+QUIET = ("idle", "suspended", "stopped", "failed")
+"""The states of a subagent session that runs nothing now (`helpers_of`): its turn ended, or the session did."""
+_HELPERS = (
+    "SELECT max(s.created_at) FILTER (WHERE s.state <> ALL(%s)), max(tr.at) FROM hub.session s"
+    " LEFT JOIN LATERAL (SELECT max(t.at) AS at FROM hub.session_transition t WHERE t.session_id = s.id) tr ON true"
+    " WHERE s.task_id = %s AND s.depth > 0"
+)
+"""When the newest running subagent of the task was created, and the newest state change of any of its subagents
+(`helpers_of`), through the index `session_task`."""
+
+
+def helpers_of(connection: Connection, task_id: UUID) -> tuple[datetime | None, datetime | None]:
+    """The task's subagents as the machine reads them (`machine.Facts.helper_busy_since`, `helper_quiet_since`;
+    machine docstring, "A review that runs or ended"): when the newest one that runs was created (None: none runs), and
+    the newest state change of any of them (None: the task has none)."""
+    row = connection.execute(_HELPERS, (list(QUIET), task_id)).fetchone()
+    if row is None:
+        return None, None
+    return cast(datetime | None, row[0]), cast(datetime | None, row[1])
+
+
+_OPERATING = "SELECT EXISTS (SELECT 1 FROM hub.operation WHERE task_id = %s AND state = ANY(%s))"
+"""An operation of the task has not ended: the pending states of ADR-1517's guard (`openpulls.store._BUSY`)."""
+
+
+def operating(connection: Connection, task_id: UUID) -> bool:
+    """Whether an operation of the task is `accepted` or `executing` (`openpulls.store.PENDING_OPERATIONS`): the
+    session works on its job although no session runs, for example the full suite of a `review_2` job's step 0b, and
+    the platform wakes it when the operation ends (`machine.Facts.operating`, Review 2 of #2414)."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+
+    row = connection.execute(_OPERATING, (task_id, list(openpulls.PENDING_OPERATIONS))).fetchone()
+    return bool(row is not None and row[0])
 
 
 @dataclass(frozen=True)
@@ -392,10 +478,21 @@ def _facts_of(
     ci = checks_of(kept, triage)
     rerun, stale = triage_of(kept, triage)
     light_workflows = light_of(built, repo, switches)
-    rows = connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
+    # the record decides and the comments end (docs/platform/pull-request-records.md, "When the comments end"): the
+    # jobs ask for records, the hub writes no label `ci` and no review comment, and the candidates and the head's own
+    # reviews are records (`review_source.row`); after the way back only the comments count
+    records = switches is not None and switches.enabled(RECORDS_DECIDE)
+    rows = connection.execute(_REVIEWS[records], (repo_id, number, head)).fetchall()
     # the policy is read only for a head with a Review 2 comment: most decisions have none yet
     model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
-    reviews = reviews_of(rows, model)
+    # ADR-1882 amendment of 2026-12-23: the base's model counts as well for a pull request whose task fell back, read
+    # only while a Review 2 row names another model than the decided one
+    fallback = (
+        review2_fallback_of(connection, repo, str(pull[23]), repo_id, number)
+        if model is not None and any(row[0] == 2 and row[4] != model for row in rows)
+        else None
+    )
+    reviews = reviews_of(rows, model, fallback)
     unread = review2_unread(rows, model)
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
@@ -405,11 +502,16 @@ def _facts_of(
     if reads and ((carry_on and not private) or scope_on):
         from . import carry  # noqa: PLC0415 - the carry-over reads this module
 
-        found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author))
+        found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author, records=records))
     # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
     carriable = found_runs if carry_on and not private else frozenset()
     newest = newest_main(connection, task_id)
     session, device = (None, None) if newest is None else (newest[1], newest[2])
+    busy_since, quiet_since = helpers_of(connection, task_id)
+    if newest is not None and newest[3] is not None:
+        # the main session's newest change counts as well: a run is judged ended only after the whole task was quiet
+        quiet_since = newest[3] if quiet_since is None else max(quiet_since, newest[3])
+    ended = gone(newest, now)
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
     prepared = merge == "conflict" and basemerge.enabled(switches)  # ADR-1469: the files of both sides
     found = machine.Facts(
@@ -426,7 +528,14 @@ def _facts_of(
         review2=reviews.get(2),
         # a session that is gone ends no turn any more: the machine orders the head's next job, which `wake` starts a
         # session for (the addendum of 2026-12-21)
-        turn_ended=session in TURN_ENDED or gone(newest, now),
+        turn_ended=session in TURN_ENDED or ended,
+        # a job delivered to a session that ended comes again (machine docstring, "An interrupted job"), and a review
+        # run is judged by the task's subagents ("A review that runs or ended", test (a) of 2026-12-23)
+        gone=ended,
+        helpers_read=True,
+        helper_busy_since=busy_since,
+        helper_quiet_since=quiet_since,
+        operating=operating(connection, task_id),
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
         carriable=carriable,
         carry_on=carry_on,
@@ -442,7 +551,15 @@ def _facts_of(
         branch=str(pull[22]),
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
+        records=records,
+        # the closing record alone counts (owner decision of 2026-12-23, `agent_hub.records.hub_records`)
+        records_decide=kinds.decides(switches, "closing"),
         review2_unread=unread,
+        # ADR-1882 second amendment of 2026-12-23: the base's model where the pull request's task cannot start the
+        # preferred one, read only once the head has a Review 1 (a `review_2` job comes only after a clean one)
+        review2_model=(
+            unstartable_model(connection, repo, str(pull[23]), repo_id, number) if reviews.get(1) is not None else None
+        ),
         # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
         # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a
         # newly observed head waits at most `CARRY_WAIT` for it, a head observed earlier decides as before
@@ -917,11 +1034,36 @@ def step(
     base = after.json(now) if after != before or swapped or not stored else stored
     state = {**base, OTHERS: others_after} if others_after else base
     modes.keep_hub_driver(connection, task, MODE, state, now=now)
+    _closing_records(connection, task.id, decisions, switches, now)
     # the audit rows of every pull request of the decision last, after every read and the write
     for detail in rows:
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, main[2] if main is not None and told else None)
+
+
+def _closing_records(
+    connection: Connection, task_id: UUID, decisions: list[Decision], switches: Switches | None, now: datetime
+) -> None:
+    """The hub's closing record of each new closing job of the pass (`agent_hub.records.hub_records.closing`), in the
+    transaction that keeps the job, while `pull_records` and `pull_records_closing` are on: one statement per new
+    closing job, at most one per pull request of the task; a head that has its closing record already gets none."""
+    if not kinds.stored(switches, "closing"):
+        return
+    for item in decisions:
+        order, was = item.after.order, item.before.order
+        new = order is not None and order.kind == machine.CLOSING and (was is None or was.id != order.id)
+        if new and item.after.repo is not None and item.after.number is not None:
+            closing = cast(machine.Order, order)
+            hub_records.closing(
+                connection,
+                task=task_id,
+                repo=item.after.repo,
+                number=item.after.number,
+                head=closing.head,
+                carried=closing.carried,
+                at=now,
+            )
 
 
 _ENTERED = (

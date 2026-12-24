@@ -42,7 +42,7 @@
     },
     "counts": {
       "type": "object",
-      "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only on the first page of a workgroup's open list (state=open, no task, no cursor) - over every link the hub keeps as open, not only the page's: open, conflict (kept watch state conflict), untold (past the bound of ADR-608), waiting (auto-merge waiting) and stale (older than 24 hours); absent from an older hub",
+      "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only on the first page of a workgroup's open list (state=open, no task, no cursor) - over every open pull request of the workgroup, its counted link only (contracts/changes/PR-LINK-SAME.md: one per pull request linked under several key epochs), not only the page's: open, conflict (kept watch state conflict), untold (past the bound of ADR-608), waiting (auto-merge waiting) and stale (older than 24 hours); absent from an older hub",
       "properties": {
         "open": {
           "type": "integer",
@@ -76,7 +76,7 @@
     },
     "stale_people": {
       "type": "array",
-      "description": "contracts/changes/PR-STALE-BY-PERSON.md: only with counts and only while the feature pulls_stale_by_person is on - per responsible person (person_id of the rows) the number of open links older than 24 hours, the most first, then by person_id; the numbers add up to counts.stale and every link has a person, so there is no entry without one; absent from an older hub",
+      "description": "contracts/changes/PR-STALE-BY-PERSON.md: only with counts and only while the feature pulls_stale_by_person is on - per responsible person (person_id of the rows) the number of open pull requests (counted links, PR-LINK-SAME) older than 24 hours, the most first, then by person_id; the numbers add up to counts.stale and every link has a person, so there is no entry without one; absent from an older hub",
       "maxItems": 10000,
       "items": {
         "type": "object",
@@ -98,7 +98,7 @@
     },
     "open_people": {
       "type": "array",
-      "description": "contracts/changes/PULLS-ONE-PAGE.md: only with stale_people and only while the feature pulls_one_page is on - per responsible person (person_id of the rows) the number of open links, the most first, then by person_id; the numbers add up to counts.open; absent from an older hub",
+      "description": "contracts/changes/PULLS-ONE-PAGE.md: only with stale_people and only while the feature pulls_one_page is on - per responsible person (person_id of the rows) the number of open pull requests (counted links, PR-LINK-SAME), the most first, then by person_id; the numbers add up to counts.open; absent from an older hub",
       "maxItems": 10000,
       "items": {
         "type": "object",

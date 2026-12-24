@@ -90,14 +90,26 @@ free access:
   names it as the excluded candidate `own` (`Reader.logged`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
   `pooled`): never an own access and never DFX access;
-- **production logs stay with Anthropic** (ADR-775 section 3, moved here from the runner's walk with the rest of
-  the order): once the session's task has read production logs (`LOGS_READ`, `Facts.logs`), a step outside
-  Anthropic (DFX access, `platform`) is left out for every decision, whatever the settings allow, and offered as no
-  choice; what is left decides as for a used-up access, and with nothing left the session gets no access with
-  `model_quota_exhausted`. The same holds for the one own step of a session pinned to the second agent program's
-  family (`_program_order`): outside Anthropic, left out once its task has read production logs. The runner still
-  claims a start on DFX access at the hub before it makes it
-  (`agent_runner.model.ordered`, `agent_hub.loki.claims`) and refuses the order when the task read the logs meanwhile.
+- a session of an admin's private organization (ADR-1907, while the switch `admin_private_accesses` is on) finds
+  among the organization's subscriptions also those of every organization its owner is an active admin of in which
+  its device acts with an assigned workgroup while its runner (and, for a device of the central relay, every executor
+  of it) admits such an order (`admin_served`, `Scope.admin`; the one rule `agent_hub.subscriptions.shared.admin_orgs`
+  with the device, `shared.ON_DEVICE`): same
+  walk, same ranking, same limits - the decision, its DFX access and its credit stay the session's organization's;
+  for a session pinned to the second program's family the same organizations' records of that family count after the
+  session's own organization's, each judged exactly as for a session of its organization (`org_program_steps`);
+- **production logs stay with the permitted provider families** (ADR-775 section 3 as amended on 2026-12-23, moved
+  here from the runner's walk with the rest of the order): once the session's task has read production logs
+  (`LOGS_READ`, `Facts.logs`), a step whose family and kind are not in the one closed list
+  (`combinations.logs_permitted`, `combinations.LOG_PROVIDERS`: the first program's family `claude` and the second
+  program's family `openai`, each on its own kinds) - DFX access (`platform`, family `openrouter`) - is left out for
+  every decision, whatever the settings allow, and offered as no choice; what is left decides as for a used-up access,
+  and with nothing left the session gets no access with `model_quota_exhausted`. A session pinned to the second
+  program's family walks its steps after a read exactly as before it (`_program_order`: the first and the second agent
+  program's provider families are treated alike); a pinned family outside the
+  list is left out, fail closed (`_logs_bar`). The runner still claims a start on DFX access at the hub before it
+  makes it (`agent_runner.model.ordered`, `agent_hub.loki.claims`) and refuses the order when the task read the logs
+  meanwhile.
 
 **One model and provider family per session** (ADR-791; ADR-818 section 11). A session is bound to one provider
 family - `claude` (the owner's subscription and API key, the organization's subscriptions) or `openrouter` (DFX
@@ -116,10 +128,10 @@ subscription and the organization's subscriptions (both of the kind `subscriptio
 themselves. Where such a walk finds nothing and nothing to wait for, the session gets no access with
 `combination_unavailable` and the detail `credential` (`_pinned_order`) instead of `model_access_unavailable`. A task
 pinned to the family of the second agent program (`openai`) takes, on the kind `subscription`, the organization's
-`openai_subscription` record first (`org_program_step`, ADR-1882 as amended on 2026-12-21: held under the
-organization's credential key like its first-program subscriptions, ADR-1892; the order `SHARED` with the record's ID,
-its limits kept under that ID; released only to a session whose model requests go through the relay of a central
-executor that holds the organization's key, ADR-1892 section 6 as amended and KONZEPT E-95, `org_relayed`), and
+`openai_subscription` record first (`org_program_step`, ADR-1882 as amended on 2026-12-21 and 2026-12-23: held under
+the organization's credential key like its first-program subscriptions, ADR-1892; the order `SHARED` with the record's
+ID, its limits kept under that ID; released by the one rule of the organization's first-program subscriptions,
+`released_owners`: the session's device holds the organization's key), and
 as its fallback - and on the kind `api_key` - the one step `own` of its pinned kind exactly like the first program's
 own step (`_program_order`, `program_step`; the owner decision of 2026-12-14 recorded in ADR-1027 and ADR-538): the
 owner's own record of `openai_api_key` or `openai_subscription` under `CK`. Neither record: no access with
@@ -182,7 +194,8 @@ refusal until a person wrote - it now takes the next candidate by the figure, or
 by `spread`; the periodic review moves it within `occasions.REVIEW_SECONDS`, `agent_hub.models.occasions.review`,
 so the push of the `429` does no more than before, ADR-1191). The runner's refusal also bars the owner's own record
 (`own_step`, and the second program's record in `program_step`) and DFX access (`platform_step`) on that device while
-it holds. A deferral holds for new
+it holds; a refusal because the device's catalog does not serve the session's model bars it for that session alone
+(`limits.refuses`, `limits.MODEL_NOT_SERVED`). A deferral holds for new
 placements only: the session that runs on a deferred subscription keeps it (`KEPT`), and a start whose candidates are
 all deferred waits until the first deferral ends (`WAITED`, `deferral`), as on a used-up one. A record on probation
 (`limits.probation`: a reading or an answered request ended its block, and no answered request on it was made after
@@ -211,7 +224,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -225,12 +238,12 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
 from agent_hub.central import relay as central_relay
 from agent_hub.config import ModelCatalog
-from agent_hub.credentials.eligibility import eligible_owners, eligible_owners_of, is_eligible
+from agent_hub.credentials.eligibility import eligible_owners, is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.arrays import uuid_array
-from agent_hub.device.features import MODEL_ACCESS_ORDER
-from agent_hub.features import OFF, OPEN_PULL_GUARD
+from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_RECORDS
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, OFF, OPEN_PULL_GUARD
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import dfx, limits, moves, quotas
 from agent_hub.models.families import FAMILIES
@@ -243,6 +256,7 @@ from agent_hub.scheduler import settings as bound
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
+from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
@@ -271,9 +285,6 @@ GATEWAY = {"subscription": "anthropic", "api_key": "anthropic", "platform": "ope
 upstream into a running gateway in place - the model stays -, and can only suspend and resume a session for an access
 of another upstream. A child session is never suspended for its access, so a running one is never ordered onto
 another upstream (`Reader.gateway`)."""
-ANTHROPIC = "anthropic"
-"""The upstream of the accesses that run Anthropic's models: the only ones a task that has read production logs may
-use (ADR-775 section 3, `walk` with `logs`)."""
 CREDENTIAL = {"subscription": "claude_subscription", "api_key": "anthropic_api_key"}
 """The credential kind of the owner's own record of each own step."""
 
@@ -308,6 +319,9 @@ STEP_WHY = {FREE: moves.RELEASED, USED_UP: moves.EXHAUSTED, MISSING: moves.REMOV
 REASON_WHY = {USED_UP: moves.EXHAUSTED, REFUSES_MODEL: moves.MODEL}
 """Why a session leaves the access of a step by its state, and a subscription of the organization by the reason it is
 excluded for (`agent_hub.models.moves.WHY`); anything else is `unusable`."""
+_RECORD_REASON = {USED_UP: USED_UP, UNUSABLE: RUNNER_REFUSED}
+"""The reason the decision log names for a record that is not free by its step (`_ranked_steps`); a refused one names
+its own (`Step.why`)."""
 ORG_PROGRAM, OWN_PROGRAM = "org_program", "own_program"
 """The steps of a session pinned to a further program's family that `_program_order` keeps (`Reader.program`)."""
 WAITED = frozenset({USED_UP, REFUSES_MODEL, DEFERRED, RATE_LIMITED})
@@ -447,7 +461,8 @@ class Outcome:
     choice: bool = False
     offers: list[str] = field(default_factory=list)
     logs: bool = False
-    """A step outside Anthropic was left out because the session's task has read production logs (`walk`, `logs`)."""
+    """A step outside the permitted provider families was left out because the session's task has read production
+    logs (`walk`, `logs`; `combinations.logs_permitted`)."""
 
 
 Look = Callable[[str], Step]
@@ -477,9 +492,10 @@ def walk(
     step's catalog allows the session's model; `look(step)`: its access; `duplicate`: the owner's own subscription
     is already a subscription of one of the owner's organizations; `family`: the provider family the session is
     bound to - only its steps are walked (`plan`), so a session whose family has nothing free waits for a release
-    there and never crosses to the other family; `logs`: the session's task has read production logs - a step outside
-    Anthropic (`ANTHROPIC`) is left out whatever the settings allow, and offered as no choice (ADR-775 section 3,
-    `Outcome.logs`). An own subscription its provider refused or that needs a login (`refused`) is no access and
+    there and never crosses to the other family; `logs`: the session's task has read production logs - a step whose
+    family and kind are outside the permitted provider families (`combinations.logs_permitted`) is left out whatever
+    the settings allow, and offered as no choice (ADR-775 section 3 as amended on 2026-12-23, `Outcome.logs`). An own
+    subscription its provider refused or that needs a login (`refused`) is no access and
     names no release, for every session (module docstring), and - like a missing record - puts the owner into no
     class `own`: it never bars a free subscription of the organization. The paid DFX access (`platform`) stays barred
     for such an owner without the setting `fallback_own_to_dfx` or the task's consent (`barred` with `refused`): the
@@ -487,7 +503,7 @@ def walk(
     out = Outcome()
     own = pool_used_up = refused = False
     for step in plan(preference, family):
-        if logs and GATEWAY[KIND_OF[step]] != ANTHROPIC:
+        if logs and not combinations.logs_permitted(FAMILIES[KIND_OF[step]], KIND_OF[step]):
             # marked only for a step that would serve the session: one no access serves gets no access, never "used up"
             out.logs = out.logs or serves(step)
             continue
@@ -619,7 +635,8 @@ def order_of(out: Outcome, *, depth: int, credit_exhausted: bool, binds: bool = 
         step, found = out.found
         return Order(KIND_OF[step], OWN if step in OWN_STEPS else found.source, found.key)
     if not out.releases:
-        # only an access outside Anthropic would serve, which the task's production logs bar: no access is used up
+        # only an access outside the permitted provider families would serve, which the task's production logs bar:
+        # no access is used up
         # for good, so the session ends as on a used-up access (ADR-775 section 3)
         return Order(reason=QUOTA if out.logs else UNAVAILABLE)
     until = min(when for when, _step, _found in out.releases)
@@ -664,6 +681,14 @@ class Scope:
     shared: dict[Any, Any] | None = field(default=None, repr=False, compare=False)
     """The reads of the organizations' subscriptions the pass of `decide_again` keeps (`Pass.shared`), None outside
     one."""
+    admin: tuple[UUID, ...] = ()
+    """The organizations an admin's private organization is served for besides `org` (ADR-1907,
+    `agent_hub.subscriptions.shared.admin_orgs`; empty for every other session): their releases and their operator's
+    pool are candidates as well, with the same limits."""
+
+    def orgs(self) -> list[str]:
+        """`org` and `admin`: whose subscriptions are the candidates (`_org_reads`, `_files`)."""
+        return [str(self.org), *(str(org) for org in self.admin)]
 
 
 @dataclass(frozen=True)
@@ -817,18 +842,26 @@ report made since the record's newest version was stored counts: a new login or 
 report from before it is about the token it replaced."""
 
 
+def needing_login(connection: Connection, records: Sequence[UUID]) -> set[str]:
+    """Those of `records` whose current version needs a login (`NEEDS_LOGIN`), by ID; one statement for all."""
+    return {row[0] for row in connection.execute(NEEDS_LOGIN, (list(records),)).fetchall()}
+
+
 def _first(*found: tuple[bool, str]) -> str | None:
     """The first reason that holds."""
     return next((reason for holds, reason in found if holds), None)
 
 
 def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
-    """What `_shared` reads of the organization's further subscriptions, whatever session asks."""
-    releases = released_in(connection, [str(scope.org)], scope.platform)
+    """What `_shared` reads of the organization's further subscriptions, whatever session asks. For an admin's private
+    organization (`Scope.admin`) the read holds the volume bound itself (`released_in` with `private`, ADR-1907 section
+    7a): above it only the private organization's own releases are candidates."""
+    private = str(scope.org) if scope.admin else None
+    releases = released_in(connection, scope.orgs(), scope.platform, private=private)
     usable = [Shared(release.id, release.owner, bool(release.pooled), release.named) for release in releases]
     ids = [release.id for release in releases]
     held = limits.states(connection, [str(found) for found in ids], scope.now)
-    stale = {row[0] for row in connection.execute(NEEDS_LOGIN, (ids,)).fetchall()}
+    stale = needing_login(connection, ids)
     readings = readings_of(connection, ids)
     # the rows take the limits and readings read here: the same records at the same time, read once (ADR-1191)
     rows = summary.shared_rows(connection, usable, scope.now, scope.platform, held=held, readings=readings)
@@ -842,7 +875,7 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     drafts with the owners the device may open once per device and model family; every read covers all subscriptions
     in one statement (ADR-1191 section 4: no statement per subscription and session)."""
     kept = {} if scope.shared is None else scope.shared
-    org_key = ("org", scope.org, scope.platform is None, scope.now)
+    org_key = ("org", scope.org, scope.admin, scope.platform is None, scope.now)
     reads = kept.get(org_key)
     if reads is None:
         reads = kept[org_key] = _org_reads(connection, scope)
@@ -852,7 +885,8 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     if drafts_key in kept:
         return list(kept[drafts_key])
     owners = [release.owner for release, row in zip(releases, rows, strict=True) if row.verdict == summary.VERIFIED]
-    eligible = eligible_owners(connection, scope.device, owners)
+    # the one release rule of an organization's subscriptions (`released_owners`, ADR-1882 amendment of 2026-12-23)
+    eligible = released_owners(connection, scope.device, owners)
     found = []
     for release, row in zip(releases, rows, strict=True):
         key = str(release.id)
@@ -906,14 +940,19 @@ def _readings(entries: Iterable[dict[str, Any]], now: datetime) -> list[dict[str
 
 def _files(connection: Connection, scope: Scope) -> list[Draft]:
     """The token files the session's device reports, when the verified platform log grants the organization the
-    operator's subscriptions; each with the newest reading of its label on any device of the organization."""
-    if scope.platform is None or not scope.platform.operator_subscribed(str(scope.org)):
+    operator's subscriptions; each with the newest reading of its label on any device of the organization. For an
+    admin's private organization (`Scope.admin`, ADR-1907) a granted organization it is served for grants them as
+    well; the newest readings of the labels are those of the platform devices of the first granted one (the session's
+    own organization when it is granted), and the files are always those the session's own device reports."""
+    platform = scope.platform
+    granted = [] if platform is None else [org for org in scope.orgs() if platform.operator_subscribed(org)]
+    if not granted:
         return []
     row = connection.execute("SELECT snapshot FROM hub.operator_quota WHERE device_id = %s", (scope.device,)).fetchone()
     reported = [] if row is None else sorted(row[0], key=lambda entry: str(entry["name"]))
     # with the limits the hub keeps centrally for the labels, as every reader of the token files sees them
     own = quotas.limited_files(connection, reported, scope.now)
-    others = quotas.operator_files(connection, scope.org, scope.now)
+    others = quotas.operator_files(connection, UUID(granted[0]), scope.now)
     listed = (_readings(own, scope.now), _readings(others, scope.now))
     newest = {entry["label"]: entry for entry in summary.newest_files(listed)}
     found = []
@@ -949,33 +988,87 @@ def _former(connection: Connection, scope: Scope, known: set[str]) -> list[Draft
 
 
 PLACED = (
-    "SELECT a.key, COALESCE(a.placed_at, a.decided_at), s.state NOT IN ('stopped', 'failed'), a.wait IS NULL,"
-    " a.decided_at"
-    " FROM hub.session_access a"
-    " JOIN hub.session s ON s.id = a.session_id WHERE a.applied AND a.key = ANY(%s) AND a.session_id <> %s"
+    "SELECT k.n, count(l.key), max(l.decided_at) FILTER (WHERE l.runs AND l.decided_at >= k.since)"
+    " FROM unnest(%s::text[], %s::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
+    " LEFT JOIN (SELECT a.key, a.wait IS NULL AS runs, a.decided_at"
+    " FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
+    " WHERE s.state NOT IN ('stopped', 'failed') AND a.applied AND a.key = ANY(%s) AND a.session_id <> %s) l"
+    " ON l.key = k.key GROUP BY k.n"
 )
-"""The other sessions placed on some subscriptions: since when each is on it (`placed_at`: the time of the order
-that put it there, which a later order for the same subscription keeps - a wait that ended or a runner that starts
-to obey is no new start in flight), whether the session lives, whether it runs on it (its order does not wait) and
-since when its current order holds (`decided_at`: a session that waited on it runs on it from then)."""
+"""The other live sessions placed on some subscriptions, read from the partial index `session_live` and counted by
+the database, one row per subscription with its position (from 1): how many there are, and the newest time since which
+the current order of one that runs on it (its order does not wait) holds (`decided_at`: a session that waited on it
+runs on it from then), among those since the subscription's probation began (None without a probation or without such
+a session; `_on_probation`). An ended session's order stays in `hub.session_access` for good (E-66), so the ended ones
+are never read here: they count only after a reading (`PLACED_SINCE`)."""
+PLACED_SINCE = (
+    "SELECT k.n, x.placed FROM unnest(%s::text[], %s::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
+    " CROSS JOIN LATERAL (SELECT count(*) AS placed FROM hub.session_access a"
+    " WHERE a.key = k.key AND a.key IS NOT NULL AND a.applied AND COALESCE(a.placed_at, a.decided_at) > k.since"
+    " AND a.session_id <> %s AND (SELECT true FROM hub.session s WHERE s.id = a.session_id)) x"
+)
+"""How many other sessions, live or ended, were placed on a subscription after a time (its reading), for each pair of
+key and time with its position (from 1). Each count reads only the orders placed after that time, by the partial index
+`session_access_placed` (hub migration 20261224094832_session_access_placed): the orders of the sessions placed before
+it - the whole history of the subscription - are never read (ADR-1191 section 4). An order counts only with its
+session row, looked up by the primary key for each order counted (a correlated subquery, never pulled up into a join):
+as a semi-join the planner hashed every session ever kept once per pair (18,895 sessions, twelve pairs: 17.7 ms,
+growing with the history)."""
+NO_JIT = "SET LOCAL jit = off"
+"""No JIT compilation for the rest of the decision's transaction (`counted`): the planner estimates a count after a
+reading as a fixed share of every order of the subscription, so with a long history its estimate passes
+`jit_above_cost` and compiling took 30-60 ms of a statement that runs in 0.1-6 ms (300,000 sessions), as
+`agent_hub.monitoring.capacity._no_jit` and `agent_hub.pulls.overview.NO_JIT` found for their reads."""
 
 
-def _count(placed: Sequence[tuple[datetime, bool]], measured_at: datetime | None) -> int:
-    """The placements that count for a candidate: those after its reading, without a reading the live ones."""
-    if measured_at is None:
-        return sum(1 for _at, live in placed if live)
-    return sum(1 for at, _live in placed if at > measured_at)
+@dataclass(frozen=True)
+class Live:
+    """The other live sessions on one subscription (`PLACED`): how many, and the newest time since which one that runs
+    on it holds its order, since the subscription's probation began (None: no probation or no such session)."""
+
+    count: int
+    tried: datetime | None
 
 
-def _on_probation(since: datetime | None, placed: Sequence[tuple[datetime, bool]]) -> datetime | None:
-    """Until when a record on probation since `since` (`limits.probation`) is deferred for a further session: one
-    session at a time is placed on it, so `limits.PROBATION_SPACING` after the newest placement of another live
-    session that runs on it (`placed`: the time its order that does not wait was made) since then; None while it is
-    on no probation or nobody was placed on it since."""
-    if since is None:
-        return None
-    tried = [at for at, live in placed if live and at >= since]
-    return max(tried) + limits.PROBATION_SPACING if tried else None
+def placements(
+    connection: Connection, session: Any, keys: Sequence[str], probation: Mapping[str, datetime | None]
+) -> dict[str, Live]:
+    """The other live sessions on the subscriptions `keys` by key (`PLACED`), each with its probation's start from
+    `probation` (`limits.probation`)."""
+    unique = list(dict.fromkeys(keys))
+    rows = connection.execute(PLACED, (unique, [probation.get(key) for key in unique], unique, session)).fetchall()
+    return {unique[int(position) - 1]: Live(int(count), tried) for position, count, tried in rows}
+
+
+def counted(
+    connection: Connection,
+    session: Any,
+    live: Mapping[str, Live],
+    wanted: Iterable[tuple[str, datetime | None]],
+) -> dict[tuple[str, datetime | None], int]:
+    """The placements that count for each pair of a subscription and the time of its reading in `wanted`: the other
+    sessions placed on it after the reading, live or ended (`PLACED_SINCE`); without a reading the other live ones
+    (`placements`, which holds every key of `wanted`). One statement for every pair with a reading (after `NO_JIT`),
+    none without one."""
+    pairs = list(dict.fromkeys(wanted))
+    found: dict[tuple[str, datetime | None], int] = {(key, None): live[key].count for key, at in pairs if at is None}
+    since = [(key, at) for key, at in pairs if at is not None]
+    if since:
+        connection.execute(NO_JIT)
+        rows = connection.execute(
+            PLACED_SINCE, ([key for key, _at in since], [at for _key, at in since], session)
+        ).fetchall()
+        for position, placed in rows:
+            found[since[int(position) - 1]] = int(placed)
+    return found
+
+
+def _on_probation(live: Live) -> datetime | None:
+    """Until when a record on probation (`limits.probation`) is deferred for a further session: one session at a time
+    is placed on it, so `limits.PROBATION_SPACING` after the newest placement of another live session that runs on it
+    since its probation began (`Live.tried`: the time its order that does not wait was made); None while it is on no
+    probation or nobody was placed on it since."""
+    return None if live.tried is None else live.tried + limits.PROBATION_SPACING
 
 
 def _kept(kept: dict[Any, Any], key: Any, read: Callable[[], Any]) -> Any:
@@ -998,20 +1091,15 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     held = _kept(
         kept, ("active", tuple(sorted(set(keys))), scope.now), lambda: limits.active(connection, keys, scope.now)
     )
-    marks = limits.marks_in(held, model=scope.model, device=scope.device)
+    marks = limits.marks_in(held, model=scope.model, device=scope.device, session=scope.session)
     refusals = limits.refusals_in(held, model=scope.model)
     # the subscriptions that refused this session itself with a `429` lately: it leaves them (`RATE_LIMITED`)
     limited = limits.rate_limited(connection, scope.session, keys, scope.now)
-    placed: dict[str, list[tuple[datetime, bool]]] = {}
-    running: dict[str, list[tuple[datetime, bool]]] = {}
-    for key, at, live, runs, since in connection.execute(PLACED, (keys, scope.session)).fetchall():
-        placed.setdefault(key, []).append((at, bool(live)))
-        if runs:
-            running.setdefault(key, []).append((since, bool(live)))
     unproven = _kept(
         kept, ("probation", tuple(sorted(set(keys))), scope.now), lambda: limits.probation(connection, keys, scope.now)
     )
-    found = []
+    live = placements(connection, scope.session, keys, unproven)
+    judged = []
     for draft in drafts:
         # what excludes it for this session only counts before a deferral, which a session on it would keep
         reason = marks.get(draft.key, draft.reason) if draft.reason in KEPT else draft.reason
@@ -1029,7 +1117,7 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
             if reason == draft.reason
             else None
         )
-        tried = _on_probation(unproven.get(draft.key), running.get(draft.key, ()))
+        tried = _on_probation(live[draft.key])
         if reason is None and tried is not None and tried > scope.now:
             reason, until = DEFERRED, tried
         if reason is None:
@@ -1039,18 +1127,34 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
         else:
             # an excluded one is ranked by nothing: the log shows the figure "My subscriptions" shows of it
             free, measured_at = _figure(draft.row, scope.family == quotas.FABLE, scope.now)
-        found.append(
-            Candidate(
-                draft.key,
-                draft.source,
-                reason,
-                free,
-                measured_at,
-                _count(placed.get(draft.key, ()), measured_at),
-                until if until is not None and until > scope.now else None,
-            )
+        judged.append((draft, reason, free, measured_at, until))
+    # the placements since each reading are counted once every reading's time is known (`counted`)
+    count = counted(connection, scope.session, live, [(item[0].key, item[3]) for item in judged])
+    found = [
+        Candidate(
+            draft.key,
+            draft.source,
+            reason,
+            free,
+            measured_at,
+            count[(draft.key, measured_at)],
+            until if until is not None and until > scope.now else None,
         )
+        for draft, reason, free, measured_at, until in judged
+    ]
     return sorted(found, key=lambda candidate: candidate.key)
+
+
+def _lock_placements(connection: Connection, shared: dict[Any, Any] | None) -> None:
+    """The two advisory locks a decision among several subscriptions holds until its commit (`pool`), always in this
+    order. In a pass of `decide_again` (`shared`) the transaction holds both after its first decision: taking them again
+    would change nothing."""
+    if shared is not None and shared.get("locked"):
+        return
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (ACCESS_LOCK,))
+    if shared is not None:
+        shared["locked"] = True
 
 
 def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[Step, list[Candidate]]:
@@ -1066,13 +1170,8 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
     audit chain is taken first: the transactions that place a session write audit rows before and after the decision,
     so the two locks are taken in one order everywhere and no two placements can wait for each other. Without
     `locked` nothing is locked: a look that records no placement (`changes`) holds up no other decision."""
-    # in a pass of `decide_again` the transaction holds both locks after its first decision (`Scope.shared`): taking
-    # them again would change nothing
-    if locked and not (scope.shared is not None and scope.shared.get("locked")):
-        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (ACCESS_LOCK,))
-        if scope.shared is not None:
-            scope.shared["locked"] = True
+    if locked:
+        _lock_placements(connection, scope.shared)
     found = candidates(connection, scope)
     # only a session that runs on the subscription keeps it (no forced interruption); a session that waits on one does
     # not run on it, so the end of its wait is a new choice of the highest figure
@@ -1135,8 +1234,9 @@ class Facts:
     """Until when the session's current order waits (`hub.session_access.wait`), None without an order and for one
     that does not wait: a time of the next try keeps to it (`recheck`)."""
     logs: bool = False
-    """The session's task has read production logs (`LOGS_READ`): its accesses stay with Anthropic (ADR-775 section
-    3, `walk` with `logs`)."""
+    """The session's task has read production logs (`LOGS_READ`): its accesses stay with the permitted provider
+    families (ADR-775 section 3 as amended on 2026-12-23, `combinations.LOG_PROVIDERS`; `walk` with `logs`,
+    `_logs_bar`)."""
     pinned: combinations.Combination | None = None
     """The combination the session's task is pinned to while it holds (ADR-1027, `pinning.effective`): its access
     kind is the preference and its family the binding (`facts_of`). None for a task without a pin and for one pinned
@@ -1154,8 +1254,16 @@ class Facts:
     urgency: str = "normal"
     """The urgency of the session's task (`hub.task.urgency`): the threshold of the hold by urgency (ADR-1148,
     `urgency.rule.THRESHOLDS`)."""
+    takes_further: bool = False
+    """The runner of the device announced that it opens a further record of the second program an organization holds
+    (`model.program_records`, ADR-1882): `org_program_steps` reads those records only then."""
+    admin_on: bool = False
+    """The switch `admin_private_accesses` of the configuration the decision runs with (`facts_of`: the settings
+    `agent_hub.scheduler.settings` bound, without which no decision is made, as for the pin and `open_pull_guard`):
+    whether `admin_served` asks the rule of an admin's private organization (ADR-1907)."""
     root_key: bytes = field(default=b"", repr=False, compare=False)
-    """The platform root key that judges the central executors (`org_relayed`); empty: no executor is valid."""
+    """The platform root key that judges the central executors (the relay of a relayed family, `relay.deployed`);
+    empty: no executor is valid."""
     verified: Pass | None = field(default=None, repr=False, compare=False)
     """The pass of the decision (`Pass`): how the verified platform state is read (once per pass, for a platform device
     and for the notice of an outage) and the kept figures of the urgency rule it read (`urgency.rule.Kept`, once per
@@ -1235,7 +1343,7 @@ SESSION = (
     " " + LOGS_READ + ", COALESCE(sc.agent_program, c.agent_program), COALESCE(sc.provider_family,"
     " c.provider_family), COALESCE(sc.access_kind, c.access_kind),"
     " COALESCE(s.agent_profile, t.agent_profile) IS NOT NULL,"
-    " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency"
+    " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency, %s = ANY(d.features)"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = %s"
 )
@@ -1316,7 +1424,7 @@ def facts_of(
 ) -> Facts | None:
     """The facts of a session that is placed on a device, None for any other. `verified`: the platform state of the
     caller's pass instead of one verified for this session."""
-    row = connection.execute(SESSION, (MODEL_ACCESS_ORDER, session_id)).fetchone()
+    row = connection.execute(SESSION, (MODEL_ACCESS_ORDER, PROGRAM_RECORDS, session_id)).fetchone()
     if row is None:
         return None
     # the operator's subscriptions reach platform devices only (`agent_hub.subscriptions.device_state`)
@@ -1357,6 +1465,8 @@ def facts_of(
         relay_record=relayed is not None and relay.has_record(connection, row[1], relayed, root_key),
         relay_served=relayed is not None and relay.deployed(connection, relayed, row[2], root_key, relay_online(now)),
         urgency=row[23],
+        takes_further=bool(row[24]),
+        admin_on=known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES),
         root_key=root_key,
         verified=read,
     )
@@ -1400,42 +1510,271 @@ def org_record(connection: Connection, org: UUID, kind: str, kept: dict[Any, Any
     return found
 
 
-def org_relayed(connection: Connection, facts: Facts, kept: dict[Any, Any] | None = None) -> frozenset[UUID]:
-    """The organization's subscription of a further program may be released to the session (ADR-1892 section 6 as
-    amended on 2026-12-21, KONZEPT E-95): its device is a platform device whose runner takes the relay form
-    (`relay.runs_relay`), and a central executor that serves the relay online (`central_relay.executors_to_tell`) holds
-    the current epoch of the organization's credential key (`eligibility.ORG_KEY_HOLDER` over those executors,
-    `eligible_owners_of`, one statement). The session's own device holding the key releases nothing. The answer is the
-    executors that serve the relay online when the record is released, empty when it is not: the relay of one of them
-    carries the session's order out, so a refusal by one of them counts for the record (`org_program_step`). `kept`:
-    the reads of a pass of `decide_again`, read once per organization and device."""
-    key = ("org_relayed", facts.org, facts.device)
+def released_owners(connection: Connection, device: UUID, owners: Iterable[UUID | str]) -> set[UUID]:
+    """The one rule that releases a subscription of an owner to a session on `device` (ADR-1882 amendment of
+    2026-12-23): the owners among `owners` whose records the session's device opens (`eligibility.eligible_owners`:
+    users the device is eligible for, organizations whose credential key it holds, `ORG_KEY_HOLDER`). The further
+    subscriptions of an organization of the first program (`_shared`, `_served`) and the organization's subscription of
+    the second program's family (`org_program_step`) are released by exactly this function, so they change together -
+    also when gate 3 of central-executor.md section 13.1 brings the relay of KONZEPT E-95: that change is made here,
+    for both, never for one of them alone."""
+    return eligible_owners(connection, device, owners)
+
+
+def org_released(connection: Connection, facts: Facts, kept: dict[Any, Any] | None = None) -> bool:
+    """The organization's subscription of a further program is released to the session by the one rule
+    (`released_owners` with the session's device and organization). `kept`: the reads of a pass of `decide_again`, read
+    once per organization and device."""
+    key = ("org_released", facts.org, facts.device)
     if kept is not None and key in kept:
-        known: frozenset[UUID] = kept[key]
-        return known
-    found: frozenset[UUID] = frozenset()
-    if relay.runs_relay(connection, facts.device):
-        executors = central_relay.executors_to_tell(connection, facts.root_key, relay_online(facts.now))
-        if facts.org in eligible_owners_of(connection, executors, [facts.org]):
-            found = frozenset(executors)
+        return bool(kept[key])
+    found = facts.org in released_owners(connection, facts.device, [facts.org])
     if kept is not None:
         kept[key] = found
     return found
 
 
+def _admin_released(
+    connection: Connection, facts: Facts, orgs: Sequence[UUID], kept: dict[Any, Any] | None = None
+) -> dict[UUID, bool]:
+    """`org_released` of the organizations `orgs` an admin's private organization is served for (ADR-1907), read
+    together by the same one rule (`released_owners`: the session's device holds that organization's credential key):
+    one batched `released_owners` call for all of them that are not kept yet, which is two statements
+    (`eligibility.eligible_owners`: `_ELIGIBLE_OWNERS` and `_ORG_OWNERS`), none when all are kept. `kept` as for
+    `org_released`, by the same keys."""
+    found: dict[UUID, bool] = {}
+    missing = []
+    for org in orgs:
+        key = ("org_released", org, facts.device)
+        if kept is not None and key in kept:
+            found[org] = bool(kept[key])
+        else:
+            missing.append(org)
+    if missing:
+        holders = released_owners(connection, facts.device, missing)
+        for org in missing:
+            found[org] = org in holders
+            if kept is not None:
+                kept[("org_released", org, facts.device)] = found[org]
+    return found
+
+
+def _record_step(connection: Connection, facts: Facts, org: UUID, record: UUID, released: bool) -> Step:
+    """The step of the record `record` of the pinned family that the organization `org` holds, exactly as
+    `org_program_step` judges the session's own organization's: not usable until `RECHECK` while the one rule does not
+    release it to the session's device (`released`), else judged by the rule of the owner's own subscription under the
+    record's ID and the family's key of `org`."""
+    pinned = facts.pinned
+    assert pinned is not None
+    if not released:
+        return Step(UNUSABLE, source=SHARED, key=str(record), until=recheck(facts.now, RECHECK, facts.waiting))
+    keys = [str(record), limits.own_key(org, pinned.family)]
+    found = _subscription_step(connection, facts, org, keys)
+    return replace(found, source=SHARED, key=str(record))
+
+
+def _admin_records(
+    connection: Connection, private: UUID, admin: Sequence[UUID], kind: str, kept: dict[Any, Any] | None = None
+) -> dict[UUID, UUID]:
+    """The primary records of `kind` the organizations `admin` hold that the private organization `private` is served
+    for, by organization (`_read_admin_records`, one statement with the volume bound). `kept`: the reads of a pass of
+    `decide_again` (`Pass.shared`), where they are read once per private organization, organizations and kind - also
+    when none holds one."""
+    key = ("admin_records", private, tuple(admin), kind)
+    found: dict[UUID, UUID] | None = None if kept is None else kept.get(key)
+    if found is None:
+        found = _read_admin_records(connection, private, admin, kind)
+        if kept is not None:
+            kept[key] = found
+    return found
+
+
+def _read_admin_records(connection: Connection, private: UUID, admin: Sequence[UUID], kind: str) -> dict[UUID, UUID]:
+    """The records themselves (`_admin_records`): `shared_rule.admin_records`, which judges the aggregate volume bound
+    of `private` in the same statement and fails closed (ADR-1907 section 7a)."""
+    found = shared_rule.admin_records(connection, private, admin, kind)
+    return {UUID(owner): record for owner, record in found.items()}
+
+
+def admin_program_steps(connection: Connection, facts: Facts, admin: Sequence[UUID]) -> Iterator[Step]:
+    """The steps of the subscriptions of the pinned family that the organizations `admin` hold, which an admin's
+    private organization is served for (ADR-1907, `admin_served`: the one rule with the device conditions of the
+    decision), in the order of `admin` (by ID): each exactly as `org_program_step` judges the record of the session's
+    own organization - released by the one rule (`released_owners`, `_admin_released`: the session's device holds that
+    organization's credential key), with the limits the hub keeps of the record and its newest reading, as for a
+    session of that organization. Nothing is read without `admin` (every other session, and every session while the
+    switch `admin_private_accesses` is off) or for an API key; one statement finds the records of all of them and judges
+    the volume bound again with them (`_admin_records`, `shared_rule.admin_records`), one batched `released_owners`
+    call - two statements - their release
+    (`_admin_released`), both once per pass of `decide_again`. The steps are
+    lazy: each record's two reads (its limits, its newest reading) are made only when the caller asks for its step, so
+    a caller that stops at the first free record (`_program_order`) reads no record after it."""
+    pinned = facts.pinned
+    assert pinned is not None
+    if not admin or pinned.kind != "subscription":
+        return
+    kept = None if facts.verified is None else facts.verified.shared
+    records = _admin_records(connection, facts.org, admin, pinned.credential_kind, kept)
+    holding = [org for org in admin if org in records]
+    if not holding:
+        return
+    released = _admin_released(connection, facts, holding, kept)
+    for org in holding:
+        yield _record_step(connection, facts, org, records[org], released[org])
+
+
+@dataclass(frozen=True)
+class OrgRecords:
+    """The records of the pinned family one organization holds (ADR-1882): its primary one, its further ones, and
+    whether the one rule releases them to the session's device (`released_owners`)."""
+
+    org: UUID
+    primary: UUID | None
+    further: Sequence[UUID]
+    released: bool
+
+
+def _further_steps(
+    connection: Connection, facts: Facts, admin: Sequence[UUID], reader: Reader | None
+) -> Iterator[Step]:
+    """`org_program_steps` on a device that opens further records (`Facts.takes_further`, ADR-1882): of the session's
+    own organization, then of each of `admin`, lazily, the records it holds of the pinned kind - its primary one alone
+    as `_record_step` judges it, several in the order of the choice among them (`_ranked_steps`)."""
+    pinned = facts.pinned
+    assert pinned is not None
+    kept = None if facts.verified is None else facts.verified.shared
+    kind = pinned.credential_kind
+
+    def of(held: OrgRecords) -> list[Step]:
+        if held.further:
+            return _ranked_steps(connection, facts, held, reader)
+        return [] if held.primary is None else [_record_step(connection, facts, held.org, held.primary, held.released)]
+
+    primary = org_record(connection, facts.org, kind, kept)
+    further = _kept(
+        {} if kept is None else kept,
+        ("org_further", facts.org, kind),
+        lambda: shared_rule.org_further(connection, facts.org, kind),
+    )
+    if primary is not None or further:
+        yield from of(OrgRecords(facts.org, primary, further, org_released(connection, facts, kept)))
+    if not admin:
+        return
+    records = _admin_records(connection, facts.org, admin, kind, kept)
+    others = _kept(
+        {} if kept is None else kept,
+        ("admin_further", facts.org, tuple(admin), kind),
+        lambda: {
+            UUID(org): held for org, held in shared_rule.admin_further(connection, facts.org, admin, kind).items()
+        },
+    )
+    holding = [org for org in admin if org in records or org in others]
+    released = _admin_released(connection, facts, holding, kept) if holding else {}
+    for org in holding:
+        yield from of(OrgRecords(org, records.get(org), others.get(org, ()), released[org]))
+
+
+_LATER = {None: 1, DEFERRED: 2, RATE_LIMITED: 3}
+"""The place of a free record among those of its organization by what speaks against a new placement on it
+(`_ranked_steps`); 0 is the record the session runs on, 4 one that is not free."""
+
+
+def _ranked_steps(connection: Connection, facts: Facts, org: OrgRecords, reader: Reader | None) -> list[Step]:
+    """The steps of the records of the pinned family an organization holds, when it holds a further one (ADR-1882), in
+    the order `_program_order` takes them: the first free one is the choice.
+
+    Each record is judged by its own limits and its own newest reading as a single one is (`_judged`); the marks the hub
+    keeps under the organization's family key count for the `primary` one alone. A record whose current version needs a
+    login (`NEEDS_LOGIN`) is `refused`, as the owner's own subscription is. Among the free ones the first program's rule
+    decides (`candidates`, `choose`): the record the session runs on stays while it is free and did not refuse this
+    session with a `429` (`KEPT`), else the highest selection figure, then the fewest placements, then the ID
+    (`order_key`). A record that is deferred, on probation or refused this session lately is passed over while another
+    one is free. When nothing else is free it serves, as an organization's only record does.
+
+    Every read covers all records in one statement, those that do not depend on the session once per pass of
+    `decide_again`. `reader`: the decision this is read for - it takes the two locks of `pool` before it counts the
+    placements, so a second start counts the first, and logs the records with their reasons (`Reader.candidates`). None:
+    a look that places nothing."""
+    pinned = facts.pinned
+    assert pinned is not None
+    records = [*(() if org.primary is None else (org.primary,)), *org.further]
+    if not org.released:
+        again = recheck(facts.now, RECHECK, facts.waiting)
+        return [Step(UNUSABLE, source=SHARED, key=str(record), until=again) for record in records]
+    shared = None if facts.verified is None else facts.verified.shared
+    if reader is not None and reader.locked:
+        _lock_placements(connection, shared)
+    kept = {} if shared is None else shared
+    keys, family = [str(record) for record in records], limits.own_key(org.org, pinned.family)
+    active = _kept(
+        kept, ("active", (*keys, family), facts.now), lambda: limits.active(connection, [*keys, family], facts.now)
+    )
+    readings = _kept(kept, ("readings", *keys), lambda: readings_of(connection, records))
+    stale = _kept(kept, ("stale", *keys), lambda: needing_login(connection, records))
+    unproven = _kept(kept, ("probation", *keys, facts.now), lambda: limits.probation(connection, keys, facts.now))
+    limited = limits.rate_limited(connection, facts.session, keys, facts.now)
+    live = placements(connection, facts.session, keys, unproven)
+    keep = None if reader is None or reader.waits else reader.keep
+    judged = []
+    for record, key in zip(records, keys, strict=True):
+        held = [*active.get(key, []), *(active.get(family, []) if record == org.primary else [])]
+        reading = readings.get(record)
+        step = Step(REFUSED, why=TOKEN) if key in stale else _judged(facts, held, reading)
+        reason, until = _RECORD_REASON.get(step.state, step.why), None if step.probe else step.until
+        if step.state == FREE:
+            deferred = [limit.until or facts.now for limit in held if limit.kind == limits.DEFERRED]
+            tried = _on_probation(live[key])
+            deferred += [tried] if tried is not None and tried > facts.now else []
+            reason = RATE_LIMITED if key in limited else DEFERRED if deferred else None
+            until = limited[key] if key in limited else max(deferred, default=None)
+        figures, read_at = _read_at(reading)
+        free = product(figures, facts.now)
+        place = 4 if step.state != FREE else 0 if key == keep and reason in KEPT else _LATER[reason]
+        judged.append((place, key, step, reason, free, None if free is None else read_at, until))
+    # the placements since each reading are counted once every reading's time is known (`counted`)
+    counts = counted(connection, facts.session, live, [(item[1], item[5]) for item in judged])
+    found: list[tuple[tuple[Any, ...], Step, Candidate]] = []
+    for place, key, step, reason, free, measured_at, until in judged:
+        count = counts[(key, measured_at)]
+        candidate = Candidate(key, SHARED, reason, free, measured_at, count, until)
+        found.append(((place, order_key(free, count, key)), replace(step, source=SHARED, key=key), candidate))
+    found.sort(key=lambda item: item[0])
+    if reader is not None:
+        reader.candidates.extend(sorted((item[2] for item in found), key=lambda candidate: candidate.key))
+    return [item[1] for item in found]
+
+
+def org_program_steps(
+    connection: Connection, facts: Facts, admin: Sequence[UUID] = (), reader: Reader | None = None
+) -> Iterator[Step]:
+    """The steps of every subscription of the pinned family a session may take (`_program_order`), lazily in their
+    order: the record of the session's own organization first (`org_program_step`), then those of the organizations
+    `admin` an admin's private organization is served for (`admin_program_steps`, ADR-1907). Without `admin` exactly
+    `org_program_step`. On a device that opens further records (`Facts.takes_further`) each organization's records are
+    several, in the order of the choice among them (`_further_steps`, with the decision `reader`); on every other device
+    none of them is read, and the primary ones serve as before."""
+    if facts.takes_further and facts.pinned is not None and facts.pinned.kind == "subscription":
+        yield from _further_steps(connection, facts, admin, reader)
+        return
+    own = org_program_step(connection, facts)
+    if own is not None:
+        yield own
+    yield from admin_program_steps(connection, facts, admin)
+
+
 def org_program_step(connection: Connection, facts: Facts) -> Step | None:
-    """The step of the organization's subscription of the pinned family (ADR-1882 as amended on 2026-12-21: the second
-    program's `openai_subscription` held by the organization like its Claude subscriptions, ADR-1892), which a session
-    pinned to the second program's family takes before its owner's own record (`_program_order`); None for an API key
-    and while the session's organization holds no such record. Its order is the subscription of the organization
-    (`SHARED` with the record's ID), so the observations of its sessions and the hub's limits are kept under the
-    record's ID (`limits.ACCESS_KEY`), and the reading the measuring device takes of it under the family's key of the
-    organization (`limits.own_key` with the organization). Released only by the rule of ADR-1892 section 6 as amended
-    on 2026-12-21 (KONZEPT E-95: among devices only central executors read an organization's key): the session's model
-    requests go through the relay of a central executor that holds the organization's credential key (`org_relayed`),
-    which opens the record (`agent_runner.relay.resolver.ExecutorResolver._organization`); never on the session's own
-    device. Otherwise not usable until `RECHECK`, and the owner's own record is the fallback (`_program_order`); else
-    judged by the rule of the owner's own subscription (`_subscription_step`)."""
+    """The step of the organization's subscription of the pinned family (ADR-1882 as amended on 2026-12-21 and
+    2026-12-23: the second program's `openai_subscription` held by the organization exactly like its first-program
+    subscriptions, ADR-1892), which a session pinned to the second program's family takes before its owner's own
+    record (`_program_order`); None for an API key and while the session's organization holds no such record. Its order
+    is the subscription of the organization (`SHARED` with the record's ID), so the observations of its sessions and the
+    hub's limits are kept under the record's ID (`limits.ACCESS_KEY`), and the reading the measuring device takes of it
+    under the family's key of the organization (`limits.own_key` with the organization). Released by the one rule of
+    the organization's first-program subscriptions (`org_released`, `released_owners`): the session's device holds the
+    organization's credential key, and its runner opens the record there (`agent_runner.model.ordered._program_org`).
+    Otherwise not usable until `RECHECK`, and the owner's own record is the fallback (`_program_order`); else judged by
+    the rule of the owner's own subscription (`_subscription_step`), whose refusal by the runner of the session's device
+    bars it."""
     pinned = facts.pinned
     assert pinned is not None
     if pinned.kind != "subscription":
@@ -1444,13 +1783,10 @@ def org_program_step(connection: Connection, facts: Facts) -> Step | None:
     record = org_record(connection, facts.org, pinned.credential_kind, kept)
     if record is None:
         return None
-    executors = org_relayed(connection, facts, kept)
-    if not executors:
+    if not org_released(connection, facts, kept):
         return Step(UNUSABLE, source=SHARED, key=str(record), until=recheck(facts.now, RECHECK, facts.waiting))
     keys = [str(record), limits.own_key(facts.org, pinned.family)]
-    # the relay of an executor opens the record, so the hub keeps its refusal with the executor as the device
-    # (`models.outbox.access_refused`): it bars the record like a refusal by the session's own device
-    found = _subscription_step(connection, facts, facts.org, keys, executors)
+    found = _subscription_step(connection, facts, facts.org, keys)
     return replace(found, source=SHARED, key=str(record))
 
 
@@ -1490,27 +1826,28 @@ def program_step(connection: Connection, facts: Facts) -> Step:
     if subscription:
         return _subscription_step(connection, facts, facts.owner, [own])
     held = limits.active(connection, [own], facts.now).get(own, [])
-    barred_until = limits.refused_by(held, {facts.device}, facts.now)
+    barred_until = limits.refused_by(held, {facts.device}, facts.now, facts.session)
     return Step(FREE) if barred_until is None else Step(UNUSABLE, until=barred_until)
 
 
-def _subscription_step(
-    connection: Connection,
-    facts: Facts,
-    owner: UUID,
-    keys: Sequence[str],
-    relays: frozenset[UUID] = frozenset(),
-) -> Step:
+def _subscription_step(connection: Connection, facts: Facts, owner: UUID, keys: Sequence[str]) -> Step:
     """The state of a subscription login of the pinned further family that `owner` holds (`program_step`, and with the
     organization `org_program_step`): the limits the hub keeps of it under `keys` and its newest reading. A refusal by
-    the runner of the session's device bars it, and one by an executor of `relays` - the central executors whose relay
-    serves the session the organization's record (`org_relayed`); the owner's own record names none."""
+    the runner of the session's device bars it."""
     pinned = facts.pinned
     assert pinned is not None
     # one read of the record's limits serves the runner's refusal and the marks of its provider
     active = limits.active(connection, keys, facts.now)
     held = [limit for key in keys for limit in active.get(key, [])]
-    barred_until = limits.refused_by(held, {facts.device, *relays}, facts.now)
+    if limits.refused_by(held, {facts.device}, facts.now, facts.session) is not None:
+        return _judged(facts, held, None)  # refused by the runner: no reading is asked
+    return _judged(facts, held, family_reading(connection, owner, pinned.family))
+
+
+def _judged(facts: Facts, held: Sequence[limits.Limit], reading: dict[str, Any] | None) -> Step:
+    """The state of a subscription login of the pinned further family by the limits `held` that hold for it and its
+    newest `reading` (`_subscription_step`, `_ranked_steps`); reads nothing."""
+    barred_until = limits.refused_by(held, {facts.device}, facts.now, facts.session)
     if barred_until is not None:
         return Step(UNUSABLE, until=barred_until)
     # every limit that holds has an end after `now` (`limits.active`), except a block
@@ -1523,7 +1860,6 @@ def _subscription_step(
     # the newest reading of the record (own_step's rule for the first program's own subscription): used up until its
     # last reset, or - a used-up window without a known reset, `subscription_state` answers `now` - for a time nobody
     # knows, tried again after `limits.PROBE`: a wait, never an order without one
-    reading = family_reading(connection, owner, pinned.family)
     release = None if reading is None else quotas.subscription_state(reading["windows"], facts.now)
     if release is not None and release > facts.now:
         ends.append(release)
@@ -1547,7 +1883,7 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
     if found is not None:
         return found
     own = limits.own_key(facts.owner) if step == "subscription" else limits.own_api_key(facts.owner)
-    barred_until = limits.refused(connection, own, facts.device, facts.now)
+    barred_until = limits.refused(connection, own, facts.device, facts.now, facts.session)
     if barred_until is not None:
         return Step(UNUSABLE, until=barred_until)
     if step == "api_key":
@@ -1612,7 +1948,7 @@ def platform_step(connection: Connection, facts: Facts) -> Step:
     organization on an org device (ADR-081 section 7) - used up while the hub keeps a limit for that key (its `402`,
     `limits`), and not usable while the runner of the device refused it (`limits.refuse`)."""
     access = limits.platform_key(facts.device) if facts.platform_device else limits.dfx_key(facts.device)
-    refused = limits.refused(connection, access, facts.device, facts.now)
+    refused = limits.refused(connection, access, facts.device, facts.now, facts.session)
     if refused is not None:
         return Step(UNUSABLE, until=refused)
     if facts.platform_device:
@@ -1643,7 +1979,7 @@ def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
     if facts.platform is not None and facts.platform.operator_subscribed(str(org)):
         return True
     releases = released_in(connection, [str(org)], facts.platform)
-    return bool(eligible_owners(connection, facts.device, [release.owner for release in releases]))
+    return bool(released_owners(connection, facts.device, [release.owner for release in releases]))
 
 
 def pool_org(connection: Connection, facts: Facts) -> UUID | None:
@@ -1666,6 +2002,25 @@ def pool_org(connection: Connection, facts: Facts) -> UUID | None:
         if _served(connection, facts, org):
             return UUID(str(org))
     return None
+
+
+def admin_served(connection: Connection, facts: Facts) -> tuple[UUID, ...]:
+    """The organizations whose subscriptions serve a session of an admin's private organization besides its own
+    (ADR-1907): the one rule `agent_hub.subscriptions.shared.admin_orgs` for the session's organization and owner,
+    while the switch `admin_private_accesses` is on (`Facts.admin_on`) - read from the membership rows at every
+    decision, so a lost admin role ends it for the next one - and only the organizations the session's device acts in
+    with an assigned workgroup while its runner, and for a device of the central relay every executor of it, announced
+    that it admits such an order (`shared.ON_DEVICE`, `ASSIGNED`, `RELAY_ADMITS`, ADR-1907 sections 2 and 4). Empty
+    for every other session (one statement, none while the switch is off). The session's own organization stays the
+    one whose decision it is (`access_decision.org_id`), whose DFX access (`platform_step`) and credit hold. Empty as
+    well while the volume bound withholds the private organization (`shared.withheld`, one statement more only when the
+    rule names an organization; in a pass of `decide_again` once per private organization, `Pass.shared`).
+    The sessions of a withheld organization get only its own accesses, as while the switch is off."""
+    kept = None if facts.verified is None else facts.verified.shared
+    found = shared_rule.admin_orgs(
+        connection, facts.org, facts.owner, on=facts.admin_on, device=facts.device, kept=kept
+    )
+    return tuple(UUID(org) for org in found)
 
 
 @dataclass
@@ -1691,10 +2046,30 @@ class Reader:
     session: a step of another upstream does not serve it, because its runner could not carry such an order out -
     nothing suspends and resumes a child. With nothing free on its upstream it waits for the earliest release there
     (`order_of`), and fails only without any."""
+    admin: tuple[UUID, ...] = ()
+    """The organizations an admin's private organization is served for besides `org` (`admin_served`, ADR-1907)."""
     program: dict[str, Step | None] = field(default_factory=dict)
     """The steps `_program_order` read for a session pinned to a further program's family: `ORG_PROGRAM` the
     organization's record of the family (`org_program_step`, None without one), `OWN_PROGRAM` the owner's own record
     (`program_step`); a step it did not read is absent."""
+    org_program: dict[str, Step] = field(default_factory=dict)
+    """Every record of the pinned family `_program_order` read, by its key: the session's organization's and, for an
+    admin's private organization, those of the organizations it is served for (`org_program_steps`, ADR-1907)."""
+    org_program_rest: Iterator[Step] = field(default_factory=lambda: iter(()), repr=False, compare=False)
+    """The steps of those records `_program_order` did not read because an earlier one was free (`org_program_steps`
+    is lazy); `org_program_of` reads on in them only for the record of a current order (`_former_program`)."""
+
+    def org_program_of(self, key: str) -> Step | None:
+        """The step of the record `key` of the pinned family: one `_program_order` read, else the next ones of
+        `org_program_rest` up to it (None when it is none of them)."""
+        found = self.org_program.get(key)
+        while found is None:
+            step = next(self.org_program_rest, None)
+            if step is None:
+                return None
+            self.org_program[str(step.key)] = step
+            found = step if str(step.key) == key else None
+        return found
 
     def serves(self, step: str) -> bool:
         """The step can serve the session: its access kind is of the provider family the session is bound to
@@ -1737,6 +2112,7 @@ class Reader:
             self.waits,
             facts.waiting,
             shared=None if facts.verified is None else facts.verified.shared,
+            admin=self.admin,
         )
         found, self.candidates = pool(self.connection, scope, locked=self.locked)
         return found
@@ -1802,13 +2178,19 @@ class Reader:
         `unusable`; free: `released`; the record gone, or the organization's record replaced by another one: `removed`.
         A step the decision did not read is free for the session only once `_program_order` read the other step (the
         organization's record serves it before the own one); a session that fails whatever is free never gets here
-        (`former`). While the task has read production logs its step is left out, fail closed (`unusable`)."""
-        if self.facts.logs:
+        (`former`). While the task has read production logs and the pinned family is outside the permitted provider
+        families (`_logs_bar`) its step is left out, fail closed (`unusable`)."""
+        if _logs_bar(self.facts):
             return moves.Former(OPERATOR if source == SHARED else kind, moves.UNUSABLE)
         label, step = kind, self.program.get(OWN_PROGRAM)
         if source == SHARED:
             label, step = OPERATOR, self.program.get(ORG_PROGRAM)
-            if ORG_PROGRAM in self.program and (step is None or step.key != key):
+            if step is None or step.key != key:
+                # for an admin's private organization the record of the order may be one of an organization it is
+                # served for, read with the others or after them (`org_program_of`, ADR-1907); none for every other
+                # session
+                step = self.org_program_of(str(key))
+            if ORG_PROGRAM in self.program and step is None:
                 return moves.Former(label, moves.REMOVED)
         if step is None:
             return moves.Former(label, moves.RELEASED)
@@ -1829,7 +2211,7 @@ RECORD = (
 )
 """The upsert of a session's current order. `placed_at` (since when the session is on the subscription the order
 names) is kept while a runner carried the former order out and the subscription stays the same, so a new order for
-it is no new placement in the count of the starts in flight (`PLACED`, ADR-818 section 4). The time of an order no
+it is no new placement in the count of the starts in flight (`PLACED_SINCE`, ADR-818 section 4). The time of an order no
 runner carried out is no placement time: the new one brings its own (`record`, `since`)."""
 LOGGED = (
     "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
@@ -2169,6 +2551,38 @@ def _open_pull(connection: Connection, subject: urgency.Subject) -> bool:
     return works_on_open_pull(connection, subject.task)
 
 
+def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Order) -> UUID:
+    """The organization whose figure "net free" the rule of the hold by urgency judges the session by (ADR-1148
+    section 1): the organization whose subscriptions serve it (`Reader.org`) - and for a session of an admin's private
+    organization (`Reader.admin`, ADR-1907) whose order names a subscription of an organization it is served for, that
+    organization, so the session is held and released by the same figure as a session of that organization on the same
+    subscription. A record released for the session's own organization stays its own; else the first of the
+    organizations it is served for that releases the record (by ID); a record none of them releases any more - a
+    release withdrawn and committed between the walk and this read - is the session's own. A token file: the session's
+    own organization when the platform log grants it the operator's subscriptions, else the first granted one - the
+    walk offers a token file only while one of them is granted, by the same verified state (`_files`, `Scope.platform`
+    is `Facts.platform`). Without `Reader.admin` (every other session, and every session while the switch
+    `admin_private_accesses` is off) nothing is read."""
+    if not reader.admin or _further(facts) or order.key is None or order.source not in (SHARED, FILE):
+        # a further family's session is judged by no figure of the first program's subscriptions (`_subject`), also not
+        # on a record of the family an organization it is served for holds: nothing is read for it
+        return reader.org
+    served = [reader.org, *reader.admin]
+    if order.source == FILE:
+        platform = facts.platform
+        granted = [org for org in served if platform is not None and platform.operator_subscribed(str(org))]
+        assert granted  # `_files` offers a token file only while one of them is granted, by the same verified state
+        return granted[0]
+    for release in released_in(connection, [str(org) for org in served], facts.platform):
+        if str(release.id) != order.key:
+            continue
+        named = release.orgs()
+        if str(reader.org) in named:
+            return reader.org
+        return UUID(named[0])
+    return reader.org
+
+
 def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
     connection: Connection,
     facts: Facts,
@@ -2182,14 +2596,18 @@ def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
     (`Reader.model`, as `Scope.family` ranks the candidates); it reads nothing. `hosted` is the hosted orchestrator an
     organization's subscriptions serve (`pool_org`); whether it is the hosted orchestrator without one is asked by the
     rule itself, only for a session it would otherwise hold (`_over`). `raised_from`: the urgency before the raise this
-    decision is made for (ADR-1148 section 3 point 3), None for every other look."""
-    del connection  # the session's rights profile is read by the rule only where it matters (`_over`)
+    decision is made for (ADR-1148 section 3 point 3), None for every other look. For a session of an admin's private
+    organization the organization whose figure judges it is the one whose subscription its order names (`figure_org`,
+    `Subject.figure_org`, ADR-1907) - the only case that reads something; its hold stays the session's organization's
+    (`Subject.org`, the row of `hub.urgency_hold`), as every hold."""
     assert facts.task is not None  # `SESSION` joins the task
     model = reader.model()
+    judged = figure_org(connection, facts, reader, order)
     return urgency.Subject(
         session=facts.session,
         task=facts.task,
         org=reader.org,
+        figure_org=None if judged == reader.org else judged,
         depth=facts.depth,
         hosted=hosted is not None,
         obeys=facts.obeys,
@@ -2289,6 +2707,7 @@ def _judge(
         waits=runs is not None and runs[3] is not None,
         locked=locked,
         gateway=_gateway(connection, facts),
+        admin=() if hosted is not None else admin_served(connection, facts),
     )
     fixed = _fixed(facts)
     walked = fixed or _program_order(connection, facts, reader) or _walked(connection, facts, reader, hosted, runs)
@@ -2340,11 +2759,18 @@ def _fixed(facts: Facts) -> Order | None:
     program, for the relayed family (`google`) `credential` while its owner holds no usable record of the pinned kind
     (`Facts.relay_record`), `relay` while no relay serves it (`Facts.relay_served`), else the relay order
     (`_pinned_order`): the relay is the only access such a session ever gets, never a record a runner could open. None
-    for every other session: the own step of the second program (`_program_order`) or the walk decides."""
+    for every other session: the own step of the second program (`_program_order`) or the walk decides.
+
+    Once the task has read production logs a relayed family - outside the permitted provider families
+    (`combinations.LOG_PROVIDERS`) - gets no access at all, whatever its record and relay (`_logs_bar`, ADR-775 section
+    3 as amended on 2026-12-23): no access with `model_quota_exhausted`, as every step the logs bar (`order_of` with
+    `Outcome.logs`, `_program_order`); the hub fails closed itself and leaves it to no runner's check."""
     if facts.unavailable is not None:
         return Order(reason=combinations.UNAVAILABLE, detail=facts.unavailable)
     if facts.pinned is None or not facts.pinned.relayed:
         return None
+    if _logs_bar(facts):
+        return Order(reason=QUOTA)
     if not facts.relay_record:
         return Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)
     if not facts.relay_served:
@@ -2355,35 +2781,57 @@ def _fixed(facts: Facts) -> Order | None:
 
 
 def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Order | None:
-    """The order of a session pinned to the second agent program's family (module docstring): the organization's
-    record of the pinned subscription kind first (`org_program_step`, ADR-1882 as amended on 2026-12-21; free: the
-    order `SHARED` with the record's ID), and only when it is missing, not usable, used up or refused the one own step
-    (`program_step`) taken like the first program's own step - free: the pinned kind from the own record (`OWN`).
-    Not usable on the device, or used up: a wait until it is tried again or released (a child session as on a used-up
-    access), the earliest of both records; refused by its provider: no access for any session, as `walk` (the
-    decision keeps the order of a session that runs on it, `_holds`); neither record, or nothing to wait for:
-    `combination_unavailable` with the detail `credential` (`_pinned_order`). No relay, executor or other kind or
-    family is a condition or a fallback. None for every other session.
+    """The order of a session pinned to the second agent program's family (module docstring): the records of the
+    pinned subscription kind that organizations hold first, in their order (`org_program_steps`) - the session's own
+    organization's (`org_program_step`, ADR-1882 as amended on 2026-12-21), then, for a session of an admin's private
+    organization, the record of each organization it is served for (`admin_program_steps`, ADR-1907, by organization
+    ID) - and the first free one is taken (the order `SHARED` with the record's ID); the records after it are not read.
+    Each such record is released by the one rule of the organizations' subscriptions (`released_owners`: the session's
+    device holds its organization's credential key; `org_released`, `_admin_released`), else it is not usable until
+    `RECHECK`, and is
+    judged by its limits under the record's ID and its newest reading (`_subscription_step`). Only when none of them is
+    free is the one own step (`program_step`) taken like the first program's own step - free: the pinned kind from the
+    own record (`OWN`). Not usable on the device, or used up: a wait until it is tried again or released (a child
+    session as on a used-up access), the earliest of all records read; refused by its provider: no access for any
+    session, as `walk` (the decision keeps the order of a session that runs on it, `_holds`); no record, or nothing to
+    wait for: `combination_unavailable` with the detail `credential` (`_pinned_order`). No other kind or family is a
+    fallback. None for every other session.
 
-    **Production logs stay with Anthropic** (ADR-775 section 3, the rule `walk` applies to the first program's steps):
-    the family is outside Anthropic, so once the session's task has read production logs (`Facts.logs`) its step is
-    left out whatever its record says - fail closed, before any record is read - and, nothing else being left, the
-    session gets no access with `model_quota_exhausted` (`order_of` with `Outcome.logs`), as a first-program session
-    whose only serving step is outside Anthropic."""
+    **Production logs stay with the permitted provider families** (ADR-775 section 3 as amended on 2026-12-23, the rule
+    `walk` applies to the first program's steps): the second program's family `openai` is one of them
+    (`combinations.LOG_PROVIDERS`), so a task that has read production logs walks these steps exactly as before the
+    read: the first and the second agent program's provider families are treated alike. A pinned family
+    outside the list (`_logs_bar`) is left out once the
+    task has read them, whatever its record says - fail closed, before any record is read - and, nothing else being
+    left, the session gets no access with `model_quota_exhausted` (`order_of` with `Outcome.logs`), as a first-program
+    session whose only serving step is DFX access."""
     pinned = facts.pinned
     if pinned is None or not pinned.further or pinned.relayed:
         return None
     out = Outcome()
-    if facts.logs:
+    if _logs_bar(facts):
         out.logs = True  # the pinned step would serve the session: marked, never taken (`walk`)
         return _pinned_order(facts, order_of(out, depth=facts.depth, credit_exhausted=False))
     # the organization's subscription of the family first (ADR-1882 as amended on 2026-12-21, `org_program_step`):
     # held like its Claude subscriptions, it serves every session of the organization; the owner's own record of the
-    # same family and model only when it is missing, not usable or used up - never another model or family
-    held = org_program_step(connection, facts)
-    reader.program[ORG_PROGRAM] = held
-    if held is not None and held.state not in (MISSING, REFUSED):
-        _take(out, OPERATOR, held)
+    # same family and model only when it is missing, not usable or used up - never another model or family. A session
+    # of an admin's private organization takes, after its own organization's record, those of the organizations it is
+    # served for (ADR-1907, `Reader.admin`), in their order, the first free one - no record after it is read; without a
+    # free one the waits of all of them count as their releases
+    steps = org_program_steps(connection, facts, reader.admin, reader)
+    read: list[Step] = []
+    free = None
+    for step in steps:
+        reader.org_program[str(step.key)] = step
+        read.append(step)
+        if step.state == FREE:
+            free = step
+            break
+    reader.org_program_rest = steps
+    reader.program[ORG_PROGRAM] = free or (read[0] if read else None)
+    for step in [free] if free is not None else read:
+        if step.state not in (MISSING, REFUSED):
+            _take(out, OPERATOR, step)
     if out.found is None:
         found = program_step(connection, facts)
         reader.program[OWN_PROGRAM] = found
@@ -2393,6 +2841,15 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Orde
         if found.state not in (MISSING, REFUSED):
             _take(out, pinned.kind, found)
     return _pinned_order(facts, order_of(out, depth=facts.depth, credit_exhausted=False))
+
+
+def _logs_bar(facts: Facts) -> bool:
+    """The session's task has read production logs (`Facts.logs`) and its pinned combination lies outside the permitted
+    provider families (`combinations.logs_permitted`; no pin: the walk's own rule, `walk` with `logs`): its pinned
+    step is left out, fail closed (ADR-775 section 3 as amended on 2026-12-23). False for the second program's
+    family `openai`: its sessions are treated exactly like the first program's."""
+    pinned = facts.pinned
+    return facts.logs and (pinned is None or not combinations.logs_permitted(pinned.family, pinned.kind))
 
 
 def _walked(
@@ -2567,12 +3024,15 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
     held then): its own step is its only access left, the stored record ends the block (`limits.renewed` with the
     family), and the second program's credentials work exactly like the first program's (ADR-818 section 6). A refusal
     of the runner (`UNUSABLE`) or a used-up record is no such case, and neither is a task that has read production
-    logs: its pinned step is left out, fail closed (ADR-775 section 3, `_program_order`).
+    logs while its pinned family is outside the permitted provider families: its pinned step is left out, fail closed
+    (ADR-775 section 3 as amended on 2026-12-23, `_logs_bar`).
 
     The organization's subscription of such a family (ADR-1882 as amended on 2026-12-21, `org_program_step`) is held
     by the same rule: a session on it (`subscription`, `shared` with the record's ID) keeps its order while its provider
     refuses exactly that record (`org_program_step` `REFUSED` with the same key) and the owner's own record gives no
-    free access - the renewed record ends the block as for the own one."""
+    free access - the renewed record ends the block as for the own one. For a session of an admin's private
+    organization the record may be one of an organization it is served for (`org_program_steps`, ADR-1907), held by
+    the same rule."""
     if order.kind is not None:
         return False
     if (current[0], current[1]) == ("subscription", SHARED):
@@ -2582,7 +3042,7 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
         return False
     pinned = reader.facts.pinned
     if pinned is not None and pinned.further:
-        if pinned.relayed or pinned.kind != "subscription" or reader.facts.logs:
+        if pinned.relayed or pinned.kind != "subscription" or _logs_bar(reader.facts):
             return False
         return program_step(reader.connection, reader.facts).state == REFUSED
     return reader.look("subscription").state == REFUSED
@@ -2590,14 +3050,18 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
 
 def _holds_organization(current: Sequence[Any], reader: Reader) -> bool:
     """`_holds` of a current order on the organization's subscription of a further family: only for a session pinned to
-    that family's subscription (not relayed) whose task has not read production logs, while the provider refuses the
-    very record of the order and the owner's own record is not free (ADR-081 section 4 point 7, ADR-818 section 6)."""
+    that family's subscription (not relayed) that production logs do not bar (`_logs_bar`), while the provider refuses
+    the very record of the order and the owner's own record is not free (ADR-081 section 4 point 7, ADR-818 section
+    6)."""
     facts = reader.facts
     pinned = facts.pinned
-    if pinned is None or not pinned.further or pinned.relayed or pinned.kind != "subscription" or facts.logs:
+    if pinned is None or not pinned.further or pinned.relayed or pinned.kind != "subscription" or _logs_bar(facts):
         return False
-    held = org_program_step(reader.connection, facts)
-    if held is None or held.state != REFUSED or held.key != current[2]:
+    # the step of the very record of the order: the organization's own, or for an admin's private organization one of
+    # an organization it is served for (`org_program_steps`, ADR-1907)
+    steps = org_program_steps(reader.connection, facts, reader.admin)
+    held = next((step for step in steps if step.key == current[2]), None)
+    if held is None or held.state != REFUSED:
         return False
     return program_step(reader.connection, facts).state != FREE
 

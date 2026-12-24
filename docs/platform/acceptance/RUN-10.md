@@ -19,8 +19,9 @@
     `repo_not_accessible`, `upstream_error` pre-checks; `size_exceeded` (archive and re-packed tar); unsafe archives
     (`..`, absolute → `path_invalid`, garbage → `upstream_error`); guest unreachable (retried 3 times, retryable),
     ended session, odd answer; session without VM; scratch removed; sweep of old scratch directories;
-  - commit: exact sequence `GET /repos/{r}`, `GET …/git/ref/heads/{b}`, `GET …/git/commits/{parent}`,
-    `GET …/git/trees/{tree}?recursive=1`, `POST …/git/blobs` per changed file, `POST …/git/trees`,
+  - commit: exact sequence `GET …/git/ref/heads/{b}`,
+    `GET …/git/trees/{parent}?recursive=1`,
+    `POST …/git/trees`,
     `POST …/git/commits`; no ref update; parent from the branch or from the session's checkout; GitHub's tree equals the
     local one (the commit's files in the double are compared); executable bit and link kept; `paths`; deletions;
     dedupe tags equal for the same snapshot and different after a change; `tree_mismatch` (double fault, and a blob
@@ -29,6 +30,13 @@
     limits (changes, file, total); `path_invalid`; truncated parent listing; export too large, unreachable or not
     matching its manifest; missing pipeline or VM; revoked token and unusable credential (`github_not_connected`);
     snapshot missing or altered at execution; every way an export can differ from its manifest (17 cases);
+    - The sequence follows a checkout whose answer of `GET /repos/{r}` is still kept, so the pre-check sends no read of the repository itself (ADR-798).
+    - `POST …/git/trees` carries every changed UTF-8 text without a NUL byte inline (ADR-798).
+    - A file that is no such text or beyond the inline room is one `POST …/git/blobs` before the tree, each content once.
+    - A tree GitHub refuses (not for a moment) or builds otherwise with inline texts is followed by one `POST …/git/blobs` for each distinct inline content not already posted, then a second `POST …/git/trees`.
+  - commit: the parent's tree and files come from that one listing of the parent commit, its tree built from the listed entries (ADR-2032);
+  - commit: the answer counts only when its entries make a tree, every subtree as listed (`gitobj.listing_root`), and its `sha` names the commit or that tree, else `upstream_error` before anything is written, also for an empty commit;
+  - commit: a listing with an entry that names no git mode or not the type its mode demands, or without a boolean `truncated`, is `upstream_error` before anything is written (`gitobj.flatten`, `merge_base.listed_entries`);
   - push: new branch (`POST …/git/refs`), fast-forward (`GET …/compare/{head}...{sha}` then `PATCH` with
     `force:false`), identical branch (no write), backwards and diverged (`non_fast_forward`), a commit of no
     `github.commit` of the task (`not_found`), protected branch; lost races on create and update settled by reading the
