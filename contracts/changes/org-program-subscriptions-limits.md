@@ -13,7 +13,8 @@ The primary record of the second program is not counted, and a person's limit is
 - `subscription_transfer_item.further_kind` (hub migration `20261224204425_transfer_item_program`) is no part of an answer, and neither is `org_rotation_record` (`20261224204426_org_rotation_record`), the table of the uploaded records.
 
 Roll-out: the hub first, then the agent tool and the web client; the switch `org_program_subscriptions` goes on in `stg` and `prd` only after both.
-It also waits until the rotation in parts is in `develop` and a run with 422 records shows the rotation and the list right after a restart within 100 ms (ADR-1882, point "The switch"); before, they took up to 117.9 and 125.7 ms (tr-935344490aab).
+It also waits until #2714, the rotation in parts, is in `develop` and a run with 422 records shows the rotation and the list right after a restart within 100 ms (ADR-1882, point "The switch").
+Wherever the switch is on, an organization can reach that volume, and until #2714 is in, the rotation (up to 117.9 ms) and the list right after a restart (up to 125.7 ms, test run tr-935344490aab) can exceed 100 ms there.
 
 - An older agent tool rotates an organization with at most 222 records as before.
   With more, its own contract check refuses the body, and a client without that check gets `size_exceeded` `rotation_in_parts`: update the agent tool.

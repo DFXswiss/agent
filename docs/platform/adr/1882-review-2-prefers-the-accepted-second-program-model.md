@@ -543,8 +543,9 @@ These points bind the changes that build the rest; "Not built" below names what 
 2. **The switch.**
    The switch `org_program_subscriptions` is asked only where a further record is created: the browser's `PUT`, the device's `PUT` and a `program.login` for a new record.
    A stored record is read, written and removed whatever it says, and a removal is possible even while `multi_agent` is off.
-   It goes on in no further environment before two things hold: the rotation in parts and the checks before the first request ("Built: a limit per program" points 5 and 6) are in `develop`, and a run with both programs full shows both requests within 100 ms.
-   With 422 records the rotation in one request took up to 117.9 ms and the list right after a restart up to 125.7 ms (test run tr-935344490aab).
+   Wherever the switch is on, an organization can reach 422 records.
+   At that volume the rotation in one request took up to 117.9 ms and the list right after a restart up to 125.7 ms (test run tr-935344490aab), until #2714 is in: the rotation in parts and the checks before the first request ("Built: a limit per program" points 5 and 6).
+   So the switch goes on in no staging or production environment before #2714 is in `develop` and a run proves both requests within 100 ms with both programs full.
    Where the switch was never on, an organization holds at most 222 records: 200 of the first program, 20 company GitHub records, the primary record of the second program and the KAS login.
    So the volume of those figures cannot occur there; switching it off again removes no stored record.
 3. **The list.**

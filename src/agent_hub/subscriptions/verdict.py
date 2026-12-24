@@ -260,8 +260,8 @@ def _keep(found: bytes, epoch: Any) -> None:
 
 def keep(header_text: str, ct: bytes, sig: bytes, key: bytes, epoch: object) -> None:
     """Keep the check a write made itself of the record it stores: its signature verified under `key` and its header
-    names `epoch`. The caller checked exactly these bytes with `agent_hub.crypto.signed.verify`, whose signature covers
-    the canonical header (`header_text`) and `ct`, so `_signed_epoch` of the stored bytes gives the same answer
+    names `epoch`. The caller checked exactly these bytes with `agent_hub.credentials.records._checked`, whose signature
+    covers the canonical header (`header_text`) and `ct`, so `_signed_epoch` of the stored bytes gives the same answer
     (`tests/platform/hub/models/test_access_signatures.py`) and need not make the check a second time. Until #2675 a
     worker made it again for every written record; in the rotation of an organization's key, with every record in one
     request (`agent_hub.subscriptions.orgowned.rotate_org`), that second round ran beside the request's end."""

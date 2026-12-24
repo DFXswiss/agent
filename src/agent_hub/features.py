@@ -282,12 +282,13 @@ of 2026-12-24). It guards the creation alone: off, no route stores a new further
 `PUT` of a record by its ID and a `program.login` for a new one refuse it -, while the records stored before are listed,
 renamed, logged in again, renewed, logged out and removed, and the primary record is created as before. It goes on only
 once every device that holds an organization's credential key announces `model.program_records`
-(`agent_hub.device.features.PROGRAM_RECORDS`): an older runner opens the primary record alone. And it goes on in no
-further environment before the rotation of an organization's key in parts and the signature checks before the first
-request (ADR-1882, "Built: a limit per program" points 5 and 6) are in develop and both requests are proven within
-100 ms with both programs full: with 422 records the rotation in one request took up to 117.9 ms and the list right
-after a restart up to 125.7 ms (test run tr-935344490aab). Where it was never on, an organization holds at most 222
-records, so that volume cannot occur. No route is behind it."""
+(`agent_hub.device.features.PROGRAM_RECORDS`): an older runner opens the primary record alone. Wherever it
+is on, an organization can reach 422 records, at which the rotation of its key in one request took up to 117.9 ms and
+the list right after a restart up to 125.7 ms (test run tr-935344490aab), until #2714 is in: the rotation in parts and
+the signature checks before the first request (ADR-1882, "Built: a limit per program" points 5 and 6). So it goes on in
+no staging or production environment before #2714 is in develop and both requests are proven within 100 ms with both
+programs full. Where it was never on, an organization holds at most 222 records, so that volume cannot occur. No route
+is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
 """The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
 column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and
