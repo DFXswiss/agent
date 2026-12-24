@@ -3253,6 +3253,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["event", "pull", "state", "reason", "count"],
     },
+    "pr.release_exception": {
+        "properties": {
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "count": [{"type": "integer", "minimum": 1, "maximum": 50}],
+            "checks": [{"type": "string", "minLength": 4, "maxLength": 256}],
+            "part": [{"type": "integer", "minimum": 1, "maximum": 50}],
+            "parts": [{"type": "integer", "minimum": 1, "maximum": 50}],
+            "role": [{"type": "string", "enum": ["admin"]}],
+            "rules_read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["pull", "head", "count", "checks", "part", "parts", "role", "rules_read_at"],
+    },
     "pr.same": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -3742,6 +3763,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.pr_link": {"properties": {}, "required": []},
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.release_approvals": {"properties": {}, "required": []},
+    "read.workgroup.release_overview": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
     "relay_grant.put": {

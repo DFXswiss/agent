@@ -158,8 +158,8 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
   A review GitHub named as made is never written again and stays `given`, also when the release ends, its text expires or the hub refuses the question afterwards.
   A review of an account that may not push to the repository does not count at GitHub; the facts show it, and the request ends `review_no_access`.
   The hub keeps no list of who may push, so such an account's review is written once before that is known.
-- The review depends only on the verified passkey approval of exactly that head: neither the hub nor the central executor asks for green checks before it, and it never replaces a check.
-  Whether checks hold the release is decided by the hub's merge assessment, not by the review.
+- The review depends only on the verified passkey approval of exactly that head: the central executor asks for no green checks before it, and it never replaces a check.
+  Whether checks hold the release is decided by the hub's merge assessment, before the approval (section 12) and at the merge, not by the review.
   No ruleset is bypassed or loosened for it, and no App gets a bypass.
 - The central executor cannot see the target's allowlist; the hub checked the key against it before it released the request, and the merge executor and the target check it again.
 - The hub cannot open the central executor's answer, so that executor posts the outcome beside it as one code (`given`, or why it wrote none); the hub keeps it in `hub.release_review` and reads the pull request's facts anew after `given`.
@@ -170,14 +170,16 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
   It waits also when the approval ordered no review, and when nothing fails while the facts count no approval, since the assessment does not count GitHub approvals where the workgroup asks for none.
 - GitHub answers `blocked` for a missing review as for every other unmet rule of the base, and the hub reads that as not mergeable.
   For the release pull request alone the build of its facts keeps beside it why (`review_hold`, `agent_hub.automerge.release_hold`): `review` when GitHub computed a merge without a conflict, every rule of `main` is of a type the hub knows and fewer approvals count than they require; `settling` while GitHub still computes or, for 2 minutes, has not taken a new approval into account.
-  Only then `not_mergeable` counts as the missing approval; the wait covers nothing else, so a conflict, a missing, pending or red required check, an unknown rule and every other protection are left to the assessment, which refuses them, and other merge requests are judged as before.
+  Only then `not_mergeable` counts as the missing approval; the wait covers nothing else, so a conflict, a missing, pending or red check that is not excepted (section 12), an unknown rule and every other protection are left to the assessment, which refuses them, and other merge requests are judged as before.
   A rule of `main` whose type the hub does not know keeps `review_hold` as `rule_` and the type; the refused request has that as its reason, and the page names the type.
 - A definite failure of the review ends the request with its reason (`review_not_connected`, `review_no_access`, `review_refused`, `review_stale`, `review_invalid`, `review_unreachable`, `review_facts_missing`), and the page says in one sentence what the person does.
   A request that ended without an outcome (`review_unanswered`) is not definite: the wait goes on, and an approval a person gives at GitHub by hand counts.
-- A merge request that was refused only for want of the GitHub approval does not use the release request up, which would leave the person without a way on until the text expires.
-  While the text is valid and nothing moved, the person approves the same request again on the page with one new gesture; a key that approved it already may do so, and its stored approval still counts once.
+- A merge request that was refused for want of the GitHub approval does not use the release request up, which would leave the person without a way on until the text expires.
+  The same holds when the head did not pass the merge assessment (`assessment_failed`, `checks_not_green`): a check that failed, is missing or runs, an exception that no longer holds, or GitHub's own word on the merge (section 12).
+  Each of these can turn on the same head, for example by a check that ran again.
+  While the text is valid and nothing moved, the person approves the same request again on the page with one new gesture, and only what the page offers at that moment passes; a key that approved it already may do so, and its stored approval still counts once.
   The new gesture is kept in the append-only `hub.release_approval_again`, which nothing counts, so the same call after a lost reply gets the stored state and not `key_used`.
-  That approval orders a new merge request and a new review; every other end of the merge request stays final, and sections 4 and 5 hold otherwise.
+  That approval orders a new merge request and a new review; every other end of the merge request, such as a refusal of the write by GitHub, stays final, and sections 4 and 5 hold otherwise.
 - While no central executor is online, or the page cannot read whether one is, the approval orders the merge without the request, and the page asks the person in one sentence to approve at GitHub; the merge waits for that approval as above.
 - A required status check that only the App of DFX Agent may set could be added later; it may only be added beside the existing protections, never replace one, and is no part of this decision.
 
@@ -312,6 +314,70 @@ A lasting record of that end needs a change of the target's gate, tracked in its
 
 The steps are a report for people; neither the hub nor the page decides anything from them.
 
+### 12. The overview before the click, its lock and an exception for checks that did not pass
+
+Amended on 2026-12-24 by the owner's decision on releasing with red checks: what a person can do on the platform is what they could do on GitHub, neither stricter nor looser.
+A person may release with checks that did not pass where a GitHub admin could merge the pull request with them, and only when the person is registered as an admin on the platform.
+
+- The release pull request's page shows before the click, for exactly its current head and the head of `main`:
+  - the pull requests the release contains, by number and title, and the commit;
+  - the checks of the head by name with their state and a link to GitHub's page of the run;
+  - the migrations `main` does not have yet, by series, and the feature switches whose production value goes on.
+- The job `release.overview` reads the pull requests, migrations and switches from GitHub once per such pair and keeps numbers and names only (`hub.release_overview`), never a file's text; titles are those the hub keeps of its pull requests.
+- `GET /v1/workgroups/{wg}/release-overview` answers from the hub's own tables with the head the facts belong to and the time they were read; facts of another head or base are never answered.
+- One function of the hub decides whether the release takes an approval and names exactly one reason (`agent_hub.release.overview`); the page shows it in one sentence and locks the button.
+- `POST .../release-approvals` asks the same function before it verifies the signature, so the page is never the only guard.
+- What the page alone knows comes on top of it there: no approval key, no target, no proposal, an expired or another commit's proposal.
+- The checks are judged as the merge executor judges them: the hub's merge assessment of the kept facts of exactly this head (ADR-1688).
+- The merge constraints of the workgroup that releases (ADR-1316 D-7) are judged there too, by the executor's own function (`agent_hub.mergepolicy.constraints`), so no approval is offered that the executor then refuses for them.
+  No exception lifts them; only the workgroup's own criterion on the checks gives way to one, as at the executor.
+  Its criterion on approvals at GitHub holds no approval, since the approval gives one; the merge waits for it as for the review `main` asks for (section 7).
+  A workgroup without valid kept constraints releases nothing (`merge_criteria`), as it merges nothing.
+- An exception for checks that did not pass: when nothing but checks that failed, are missing or still run holds the release, an admin may release anyway.
+  - The page names each of these checks with its state; the admin ticks one box, and the approval carries the names and the states the page showed.
+  - An admin is a person with the active role `admin` of the organization the release's workgroup belongs to, which another admin sets explicitly in the signed membership log.
+    No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else sees no box, and the hub refuses with `exception_not_admin`.
+  - The hub accepts the exception only with the verified approval of section 4 in the same transaction, and only when the list names every check it holds as failed, missing or running for exactly this head; every approval of one release must except the same checks.
+    A named check that passed meanwhile needs no exception and is not stored.
+    A skipped check is named only where no other check is open, because GitHub takes it as passed.
+  - The person decides on what the page showed, so the state counts too, in the order failed, missing, running, skipped, passed.
+    A check that is in a worse state than the person saw, such as a running one that failed since, is not excepted; one that got better, such as a failed one that runs again or passed, stays excepted.
+  - A check is named with its workflow (`platform / unit`).
+    A name without a workflow covers a check of any workflow only while it was excepted as `missing`, because GitHub knows a check that never ran by no other name.
+  - The hub's own status `agent/hub` explains the head and is not judged, unless GitHub requires it on `main`: then the page names it like every other check.
+  - What the hub cannot name one by one (`checks_unclear`), checks it has not read (`checks_unread`) and every blocker that is no check are never excepted.
+    So a failure in the kept facts that no failed check of the head explains stays `checks_unclear`, also for the moment in which the only failed check runs again.
+  - It keeps the exception append-only (`hub.release_exception`) and writes the audit row `pr.release_exception`: who, when, the head, the checks with their states, the role and the time of the read of GitHub's rules that justified it.
+  - The executor lets the checks pass only for a merge request of origin `release` into `main` of DFXswiss/agent, only for exactly that head and only while every failed, missing or running check is one of the named ones in no worse state.
+  - An exception lifts only checks: while the approving review is missing the merge waits for it (section 7), and the exception is judged anew at every look and right before the write.
+  - An exception belongs to the approval it was given with.
+    An approval given again after a refusal brings its own or none, and only the newest approval of a key counts.
+  - A release that excepts nothing also meets the workgroup's own merge criterion on the checks, like every other merge request.
+  - It asks again right before its write: a further check that failed, is missing or runs, one that got worse, a new head, an approver who is no admin any more, a check GitHub requires by then, and rules that no longer read refuse the merge.
+- For the release pull request alone the hub keeps GitHub's two answers on the merge apart: whether there is a conflict (`mergeable`) and its word (`mergeable_state`).
+  The page, the approval route and the executor name the true reason (`agent_hub.release.merge_word`); auto-merge and every other pull request still ask for `clean`.
+  - `clean` and `unstable` hold nothing: `unstable` says that a check GitHub does not require did not pass, and the checks are judged as above.
+  - A conflict is `not_mergeable`; no computed answer or a word the hub does not know is `github_unclear`; a head GitHub wants brought up to date with `main` is `github_behind`.
+  - `blocked` is never called a conflict: the hub names a missing approving review (`review_missing`) or a check GitHub requires (`github_requires_checks`), and where it can prove neither `github_blocked`.
+  - `review_missing` counts the approving reviews of exactly the head by people who may write the repository against the number the rulesets of `main` ask for.
+    The one source of it is the fact `review_hold` of section 7, also while GitHub has not taken a new approval into account.
+    The App cannot read the number a classic branch protection asks for, so a missing review of that kind is `github_blocked`.
+  - `review_missing` locks neither the page nor the approval: the approval gives the review itself, and the merge waits for it.
+    An approval without a sealed review is taken as section 7 says, and the merge waits for a review given by hand.
+  - No exception lifts any of these reasons; every other one locks the approval.
+- Which checks GitHub itself requires on `main` is a fact the hub reads in the background, no assumption: the job `release.overview` reads all rules of the rulesets for the branch and the classic branch protection every pass and keeps the names with the time of the read (`hub.release_overview`).
+  - A check that did not pass and that GitHub requires takes no exception (`github_requires_checks`, with its name); GitHub takes a skipped one as passed, and so does the hub.
+  - Without a read of the last three minutes, the limit of the other release facts, no exception holds (`github_rules_unread`); an answer that does not say what the classic protection requires counts as no read.
+- One exception names at most 50 failed, missing or running checks: a head with more is `checks_unclear` and takes none, where GitHub sets no such number.
+  Skipped checks do not count toward the 50, except where nothing but skipped checks is open.
+- One more limit remains against GitHub: there an actor on the bypass list of a ruleset can merge past a required check.
+  - The hub's App is on no such list, so GitHub would refuse its write, and the App cannot read the list without an administration permission it does not have.
+  - The platform therefore refuses there and says so; it builds no bypass and asks for no further permission, and such a merge stays a person's act on GitHub's page.
+  - Rules of another kind, for example a required workflow or deployment, name no check: the hub does not judge them, and GitHub refuses the write while one is not met.
+- No other rule is ever excepted and no rule of GitHub is bypassed: section 7 holds.
+- The passkey signs the release text alone, not the list: the list is bound to the approval by the hub's transaction and its audit row, and the receiving device does not see it.
+- The merge policy accepts an ordered release as the person's act its approval is: a request of origin `release` passes the rule that only a person merges into `main`, in the stage of releases and nowhere else.
+
 ### 13. The canary task of a rollout
 
 A rollout that runs without a person needs a proof that a device works after its update, not only that its runner names the new release ([ADR-075 addendum 12](075-resource-choice.md)).
@@ -372,6 +438,7 @@ The hub starts none by itself: without a person's counting approval of the reque
 - A person who holds a release grant releases production of DFXswiss/agent with one confirmation on the release pull request; that approval also gives the person's GitHub review.
 - A release grant alone, an expired, stale or replayed approval, and any automatic path never merge `main`.
 - A merge that does not produce exactly the approved parents and tree never deploys.
+- An admin of the organization can release with checks that did not pass, but only with named ones GitHub does not require and never unnoticed: the names stay in the audit log.
 - The target keeps its own trust: its allowlist, its own fetch of `main` and its own verification decide.
 
 ## Alternatives considered

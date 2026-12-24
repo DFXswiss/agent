@@ -391,7 +391,8 @@ def _one(
     # ADR-940 section 5: a monitor's session only where its check's key epochs are held, as `load.decide` judges a new
     # main session (ADR-2431: the sessions a request leaves for this worker keep its rule)
     keyed = load.with_monitor_keys(connection, running, wg, task_id)
-    pick, preferred = load.pinned(keyed, load.task_pin(connection, task_id))
+    pin = load.preference(connection, task_id, load.task_pin(connection, task_id), task.owner_id, now)
+    pick, preferred = load.pinned(keyed, pin)
     # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device it failed on
     # (rule E-78 point 6, `health.avoided`)
     avoid = health.avoided(connection, session_id)

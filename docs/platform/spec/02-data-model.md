@@ -100,6 +100,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     restarted when the session comes back into `working` or `idle` from a pause; set whenever `vm_claim` is `missing`, kept when it becomes `lost`, cleared by `claimed`): the claim in the session's VM as its device last reported it (outbox item `orchestrator_claim`);
     a claim still `missing` 1800 s after `vm_claim_missing_since` while its session is `working` or `idle` becomes `lost` and revokes the agent (`orchestrator.RESTORE_BOUND_SECONDS`); a paused session's agent is never revoked by the bound
   - Notes: a confirmed or active row holds `bundle_ct` or `user_ct`; an own-identity row has `cert` and `gen` and no `bundle_ct`; `gen` counts per user (`max+1`), so an own-identity row is revoked (`unclaimed`), never deleted
+  - Partial index `agent_revoked_device` (`device_id`, `revoked_at`) WHERE `state` = 'revoked' AND `session_id` IS NOT NULL: the withdrawn session orchestrators of a device, by their revocation.
+    It serves `orchestrators` of the device state (`agent_hub.agents.orchestrator.pending`), which names the newest of them so the device deletes the state it keeps of them (ADR-940 §7); built concurrently, hub migration `20261224160720_agent_revoked_device`.
 - Table: `request_nonce`
   - Columns: (`key_id`,`nonce`) PK, `seen_at`
   - Notes: rows older than 600 s leave the table by the job `request_nonce.purge` (a reuse past the window replaces its row); from E-66 until decision B they moved to `request_nonce_removed` (§2.10); the replay check reads only this live table; columns `owner_kind` text NULL CHECK in (`device`,`user`,`session`,`hub`,`none`) and `owner_id` uuid NULL (`20261210092541_removed_archives`, backfilled;
@@ -1636,6 +1638,17 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `org_id` PK, `frozen` boolean, `set_by`, `set_at`
   - Notes: the emergency stop of every merge of an organization (ADR-1660 section 6, `agent_hub.merging.freeze`): a live merge manager of the organization (`merge_manager`) freezes and thaws, never a session; every member reads it.
     It holds no text; the row is overwritten, never deleted (rule E-66), every update kept in `row_history`
+- Table: `release_overview`
+  - Columns: (`org_id`, `number`) PK, `head_sha`, `base_sha` (40 lower-case hex), `contained` integer[] (the numbers of the pull requests, at most 1000, the newest first), `contained_total`,
+    `migrations` jsonb (an object: names by series), `switches` text[], `read_at` timestamptz (these seven all or none), `read_error` text NULL (1-64 of `[a-z0-9_]`) and `error_at` timestamptz NULL (both or neither),
+    `required` text[] NULL and `rules_read_at` timestamptz NULL (both or neither: the checks GitHub requires on `main`, `agent_hub.release.rules`), `rules_error` text NULL (as `read_error`) and `rules_error_at` timestamptz NULL (both or neither)
+  - Notes: what one release pull request `staging` -> `main` of `dfxswiss/agent` brings, for exactly one pair of its head and the head of `main` (ADR-1821 section 12, hub migration `20261224111936_release_page`, `agent_hub.release.overview`).
+    Numbers and names only, never a file's text; titles come from `core_pull`.
+    The job `release.overview` overwrites it, never deleted (rule E-66), every update but one of its times kept in `row_history`
+- Table: `release_exception` [AO]
+  - Columns: `id` PK, `approval_id` UNIQUE (the approval it was given with: a row of `release_approval`, or of `release_approval_again` for one given again), `release_id` → `release_request`, `org_id`, `wg_id`, `person_id`, `number` integer (> 0), `head` text (40 lower-case hex),
+    `checks` jsonb (an array of 1-50 `{name, state}`), `role` text (`admin`), `rules_read_at` timestamptz, `at`; index (`release_id`)
+  - Notes: the deliberate exception of an admin of the organization (`role`) for the checks of exactly `head` that did not pass and that GitHub did not require at the read `rules_read_at`, given with exactly one verified release approval and written in its transaction (ADR-1821 section 12, hub migration `20261224111936_release_page`, `agent_hub.release.exception`)
 - Table: `ci_start`
   - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps for the organization, listed and coordinated), `number` integer (> 0), `head_sha` text (40 or 64 lower-case hex), `checks` text[] (0-20 check names of `[a-z0-9][a-z0-9_-]{0,39}`, light or heavy, empty for every heavy check), `actor_id` (the member who asked),
     `state` (`open`, `taken`, `refused`), `reason` text NULL (`unknown_check`; exactly when `refused`), `created_at`, `ended_at` NULL and `device_id` uuid NULL (both exactly when ended: the device whose CI controller ended it);

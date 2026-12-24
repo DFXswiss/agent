@@ -83,6 +83,7 @@ Its amendment of 2026-12-24 (below) applies the same comparison to the launcher 
 2. The merge base is determined once, before the first of the three parts, and they share it.
    The one fetch of develop's history has a limit of 60 s; when it fails or the limit is over, all three parts run their checks.
    A part then compares two commits and needs no history, so a later fetch that makes the clone shallow again, as the UI tests do, changes no decision.
+   Changed by the amendment on runners of their own of [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md): no automatic job runs the launcher check any more, and the web checks and then the release build checks run in the part `web` on one runner, with one merge base for both.
 3. The web part also compares `.editorconfig` and `e2e/.editorconfig`, which Prettier would read from the parent directories; neither file exists today.
 4. A light test keeps the planned platform tests of `check` below a bound: the seconds of the listed files in `tests/platform/shard_seconds` are 304 today and at most 320.
 5. No limit changes: a feature pull request keeps 1, 7 and 2 minutes.

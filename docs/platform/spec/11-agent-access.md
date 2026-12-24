@@ -208,7 +208,8 @@ implementations check them.
   - Auth / right: device of the session (`device:session`)
   - Request → Response: → `{session_id,user_id,requested_at,requested,pairing}`; `user_id` = the task owner; `requested`: asked after the newest pairing of the session was registered and still allowed (draw and register keys); `pairing` = null or `{pairing_id,state,expires_at,handover:null|{ct,sig},claim}`;
     `claim`: the hub's stored measurement of the claim in the session's VM (`hub.agent.vm_claim`: `claimed`, `missing` - the hub orders the restore - or null while the device reported nothing; ADR-320 §4), which the Telegram channel needs before it answers a text "reconnecting" (ADR-706); read resource `device.orchestrator`.
-    `GET /v1/device/state` lists the same work as `orchestrators: [{session_id,step:"keys"|"handover"|"revoked"|"restore",pairing_id}]` (the reconcile of a missed hint; `revoked`: the newest pairing of the running session was revoked – replaced, disconnected, suspended or unfit – and the guest ends it and deletes its keys;
+    `GET /v1/device/state` lists the same work as `orchestrators: [{session_id,step:"keys"|"handover"|"revoked"|"restore",pairing_id}]` (the reconcile of a missed hint; `revoked`: a pairing of this device was revoked – replaced, disconnected, suspended, unfit or its session ended –, so the guest ends it and deletes its keys and the device deletes the state it keeps of it;
+    of the newest 200 of them those whose session runs or has ended, first in the list, and the newest pairing of a running session also behind 200 newer ones; a repeat changes nothing;
     `restore`: the device measured the active orchestrator's claim `missing` in the session's VM and keeps its state, which it puts into the VM, ADR-320 §4; every revocation of a session orchestrator also hints its device)
 - Endpoint: `POST /v1/agent-pairings/{id}/orchestrator-handover`
   - Auth / right: browser session of the task owner (`owner`); an agent `403 forbidden`
@@ -645,7 +646,8 @@ commands and options as `agent-platform <group> --help` lists them):
     A setup token names no account at the profile endpoint, so its record carries no address (`email` null): the web shows no address and no placeholder for it (an address is never taken from another record), and the tool's JSON shows `email` and `email_text` null
 - Command: `subscriptions list|add|login|rename|note|use|logout|remove`, `subscriptions add [--mailbox-host --mailbox-port --mailbox-user --mailbox-email --mailbox-password-stdin] [--org …] [--register-name --birth-date --consent …]`, `subscriptions add-many --file F|-`, `subscriptions mailbox --id (… | --clear | --check)`,
   `subscriptions mailbox --from-kas (--id | --all-missing) [--dry-run] [--org] [--device] [--wait]`, `subscriptions check --request [--out FILE] [--click X,Y | --relay]`, `subscriptions usage [--period five_hour|week|range] [--since] [--until] [--session] [--task]`, `subscriptions summary [--fable] [--sort name|least-free|usable-again]`,
-  `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`, `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
+  `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` (SUB-COURSE-PAGED: it follows the pages of the hub's course to the last and prints the course of every subscription then;
+  a course the hub starts again more than three times in a row ends as `hub_refused` with `course_changing`), `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
   ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions"),
   `subscriptions limits --id ID [--cursor C]` (SUB-LIMITS: the history of the limits of an own subscription as the hub names them, newest first, 50 a page, `next` the command of the next page)
   - Effect: further Claude subscriptions logged in on a platform device (ADR-090, ADR-092).
@@ -1554,8 +1556,10 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
    `missing`).
    The next main session of the same task and owner on the same device takes it over without a new approval
    (`agent.takeover`).
-   A parked one that is not taken over within 24 hours (`TAKEOVER_BOUND_SECONDS`) is revoked, and so is one on another
-   device, one the owner paired anew, and one whose task is closed after the park.
+   A parked one that is not taken over within 30 days (`TAKEOVER_BOUND_SECONDS`) is revoked, and so is one the owner
+   paired anew, and one whose task is closed or whose later main session a person stops, on any device.
+   Every placement of the next main session prefers the device that keeps the state; a session on another device
+   leaves the orchestrator parked there.
    The
    same revocation follows, in the transaction of the change, when the session stops fitting while it runs: another
    user becomes a member of the private organization (an org log append) or the device is decertified (a

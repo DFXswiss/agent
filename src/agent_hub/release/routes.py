@@ -3,11 +3,12 @@
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests` and `canary`,
   whether a canary task of the caller would have a model access (`canary.access`, section 13), so the page can say so
   before the approval.
+- `GET /v1/workgroups/{wg}/release-overview?repo=&number=` (`wg:read`): `overview.view`.
 - `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. An approval needs
   the person's authenticator, so no agent - local or hosted - can give one (`agents.scope`).
 
 Every route reads and writes the hub's own tables only (ADR-1191): the facts of GitHub come from the job
-`release.facts`.
+`release.facts` and `release.overview`.
 """
 
 from __future__ import annotations
@@ -24,13 +25,16 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
-from agent_hub.release import approvals, canary, gate
+from agent_hub.release import approvals, canary, exception, gate, overview
 from agent_hub.release.models import ApprovalBody
 from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 APPROVALS = "/v1/workgroups/{wg}/release-approvals"
+OVERVIEW = "/v1/workgroups/{wg}/release-overview"
+Repo = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
+Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
 
 
 def _list(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
@@ -48,10 +52,24 @@ async def get_release_approvals(
     context: Context,
     principal: CurrentPrincipal,
     wg: str,
-    repo: Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")],
-    number: Annotated[int, Query(ge=1, le=2_147_483_647)],
+    repo: Repo,
+    number: Number,
 ) -> dict[str, Any]:
     return await asyncio.to_thread(_list, context, cast(UUID, principal.principal_id), path_id(wg), repo, number)
+
+
+def _overview(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return overview.view(connection, user, wg, repo=repo, number=number, now=context.clock())
+
+
+@router.get(
+    OVERVIEW, auth="browser", right="wg:read", read_resource="workgroup.release_overview", feature=MERGE_REQUESTS
+)
+async def get_release_overview(
+    context: Context, principal: CurrentPrincipal, wg: str, repo: Repo, number: Number
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_overview, context, cast(UUID, principal.principal_id), path_id(wg), repo, number)
 
 
 def _approve(context: HubContext, principal: Principal, wg: UUID, body: ApprovalBody) -> dict[str, Any]:
@@ -62,6 +80,7 @@ def _approve(context: HubContext, principal: Principal, wg: UUID, body: Approval
         proposal_sig=body.proposal_sig,
         credential_id=body.credential_id,
         signature=body.signature,
+        exception=None if body.exception is None else exception.confirmed((c.name, c.state) for c in body.exception),
         review=body.review,
     )
     with context.pool.connection() as connection:

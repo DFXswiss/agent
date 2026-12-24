@@ -68,7 +68,9 @@ candidates while it is one (`Inputs.preferred`, `agent_hub.scheduler.core.choose
 VM that is no longer a live VM there counts as not chosen. Without a chosen device and while the switch `mac_booking` is
 on (the switches a caller passes, else those the app bound, `bind`), the device that steers the workgroup's booked
 dedicated Mac (ADR-1106, `agent_hub.macbooking.store.device_of_live`) is that preference, so the workgroup's sessions
-start where every one of them can take the Mac. Without any candidate the decision is
+start where every one of them can take the Mac. Before that, the device that keeps the state of the task's parked
+hosted orchestrator is the preference (`preference`, ADR-940 section 7), so the next main session takes it over
+without a new approval of the owner. Without any candidate the decision is
 `no_device`, or `platform_access_required` when the org has no access to the operator's devices and no device of its
 own.
 
@@ -950,6 +952,8 @@ def inputs(
     kept = with_runtime(connection, found, needed)
     if found and not kept:
         return Inputs([], None, needed)
+    if task is not None:
+        pin = preference(connection, task, pin, owner, now)
     booking_on = _bound["mac_booking"] if switches is None else switches.enabled(MAC_BOOKING)
     if pin is None and booking_on:
         # ADR-1106: while the workgroup books a dedicated Mac, its sessions start on the device that steers the box,
@@ -1076,6 +1080,21 @@ def task_pin(connection: Connection, task_id: UUID | str) -> Pin | None:
     if row is None or row[0] is None or row[2] is None or not is_admin(connection, row[2], OPERATOR_ROLES):
         return None
     return Pin(str(row[0]), None if row[1] is None else str(row[1]))
+
+
+def preference(
+    connection: Connection, task: UUID | str, pin: Pin | None, owner: UUID | str | None, now: datetime
+) -> Pin | None:
+    """The device a session of `task` prefers: the operator's choice `pin` when there is one, else the device that
+    keeps the sealed state of the task's parked hosted orchestrator (ADR-940 section 7, `agents.orchestrator` step 7):
+    only there the next main session is connected again without the owner. A preference like every chosen device,
+    never the only candidate (rule E-78 point 6)."""
+    if pin is not None or owner is None:
+        return pin
+    from agent_hub.agents import orchestrator  # noqa: PLC0415 - it reads the session modules, which place here
+
+    kept = orchestrator.parked_device(connection, UUID(str(task)), UUID(str(owner)), now)
+    return None if kept is None else Pin(str(kept), None)
 
 
 def decide(
