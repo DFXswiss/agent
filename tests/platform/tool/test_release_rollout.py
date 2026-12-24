@@ -1,7 +1,7 @@
 """`agent-platform release rollout` (ADR-1821 section 11, `agent_platform.release_rollout`) as its user runs it, through
 the tool against the hub double: the steps in the newest status the device signed, for the pull request's newest ordered
-release and the bound target only, what is ignored or answered as not readable, and every case shared with the web client
-(`contracts/release/rollout-status.json`)."""
+release and the bound target only, what is ignored or answered as not readable, and every case shared with the web
+client (`contracts/release/rollout-status.json`)."""
 
 from __future__ import annotations
 

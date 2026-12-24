@@ -116,7 +116,7 @@ def trusted_target(connection: Connection, wg: UUID, target: UUID) -> str | None
 
 def bound_target(connection: Connection, wg: UUID) -> UUID | None:
     """The one production target an operator bound on the hub's host, when it is live in `wg` with exactly the
-    configured device key (`trusted_target`); None otherwise - the trust holds one target, so there are never several."""
+    configured device key (`trusted_target`); None otherwise. The trust holds one target, so there are never several."""
     found = trust.current()
     if found is None or trusted_target(connection, wg, found.target) is not None:
         return None

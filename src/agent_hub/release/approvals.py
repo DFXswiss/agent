@@ -50,7 +50,8 @@ is `ordered`; with fewer it stays `open` and another allowlisted key may approve
 
 `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): the newest `SHOWN` requests of that pull request
 in the workgroup, newest first, and `target`, the production target an operator bound when it is live in this workgroup
-(`gate.bound_target`), else null: a client shows the rollout steps of no other target. Every route reads the hub's own tables only (ADR-1191).
+(`gate.bound_target`), else null: a client shows the rollout steps of no other target. Every route reads the hub's own
+tables only (ADR-1191).
 """
 
 from __future__ import annotations

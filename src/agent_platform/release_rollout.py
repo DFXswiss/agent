@@ -112,9 +112,8 @@ def _step(value: dict[str, Any]) -> dict[str, Any] | None:
     if not _is_device(value["device"]) or not _is_cause(value["cause"], state):
         return None
     # the end is written once it is known, and a reopen without a device says that none was paused
-    if step == "done" and state in ("running", "skipped"):
-        return None
-    if step == "reopen" and value["device"] is None and state not in ("running", "skipped"):
+    begun_or_none = state in ("running", "skipped")
+    if (step == "done" and begun_or_none) or (step == "reopen" and value["device"] is None and not begun_or_none):
         return None
     if not _is_span(value["started"], ended, state):
         return None
