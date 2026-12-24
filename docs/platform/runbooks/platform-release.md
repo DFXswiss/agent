@@ -61,6 +61,7 @@ production the operator decides the next attempt, and every attempt needs the ap
     A broken connection can give `failed owner` or `failed checksum` once, so the commit is tried again on the next run and marked only when the same `failed <step>` repeats (then an alert).
     Where to look: `failed checksum` (the image lacks an applied migration, or a name or checksum differs) and `failed files: <rule>: <file> ...` (the image's migration files; the line names the rule and every file that breaks it, both files of a duplicate number): the commit, fixed by a new commit, never on the host; `failed config`: a variable of the host, or the new image's libpq is too old;
     `failed owner`: the owner connection or role, the host or the database
+    The plan runs no migration, so a migration's own refusal (`failed migrate: <message>`, SQLSTATE `HM001`) shows only in the step that applies the migrations: its message names the tables and counts a person settles before the migration can run.
 - #: 3
   - Step: only with a pending migration: a restore point, the physical copy of the running database (ADR-618 section 1)
   - Red means: nothing changed; the commit is not marked.

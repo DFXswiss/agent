@@ -1,6 +1,5 @@
 """Jobs of the workflows area (ADR-027 section 4; ADR-906 section 1, work package WM-02): `workflows.moves` finishes
-the moves a change of configuration left to do; `workflows.topic_repair` repairs, once, what the previous hub code wrote
-across organizations after the repair of migration `20261223193552_topic_per_org` (`agent_hub.workflows.topic_repair`).
+the moves a change of configuration left to do.
 
 A status that goes hands its tasks over (the container rule of ADR-906 section 12, invariant 1). The request that
 archives a status, or gives a topic another workflow, moves at most `store.MOVE_MAX` tasks in its own transaction;
@@ -20,7 +19,7 @@ from typing import Any
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
-from agent_hub.workflows import store, topic_repair
+from agent_hub.workflows import store
 
 LOG = logging.getLogger("agent_hub.workflows")
 MOVES_INTERVAL_SECONDS = 5.0
@@ -44,8 +43,4 @@ def moves(context: Any) -> int:
     return total
 
 
-JOBS = (
-    Job("workflows.moves", MOVES_INTERVAL_SECONDS, moves),
-    # the repair after the handover of migration `20261223193552_topic_per_org` (`agent_hub.workflows.topic_repair`)
-    Job("workflows.topic_repair", topic_repair.INTERVAL_SECONDS, topic_repair.run),
-)
+JOBS = (Job("workflows.moves", MOVES_INTERVAL_SECONDS, moves),)

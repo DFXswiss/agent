@@ -313,10 +313,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row: the job tasks.counts (20261223094944_task_counts_kept)",
         ),
-        "topic_org_handover": (
-            "latest",
-            "one row: the job workflows.topic_repair (20261223193552_topic_per_org)",
-        ),
         "session_open_count": (
             "latest",
             "one row per workgroup and VM (or none) with open sessions: their folded number, written only by the job"

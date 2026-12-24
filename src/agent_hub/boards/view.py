@@ -211,8 +211,8 @@ CARD_STATUSES = (
 )
 """The statuses the tasks of the board's topic in the board's organization hold, each with the live column it stands in
 (`hit`): the topic's distinct status IDs from a skip scan of `task_org_topic_status` (one probe per status, not one row
-per task), each placed by `hub.board_status_key` once - the status of the task's own workflow, of another workflow of
-the organization (its topic's mapping) and, until `workflows.topic_repair` has run, of another organization alike. A
+per task), each placed by `hub.board_status_key` once - the status of the task's own workflow and of another workflow
+of the organization (its topic's mapping) alike. A
 status the function answers no key for stands where the task's category stands (`category`: the column of each
 category key), as `STATUS_KEY` answers `t.status` then. `k` are the live columns' `(column_id, key)` pairs."""
 

@@ -352,31 +352,26 @@ It holds for its keys: `hub.topic_key_counter` by `(org_id, topic_id)`, `hub.tas
 It holds for its boards (`hub.board`, read by organization and topic) and for a board's status key (`hub.board_status_key` reads the row of the status's organization).
 It holds for the status a task may hold: the trigger `task_workflow_status` and `agent_hub.workflows.status.place` read the workflow of the task's topic in the task's own organization.
 The hub does not refuse a ref because another organization uses it: such a refusal would tell one organization that another uses that ref (invariant 2).
-The first stage below keeps one such refusal until its second stage, the one exception to this rule.
-Migration `20261223193552_topic_per_org` keys the tables so and repairs what was written across organizations before, without deleting a row.
-A topic whose row names a workflow of another organization goes back to the built-in default workflow with an empty mapping.
-A task or a board's map that names a status of another organization lets go of it, and a key numbered from another organization's counter ends; every overwritten value is kept in `hub.row_history`.
+A change of a topic's workflow is answered the same whether or not another organization's topic has the same ref.
+Migration `20261223193552_topic_per_org` keys the four tables `hub.topic_workflow`, `hub.topic_type`, `hub.topic_key_counter` and `hub.task_key` so in one cut, and it changes, moves and deletes no row.
+Before a key changes, it counts the rows that more than one organization shares under the old keys.
+A row is shared when its ref holds rows of more than one organization in those four tables, when a row of `hub.topic_workflow` names a workflow or a status of another organization, or when a row of `hub.topic_type` names an own type of another organization.
+A task or a live row of `hub.board_column_status` that holds a status of another organization's workflow counts as shared as well.
+If the migration finds one, it fails with each such table and its count (`failed migrate: <message>`), and its transaction changes nothing.
+A person then decides about those rows, instead of the migration losing them or giving them to one organization.
 A later table or statement that holds something per topic keys it by organization and topic as well.
 
-*Two stages, for the release before* (invariant 6).
-The release before this change writes a topic's workflow with `INSERT … ON CONFLICT (topic_id)` and reads its rows, types, counter and keys by the ref alone; while a rollout or a rollback runs it next to the new release on the new schema.
-So the change ships in two stages, the way an index or a key is changed without breaking its writer (expand, then contract).
-The first stage, pull request 2332, keys `hub.topic_key_counter`, `hub.task_key` and `hub.topic_type` by organization and topic at once: the release before writes them without `ON CONFLICT` and with its task's organization, so its statements fit the new keys.
-For `hub.topic_workflow` it adds the unique key `(org_id, topic_id)` (`topic_workflow_org_topic`), which every statement of the new release names, and keeps the key by `topic_id` alone (`topic_workflow_pkey`), the arbiter of the release before's upsert: a ref has one row of that table until the second stage.
-What the release before writes across organizations meanwhile is repaired, never refused.
-The trigger `topic_workflow_own` keeps a row of a topic from naming another organization's workflow: an update of such a row keeps the row as it was, an insert takes the built-in default workflow.
-The trigger `board_column_status_own` ends a board's mapping of another organization's status as it is written, and `task_workflow_status` and `task_key_assign` work as above.
-Writes of the release before that commit after the migration's repair are repaired by the job `workflows.topic_repair`.
-When it first runs, it notes the transactions that hold a lock on the four tables and waits until each of them has ended; it reads `pg_locks`, takes no lock of a table and blocks no request.
-Then it runs the migration's repair `hub.topic_org_repair()` once more and records it in `hub.topic_org_handover`; the triggers keep every later write in order.
-The first stage keeps one refusal for the release before (invariant 6), the exception to "the hub does not refuse a ref because another organization uses it" above.
-The new release's change of a topic's workflow (`PUT /v1/orgs/{org}/topics/{topic}/workflow`) is `409 conflict` with the reason `in_use` while another organization's topic with the same ref holds the ref's one row of `hub.topic_workflow`.
-It tells the caller that another organization's topic with the same ref holds that row, which the rule above forbids and this stage allows until its second stage; the topic keeps the built-in default workflow, and its types, keys and boards stay its own.
-The second stage, a pull request in a release after the one that ships the first stage, makes `(org_id, topic_id)` the primary key of `hub.topic_workflow`, drops the key by `topic_id` alone and the refusal; the release before it names the organization in every statement, so nothing of it depends on the key it drops.
-While the release before runs, it reads and writes a shared ref's rows by the ref alone, as it did before this change.
-Its change of a shared ref's types, or of its workflow to the built-in default one, reaches the other organization's rows.
-The guards repair only what would name another organization's workflow, status or counter, since a row does not tell which organization such a write came from.
-The first stage changes none of its answers for a ref one organization uses.
+*The exception to invariant 6 for this cut.*
+Invariant 6 does not hold for the four tables `hub.topic_workflow`, `hub.topic_type`, `hub.topic_key_counter` and `hub.task_key` during the one transition to the keys by organization and topic of migration `20261223193552_topic_per_org`.
+It holds for every other table and every other transition, and for these four tables again after this one.
+During the rollout of that migration and after a rollback to the hub release before it, the writes of the release before to these tables are not kept valid.
+Its upsert of a topic's workflow `ON CONFLICT (topic_id)` fails, since no key by `topic_id` alone exists any more.
+Its reads and writes of these tables by the ref alone may reach another organization's rows of the same ref.
+Why: to keep those writes valid, `hub.topic_workflow` would have to keep its key by `topic_id` alone, so a ref would have one row there.
+Then the hub would have to refuse one organization's topic its workflow because another organization's topic holds the ref, which tells it that the other uses that ref (invariant 2).
+Guards of the database could repair only part of the release before's writes, since a row does not tell which organization such a write came from.
+What bounds it: the routes of the release before that write or read these tables are those of the feature `work_management`, whose switch is off in staging and production, so nobody reaches them there during the rollout or after a rollback.
+The trigger functions the migration replaces serve every writer of `hub.task`, the release before included, so a task takes a status and a key of its own organization only.
 
 ### 2. Issue types, hierarchy and keys
 
@@ -3482,6 +3477,7 @@ one records the exception and its reason in its amendment of this ADR.
    The hub repairs what such a write leaves invalid and never refuses what it
    wrote itself.
    *Why:* a release must not need its predecessor stopped (ADR-758).
+   *Exception:* the four tables of a topic's configuration during the one transition of migration `20261223193552_topic_per_org` to the keys by organization and topic (section 1, "The exception to invariant 6 for this cut").
 7. **Every figure, total, count and state a page shows comes from one hub answer** (`CONTRIBUTING.md`, "The
    frontend shows what the database holds"; E-58).
    The only cases a client forms itself are those that only

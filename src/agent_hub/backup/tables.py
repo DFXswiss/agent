@@ -858,10 +858,6 @@ EXCLUDED: Mapping[str, str] = {
         "the one row of the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept),"
         " which the job enters at its first pass: a restored hub's job starts it again"
     ),
-    "topic_org_handover": (
-        "the one row of the job workflows.topic_repair (ADR-906 section 1, migration 20261223193552_topic_per_org),"
-        " which the migration enters: a restored hub's job waits and repairs once again"
-    ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
