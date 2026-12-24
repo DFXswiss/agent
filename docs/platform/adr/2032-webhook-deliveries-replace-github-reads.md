@@ -292,7 +292,9 @@ How many updates name neither `draft` nor `labels` cannot be counted, because th
 `github.commit`, `github.push` and `github.merge_base` keep their reads, because they prepare a write.
 
 Of S7, only the part that would read A38 review comments from the mirror is dropped; the pull reader that stops reading after a delivery stays as planned.
-The review-fact parts of S10 and S11 are dropped, because their rows end with the records; in S10 these are the moves of B-060 to B-065 and B-067 to B-070, in S11 those of B-028 and B-035; B-033 stays in S11.
+The review-fact parts of S10 and S11 are dropped, because their rows end with the records; in S10 these are the moves of B-060 to B-065 and B-067 to B-070, in S11 that of B-035; B-033 stays in S11.
+B-028 stays in S11 and is open, as are B-029, R-058 and R-067: dropping the CI gate workflow does not end them, because the hub's order to start the gate (`agent_hub/automerge/store.py`, `dispatch_wanted`) and the start after the label `ci` (`pull_update.start_gate`) still send the read and the start.
+They end only on the condition that the activation of the records shuts down both callers; this decision builds nothing for it.
 S12 has no row of the plan's parts: its read routes keep taking the review rows and review columns the records write, and no route takes a review from a mirrored comment.
 A package that is only a comparison is not built.
 

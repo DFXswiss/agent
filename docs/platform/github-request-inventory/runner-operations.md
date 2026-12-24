@@ -859,9 +859,13 @@ A row that ends gets no new work in any package (ADR-2032 section 9, amendment o
 - R-049: ends with the records; the job set a local CI report comment is verified against, replaced by the record `local_ci`.
 - R-050 to R-052: end with the records; the label `ci` set right before a Review 1 comment and taken back after a failed comment, replaced by nothing.
 - R-055, R-056: end with the records; the defect-free Review 1 comment and its poster's permission before the label `ci`, replaced by the Review 1 record.
-- R-058: ends with the records; the default branch for the start of the CI gate the hub orders (B-028), its only caller (`automerge.dispatch`), which ends with the CI gate workflow.
 - R-061: ends with the records; the review comments of a merged pull request, replaced by the review records read from the hub (`review_rule.facts`, which takes the hub's records before any comment read).
-- R-067: ends with the records; the start of `ci-after-review-1.yml`, which ends with the CI gate workflow.
+
+Rows that stay open until both callers that start the CI gate are shut down:
+
+- R-058: open; the default branch for the start of the CI gate the hub orders (B-028 of [runner-background.md](runner-background.md)), read by its only caller `automerge.dispatch`, which the hub keeps ordering for a head with a clean Review 1 and no light checks (`dispatch_wanted`).
+- R-067: open; the start of `ci-after-review-1.yml` by `pull_update.start_gate` when an update adds the label `ci` to an open draft; the update sends it whether or not the workflow exists and logs a missing one as `absent`.
+- Dropping the CI gate workflow does not end them, since GitHub still gets the read and the start; they end only once the activation of the records shuts down both callers, the hub's order and the start after the label `ci`.
 
 Rows where only a part ends, so they carry no note:
 

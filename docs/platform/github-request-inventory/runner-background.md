@@ -664,11 +664,16 @@ Notes on the verdicts:
 Amended on 2026-12-24 (#2403): the rows below end with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md), section "What ends when the comments end"; while it is off they work as today.
 A row that ends gets no new work in any package (ADR-2032 section 9, amendment of 2026-12-24): no mirror, comparison, cache or batching; its verdict and package above stay as the record of what held.
 
-- B-028, B-029: end with the records; the start of the CI gate the hub orders, which checks the Review 1 comment; the hub's job `ci_dispatch` starts the light checks on the record.
 - B-035: ends with the records; the review comments of a merged pull request for `POST /v1/device/pr-outcomes`, replaced by the review records read from the hub (`review_rule.facts`, which takes the hub's records before any comment read).
 - B-060 to B-062: end with the records; the CI controller reads the Review 1 comment of a head and the guard's check of it, replaced by the Review 1 record read from the hub.
 - B-063 to B-066: end with the records; the CI controller's start of the CI gate after the label `ci`, which ends with the CI gate workflow.
 - B-067 to B-071: end with the records; the CI controller's dispatch of `lifecycle.light_workflows` after the Review 1 comment moves to the hub's job `ci_dispatch`.
+
+Rows that stay open until both callers that start the CI gate are shut down:
+
+- B-028, B-029: open; the hub still orders the start of the CI gate for a head with a clean Review 1 and no light checks (`agent_hub/automerge/store.py`, `dispatch_wanted`), and the device reads the pull request and starts it (`automerge.dispatch`).
+  Dropping the CI gate workflow does not end them, since GitHub still gets the read and the start; they end only once the activation of the records shuts down this order and the start after the label `ci` (`pull_update.start_gate`, R-067 of [runner-operations.md](runner-operations.md)).
+  Until then S11 keeps B-028 as planned.
 
 Rows where only a part ends, so they carry no note:
 
