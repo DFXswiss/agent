@@ -19,7 +19,8 @@
 - hub knows today: nothing of the period; it answers each `POST /v1/device/pull` and sends hints over the connection (the hub code was not searched for a matching constant).
 - two devices differ: a device with another period receives prompts and settings later or earlier when a hint was lost, so the same event takes effect at different times.
 - verdict: stays
-- why: the device has to ask by itself to learn anything when no hint reaches it, as for the desired state (SE-63); the hub may send the period with the device state, but the poll itself cannot be ordered by a hub the device does not hear. Since ADR-1191 the hub hints a runner of `wait.self_pull` only for the kinds a device consumes, so the device also asks by itself after a failure, which no hint ends: soon at first and ever more rarely while it lasts, never more often than once a second (`sync.backoff.Backoff`, the backoff of the connection, without jitter).
+- why: the device has to ask by itself to learn anything when no hint reaches it, as for the desired state (SE-63); the hub may send the period with the device state, but the poll itself cannot be ordered by a hub the device does not hear.
+  Since ADR-1191 the hub hints a runner of `wait.self_pull` only for the kinds a device consumes, so the device also asks by itself after a failure, which no hint ends: soon at first and ever more rarely while it lasts, never more often than once a second (`sync.backoff.Backoff`, the backoff of the connection, without jitter).
 - adr538: none
 - risk: low
 
