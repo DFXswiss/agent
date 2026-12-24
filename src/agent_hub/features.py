@@ -185,12 +185,12 @@ test VMs of `test.run` and the CI VMs keep their sizes; the Claude session hosts
 touched. Off, the device state names `work_max_cpus` null and the sizes are those of the class table. No route is
 behind it."""
 WORK_VM_ONE_CORE_ALL = "work_vm_one_core_all"
-"""Every work VM has exactly one core, the test VM of one `test.run` included (ADR-2054, the owner's decision of
-2026-12-22, `agent_hub.sessions.work_cap`): the device state names `work_max_cpus` 1 also when `work_vm_one_core` is
-off, and `work_cap_scopes` adds the scope `run`; the hub's admission of work starts (`POST /v1/device/work-start`)
-refuses a ticket of the kind `work` above one core with the final answer `impossible` and the reason `cap`, whatever the
-device asks. The rule does not touch the VM of one CI check (kind `ci`), which keeps its cores, or the login VMs. Off,
-the cap is that of `work_vm_one_core` alone. No route is behind it."""
+"""Every work VM has exactly one core, held by the hub as well (ADR-2054, the owner's decision of 2026-12-22,
+`agent_hub.sessions.work_cap`): the device state names `work_max_cpus` 1 also when `work_vm_one_core` is off; the hub's
+admission of work starts (`POST /v1/device/work-start`) refuses a ticket of the kind `work` above one core with the
+final answer `impossible` and the reason `cap`, whatever the device asks. The rule does not touch the test VM of one
+`test.run` (counted in by a wrong reading of the owner's words, corrected on 2026-12-24), the VM of one CI check (kind
+`ci`) or the login VMs. Off, the cap is that of `work_vm_one_core` alone. No route is behind it."""
 CI_CHECK_ANYWHERE = "ci_check_anywhere"
 """A CI check whose controller's device has no room runs on another eligible device of the pull request's workgroup with
 room (ML-20 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-14, `agent_hub.ciplace`). It gates only new
@@ -581,6 +581,21 @@ its own asks as far apart as the hub's `own_ask_max_s` of the same answer allows
 true to a platform device while the switch is on
 (`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
 section is absent: a device calls none of them and asks every work VM itself as before; the table stays."""
+CENTRAL_IMAGES = "central_images"
+"""The images of the VMs are built once by the hub's order and fetched by their digest (ADR-2020 D-2020-8, package ML-05
+of docs/platform/runner-host-inventory.md, contracts/changes/ML-05.md, `agent_hub.images`): an operator orders the
+build of an image of a commit (`POST /v1/platform/image-builds`), the job `images.loop` places its build VM on an
+eligible runner device and names the central executor that keeps the image, the device and the executor read their
+part (`GET /v1/device/images`) and report it (`POST /v1/device/image-builds/{id}/report`), and a stored image becomes
+the current one of its kind, fetched by its address and SHA-256; the job retires all but the two newest of a kind and
+queues the launcher's delete of a retired image a device still holds, and the scheduler's occupancy counts every live
+build on its device (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`). Off, none of the four routes exists, the job reads
+and writes nothing and the occupancy runs no statement of it; every device builds its images as before, and the rows
+stay stored. Switched on again, the job's loss check reaches every live build in turn and ends or places again what
+went stale. All twelve request paths that count the occupancy have their own timing scenes with it off and on, which
+`tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes run
+only in the heavy suite platform-runner, which the owner decided is not started, so they have not run and their values
+are not measured."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -663,6 +678,7 @@ FEATURES = (
     GITHUB_OWNER_MAP,
     GUEST_HUB_LINK,
     PR_OUTCOMES_BOOK,
+    CENTRAL_IMAGES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

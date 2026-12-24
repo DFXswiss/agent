@@ -2,11 +2,13 @@
 `agent_hub.sessions.work_cap.start_cap`), on a real PostgreSQL through `POST /v1/device/work-start`.
 
 The owner's decision of 2026-12-22, in the owner's words: "das ist ein problem, es sollen nur 1 core arbeits vm erlaubt
-sein". While the switch `work_vm_one_core_all` is on, a ticket of the kind `work` above one core - whatever scope the
-device starts it for: a task or session VM, a subagent's VM, the platform browser or the test VM of `test.run` - ends at
-once with `impossible` and the reason `cap`, before any row of the task or session is taken, and the caller's own open
-ticket of that size ends with it. One core and the kind `ci` are judged as before, and with the switch off (or only
-`work_vm_one_core`, which the runner applies) a larger start is judged as before too.
+sein". While the switch `work_vm_one_core_all` is on, a ticket of the kind `work` above one core - a task or session VM,
+a subagent's VM or the platform browser - ends at once with `impossible` and the reason `cap`, before any row of the
+task or session is taken, and the caller's own open ticket of that size ends with it. One core and the kind `ci` are
+judged as before, and with the switch off (or only `work_vm_one_core`, which the runner applies) a larger start is
+judged as before too. The test VM of `test.run` is no work VM of the rule (a wrong reading of the owner's words,
+corrected on 2026-12-24): the kind `run` is never capped, and a larger ticket of the kind `work` is judged as before
+while the session has a running `test.run` of the asking device.
 """
 
 from __future__ import annotations
@@ -16,10 +18,12 @@ from typing import Any
 
 import pytest
 
+from agent_hub.capacity import starts
 from agent_hub.features import WORK_VM_ONE_CORE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.sessions import work_cap
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.capacity.test_run_placement import operation, run
 from tests.platform.hub.capacity.test_work_start import PATH, request
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -127,22 +131,76 @@ def test_a_ci_check_keeps_its_size(scene: Moves) -> None:
 
 
 @pytest.mark.parametrize("cpus", LARGER)
-def test_a_larger_placed_test_run_is_refused_with_the_rule(scene: Moves, cpus: int) -> None:
-    """#1776 (ADR-1776): the test VM of `test.run` starts with the kind `run`, placed by the hub; it is a work VM too,
-    so a start above one core ends at once with the same answer, before any placement is judged, and nothing is kept."""
-    from tests.platform.hub.capacity.test_run_placement import operation, run  # noqa: PLC0415
-
+def test_a_larger_placed_test_run_is_judged_by_the_class_table(scene: Moves, cpus: int) -> None:
+    """The test VM of a placed `test.run` (kind `run`, ADR-1776) is not capped: every size is judged for a placement
+    as with the switch off."""
     _, session = scene.task(state="working")
     answer = scene.fleet.client(scene.short).post(PATH, json=run(session, operation(scene, session), cpus=cpus)).json()
-    assert answer == work_cap.start_refused(cpus, 1)
-    assert tickets(scene, session) == []
-    assert (
-        scene.desk.rows(
-            "SELECT 1 FROM hub.run_placement p JOIN hub.work_start w ON w.seq = p.work_start WHERE w.session_id = %s",
-            session,
-        )
-        == []
+    assert answer["state"] in ("placed", "unplaced"), answer
+    assert answer.get("reason") != work_cap.CAP
+    assert tickets(scene, session)[0][:2] == (cpus, "run")
+
+
+@pytest.mark.parametrize("state", ["accepted", "executing"])
+@pytest.mark.parametrize("cpus", LARGER)
+def test_the_local_start_of_a_larger_test_vm_is_judged_as_before(scene: Moves, cpus: int, state: str) -> None:
+    """A test VM on the session's own device starts with the kind `work`: while the session has a running `test.run` of
+    that device the ticket is judged, never refused by the rule."""
+    _, session = scene.task(state="working")
+    operation(scene, session, state=state)
+    answer = client_answer(scene, session, cpus)
+    assert answer["state"] in ("grant", "waiting", "moving"), answer
+    assert answer.get("reason") != work_cap.CAP
+    assert tickets(scene, session)[0][:2] == (cpus, "work")
+
+
+def test_a_larger_test_vm_gets_its_grant_and_one_not_free_now_waits(scene: Moves) -> None:
+    """Four cores are granted where the device has them; a second start waits for the device's one open grant and is
+    not refused."""
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    operation(scene, session)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 4)).json() == {"state": "grant"}
+    assert client.post(PATH, json=sized(session, 4, ticket=2)).json() == {"state": "waiting"}
+    assert tickets(scene, session) == [(4, "work", True, False), (4, "work", False, False)]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"state": "succeeded"},
+        {"state": "failed"},
+        {"kind": "workvm.request"},
+        {"device": "room"},
+        {"session": "another"},
+    ],
+    ids=["ended", "failed", "another-type", "another-device", "another-session"],
+)
+def test_only_a_running_test_run_of_the_session_and_device_lifts_the_rule(scene: Moves, other: dict[str, str]) -> None:
+    """The exemption needs the hub's own record: an ended run, another operation, one of another device or of another
+    session leaves the ticket a work VM's, refused with the rule."""
+    _, session = scene.task(state="working")
+    owner = scene.task(state="working")[1] if "session" in other else session
+    operation(
+        scene,
+        owner,
+        device=scene.room if "device" in other else None,
+        kind=other.get("kind", "test.run"),
+        state=other.get("state", "executing"),
     )
+    assert client_answer(scene, session, 4) == work_cap.start_refused(4, 1)
+    assert tickets(scene, session) == []
+
+
+def test_the_running_test_run_is_read_by_the_index_of_running_operations(scene: Moves) -> None:
+    """ADR-1191: the one added statement reads the partial index `operation_task_running`, never the whole table."""
+    task, session = scene.task(state="working")
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_seqscan = off")
+        rows = connection.execute("EXPLAIN " + starts.TEST_RUNNING, (task, session, scene.short.id)).fetchall()
+    plan = "\n".join(str(row[0]) for row in rows)
+    assert "operation_task_running" in plan, plan
 
 
 @pytest.mark.parametrize(

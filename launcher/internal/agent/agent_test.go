@@ -216,8 +216,8 @@ func (w *world) order(t *testing.T, kind string, params map[string]any) string {
 	return id
 }
 
-// holdImage puts the world's image into the launcher's store, as a start of this revision finds it: no order names an
-// address to fetch it from (#2231 adds one).
+// holdImage puts the world's image into the launcher's store, so a start without an address finds it held
+// (TestAStartFetchesAnImageItDoesNotHoldFromTheOrdersAddress fetches one).
 func (w *world) holdImage(t *testing.T) {
 	t.Helper()
 	path := w.agent.Images.Path(w.digest())
@@ -474,9 +474,9 @@ func TestTheFaultsOfTheContract(t *testing.T) {
 	if faultOf(w.result(t, first)) != "" || faultOf(w.result(t, second)) != "exists" {
 		t.Fatal("a second start of a VM must fail exists")
 	}
-	// a held file whose bytes are not the image's is replaced only by a checked fetch, and no order of this revision
-	// names an address to fetch the image from (#2231 adds one), so the file stays and the start fails image_fetch, as
-	// one of an image the launcher does not hold
+	// a held file whose bytes are not the image's is replaced only by a checked fetch, and these orders name no address
+	// to fetch the image from, so the file stays and the start fails image_fetch, as one of an image the launcher does
+	// not hold
 	wrong := strings.Repeat("1", 64)
 	write(t, w.agent.Images.Path(wrong), "other bytes")
 	wrongHeld := w.order(t, "start", map[string]any{
@@ -501,6 +501,23 @@ func TestTheFaultsOfTheContract(t *testing.T) {
 	w.settle(t)
 	if faultOf(w.result(t, "0193002d-0000-7000-8000-000000000999")) != "signature" {
 		t.Fatal("an unsigned order must fail signature")
+	}
+}
+
+// A start of an image the launcher does not hold fetches it from the address the hub signed into the order (ML-05),
+// checks it and creates the VM from it; the image stays held afterwards.
+func TestAStartFetchesAnImageItDoesNotHoldFromTheOrdersAddress(t *testing.T) {
+	w := newWorld(t)
+	id := w.order(t, "start", map[string]any{
+		"vm_id": "vm-0000abcd", "cpus": 1, "memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA", "reserve_gib": 8,
+		"image": map[string]any{"sha256": w.digest(), "size_bytes": len(w.image), "address": imageAddress},
+	})
+	w.settle(t)
+	if got := w.result(t, id); got.Outcome != "done" || faultOf(got) != "" {
+		t.Fatalf("a start of an image fetched from its address gave %+v", got)
+	}
+	if raw, err := os.ReadFile(w.agent.Images.Path(w.digest())); err != nil || !bytes.Equal(raw, w.image) {
+		t.Fatal("the fetched image is not held")
 	}
 }
 

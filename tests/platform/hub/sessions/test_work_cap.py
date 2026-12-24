@@ -1,7 +1,7 @@
 """The most cores of a work VM (ADR-1836 and ADR-2054, `agent_hub.sessions.work_cap`): the device state names 1 while
 the switch `work_vm_one_core` or `work_vm_one_core_all` is on and null while both are off, in the form of the device
-state's contract; with `work_vm_one_core_all` the scopes add `run` and the admission of work starts caps the kind
-`work`."""
+state's contract; with `work_vm_one_core_all` the admission of work starts caps the kind `work`. The test VM of
+`test.run` (scope and kind `run`) is never capped (corrected on 2026-12-24)."""
 
 from __future__ import annotations
 
@@ -46,12 +46,11 @@ def test_one_core_while_the_switch_is_on() -> None:
 
 @pytest.mark.parametrize("switches", [ALL, BOTH], ids=["alone", "with_work_vm_one_core"])
 def test_every_work_vm_has_one_core_with_the_switch_of_all(switches: Switches) -> None:
-    """ADR-2054: `work_vm_one_core_all` implies the cap, also while `work_vm_one_core` is off, and adds the scope `run`
-    (the test VM of test.run); the CI VM and a login VM stay out."""
+    """ADR-2054: `work_vm_one_core_all` implies the cap, also while `work_vm_one_core` is off; the test VM of test.run,
+    the CI VM and a login VM stay out."""
     assert work_cap.all_work(switches)
     assert work_cap.work_max_cpus(switches) == 1
-    assert work_cap.work_cap_scopes(switches) == ["task", "session", "browser", "run"]
-    assert not {"ci", "login"} & set(work_cap.work_cap_scopes(switches) or [])
+    assert work_cap.work_cap_scopes(switches) == ["task", "session", "browser"]
 
 
 def test_no_cap_while_the_switch_is_off() -> None:
@@ -87,8 +86,8 @@ def test_the_start_cap_holds_for_work_only_with_the_switch_of_all() -> None:
     assert work_cap.start_cap(ALL, "work") == 1
     assert work_cap.start_cap(BOTH, "work") == 1
     assert work_cap.start_cap(ALL, "ci") is None
-    assert work_cap.start_cap(ALL, "run") == 1  # the placed test run of #1776 (ADR-1776): the test VM of `test.run`
-    assert work_cap.start_cap(ON, "run") is None
+    assert work_cap.start_cap(ALL, "run") is None  # the placed test run (ADR-1776): its test VM is no work VM
+    assert work_cap.start_cap(BOTH, "run") is None
     assert work_cap.start_cap(ON, "work") is None
     assert work_cap.start_cap(None, "work") is None
 
@@ -107,7 +106,7 @@ def test_the_refusal_names_the_rule_and_follows_the_contract(cpus: int) -> None:
     assert f"This start asks for {cpus}" in message
     assert message.startswith(vm_size.WORK_SENTENCE)
     assert "cpus=1" in message
-    assert "open decision of the owner" in message
+    assert "test VM of test.run, which this rule does not cap" in message
     assert message.isascii()
     assert message.isprintable()
     assert len(message) <= 400
