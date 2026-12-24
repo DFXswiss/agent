@@ -120,6 +120,8 @@ describe('the event kinds of a feature (ADR-906 section 11)', () => {
       'core/query/filters.ts',
       // the automation rules (WM-15a): code of the feature, read only by its pages, which exist only while it is on
       'core/work/automation.ts',
+      // the status board (WM-20): code of the feature, read only by its pages, which exist only while it is on
+      'core/work/board.ts',
     ]);
     // the closed list of audit actions names actions, no event kinds; the action `task.worklog` (ADR-906 section 9) is
     // only spelled like the kind of a work log's note, so the list is no reader of a kind

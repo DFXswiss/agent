@@ -10,7 +10,9 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   as stored comes with the rows), each row with its label and address opened with the organization's key and its one
   name `title` (`subaddresses.own_title`: its address, else why there is none with its ID), the organization's
   subscription of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-21: kind, ID and
-  version; its login is `agent-platform program login --org <org>`), and `rotation_due`.
+  version; its login is `agent-platform program login --org <org>`), `rotation_due`, and - only while the
+  organization holds a KAS login (ADR-418 as amended on 2026-12-23) - that login apart (`kas`: ID and version only,
+  also while the switch `org_kas` is off, when no command shows it); without one the answer is that of before.
 - `subscriptions addresses [--org <org>]` (ADR-1892 section 6c as amended): stores the addresses that are due for the
   members - of the caller's own records, or with `--org` of the organization's records for an admin
   (`subaddresses.store`).
@@ -32,17 +34,60 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   back under the caller's own `CK`, as a job of the direction `to_user`.
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
   of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
-  again under it - its subscriptions, its subscription of the second program and its company GitHub records; run it
-  when `subscriptions org` says `rotation_due` (an admin was removed or demoted).
+  again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub
+  records, all or nothing; only when the KAS login is among them does the answer count them by kind (`kinds`). Run it
+  when `subscriptions org` says `rotation_due` (an admin was removed or demoted). In a session the hub sends no KAS
+  login of the organization (the owner's order "never to a session", `agent_platform.orgkas`) and refuses a rotation
+  of an organization that holds one (`403 forbidden` `human_only`): the command answers `not_in_session`, nothing
+  changes, and the person rotates; without a KAS login it runs in a session as before.
+
+A key epoch the caller does not hold (ADR-1892, open questions): a wrap of the organization's key counts only while the
+admin who made its epoch is an admin, so when that admin is removed or demoted the remaining admins lose that epoch,
+and with it every newer record. Whenever an epoch the organization has - the verified epoch of one of its records, or
+the hub's current epoch named by a refused write (`epoch_stale`) or rotation (`version_conflict`) - is above every
+epoch the caller holds, the caller's wraps are read once more (an epoch an admin who stays made meanwhile reaches the
+caller then, which is a real concurrent change and keeps its answer), and if it is still above, the answer is
+`hub_refused` `org_key_missing`: in `org-rotate` before anything is sent, in `credentials show-kas`, `reveal-kas`,
+`set-kas`, `move-kas` and `subscriptions mailbox --from-kas` (`agent_platform.orgkas`). The same holds when the caller
+holds no epoch at all. A record counts so also when its author left and is no reader now, checked with the key the
+author had (`above_held`): the admin who made the epoch sealed every record again under it.
+
+The changes of the answers of existing commands whatever the switch `org_kas` says (everything else is as before):
+
+1. The key case: `subscriptions org-rotate` answers `hub_refused` `org_key_missing` instead of `epoch_stale` or
+   `author_not_writer` (a record it opens) or `version_conflict` (the hub's current epoch), and an organization's
+   subscription is named `org_key_missing` instead of `epoch_stale` or `author_not_writer`, without the second read, by
+   `subscriptions org` (the row's `unverifiable`), by `subscriptions login`, `mailbox`, `rename`, `note`, `logout` and
+   `use` with `--id` of such a subscription (`hub_refused`) and by `subscriptions transfer --back` (the item's `failed`
+   reason). `subscriptions transfer` to the organization keeps the hub's `epoch_stale` for an item written under an
+   epoch the caller lacks.
+2. The `next` of `not_in_session` (`relay.not_in_session_next`) also names the new commands a session refuses and ends
+   with `relay.ORG_KAS_IN_SESSION`, also while the switch is off: the text is built without an account, so it cannot
+   read the switch without a call to the hub in the refusal's path.
+3. With the switch off, `credentials set-kas` and `subscriptions mailbox --from-kas` read the switch (`GET /v1/config`)
+   after their own checks of the arguments - `set-kas` checks its login and password first (`orgkas._check_login`), so
+   for an invalid one it answers `invalid_argument` `kas` without a switch or credential request, as before (the
+   account preparation of every writing command, `upkeep.around`, runs as before): a failure of that read is answered
+   where before their next call to the hub failed.
+   `credentials list` keeps its answer when it fails, and with the switch on also when its one read of `GET /v1/me`
+   fails (`orgkas.mark_own`), and `subscriptions mailbox --org` without
+   `--from-kas` is `invalid_argument` `kas_org_option` (before, the parser refused the unknown option).
+
+`subscriptions org-rotate` names its organization (`org_id`) only in `org_key_missing` and `not_in_session`
+(`NAMED_FAILURES`); every other failure of it is field for field the one of before.
+
+A further answer exists only once an organization holds its KAS login, which a hub stores only while the switch is on:
+`github connect --org` is `hub_refused` `org_rotate_first` while that login's author left (`agent_platform.identities`).
 """
 
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import subaddresses, subscriptions
+from agent_platform import relay, subaddresses, subscriptions
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -55,11 +100,15 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
+from agent_runner.crypto.log.state import DEVICE
+from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
 
 KIND = subscriptions.KIND
+KAS = "kas"
 ORG = "org"
 DOMAIN_MAX = 253
+KEY_MISSING = subscriptions.KEY_MISSING
+"""The code of an organization's epoch above every epoch of its key the caller holds (`with_keys`, `key_behind`)."""
 
 
 def _base(org: str) -> str:
@@ -171,7 +220,7 @@ def _program_rows(answer: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _org_program(account: Account, org: str) -> tuple[str, int, dict[str, Any]] | None:
     """`(record ID, version, body)` of the organization's subscription login of the second program
-    (`program_records`), opened with its key after the check of its author (`_opened_org_record`); None without one."""
+    (`program_records`), opened with its key after the check of its author (`opened_org_record`); None without one."""
     found = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
     if not found:
         return None
@@ -181,7 +230,7 @@ def _org_program(account: Account, org: str) -> tuple[str, int, dict[str, Any]] 
         raise subscriptions.Unverifiable("header_invalid")
     log = account.org_log(org)
     readers = cred_readers([log.state], org, excluded(account, log))
-    version, opened = _opened_org_record(log, readers, account.org_cred_keys(org), record)
+    version, opened = opened_org_record(log, readers, account.org_cred_keys(org), record)
     return str(header.get("id")), version, opened
 
 
@@ -214,7 +263,7 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
         return {"org_id": org, "program": True, "dry_run": True, "subscriptions": [entry]}
     if entry["renewal_due"]:
         raise PlatformError("invalid_argument", reason="renewal_due", retry_after=entry["retry_after"])
-    _ensure_key(account, org)
+    ensure_key(account, org)
     job = uuid7()
     body_of_job = {"id": job, "direction": "to_org", "filter": f"program={PROGRAM_KIND}", "subscriptions": [record_id]}
     return _started_job(account, org, body_of_job)
@@ -329,17 +378,32 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         gone = entry.get("unverifiable") == "not_found"
         entry.update(subaddresses.missing("gone", record_id) if gone else subaddresses.own_title(entry))
         shown.append(entry)
-    return {
+    # the organization's KAS login (ADR-418 as amended on 2026-12-23), listed among the same primary records as its
+    # subscription of the second agent program (`_program_list`, which takes only that kind), is no subscription: only
+    # its ID and version; no command is named, since `credentials show-kas` is refused while the switch `org_kas` is
+    # off, and a record stored while it was on stays listed for the rotation
+    kas: dict[str, Any] | None = None
+    for item in rows_of(answer, "program_records") if "program_records" in answer else []:
+        if item.get("kind") != KAS:
+            continue
+        record = item.get("record")
+        header = record.get("header") if isinstance(record, dict) else {}
+        header = header if isinstance(header, dict) else {}
+        kas = {"id": header.get("id"), "version": header.get("version")}
+    listed: dict[str, Any] = {
         "org_id": org,
         "subscriptions": shown,
         "program_subscriptions": _program_list(account, org, answer, keys),
         "rotation_due": answer.get("rotation_due") is True,
     }
+    if kas is not None:  # only while the organization holds a KAS login: without one the answer of before
+        listed["kas"] = kas
+    return listed
 
 
 def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict[int, bytes]) -> list[dict[str, Any]]:
     """The organization's subscription of the second agent program in `subscriptions org` (ADR-1882 as amended), from
-    the same answer: opened with the organization's key after the check of its author (`_opened_org_record`), titled by
+    the same answer: opened with the organization's key after the check of its author (`opened_org_record`), titled by
     the address its access token names by the one naming rule (`subaddresses.program_title`), never a secret. One that
     does not verify or open names why (`unverifiable` and its title) and no status."""
     rows = _program_rows(answer)
@@ -359,7 +423,7 @@ def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict
             ours = (header.get("owner"), header.get("kind")) == (org, PROGRAM_KIND)
             if not ours or not isinstance(header.get("id"), str):
                 raise subscriptions.Unverifiable("header_invalid")
-            _version, body = _opened_org_record(log, readers, keys, record)
+            _version, body = opened_org_record(log, readers, keys, record)
         except subscriptions.Unverifiable as error:
             entry["unverifiable"] = error.code
             entry.update(subaddresses.own_title({"id": record_id, "unverifiable": error.code}))
@@ -401,18 +465,28 @@ def _matching(account: Account, domain: str) -> list[dict[str, Any]]:
     return found
 
 
-def _ensure_key(account: Account, org: str) -> tuple[int, bytes]:
+def ensure_key(account: Account, org: str, *, reread: bool = False) -> tuple[int, bytes]:
     """The organization's newest key the caller holds; the first epoch when the organization has none yet (an admin
-    creates it, `POST /v1/orgs/{org}/credentials/rotate` with no record)."""
+    creates it, `POST /v1/orgs/{org}/credentials/rotate` with no record). When another admin made the first epoch
+    meanwhile (`version_conflict`), the transfer answers `org_key_missing` as before; with `reread` (the KAS login,
+    `agent_platform.orgkas`) the wraps are read again first, as the web's `ensureOrgKey` does, and the key the other
+    admin wrapped for the caller is used - `org_key_missing` only while it is still absent (module docstring)."""
     if account.org_cred_keys(org):
         return account.org_cred_key(org)
     try:
         return _rotate(account, org, 1, [])
     except PlatformError as error:
-        if error.fields.get("hub_error") == "version_conflict":
-            # the organization has a key already, which has not reached the caller yet (catch-up of another holder)
+        if error.fields.get("hub_error") != "version_conflict":
+            raise
+    if reread:
+        try:
+            account.refresh_wraps()
+        except PlatformError:  # ancillary: the answer stays `org_key_missing`
             raise unverified("org_key_missing") from None
-        raise
+        if account.org_cred_keys(org):
+            return account.org_cred_key(org)
+    # the organization has a key already, which has not reached the caller yet (catch-up of another holder)
+    raise unverified("org_key_missing") from None
 
 
 def _move(
@@ -491,7 +565,7 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     movable = [item for item in matching if "unverifiable" not in item]
     if args.dry_run or not movable:
         return {"org_id": org, "domain": domain, "dry_run": bool(args.dry_run), "subscriptions": matching}
-    _ensure_key(account, org)
+    ensure_key(account, org)
     job = uuid7()
     body = {
         "id": job,
@@ -555,9 +629,10 @@ def _back(account: Account, org: str, job: str) -> dict[str, Any]:
 
 
 def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tuple[str, int, dict[str, Any]]]:
-    """Every record of the organization opened with its key: its subscriptions, its subscription of the second agent
-    program (`program_records`, ADR-1882 as amended on 2026-12-21) and its company GitHub records, as
-    `(kind, version, body)` with the record ID in `body["__id"]`."""
+    """Every record of the organization opened with its key: its subscriptions, its primary records of
+    `program_records` - its subscription of the second agent program (ADR-1882 as amended on 2026-12-21) and its KAS
+    login (kind `kas`, ADR-418 as amended on 2026-12-23) - and its company GitHub records, as `(kind, version, body)`
+    with the record ID in `body["__id"]`."""
     found: list[tuple[str, int, dict[str, Any]]] = []
     answer = account.call("GET", f"{_base(org)}/subscriptions")
     for row in rows_of(answer, "subscriptions"):
@@ -565,14 +640,17 @@ def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tup
         version, body = _open(account, record_id, org)
         found.append((KIND, version, {**body, "__id": record_id}))
     log = account.org_log(org)
-    readers = cred_readers([log.state], org, excluded(account, log))
+    skip = excluded(account, log)
+    readers = cred_readers([log.state], org, skip)
     # absent in the answer of a hub before ADR-1882 as amended: such a hub holds no record of the kind
     for item in rows_of(answer, "program_records") if "program_records" in answer else []:
         record = item.get("record")
         header = record.get("header") if isinstance(record, dict) else None
         if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, item.get("kind")):
             raise subscriptions.Unverifiable("header_invalid")
-        version, opened = _opened_org_record(log, readers, keys, record)
+        # the KAS login of an author that left is rotated by the remaining admins (`former_reader_key`)
+        former = (org, skip) if item.get("kind") == KAS else None
+        version, opened = opened_org_record(log, readers, keys, record, former=former)
         found.append((str(item["kind"]), version, {**opened, "__id": str(header.get("id"))}))
     identities, _defaults = list_identities(account)
     for meta in identities:
@@ -580,27 +658,87 @@ def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tup
             continue
         identity = fetch_identity(account, meta.id)
         stored = None if identity is None else identity.get("record")
-        version, opened = _opened_org_record(log, readers, keys, stored)
+        version, opened = opened_org_record(log, readers, keys, stored)
         found.append(("github", version, {**opened, "__id": meta.id}))
     return found
 
 
-def _opened_org_record(
-    log: Any, readers: frozenset[str], keys: dict[int, bytes], record: Any
+def former_reader_key(log: Any, org: str, author: object, skip: frozenset[str] = frozenset()) -> str | None:
+    """The signing key (b64u) `author` had in the newest state of the organization's verified log in which it was an
+    admin of the organization or an agent of such an admin (`cred_readers` of that one state without its devices: no
+    device ever writes the organization's `kas` record); None when it never was one in any state, or when it is an
+    agent revoked by the log's current state (ADR-418 as amended on 2026-12-23, the rule of a former reader).
+
+    A key of this path is valid only for a record under the newest epoch of the organization's key the caller holds
+    (`opened_org_record`): every rotation seals every record again, signed by the rotating admin, so a legitimate record
+    of an author who left lies under the newest epoch until the next rotation, and a record such an author signs under
+    an older epoch after a rotation is refused."""
+    if not isinstance(author, str) or author in revoked_agents([log.state]):
+        return None
+    for state in reversed(log.states):
+        found = state.principals.get(author)
+        if found is not None and found.kind != DEVICE and author in cred_readers([state], org, skip):
+            return str(found.sig)
+    return None
+
+
+def above_held(log: Any, org: str, author: object, record: Any, keys: dict[int, bytes]) -> bool:
+    """Whether `record` was written by an author who left the organization (`former_reader_key`: an admin or admin's
+    agent of an earlier state) under an epoch above every one in `keys`, checked with that author's key: the key case of
+    the module docstring, since the admin who made an epoch sealed every record again under it, not a foreign author."""
+    sig = former_reader_key(log, org, author)
+    if sig is None:
+        return False
+    try:
+        checked = verify_credential(record, b64u_decode(sig, 32))
+    except CryptoError:
+        return False
+    return int(str(checked["epoch"])) > max(keys, default=0)
+
+
+def opened_org_record(
+    log: Any,
+    readers: frozenset[str],
+    keys: dict[int, bytes],
+    record: Any,
+    *,
+    former: tuple[str, frozenset[str]] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """The version and body of a record of the organization, after the check of its author: a reader of the
-    organization's credential key in the verified log (`author_not_writer` otherwise)."""
+    organization's credential key in the verified log's current state (`author_not_writer` otherwise). With `former`
+    (`(org, excluded devices)`, only for the organization's `kas` record, ADR-418 as amended on 2026-12-23) also a
+    former admin or admin's agent by `former_reader_key`, checked with the key it had then and only for a record under
+    the newest epoch the caller holds (`max(keys)`, else `author_not_writer`): so the remaining admins read and rotate
+    the KAS login when its author left, and nothing a former admin signs under an older epoch opens. With `former` no
+    device is an author at all, also not a current reader: no device writes the `kas` record (ADR-418 as amended).
+    A record under an epoch above every one in `keys` is `org_key_missing` (module docstring), also one whose author
+    left and is no reader now (`above_held`)."""
     header = record.get("header") if isinstance(record, dict) else None
     author = header.get("author") if isinstance(header, dict) else None
     member = log.state.principals.get(author) if isinstance(author, str) else None
-    if member is None or author not in readers:
+    if former is not None and member is not None and member.kind == DEVICE:
+        raise subscriptions.Unverifiable("author_not_writer")
+    sig = None if member is None or author not in readers else str(member.sig)
+    newest_only = False
+    if sig is None and former is not None:
+        sig = former_reader_key(log, former[0], author, former[1])
+        newest_only = True
+    if sig is None:
+        if above_held(log, former[0] if former is not None else log.state.org, author, record, keys):
+            raise subscriptions.Unverifiable(KEY_MISSING)
         raise subscriptions.Unverifiable("author_not_writer")
     try:
-        checked = verify_credential(record, b64u_decode(member.sig, 32))
-        key = keys.get(int(str(checked["epoch"])))
+        checked = verify_credential(record, b64u_decode(sig, 32))
+        epoch = int(str(checked["epoch"]))
+        if epoch > max(keys, default=0):
+            # an epoch of the organization above every one the caller holds (module docstring)
+            raise subscriptions.Unverifiable(KEY_MISSING)
+        if newest_only and epoch != max(keys):
+            raise subscriptions.Unverifiable("author_not_writer")
+        key = keys.get(epoch)
         if key is None:
             raise subscriptions.Unverifiable("epoch_stale")
-        opened = parse_json(open_credential(key, record, b64u_decode(member.sig, 32)))
+        opened = parse_json(open_credential(key, record, b64u_decode(sig, 32)))
     except CryptoError as error:
         raise subscriptions.Unverifiable(error.code) from None
     if not isinstance(opened, dict):
@@ -628,23 +766,92 @@ def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int,
     return epoch, key
 
 
-def org_rotate(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    """`subscriptions org-rotate` (module docstring)."""
-    org = uuid_argument(args.org)
+def with_keys[T](account: Account, org: str, read: Callable[[dict[int, bytes]], T]) -> T:
+    """`read` with every epoch of the organization's key the caller holds; when it finds none, or an epoch of the
+    organization above all of them (`Unverifiable` `org_key_missing`), the wraps are read once more and `read` runs
+    again: an epoch an admin who stays made meanwhile reaches the caller then (module docstring). That second read of
+    the wraps is ancillary: when it fails, the answer is the first `org_key_missing`."""
+    try:
+        return read(_held(account, org))
+    except subscriptions.Unverifiable as error:
+        if error.code != KEY_MISSING:
+            raise
+        try:
+            account.refresh_wraps()
+        except PlatformError:
+            raise error from None
+    return read(_held(account, org))
+
+
+def _held(account: Account, org: str) -> dict[int, bytes]:
+    """The caller's epochs of the organization's key; `org_key_missing` without any."""
     keys = account.org_cred_keys(org)
     if not keys:
-        raise unverified("org_key_missing")
+        raise subscriptions.Unverifiable(KEY_MISSING)
+    return keys
+
+
+def key_behind(account: Account, org: str, used: int) -> bool:
+    """After the hub refused a write sealed under the epoch `used` (`epoch_stale`, or a rotation's `version_conflict`):
+    whether the organization's current epoch is still one the caller holds no key of once its wraps are read again
+    (module docstring); False when a newer epoch reached the caller meanwhile - a real concurrent change. The read of
+    the wraps is ancillary: when it fails, False, so the hub's refusal stays the answer, as before."""
     try:
-        opened = _org_records(account, org, keys)
+        account.refresh_wraps()
+    except PlatformError:
+        return False
+    return max(account.org_cred_keys(org), default=0) <= used
+
+
+def org_rotate(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    """`subscriptions org-rotate` (module docstring). Only the failures this change adds name the organization
+    (`org_id`, `NAMED_FAILURES`), so the command of their `next` - the rotation by an admin who stays of
+    `org_key_missing` - names `--org` with it; every other failure is the one of before, field for field."""
+    org = uuid_argument(args.org)
+    try:
+        return _org_rotate(account, org)
+    except PlatformError as error:
+        if error.code in NAMED_FAILURES or error.fields.get("reason") in NAMED_FAILURES:
+            error.fields.setdefault("org_id", org)
+        raise
+
+
+NAMED_FAILURES = frozenset({KEY_MISSING, "not_in_session"})
+"""The failures of `org_rotate` that name the organization: the key case and the refusal in a session while the
+organization holds its KAS login (module docstring); a `not_in_session` of the relay never reaches `org_rotate`."""
+
+
+def _org_rotate(account: Account, org: str) -> dict[str, Any]:
+    try:
+        keys, opened = with_keys(account, org, lambda keys: (keys, _org_records(account, org, keys)))
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
+    kinds: dict[str, int] = {}
+    for kind, _version, _body in opened:
+        kinds[kind] = kinds.get(kind, 0) + 1
     try:
         epoch, _key = _rotate(account, org, max(keys) + 1, opened)
+    except PlatformError as error:
+        if relay.relay_path() is not None and error.detail.get("reason") == "human_only":
+            # in a session the hub sends no KAS login of the organization and refuses a rotation without it (the
+            # owner's order "never to a session", `relay.ORG_KAS_IN_SESSION`); nothing changed
+            raise PlatformError("not_in_session") from None
+        expected = error.detail.get("expected")
+        conflict = error.fields.get("hub_error") == "version_conflict"
+        if conflict and isinstance(expected, int) and expected > max(keys) + 1 and key_behind(account, org, max(keys)):
+            # the hub's current epoch is one the caller holds no key of (module docstring); nothing changed
+            raise unverified(KEY_MISSING) from None
+        raise
     finally:
         for _kind, _version, body in opened:
             body.pop("mailbox", {}).clear()
             body.clear()
-    return {"org_id": org, "epoch": epoch, "records": len(opened)}
+    found: dict[str, Any] = {"org_id": org, "epoch": epoch, "records": len(opened)}
+    if KAS in kinds:
+        # the KAS login sealed again (ADR-418 as amended): the records counted by kind, the KAS login as `kas`, never as
+        # a subscription; without one the answer is the one of before
+        found["kinds"] = dict(sorted(kinds.items()))
+    return found
 
 
 def register(tree: Tree, group: Any) -> None:

@@ -1,0 +1,282 @@
+"""The hub's own read and Ready of the pull requests outside the core repositories hold 100 ms at a production-like
+volume (the owner's rule for every Agent API endpoint and every statement, ADR-1191 section 6; switch
+`pull_records_outside_hub`, `agent_hub.records.outside_read`, `outside_ready`, `outside_write`), measured at the hub
+(`agent_hub.http.timing`), from the client's call to its answer, and for the jobs' statements from the call to its rows.
+
+Volume: `PULLS` rows of `hub.pull_record_pull` of the organization, each read by the hub (`facts`, `read_at`), every
+`DUE_EVERY`-th not read for a while and due again (`read_due_at`), every `CHANGED_EVERY`-th changed after its read,
+every `OUT_EVERY`-th found outside the installation's reach (`outside_read.OUT_OF_SCOPE`), every `PENDING_EVERY`-th with
+a Ready that waits for the writer and as many with one that waits for its comparison (`outside_write.COMPARE`), and
+two review records each; the measured pull request with a clean Review 1 and Review 2 record of its head.
+
+Measured, `ROUNDS` times each: a session's Ready of the measured pull request (`POST /v1/device/operations`, check H3e
+outside the core list: `outside.LISTED`, `outside_ready.READY` and `outside_ready.MARK`, accepted), and the statements
+of the jobs - the reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside_write.PENDING`,
+`outside_write.COMPARED`, `outside_ready.HELD` and `outside_write.OUTCOME`. Every request and every statement must hold
+the bound, no percentile
+(ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: CI runs it without
+coverage tracing."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Iterator
+from datetime import timedelta
+from functools import partial
+from typing import Any
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_hub import github_access
+from agent_hub.http import timing
+from agent_hub.operations import limits
+from agent_hub.prflow import live
+from agent_hub.records import outside, outside_light, outside_read, outside_ready, outside_write
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.conftest import (
+    checkpoints,
+    desk,
+    fleet,
+    fresh_chains,
+    fresh_state,
+    outbox,
+    published,
+    task_signals,
+    world,
+)
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_involvement import done, involve
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.operations.support import Ops, tag
+from tests.platform.hub.operations.test_readying_register import EveryOrg
+from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
+from tests.platform.hub.quiet import quiet
+
+PULLS, DUE_EVERY, PENDING_EVERY, OUT_EVERY, CHANGED_EVERY = 20_000, 10, 50, 7, 13
+ROUNDS = 20
+BOUND_MS = 100.0
+REPO = "example-org/measured"
+HEAD = "c" * 40
+FACTS: dict[str, Any] = {
+    "node_id": "PR_kwDOmeasured",
+    "head_sha": HEAD,
+    "draft": True,
+    "checks": "success",
+    "mergeable": "clean",
+    "auto_ready": False,
+    "ready_hold": {"state": "none", "holder": None, "else": "none", "ready": None},
+}
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
+SEED = f"""
+INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,
+  updated_at, state, facts, read_at, read_due_at, ready_head, ready_operation, ready_at, ready_outcome)
+SELECT {V7}, %(org)s, %(wg)s, 'example-org/repo-' || (n %% 50), n, lpad(to_hex(n), 40, '0'), %(task)s,
+  %(now)s - interval '1 day', %(now)s - interval '1 day',
+  %(now)s - CASE WHEN n %% {CHANGED_EVERY} = 0 THEN interval '5 seconds' ELSE interval '1 day' END,
+  CASE WHEN n %% {OUT_EVERY} = 0 THEN 'out_of_scope' WHEN n %% 3 = 0 THEN 'merged' ELSE 'open' END,
+  CASE WHEN n %% {OUT_EVERY} = 0 THEN NULL ELSE %(facts)s END,
+  %(now)s - CASE WHEN n %% {DUE_EVERY} = 0 THEN interval '10 minutes' ELSE interval '10 seconds' END,
+  %(now)s + CASE WHEN n %% {DUE_EVERY} = 0 THEN interval '-1 minute' ELSE interval '20 minutes' END,
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN lpad(to_hex(n), 40, '0') END,
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN gen_random_uuid() END,
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN %(now)s - make_interval(secs => n %% 600) END,
+  CASE WHEN n %% {PENDING_EVERY} = 25 THEN 'compare' END
+FROM generate_series(1, %(pulls)s) n;
+INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run, passes,
+  models, blockers, todos, hints)
+SELECT {V7}, %(org)s, %(wg)s, p.id, p.number, 'review', p.head_sha, gen_random_uuid(), %(task)s,
+  %(now)s - make_interval(mins => k), k, 1, ARRAY['model-a'], 0, 0, 0
+FROM hub.pull_record_pull p CROSS JOIN generate_series(1, 2) k
+WHERE p.org_id = %(org)s AND p.repo <> %(repo)s
+"""
+"""The other pull requests outside the core repositories, read by the hub, some due and some with a waiting Ready."""
+LIGHT_SEED = (
+    "UPDATE hub.pull_record_pull SET light_head = head_sha,"
+    f" light_at = %(now)s - make_interval(secs => number %% {PENDING_EVERY}) WHERE org_id = %(org)s"
+    f" AND number %% {PENDING_EVERY} = 1"
+)
+"""Some of the other pull requests with a start of their light checks that waits."""
+SEEDED = ("hub.pull_record_pull", "hub.pull_record")
+OPERATIONS = "POST /v1/device/operations"
+__all__ = [
+    "checkpoints",
+    "desk",
+    "fleet",
+    "fresh_chains",
+    "fresh_state",
+    "outbox",
+    "published",
+    "task_signals",
+    "world",
+]
+"""The fixtures of the contexts suites (`tests/platform/hub/contexts/conftest.py`), which this module outside that
+directory takes as the suites without a conftest of their own take theirs."""
+
+
+@pytest.fixture(autouse=True)
+def fresh_budget() -> Iterator[None]:
+    limits.configure()
+    yield
+    limits.configure()
+
+
+@pytest.fixture
+def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
+    return Ops(checkpoints.outbox, fleet)
+
+
+def _timed[T](call: Callable[[], T]) -> tuple[T, float]:
+    """The answer of `call` and its time from the call to its answer in ms."""
+    start = time.perf_counter()
+    response = call()
+    return response, (time.perf_counter() - start) * 1000
+
+
+def _target() -> dict[str, Any]:
+    pull = {"epoch": 1, "tag": tag("measured-1")}
+    return {"wanted": True, "repo": REPO, "number": 1, "head_sha": HEAD, "pull": pull, "actor": {"id": 7, "login": "a"}}
+
+
+@pytest.mark.timing
+def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])
+    scope = github_access.Scope(str(ops.desk.org))
+    scope.set_installed(frozenset({REPO}))
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
+    task, session = ops.session()
+    created = done(ops, session, "github.create_pull_request")
+    pull = {"repo": REPO, "number": 1, "head_sha": HEAD}
+    assert involve(ops, session, created, "created", pull=pull) == (200, {"replayed": False})
+    for run in (1, 2):
+        body = verdict(ops, session, repo=REPO, number=1, head_sha=HEAD, run=run, findings=[])
+        recorded = ops.register(body).json()
+        assert told(recorded) == ACCEPTED
+    now = ops.hub.clock()
+    params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
+    for statement in SEED.split(";"):
+        owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
+    owner.execute(
+        "UPDATE hub.pull_record_pull SET state = 'open', facts = %s, read_at = %s WHERE repo = %s",
+        (Jsonb(FACTS), now, REPO),
+    )
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    quiet(migrated_db, *SEEDED)
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    took: dict[str, list[float]] = {}
+    for _round in range(ROUNDS):
+        ops.hub.clock.advance(1)
+        request = ops.request(session, "github.update_pull_request", ready_target=_target())
+        answer, ms = _timed(partial(ops.register, request))
+        assert answer.json() == {"state": "accepted", "ready_target": {"accepted": True}}
+        took.setdefault("ready", []).append(ms)
+        _jobs(ops, took)
+    _report(figures, took)
+
+
+def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
+    """The statements of the reader pass and of the writer, each on its own connection as the jobs send them."""
+    now = ops.hub.clock()
+    busy = now - timedelta(seconds=outside_read.READ_SECONDS)
+    asked = {"org": ops.desk.org, "now": now, "busy": busy, "limit": outside_read.PER_PASS}
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        due, ms = _timed(partial(connection.execute, outside_read.DUE, asked))
+        rows = due.fetchall()
+        assert len(rows) == outside_read.PER_PASS
+        took.setdefault("due", []).append(ms)
+        written = outside_read.write_params(rows[0], "open", FACTS, now)
+        _cursor, ms = _timed(partial(connection.execute, outside_read.WRITE, written))
+        took.setdefault("write", []).append(ms)
+        pending, ms = _timed(partial(connection.execute, outside_write.PENDING, (outside_write.LIMIT,)))
+        waiting = pending.fetchall()
+        assert len(waiting) == outside_write.LIMIT
+        took.setdefault("pending", []).append(ms)
+        compared, ms = _timed(partial(connection.execute, outside_write.COMPARED, (outside_write.LIMIT,)))
+        assert len(compared.fetchall()) == outside_write.LIMIT
+        took.setdefault("compared", []).append(ms)
+        held, ms = _timed(partial(connection.execute, outside_ready.HELD, (waiting[0][0],)))
+        assert held.fetchone() is not None
+        took.setdefault("held", []).append(ms)
+        _cursor, ms = _timed(partial(connection.execute, outside_write.OUTCOME, ("done", now, *waiting[0])))
+        took.setdefault("outcome", []).append(ms)
+        _cursor, ms = _timed(partial(outside.listed, connection, ops.desk.org, REPO))
+        took.setdefault("listed", []).append(ms)
+
+
+@pytest.mark.timing
+def test_the_start_of_the_light_checks_outside_the_core_repositories_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, session = ops.session()
+    created = done(ops, session, "github.create_pull_request")
+    pull = {"repo": REPO, "number": 1, "head_sha": HEAD}
+    assert involve(ops, session, created, "created", pull=pull) == (200, {"replayed": False})
+    now = ops.hub.clock()
+    params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
+    for statement in SEED.split(";"):
+        owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
+    owner.execute(LIGHT_SEED, {"org": ops.desk.org, "now": now})
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    quiet(migrated_db, *SEEDED)
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    took: dict[str, list[float]] = {}
+    for round_ in range(ROUNDS):
+        ops.hub.clock.advance(1)
+        head = f"d{round_:039x}"
+        pushed = done(ops, session, "github.push")
+        assert involve(ops, session, pushed, "pushed", pull={**pull, "head_sha": head}) == (200, {"replayed": False})
+        body = verdict(ops, session, repo=REPO, number=1, head_sha=head, run=1, findings=[])
+        registered, ms = _timed(partial(ops.register, body))
+        assert told(registered.json()) == ACCEPTED
+        took.setdefault("record", []).append(ms)
+        _light_jobs(ops, took)
+    _report(figures, took, (outside_light.MARK,))
+
+
+def _light_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
+    """The statements of the job `records.outside_light`, on one connection as the job sends them."""
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        pending, ms = _timed(partial(connection.execute, outside_light.PENDING, (outside_light.LIMIT,)))
+        waiting = pending.fetchall()
+        assert len(waiting) == outside_light.LIMIT
+        took.setdefault("light pending", []).append(ms)
+        held, ms = _timed(partial(connection.execute, outside_light.HELD, (waiting[0][0],)))
+        row = held.fetchone()
+        assert row is not None
+        took.setdefault("light held", []).append(ms)
+        _cursor, ms = _timed(partial(connection.execute, outside_light.OUTCOME, ("done", now, row[0], row[8])))
+        took.setdefault("light outcome", []).append(ms)
+
+
+def _report(
+    figures: timing.Timings,
+    took: dict[str, list[float]],
+    ran: tuple[str, ...] = (outside.LISTED, outside_ready.READY, outside_ready.MARK),
+) -> None:
+    """Print the figures of the hub call inventory and hold every request and statement to the bound; `ran` are the
+    statements the route must have sent."""
+    snapshot = figures.snapshot()
+    statements = [kept for kept in snapshot.statements if kept.owner == OPERATIONS]
+    hub = max((found.largest for found in snapshot.routes if f"{found.method} {found.route}" == OPERATIONS), default=0)
+    longest = max(statements, key=lambda kept: kept.largest)
+    digests = {kept.shape.digest for kept in statements}
+    for statement in ran:
+        assert timing.shape_of(statement).digest in digests, digests
+    print(
+        f"{OPERATIONS}: slowest {hub * 1000:.1f} ms at the hub; {sum(kept.count for kept in statements)} statements,"
+        f" the longest {longest.largest * 1000:.1f} ms ({longest.shape.text[:150]!r})"
+    )
+    assert hub * 1000 <= BOUND_MS, f"{OPERATIONS}: a request took {hub * 1000:.1f} ms at the hub"
+    assert longest.largest * 1000 <= BOUND_MS, f"{OPERATIONS}: a statement over {BOUND_MS} ms: {longest}"
+    for case, found in took.items():
+        median = sorted(found)[len(found) // 2]
+        print(f"{case}: {len(found)} calls, slowest {max(found):.1f} ms, median {median:.1f}")
+    assert snapshot.failures == 0
+    slowest = max(max(found) for found in took.values())
+    assert slowest <= BOUND_MS, f"a call took {slowest:.1f} ms ({took})"

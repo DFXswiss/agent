@@ -165,6 +165,9 @@ def test_a_named_core_pull_request_is_kept_and_the_hubs_state_of_it_assigned(
         "text_mark": mark,
         "ended_at": None,
         "served_until": format_time(updated + timedelta(seconds=FRESH_S)),  # the row was read when it was written
+        # the switch `pr_outcomes_book` is on as well: the hub covers the link's outcome (`test_pr_watch_covered.py`)
+        "covered": True,
+        "covered_ended_at": None,
     }
     # a later report without the name (a runner before P3 that took over the task) keeps it
     assert report(checkpoints, item("clean", key=None))[0] == 200

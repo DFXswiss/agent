@@ -25,18 +25,27 @@ tracing) runs each statement `EXECUTIONS` times on one connection with JIT on, a
 defaults (custom plans, then the generic one) and with `plan_cache_mode = force_generic_plan`: every single execution
 below 100 ms, and the plan neither compiled (no `JIT`) nor scanning `hub.pr_involvement`. It prints the plans with
 their buffers, of the statement of before too.
+
+`test_every_execution_of_the_auto_fix_read_stays_below_100_ms` holds auto-fix's read of the same page (#2497,
+`autofix.store._FIXING`: the orders of the page's watching tasks with their turns, one statement) to the bound on that
+seed with the orders and session turns of `FIXES`. The test of the statements counts that read's on the same seed
+(two) and those of the whole assignment with auto-fix on (five).
 """
 
 from __future__ import annotations
 
 import time
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.autofix import pulls as autofix_pulls
+from agent_hub.autofix import store as autofix_store
 from agent_hub.contexts import watch as hub_watch
+from agent_hub.features import AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB, Switches
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -206,6 +215,38 @@ def seeded(migrated_db: HubDatabase) -> tuple[list[UUID], UUID, UUID]:
     return wgs, found[0], found[1]
 
 
+FIXES = """
+INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)
+SELECT s.id, q, CASE WHEN q % 2 = 1 THEN 'working' ELSE 'idle' END, CASE WHEN q % 2 = 1 THEN 'platform_prompt' END,
+  timestamptz '2026-12-23 09:00' + make_interval(mins => q), timestamptz '2026-12-23 09:00' + make_interval(mins => q)
+FROM hub.session s, generate_series(1, 20) q;
+INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, session_id, ordered_at,
+  handed_at, taken_at)
+SELECT md5('fix-' || n)::uuid, md5('cp-' || n)::uuid, md5('org')::uuid, md5('task-' || n)::uuid,
+  substr(md5('h' || n) || md5('h' || n), 1, 40), substr(md5('b') || md5('b'), 1, 40), 'develop', 'taken',
+  md5('s-' || n || '-2')::uuid, timestamptz '2026-12-23 08:00',
+  CASE WHEN n % 30 = 0 THEN timestamptz '2026-12-23 09:21' ELSE timestamptz '2026-12-23 09:05' END,
+  timestamptz '2026-12-23 09:06'
+FROM generate_series(0, 3999) n WHERE n % 15 = 0;
+INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, session_id, ordered_at)
+SELECT md5('fix-o-' || n)::uuid, md5('cp-' || (n + 1))::uuid, md5('org')::uuid, md5('task-' || n)::uuid,
+  substr(md5('h' || n) || md5('h' || n), 1, 40), substr(md5('c') || md5('c'), 1, 40), 'develop', 'ordered',
+  md5('s-' || n || '-2')::uuid, timestamptz '2026-12-23 08:00'
+FROM generate_series(0, 3999) n WHERE n % 25 = 0;
+INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, session_id, ordered_at,
+  handed_at, taken_at, settled_at)
+SELECT md5('fix-s-' || n)::uuid, md5('cp-' || (n + 2))::uuid, md5('org')::uuid, md5('task-' || (n % 4000))::uuid,
+  substr(md5('h' || n) || md5('h' || n), 1, 40), substr(md5('d' || n) || md5('d'), 1, 40), 'develop', 'taken',
+  md5('s-' || (n % 4000) || '-2')::uuid, timestamptz '2026-12-22 08:00', timestamptz '2026-12-22 08:01',
+  timestamptz '2026-12-22 08:02', timestamptz '2026-12-22 09:00'
+FROM generate_series(0, 1999) n
+"""
+"""The auto-fix orders on top of `SEED` (`autofix.store._FIXING`): 20 transitions per session (400,000 rows, a platform
+turn every other one); a taken order for every 15th task, its turn still running (handed after its session's last
+platform turn) for every 30th and ended but not settled for the others; an `ordered` one for every 25th; and 2,000
+settled orders the read never reads (`pr_fix_task_unsettled`)."""
+
+
 def _parameters(wgs: list[UUID], device: UUID, limit: int) -> dict[str, Any]:
     return {"wgs": wgs, "device": device, "max": limit}
 
@@ -267,3 +308,116 @@ def test_every_execution_of_the_assignment_stays_below_100_ms_without_jit(
                 print(f"ms per execution, {label}:", [round(value, 1) for value in took])
                 over[label] = [round(value, 1) for value in took if value >= BOUND_MS]
     assert not any(over.values()), over
+
+
+@pytest.fixture
+def fixed(migrated_db: HubDatabase, seeded: tuple[list[UUID], UUID, UUID]) -> tuple[list[UUID], UUID, UUID]:
+    """`FIXES` on `seeded`, as marked fixture setup, then its vacuum, analyze and checkpoint (`quiet`)."""
+    with statement_budget.fixture_setup("fixed"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        for statement in FIXES.split(";"):
+            admin.execute(statement)
+    quiet(migrated_db, "hub.session_transition", "hub.pr_fix")
+    return seeded
+
+
+@pytest.mark.timing
+def test_every_execution_of_the_auto_fix_read_stays_below_100_ms(
+    migrated_db: HubDatabase, fixed: tuple[list[UUID], UUID, UUID]
+) -> None:
+    """The auto-fix read of every pr-watch read (`autofix.store._FIXING`, #2497) for the watching tasks of the measured
+    device's page of `ASSIGNED_MAX` links, with `FIXES` on the seed: one statement whatever the number of links and
+    orders, every single execution below 100 ms with the hub's defaults and with `force_generic_plan`, reading the
+    orders through `pr_fix_task_unsettled` and the turns through the transitions' primary key."""
+    wgs, measured, _other = fixed
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+        rows = connection.execute(
+            hub_watch._ASSIGNED_ENDS, _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
+        ).fetchall()
+        tasks = sorted({cast(UUID, row[4]) for row in rows})
+        parameters = {**autofix_store._TURN_PARAMETERS, "tasks": tasks}
+        connection.execute("SET jit = on")
+        plan = _plan(connection, autofix_store._FIXING, parameters)
+        print(f"\n_FIXING:\n{plan}")
+        assert "pr_fix_task_unsettled" in plan, plan
+        assert "Seq Scan on session_transition" not in plan, plan
+        over: dict[str, list[float]] = {}
+        for mode in ("auto", "force_generic_plan"):
+            connection.execute(f"SET plan_cache_mode = {mode}")
+            took: list[float] = []
+            for _ in range(EXECUTIONS):
+                started = time.perf_counter()
+                found = connection.execute(autofix_store._FIXING, parameters, prepare=True).fetchall()
+                took.append((time.perf_counter() - started) * 1000)
+            print(f"ms per execution, _FIXING, plan_cache_mode = {mode}:", [round(value, 1) for value in took])
+            over[mode] = [round(value, 1) for value in took if value >= BOUND_MS]
+        # the unsettled orders of the page's tasks by branch (`FIXES`): open, taken with the turn running (handed
+        # after the session's last transition, so no turn of it began), taken with the turn ended; compared with the
+        # seeded transitions, not with a time literal of this connection's time zone
+        branches: dict[str, set[tuple[UUID, UUID]]] = {"open": set(), "running": set(), "ended": set()}
+        for task, pull, branch in connection.execute(
+            "SELECT f.task_id, f.pull_id, CASE WHEN f.state = 'ordered' THEN 'open' WHEN f.handed_at >"
+            " (SELECT max(e.at) FROM hub.session_transition e WHERE e.session_id = f.session_id) THEN 'running'"
+            " ELSE 'ended' END FROM hub.pr_fix f WHERE f.task_id = ANY(%s) AND f.settled_at IS NULL",
+            (tasks,),
+        ).fetchall():
+            branches[branch].add((cast(UUID, task), cast(UUID, pull)))
+    # the seed reaches every branch of the read for some of the page's tasks: the open and the running orders are
+    # read, the ended ones are not
+    print("orders of the page by branch:", {branch: len(found_) for branch, found_ in branches.items()})
+    assert all(branches.values()), branches
+    assert set(found) == branches["open"] | branches["running"]
+    assert not set(found) & branches["ended"]
+    assert {task for task, _pull in found} < set(tasks)
+    assert not any(over.values()), over
+
+
+class Counting:
+    """A connection that counts the statements sent through it (`execute`), for the reads under test."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        self.connection = connection
+        self.statements: list[str] = []
+
+    def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
+        self.statements.append(str(query)[:60])
+        return self.connection.execute(query, params, **options)
+
+
+class Assigned:
+    """The device view of the measured device for `watch.assigned`: assigned to every workgroup of the seed."""
+
+    def __init__(self, wgs: list[UUID]) -> None:
+        self.wgs = wgs
+
+    def assigned(self) -> list[tuple[str, str]]:
+        return [("org", str(wg)) for wg in self.wgs]
+
+
+def test_the_auto_fix_read_and_the_whole_assignment_run_a_fixed_few_statements(
+    migrated_db: HubDatabase, fixed: tuple[list[UUID], UUID, UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The statements #2497 names, on the seed with `FIXES`: auto-fix's read of a page of `ASSIGNED_MAX` links
+    (`autofix.store.fixing`) is two - the orders with their turns (`_FIXING`) and their pull requests - and the whole
+    assignment of `GET /v1/device/pr-watch` with auto-fix on (`watch.assigned`) is five: the links, their auto-merge
+    state, those two and the notices (a device outside the core organization reads no core repositories)."""
+    wgs, measured, _other = fixed
+    monkeypatch.setitem(autofix_pulls._state, "bound", autofix_pulls._DEFAULT)  # ADR-1137's tables, as the hub binds
+    switches = Switches("test", frozenset({AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB}))
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+        rows = connection.execute(
+            hub_watch._ASSIGNED_ENDS, _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
+        ).fetchall()
+        watched = {(cast(UUID, row[0]), row[1], row[2]): cast(UUID, row[4]) for row in rows}
+        counting = Counting(connection)
+        named = autofix_store.fixing(cast(Any, counting), watched)
+        assert len(counting.statements) == 2, counting.statements
+        assert any(named.values()), "the seed's orders name pull requests of the page"
+        counting = Counting(connection)
+        answer = hub_watch.assigned(
+            cast(Any, counting), cast(Any, Assigned(wgs)), measured, now=datetime.now(UTC), switches=switches
+        )
+        assert len(counting.statements) == 5, counting.statements
+    assert len(answer["items"]) == hub_watch.ASSIGNED_MAX
+    assert all("auto_fix" in item for item in answer["items"])
+    assert answer["core_repos"] == []

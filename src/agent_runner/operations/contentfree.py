@@ -216,8 +216,15 @@ def _web_request_result(result: Mapping[str, Any]) -> dict[str, Any]:
     return found
 
 
+FILE_LISTS = ("entries", "missing")
+"""The lists of paths and hashes of a run's result files (`workvm.resultfiles.body`), never stored at the hub."""
+
+
 def _test_run_result(result: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in result.items() if key != "tail"}
+    kept = {key: value for key, value in result.items() if key != "tail"}
+    if isinstance(kept.get("files"), Mapping):  # the result files (ADR-2488): counts, no path and no hash
+        kept["files"] = _without(kept["files"], FILE_LISTS)
+    return kept
 
 
 def _host_browser_result(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -316,6 +323,8 @@ def answer(op_type: str, found: Mapping[str, Any]) -> dict[str, Any]:
     out = {key: value for key, value in found.items() if key not in _DIGESTS}
     if op_type == "test.run" and "tail" not in out:
         out["tail"] = ELSEWHERE
+        if isinstance(out.get("files"), Mapping):  # the counts tell that the lists were longer
+            out["files"] = {**{name: [] for name in FILE_LISTS}, **out["files"]}
     elif op_type == "github.get_job_logs" and isinstance(out.get("jobs"), list):
         out["jobs"] = [_answered_job(job) for job in out["jobs"]]
     elif op_type in ("host.exec", "host.applescript") and "stdout" not in out:
