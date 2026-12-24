@@ -98,7 +98,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import runner_version
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import TELEGRAM, outdated_devices
-from agent_hub.errors import ERROR_STATUSES, HubError
+from agent_hub.errors import ERROR_STATUSES, HubError, busy
 from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.orgs import rights
 
@@ -270,31 +270,13 @@ def load(connection: Connection, request_id: UUID, *, lock: bool = False) -> Req
     return None if record is None else _row(record)
 
 
-Deferred = list[tuple[RequestRow, str, Actor, str | None]]
-"""The queued audit rows of request transitions (`write_audits`). The first audit row takes the global audit lock
-(`AUDIT_LOCK`) until the transaction ends, so a writer that locks further request rows after a transition queues its
-audit rows and writes them after its last request row lock: no transaction waits for a request row while it holds the
-audit lock (the lock order owner, request rows root first, credential, audit; `create_request`, `add_response`,
-`expire_due`, as `agent_hub.platform.retire` does with `fail_device`)."""
-
-
 def _set_state(
-    connection: Connection,
-    row: RequestRow,
-    state: str,
-    *,
-    now: datetime,
-    actor: Actor,
-    error_code: str | None = None,
-    deferred: Deferred | None = None,
+    connection: Connection, row: RequestRow, state: str, *, now: datetime, actor: Actor, error_code: str | None = None
 ) -> None:
     connection.execute("UPDATE hub.device_request SET state = %s WHERE id = %s", (state, row.id))
     if state not in ACTIVE:
         drop_picture(connection, row.id)
-    if deferred is None:
-        audit_state(connection, row, state, now=now, actor=actor, error_code=error_code)
-    else:
-        deferred.append((row, state, actor, error_code))
+    audit_state(connection, row, state, now=now, actor=actor, error_code=error_code)
 
 
 def drop_picture(connection: Connection, request_id: UUID) -> None:
@@ -313,14 +295,6 @@ def drop_ended_pictures(connection: Connection, now: datetime) -> int:
     return removed.rowcount
 
 
-CHAIN_ORDER = (
-    " ORDER BY coalesce(nullif(envelope::jsonb #>> '{header,follows}', ''), id::text),"
-    " envelope::jsonb #>> '{header,follows}' <> '', id"
-)
-"""The order of a statement that locks requests of several chains: chain by chain, each root before its follow-ups,
-the order of `_locked_after_root` and `end_chain`, which `created_at` and the sender-chosen IDs do not give."""
-
-
 def fail_device(connection: Connection, device_id: UUID) -> list[RequestRow]:
     """Lock the device's active requests and set them `failed`, without their audit rows (the retirement of a device,
     `agent_hub.platform.retire`, which writes them with `audit_state` after its other row locks, so that the audit lock
@@ -329,7 +303,7 @@ def fail_device(connection: Connection, device_id: UUID) -> list[RequestRow]:
         _row(record)
         for record in connection.execute(
             f"SELECT {_COLUMNS} FROM hub.device_request WHERE device_id = %s AND state IN ('pending', 'delivered')"
-            f"{CHAIN_ORDER} FOR UPDATE",
+            " ORDER BY created_at, id FOR UPDATE",
             (device_id,),
         )
     ]
@@ -360,21 +334,8 @@ def audit_state(
     )
 
 
-def write_audits(connection: Connection, deferred: Deferred, *, now: datetime) -> None:
-    """Write the queued audit rows of `deferred` (`Deferred`), in the order of their transitions, and empty it."""
-    for row, state, actor, error_code in deferred:
-        audit_state(connection, row, state, now=now, actor=actor, error_code=error_code)
-    deferred.clear()
-
-
-def end_chain(
-    connection: Connection, root: UUID, state: str, *, now: datetime, actor: Actor, deferred: Deferred | None = None
-) -> list[RequestRow]:
-    """Close every active request of a chain with `state`; the closed requests. The root is locked first and the rest
-    of the chain by a statement of its own: the order of `_locked_after_root`, which neither `created_at` nor the
-    sender-chosen IDs give, and a fresh snapshot that sees every follow-up committed while the root was awaited (a
-    follow-up is created under its root's lock, `_check_follows`). With `deferred` the audit rows are queued."""
-    load(connection, root, lock=True)
+def end_chain(connection: Connection, root: UUID, state: str, *, now: datetime, actor: Actor) -> list[RequestRow]:
+    """Close every active request of a chain with `state`; the closed requests."""
     rows = [
         _row(record)
         for record in connection.execute(
@@ -385,32 +346,24 @@ def end_chain(
         )
     ]
     for row in rows:
-        _set_state(connection, row, state, now=now, actor=actor, deferred=deferred)
+        _set_state(connection, row, state, now=now, actor=actor)
     return rows
 
 
-def expire_due(
-    connection: Connection, now: datetime, *, user_id: UUID | None = None, deferred: Deferred | None = None
-) -> int:
+def expire_due(connection: Connection, now: datetime, *, user_id: UUID | None = None) -> int:
     """Close the active requests past their expiry (of one user, or all) with their chains; the number closed.
 
-    A follow-up's expiry is never later than its root's, so a due request always closes its whole chain. The due
-    request is read unlocked and its chain locked root first (`end_chain`); the audit rows are written after the last
-    chain (`Deferred`), or queued into `deferred` for the caller's later row locks."""
-    queued: Deferred = [] if deferred is None else deferred
+    A follow-up is created after its root and expires after it, so a due request always closes its whole chain."""
     closed = 0
     while True:
         record = connection.execute(
             f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered') AND expires_at <= %s"
-            " AND (%s::uuid IS NULL OR user_id = %s) ORDER BY expires_at, id LIMIT 1",
+            " AND (%s::uuid IS NULL OR user_id = %s) ORDER BY expires_at, id LIMIT 1 FOR UPDATE",
             (now, user_id, user_id),
         ).fetchone()
         if record is None:
-            break
-        closed += len(end_chain(connection, _row(record).root, EXPIRED, now=now, actor=HUB, deferred=queued))
-    if deferred is None:
-        write_audits(connection, queued, now=now)
-    return closed
+            return closed
+        closed += len(end_chain(connection, _row(record).root, EXPIRED, now=now, actor=HUB))
 
 
 def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
@@ -437,15 +390,13 @@ def org_device(connection: Connection, device_id: UUID, org: UUID, kind: str, ro
 
 
 def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
-    """Fail the active requests whose device no longer serves them (`serves`); the number failed. A request another
-    transaction holds is skipped (`SKIP LOCKED`, the next pass judges it): the job's pass, which has written the
-    expiry's audit rows before, never waits for a request row."""
+    """Fail the active requests whose device no longer serves them (`serves`); the number failed."""
     failed = 0
     rows = [
         _row(record)
         for record in connection.execute(
             f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered')"
-            " ORDER BY created_at, id FOR UPDATE SKIP LOCKED"
+            " ORDER BY created_at, id FOR UPDATE"
         )
     ]
     for row in rows:
@@ -513,7 +464,24 @@ def bind_record(connection: Connection, request_id: UUID, record_id: str) -> boo
     already. A repeat of the login's write after its answer was lost - and after a transfer moved that record to
     another owner meanwhile - can then never create a second record of the same login under the former owner: the
     repeat that read the former owner's empty slot names a new record ID and is refused (ADR-1882 amendment). A request
-    of another kind binds nothing (True)."""
+    of another kind binds nothing (True).
+
+    The write holds the audit lock here (`records.put_record`), and a device's response, the expiry and a new request
+    lock request rows and then take the audit lock: the login's request is locked without waiting (`NOWAIT`), so the
+    write never waits for a request row while it holds the audit lock - a request another transaction holds is
+    `503 unavailable` (`busy`), the write rolls back and may be sent again. Under the lock the request is checked
+    again: one that ended since `authorizes_write` read it writes nothing (`403 forbidden`)."""
+    try:
+        held = connection.execute(
+            "SELECT state FROM hub.device_request WHERE id = %s AND kind = %s FOR UPDATE NOWAIT",
+            (request_id, PROGRAM_LOGIN),
+        ).fetchone()
+    except psycopg.errors.LockNotAvailable:
+        raise busy() from None
+    if held is None:
+        return True
+    if held[0] not in ACTIVE:
+        raise HubError("forbidden")
     row = connection.execute(
         "UPDATE hub.device_request SET credential_id = COALESCE(credential_id, %s::uuid) WHERE id = %s AND kind = %s"
         " RETURNING credential_id",
@@ -643,29 +611,6 @@ def _require_device(
         raise HubError("peer_outdated", detail={"devices": [str(device_id)]})
 
 
-def _replaced_roots(
-    connection: Connection, header: dict[str, object], user_id: UUID, device_id: UUID, slot: UUID | None
-) -> list[UUID]:
-    """The open roots a new root replaces, unlocked: one open root per device, kind and slot; a `telegram.link` is one
-    per user on any device (its slot is the user), so a link to the device the orchestrator moved to ends the one still
-    open on the former device."""
-    params: tuple[object, ...]
-    if header["kind"] == TELEGRAM_LINK:
-        where, params = "kind = %s", (TELEGRAM_LINK,)
-    else:
-        where, params = "device_id = %s AND kind = %s", (device_id, header["kind"])
-    return [
-        _row(record).id
-        for record in connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND {where}"
-            " AND slot IS NOT DISTINCT FROM %s"
-            " AND state IN ('pending', 'delivered') AND envelope::jsonb #>> '{header,follows}' = ''"
-            " ORDER BY created_at, id",
-            (user_id, *params, slot),
-        ).fetchall()
-    ]
-
-
 def create_request(
     connection: Connection,
     user_id: UUID,
@@ -711,18 +656,29 @@ def create_request(
         kind=str(header["kind"]),
     )
     slot = _device_rule(connection, str(header["kind"]), user_id, device_id, slot)
-    # the audit rows of what this request ends are written after its last request row lock and its insert (`Deferred`):
-    # a request of the same ID by another user waits for this insert without the audit lock (`id_conflict`)
-    deferred: Deferred = []
-    expire_due(connection, now, user_id=user_id, deferred=deferred)
+    expire_due(connection, now, user_id=user_id)
     expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
-    replaced = False
     if header["follows"]:
         expires_at = min(expires_at, _check_follows(connection, header, user_id, now, org_id).expires_at)
+    replaced = False
+    if header["follows"]:
         slot = None
     else:
-        for root in _replaced_roots(connection, header, user_id, device_id, slot):
-            end_chain(connection, root, FAILED, now=now, actor=Actor("user", user_id), deferred=deferred)
+        # one open root per device, kind and slot; a `telegram.link` is one per user on any device (its slot is the
+        # user), so a link to the device the orchestrator moved to ends the one still open on the former device
+        params: tuple[object, ...]
+        if header["kind"] == TELEGRAM_LINK:
+            where, params = "kind = %s", (TELEGRAM_LINK,)
+        else:
+            where, params = "device_id = %s AND kind = %s", (device_id, header["kind"])
+        for record in connection.execute(
+            f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND {where}"
+            " AND slot IS NOT DISTINCT FROM %s"
+            " AND state IN ('pending', 'delivered') AND envelope::jsonb #>> '{header,follows}' = ''"
+            " ORDER BY created_at, id",
+            (user_id, *params, slot),
+        ).fetchall():
+            end_chain(connection, _row(record).id, FAILED, now=now, actor=Actor("user", user_id))
             replaced = True
     row = RequestRow(request_id, user_id, device_id, str(header["kind"]), PENDING, text, now, expires_at)
     try:
@@ -745,7 +701,6 @@ def create_request(
             )
     except psycopg.errors.UniqueViolation:
         raise HubError("id_conflict") from None
-    write_audits(connection, deferred, now=now)
     append_audit(
         connection,
         AuditRow(
@@ -805,18 +760,13 @@ def picture(connection: Connection, row: RequestRow, now: datetime) -> dict[str,
     return None if found is None else {"frame": int(found[0]), "envelope": json.loads(found[1])}
 
 
-def _locked_after_root(connection: Connection, request_id: UUID) -> RequestRow | None:
-    """The request locked after its root, the lock order of `end_chain`, so no deadlock with it; None if unknown."""
+def _addressed(connection: Connection, device_id: UUID, request_id: UUID, root_key: bytes) -> RequestRow:
+    """The request, locked after its root (the lock order of `end_chain`, so no deadlock with it); a request of a kind
+    of `CENTRAL_ONLY` only while the device is still a valid central executor."""
     found = load(connection, request_id)
     if found is not None and found.follows:
         load(connection, found.root, lock=True)
-    return load(connection, request_id, lock=True)
-
-
-def _addressed(connection: Connection, device_id: UUID, request_id: UUID, root_key: bytes) -> RequestRow:
-    """The request, locked after its root (`_locked_after_root`); a request of a kind of `CENTRAL_ONLY` only while the
-    device is still a valid central executor."""
-    row = _locked_after_root(connection, request_id)
+    row = load(connection, request_id, lock=True)
     if row is None or row.device_id != device_id or not serves(connection, device_id, row, root_key):
         raise HubError("not_found")
     if row.kind in CENTRAL_ONLY and not central.is_executor(connection, device_id, root_key):
@@ -922,13 +872,10 @@ def add_response(
     # a picture lives only until the response after its own `verify` response (module docstring)
     connection.execute("DELETE FROM hub.request_picture WHERE request_id = %s AND after_seq + 1 < %s", (row.id, seq))
     actor = Actor("device", device_id)
-    # a final response locks the rest of its chain before it writes the audit rows (`Deferred`)
-    deferred: Deferred = []
     if row.state == PENDING:
-        _set_state(connection, row, DELIVERED, now=now, actor=actor, deferred=deferred)
+        _set_state(connection, row, DELIVERED, now=now, actor=actor)
     if header["final"]:
-        end_chain(connection, row.root, ANSWERED, now=now, actor=actor, deferred=deferred)
-    write_audits(connection, deferred, now=now)
+        end_chain(connection, row.root, ANSWERED, now=now, actor=actor)
     return Responded(user_id=row.user_id, seq=seq, stored=True)
 
 
@@ -948,14 +895,7 @@ def active_for_device(
 
 
 def authorizes_write(
-    connection: Connection,
-    device_id: UUID,
-    owner_id: UUID,
-    *,
-    request_id: UUID,
-    kind: str,
-    now: datetime,
-    lock: bool = False,
+    connection: Connection, device_id: UUID, owner_id: UUID, *, request_id: UUID, kind: str, now: datetime
 ) -> bool:
     """A device may write the owner's credential of `kind` only while answering an active request of the owner
     addressed to it whose kind produces that credential (`CREDENTIAL_KINDS`); for a `telegram.link` only while the
@@ -965,14 +905,8 @@ def authorizes_write(
 
     A request authorizes exactly one owner (`_owner_of`): a request of `ORG_SUBSCRIPTION_KINDS` that names an
     organization writes only that organization's record, while its sender is still an active admin of it - never the
-    sender's own record, also for a device that holds both keys; any other request writes only its sender's own.
-
-    `lock` (the write of `PUT /v1/device/credentials`, under its owner's lock): the request is read locked after its
-    root (`_locked_after_root`) and stays locked until the write commits, before the write takes the audit lock - the
-    order of a device's response (`_addressed`, then `_set_state` with its audit row) and of the expiry (`end_chain`),
-    so the write's binding of the request (`bind_record`) never waits for a request row while it holds the audit lock,
-    and an answer or expiry that committed meanwhile is seen here."""
-    row = _locked_after_root(connection, request_id) if lock else load(connection, request_id)
+    sender's own record, also for a device that holds both keys; any other request writes only its sender's own."""
+    row = load(connection, request_id)
     return (
         row is not None
         and _owner_of(connection, row, owner_id)

@@ -395,10 +395,7 @@ async def put_device_credential(
 
     def allowed(connection: Any, owner_kind: str) -> bool:
         if body.request_id is not None:
-            # the request locked under the owner's lock, before anything of the write takes the audit lock (the order
-            # of a device's response and of the expiry, `authorizes_write` with `lock`), and checked again there
-            request = UUID(body.request_id)
-            return authorizes_write(connection, device, owner_id, request_id=request, kind=kind, now=now, lock=True)
+            return authorizes_write(connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now)
         if kind not in RENEWABLE:
             return False
         if not renewal.measures_owner(
