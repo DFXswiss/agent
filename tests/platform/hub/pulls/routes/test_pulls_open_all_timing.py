@@ -150,6 +150,20 @@ def switch(desk: Desk, monkeypatch: pytest.MonkeyPatch, records: bool) -> None:
     monkeypatch.setattr(state, "hub", dataclasses.replace(state.hub, config=config))
 
 
+def lists(people: dict[str, str]) -> list[dict[str, str]]:
+    """The queries of every list the test measures (module docstring)."""
+    queries: list[dict[str, str]] = [{"sort": sort} for sort in every.SORTS]
+    queries += [{"kind": "release"}]
+    queries += [{"state": state} for state in every.STATES]
+    # the page's age filter at the top (`pulls_age_filter` on, the test hub's state; ADR-1516 section 11): each age
+    # alone and with each person and `none`
+    queries += [{"age": age} for age in every.PAGE_AGES]
+    queries += [{"age": age, "person": person} for age in every.PAGE_AGES for person in (*people.values(), "none")]
+    queries += [{"person": person} for person in (*people.values(), "none")]
+    queries += [{"repo": repo} for repo in SETTING]
+    return queries
+
+
 @pytest.mark.timing
 @pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
 def test_every_request_of_every_open_pull_request_stays_below_100_ms(
@@ -179,23 +193,16 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
             if after is None:
                 return rows, total, took
 
-    queries: list[dict[str, str]] = [{"sort": sort} for sort in every.SORTS]
-    queries += [{"kind": "release"}]
-    queries += [{"state": state} for state in every.STATES]
-    # the page's age filter at the top (`pulls_age_filter` on, the test hub's state; ADR-1516 section 11): each age
-    # alone and with each person and `none`
-    queries += [{"age": age} for age in every.PAGE_AGES]
-    queries += [{"age": age, "person": person} for age in every.PAGE_AGES for person in (*people.values(), "none")]
-    queries += [{"person": person} for person in (*people.values(), "none")]
-    queries += [{"repo": repo} for repo in SETTING]
+    queries = lists(people)
     # the warm-up, not measured: the lists agree with their totals and with the counts of the overview
     whole, total, _took = pages({})
     release, release_total, _took = pages({"kind": "release"})
     assert (len(whole), total, len(release), release_total) == (total, REPOS * (OPEN - 2), release_total, REPOS * 2)
     counts = scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()
     assert counts["total"] == total + release_total
-    # the rows of the source that does not count authorize nothing: no pull request is ready to merge
-    assert {row["state"] for row in whole} == set(every.STATES) - {"ready"}
+    # the rows of the source that does not count authorize nothing: every run shows as no review, so no pull request
+    # waits with both reviews or is ready to merge
+    assert {row["state"] for row in whole} == set(every.STATES) - {"waiting", "ready"}
     for query in queries:
         rows, found, _took = pages(query)
         assert len(rows) == found, query

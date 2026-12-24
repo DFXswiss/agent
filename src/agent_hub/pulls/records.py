@@ -7,7 +7,7 @@ record's row of `hub.core_review` was written and while that transaction holds t
 per run and head, a Review 2 only of the policy's model, as `store.runs` counts them; the counts over all its review
 records), so a return to an earlier head finds that head's records again; the rows of comments the reader parsed
 before the switch stay as history and authorize nothing. It derives the computed columns as the
-webhook hand-off derives them from a stored row (`handoff.derived`, with the repository's one-review waiver), writes the
+webhook hand-off derives them from a stored row (`handoff.derived`, the reviews of every merge, ADR-1153), writes the
 review columns and the derived ones in one statement by the key, and - when the review state or the class changed -
 one row of `hub.core_pull_change` of the kind `review` or `class` each, as the reader writes them, so every reader of
 the pull request's changes learns of it as it learns of a review the reader parsed. The row's cause is `read`: the hub
