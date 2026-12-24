@@ -22,7 +22,7 @@ from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
-from agent_hub.release import approvals, gate, overview
+from agent_hub.release import approvals, exception, gate, overview
 from agent_hub.release.models import ApprovalBody
 from agent_hub.workgroups.routes import path_id
 
@@ -73,7 +73,7 @@ def _approve(context: HubContext, principal: Principal, wg: UUID, body: Approval
         proposal_sig=body.proposal_sig,
         credential_id=body.credential_id,
         signature=body.signature,
-        exception=None if body.exception is None else tuple(body.exception),
+        exception=None if body.exception is None else exception.confirmed((c.name, c.state) for c in body.exception),
     )
     with context.pool.connection() as connection:
         with connection.transaction():

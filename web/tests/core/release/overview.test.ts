@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   checkUrl,
   covers,
+  type ExceptedCheck,
   type Exception,
   loadOverview,
   lockOf,
@@ -16,9 +17,14 @@ import { releaseOverview } from '../deploy/targets-hub';
 const HEAD = '2'.repeat(40);
 const BASE = '1'.repeat(40);
 const RED = ['platform / unit', 'release gate'];
+const of = (state: ExceptedCheck['state'], ...names: string[]): ExceptedCheck[] =>
+  names.map((name) => ({ name, state }));
+const FAILED = of('failed', ...RED);
+const answered = (checks: ExceptedCheck[]) => checks.map((check) => ({ ...check, run: null }));
 const read = (change: Record<string, unknown> = {}): ReleaseOverview => overviewOf(releaseOverview(change), 2274);
 const red = (change: Record<string, unknown> = {}) =>
   read({
+    checks: answered(FAILED),
     checks_state: 'red',
     open: RED,
     exception: { reason: null, checks: [] },
@@ -94,22 +100,35 @@ describe('the lock', () => {
   it.each(['checks_red', 'checks_missing', 'checks_running'])(
     'opens for %s only with an exception that names every open check of this head',
     (code) => {
-      const exception: Exception = { head: HEAD, checks: RED };
+      const exception: Exception = { head: HEAD, checks: FAILED };
       const held = (change: Record<string, unknown> = {}) => red({ lock: code, ...change });
       expect(lock({ overview: held() })).toBe(code);
       expect(lock({ overview: held(), exception })).toBeNull();
       // a further open check and a new head take the tick away, one that passed since does not
+      const further = { checks: answered([...FAILED, ...of('failed', 'x')]), open: [...RED, 'x'] };
+      expect(lock({ overview: held(further), exception })).toBe(code);
       expect(lock({ overview: held({ open: [...RED, 'x'] }), exception })).toBe(code);
       expect(lock({ overview: held({ open: [RED[0]] }), exception })).toBeNull();
-      expect(covers({ head: '9'.repeat(40), checks: RED }, held())).toBe(false);
-      expect(covers({ head: HEAD, checks: [RED[0]!] }, held())).toBe(false);
+      expect(covers({ head: '9'.repeat(40), checks: FAILED }, held())).toBe(false);
+      expect(covers({ head: HEAD, checks: [FAILED[0]!] }, held())).toBe(false);
       // checks the hub cannot name take no exception
       expect(lock({ overview: held({ open: [], exception: null }), exception })).toBe(code);
     },
   );
 
+  it.each([
+    ['running', 'failed', false],
+    ['missing', 'failed', false],
+    ['failed', 'running', true],
+    ['running', 'running', true],
+    ['running', 'skipped', true],
+  ] as const)('keeps the tick on a check seen %s that is %s now: %s', (seen, now, kept) => {
+    const overview = red({ checks: answered(of(now, ...RED)) });
+    expect(covers({ head: HEAD, checks: of(seen, ...RED) }, overview)).toBe(kept);
+  });
+
   it('names why this person can give no exception, also with the tick', () => {
-    const exception: Exception = { head: HEAD, checks: RED };
+    const exception: Exception = { head: HEAD, checks: FAILED };
     for (const reason of ['exception_not_admin', 'github_rules_unread', 'github_requires_checks']) {
       const overview = red({ exception: { reason, checks: [] } });
       expect(lock({ overview })).toBe(reason);
@@ -119,9 +138,10 @@ describe('the lock', () => {
   });
 
   it('lifts nothing but the checks', () => {
-    const exception: Exception = { head: HEAD, checks: RED };
+    const exception: Exception = { head: HEAD, checks: FAILED };
     expect(covers({ head: HEAD, checks: [] }, read())).toBe(false);
-    for (const code of ['checks_unread', 'checks_unclear', 'frozen', 'changes_requested', 'release_blocked'])
+    expect(covers({ head: HEAD, checks: [] }, red({ open: [] }))).toBe(false);
+    for (const code of ['checks_unread', 'checks_unclear', 'frozen', 'review_missing', 'github_blocked'])
       expect(lock({ overview: red({ lock: code }), exception })).toBe(code);
   });
 });

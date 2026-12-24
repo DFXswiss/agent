@@ -750,11 +750,13 @@ describe('a reason of the hub that is no refusal', () => {
 describe('an ordered request whose key counts no more', () => {
   const NOW_MERGING = 'Approved: the hub merges this pull request now.';
   const UNMERGED = 'Approved, but the hub ended the merge without merging this pull request.';
+  const LAPSED = 'Approved, but the hub does not merge with this approval.';
 
+  // never "the hub merges now" beside "this approval no longer counts": the hub refuses that merge request
   it.each([
-    [null, null, NOW_MERGING, 'key_retired'],
-    ['queued', null, NOW_MERGING, 'key_retired'],
-    ['running', null, NOW_MERGING, 'key_retired'],
+    [null, null, LAPSED, 'key_retired'],
+    ['queued', null, LAPSED, 'key_retired'],
+    ['running', null, LAPSED, 'key_retired'],
     ['merged', null, 'Approved: the hub merged this pull request.', null],
     ['refused', 'release_unapproved', UNMERGED, 'release_unapproved'],
     ['failed', 'release_untrusted', UNMERGED, 'release_untrusted'],
@@ -795,7 +797,9 @@ describe('an ordered request whose key counts no more', () => {
     expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
     expect(screen.getByTestId('release.approve.count')).not.toHaveTextContent('Not approved yet');
     expect(screen.getByTestId('release.approve.state')).toHaveTextContent(sentence);
-    expect(screen.getByTestId('release.approve.merge')).toHaveAttribute('data-state', state ?? '');
+    expect(screen.getByTestId('release.approve.count')).not.toHaveTextContent(NOW_MERGING);
+    if (state === null) expect(screen.queryByTestId('release.approve.merge')).toBeNull();
+    else expect(screen.getByTestId('release.approve.merge')).toHaveAttribute('data-state', state);
     if (shown === null) expect(screen.queryByTestId('release.approve.reason')).toBeNull();
     else expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', shown);
     expect(screen.queryByTestId('release.approve.give')).toBeNull();
@@ -966,6 +970,7 @@ describe('where the action shows', () => {
 
 describe('what the release brings and what locks the click', () => {
   const RED = ['platform / unit', 'release gate'];
+  const FAILED = RED.map((name) => ({ name, state: 'failed' }));
   const failing = {
     checks: [
       { name: RED[0], state: 'failed', run: 12 },
@@ -1020,6 +1025,10 @@ describe('what the release brings and what locks the click', () => {
       [{ lock: 'checks_missing' }, 'checks_missing', 'has not run'],
       [{ lock: 'checks_unclear' }, 'checks_unclear', 'no exception is possible'],
       [{ lock: 'not_mergeable' }, 'not_mergeable', 'conflict'],
+      [{ lock: 'github_unclear' }, 'github_unclear', 'has not said yet'],
+      [{ lock: 'github_behind' }, 'github_behind', 'up to date with main'],
+      [{ lock: 'review_missing' }, 'review_missing', 'approving review of this commit'],
+      [{ lock: 'github_blocked' }, 'github_blocked', 'A rule of GitHub blocks the merge'],
       [{ lock: 'frozen' }, 'frozen', 'Merges are frozen in this organization.'],
       [{ lock: 'facts_missing' }, 'facts_missing', 'has not read'],
       [{ lock: 'release_blocked' }, 'release_blocked', 'no exception lifts it'],
@@ -1074,7 +1083,20 @@ describe('what the release brings and what locks the click', () => {
     fireEvent.click(tick);
     fireEvent.click(screen.getByTestId('release.approve.give'));
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
-    expect(bodies.map((body) => body.exception)).toEqual([RED]);
+    expect(bodies.map((body) => body.exception)).toEqual([FAILED]);
+  });
+
+  it('takes the tick away when a check the person saw running failed', async () => {
+    const running = [{ name: 'platform / unit', state: 'running', run: 12 }];
+    const open = ['platform / unit'];
+    const made = await shown({ ...failing, checks: running, open, checks_state: 'running', lock: 'checks_running' });
+    fireEvent.click(screen.getByTestId('release.exception.tick'));
+    expect(screen.getByTestId('release.approve.give')).toBeEnabled();
+    made.hub.overview = () => releaseOverview({ ...failing, checks: [{ ...running[0], state: 'failed' }], open });
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(screen.getByTestId('release.exception.names')).toHaveTextContent('Failed'));
+    expect(screen.getByTestId('release.exception.tick')).not.toBeChecked();
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red');
   });
 
   it('takes the tick away with a further red check', async () => {
@@ -1142,7 +1164,7 @@ describe('what the release brings and what locks the click', () => {
     fireEvent.click(screen.getByTestId('release.approve.resend'));
     await waitFor(() => expect(bodies).toHaveLength(2));
     expect('exception' in bodies[0]!).toBe(false);
-    expect(bodies[1]).toEqual({ ...bodies[0], exception: RED });
+    expect(bodies[1]).toEqual({ ...bodies[0], exception: FAILED });
   });
 
   it('sends no exception for a green head, and says the refusal of one that no longer fits', async () => {

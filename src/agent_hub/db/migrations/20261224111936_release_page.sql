@@ -7,8 +7,8 @@
 -- `main` does not have yet by series (`migrations`, names only) and the names of the feature switches whose production
 -- value goes on with it (`switches`). It holds no code and no title: titles come from `hub.core_pull`. A failed read
 -- keeps its code (`read_error`). `required` are the names of the checks GitHub itself requires on `main` (its rulesets and
--- its classic branch protection) with the time they were read (`rules_read_at`), whatever the pair; a failed read of them
--- keeps its code (`rules_error`). Overwritten by the job `release.overview`; the four times are bump columns.
+-- its classic branch protection) and `approvals_required` how many approving reviews its rulesets ask for, with the time
+-- they were read (`rules_read_at`), whatever the pair; a failed read of them keeps its code (`rules_error`). Overwritten by the job `release.overview`; the four times are bump columns.
 --
 -- `release_exception` is an admin's deliberate exception for the checks of exactly one head that did not pass, given with
 -- exactly one verified passkey approval and written in its transaction: the approval, the release request, the person,
@@ -30,12 +30,13 @@ CREATE TABLE hub.release_overview (
   read_error   text        CHECK (read_error ~ '^[a-z0-9_]{{1,64}}$'),
   error_at     timestamptz,
   required       text[],
+  approvals_required integer CHECK (approvals_required >= 0),
   rules_read_at  timestamptz,
   rules_error    text      CHECK (rules_error ~ '^[a-z0-9_]{{1,64}}$'),
   rules_error_at timestamptz,
   PRIMARY KEY (org_id, number),
   CHECK ((read_error IS NULL) = (error_at IS NULL)),
-  CHECK ((required IS NULL) = (rules_read_at IS NULL)),
+  CHECK ((required IS NULL) = (rules_read_at IS NULL) AND (required IS NULL) = (approvals_required IS NULL)),
   CHECK ((rules_error IS NULL) = (rules_error_at IS NULL)),
   CHECK ((head_sha IS NULL) = (base_sha IS NULL) AND (head_sha IS NULL) = (contained IS NULL)
          AND (head_sha IS NULL) = (contained_total IS NULL) AND (head_sha IS NULL) = (migrations IS NULL)

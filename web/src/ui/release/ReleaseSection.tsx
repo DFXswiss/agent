@@ -21,7 +21,8 @@
 //   "registered", never "ready", since nobody here confirms that it is allowlisted; a key the hub refused as not
 //   allowlisted gives way to the person's next registered key.
 // - An ordered request stays approved, whatever its key's state or the count is later: its sentence follows the merge
-//   request (merging, merged, ended without a merge).
+//   request (merging, merged, ended without a merge), or says that the hub will not merge with an approval that counts
+//   no more.
 // - Once a request is ordered, the steps of its rollout as the target reports them (`RolloutSteps`, section 11).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
@@ -46,7 +47,15 @@ import {
   UNDELIVERED,
   unusedKeys,
 } from '../../core/release/releaseApproval';
-import { CHECK_LOCKS, covers, type Exception, EXCEPTION_REASONS, lockOf } from '../../core/release/overview';
+import {
+  CHECK_LOCKS,
+  covers,
+  type ExceptedCheck,
+  type Exception,
+  EXCEPTION_REASONS,
+  lockOf,
+  openChecks,
+} from '../../core/release/overview';
 import { HubError } from '../../core/net/signedFetch';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import type { DeepLinkHit } from '../../core/pulls/deeplink';
@@ -118,10 +127,16 @@ const LOCKS: readonly string[] = [
   ...EXCEPTION_REASONS,
   'draft',
   'not_mergeable',
+  'github_unclear',
+  'github_behind',
+  'review_missing',
+  'github_blocked',
   'changes_requested',
   'migrations',
   'release_blocked',
 ];
+/** The reasons why a stored approval no longer counts: the hub refuses the merge request of an ordered release then. */
+const LAPSED: readonly string[] = ['key_not_allowlisted', 'key_retired'];
 /** Those whose refusal says that a signed approval is kept, which a lock before the click has not: other words. */
 const LOCK_FIRST = ['facts_missing', 'frozen'];
 /** The hub's refusals that clear up by themselves (its trust readable again, its facts read, merges unfrozen, the
@@ -373,9 +388,9 @@ function Flow({
   };
 
   /** The open checks, all of them ticked by the person; nothing while nothing but a green head is approved. */
-  const excepted = (): { readonly exception?: readonly string[] } => {
+  const excepted = (): { readonly exception?: readonly ExceptedCheck[] } => {
     const { overview } = state;
-    return overview !== null && covers(exception, overview) ? { exception: overview.open } : {};
+    return overview !== null && covers(exception, overview) ? { exception: openChecks(overview) } : {};
   };
 
   const give = async (ready: Extract<View, { kind: 'ready' }>, key: ApprovalKey) => {
@@ -607,9 +622,11 @@ function Ready({
   const merge = approval?.mergeRequest ?? null;
   const ended = state === 'ordered' && merge !== null && !isLive(merge);
   // an ordered request was approved, whatever happened to its key since: its sentence follows the merge request, and
-  // once that ended only the merge request's own reason is shown, not that a key no longer counts
-  const told = !ended ? state : merge.state === 'merged' ? 'merged' : 'unmerged';
+  // once that ended only the merge request's own reason is shown, not that a key no longer counts. While it is live
+  // and the approval counts no more, the sentence says so: the hub refuses that merge, it never "merges now"
   const named = approval?.reason ?? null;
+  const lapsed = state === 'ordered' && !ended && named !== null && LAPSED.includes(named);
+  const told = lapsed ? 'lapsed' : !ended ? state : merge.state === 'merged' ? 'merged' : 'unmerged';
   const reason = ended && named !== merge.reason ? null : named;
   // the one reason that locks an open request (`lockOf`): what the page sees itself - a closed pull request, a request
   // past its not-after, another head -, then the hub's own; it never relabels the hub's state or count
@@ -680,7 +697,7 @@ function Ready({
             {LOCK_FIRST.includes(lock) ? t(`release.lock.${lock}`) : <ReasonWords code={lock} />}
           </p>
         )}
-        {state === 'ordered' && (
+        {state === 'ordered' && !(lapsed && merge === null) && (
           <p className="m-0 text-sm text-gray-800" data-testid="release.approve.merge" data-state={merge?.state ?? ''}>
             {merge === null
               ? t('release.approve.merge.waiting')

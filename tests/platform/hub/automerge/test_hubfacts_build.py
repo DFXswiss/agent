@@ -514,20 +514,30 @@ def test_what_the_lifecycle_waits_for_is_kept_by_name(
     assert (checks.LIFECYCLE_OPEN in built.facts) is (named is not None)
 
 
-@pytest.mark.parametrize(
-    ("mergeable", "word", "kept"),
-    [(True, "unstable", True), (True, "clean", None), (True, "blocked", None), (False, "dirty", None),
-     (None, "unstable", None)],
-)  # fmt: skip
-def test_a_head_github_merges_with_open_checks_is_told_from_a_conflict(
-    rules: Rules, mergeable: bool | None, word: str, kept: bool | None
+ANSWERS = [(True, "clean"), (True, "unstable"), (True, "blocked"), (False, "dirty"), (None, "unknown")]
+
+
+@pytest.mark.parametrize(("mergeable", "word"), ANSWERS)
+def test_githubs_two_answers_on_the_merge_are_kept_for_the_release_alone(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch, mergeable: bool | None, word: str
 ) -> None:
-    """For the release page (ADR-1821 section 12): `mergeable` stays false for everything but `clean`. Red without the
-    change: a check GitHub does not require looked like a conflict."""
+    """For the release page (ADR-1821 section 12): whether GitHub sees a conflict and its word are two facts. Red
+    without the change: `blocked` and an answer not computed yet looked like a conflict. The `mergeable` of auto-merge
+    stays true for `clean` alone, for the release and for every other pull request, repository and base, which keep no
+    such fact and whose facts are the ones of before."""
+    answer = {"mergeable": mergeable, "mergeable_state": word}
     read = world()
-    read.pulls = [pull(mergeable=mergeable, mergeable_state=word)]
-    facts = build(read).facts
-    assert (facts["mergeable"], facts.get(hubfacts.UNSTABLE)) == (word == "clean", kept)
+    read.pulls = [pull(**answer)]
+    assert build(read).facts == {**EXPECTED, "mergeable": word == "clean"}
+    monkeypatch.setitem(globals(), "REPO", "dfxswiss/agent")
+    for head, base, kept in (("staging", "main", True), ("feature", "main", False), ("staging", "develop", False)):
+        read = world()
+        read.answers[f"/repos/{REPO}/rules/branches/main"] = []
+        found = {"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}}
+        read.pulls = [pull(**answer, head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
+        facts = build(read).facts
+        assert facts["mergeable"] is (word == "clean")
+        assert facts.get(hubfacts.GITHUB_MERGE) == ({"mergeable": mergeable, "state": word} if kept else None)
 
 
 def _workflow(path: str, status: str, suite: int) -> dict[str, Any]:

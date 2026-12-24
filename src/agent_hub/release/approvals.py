@@ -59,6 +59,7 @@ tables only (ADR-1191).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -120,8 +121,9 @@ class Approval:
     proposal_sig: str
     credential_id: str
     signature: str
-    exception: tuple[str, ...] | None = None
-    """The checks that did not pass and that the person excepts (`exception.admit`); None without an exception."""
+    exception: Mapping[str, str] | None = None
+    """The checks that did not pass and that the person excepts, each with the state the page showed
+    (`exception.admit`); None without an exception."""
 
 
 def _audit(connection: Connection, row: tuple[Any, ...], event: str, *, user: UUID, now: datetime, count: int) -> None:

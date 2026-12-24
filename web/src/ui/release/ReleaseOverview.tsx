@@ -7,7 +7,7 @@
 // - `useReleaseOverview` reads it on mount, every `EVERY_MS` while the page is visible and on every reconnect.
 // - `OpenChecks`: the one box that releases in spite of checks that did not pass, shown only to a person who may give
 //   that exception. It names each of them with its state (failed, missing, running); the approval then carries exactly
-//   these names, and the hub logs them.
+//   these names and states, and the hub logs them.
 // - `RequiredChecks`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
 // - `LockedApproval`: the locked button, beside the sentence that names its one reason.
 import { type ComponentType, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -16,6 +16,7 @@ import {
   type Exception,
   loadOverview,
   type Migration,
+  openChecks,
   type ReleaseCheck,
   type ReleaseOverview as Overview,
   type ReleasePullItem,
@@ -269,7 +270,7 @@ export function OpenChecks({
           checked={ticked}
           disabled={disabled}
           onChange={(event) =>
-            onTick(event.target.checked ? { head: overview.head, checks: [...overview.open] } : null)
+            onTick(event.target.checked ? { head: overview.head, checks: openChecks(overview) } : null)
           }
           data-testid="release.exception.tick"
         />

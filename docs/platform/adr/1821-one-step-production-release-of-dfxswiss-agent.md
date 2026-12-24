@@ -270,19 +270,29 @@ A person may release with checks that did not pass where a GitHub admin could me
 - What the page alone knows comes on top of it there: no approval key, no target, no proposal, an expired or another commit's proposal.
 - The checks are judged as the merge executor judges them: the hub's merge assessment of the kept facts of exactly this head (ADR-1688).
 - An exception for checks that did not pass: when nothing but checks that failed, are missing or still run holds the release, an admin may release anyway.
-  - The page names each of these checks with its state; the admin ticks one box, and the approval carries the names.
+  - The page names each of these checks with its state; the admin ticks one box, and the approval carries the names and the states the page showed.
   - An admin is a person with the active role `admin` of the organization the release's workgroup belongs to, which another admin sets explicitly in the signed membership log.
     No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else sees no box, and the hub refuses with `exception_not_admin`.
   - The hub accepts the exception only with the verified approval of section 4 in the same transaction, and only when the list names every check it holds as not passed for exactly this head; every approval of one release must except the same checks.
     A named check that passed meanwhile needs no exception and is not stored.
-  - GitHub answers `unstable` instead of `clean` for a head it merges although a check it does not require did not pass; the hub keeps that word, and only there `not_mergeable` counts as the checks' own blocker.
-    A conflict, a missing review and every other answer stay blockers of their own.
+  - The person decides on what the page showed, so the state counts too, in the order failed, missing, running, skipped, passed.
+    A check that is in a worse state than the person saw, such as a running one that failed since, is not excepted; one that got better, such as a failed one that runs again or passed, stays excepted.
+  - A check is named with its workflow (`platform / unit`).
+    A name without a workflow covers a check of any workflow only while it was excepted as `missing`, because GitHub knows a check that never ran by no other name.
+  - The hub's own status `agent/hub` explains the head and is not judged, unless GitHub requires it on `main`: then the page names it like every other check.
   - What the hub cannot name one by one (`checks_unclear`), checks it has not read (`checks_unread`) and every blocker that is no check are never excepted.
   - It keeps the exception append-only (`hub.release_exception`) and writes the audit row `pr.release_exception`: who, when, the head, the checks with their states, the role and the time of the read of GitHub's rules that justified it.
-  - The executor lets the checks pass only for a merge request of origin `release` into `main` of DFXswiss/agent, only for exactly that head and only while every check that did not pass is one of the named ones.
-  - It asks again right before its write: a further check that did not pass, a new head, an approver who is no admin any more, a check GitHub requires by then, and rules that no longer read refuse the merge.
-  - Where GitHub answers something else than `unstable` or `clean`, the excepted checks are not what holds the merge, since GitHub requires none of them: the executor then names `not_mergeable` alone.
-- Which checks GitHub itself requires on `main` is a fact the hub reads in the background, no assumption: the job `release.overview` reads all rules of the rulesets for the branch and the classic branch protection every pass and keeps the names with the time of the read (`hub.release_overview`).
+  - The executor lets the checks pass only for a merge request of origin `release` into `main` of DFXswiss/agent, only for exactly that head and only while every check that did not pass is one of the named ones in no worse state.
+  - It asks again right before its write: a further check that did not pass, one that got worse, a new head, an approver who is no admin any more, a check GitHub requires by then, and rules that no longer read refuse the merge.
+- For the release pull request alone the hub keeps GitHub's two answers on the merge apart: whether there is a conflict (`mergeable`) and its word (`mergeable_state`).
+  The page, the approval route and the executor name the true reason (`agent_hub.release.merge_word`); auto-merge and every other pull request still ask for `clean`.
+  - `clean` and `unstable` hold nothing: `unstable` says that a check GitHub does not require did not pass, and the checks are judged as above.
+  - A conflict is `not_mergeable`; no computed answer or a word the hub does not know is `github_unclear`; a head GitHub wants brought up to date with `main` is `github_behind`.
+  - `blocked` is never called a conflict: the hub names a missing approving review (`review_missing`) or a check GitHub requires (`github_requires_checks`), and where it can prove neither `github_blocked`.
+  - `review_missing` counts the approving reviews of exactly the head by people who may write the repository against the number the rulesets of `main` ask for.
+    The App cannot read the number a classic branch protection asks for, so a missing review of that kind is `github_blocked`.
+  - No exception lifts any of these reasons.
+- Which checks GitHub itself requires on `main` is a fact the hub reads in the background, no assumption: the job `release.overview` reads all rules of the rulesets for the branch and the classic branch protection every pass and keeps the names and the number of approving reviews with the time of the read (`hub.release_overview`).
   - A check that did not pass and that GitHub requires takes no exception (`github_requires_checks`, with its name); GitHub takes a skipped one as passed, and so does the hub.
   - Without a read of the last three minutes, the limit of the other release facts, no exception holds (`github_rules_unread`); an answer that does not say what the classic protection requires counts as no read.
 - One limit remains against GitHub: there an actor on the bypass list of a ruleset can merge past a required check.

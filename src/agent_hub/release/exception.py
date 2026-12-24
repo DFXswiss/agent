@@ -18,28 +18,29 @@ checks as long as GitHub itself does not require them.
   (`github_requires_checks`, with the names): GitHub lets only an actor of its bypass list through there, and the hub's
   App is none.
 - **Admitted** (`admit`): an approval with an exception passes on `red`, `running` and `missing` when it is not withheld
-  and its list names every check that did not pass (`exception_mismatch`); a name that passed meanwhile needs no
-  exception and is not stored. One without an exception passes only on `green`. `unread`, `unclear` and every blocker
-  that is no check are never excepted.
+  and its list names every check that did not pass, each in the state it has now or a worse one (`covered`,
+  `exception_mismatch`): a check the person saw running and that is red now is another decision. A name that passed
+  meanwhile needs no exception and is not stored. One without an exception passes only on `green`. `unread`, `unclear`
+  and every blocker that is no check are never excepted.
 - **Stored** (`store`): with the verified passkey approval, in its transaction, append-only (`hub.release_exception`):
-  the checks with their states, the role and the read of GitHub's rules that justified it; audited
+  the checks with the states the hub holds, the role and the read of GitHub's rules that justified it; audited
   (`pr.release_exception`).
 - **Used** (`excepted`): the merge executor asks it after its assessor and again in the transaction right before the
-  write. It lets the assessment pass only for a request of origin `release` of the governed base whose every stored
-  approval carries an exception for exactly its head, only when nothing but the checks failed (`EXCEPTED`, and
-  `not_mergeable` where GitHub's own word is `unstable`, which says the same: `hubfacts.UNSTABLE`), only while
-  every approver is still an admin and GitHub's rules, read freshly, require none of the open checks, and only while
-  every check that did not pass is one of the excepted ones: any other one or a new head voids it. The workgroup's other
-  criteria are asked again without the checks (`constraints.hold_but_checks`), and the executor's own checks
-  (`gate.check_merge`, the lease, the freeze) follow as for every request. No rule of GitHub is bypassed. Where
-  GitHub answers something else than `unstable`, the excepted checks are not what holds the merge: the assessment
-  then fails for `not_mergeable` alone.
+  write. It lets the assessment pass only for a request of origin `release` of the governed base, only when nothing but
+  the checks (`EXCEPTED`) and GitHub's word on the merge failed and that word names no reason of its own
+  (`release.merge_word`: `unstable` only says that a check GitHub does not require did not pass). Checks that did not
+  all pass need the exception of every stored approval for exactly its head, only while every approver is still an admin
+  and GitHub's rules, read freshly, require none of the open checks, and only while every open check is an excepted one
+  in no worse state: any other one or a new head voids it. The workgroup's other criteria are asked again without the
+  checks (`constraints.hold_but_checks`), and the executor's own checks (`gate.check_merge`, the lease, the freeze)
+  follow as for every request. No rule of GitHub is bypassed. A refusal names GitHub's true reason instead of
+  `not_mergeable`.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
@@ -48,7 +49,6 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import MAX_DETAIL_TEXT, AuditRow, append_audit
-from agent_hub.automerge.hubfacts import UNSTABLE
 from agent_hub.automerge.rules import checks as rules
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -60,6 +60,7 @@ from agent_hub.mergepolicy.inputs import KEY, declared
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.orgs import rights
 from agent_hub.pulls.derive import FAILURE
+from agent_hub.release import merge_word
 from agent_hub.release import rules as github
 from agent_hub.release.text import BRANCH, ORIGIN, REPO, governs
 
@@ -80,9 +81,19 @@ EXCEPTED = frozenset({constraints.NOT_GREEN, "checks", "release_gate"})
 """The blockers an exception lifts: the checks of the head in the words of the workgroup's criteria and of the merge
 assessment, whose `release_gate` is the commit status that sums the same checks up. Never another one."""
 UNMERGEABLE = "not_mergeable"
-"""GitHub does not call the head `clean`. With an open check it does not require it says `unstable` and merges, so then
-the blocker is the checks' own (`_blocking`); a conflict, a missing review or anything else stays a blocker."""
-NAMED = frozenset({"draft", UNMERGEABLE, "changes_requested", "migrations"})
+"""The assessment's one rule for GitHub's word on the merge; `merge_word.reasons` says what that word means."""
+NAMED = frozenset(
+    {
+        "draft",
+        UNMERGEABLE,
+        "changes_requested",
+        "migrations",
+        merge_word.REVIEW,
+        merge_word.UNCLEAR,
+        merge_word.BLOCKED,
+        merge_word.BEHIND,
+    }
+)
 """The other blockers with a reason of their own; every further one is `BLOCKED`."""
 BLOCKED = "release_blocked"
 _REPO = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated"
@@ -124,13 +135,15 @@ class Found:
     """Every check that did not pass, by name; only in a state of `OPEN`, and empty when none could be named."""
     checks: tuple[Check, ...] = ()
     blockers: tuple[str, ...] = ()
-    """The failing rules of the merge assessment other than the checks (`EXCEPTED`)."""
+    """The failing rules of the merge assessment other than the checks (`EXCEPTED`), then `merge`."""
     method: str | None = None
     """The merge method the facts allow (`conditions.method_of`)."""
     rules: github.Rules | None = None
     """What GitHub requires on `main`, None without a fresh read."""
     fresh: bool = True
     """The facts of the head were fresh; False: nothing could be judged yet."""
+    merge: tuple[str, ...] = ()
+    """Why GitHub does not merge the head (`merge_word.reasons`), in place of `UNMERGEABLE`."""
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -139,7 +152,7 @@ class Found:
 
 @dataclass(frozen=True)
 class Excepted:
-    """The exception an approval carries: its checks and when the hub read what GitHub requires."""
+    """The exception an approval carries: its checks as the hub holds them, and when it read what GitHub requires."""
 
     checks: tuple[Check, ...]
     rules_read_at: datetime
@@ -173,12 +186,13 @@ def _state(kind: str, status: str, conclusion: str | None) -> str:
     return "skipped" if conclusion in rules.GOOD_CONCLUSIONS else "failed"
 
 
-def _counts(row: Sequence[Any], rows: Sequence[Sequence[Any]]) -> bool:
-    """A check run or status that is a result of its commit: not the hub's own status, no placeholder, no canceller's
-    skipped job and no run a newer one of its name on the same commit replaced (`pulls.derive`)."""
+def _counts(row: Sequence[Any], rows: Sequence[Sequence[Any]], required: Collection[str]) -> bool:
+    """A check run or status that is a result of its commit: not the hub's own status unless GitHub requires it
+    (`required`), no placeholder, no canceller's skipped job and no run a newer one of its name on the same commit
+    replaced (`pulls.derive`)."""
     sha, kind, workflow, name, status, conclusion, ident = row
     if kind == "status":
-        return bool(name != rules.HUB_STATUS)
+        return name != rules.HUB_STATUS or name in required
     run = {"name": name, "status": status, "conclusion": conclusion}
     if kind != "check_run" or rules.documented_skip(run, frozenset()):
         return False
@@ -198,11 +212,12 @@ def found_state(found: dict[str, Check], row: Sequence[Any]) -> str | None:
     return None if item is None else item.state
 
 
-def listed(rows: Sequence[Sequence[Any]]) -> tuple[Check, ...]:
-    """The checks of the rows of `CHECKS`, one per name with its worst state, the worst first."""
+def listed(rows: Sequence[Sequence[Any]], required: Collection[str] = ()) -> tuple[Check, ...]:
+    """The checks of the rows of `CHECKS`, one per name with its worst state, the worst first; `required`: the contexts
+    GitHub requires."""
     found: dict[str, Check] = {}
     for row in rows:
-        if _counts(row, rows):
+        if _counts(row, rows, required):
             _sha, kind, workflow, name, status, conclusion, ident = row
             made = Check(
                 label(str(workflow), str(name)),
@@ -284,11 +299,13 @@ def _judged(items: Sequence[Check], facts: dict[str, Any], gate: object, failing
     return RUNNING if "running" in states else MISSING if "missing" in states else RED
 
 
-def _blocking(failing: Iterable[str], facts: dict[str, Any], state: str) -> tuple[str, ...]:
-    """The failing rules that are no check: without `EXCEPTED`, and without `UNMERGEABLE` where GitHub merges the head
-    and only names its open checks (`hubfacts.UNSTABLE`), which `state` then says."""
-    lifted = EXCEPTED | {UNMERGEABLE} if facts.get(UNSTABLE) is True and state != GREEN else EXCEPTED
-    return tuple(code for code in failing if code not in lifted)
+def needed(items: Iterable[Check], known: github.Rules | None) -> tuple[str, ...]:
+    """The names of the checks that did not pass and that GitHub requires. One that was skipped holds nothing: GitHub
+    takes it as passed."""
+    if known is None:
+        return ()
+    open_ = (item for item in items if item.state not in ("skipped", "passed"))
+    return tuple(item.name for item in open_ if item.context in known.required)
 
 
 def read(connection: Connection, org: UUID, number: int, now: datetime) -> Found | None:
@@ -304,25 +321,30 @@ def read(connection: Connection, org: UUID, number: int, now: datetime) -> Found
         return None
     head = str(row[2])
     rows = connection.execute(CHECKS, {"repo": repo[0], "head": head, "number": number}).fetchall()
-    items = listed(rows)
+    known = github.kept(connection, org, number, now)
+    items = listed(rows, () if known is None else known.required)
     pinned = Pinned("", REPO, number, BRANCH, head, engine.VERSION, 0, origin=ORIGIN, person=True)
     inputs, _origin = engine.inputs_of((ORIGIN, *row[:15]), pinned, now)
     if inputs.facts is None or row[5] is not True:
         return Found(head, UNREAD, checks=items, fresh=False)
-    known = github.kept(connection, org, number, now)
     found = assess(inputs)
     failing = engine.failing(found)
     kept = cast(dict[str, Any], row[4])
     gate = kept[KEY].get("release_gate") if isinstance(kept.get(KEY), dict) else None
     items = completed(items, rows, head, kept, gate=gate, required=() if known is None else known.required)
     state = _judged(items, kept, gate, failing)
+    others = tuple(code for code in failing if code not in EXCEPTED and code != UNMERGEABLE)
+    merge: tuple[str, ...] = ()
+    if UNMERGEABLE in failing:
+        merge = merge_word.reasons(kept, others=others, checks=bool(needed(items, known)), rules=known)
     method = found.provenance.get("merge_method")
     return Found(
         head,
         state,
         open=tuple(item for item in items if item.state != "passed") if state in OPEN else (),
         checks=items,
-        blockers=_blocking(failing, kept, state),
+        blockers=(*others, *(code for code in merge if code not in others)),
+        merge=merge,
         method=method if isinstance(method, str) else None,
         rules=known,
     )
@@ -341,29 +363,43 @@ def refusal(found: Found | None) -> str | None:
 
 def withheld(found: Found, *, admin: bool) -> tuple[str, tuple[str, ...]] | None:
     """Why a person - `admin`: an admin of the organization now - can give no exception for the open checks of `found`,
-    with the names of the checks GitHub requires; None when GitHub itself would let the merge through. A required check
-    that was skipped holds nothing: GitHub takes it as passed."""
+    with the names of the checks GitHub requires (`needed`); None when GitHub itself would let the merge through."""
     if not admin:
         return NOT_ADMIN, ()
     if found.rules is None:
         return RULES_UNREAD, ()
-    needed = tuple(
-        check.name for check in found.open if check.context in found.rules.required and check.state != "skipped"
-    )
-    return (REQUIRED, needed) if needed else None
+    names = needed(found.open, found.rules)
+    return (REQUIRED, names) if names else None
 
 
-def _covered(check: Check, names: Collection[str]) -> bool:
-    """`names` has the check, also as the bare name it had while it was missing (GitHub knows it by no other)."""
-    return check.name in names or check.context in names
+def confirmed(checks: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """The names an approval excepts with the states the person confirmed; of a name given twice the better state, so
+    it never allows more than either."""
+    found: dict[str, str] = {}
+    for name, state in checks:
+        if name not in found or _ORDER.index(state) > _ORDER.index(found[name]):
+            found[name] = state
+    return found
 
 
-def admit(found: Found | None, head: str, named: Sequence[str] | None, *, admin: bool) -> Excepted | None:
-    """The exception an approval of `head` carries, None without one; refuses everything else (module docstring)."""
+def covered(check: Check, given: Mapping[str, str]) -> bool:
+    """`given`, the excepted names with their states, has the check in the state it has now or in a worse one: what got
+    better since (`_ORDER`, a failed check that runs again, one that passed) is still what the person decided on, what
+    got worse is not. A bare context stands for a check only when it was excepted as `missing`: GitHub knows a check
+    that never ran by no other name, while the name of a check that did run belongs to its workflow alone."""
+    before = given.get(check.name)
+    if before is None and check.context is not None and given.get(check.context) == "missing":
+        before = "missing"
+    return before is not None and _ORDER.index(check.state) >= _ORDER.index(before)
+
+
+def admit(found: Found | None, head: str, given: Mapping[str, str] | None, *, admin: bool) -> Excepted | None:
+    """The exception an approval of `head` carries, None without one; refuses everything else (module docstring).
+    `given`: the checks the person excepts with the states the page showed."""
     reason = refusal(found) if found is None or found.head == head else "checks_unread"
     if reason is None:
         return None  # nothing to except, also when the last open check passed since the person read the page
-    if named is not None and found is not None and found.open and reason == f"checks_{found.state}":
+    if given is not None and found is not None and found.open and reason == f"checks_{found.state}":
         held = withheld(found, admin=admin)
         if held is not None:
             code = "forbidden" if held[0] == NOT_ADMIN else "conflict"
@@ -371,19 +407,23 @@ def admit(found: Found | None, head: str, named: Sequence[str] | None, *, admin:
             if held[1]:
                 detail["checks"] = list(held[1])
             raise HubError(code, detail=detail)
-        if all(_covered(check, named) for check in found.open):
+        if all(covered(check, given) for check in found.open):
             return Excepted(found.open, cast(github.Rules, found.rules).read_at)
         reason = MISMATCH
     raise HubError("conflict", detail={"reason": reason})
+
+
+def _states(checks: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """The names of a stored exception with their states."""
+    return {str(item["name"]): str(item["state"]) for item in checks}
 
 
 def same(connection: Connection, release: UUID, given: int, found: Excepted | None) -> None:
     """Every earlier approval of the request must have excepted the checks this one does: one release, one exception."""
     if found is None or not given:
         return
-    rows = connection.execute(_GIVEN, (release,)).fetchall()
-    lists = [{str(item["name"]) for item in row[0]} for row in rows]
-    if len(lists) != given or not all(_covered(check, names) for names in lists for check in found.checks):
+    lists = [_states(row[0]) for row in connection.execute(_GIVEN, (release,)).fetchall()]
+    if len(lists) != given or not all(covered(check, states) for states in lists for check in found.checks):
         raise HubError("conflict", detail={"reason": MISMATCH})
 
 
@@ -465,57 +505,68 @@ def store(
         )
 
 
-def _given(connection: Connection, request: Pinned) -> list[tuple[UUID, frozenset[str]]]:
-    """The person and the excepted names of every stored approval of the ordered release of `request`, for exactly its
-    head; none when one of them carries no exception."""
+def _given(connection: Connection, request: Pinned) -> list[tuple[UUID, dict[str, str]]]:
+    """The person and the excepted checks with their states of every stored approval of the ordered release of
+    `request`, for exactly its head; none when one of them carries no exception."""
     row = connection.execute(_STORED, (request.id, request.org)).fetchone()
     if row is None or (row[0], int(row[1])) != (request.head_sha, request.number):
         return []
     kept = cast(list[dict[str, Any]], row[3])
-    if len(kept) != int(row[2]):
-        return []
-    return [(UUID(item["person"]), frozenset(str(check["name"]) for check in item["checks"])) for item in kept]
+    return [(UUID(item["person"]), _states(item["checks"])) for item in kept] if len(kept) == int(row[2]) else []
 
 
-def _voided(connection: Connection, org: UUID, found: Found, given: list[tuple[UUID, frozenset[str]]]) -> str | None:
+def _voided(connection: Connection, org: UUID, found: Found, given: list[tuple[UUID, dict[str, str]]]) -> str | None:
     """Why the stored exceptions `given` no longer hold for the open checks of `found`, None while they do."""
-    held = withheld(found, admin=all(rights.org_role(connection, org, person) == ADMIN for person, _names in given))
+    held = withheld(found, admin=all(rights.org_role(connection, org, person) == ADMIN for person, _checks in given))
     if held is not None:
         return held[0]
-    covered = found.open and all(_covered(check, names) for _person, names in given for check in found.open)
-    return None if covered else MISMATCH
+    holds = found.open and all(covered(check, states) for _person, states in given for check in found.open)
+    return None if holds else MISMATCH
+
+
+def _named(failed: Sequence[str], found: Found) -> tuple[str, ...]:
+    """The failing rules `failed` with GitHub's true reasons in place of `UNMERGEABLE`; the head's own refusal when
+    nothing else is left (its checks changed since the assessment)."""
+    if UNMERGEABLE not in failed:
+        return tuple(failed)
+    kept = [code for code in failed if code != UNMERGEABLE]
+    kept += [code for code in found.merge if code not in kept]
+    return tuple(kept) or (refusal(found) or BLOCKED,)
 
 
 def excepted(connection: Connection, request: Pinned, assessment: Assessment, now: datetime) -> Assessment:
     """The assessment the executor goes on with (module docstring, "Used"): a passing one with the method of the facts
-    when the stored exceptions still hold for everything that failed; `FACTS_PENDING` alone when the head's facts are
-    not fresh right now, so the request waits for them; `UNMERGEABLE` alone when the exceptions hold and GitHub's word
-    on the merge is all that is left; else the failed one, with the reason why its exceptions no longer hold before
-    its own blockers. Unchanged for a request without an exception."""
+    when nothing but excepted checks failed; `FACTS_PENDING` alone when the head's facts are not fresh right now, so the
+    request waits for them; else the failed one with GitHub's true reasons (`_named`), and before them the reason why
+    its exceptions no longer hold. Unchanged for every request but a release's."""
     failed = tuple(assessment.blockers or assessment.reasons)
     release = request.origin == ORIGIN and governs(request.repo, request.base)
-    # `UNMERGEABLE` is judged below on the kept facts: `found.blockers` has it unless GitHub only names open checks
-    if assessment.passes or not release or not failed or not (EXCEPTED | {UNMERGEABLE}).issuperset(failed):
-        return assessment
-    given = _given(connection, request)
-    if not given or constraints.hold_but_checks(connection, request, now) is not None:
+    excepting = (EXCEPTED | {UNMERGEABLE}).issuperset(failed)
+    if assessment.passes or not release or not failed or not (excepting or UNMERGEABLE in failed):
         return assessment
     found = read(connection, UUID(request.org), request.number, now)
     if found is None or found.head != request.head_sha:
         return assessment
     if not found.fresh:
-        return replace(assessment, reasons=(FACTS_PENDING,), blockers=())
-    if found.method is None or not {UNMERGEABLE}.issuperset(found.blockers):
-        return assessment
-    void = None if found.state == GREEN else _voided(connection, UUID(request.org), found, given)
-    return _lifted(request, assessment, found, void)
+        return replace(assessment, reasons=(FACTS_PENDING,), blockers=()) if excepting else assessment
+    named = _named(failed, found)
+    refused = replace(assessment, reasons=_named(assessment.reasons, found), blockers=named)
+    if not excepting or found.method is None or constraints.hold_but_checks(connection, request, now) is not None:
+        return refused
+    void = None
+    if found.state != GREEN:
+        given = _given(connection, request)
+        if not given:
+            return refused
+        void = _voided(connection, UUID(request.org), found, given)
+    return _lifted(request, refused, found, void)
 
 
 def _lifted(request: Pinned, assessment: Assessment, found: Found, void: str | None) -> Assessment:
     """The assessment without its checks (`excepted`), or the failed one with `void`, why the exceptions no longer
-    hold."""
+    hold, or with what else holds the merge."""
     if void is not None:
         return replace(assessment, blockers=(void, *(assessment.blockers or assessment.reasons)))
     if found.blockers:
-        return replace(assessment, reasons=found.blockers, blockers=found.blockers)
+        return replace(assessment, reasons=found.blockers[:1], blockers=found.blockers)
     return replace(assessment, passes=True, head_sha=request.head_sha, method=found.method, reasons=(), blockers=())

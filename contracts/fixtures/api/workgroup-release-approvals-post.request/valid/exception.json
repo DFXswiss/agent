@@ -6,7 +6,13 @@
   "credential_id": "Y3JlZGVudGlhbA",
   "signature": "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n",
   "exception": [
-    "platform / unit",
-    "release gate"
+    {
+      "name": "platform / unit",
+      "state": "failed"
+    },
+    {
+      "name": "release gate",
+      "state": "missing"
+    }
   ]
 }

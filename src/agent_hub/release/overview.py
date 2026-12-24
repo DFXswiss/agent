@@ -7,7 +7,7 @@ section 12).
   `main` does not have (GitHub's comparison, `PAGES` pages at most), the file names of the two migration series
   (`SERIES`) and the feature switches (`FEATURES`) at both commits. Only numbers and names are kept
   (`hub.release_overview`), never a file's text (E-67); a failed read keeps its code and is asked again after `RETRY`.
-  Every pass also reads which checks GitHub itself requires on `main` (`release.rules`).
+  Every pass also reads which checks and how many approving reviews GitHub itself requires on `main` (`release.rules`).
 - **Answered** (`view`, `GET /v1/workgroups/{wg}/release-overview?repo=&number=`): the kept read only when it is of
   exactly the current head and the current head of `main`, else nulls - facts of another head are never shown as
   current -, with the titles the hub keeps of the pull requests (`hub.core_pull.title`, E-83), the checks of the head
@@ -43,7 +43,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls.derive import RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer
 from agent_hub.pulls.reader import app_of as reader_app_of
-from agent_hub.release import exception, facts, rules
+from agent_hub.release import exception, facts, merge_word, rules
 from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release
 
 Connection = psycopg.Connection[Any]
@@ -106,16 +106,20 @@ def _current(row: tuple[Any, ...]) -> bool:
     return row[9] is not None and (row[9], row[10]) == (row[4], row[6])
 
 
-def _held(connection: Connection, org: UUID, row: tuple[Any, ...] | None, now: datetime) -> str | None:
-    """The first reason before the checks why the release takes no approval, None when nothing holds it."""
+def _held(
+    connection: Connection, org: UUID, row: tuple[Any, ...] | None, found: exception.Found | None, now: datetime
+) -> str | None:
+    """The first reason before the checks why the release takes no approval, None when nothing holds it. Without a
+    computed merge of staging into main it is a conflict only when GitHub said so (`merge_word.reasons`)."""
     if row is None or (row[1], row[2], row[3]) != ("open", BRANCH, HEAD_BRANCH):
         return "not_open"
     if freeze.frozen(connection, org):
         return "frozen"
     if row[8] is None or row[8] < now - facts.MAX_AGE or row[5] != row[4]:
         return "facts_missing"
-    if row[7] is None:  # GitHub computes no merge of staging into main: a conflict, or not computed yet
-        return "not_mergeable"
+    if row[7] is None:
+        conflict = found is not None and merge_word.CONFLICT in found.merge
+        return merge_word.CONFLICT if conflict else merge_word.UNCLEAR
     return None if _current(row) else "overview_missing"
 
 
@@ -125,15 +129,15 @@ def _admin(connection: Connection, org: UUID, user: UUID) -> bool:
 
 
 def admit(
-    connection: Connection, org: UUID, release: Release, named: tuple[str, ...] | None, *, user: UUID, now: datetime
+    connection: Connection, org: UUID, release: Release, given: Mapping[str, str] | None, *, user: UUID, now: datetime
 ) -> exception.Excepted | None:
     """The exception the approval of `release` by `user` carries, None without one; refused with the page's own reason
-    otherwise (module docstring)."""
-    reason = _held(connection, org, _state(connection, org, release.pull), now)
+    otherwise (module docstring). `given`: the checks the person excepts with the states the page showed."""
+    found = exception.read(connection, org, release.pull, now)
+    reason = _held(connection, org, _state(connection, org, release.pull), found, now)
     if reason is not None:
         raise HubError("conflict", detail={"reason": reason})
-    found = exception.read(connection, org, release.pull, now)
-    return exception.admit(found, release.head, named, admin=_admin(connection, org, user))
+    return exception.admit(found, release.head, given, admin=_admin(connection, org, user))
 
 
 def _exception(
@@ -157,7 +161,7 @@ def view(connection: Connection, user: UUID, wg: UUID, *, repo: str, number: int
     if row is None or (row[2], row[3]) != (BRANCH, HEAD_BRANCH):
         raise HubError("not_found")
     found = exception.read(connection, org, number, now)
-    lock = _held(connection, org, row, now) or exception.refusal(found)
+    lock = _held(connection, org, row, found, now) or exception.refusal(found)
     current = _current(row)
     titles: dict[int, str] = {}
     if current and row[11]:

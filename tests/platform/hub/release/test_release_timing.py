@@ -40,6 +40,7 @@ from tests.platform.hub.release.support import (
     configure_mailbox,
     enroll,
     fingerprint_of,
+    named,
     org_role,
     path,
     pull_facts,
@@ -261,7 +262,7 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
         "proposal_sig": signed,
         "credential_id": key.credential_id,
         "signature": key.approve(release),
-        "exception": red,
+        "exception": named(red),
     }
 
     def reset() -> None:
@@ -300,7 +301,8 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
     [row] = owner.execute(
         f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE origin = 'release' AND state = 'queued'"
     ).fetchall()
-    refused = Assessment(False, "", engine.VERSION, None, ("checks",), blockers=("checks", "release_gate"))
+    blockers = ("checks", "release_gate", "not_mergeable")
+    refused = Assessment(False, "", engine.VERSION, None, ("checks",), blockers=blockers)
     looks = []
     with hub.pool.connection() as connection:
         for _ in range(CALLS):

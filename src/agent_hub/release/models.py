@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -19,6 +19,14 @@ CheckName = Annotated[str, StringConstraints(min_length=1, max_length=2100)]
 """The name of a check as `release.exception.label` makes it."""
 
 
+class ExceptedCheck(BaseModel):
+    """One check an exception names, with the state the page showed the person."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: CheckName
+    state: Literal["failed", "missing", "running", "skipped"]
+
+
 class ApprovalBody(BaseModel):
     """Body of `POST /v1/workgroups/{wg}/release-approvals`."""
 
@@ -29,6 +37,6 @@ class ApprovalBody(BaseModel):
     proposal_sig: Armored
     credential_id: Credential
     signature: Armored
-    exception: list[CheckName] | None = Field(default=None, min_length=1, max_length=50)
+    exception: list[ExceptedCheck] | None = Field(default=None, min_length=1, max_length=50)
     """The checks of the head that did not pass and that the person excepts, as the overview names them (ADR-1821
     section 12)."""

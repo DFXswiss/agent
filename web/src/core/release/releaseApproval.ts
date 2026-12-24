@@ -29,6 +29,7 @@ import { type Entry, type Listed, openEntry, postSignature, readEntries, signatu
 import { NS_PROPOSAL, signedData, verifyDeviceSignature, wrapAssertion } from '../deploy/sshsig';
 import type { DeployTarget } from '../deploy/targets';
 import type { ApprovalKey } from './approvalKeys';
+import type { ExceptedCheck } from './overview';
 import {
   checkTime,
   parseRelease,
@@ -247,8 +248,9 @@ export interface ApproveInput {
   readonly key: ApprovalKey;
   readonly rpId: string;
   readonly origin: string;
-  /** The open checks the person excepted, as the hub names them (`overview.ts`, ADR-1821 section 12). */
-  readonly exception?: readonly string[];
+  /** The open checks the person excepted, as the hub names them, each in the state the page showed (`overview.ts`,
+   *  ADR-1821 section 12). */
+  readonly exception?: readonly ExceptedCheck[];
 }
 
 /** The request options of the approval gesture: exactly the shown text's signed-data blob, exactly one key, personal
@@ -277,7 +279,7 @@ export interface Signed {
   readonly signature: string;
   readonly entry: Entry;
   readonly stored: number | null;
-  readonly exception?: readonly string[];
+  readonly exception?: readonly ExceptedCheck[];
 }
 
 /** The person's gesture over exactly the shown text with exactly `input.key`, wrapped and sealed (module comment).

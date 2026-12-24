@@ -10,6 +10,7 @@ missing or running one."""
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -68,7 +69,9 @@ class Release:
         self.text = release_text(checkpoints.outbox.hub.clock())
         self.seq, self.signed = self.device.propose(self.text)
 
-    def give(self, key: int = 0, exception: list[str] | None = None, **extra: Any) -> tuple[int, Any]:
+    def give(
+        self, key: int = 0, exception: Mapping[str, str] | Sequence[str] | None = None, **extra: Any
+    ) -> tuple[int, Any]:
         return approve(
             self.checkpoints,
             extra.pop("actor", self.writer),
@@ -81,10 +84,10 @@ class Release:
             **extra,
         )
 
-    def order(self, names: tuple[str, ...] | None = RED) -> None:
+    def order(self, names: Mapping[str, str] | Sequence[str] | None = RED) -> None:
         """Every approval the release needs, each with the exception `names`."""
         for index in range(2):
-            status, body = self.give(index, None if names is None else list(names))
+            status, body = self.give(index, names)
             assert status == 200, body
             if body["state"] == "ordered":
                 return
@@ -265,15 +268,20 @@ def test_a_required_check_that_passed_or_was_skipped_holds_nothing(release: Rele
 def test_without_a_fresh_read_of_githubs_rules_there_is_no_exception(release: Release, unread: str) -> None:
     old = release.checkpoints.outbox.hub.clock() - release_facts.MAX_AGE - timedelta(seconds=1)
     release.checkpoints.outbox.desk.execute(
-        "UPDATE hub.release_overview SET rules_read_at = %s, required = %s::text[]",
+        "UPDATE hub.release_overview SET rules_read_at = %s, required = %s::text[], approvals_required = %s",
         None if unread == "never" else old,
         None if unread == "never" else [],
+        None if unread == "never" else 0,
     )
     assert _denied(release) == exception.RULES_UNREAD
 
 
-@pytest.mark.parametrize("names", [[], [""], ["x"] * 51], ids=["empty", "no name", "too many"])
-def test_a_list_out_of_form_is_refused(release: Release, names: list[str]) -> None:
+@pytest.mark.parametrize(
+    "names",
+    [[], [""], ["x"] * 51, {RED[0]: "passed"}],
+    ids=["empty", "no name", "too many", "a state nobody excepts"],
+)
+def test_a_list_out_of_form_is_refused(release: Release, names: Mapping[str, str] | Sequence[str]) -> None:
     status, body = release.give(exception=names, extensions=NOT_CONTRACT)
     assert (status, body["error"]) == (400, "request_invalid")
     assert release.stored() == []
@@ -378,7 +386,7 @@ def test_another_blocker_is_never_excepted(release: Release) -> None:
         ({"changes_requested": True}, "changes_requested"),
         ({"draft": True}, "draft"),
         ({"migrations": "failure"}, "migrations"),
-        ({"mergeable": False}, "not_mergeable"),  # a conflict or a missing review, not GitHub's `unstable`
+        ({"github": (False, "dirty")}, "not_mergeable"),
     ):
         pull_facts(release.checkpoints, **RED_FACTS, **change)
         assert release.reason(release.give(exception=list(RED))) == reason
@@ -491,6 +499,75 @@ def test_an_excepted_check_that_runs_again_stays_excepted(release: Release) -> N
     assert [row[0] for row in release.run()[1]] == ["merged"]
 
 
+def _missing_gate(release: Release, owner: psycopg.Connection[Any]) -> None:
+    """The release gate never ran, and `platform / e2e` runs."""
+    owner.execute("DELETE FROM hub.core_check WHERE name = 'release gate'")
+    check(release.checkpoints, "e2e", None, status="in_progress", id=9)
+    pull_facts(release.checkpoints, gate="missing", checks="failure", red_checks=True)
+
+
+@pytest.mark.parametrize("since", ["the running check failed", "the missing gate failed", "another gate failed"])
+def test_a_check_that_got_worse_since_voids_the_exception(
+    release: Release, owner: psycopg.Connection[Any], since: str
+) -> None:
+    """The person decided on a check that runs or never ran, not on one that failed. Red without the change: names
+    alone were compared, so the later failure was merged."""
+    _missing_gate(release, owner)
+    release.order({"platform / unit": "failed", "release gate": "missing", "platform / e2e": "running"})
+    if since == "the running check failed":
+        check(release.checkpoints, "e2e", "failure", id=9)
+    elif since == "the missing gate failed":
+        check(release.checkpoints, "release gate", "failure", kind="status", workflow="", status="failure")
+    else:
+        check(release.checkpoints, "release gate", "failure", id=10)
+    assert _refused(release)[1][0] == exception.MISMATCH
+
+
+def test_a_missing_check_that_runs_since_stays_excepted(release: Release, owner: psycopg.Connection[Any]) -> None:
+    """GitHub names a check that never ran by its context alone; its run has the workflow's name in front."""
+    _missing_gate(release, owner)
+    release.order({"platform / unit": "failed", "release gate": "missing", "platform / e2e": "running"})
+    check(release.checkpoints, "release gate", None, status="in_progress", id=10)
+    keep(release.checkpoints)
+    assert [row[0] for row in release.run()[1]] == ["merged"]
+
+
+def test_a_failed_name_covers_no_check_of_the_same_name_in_a_workflow(release: Release) -> None:
+    """Red without the change: the excepted commit status `release gate` covered `platform / release gate` too."""
+    release.order()
+    check(release.checkpoints, "release gate", "failure", id=10)
+    assert _refused(release)[1][0] == exception.MISMATCH
+
+
+def test_a_check_the_person_saw_running_is_not_excepted_once_it_failed(release: Release) -> None:
+    given = {RED[0]: "running", RED[1]: "failed"}
+    assert release.reason(release.give(exception=given)) == exception.MISMATCH
+
+
+def test_a_red_agent_hub_is_named_when_github_requires_it(release: Release) -> None:
+    """The hub's own status explains the head and is no check of it - unless GitHub requires it on `main`."""
+    checkpoints = release.checkpoints
+    _green(checkpoints)
+    check(checkpoints, "agent/hub", "failure", kind="status", workflow="", status="failure", id=11)
+    pull_facts(checkpoints, github=(True, "unstable"))
+    page = release.page()
+    assert (page["open"], page["lock"]) == ([], None)
+    overview_row(checkpoints, required=("agent/hub",))
+    pull_facts(checkpoints, github=(True, "blocked"))
+    page = release.page()
+    assert (page["open"], page["lock"]) == (["agent/hub"], "checks_red")
+    assert page["exception"] == {"reason": exception.REQUIRED, "checks": ["agent/hub"]}
+    status, body = release.give(exception=["agent/hub"])
+    assert (status, body["detail"]) == (409, {"reason": exception.REQUIRED, "checks": ["agent/hub"]})
+
+
+def test_a_name_given_twice_counts_with_its_better_state() -> None:
+    assert exception.confirmed([("a", "failed"), ("a", "running"), ("b", "missing"), ("b", "failed")]) == {
+        "a": "running",
+        "b": "missing",
+    }
+
+
 def test_a_further_blocker_is_refused_in_spite_of_the_exception(release: Release) -> None:
     release.order()
     pull_facts(release.checkpoints, **RED_FACTS, changes_requested=True)
@@ -501,7 +578,7 @@ def test_a_conflict_since_the_approval_is_refused_in_spite_of_the_exception(rele
     """GitHub's `unstable` alone is the open checks' own word (`red_checks` keeps it, as the reader does); red without
     the change: every head with a red check was `not_mergeable`, so no exception could ever be given."""
     release.order()
-    pull_facts(release.checkpoints, **RED_FACTS, mergeable=False)
+    pull_facts(release.checkpoints, **RED_FACTS, github=(False, "dirty"))
     # the excepted checks hold nothing (GitHub requires none of them): its other word on the merge is all that is named
     assert _refused(release) == ("assessment_failed", ["not_mergeable"])
 
@@ -521,7 +598,7 @@ def test_the_executor_merges_with_missing_and_running_checks_excepted(
     owner.execute("DELETE FROM hub.core_check WHERE name = 'release gate'")
     check(checkpoints, "e2e", None, status="queued", id=9)
     pull_facts(checkpoints, gate="missing", checks="failure", red_checks=True)
-    release.order(("platform / unit", "release gate", "platform / e2e"))
+    release.order({"platform / unit": "failed", "release gate": "missing", "platform / e2e": "running"})
     keep(checkpoints)
     writer, rows = release.run()
     assert [(head, method) for _id, head, method in writer.calls] == [(HEAD, "merge")]

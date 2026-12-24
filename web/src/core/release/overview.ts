@@ -8,8 +8,8 @@
 //   closed pull request, an expired proposal, no overview, a proposal of another head or base), then the hub's own
 //   `lock`, which `POST release-approvals` refuses with as well. Only the locks of the checks (`CHECK_LOCKS`) give way,
 //   only where the hub says that this person may except them (`exception`: an admin of the organization, no check
-//   GitHub itself requires), and only to an exception that names every check the hub holds open for this head
-//   (`covers`); where the person may not, the hub's reason for that is the one shown.
+//   GitHub itself requires), and only to an exception that names every check the hub holds open for this head, none in a
+//   worse state than the person saw (`covers`); where the person may not, the hub's reason for that is the one shown.
 import { isPlainObject } from '../encoding/json';
 import { HubError } from '../net/signedFetch';
 import type { RequestsContext } from '../requests/client';
@@ -20,6 +20,7 @@ const invalid = (): never => {
   throw new HubError('unavailable', 200);
 };
 
+/** The states of a check, the worst first. */
 export const CHECK_STATES = ['failed', 'missing', 'running', 'skipped', 'passed'] as const;
 export type CheckState = (typeof CHECK_STATES)[number];
 export const CHECKS_STATES = ['unread', 'running', 'missing', 'unclear', 'red', 'green'] as const;
@@ -161,20 +162,35 @@ export async function loadOverview(context: Context, wg: string, number: number)
 /** GitHub's page of a check run. */
 export const checkUrl = (run: number): string => `https://github.com/${RELEASE_REPOSITORY}/runs/${run}`;
 
-/** The checks a person named when they ticked the box, for exactly one head. */
+/** One excepted check with the state the page showed, as `POST release-approvals` takes it. */
+export type ExceptedCheck = Pick<ReleaseCheck, 'name' | 'state'>;
+
+/** The checks a person saw when they ticked the box, for exactly one head. */
 export interface Exception {
   readonly head: string;
-  readonly checks: readonly string[];
+  readonly checks: readonly ExceptedCheck[];
 }
 
+/** The checks an exception must name now, each with its state. */
+export const openChecks = (overview: ReleaseOverview): ExceptedCheck[] =>
+  overview.checks
+    .filter((check) => overview.open.includes(check.name))
+    .map(({ name, state }) => ({ name, state }));
+
+/** `now` is the check the person saw, in the same state or a better one (the order of `CHECK_STATES`). */
+const stillSeen = (now: ExceptedCheck, seen: readonly ExceptedCheck[]): boolean =>
+  seen.some((item) => item.name === now.name && CHECK_STATES.indexOf(now.state) >= CHECK_STATES.indexOf(item.state));
+
 /** Whether the person may give an exception now and `exception` names every check that is open now, for exactly this
- *  head: a further open check, a new head or a lost right takes the tick away; one that passed since does not. */
-export const covers = (exception: Exception | null, overview: ReleaseOverview): boolean =>
-  exception !== null &&
-  overview.exception?.reason === null &&
-  overview.open.length > 0 &&
-  exception.head === overview.head &&
-  overview.open.every((name) => exception.checks.includes(name));
+ *  head: a further open check, one that got worse since (a running one that failed), a new head or a lost right takes
+ *  the tick away; one that passed or runs again since does not. */
+export function covers(exception: Exception | null, overview: ReleaseOverview): boolean {
+  if (exception === null || overview.exception?.reason !== null || exception.head !== overview.head) return false;
+  const open = openChecks(overview);
+  return (
+    open.length > 0 && open.length === overview.open.length && open.every((now) => stillSeen(now, exception.checks))
+  );
+}
 
 /** The page has read no overview: still reading, or the read failed. */
 export const UNREAD_OVERVIEW = 'overview_unread';

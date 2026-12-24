@@ -127,6 +127,10 @@ LOCKS: dict[str, Any] = {
     "changes_requested": lambda c: pull_facts(c, changes_requested=True),
     "draft": lambda c: pull_facts(c, draft=True),
     "release_blocked": lambda c: pull_facts(c, fork=True),
+    "not_mergeable": lambda c: pull_facts(c, github=(False, "dirty")),
+    "github_unclear": lambda c: pull_facts(c, github=(None, "unknown")),
+    "github_behind": lambda c: pull_facts(c, github=(True, "behind")),
+    "github_blocked": lambda c: pull_facts(c, github=(True, "blocked")),
 }
 
 
@@ -138,10 +142,17 @@ def test_the_page_and_the_route_name_the_same_reason(checkpoints: Checkpoints, r
     assert refused(checkpoints) == reason
 
 
-def test_no_computed_merge_locks_the_page(checkpoints: Checkpoints) -> None:
+@pytest.mark.parametrize(
+    ("github", "lock"), [((None, "unknown"), "github_unclear"), ((False, "dirty"), "not_mergeable")]
+)
+def test_no_computed_merge_locks_the_page_and_is_a_conflict_only_when_github_says_so(
+    checkpoints: Checkpoints, github: tuple[bool | None, str], lock: str
+) -> None:
     scene_release(checkpoints)
     facts(checkpoints, parents=None)
-    assert found(checkpoints)["lock"] == "not_mergeable"
+    pull_facts(checkpoints, github=github)
+    assert found(checkpoints)["lock"] == lock
+    assert refused(checkpoints) == lock
 
 
 def test_a_closed_release_keeps_its_answer_and_is_locked(checkpoints: Checkpoints) -> None:
@@ -388,7 +399,7 @@ def test_the_job_reads_only_what_the_installation_permits(checkpoints: Checkpoin
     assert process.app.paths == [rules.RULES_PATH, rules.BRANCH_PATH]
     with hub.pool.connection() as connection:
         kept = rules.kept(connection, UUID(str(org)), NUMBER, hub.clock())
-    assert kept == rules.Rules((), hub.clock())  # GitHub requires nothing on main: a fact read, no assumption
+    assert kept == rules.Rules((), 0, hub.clock())  # GitHub requires nothing on main: a fact read, no assumption
     assert overview.collect(context) == 0  # the pair is read already, the rules are read again every pass
     assert len(process.app.paths) == 4
     with hub.pool.connection() as other, hub.pool.connection():

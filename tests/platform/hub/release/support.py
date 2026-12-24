@@ -9,6 +9,7 @@ import hashlib
 import json
 import secrets
 import struct
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -21,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agent_core.signing import b64url_encode
-from agent_hub.automerge.hubfacts import UNSTABLE
+from agent_hub.automerge.hubfacts import GITHUB_MERGE
 from agent_hub.automerge.rules.checks import LIFECYCLE_OPEN
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -333,27 +334,26 @@ def pull_facts(
     head: str = HEAD,
     gate: str | None = "success",
     lifecycle: dict[str, Any] | None = None,
-    unstable: bool | None = None,
+    github: tuple[bool | None, str] | None = None,
     **changes: Any,
 ) -> None:
     """The facts of the merge assessment the hub's reader keeps of the release pull request, green unless `changes`
     (`conditions.Facts`), `gate` (the commit status `release gate`) or `lifecycle` (`rules.checks.lifecycle_open`) say
-    otherwise. As the reader builds them from GitHub's answer, a head with an open check is `unstable` and not
-    `mergeable` (`hubfacts.UNSTABLE`), unless `unstable` or `mergeable` is given."""
-    if unstable is None:
-        unstable = "mergeable" not in changes and (gate in ("failure", "pending") or changes.get("red_checks") is True)
-    if unstable:
-        changes = {**changes, "mergeable": False}
+    otherwise. `github`: GitHub's own two answers `mergeable` and `mergeable_state`; without it what GitHub answers
+    where it requires nothing on `main` (`draft`, `unstable` with an open check, else `clean`). Both facts are built
+    from them as the reader builds them (`hubfacts.build`, `hubfacts.GITHUB_MERGE`)."""
+    if github is None:
+        waits = gate in ("failure", "pending") or changes.get("red_checks") is True
+        github = (True, "draft" if changes.get("draft") else "unstable" if waits else "clean")
     repo = corpus.REPOS[0]
-    found = replace(corpus.release_facts(repo), **changes)
+    found = replace(corpus.release_facts(repo), **{**changes, "mergeable": github == (True, "clean")})
     data = {key: value for key, value in asdict(found).items() if key not in _UNSTORED}
     data["head_at"] = format_time(found.head_at)
     data["merge_methods"] = list(found.merge_methods or ())
     data[KEY] = {"config": config_subset(repo.config()), "release_gate": gate}
     if lifecycle is not None:
         data[LIFECYCLE_OPEN] = lifecycle
-    if unstable:
-        data[UNSTABLE] = True
+    data[GITHUB_MERGE] = {"mergeable": github[0], "state": github[1]}
     now = checkpoints.outbox.hub.clock()
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
@@ -404,23 +404,31 @@ def red_checks(checkpoints: Checkpoints) -> None:
 
 
 def overview_row(
-    checkpoints: Checkpoints, *, head: str = HEAD, base: str = BASE, required: tuple[str, ...] = ()
+    checkpoints: Checkpoints,
+    *,
+    head: str = HEAD,
+    base: str = BASE,
+    required: tuple[str, ...] = (),
+    approvals: int = 0,
 ) -> None:
     """What the job `release.overview` kept of the release pull request for exactly `head` and `base`, and just now of
-    the checks GitHub requires on `main` (`required`)."""
+    the checks (`required`) and the number of approving reviews (`approvals`) GitHub requires on `main`."""
     desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
     desk.execute(
         "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total,"
-        " migrations, switches, read_at, required, rules_read_at) VALUES (%s, %s, %s, %s, ARRAY[1829, 1828], 2,"
-        ' \'{"hub": ["20261224111936_release_page"], "runner": []}\', ARRAY[\'merge_requests\'], %s, %s::text[], %s)'
+        " migrations, switches, read_at, required, approvals_required, rules_read_at) VALUES (%s, %s, %s, %s,"
+        ' ARRAY[1829, 1828], 2, \'{"hub": ["20261224111936_release_page"], "runner": []}\', ARRAY[\'merge_requests\'],'
+        " %s, %s::text[], %s, %s)"
         " ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_sha = EXCLUDED.base_sha,"
-        " required = EXCLUDED.required, rules_read_at = EXCLUDED.rules_read_at",
+        " required = EXCLUDED.required, approvals_required = EXCLUDED.approvals_required,"
+        " rules_read_at = EXCLUDED.rules_read_at",
         desk.org,
         NUMBER,
         head,
         base,
         now,
         list(required),
+        approvals,
         now,
     )
 
@@ -451,13 +459,14 @@ def approve(
     signature: str | None = None,
     wg: Any = None,
     deliver: bool = True,
-    exception: list[str] | None = None,
+    exception: Mapping[str, str] | Sequence[str] | None = None,
     extensions: dict[str, Any] | None = None,
 ) -> tuple[int, Any]:
     """`POST .../release-approvals` by `actor` (an actor of the scene or an agent client): the device proposes
     `release` first unless `seq` and `proposal_sig` are given, and the key's sealed signature entry goes into the
     device's mailbox first unless `deliver` is false (the order of the web client, device first), stored by the
-    approving person (an agent client: the scene's writer, whose agent it is in these suites)."""
+    approving person (an agent client: the scene's writer, whose agent it is in these suites). `exception`: the excepted
+    checks with the states the page showed, or only names, each of which it showed as `failed`."""
     if seq is None or proposal_sig is None:
         seq, proposal_sig = device.propose(release)
     if deliver and _parses(release):
@@ -471,9 +480,15 @@ def approve(
         "signature": signature or authenticator.approve(release),
     }
     if exception is not None:
-        body["exception"] = exception
+        body["exception"] = named(exception)
     client = getattr(actor, "browser", actor)
     return error(client.post(path(checkpoints, wg), json=body, extensions=extensions))
+
+
+def named(exception: Mapping[str, str] | Sequence[str]) -> list[dict[str, str]]:
+    """The checks of an exception in the form of the request (`approve`)."""
+    pairs = exception.items() if isinstance(exception, Mapping) else [(name, "failed") for name in exception]
+    return [{"name": name, "state": state} for name, state in pairs]
 
 
 def _parses(release: str) -> bool:

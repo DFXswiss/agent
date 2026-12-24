@@ -137,6 +137,7 @@ from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import store as record_store
+from agent_hub.release import text as release_text
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.automerge")
@@ -754,11 +755,12 @@ session acts as holds nothing. Kept facts built before it lack the key, read as 
 No part of auto-merge's facts key or decision (`facts_of`)."""
 
 
-UNSTABLE = "unstable"
-"""The kept fact of a head GitHub merges although a check it does not require did not pass (`mergeable` true with
-`mergeable_state` `unstable`), kept only when true: `mergeable` is false for it, as auto-merge asks for `clean`, and the
-release page has to tell it from a conflict (ADR-1821 section 12). No part of auto-merge's facts key or decision
-(`facts_of`)."""
+GITHUB_MERGE = "github_merge"
+"""The kept fact of GitHub's own two answers on the merge, `{mergeable, state}`: `mergeable` true (no conflict), false
+(a conflict) or None (not computed), and `state`, its word `mergeable_state` (`clean`, `unstable`, `blocked`, ...). Kept
+only for the governed release pull request `staging` -> `main` (`_github_merge`), whose page and executor name the true
+reason (ADR-1821 section 12, `release.merge_word`); the fact `mergeable` stays true for `clean` alone, as auto-merge
+asks. No part of auto-merge's facts key or decision (`facts_of`)."""
 FORK_APPROVAL = "fork_approval"
 """The fact a fork's head gets (module docstring, "Fork approval"); a head of the repository itself has none."""
 CI_PREFIXES = (".github/workflows/", ".github/actions/")
@@ -822,6 +824,19 @@ def _named(**flags: bool) -> dict[str, Any]:
     return {name: True for name, on in flags.items() if on}
 
 
+def _github_merge(repo: str, base_ref: str, pull: Mapping[str, Any]) -> dict[str, Any]:
+    """The fact `GITHUB_MERGE` of the governed release pull request; nothing for every other one."""
+    if not release_text.governs(repo, base_ref) or _obj(pull.get("head")).get("ref") != release_text.HEAD_BRANCH:
+        return {}
+    mergeable, state = pull.get("mergeable"), pull.get("mergeable_state")
+    return {
+        GITHUB_MERGE: {
+            "mergeable": mergeable if isinstance(mergeable, bool) else None,
+            "state": state if isinstance(state, str) else None,
+        }
+    }
+
+
 async def build(
     read: Any,
     repo: str,
@@ -877,7 +892,7 @@ async def build(
         "base_excluded": base_ref in _listed(config.get("a38"), "exclude", ()),
         "base_release_rule": rule_bases is None or base_ref in rule_bases,
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
-        **_named(**{UNSTABLE: pull.get("mergeable") is True and pull.get("mergeable_state") == UNSTABLE}),
+        **_github_merge(repo, base_ref, pull),
     }
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
@@ -1628,7 +1643,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
-    for name in (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, check_details.KEY, checks.LIFECYCLE_OPEN, UNSTABLE):
+    for name in (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, check_details.KEY, checks.LIFECYCLE_OPEN, GITHUB_MERGE):
         # the Ready rule's, the light start's, the tree's or the release page's alone: never part of auto-merge's key or
         # decision
         facts.pop(name, None)
