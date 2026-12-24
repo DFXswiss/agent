@@ -898,7 +898,7 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
 ## Addendum (2026-12-18): phase 3 for the six adopters, held runs released where the guard is gone
 
 The owner decided the hub-only merge on 2026-12-18 in the words "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!".
-The owner merged the retirement of the guard in `DFXswiss/app` (#2259), `DFXswiss/backend` (#7070), `DFXswiss/front-api` (#96), `DFXswiss/wallet-api` (#220), `DFXswiss/packages` (#382) and `DFXswiss/docs` (#171) himself.
+The owner merged the retirement of the guard in `DFXswiss/app` (#2259), `DFXswiss/front-api` (#96), `DFXswiss/wallet-api` (#220), `DFXswiss/packages` (#382), `DFXswiss/docs` (#171) and one private repository himself.
 None of them runs `a38-guard.yml` or `a38-pr-event.yml` any more, so nothing posts `A38 / report (<base>)` there.
 The week of both judging that section 8 step 6 asks was not held; the owner's order replaces it.
 
