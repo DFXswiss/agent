@@ -861,6 +861,41 @@ def test_a_step_of_the_job_folds_or_counts_never_both(
     _same(scene, monkeypatch, used, kept_used=True)
 
 
+def test_a_fold_round_as_long_as_a_pass_holds_no_backfill_up(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239 at 7204770, finding 1: a transaction held open pins the watermark below the marks of 18 tasks,
+    so every round of the fold takes them again, and with `FOLD_BATCH` 4 and `PASS_STEPS` 5 a round is exactly one pass
+    long - four steps that go on and the step that ends it, the last of the pass. A new workgroup is building beside it.
+    Each pass of `run` still gives the backfill its turn, so the new workgroup becomes `ready` within a bounded number
+    of passes while the watermark stays pinned; once the transaction ends, the counts settle and are exact."""
+    _settle(scene)
+    monkeypatch.setattr(kept, "FOLD_BATCH", 4)
+    monkeypatch.setattr(kept, "PASS_STEPS", 5)
+    context = _context(scene)
+    idle = new_id()
+    scene.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", idle, scene.org)
+    state = "SELECT state FROM hub.task_count_wg WHERE wg_id = %s"
+    with context.pool.connection() as pin, pin.transaction():
+        pin.execute("SELECT txid_current()")  # holds the oldest running transaction, so no round's xmin passes it
+        scene.execute(
+            "UPDATE hub.task SET urgency = CASE urgency WHEN 'low' THEN 'normal' WHEN 'normal' THEN 'high'"
+            " WHEN 'high' THEN 'urgent' ELSE 'low' END"
+            " WHERE id IN (SELECT id FROM hub.task WHERE wg_id = %s ORDER BY id LIMIT 18)",
+            scene.wg,
+        )
+        steps = []
+        for _ in range(10):
+            steps.append(kept.run(context))
+            if scene.rows(state, idle) == [("ready",)]:
+                break
+        assert scene.rows(state, idle) == [("ready",)], f"the fold held the backfill up for good: steps {steps}"
+        assert steps[0] == kept.PASS_STEPS  # the marks stay: every pass is full
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
 def test_a_failed_step_is_rolled_back_counted_and_resumed(
     scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
 ) -> None:
