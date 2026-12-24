@@ -656,9 +656,11 @@ def _unusable(executor: UUID, channel: str | None, *, usable: bool) -> None:
     executor is no usable channel (`usable_channel`), which also ends its serving (`_carries`); its images are then
     named in no start order and every read answers their address null. The one memory of that report, for every
     caller (`_carries`: the placement, the job's loss check and the reports; `Serving.address`: the reads): an unusable
-    channel other than the remembered one is reported and remembered, the same one again is not; a usable channel, no
-    channel (`None`) and an executor the job no longer verifies end the memory, so the next unusable channel is
-    reported anew (as the runner logs a value of the hub it cannot use once per change)."""
+    channel other than the remembered one is reported and remembered, the same one again is not; a usable channel and
+    the end of the executor's verification (`verify_executors`, with `None`) end the memory, so the next unusable
+    channel is reported anew (as the runner logs a value of the hub it cannot use once per change). `None` from
+    `_carries` is an executor that never reported a channel, which has no memory: the channels are append-only, so a
+    reported channel never turns into none."""
     remembered = None if usable else channel
     if remembered is None:
         _UNUSABLE.pop(executor, None)

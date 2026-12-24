@@ -1674,22 +1674,20 @@ def test_each_change_to_an_unusable_channel_is_reported_once_without_a_published
     placing: Placing, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Review 2 of #2231 at 006a7b1: the memory of the warning `images.address unusable` (`store._unusable`) ends
-    whenever the placement or the job's loss check observes a usable channel or no channel, not only when an image is
-    read, so with no image published the sequence unusable A, usable B, unusable A is reported twice, a change from A
-    to another unusable channel C once more, and no warning repeats while the same unusable channel continues; no
-    channel (no row of `hub.central_channel`) is not reported and ends the memory, so A after it is reported anew."""
+    whenever the placement or the job's loss check observes a usable channel, not only when an image is read, so with
+    no image published the sequence unusable A, usable B, unusable A is reported twice, a change from A to another
+    unusable channel C once more, and no warning repeats while the same unusable channel continues. Review 1 of #2231
+    at 7835ba7: the end of the executor's verification (it announces no images any more, so the job's verification no
+    longer records it) ends the memory too (`store.verify_executors`), so once it is verified again its unchanged
+    channel C is reported anew, once. (A channel row is never removed: `hub.central_channel` is append-only.)"""
     caplog.set_level(logging.WARNING, logger="agent_hub.images")
     first, other = "https:///base", "https://archive.example/base?region=ch"
+    executor = uuid.UUID(placing.executor.id)
 
-    def channel(url: str | None) -> None:
+    def channel(url: str) -> None:
         placing.hub.clock.advance(1)
         placing.renew()
-        if url is None:
-            placing.world.rows(
-                "DELETE FROM hub.central_channel WHERE executor_id = %s RETURNING executor_id", placing.executor.id
-            )
-        else:
-            placing.world.rows(CHANNEL_ROW, placing.executor.id, url, placing.hub.clock())
+        placing.world.rows(CHANNEL_ROW, placing.executor.id, url, placing.hub.clock())
 
     def reported() -> list[str]:
         return [
@@ -1720,12 +1718,16 @@ def test_each_change_to_an_unusable_channel_is_reported_once_without_a_published
     assert placing.place() == 0  # A to C: one warning more
     assert placing.place() == 0
     assert reported() == [warning(first), warning(first), warning(other)]
-    channel(None)
-    assert placing.place() == 0  # no channel: not reported, the memory ends
+    assert store._UNUSABLE.get(executor) == other
+    features(placing.central, placing.executor)  # it announces no images any more
+    assert executor not in verify(placing.hub)  # no longer recorded: its memory ends, without a warning
+    assert executor not in store._UNUSABLE
     assert reported() == [warning(first), warning(first), warning(other)]
-    channel(first)
-    assert placing.place() == 0
-    assert reported() == [warning(first), warning(first), warning(other), warning(first)]
+    features(placing.central, placing.executor, store.EXECUTOR_FEATURE)
+    assert placing.place() == 0  # verified again, C unchanged: reported anew
+    assert placing.place() == 0  # C continues: no duplicate
+    assert reported() == [warning(first), warning(first), warning(other), warning(other)]
+    assert store._UNUSABLE.get(executor) == other
     assert placing.row(build_id)[4] == 1  # no attempt consumed while no usable channel was reported
 
 
