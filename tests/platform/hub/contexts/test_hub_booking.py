@@ -184,6 +184,7 @@ def test_a_reopen_the_hub_shows_is_booked_open_but_never_over_a_merge(
     bound(checkpoints, core_org)
     context = context_of(checkpoints)
     booked(checkpoints, "closed", CLOSED_AT)
+    github(checkpoints, "open", None)  # read after the close was booked (`hub_outcomes.current`)
     done = hub_outcomes.sweep(context)
     assert done is not None
     assert (done.booked, done.kinds["booked_ended"]) == (1, 1)
@@ -411,6 +412,7 @@ def test_a_booked_link_that_left_coverage_takes_the_report_again(
     _task, session = task_of(checkpoints)
     context = context_of(checkpoints)
     booked(checkpoints, "closed", CLOSED_AT)
+    github(checkpoints, "open", None)  # read after the close was booked (`hub_outcomes.current`)
     done = hub_outcomes.sweep(context)
     assert done is not None
     assert (done.booked, link_of(checkpoints)[0], len(booking_of(checkpoints))) == (1, None, 1)
