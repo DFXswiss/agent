@@ -10,6 +10,9 @@ from __future__ import annotations
 import plistlib
 import re
 
+import pytest
+
+from tests.platform.launcher import source
 from tests.platform.launcher.source import IMAGES, LAUNCHER, PLIST, built_binary, go_files, imported_symbols
 
 DIRECTORY_FUNCTIONS = (
@@ -59,6 +62,8 @@ def test_the_source_starts_no_program_that_asks_the_directory_service() -> None:
 
 
 def test_the_built_binary_imports_no_directory_function() -> None:
+    if source.check_skipped():
+        pytest.skip("the launcher part of the job `check` or the release suites run this guard on their build")
     symbols = [name.removeprefix("_") for name in imported_symbols(built_binary().read_bytes())]
     assert symbols, "the binary imports nothing - no Mach-O file of the launcher"
     found = [name for name in symbols if name.startswith(DIRECTORY_FUNCTIONS)]
@@ -66,6 +71,22 @@ def test_the_built_binary_imports_no_directory_function() -> None:
     # the system calls the ADR names are there, by the runtime's own path or the launcher's trampolines
     for name in ("setgroups", "setgid", "setuid", "sysctl", "host_statistics", "host_statistics64", "proc_pid_rusage"):
         assert name in symbols, name
+
+
+def test_the_platform_tests_of_the_light_job_skip_the_guard_of_the_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The platform tests of the job `check` are told not to read the launcher's build (`CHECK_SKIPPED`): the guard
+    of the built binary is skipped there instead of building one, which would fetch the Go toolchain; the launcher
+    part of the job runs it on its own build. Any other value skips nothing."""
+    name, value = source.CHECK_SKIPPED
+    monkeypatch.setenv(name, value)
+    assert source.check_skipped()
+    with pytest.raises(pytest.skip.Exception, match="the launcher part of the job `check` or the release suites"):
+        test_the_built_binary_imports_no_directory_function()
+    for other in ("", "run", value.upper()):
+        monkeypatch.setenv(name, other)
+        assert not source.check_skipped()
+    monkeypatch.delenv(name)
+    assert not source.check_skipped()
 
 
 SERVICE_PROGRAMS = ("launchctl", "pkill", "pgrep", "ps")

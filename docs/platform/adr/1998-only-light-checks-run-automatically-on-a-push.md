@@ -87,3 +87,119 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - Raise the limit of `static` on `develop` and `staging` to 5 minutes: the budget of 10 runner-minutes per push would not hold, and the owner kept it.
 - Give `static` a minute of `check`: `check` already reached 234 s of 300 s on `develop` and 229 s of 240 s on `staging`.
 - Cache `npm ci`: `npm ci` and the web consistency tests together took about 12 s on GitHub's runner (run 50851134882), so a cache saves seconds, not the 30 s the limit lacked.
+
+## Amendment of 2026-12-24: the check of the launcher leaves the push run of `check`
+
+### Context
+
+- Pull request #2230 added the check of the launcher of [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (`make launcher-check`: `gofmt`, `go vet` for Linux and darwin, the Go tests and the darwin build) to the job `check` as a step of its own before the consistency tests, on every event.
+- That step took 68 to 87 s, alone, before the parts that run side by side.
+- The push run of `check` then ran into its limit without a red test: run 51534931486 on `main` was cancelled at 5 minutes with the platform consistency tests at 83 %, and run 51534817605 on `staging` at 4 minutes with them at 99 %.
+- Decision 5 above had left the push run on `staging` a margin of about 35 s; the step used more than that.
+
+### Owner decision of 2026-12-24
+
+- In the owner's words: „die 10 minuten regel darf nicht verletzt werden“.
+- In English: "the 10 minute rule must not be broken".
+- So no limit is raised on any branch and no job is added to a push: the budget of 10 runner-minutes per push is fully used (decision 6).
+
+### Decision
+
+1. No push run of `check` on `develop`, `staging` or `main` runs the check of the launcher any more, as it runs no web part.
+   The job needs no setup step for it either way: `scripts/launcher/go.sh` fetches the pinned Go itself.
+2. A feature pull request and the merge queue of `develop` keep the check in the job `check`, with the same command, as a part of the step that runs the parts side by side: its result is required there, its output has a group of its own, and a part that fails, is cancelled or never started fails the step.
+   The part decides as the release build part does.
+   A dispatch on a feature branch runs the check only when the head differs from the tip of `develop` in what the check reads; otherwise the part says so in one line and passes.
+   What the check reads: `launcher/`, `scripts/launcher/`, `images/launcher/` (a Go test reads the hub roots there), `tests/platform/launcher/` (the guard of decision 3), `scripts/light_consistency.py` (it runs that guard), the `Makefile` and the workflow file.
+   It fails closed: a fetch or a comparison that does not succeed runs the check.
+   The merge queue of `develop` always runs it on the merge result, and so does a dispatch on `develop` or `main`, so no launcher change reaches `develop` unchecked.
+   When it runs, it runs in the lane beside the platform tests, after the web part and before the release build part, in the copy of the checkout the web parts use, so its build never appears in the checkout while the platform tests run there.
+   It never runs beside the web part: in a lane of its own at the normal priority it took the processor from the web and UI tests, and a hook of `web/tests/ui/setup.ts` ran into its 10 s.
+   That was run 51547383463 on `cf1ec199`: the web part red after 68 s, the launcher check 120 s, the release build part 111 s, the platform tests 357 s, and the job 402 s of its 420 s.
+   So a lane of its own repaired neither the time nor the load, and the comparison with `develop` takes the check out of every run that does not need it.
+   It keeps the normal priority, since its Go tests bound their calls by a second or two; the platform tests step back behind it.
+3. One guard of `tests/platform/launcher` reads the build of the launcher.
+   The platform tests of the job never run it: the step tells them in every run that it is skipped, so no run fetches the Go toolchain and builds inside the platform tests, and nothing waits for a build.
+   The launcher part runs that guard itself, right after the check wrote the build and on that build (`python3 -I scripts/light_consistency.py launcher`).
+4. The release head gets the check in the release suites: the job `e2e static` of `platform-web.yml` runs `make launcher-check`, and the release gate requires that job by name (`REQUIRED_JOBS`) at exactly the release head before `main`.
+   The suites start by hand only, so the step costs no second of a push.
+   The platform suite (`platform-runner`) runs every test of `tests/platform/launcher` on the release head as before, the guard of the built binary included.
+5. The limits and the budget sums stay as decision 6 names them.
+6. The cause of the red hook is repaired where it lies, in the setup of the UI tests, and no hook or test limit changes.
+   `web/src/ui/router.tsx` imports every `routes.tsx`, and each registers its lazy screens, 125 in all.
+   `web/tests/ui/setup.ts` loaded every registered screen before the tests of every UI test file, so a file that imports the router loaded the whole client in its own worker before its first test, also when it renders no route.
+   Measured on one idle core (test run `tr-4e827057fbb1`): that hook took 2479 ms in the first of the two files of the light check and 336 to 603 ms once the transforms were cached.
+   Beside the platform tests and the launcher check on the runner it ran over its 10 s.
+   A test file that renders no lazy screen now says so with `withoutLazyScreens()` of `web/tests/ui/lazy-screens.ts`, and the setup loads none for it.
+   Both UI test files of the light check (`tests/ui/open-pulls.test.tsx`, `tests/ui/release-keys.test.tsx`) do; every other file keeps the default.
+   No check is lost: a lazy screen such a file renders after all shows the frame `screen.loading`, so a test that expects the screen fails.
+7. The platform consistency tests of the push run are sped up where a measurement names the work, with every assertion kept.
+   Measured on one idle core (the same test run): the whole list is 180 s of processor time, and `test_hygiene.py::test_new_paths_are_clean` is 30.11 s of it, the longest test by a factor of five.
+   That scan now runs a pattern only on a text that holds a literal part of it, computes one name digest per candidate of a text instead of two per token, and remembers up to 400 000 candidates it showed to be no name.
+   It takes 15.8 s instead of 27.9 s, and its findings equal those of the scan without these steps on each of the 27 419 scanned files; `reference_findings` keeps that scan in the test, which compares the two.
+   `test_prerequisites.py` parses the hub and the runner once for its three tests instead of three times (3 to 4 s each).
+
+### Consequences
+
+- The push run of `check` is again what decision 5 describes: the JSON and Markdown checks and the platform consistency tests, without the 68 to 87 s of the launcher step.
+- A launcher that is not formatted, fails `go vet` or a Go test, or does not build shows on `develop` no earlier than in the release suites on `staging`, where the release gate holds the merge into `main`; each pull request still gets the check before its merge, in the merge queue and, when it changes what the check reads, in its own run.
+- A feature run that changes nothing the launcher check reads spends a fetch and a comparison on it instead of the check.
+- A feature run that does change it runs the web part, the launcher check and the release build part one after the other beside the platform tests; whether that fits the 7 minutes of the job on GitHub's runner is not measured.
+- The release suites cost 68 to 87 s more in the job `e2e static`, whose limit is 9 minutes.
+- The push run on `develop` (run 51547106779, head `f73f4c87`) was cancelled at its 5 minutes with the platform tests at 87 %, after the launcher step.
+  Counted from that: the tests had 183 to 202 s for 87 %, which is 210 to 232 s for all of them in proportion, and 240 to 262 s for the job without the launcher step.
+  That fits the 300 s of `develop` and `main` with 38 to 60 s to spare, and it does not fit the 240 s of `staging` on a runner that slow.
+  The speed-up of decision 7 saves about 12 s in the hygiene scan and two parses of `test_prerequisites.py` of the 180 s of processor time of the list on one core; what it saves on GitHub's runner with four workers is not measured.
+  So the limit of `staging` is not shown to hold on a slow runner, and no limit is changed for it.
+- `tests/platform/test_ci_start_rule.py` and `tests/platform/test_light_consistency.py` pin that no push runs the launcher check and that a feature run requires its part.
+  The first derives the compared paths from the check script, the Makefile and the launcher's Go files and runs the part in a real clone for every case: a change of each path, no such change, a fetch or a comparison that fails, the merge queue, and a dispatch on `develop`, `staging` and `main`.
+  `tests/platform/test_develop_merge_gate.py` pins that a dispatch and a queue run still run it, `tests/platform/test_release_gate.py` pins the step of `e2e static`, and `tests/platform/test_ci_budget.py` pins the unchanged sums.
+
+### Alternatives
+
+- A lane of its own for the launcher check beside the web lane: tried first, and the web and UI tests lost the processor to it (run 51547383463).
+- The launcher check first in the lane, before the web part, with the guard of decision 3 waiting for its result: the web part would start later in every feature run, and the guard would depend on a wait.
+- The launcher check with `nice -n 19` beside the web part: no measurement proves that this priority is enough for the web and UI tests, and its Go tests bound their calls by a second or two.
+- The pins of the step in `tests/platform/test_ci_start_rule.py` and `tests/platform/test_light_consistency.py` among the compared paths: they describe the workflow file, which is compared, and they change with every pull request that touches another part of the job, which would run the check for nothing.
+- Run the launcher check beside the platform tests on a push as well: it needs the processor the tests use, and a push that is already near its limit gains nothing certain.
+- A job of its own for the launcher check on a push: one more automatic job, which the budget of 10 runner-minutes has no room for.
+- A higher limit of `check` on `staging` or `main`: the budget would not hold, and the owner kept it.
+
+## Amendment of 2026-12-24: a manual run of `check` on `staging` runs what its push run runs
+
+### Context
+
+- A person starts `platform-pr-check` by hand on `staging` for a head whose push run did not end green, with `extended` and its limit of 8 minutes.
+- Such a run ran every part, like a feature run: the platform consistency tests, the web part, the release build part and the check of the launcher.
+- Run 51540054670 on `staging` (head `31ec77be`) was cancelled at 8 minutes with the platform consistency tests at 99 %, the web part at `tsc` and the release build part not started; two complete manual runs took 408 and 427 s of the 480 s.
+- The rule that a dispatch on `develop`, `staging` or `main` always runs the release build checks is from [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1268).
+- Its reason there: on `develop` the comparison with the tip of `develop` would compare the tip with itself, and at that time every push run of the three branches ran these checks too, so nothing else checked such a head.
+- The release gate counts, for each light workflow, the newest run of event `push` or `workflow_dispatch` at the release head, which is the head of `staging`.
+- It requires the jobs `web` and `e2e static` and every other job of `platform-web.yml` green at exactly that head before `main`.
+- The gate judges only the release pull request `staging` -> `main`: no gate requires a run of the release suites at a head of `develop` or of `main`.
+
+### Decision
+
+1. A dispatch of `platform-pr-check` on exactly `refs/heads/staging` runs what the push run of `staging` runs: the JSON and Markdown checks and the platform consistency tests alone.
+   The reason of the old rule fell away for `staging` with decisions 2 and 3 above: each part left out has to pass in the release suites at the same head before `main`.
+2. The parts left out and the jobs of `platform-web.yml` that run their commands at the release head:
+   - the web consistency and UI tests: the job `vitest` (`npm run test:coverage`), which must be green like every job of the run;
+   - ESLint, Prettier and tsc of `web/`: the job `web` (`npm run lint`, `npm run typecheck`), required by name;
+   - the static checks of `e2e/platform`: the job `e2e static` (`make platform-static-e2e-js platform-static-e2e-py`), required by name;
+   - the release build checks: the job `web` (`npm ci`, `npm run build:check`), required by name;
+   - the check of the launcher: the job `e2e static` (`make launcher-check`), required by name.
+3. A dispatch on `develop` or `main` keeps every part: no gate requires the release suites at such a head, so the condition of decision 1 does not hold there.
+4. A dispatch of a feature pull request and the merge queue of `develop` keep every part, unchanged.
+5. No limit, no job and no budget sum changes; the job still sets up Node for a dispatch on `staging`, which costs a few seconds.
+
+### Consequences
+
+- A manual run on `staging` takes about what a push run takes and fits its limit of 7 minutes, or 8 with `extended`.
+- A web, E2E static, release build or launcher finding on a `staging` head shows in the release suites and no longer in a manual run of `check`; the release gate holds the merge into `main` on it either way.
+- `tests/platform/test_light_consistency.py` runs the step for a dispatch on each of the three branches, on a feature branch and for the merge queue, with mutations of the rule.
+  `tests/platform/test_ci_start_rule.py` pins the lines of the rule, and `tests/platform/test_develop_merge_gate.py` compares what a dispatch and a push run on each branch.
+
+### Alternatives
+
+- The same for a dispatch on `develop` and `main`: the parts left out would be required at no head of these branches, so the condition does not hold.
+- A higher `extended` limit: the owner kept the limits.

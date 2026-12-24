@@ -39,9 +39,25 @@ def go_const(path: str, name: str) -> str:
     return match.group(1)
 
 
+CHECK_SKIPPED = ("LAUNCHER_CHECK", "skipped")
+"""The environment variable and its value by which the job `check` of platform-pr-check.yml tells its platform tests
+not to read the launcher's build. Where that job runs the launcher check (its part `launcher`: a feature head that
+changes what the check reads, the merge queue, a dispatch on develop or main), the part runs the guard of the build
+itself, right after the build (`scripts/light_consistency.py launcher`, which runs it without this variable). Where
+it runs none (a push, a dispatch on staging, a feature head that equals develop there; ADR-1998, amendment of
+2026-12-24), the release suites build and check the launcher on the release head."""
+
+
+def check_skipped() -> bool:
+    """Whether the test that reads the launcher's build is skipped here (`CHECK_SKIPPED`): building it in the
+    platform tests of the job would fetch the Go toolchain and build beside every other part."""
+    name, value = CHECK_SKIPPED
+    return os.environ.get(name) == value
+
+
 def built_binary() -> Path:
-    """The darwin/arm64 build of the launcher: `make launcher-check` writes it (the job `check` runs it before the
-    consistency tests); elsewhere it is built here with the pinned toolchain."""
+    """The darwin/arm64 build of the launcher: `make launcher-check` writes it (the launcher part of the job `check`
+    runs it right before the guard that reads the build); elsewhere it is built here with the pinned toolchain."""
     path = Path(os.environ.get("LAUNCHER_BINARY", BUILD))
     if not path.is_file():
         go = subprocess.run([str(ROOT / "scripts/launcher/go.sh")], check=True, capture_output=True, text=True)

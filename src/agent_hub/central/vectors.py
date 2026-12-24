@@ -155,6 +155,8 @@ def build_rules() -> dict[str, Any]:
             {"rule": {**RULE, "tag": "0" * 40}, "code": TAG_RESERVED},
             {"rule": {**RULE, "cpus": 3}, "code": SIZE_INVALID},
             {"rule": {**RULE, "timeout_seconds": 59}, "code": RULE_INVALID},
+            # one second above the work time of the build's VM (ADR-1849)
+            {"rule": {**RULE, "timeout_seconds": 5281}, "code": RULE_INVALID},
             {"rule": {**RULE, "image": "Example/Api"}, "code": RULE_INVALID},
         ],
         "conflicts": [

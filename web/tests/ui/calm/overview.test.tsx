@@ -287,6 +287,8 @@ describe('ResponsiveTable', () => {
     expect(frame).toHaveAttribute('tabindex', '0');
     expect(frame.className).toContain('md:overflow-x-auto');
     expect(frame.className).not.toMatch(/(^| )overflow-x-auto/);
+    // positioned, so it also clips the hidden head of a menu column, which else widens the page (C12)
+    expect(frame).toHaveClass('md:relative');
     const table = within(frame).getByRole('table', { name: 'Devices' });
     expect(table).toBe(screen.getByTestId('wide.table'));
     // from md the table takes the width of its cells, at least the frame's; below md it stays a block of cards
