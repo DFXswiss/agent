@@ -12,6 +12,7 @@ from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device.access import device_view
 from agent_hub.device.state import StateRequest
+from agent_hub.handling.settings import DEFAULTS
 from agent_hub.sessions import prompts, question_rule, review2, run_lifetime, test_rule, work_cap
 from agent_hub.sessions.device_state import provide
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -55,7 +56,7 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             "owner_id": desk.scene.writer.id,
             "model_access_pref": "auto",
             # the role model the hub stored on the new task, DFX's model of a session (ADR-1012 section 4)
-            "model_id_pref": "claude-opus-5-5",
+            "model_id_pref": DEFAULTS["session_model"],
             "github_identity": None,
             "task_github_identity": None,
             "fallback": {"own_to_dfx": False, "operator_to_platform": True},
@@ -234,6 +235,8 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "review2_models": review2.models(),
             # ADR-1882 amendment of 2026-12-23: no session, no task whose Review 2 fell back
             "review2_fallbacks": {},
+            # ADR-1882 second amendment of 2026-12-23: no session, no task that cannot start the preferred model
+            "review2_task_models": {},
             "sessions": [],
             "pending_prompts": [],
             "delivered_prompt_event_ids": {},

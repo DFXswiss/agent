@@ -147,6 +147,7 @@ from agent_runner.github import (
     label_ci,
     merge_release,
     ops,
+    pull_page,
     quota,
     reach,
     ready_target,
@@ -155,7 +156,17 @@ from agent_runner.github import (
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import orders, policy
-from agent_runner.operations import checks, contentfree, drain, failures, records, register, results, rules
+from agent_runner.operations import (
+    checks,
+    contentfree,
+    drain,
+    failures,
+    record_fields,
+    records,
+    register,
+    results,
+    rules,
+)
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     NEEDS_PRECHECK,
@@ -222,7 +233,10 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     `milestone.*` (ADR-1049 section 8, the executor returns it), its merge request of a `github.merge` (ADR-1905, the
     executor returns it), its booking order of a dedicated Mac (ADR-1106) and the
     tag of the task's pull request it matched for a `github.workflow_dispatch` (ADR-1259 section 3); the executor
-    carries each out."""
+    carries each out. Of a `review.verdict` whether the hub stored its review record (check H3f), which the verdict's
+    result names; of an update with `notice` the reason the hub kept no notice record (check H3h), which its result
+    names; of a `github.comment` the hub's answer to its release record, by which the executor posts the comment or
+    not."""
     kept: dict[str, Any] = {}
     if decision.milestone is not None:
         kept[register.MILESTONE_ANSWER] = decision.milestone
@@ -236,6 +250,10 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[dispatch_facts.DATA] = decision.dispatch_pull
     if decision.ready_target and op.type == ready_target.TYPE:
         kept[ready_target.DATA] = True  # the hub marks the draft ready itself (WP-29b of ADR-1932)
+    if decision.pull_page is not None and op.type in pull_page.TYPES:
+        kept[pull_page.DATA] = decision.pull_page  # PR-2279: the executor puts the page address first in the text
+    # H3f, H3g, H3h: what the hub answered to the record of the registration, by its kind; the result names it
+    kept.update(record_fields.kept(op.type, decision))
     return kept
 
 
@@ -671,6 +689,8 @@ class Pipeline:
             checked = await self._check(op, session)
         except CheckFailed as failed:
             error, step = failed.error(), failed.next_step
+            if isinstance(failed.__context__, GitHubError):  # what GitHub answered; the refusal names only its code
+                self.line(ops.precheck_refused(op.id, op.type, str(error.get("code")), failed.__context__))
             if note.seconds is not None:
                 resume = self.env.wall() + note.seconds + QUOTA_MARGIN_S
                 self._quota_until[op.id] = (QUOTA_REASON, resume, op.session_id)
@@ -986,7 +1006,9 @@ class Pipeline:
                         dispatch_facts=dispatch_facts.hub_takes_facts(self.env.desired),
                         merge_targets=merge_release.hub_takes_target(self.env.desired),
                         ready_targets=ready_target.hub_takes(self.env.desired),
+                        taken=record_fields.taken(self.env.desired),
                         todo_facts=register.hub_takes_todos(self.env.desired),
+                        page_facts=pull_page.hub_takes(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1157,7 +1179,11 @@ class Pipeline:
     def _refusal(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
         """The error object of a refusal the hub decided, which it answers with its code only: every refusal names its
         reason - from the facts of the pre-check where they tell it (the missing fact of the label `ci`, ADR-983; the
-        existing review comment, ADR-1145; the subagent limits), else the reason of the code (`failures.hub_reason`)."""
+        existing review comment, ADR-1145; the subagent limits; a review comment the hub ended and says so,
+        `Decision.review_ended`), else the reason of the code (`failures.hub_reason`). A review comment the hub refuses
+        with `params_invalid` without that flag gets the neutral reason: the code and the facts alone do not tell the
+        hub's end of the comment (`reviews.ended`) from its refusal of a merge signal of the wrong shape
+        (`reviews.shaped`)."""
         code = str(decision.error_code)
         data = (op.checked or {}).get("data") or {}
         repo, number = op.params.get("repo"), op.params.get("number")
@@ -1174,6 +1200,12 @@ class Pipeline:
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", ready_target.TYPE):
             # the hub's check H3e (WP-29b of ADR-1932): its only rejection of this type with that code, by its reason
             text = ready_target.message(decision.ready_refused)
+        elif (recorded := record_fields.refusal(op.type, decision)) is not None:
+            # the hub's checks H3f, H3g and H3h (pull request records): the record it refused, by its kind's sentence
+            text = recorded
+        elif decision.review_ended and op.type in failures.REVIEW_TYPES:
+            # the hub's check H3b while `records_decide` is on, named by the hub itself: the record replaces the comment
+            text = failures.REVIEW_ENDED
         else:
             text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}

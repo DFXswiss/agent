@@ -21,7 +21,7 @@ from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.hook_addons import instruction_waiting as addon
 from agent_guest.hooks import HookCall
-from agent_guest.prompts import PromptRegistry
+from agent_guest.prompts import PromptRegistry, started
 from agent_guest.schema import SchemaSet
 from agent_guest.state import Session
 from tests.platform.guest.conftest import FakeClock, make_session
@@ -90,6 +90,24 @@ def test_a_waiting_instruction_is_told_once_then_again_after_a_while(
     clock.advance(waiting.REPEAT_SECONDS)
     assert ask(api_client) == ONE
     PromptRegistry(context.journal, context.state).decide(SESSION, "Und noch etwas.")
+    assert ask(api_client) is None
+
+
+def test_a_continuation_a_newer_turn_superseded_is_no_waiting_instruction(
+    api_client: ApiClient, main: Session, context: ControlContext, clock: FakeClock
+) -> None:
+    """Review 2 of #2335, finding 2: the hub's continuation of an early stop is registered at turn 3; text typed into
+    the pane is accepted as the next turn, and that acceptance withdraws the continuation and journals its refusal.
+    The working session's next tool answer then tells it of no waiting instruction, also after the repeat time."""
+    with context.journal.transaction() as db:
+        started(db, SESSION, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION, FIRST, "Go on.", None, 3)
+    assert registry.decide(SESSION, "typed into the pane") == (True, None)
+    refused = bodies(context, "session.state")[-1]
+    assert (refused["state"], refused["prompt_id"], refused["reason"]) == ("prompt_refused", FIRST, "unregistered")
+    assert ask(api_client) is None
+    clock.advance(waiting.REPEAT_SECONDS)
     assert ask(api_client) is None
 
 

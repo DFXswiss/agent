@@ -257,6 +257,10 @@ The records of open deploy requests and their notification `deploy.attention` (A
   - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a)
   - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
   - State: done
+- Action: subscriptions-addresses
+  - Screen: screens/subscriptions (no button: a visit of the page stores the e-mail address of each own subscription, and of each subscription of an organization for its admin, sealed for the members who see a row of it, where it is missing, cleared by a login, sealed under an older epoch or no longer the record's; ADR-1892 §6c)
+  - Command: `subscriptions addresses --org` (without the option the own subscriptions)
+  - State: done
 - Action: subscriptions-hours
   - Screen: screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart everybody's use of the subscriptions the page lists – every use of the own ones and of the workspace's by the sessions of the user's organizations –, one stacked part per line of the course – \"DFX Workspace\",
     \"View only\" – and provider and the user's own use of other subscriptions as a last part, the hub's `lines`; hours of the viewer's clock, also an hour without use; summed by the hub; SUB-HOURS, ADR-896; while the feature `workspace_usage` is on and an organization is active the page draws the whole workspace instead, the next row, ADR-896 §8)
@@ -1012,6 +1016,14 @@ The records of open deploy requests and their notification `deploy.attention` (A
   - Screen: screens/github-pull (cancel a queued or running request, its requester or an admin, ADR-1660 section 2)
   - Command: `merge cancel --wg`
   - State: done
+- Action: ci-start
+  - Screen: screens/github-pull (the section "Heavy checks": a member with write rights starts the checks of the head the hub keeps, every heavy one or named ones, light or heavy, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
+  - Command: `pr ci-start --head --check --wg`
+  - State: done
+- Action: ci-start-view
+  - Screen: screens/github-pull (the newest starts of the pull request with their state and the reason of a refused one, and `Show all` to the full list of its starts, paged)
+  - Command: `pr ci-starts --wg --before`
+  - State: done
 - Action: merge-grants
   - Screen: screens/wg-settings (the section "Merge grants": who may ask merges of which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)
   - Command: `merge grants --wg`, `merge grant-set --wg --person --repo --base --release --until`, `merge grant-revoke --wg`
@@ -1326,11 +1338,16 @@ The records of open deploy requests and their notification `deploy.attention` (A
   - Command: `sprint list --org --board --state --archived`, `sprint show --org --sprint`, `sprint save --org --sprint --board --name --goal --start --end`, `sprint start --org --sprint --start --end`, `sprint complete --org --sprint --to`, `sprint archive|unarchive --org --sprint`, `board backlog --org --board --sprint --rest`, `task plan --task --sprint --backlog --points`
   - State: done
 - Action: automation-rules
-  - Screen: – (agent only until the automation pages of work package WM-15: the rules of an organization and of a topic with their sealed name and description, the catalog with the three ready rules, saved, disabled and archived by an admin; the runs of a rule on the tasks the reader reads; behind the feature `work_management`; ADR-906 §8, work package WM-14)
+  - Screen: screens/automation (WM-15a: the rules of an organization on its page "Automation" and of a topic on its view "Automation" with their sealed name and description and the hub's figures,
+    each with its full list, the archived ones page by page, `GET /v1/orgs/{org}/rules`; a rule's page with its trigger, condition and actions in words, `GET /v1/orgs/{org}/rules/{rule}`;
+    one of the three ready rules of the catalog saved by an admin, `GET /v1/orgs/{org}/rule-catalog` and `PUT /v1/orgs/{org}/rules/{rule}` with the sealed `rule.profile`;
+    its name and description changed, archived, `POST /v1/orgs/{org}/rules/{rule}/archive`;
+    the runs of a rule on the tasks of one workgroup the reader reads with their full list, `GET /v1/orgs/{org}/rules/{rule}/runs`; 06-web.md §12.1g);
+    agent only until the editor of WM-15c: a rule's own trigger, condition and actions (`automation save --trigger --field --where --actor --action`); agent only until the version of a rule (#2277): a rule switched off and on (`automation save --disabled`); behind the feature `work_management`; ADR-906 §8, work package WM-14
   - Command: `automation catalog --org`, `automation list --org --topic --archived`, `automation show --org --rule`, `automation save --org --rule --template --topic --trigger --field --where --actor --action --disabled --name --description`, `automation archive --org --rule`, `automation runs --org --rule`
   - State: done
 - Action: automation-task
-  - Screen: – (agent only until WM-15 shows them on the task page: the runs of the rules on a task, the offers to start an agent on it and their answer; behind the feature `work_management`; ADR-906 §8, work package WM-14)
+  - Screen: – (agent only until WM-15b shows them on the task page: the runs of the rules on a task, the offers to start an agent on it and their answer; behind the feature `work_management`; ADR-906 §8, work package WM-14)
   - Command: `task rule-runs --task`, `task offers --task`, `task offer-answer --task --offer --answer`
   - State: done
 - Action: task-rank
@@ -1390,6 +1407,16 @@ The records of open deploy requests and their notification `deploy.attention` (A
 - Action: task-time
   - Screen: screens/task (the tab "Details": estimates, time spent and sums with the children, "Change the estimates", "Log time" with a sealed note, the newest five logs with "Correct" and "Void"; the full list `/o/:org/t/:task/worklogs`; behind the switch of work management; ADR-906 §9, WM-16b, WM-17; open gap: the web logs only for the signed-in person, not for another as `--user` can)
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
+  - State: done
+- Action: task-todos
+  - Screen: screens/task (the card "To-dos" of the tab "Details": the hub's count of open to-dos, the first ten with their opened texts, origins and states, "Show all" to the full list `/o/:org/t/:task/todos`;
+    "Add a to-do", "Done" with a pull request and its head, "Drop", and "Reopen" of a done or dropped one for a writer), screens/github-pull (each task that links the pull request, with the to-dos that pull request left marked);
+    behind the switch `task_todos`; docs/platform/pull-request-records.md; open gap: a person's new to-do needs its text sealed under the workgroup's key first, which the tool does not write yet)
+  - Command: `api GET /v1/tasks/{task}/todos`, `api POST /v1/tasks/{task}/todos/{todo}/done --body -`, `api POST /v1/tasks/{task}/todos/{todo}/drop --body -`, `api POST /v1/tasks/{task}/todos/{todo}/reopen --body -`
+  - State: done
+- Action: pr-records
+  - Screen: screens/github-pull (the records of the platform of one pull request below its links: the stored decision with its blockers, the reviews of the head with their findings on request, the other records of the head and the earlier heads folded; behind the switch `pull_records`; docs/platform/pull-request-records.md)
+  - Command: `api GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `api GET /v1/orgs/{org}/records/{record}/findings`
   - State: done
 - Action: task-dates
   - Screen: screens/task, screens/tasks, screens/timeline (the section "Dates" of the task page's detail column and the dates of "Create", WM-22: the start and the due date in words and the hub's overdue state for the reader's day (`GET /v1/tasks/{task}` with `tz`),
@@ -1546,6 +1573,8 @@ The records of open deploy requests and their notification `deploy.attention` (A
   - Actions: subscriptions-limits
 - Route: `PUT /v1/subscriptions/{id}`
   - Actions: subscriptions-edit, subscriptions-use, subscriptions-logout, subscriptions-add, subscriptions-add-many, subscriptions-mailbox
+- Route: `PUT /v1/subscriptions/{id}/addresses`
+  - Actions: subscriptions-addresses
 - Route: `DELETE /v1/subscriptions/{id}`
   - Actions: subscriptions-remove
 - Route: `GET /v1/me/mailboxes`
@@ -1791,7 +1820,17 @@ The records of open deploy requests and their notification `deploy.attention` (A
 - Route: `GET /v1/orgs/{org}/pulls/changes`
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
-  - Actions: pr-view
+  - Actions: pr-view, pr-records
+- Route: `GET /v1/orgs/{org}/records/{record}/findings`
+  - Actions: pr-records
+- Route: `GET /v1/tasks/{task}/todos`
+  - Actions: task-todos
+- Route: `POST /v1/tasks/{task}/todos/{todo}/done`
+  - Actions: task-todos
+- Route: `POST /v1/tasks/{task}/todos/{todo}/drop`
+  - Actions: task-todos
+- Route: `POST /v1/tasks/{task}/todos/{todo}/reopen`
+  - Actions: task-todos
 - Route: `GET /v1/orgs/{org}/repo-watches`
   - Actions: repo-overview
 - Route: `POST /v1/orgs/{org}/repo-watches`
@@ -2042,6 +2081,10 @@ The records of open deploy requests and their notification `deploy.attention` (A
   - Actions: merge-request
 - Route: `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel`
   - Actions: merge-cancel
+- Route: `GET /v1/workgroups/{wg}/ci-starts`
+  - Actions: ci-start-view
+- Route: `POST /v1/workgroups/{wg}/ci-starts`
+  - Actions: ci-start
 - Route: `GET /v1/workgroups/{wg}/merge-grants`
   - Actions: merge-grants
 - Route: `POST /v1/workgroups/{wg}/merge-grants`
@@ -2252,6 +2295,9 @@ persons.
 - Step: next:to
   - Way without a person: `member list --org` (the user IDs of the other members to write to; ADR-1050)
   - Kind: built
+- Step: next:ci_start_action_off
+  - Way without a person: `pr ci-start --head` once the platform switches it on for this hub (per environment, no setting of the account); until then the heavy checks start only with a comment at GitHub by an account with write access (docs/platform/pull-request-records.md, "The comments end")
+  - Kind: outside
 - Step: next:not_own_account
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote`
   - Kind: person

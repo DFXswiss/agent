@@ -6,7 +6,11 @@ rights profile, approving is no operation at all.
 
 1. `GET /repos/{r}/pulls/{n}`: `404` is `not_found` and nothing is changed; the answer gives the pull request's node
    id and its draft state.
-2. `title` or `body` given: `PATCH /repos/{r}/pulls/{n}` with exactly those fields.
+2. `title` or `body` given: `PATCH /repos/{r}/pulls/{n}` with exactly those fields; when the hub answered the
+   registration with the address of the pull request's page without its number (PR-2279, `pull_page`, kept with the
+   checks), the `body` sent has that address as its first line - every leading copy of it is taken off and it is put
+   first, whatever the session sent (`pull_page.put_first`). Without that answer the text is sent as the session wrote
+   it.
 3. `labels` given: `PATCH /repos/{r}/issues/{n} {labels}` (GitHub keeps a pull request's labels on its issue; the list
    replaces every label, `[]` removes them all) - with the operation's own account when the pre-check found that it
    may label (`labeller.MAY_LABEL`). For an account that may not (the role read: GitHub drops its labels silently) the
@@ -35,7 +39,10 @@ rights profile, approving is no operation at all.
    (`start_gate`, ADR-1145). The hub lets `ci` through only once a defect-free Review 1 comment names the head
    (ADR-983), and the gate reads that comment itself, so the label set after the comment starts the light checks
    without a second comment. A repository without the gate answers `404` and gets nothing; any refusal is logged
-   (`runner.github gate ...`) and changes neither the labels nor the result.
+   (`runner.github gate ...`) and changes neither the labels nor the result. While the review records decide for the
+   repository (the pre-check's facts of the label, `records_decided`, switch `records_decide`) nothing is sent and
+   nothing is read for it (`gate=records`): the gate reads the comment, and the hub's flow starts the light checks on
+   the Review 1 record.
 
 An answer that does not fit the result contract is `upstream_error` (`ops.executor`).
 
@@ -58,14 +65,16 @@ and without the hub's facts (the switch off, an older hub, stale or unkept facts
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import hubpull, labeller, ops, ready_rule, ready_target
+from agent_runner.github import hubpull, label_ci, labeller, ops, pull_page, ready_rule, ready_target
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import label_names
 from agent_runner.github.label_names import has_ci, is_ci, names
 from agent_runner.github.pulls import MAX_TITLE, cut
+from agent_runner.operations import notice_record
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 LABELS_STEP = "Labels"
@@ -105,6 +114,10 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     if params.get("draft") is False and ops.flag(current.get("draft")):
         ready(ctx)  # before any write: without the hub's acceptance nothing of the update is written
     texts = {name: params[name] for name in TEXT_FIELDS if name in params}
+    prefix = pull_page.kept(getattr(ctx.operation, "checked", None))
+    if "body" in texts and prefix is not None:
+        # PR-2279: the hub's page address stays the first line, whatever the session sent
+        texts["body"] = pull_page.put_first(str(texts["body"]), pull_page.address(prefix, number))
     if texts:
         after = ops.obj((await client.request("PATCH", path, body=texts)).data)  # the whole pull request
     if "labels" not in params:
@@ -120,7 +133,9 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
         return await _rest(ctx, client, repo, number, current, labels=None, after=after)
     adds_ci = any(is_ci(name) for name in added)
     writes = order(added, removed)
-    async with labeller.labeller(ctx, client, repo, LABELS_STEP, gate=adds_ci) as (writer, who):
+    # while the records decide no gate is started (`_rest`), so the company App's token needs no `actions: write`
+    gated = adds_ci and not records_decided(ctx)
+    async with labeller.labeller(ctx, client, repo, LABELS_STEP, gate=gated) as (writer, who):
         for done, (sign, name) in enumerate(writes):
             try:
                 answered = await _one(writer, repo, number, sign, name)
@@ -232,11 +247,16 @@ async def _rest(
         drafted = await client.graphql(TO_DRAFT, {"id": ops.text(current.get("node_id"), NODE_ID_RE)})
         after = None if after is None else _drafted(after, drafted)
     gate = labels is not None and has_ci(params["labels"]) and not has_ci(current.get("labels"))
+    if gate and records_decided(ctx):
+        # the records decide: no gate, so no read of the default branch it would need either (`start_gate`)
+        ctx.context.log.write(f"runner.github gate operation_id={ctx.operation.id} pr={number} gate=records\n")
+        gate = False
     if after is None or (gate and not _gate_base(after)):
         after = ops.obj((await client.request("GET", path)).data)
     if labels is not None and gate:
         await start_gate(ctx, labels[0], repo, number, after)
-    return result_of(after)
+    # check H3h: the reason the hub kept no notice record of this update, if any (`notice_record.result`)
+    return {**result_of(after), **notice_record.result(getattr(ctx.operation, "checked", None))}
 
 
 def _drafted(after: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any] | None:
@@ -263,7 +283,10 @@ async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, num
     for its head (`GATE`, ADR-1145) - the gate itself checks the defect-free Review 1 comment of the current head among
     every comment of the pull request, so the label set after that comment starts the light checks without a second
     comment. A repository without the gate (`404`) gets nothing; any other refusal is logged and leaves the labels as
-    they are (the CI controller starts the gate on a later poll, `agent_runner.ci.controller`, step 1b)."""
+    they are (the CI controller starts the gate on a later poll, `agent_runner.ci.controller`, step 1b). While the
+    review records decide for the repository (`records_decided`) its only caller `_rest` does not call it: the gate
+    reads the Review 1 comment and starts nothing then, and the hub's flow starts the light checks on the Review 1
+    record."""
     base = pull.get("base")
     found = base.get("repo") if isinstance(base, dict) else None
     branch = found.get("default_branch") if isinstance(found, dict) else None
@@ -280,6 +303,16 @@ async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, num
     else:
         outcome = "dispatched"
     ctx.context.log.write(f"runner.github gate operation_id={ctx.operation.id} pr={number} gate={outcome}\n")
+
+
+def records_decided(ctx: OperationContext) -> bool:
+    """The review records decide for the pull request's repository: the pre-check's facts of the label `ci` say so
+    (`label_ci.Facts.records`, the hub's answer of `review_records.read`, switch `records_decide`), kept with the
+    operation in the facts behind a refusal (`label_ci.DETAIL` of the pre-check's data, `ctx.data`, as
+    `labeller.MAY_LABEL`; `Facts.detail` - the registration's `label_ci` does not carry it). Without them - no label
+    `ci`, an older runner's operation - False."""
+    facts = ctx.data.get(label_ci.DETAIL) if isinstance(ctx.data, Mapping) else None
+    return isinstance(facts, Mapping) and facts.get("records") is True
 
 
 execute = ops.executor(update_pull_request)

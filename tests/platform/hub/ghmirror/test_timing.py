@@ -14,7 +14,9 @@ Measured: every statement of `store.STATEMENTS`, `projector.STATEMENTS`, `compar
 `rebuild.STATEMENTS` and `totals.STATEMENTS`, each call, never an average; every statement of a check of the totals at
 this volume; and every step of a rebuild by the projector, with bodies of the sizes GitHub sends. The plan of each
 reads by its index or key; the one table a plan may read whole is `hub.gh_total`, which holds at most
-`totals.ROWS_MAX` rows whatever the counted tables hold (asserted).
+`totals.ROWS_MAX` rows whatever the counted tables hold (asserted). Each timed call of a write changes at least one row
+(`_each_change`): a write that changes a row once - a reason closed, a record ended, an event inserted, a position
+moved - takes a row of its own on each call, prepared before the timer starts.
 """
 
 from __future__ import annotations
@@ -57,6 +59,10 @@ DAYS = 365
 REVIEWS_COMPARED = 950_000
 """Results of the review records' comparison; with the 50 000 pull requests 1 000 000 rows of `hub.gh_compare`, every
 one a difference: the figures read none of them (`agent_hub.ghmirror.totals`)."""
+OWNER = "invented-org"
+"""The owner whose hook spoke for every seeded row of the pull requests (ADR-2032 S3b)."""
+OTHER_OWNERS = 3
+"""Other owners whose hooks named every repository as well, each a row of its own (`store.OTHERS` reads them)."""
 ORG = UUID("01a2a000-0000-7000-8000-0000000000d0")
 NOW = FIXED_NOW
 SEEDED = (
@@ -84,51 +90,59 @@ def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
     (the route's timing test of `tests/platform/hub/monitoring/test_delivery_ledger_timing.py`)."""
     per = PULLS // REPOS
     owner.execute(
-        "INSERT INTO hub.gh_repo (id, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
-        " fact_digest, seq, as_of, written_at, source) SELECT n, 70, 'invented-org', 'invented-org/repo-' || n,"
+        "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
+        " fact_digest, seq, as_of, written_at, source) SELECT n, %s, 70, 'invented-org', 'invented-org/repo-' || n,"
         f" false, false, false, 'main', {DIGEST}, 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
-        (NOW, NOW, KNOWN_REPOS),
+        (OWNER, NOW, NOW, KNOWN_REPOS),
+    )
+    owner.execute(  # the same repositories as other owners' hooks named them (ADR-2032 S3b): rows of their own
+        "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
+        " fact_digest, seq, as_of, written_at, source) SELECT n, 'other-' || o, 80 + o, 'other-' || o,"
+        f" 'other-' || o || '/repo-' || n, false, false, false, 'main', {DIGEST}, 1, %s, %s, 'delivery'"
+        " FROM generate_series(1, %s) n, generate_series(1, %s) o",
+        (NOW, NOW, KNOWN_REPOS, OTHER_OWNERS),
     )
     owner.execute(
-        "INSERT INTO hub.gh_pull (id, repository_id, number, state, merged, draft, author_id, author_login, head_ref,"
-        " head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches, text_seq,"
-        " text_digest, fact_digest, seq, as_of, written_at, source)"
-        " SELECT n, (n - 1) / %s + 1, (n - 1) %% %s + 1, CASE WHEN n %% 20 = 0 THEN 'open' ELSE 'closed' END,"
+        "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
+        " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
+        " text_seq, text_digest, fact_digest, seq, as_of, written_at, source)"
+        " SELECT n, %s, (n - 1) / %s + 1, (n - 1) %% %s + 1, CASE WHEN n %% 20 = 0 THEN 'open' ELSE 'closed' END,"
         f" n %% 20 <> 0, false, 5, 'dev-one', 'feature-' || n, {SHA}, 'develop', {SHA}, '{{1,2}}', '{{ci,ready}}',"
         f" %s, false, '{{}}', 1, {DIGEST}, {DIGEST}, 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
-        (per, per, NOW, NOW, NOW, PULLS),
+        (OWNER, per, per, NOW, NOW, NOW, PULLS),
     )
     owner.execute(
-        "INSERT INTO hub.gh_pull_event (id, pull_id, repository_id, number, action, at, actor_id, actor_login, seq,"
-        " written_at, source) SELECT gen_random_uuid(), n, (n - 1) / %s + 1, (n - 1) %% %s + 1, 'labeled',"
+        "INSERT INTO hub.gh_pull_event (id, pull_id, owner, repository_id, number, action, at, actor_id, actor_login,"
+        " seq, written_at, source) SELECT gen_random_uuid(), n, %s, (n - 1) / %s + 1, (n - 1) %% %s + 1, 'labeled',"
         " %s::timestamptz + k * interval '1 second', 5, 'dev-one', 1, %s, 'delivery'"
         " FROM generate_series(1, %s) n, generate_series(1, %s) k",
-        (per, per, NOW, NOW, PULLS, EVENTS),
+        (OWNER, per, per, NOW, NOW, PULLS, EVENTS),
     )
     owner.execute(
-        "INSERT INTO hub.gh_label (id, repository_id, name, fact_digest, seq, written_at, source)"
-        f" SELECT n, n %% {REPOS} + 1, 'label-' || n, {DIGEST}, 1, %s, 'delivery' FROM generate_series(1, 2500) n",
-        (NOW,),
+        "INSERT INTO hub.gh_label (id, owner, repository_id, name, fact_digest, seq, written_at, source)"
+        f" SELECT n, %s, n %% {REPOS} + 1, 'label-' || n, {DIGEST}, 1, %s, 'delivery' FROM generate_series(1, 2500) n",
+        (OWNER, NOW),
     )
     owner.execute(
-        "INSERT INTO hub.gh_comment (id, repository_id, number, target, author_id, created_at, text_seq, text_digest,"
-        f" fact_digest, seq, as_of, written_at, source) SELECT n, (p - 1) / %s + 1, (p - 1) %% %s + 1, 'pull', 5, %s,"
-        f" 1, {DIGEST}, {DIGEST}, 1, %s, %s, 'delivery'"
+        "INSERT INTO hub.gh_comment (id, owner, repository_id, number, target, author_id, created_at, text_seq,"
+        " text_digest, fact_digest, seq, as_of, written_at, source) SELECT n, %s, (p - 1) / %s + 1, (p - 1) %% %s + 1,"
+        f" 'pull', 5, %s, 1, {DIGEST}, {DIGEST}, 1, %s, %s, 'delivery'"
         " FROM generate_series(1, %s) p, LATERAL (SELECT p * 100 + k AS n FROM generate_series(1, %s) k) c",
-        (per, per, NOW, NOW, NOW, PULLS, COMMENTS),
+        (OWNER, per, per, NOW, NOW, NOW, PULLS, COMMENTS),
     )
     owner.execute(
-        "INSERT INTO hub.gh_a38_review (id, repository_id, number, run, head_sha, outcome, defects, author_login, at,"
-        " seq, as_of, written_at, source) SELECT id, repository_id, number, 1, lpad(to_hex(id), 40, '0'), 'no_defect',"
-        " 0, 'reviewer', created_at, 1, as_of, written_at, 'delivery' FROM hub.gh_comment WHERE id %% %s = 1",
+        "INSERT INTO hub.gh_a38_review (id, owner, repository_id, number, run, head_sha, outcome, defects,"
+        " author_login, at, seq, as_of, written_at, source) SELECT id, owner, repository_id, number, 1,"
+        " lpad(to_hex(id), 40, '0'), 'no_defect', 0, 'reviewer', created_at, 1, as_of, written_at, 'delivery'"
+        " FROM hub.gh_comment WHERE id %% %s = 1",
         (10,),
     )
     owner.execute(
-        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
-        " closed_seq) SELECT gen_random_uuid(), 'pull', n, 1, 'tie', 1, %s,"
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, seq, opened_at, closed_at,"
+        " closed_seq) SELECT gen_random_uuid(), 'pull', n, 1, %s, 'tie', 1, %s,"
         " CASE WHEN n %% %s = 0 THEN NULL ELSE %s END, CASE WHEN n %% %s = 0 THEN NULL ELSE 2 END"
         " FROM generate_series(1, %s) n",
-        (NOW, REASONS_EVERY, NOW, REASONS_EVERY, REASONS),
+        (OWNER, NOW, REASONS_EVERY, NOW, REASONS_EVERY, REASONS),
     )
     owner.execute(
         "INSERT INTO hub.gh_count (day, outcome, name, count) SELECT %s::date - d, o, 'event_' || e, 7"
@@ -137,10 +151,11 @@ def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
     )
     if raw:
         owner.execute(
-            "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
-            " received_at) SELECT n, 'delivery-' || n, %s, 'pull_request', '{}', '{}'::bytea, 2, sha256('{}'::bytea),"
-            " %s::timestamptz - (%s - n) * interval '500 milliseconds' FROM generate_series(1, %s) n",
-            (ORG, NOW, RAW, RAW),
+            "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, owner, headers, body, size, digest,"
+            " received_at) SELECT n, 'delivery-' || n, %s, 'pull_request', %s, '{}', '{}'::bytea, 2,"
+            " sha256('{}'::bytea), %s::timestamptz - (%s - n) * interval '500 milliseconds'"
+            " FROM generate_series(1, %s) n",
+            (ORG, OWNER, NOW, RAW, RAW),
         )
     owner.execute("UPDATE hub.gh_position SET seq = %s WHERE name = 'projector'", (RAW - 100,))
     owner.execute(
@@ -195,6 +210,29 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
         took = time.perf_counter() - started
         assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
         SLOWEST[label] = max(SLOWEST.get(label, 0.0), took * 1000)
+
+
+def _each_change(
+    label: str, connection: psycopg.Connection[Any], statement: str, params_of: Callable[[int], Any]
+) -> None:
+    """`_each_call` of a write: each call takes the parameters `params_of` makes for its index - with the row it
+    changes, prepared before the timer starts - and changes at least one row, so no timed call is a write that finds
+    nothing left to do (a row its call before already closed, ended, inserted or moved)."""
+    for index in range(CALLS + 1):
+        params = params_of(index)
+        started = time.perf_counter()
+        changed = connection.execute(statement, params).rowcount
+        took = time.perf_counter() - started
+        assert changed >= 1, f"{label} call {index} changed no row"
+        if index:  # the first call warms the plan cache, as the job's first pass does
+            assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+            SLOWEST[label] = max(SLOWEST.get(label, 0.0), took * 1000)
+
+
+def _advanced(index: int) -> tuple[Any, ...]:
+    """The parameters of `projector.ADVANCE` for call `index` of `_each_change`: a position behind the one before."""
+    seq = RAW - 50 + index
+    return (seq, NOW, seq, seq)
 
 
 def _name(module: ModuleType, statement: str) -> str:
@@ -279,8 +317,7 @@ def _projector(writer: psycopg.Connection[Any]) -> None:
         _each_call("projector.LOCK", lambda: writer.execute(projector.LOCK).fetchone())
         _each_call("projector.STATE", lambda: writer.execute(projector.STATE).fetchone())
         _each_call("projector.NEXT", lambda: writer.execute(projector.NEXT, (RAW - 100,)).fetchone())
-        advance = (RAW - 50, NOW, RAW - 50, RAW - 50)
-        _each_call("projector.ADVANCE", lambda: writer.execute(projector.ADVANCE, advance))
+        _each_change("projector.ADVANCE", writer, projector.ADVANCE, _advanced)
         _each_call("projector.COUNT", lambda: projector.count(writer, "projected", "pull_request", NOW))
 
 
@@ -293,8 +330,24 @@ def _superseded(object_id: int, seq: int) -> dict[str, Any]:
         "kind": "pull",
         "object": object_id,
         "repository": 1,
+        "owner": OWNER,
         "cause": "tie",
         "detail": None,
+        "head": None,
+    }
+
+
+def _moved(repository: int) -> dict[str, Any]:
+    """The parameters of `store.MOVED` for the rows of the other owners of one repository (ADR-2032 S3b) and the
+    reason without an owner of an ID more owners hold than one step decides (`store.MOVED_MAX`)."""
+    owners: list[str | None] = [f"other-{number}" for number in range(1, OTHER_OWNERS + 1)]
+    owners.append(None)
+    return {
+        "object": repository,
+        "seq": 2,
+        "now": NOW,
+        "ids": [UUID(int=repository * 100 + index) for index in range(len(owners))],
+        "owners": owners,
     }
 
 
@@ -304,24 +357,35 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     digest = b"\x01" * 32
     later = NOW + timedelta(days=1)
     finds: dict[str, tuple[tuple[Any, ...], str]] = {
-        store.FIND_REPO: ((REPOS // 2,), "gh_repo_pkey"),
-        store.FIND_PULL: ((middle,), "gh_pull_pkey"),
-        store.FIND_LABEL: ((1200,), "gh_label_pkey"),
-        store.FIND_COMMENT: ((comment,), "gh_comment_pkey"),
-        store.END_REVIEW: ((1, NOW, NOW, comment), "gh_a38_review_pkey"),
-        store.CLOSE: ((NOW, 2, "pull", REASONS_EVERY * 7), "gh_sync_reason_open"),
-        store.FIND_OPEN: (("pull", REASONS_EVERY * 7), "gh_sync_reason_open"),
-        store.REPAIR: ((NOW, 2, "pull", REASONS_EVERY * 7, 2), "gh_sync_reason_open"),
+        store.FIND_REPO: ((REPOS // 2, OWNER), "gh_repo_pkey"),
+        store.OTHERS: ((REPOS // 2, OWNER, store.MOVED_MAX + 1), "gh_repo_newest"),
+        store.FIND_PULL: ((middle, OWNER), "gh_pull_pkey"),
+        store.FIND_LABEL: ((1200, OWNER), "gh_label_pkey"),
+        store.FIND_COMMENT: ((comment, OWNER), "gh_comment_pkey"),
+        store.END_REVIEW: ((1, NOW, NOW, comment, OWNER), "gh_a38_review_pkey"),
+        store.CLOSE: ((NOW, 2, "pull", REASONS_EVERY * 7, OWNER), "gh_sync_reason_open"),
+        store.FIND_OPEN: (("pull", REASONS_EVERY * 7, OWNER), "gh_sync_reason_open"),
+        store.REPAIR: (
+            (NOW, 2, "pull", REASONS_EVERY * 7, OWNER, list(store.REPAIRED), 2),
+            "gh_sync_reason_open",
+        ),
+        store.REPAIR_OWN: (
+            (NOW, 2, "pull", REASONS_EVERY * 7, OWNER, list(store.REPAIRED), 2),
+            "gh_sync_reason_open",
+        ),
     }
     for statement, (params, index) in finds.items():
         _uses(writer, statement, params, index)
-    for statement in (store.CLOSE, store.REPAIR):  # the move of the reasons' totals in the same statement
+    # the move of the reasons' totals in the same statement
+    for statement in (store.CLOSE, store.REPAIR, store.REPAIR_OWN):
         _uses(writer, statement, finds[statement][0], "gh_total_pkey")
-    opened = (UUID(int=2), "pull", MIDDLE, 25, "tie", None, 2, NOW)
+    opened = (UUID(int=2), "pull", MIDDLE, 25, OWNER, "tie", None, 2, NOW, None)
     _uses(writer, store.OPEN, opened, "gh_total_pkey")
     _uses(writer, store.SUPERSEDE, _superseded(REASONS_EVERY * 7, 10**9), "gh_sync_reason_open", "gh_total_pkey")
+    _uses(writer, store.MOVED, _moved(REASONS_EVERY * 7), "gh_sync_reason_open", "gh_total_pkey")
     repo = (
         REPOS // 2,
+        OWNER,
         70,
         "invented-org",
         "invented-org/repo-25",
@@ -337,6 +401,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     )
     pull: tuple[Any, ...] = (
         middle,
+        OWNER,
         25,
         1000,
         "open",
@@ -366,11 +431,11 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         later,
         NOW,
     )
-    label = (1200, 1, "renamed", "00ff00", False, digest, 2, NOW)
-    comment_row = (comment, 25, 500, "pull", 5, "dev-one", NOW, False, 2, digest, digest, 2, later, NOW)
-    review = (comment, 25, 500, 2, "c" * 40, "defects", 2, "model-1", True, "reviewer", NOW, 2, later, NOW)
-    event = (UUID(int=1), middle, 25, 500, "closed", later, 5, "dev-one", None, 2, NOW)
-    labels = (25, 2, NOW, [9001, 9002], ["new-a", "new-b"], ["00ff00", None], [digest, digest])
+    label = (1200, OWNER, 1, "renamed", "00ff00", False, digest, 2, NOW)
+    comment_row = (comment, OWNER, 25, 500, "pull", 5, "dev-one", NOW, False, 2, digest, digest, 2, later, NOW)
+    review = (comment, OWNER, 25, 500, 2, "c" * 40, "defects", 2, "model-1", True, "reviewer", NOW, 2, later, NOW)
+    event = (UUID(int=1), middle, OWNER, 25, 500, "closed", later, 5, "dev-one", None, 2, NOW)
+    labels = (OWNER, 25, 2, NOW, [9001, 9002], ["new-a", "new-b"], ["00ff00", None], [digest, digest])
     writes: dict[str, tuple[tuple[Any, ...], str]] = {
         store.WRITE_REPO: (repo, "gh_repo_pkey"),
         store.WRITE_PULL: (pull, "gh_pull_pkey"),
@@ -382,29 +447,79 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     }
     for statement, (params, index) in writes.items():
         assert f"Conflict Arbiter Indexes: {index}" in _plan(writer, statement, params), statement
-    assert set(store.STATEMENTS) == {*finds, *writes, store.OPEN, store.SUPERSEDE, store.RECORD}
+    changes = _changes(writer)
+    assert set(store.STATEMENTS) == {*finds, *writes, *changes}
     with writer.transaction(force_rollback=True):
-        for statement, (params, _index) in {**finds, **writes}.items():
-            _each_call(_name(store, statement), functools.partial(writer.execute, statement, params))
-        counter = iter(range(3, 10_000))
-        _each_call(
-            "store.OPEN",
-            lambda: writer.execute(store.OPEN, (UUID(int=next(counter)), "pull", middle, 25, "tie", None, 2, NOW)),
-        )
-        _each_call(
-            "store.RECORD",
-            lambda: writer.execute(
-                store.RECORD, (UUID(int=next(counter)), None, 25, "unreadable", None, 2, NOW, NOW, 2)
-            ),
-        )
+        for statement, (params, _index) in finds.items():
+            if statement not in changes:  # a read: each call reads the same row
+                _each_call(_name(store, statement), functools.partial(writer.execute, statement, params))
+        for statement, (params, _index) in writes.items():
+            if statement not in changes:  # an upsert that writes its row again on each call
+                _each_change(_name(store, statement), writer, statement, _fixed(params))
+        for statement, params_of in changes.items():
+            _each_change(_name(store, statement), writer, statement, params_of)
         _each_call(
             "store.record_reason", lambda: store.record_reason(writer, store.Subject("delivery"), "failed", 2, NOW)
         )
-        failing = iter(range(10**9, 10**9 + 10_000))  # each call a later failing delivery of one object with a reason
-        _each_call(
-            "store.SUPERSEDE",
-            lambda: writer.execute(store.SUPERSEDE, _superseded(REASONS_EVERY * 7, next(failing))),
-        )
+
+
+def _fixed(params: tuple[Any, ...]) -> Callable[[int], tuple[Any, ...]]:
+    """The same parameters for every call of `_each_change`: an upsert that writes its row again on each call."""
+    return lambda _index: params
+
+
+def _changes(writer: psycopg.Connection[Any]) -> dict[str, Callable[[int], Any]]:
+    """The writes of `store.STATEMENTS` that change a row once - a reason closed, opened, superseded or marked, a
+    record ended, an event or a label inserted -, each with the parameters of a row of its own per call
+    (`_each_change`)."""
+    return {
+        # an open `tie` of the seeded reasons (every `REASONS_EVERY`th), of another pull request on each call
+        store.CLOSE: lambda index: (NOW, 2, "pull", REASONS_EVERY * (100 + index), OWNER),
+        store.REPAIR: functools.partial(_failing, writer),
+        store.REPAIR_OWN: functools.partial(_failing_own, writer),
+        # the A38 record of the first comment of another seeded pull request on each call
+        store.END_REVIEW: lambda index: (2, NOW, NOW, (MIDDLE + 1 + index) * 100 + 1, OWNER),
+        store.ADD_EVENT: _event,
+        store.ADD_LABELS: _labels,
+        store.OPEN: lambda index: (UUID(int=20_000 + index), "pull", MIDDLE, 25, OWNER, "tie", None, 2, NOW, None),
+        store.RECORD: _recorded,
+        store.MOVED: lambda index: _moved(10 + index),  # a repository of its own on each call: its rows marked once
+        # a later failing delivery of one object with an open `tie` on each call, which supersedes the one before
+        store.SUPERSEDE: lambda index: _superseded(REASONS_EVERY * 7, 10**9 + index),
+    }
+
+
+def _failing(writer: psycopg.Connection[Any], index: int) -> tuple[Any, ...]:
+    """`store.REPAIR` of call `index`: an object no seeded reason names gets an open `failed` reason of delivery 2 here,
+    before the timer starts, and the timed call closes it as the replay of delivery 2 does."""
+    object_id = REASONS + 1 + index
+    writer.execute(store.OPEN, (UUID(int=30_000 + index), "pull", object_id, 1, OWNER, "failed", None, 2, NOW, None))
+    return (NOW, 3, "pull", object_id, OWNER, list(store.REPAIRED), 2)
+
+
+def _failing_own(writer: psycopg.Connection[Any], index: int) -> tuple[Any, ...]:
+    """`store.REPAIR_OWN` of call `index`: as `_failing`, with an object and a reason of its own, which the timed call
+    closes as the replay of delivery 2 does whose fact changes nothing."""
+    object_id = REASONS + 1_000 + index
+    writer.execute(store.OPEN, (UUID(int=50_000 + index), "pull", object_id, 1, OWNER, "failed", None, 2, NOW, None))
+    return (NOW, 3, "pull", object_id, OWNER, list(store.REPAIRED), 2)
+
+
+def _event(index: int) -> tuple[Any, ...]:
+    """`store.ADD_EVENT` of call `index`: an action of a second of its own, so each call inserts its row."""
+    at = NOW + timedelta(days=1, seconds=index)
+    return (UUID(int=10_000 + index), MIDDLE, OWNER, 25, 500, "closed", at, 5, "dev-one", None, 2, NOW)
+
+
+def _recorded(index: int) -> tuple[Any, ...]:
+    """`store.RECORD` of call `index`: the closed record of a delivery of its own."""
+    return (UUID(int=40_000 + index), None, 25, OWNER, "unreadable", None, 2, NOW, NOW, 2, None)
+
+
+def _labels(index: int) -> tuple[Any, ...]:
+    """`store.ADD_LABELS` of call `index`: two labels no call before inserted."""
+    ids, digest = [100_000 + 2 * index, 100_001 + 2 * index], b"\x01" * 32
+    return (OWNER, 25, 2, NOW, ids, ["new-a", "new-b"], ["00ff00", None], [digest, digest])
 
 
 def _held_by_pages(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
@@ -453,7 +568,7 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
         (compare.FIRST, compare.PAGE),
         "core_pull_pkey",
         "gh_repo_full_name",
-        "gh_pull_repository_id_number_key",
+        "gh_pull_repository_id_number_owner_key",
     )
     _uses(writer, compare.REVIEWS, (compare.FIRST, compare.PAGE), "core_review_pkey", "gh_a38_review_pkey")
     rows = writer.execute(compare.PULLS, (compare.FIRST, compare.PAGE)).fetchall()
@@ -534,7 +649,7 @@ def _figures(writer: psycopg.Connection[Any]) -> None:
     first = {
         totals.COUNTS: ((date(1, 1, 1), "", "", totals.PAGE), "gh_count_pkey"),
         totals.COMPARED: ((compare.FIRST, totals.PAGE), "gh_compare_pkey"),
-        totals.OPEN_REASONS: (("", 0, totals.PAGE), "gh_sync_reason_open"),
+        totals.OPEN_REASONS: ((UUID(int=0), totals.PAGE), "gh_sync_reason_id_open"),
         totals.STORED: ((), ""),
         totals.READ: ((), ""),
     }
@@ -564,16 +679,19 @@ def _rebuild(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
         rebuild.CLEARED_THROUGH,
         rebuild.CLEARED,
     }
-    for statement in (rebuild.START, rebuild.CLEARED):
-        _uses(writer, statement, (NOW,), "gh_position_pkey")
-    _uses(writer, rebuild.CLEARED_THROUGH, ("gh_pull", 7, NOW), "gh_position_pkey")
+    _uses(writer, rebuild.START, (NOW,), "gh_position_pkey")
+    _uses(writer, rebuild.CLEARED, (NOW, True), "gh_position_pkey")
+    through = ("gh_pull", 7, 0, OWNER, NOW)
+    _uses(writer, rebuild.CLEARED_THROUGH, through, "gh_position_pkey")
     for table, statement in rebuild.CLEAR.items():
-        _uses(writer, statement, (0, rebuild.BATCH), f"{table}_pkey")
+        if table in rebuild.CHECK_TABLES:
+            continue  # S4's batches, seeded and checked at volume by test_checks_timing._clear
+        _uses(writer, statement, rebuild.clear_params(rebuild.START_KEY, rebuild.BATCH), f"{table}_pkey")
     with writer.transaction(force_rollback=True):
         _each_call("rebuild.REQUEST", lambda: writer.execute(rebuild.REQUEST, (NOW,)).fetchone())
         _each_call("rebuild.START", lambda: writer.execute(rebuild.START, (NOW,)))
-        _each_call("rebuild.CLEARED_THROUGH", lambda: writer.execute(rebuild.CLEARED_THROUGH, ("gh_pull", 7, NOW)))
-        _each_call("rebuild.CLEARED", lambda: writer.execute(rebuild.CLEARED, (NOW,)))
+        _each_call("rebuild.CLEARED_THROUGH", lambda: writer.execute(rebuild.CLEARED_THROUGH, through))
+        _each_call("rebuild.CLEARED", lambda: writer.execute(rebuild.CLEARED, (NOW, True)))
     writer.execute(rebuild.START, (NOW,))
     took: list[float] = []
     with migrated_db.connect(migrated_db.writer_role) as reader:

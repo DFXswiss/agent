@@ -130,21 +130,22 @@ def test_unknown_and_foreign_operations_are_not_found(logs: Logs) -> None:
 
 
 @pytest.mark.parametrize(
-    ("change", "message"),
+    ("change", "message", "retryable"),
     [
-        ("unreleased", service.NOT_RELEASED),
-        ("platform", service.NOT_PERMITTED),
-        ("unknown_access", service.NOT_PERMITTED),
-        ("resuming", service.NOT_PERMITTED),
-        ("subagent_outside", service.NOT_PERMITTED),
-        ("third_program", service.NOT_PERMITTED),
-        ("dfx_pin", service.NOT_PERMITTED),
-        ("finished", service.NOT_OPEN),
-        ("session_ended", service.ENDED_TEXT),
-        ("task_closed", service.ENDED_TEXT),
+        ("unreleased", service.NOT_RELEASED, False),
+        ("platform", service.NOT_PERMITTED, False),
+        # an access the hub does not know yet: refused as well, but the runner's next attempt asks again
+        ("unknown_access", service.NOT_KNOWN, True),
+        ("resuming", service.NOT_KNOWN, True),
+        ("subagent_outside", service.NOT_PERMITTED, False),
+        ("third_program", service.NOT_PERMITTED, False),
+        ("dfx_pin", service.NOT_PERMITTED, False),
+        ("finished", service.NOT_OPEN, False),
+        ("session_ended", service.ENDED_TEXT, False),
+        ("task_closed", service.ENDED_TEXT, False),
     ],
 )
-def test_the_hub_refuses_what_it_may_not_run(logs: Logs, change: str, message: str) -> None:
+def test_the_hub_refuses_what_it_may_not_run(logs: Logs, change: str, message: str, retryable: bool) -> None:
     task, session, operation = ready(logs)
     desk = logs.desk
     if change == "unreleased":
@@ -184,7 +185,7 @@ def test_the_hub_refuses_what_it_may_not_run(logs: Logs, change: str, message: s
         desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE id = %s", session)
     else:
         desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task)
-    assert logs.answer(operation, session) == failed("rights_denied", message)
+    assert logs.answer(operation, session) == failed("rights_denied", message, retryable)
     assert logs.store.requests == []
     assert logs.queries() == []
     [(result, _kind, actor, target, detail)] = logs.audits()
@@ -195,6 +196,87 @@ def test_the_hub_refuses_what_it_may_not_run(logs: Logs, change: str, message: s
         "attempt": 1,
         "outcome": "rights_denied",
     }
+
+
+def test_a_query_before_the_start_report_is_retried_and_its_next_attempt_runs(logs: Logs, store: LogStore) -> None:
+    """The session's reports reach the hub through the device's outbox, the query by its own request: a query sent
+    right after the start arrives before the report that names the session's access. It is refused retryable and
+    audited, reads nothing and leaves its next attempt free; once the report is applied, that attempt runs."""
+    logs.released()
+    _task, session = logs.session(model_access=None)
+    operation = logs.accepted(session)
+    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_KNOWN, True)
+    assert store.requests == []
+    assert logs.queries() == []
+    # the start report arrives and is applied: it names the session's access
+    logs.desk.execute("UPDATE hub.session SET model_access = 'subscription' WHERE id = %s", session)
+    assert logs.answer(operation, session, attempt=2)["outcome"] == "ok"
+    assert len(store.requests) == 1
+    assert [row[:2] for row in logs.queries()] == [(operation, 2)]
+    denied, started, ended = logs.audits()
+    assert (denied[0], denied[4]["attempt"], denied[4]["outcome"]) == ("denied", 1, "rights_denied")
+    assert (started[0], started[4]["attempt"], started[4]["outcome"]) == ("ok", 2, "started")
+    assert (ended[0], ended[4]["outcome"]) == ("ok", "ok")
+
+
+@pytest.mark.parametrize("outside", ["platform", "third_program", "claim"])
+def test_a_session_really_outside_stays_final_next_to_one_whose_access_is_unknown(
+    logs: Logs, store: LogStore, outside: str
+) -> None:
+    """An access not known yet makes the refusal retryable only when nothing else is against the query."""
+    task, session, operation = ready(logs)
+    child = new_id()
+    logs.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " model_access, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working',"
+        " NULL, created_at FROM hub.session WHERE id = %s",
+        child,
+        session,
+    )
+    if outside == "platform":
+        logs.desk.execute("UPDATE hub.session SET model_access = 'platform' WHERE id = %s", session)
+    elif outside == "third_program":
+        logs.desk.execute(
+            "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+            " VALUES (%s, 'antigravity-cli', 'google', 'subscription', now())",
+            task,
+        )
+    else:
+        logs.desk.execute(
+            "UPDATE hub.session SET outside_claimed_at = now(), outside_claim_position = 1 WHERE id = %s", session
+        )
+    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_PERMITTED)
+    assert store.requests == []
+    assert logs.queries() == []
+    assert [row[0] for row in logs.audits()] == ["denied"]
+
+
+def test_an_unknown_access_leaves_the_final_answer_of_invalid_parameters(logs: Logs) -> None:
+    """No report can make the parameters valid: their refusal comes before the retryable one and stays final."""
+    _task, session, operation = ready(logs)
+    logs.desk.execute("UPDATE hub.session SET model_access = NULL WHERE id = %s", session)
+    params = {"query": QUERY, "since_minutes": 1441}
+    answer = logs.answer(operation, session, params, extensions=NOT_CONTRACT)
+    assert answer == failed("params_invalid", service.INVALID)
+    assert logs.store.requests == []
+
+
+def test_an_unknown_access_leaves_the_answer_of_an_attempt_that_ran(logs: Logs, store: LogStore) -> None:
+    """An attempt that ran already is answered as such, not as an access not reported yet."""
+    _task, session, operation = ready(logs)
+    assert logs.answer(operation, session)["outcome"] == "ok"
+    logs.desk.execute("UPDATE hub.session SET model_access = NULL WHERE id = %s", session)
+    assert logs.answer(operation, session) == failed("upstream_error", service.REPEATED, True)
+    assert len(store.requests) == 1
+
+
+def test_an_unknown_access_leaves_the_final_answer_without_a_login(ops: Ops, store: LogStore) -> None:
+    """No report gives the hub a login at the log store: that refusal comes first and stays final."""
+    logs = Logs(ops, store)
+    _task, session, operation = ready(logs)
+    logs.desk.execute("UPDATE hub.session SET model_access = NULL WHERE id = %s", session)
+    assert logs.answer(operation, session) == failed("upstream_error", service.UNCONFIGURED)
+    assert store.requests == []
 
 
 def test_a_task_pinned_to_the_first_program_still_reads(logs: Logs, store: LogStore) -> None:
@@ -221,12 +303,13 @@ def test_an_ended_subagent_outside_the_permitted_families_does_not_count(logs: L
     assert len(store.requests) == 1
 
 
-@pytest.mark.parametrize("change", ["resuming", "platform"])
+@pytest.mark.parametrize("change", ["resuming", "platform", "unknown"])
 def test_a_session_that_leaves_the_permitted_access_while_the_query_runs_withholds_the_result(
     logs: Logs, store: LogStore, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     """ADR-775 section 3: a child on another device learns `logs_read` only with its next desired state; one that began
-    to resume or moved outside the permitted access while the query ran gets nothing of the result."""
+    to resume, moved outside the permitted access or runs on an access not reported yet while the query ran gets
+    nothing of the result."""
     _task, session, operation = ready(logs)
     child = new_id()
     logs.desk.execute(
@@ -241,6 +324,8 @@ def test_a_session_that_leaves_the_permitted_access_while_the_query_runs_withhol
     async def meanwhile(*args: Any) -> Any:
         if change == "resuming":
             logs.desk.execute("UPDATE hub.session SET state = 'resuming' WHERE id = %s", child)
+        elif change == "unknown":
+            logs.desk.execute("UPDATE hub.session SET state = 'working', model_access = NULL WHERE id = %s", child)
         else:
             logs.desk.execute(
                 "UPDATE hub.session SET state = 'working', model_access = 'platform' WHERE id = %s", child
@@ -312,6 +397,36 @@ def test_the_bounds(logs: Logs, setup: str, answer: dict[str, Any]) -> None:
         logs.earlier(owner=stranger, task=task, count=service.MAX_PER_MINUTE_TASK, finished=True)
     assert logs.answer(operation, session) == answer
     assert logs.store.requests == []
+    assert logs.audits()[0][4]["outcome"] == "limit_exceeded"
+
+
+@pytest.mark.parametrize(
+    ("setup", "message", "retryable"),
+    [
+        ("open_all", service.BUSY, True),
+        ("open_owner", service.RUNNING, False),
+        ("owner_minute", service.TOO_MANY, False),
+        ("task_minute", service.TOO_MANY, False),
+    ],
+)
+def test_an_unknown_access_leaves_the_final_answer_of_a_bound(
+    logs: Logs, setup: str, message: str, retryable: bool
+) -> None:
+    """No report lifts a bound: its own answer comes before the retryable refusal for an unknown access."""
+    task, session, operation = ready(logs)
+    logs.desk.execute("UPDATE hub.session SET model_access = NULL WHERE id = %s", session)
+    owner, stranger = logs.scene.writer.id, new_id()
+    if setup == "open_all":
+        logs.earlier(owner=stranger, task=new_id(), count=service.MAX_OPEN)
+    elif setup == "open_owner":
+        logs.earlier(owner=owner, task=new_id(), count=service.MAX_OPEN_OWNER)
+    elif setup == "owner_minute":
+        logs.earlier(owner=owner, task=new_id(), count=service.MAX_PER_MINUTE_OWNER, finished=True)
+    else:
+        logs.earlier(owner=stranger, task=task, count=service.MAX_PER_MINUTE_TASK, finished=True)
+    assert logs.answer(operation, session) == failed("limit_exceeded", message, retryable)
+    assert logs.store.requests == []
+    assert operation not in [row[0] for row in logs.queries()]
     assert logs.audits()[0][4]["outcome"] == "limit_exceeded"
 
 
@@ -540,18 +655,18 @@ def test_an_admission_checks_outside_sessions_under_the_audit_lock(
     from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
 
     held: list[bool] = []
-    real = service.outside_permitted
+    real = service.gate
 
-    def checked(connection: Any, task_id: Any) -> bool:
+    def checked(connection: Any, values: Any) -> tuple[bool, bool]:
         row = connection.execute(
             "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
             " AND granted AND classid = 0 AND objid = %s)",
             (AUDIT_LOCK,),
         ).fetchone()
         held.append(bool(row and row[0]))
-        return real(connection, task_id)
+        return real(connection, values)
 
-    monkeypatch.setattr(service, "outside_permitted", checked)
+    monkeypatch.setattr(service, "gate", checked)
     _task, session, operation = ready(logs)
     logs.desk.execute(
         "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"

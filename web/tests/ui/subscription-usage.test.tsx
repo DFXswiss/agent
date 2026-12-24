@@ -31,7 +31,7 @@ import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { nameOrgs } from '../../src/ui/subscriptions/useUsage';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
-import { addresses } from './addresses-world';
+import { addresses, sealedAddress } from './addresses-world';
 import { mount } from './chat-world';
 import { names } from './org-world';
 
@@ -176,6 +176,20 @@ function onUsage(t: CredWorld, handler: Handler) {
 async function world(): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
+  // the owner of the shared subscription sealed its address for the organization's members; the owner's own
+  // subscription serves sessions of the organization, its owner sealed its address there too: the list returns each
+  // with its row
+  const sealed = await addresses(t.store, t.org, {
+    [POOL]: 'pool-team@example.com',
+    [OTHER]: 'owners-own@example.com',
+  });
+  const shared = (id: string) => ({
+    id,
+    via: { pool: false, orgs: [t.org] },
+    owner_id: OWNER,
+    reading: null,
+    address: sealed[id],
+  });
   t.client.on('GET /v1/me/subscriptions', () => ({
     subscriptions: [
       {
@@ -189,15 +203,10 @@ async function world(): Promise<CredWorld> {
         reading: null,
       },
     ],
+    shared: [shared(POOL), shared(OTHER)],
   }));
   const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team' }, { id: SUB });
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
-  // the owner of the shared subscription sealed its address for the organization's members
-  addresses(t.store, t.org, {
-    [POOL]: ['pool-team@example.com', OWNER],
-    // the owner's own subscription serves sessions of the organization: its owner sealed its address there too
-    [OTHER]: ['owners-own@example.com', OWNER],
-  });
   return t;
 }
 
@@ -488,13 +497,13 @@ describe('who used how much: the landing page', () => {
     onUsage(t, () => new Promise((resolve) => (release = resolve)));
     open(t);
     expect(await screen.findByTestId('subusage.loading')).toHaveTextContent('Loading usage');
-    const alone = entry(t, { subscription_id: OTHER, people: [person(t.me.id, 10, 1, 40)] });
+    const alone = entry(t, { subscription_id: sub(8), people: [person(t.me.id, 10, 1, 40)] });
     // an own subscription the list does not hold says so with its ID, never a placeholder name
-    const me = overall(t.me.id, 40, 1, 10, [[OTHER, 10, 1, 40]]);
+    const me = overall(t.me.id, 40, 1, 10, [[sub(8), 10, 1, 40]]);
     await act(async () => release(answer('five_hour', [alone], [me])));
     fireEvent.click(within(persons()[0]!).getByTestId('subusage.people.detail.toggle'));
     expect(screen.getByTestId('subusage.people.sub.link')).toHaveTextContent(
-      `Subscription ${OTHER} is no longer in your list`,
+      `Subscription ${sub(8)} is no longer in your list`,
     );
     expect(screen.queryByTestId('subusage.overview.remainder')).toBeNull();
   });
@@ -600,7 +609,8 @@ describe('who used how much: the full list', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search subscriptions and people' }), {
       target: { value: 'owners-own' },
     });
-    expect(address(router)).toBe('/subscriptions/usage/all#q=owners-own');
+    // in the state of the page only, never in the address (review of pull request 2260)
+    expect(address(router)).toBe('/subscriptions/usage/all');
     expect(allKeys()).toEqual([OTHER]);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     // the two filters stand beside the search: by what the hub lists (people or none) and by its flag `own` – no
@@ -891,6 +901,8 @@ describe('who used how much: one subscription', () => {
     // ADR-896: another owner's subscription the user's sessions may use through an organization of the user
     const t = await world();
     const team = '0190f000-0000-7000-8000-0000000000b1';
+    // the address sealed for the members of the organization the subscription is shared through
+    const teamAddress = await sealedAddress(t.store, team, POOL, 'pool-team@example.com');
     t.client.on('GET /v1/me/subscriptions', () => ({
       subscriptions: [
         {
@@ -904,7 +916,15 @@ describe('who used how much: one subscription', () => {
           reading: null,
         },
       ],
-      shared: [{ id: POOL, via: { pool: false, orgs: [team] }, owner_id: OWNER, reading: null }],
+      shared: [
+        {
+          id: POOL,
+          via: { pool: false, orgs: [team] },
+          owner_id: OWNER,
+          reading: null,
+          address: teamAddress,
+        },
+      ],
     }));
     // the organization the subscription is shared through names Ada; the active one does not
     names({ ...t, org: team } as never, { [ADA]: 'Ada' });

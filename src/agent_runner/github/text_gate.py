@@ -53,11 +53,13 @@ lane and machine-block lines.
 
 After all of this, for every type that sets labels (`label_ci.LABEL_TYPES`: `github.update_pull_request`,
 `github.create_issue`, `github.update_issue`), `labelled` reads the facts of the label `ci` into the pre-check data for
-the hub, which decides (ADR-983); it refuses nothing itself.
+the hub, which decides (ADR-983); it refuses nothing itself. While the review records decide, the Review 1 of a pull
+request is the hub's record of its head (`review_records.read`, `label_ci.read_facts`).
 """
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Mapping
 from contextvars import ContextVar
 from typing import Any
@@ -70,9 +72,11 @@ from agent_runner.github import (
     label_names,
     ops,
     precheck,
+    pull_page,
     pull_text,
     ready_rule,
     ready_target,
+    review_records,
     text_rules,
     vendor_names,
 )
@@ -162,7 +166,8 @@ async def labelled(request: PrecheckRequest, result: PrecheckResult) -> Precheck
                     pull = await _pull_of(client, request)
                     facts = label_ci.Facts(requested=True)
                     if pull is not None:
-                        facts = await label_ci.read_facts(client, repo, number, kind, pull=pull)
+                        reviews = functools.partial(review_records.read, request.context)  # `records_decide`
+                        facts = await label_ci.read_facts(client, repo, number, kind, pull=pull, reviews=reviews)
         except (ops.NotConnected, GitHubError):
             facts = label_ci.Facts(requested=True)
     data = {**result.data, label_ci.DATA: facts.registration(), label_ci.DETAIL: facts.detail()}
@@ -311,8 +316,11 @@ async def _judge_pull(
     titled = [] if title is None else text_rules.title_of(title, facts.rule)
     written: list[text_rules.Broken] = []
     if body is not None:
-        found = text_rules.summary(body, facts.rule, pull=True)
-        written = found + text_rules.required(body, facts.rule, markdown_only=facts.markdown_only, many=facts.many)
+        on = pull_page.published()  # the hub's switch `pull_page_link`, as the hub publishes it (PR-2279)
+        found = text_rules.summary(body, facts.rule, pull=True, page_line=on)
+        written = found + text_rules.required(
+            body, facts.rule, markdown_only=facts.markdown_only, many=facts.many, page_line=on
+        )
     if titled or written:
         pointers = (["/params/title"] if titled else []) + ([POINTER] if written else [])
         broken = list(dict.fromkeys([*titled, *written]))

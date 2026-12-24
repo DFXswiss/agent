@@ -25,6 +25,7 @@ import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import review_columns
 from agent_hub.merging import policy
 from tests.platform.hub.autofix.test_autofix_timing import Timer, figures
 from tests.platform.hub.automerge import reasons_timing as rt
@@ -124,7 +125,8 @@ def handed_over(
     assert len(positions) == count, "the seed holds too few candidates open into develop"
     numbers = [candidates[index] for index in positions]
     values = {"org": org, "numbers": numbers, "repo": MANDATE}
-    kept = {name: value for name, value in facts().items() if name not in LINK_ONLY}
+    # kept as a build of the hub keeps them, with the mark of the switch `records_decide` while it is on
+    kept = {name: value for name, value in facts().items() if name not in LINK_ONLY} | review_columns.mark()
     owner.execute(PASSING, {**values, "facts": Jsonb(kept), "at": hub.clock()})
     item = merge_item(None)
     body = {"items": [item] + [{**item, "tag": rt.tag_of(index)} for index in range(1, rt.CANDIDATES)]}

@@ -36,9 +36,16 @@ def section(leaves: dict[str, object]) -> dict[str, Any]:
 
 def test_the_device_reads_exactly_the_leaves_the_hub_sends_and_the_contract_declares() -> None:
     """One list of leaves on both sides: the hub's stored leaves and the device's, plus the RAM and disk of `vm_size`
-    that the hub computes from the class and the first program's default models it takes from its catalog
-    (decisions/CLI-355.md decision 9); each declared in the device state's contract."""
-    computed = {"vm_size.memory_mib", "vm_size.disk_gib", "default_models.opus", "default_models.sonnet"}
+    that the hub computes from the class and the first program's default models and the guest changes of the models it
+    takes from its catalog (decisions/CLI-355.md decision 9 and its amendment); each declared in the device state's
+    contract."""
+    computed = {
+        "vm_size.memory_mib",
+        "vm_size.disk_gib",
+        "default_models.opus",
+        "default_models.sonnet",
+        "model_guest_changes",
+    }
     assert set(decisions.LEAVES) == set(hub_decisions.LEAVES) | computed
     assert set(decided.PLATFORM) == set(decisions.LEAVES)
     contract = json.loads((REPO_ROOT / "contracts/api/device-state.response.json").read_text(encoding="utf-8"))
@@ -72,6 +79,30 @@ def test_parse_keeps_the_leaves_of_their_form() -> None:
     assert decisions.parse({"default_models": {"opus": "claude-opus-5-5"}}) == {}
     assert decisions.parse({"default_models": {**models, "sonnet": "not a model id"}}) == {}
     assert decisions.parse({"default_models": {**models, "opus": 5}}) == {}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        [],
+        "CLI-355-default-models",
+        {"claude-opus-5-6": 5},
+        {"claude-opus-5-6": "lower-case-start"},
+        {"claude-opus-5-6": "A/B"},
+        {"not a model id": "CLI-355-default-models"},
+        {f"model-{index}": "CLI-355-default-models" for index in range(decisions.MODEL_CHANGES_MAX + 1)},
+    ],
+)
+def test_guest_changes_outside_their_form_are_none(value: object) -> None:
+    """The amendment of decisions/CLI-355.md decision 9: `model_guest_changes` is one leaf, an object of at most
+    `MODEL_CHANGES_MAX` model IDs, each with the name of a guest contract change; any other form counts as none, so a
+    start that needs it is refused (`decision_missing model_guest_changes`)."""
+    assert decisions.parse({"model_guest_changes": value}) == {}
+
+
+@pytest.mark.parametrize("value", [{}, {"claude-opus-5-6": "CLI-355-default-models", "m-2": "ADR-1.x_y"}])
+def test_guest_changes_of_their_form_are_kept_whole(value: dict[str, str]) -> None:
+    assert decisions.parse({"model_guest_changes": value}) == {"model_guest_changes": value}
 
 
 @pytest.mark.parametrize(

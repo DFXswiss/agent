@@ -204,6 +204,8 @@ COVERED = [
     "relay_grant",
     *("remote_child", "remote_child_event", "auto_merge_attempt"),
     "session_question_rule",  # ADR-2194: what a main session's start handed its guest of the question rule
+    "session_turn",  # #2310: the number of prompts a main session's guest accepted
+    "session_question_attempt",  # #2335: a start of a main session prepared and not acknowledged, with its rule
 ]
 """Every table the artefacts of `store_task` fill."""
 NOT_PER_TASK = {
@@ -533,6 +535,12 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
         ("INSERT INTO runner.github_selection (session_id, task_id) VALUES (%s, %s)", (ids.main, ids.task)),
         ("INSERT INTO runner.session_profile (session_id, created_at) VALUES (%s, %s)", (ids.main, AT)),
         ("INSERT INTO runner.session_question_rule (session_id, reasons) VALUES (%s, %s)", (ids.main, '["sign_in"]')),
+        ("INSERT INTO runner.session_turn (session_id, turn) VALUES (%s, 3)", (ids.main,)),
+        (
+            "INSERT INTO runner.session_question_attempt (attempt_id, session_id, reasons, ack_form)"
+            " VALUES (%s, %s, %s, 'attempt')",
+            (uuid7(), ids.main, '["sign_in"]'),
+        ),
         (
             "INSERT INTO runner.model_pause (session_id, kind, interrupted, paused_at, from_access)"
             " VALUES (%s, 'wait', false, %s, 'platform')",

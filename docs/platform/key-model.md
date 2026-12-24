@@ -1291,7 +1291,7 @@ bearing on keys).
   - Section: KM-13, KM-34
 - Concept: [E-73](KONZEPT.md#e-73)
   - Bearing on the key model: The hub chooses the model access of every session ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) on metadata it already holds - record IDs, quota readings, limit states, releases, key eligibility - and opens no credential;
-    the runner device opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record -, each under its owner's `CK`, and uses a record only after its own check of the sealed use, so an order can hide or worsen an access and never widen one (ADR-818 §9).
+    the runner device opens the ordered records and, only to check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold as their installed holder - no other listed record -, each under its owner's `CK`, and uses a record only after its own check of the sealed use, so an order can hide or worsen an access and never widen one (ADR-818 §9).
     No new key, no new key holder.
   - Status: none
   - Section: –
@@ -1446,6 +1446,13 @@ bearing on keys).
 - Concept: [E-98](KONZEPT.md#e-98)
   - Bearing on the key model: Sessions work their task through and ask a person only for one of four reasons ([ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md)): a rule on how a session works, not on keys.
     The early-stop check reads a session's final text and a person's instruction only in the guest of the session's VM, as the moved-target check does; the hub receives the rule's version and the kind of an early stop, never the text, so no sealed content is opened.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-99](KONZEPT.md#e-99)
+  - Bearing on the key model: The default model of a session without a chosen model is the 5.6 Opus model, and the hub's rule keeps a model away from a VM whose golden lacks the guest change it needs: a rule on models, not on keys.
+    The release that brings the rule ships with the former default, the 5.5 Opus model, and a later change sets the 5.6 Opus model once every runner device is updated.
+    The rollout was carried out on 2026-12-24 (#2367), and the 5.6 Opus model is the default.
     No new key, no new key holder.
   - Status: none
   - Section: –

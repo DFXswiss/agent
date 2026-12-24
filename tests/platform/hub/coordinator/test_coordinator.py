@@ -5,10 +5,12 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import re
 import threading
 import time
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -26,6 +28,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as coordinator_notices
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import store as openpulls
+from agent_hub.records import store as record_store
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
@@ -162,17 +165,49 @@ def _checks(
 
 
 def _review(
-    ops: Ops, repo: str, run: int, result: str, *, comment: int, at: datetime, head: str = HEAD, number: int = NUMBER
+    ops: Ops,
+    repo: str,
+    run: int,
+    result: str,
+    *,
+    comment: int | None,
+    at: datetime,
+    head: str = HEAD,
+    number: int = NUMBER,
+    record: tuple[str, str] | None = None,
 ) -> None:
+    """The review row of a run at `head` as the reader keeps it: of the review comment `comment`, or, with `record`
+    (the giver's task and session), of a review record of the run stored for it (`comment` None), as
+    `store.decide_review` writes it."""
     defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    record_id = None
+    if record is not None:
+        record_id = str(uuid7())
+        ops.desk.execute(
+            "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+            " run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, %s,"
+            " 1, ARRAY['model-one'], %s, 0, 0)",
+            record_id,
+            ops.desk.org,
+            ops.desk.wg,
+            repo,
+            number,
+            head,
+            record[1],
+            record[0],
+            at,
+            run,
+            defects or 0,
+        )
     ops.desk.execute(
-        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
-        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, record_id, run, head_sha, result,"
+        " defects, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
         str(uuid7()),
         ops.desk.org,
         repo,
         number,
         comment,
+        record_id,
         run,
         head,
         result,
@@ -203,6 +238,7 @@ def _review2(ops: Ops, repo: str, result: str, *, comment: int, at: datetime, mo
     )
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_only_a_newest_review_2_of_the_policy_s_model_counts_and_an_unread_one_holds(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -232,6 +268,40 @@ def test_only_a_newest_review_2_of_the_policy_s_model_counts_and_an_unread_one_h
     _review2(ops, repo, "no_defect", comment=503, at=now + timedelta(minutes=3), model="model-a", read=True)
     _sweep(ops, now + timedelta(minutes=4))
     assert _state(ops, task).step == "checks"  # the newest Review 2 is of the model: both reviews are clean
+
+
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
+def test_the_review_2_job_names_the_base_model_of_a_pull_request_whose_task_cannot_start_the_preferred_one(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 second amendment of 2026-12-23, through `store.step` on the stored rows: `_facts_of` reads
+    `unstartable_model` only once the head has a Review 1, and the `review_2` job names its model."""
+    calls: list[tuple[str, str, int]] = []
+
+    def unstartable(_connection: Any, repo: str, base: str, _repo_id: Any, number: int) -> str | None:
+        calls.append((repo, base, number))
+        return "model-b"
+
+    monkeypatch.setattr(texts, "review2_model", lambda repo, base: "model-a" if base == "develop" else None)
+    monkeypatch.setattr(store, "unstartable_model", unstartable)
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    first = _state(ops, task).order
+    assert first is not None
+    assert (first.kind, first.review2) == ("review_1", None)
+    assert calls == []  # no Review 1 of the head: nothing read
+    assert _post(ops, str(first.id), session).status_code == 200
+    _turn(ops, session)  # the session works the job (a delivered job holds until its `working`)
+    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    _sweep(ops, now + timedelta(minutes=5))
+    ordered = _state(ops, task)
+    assert ordered.order is not None
+    assert (ordered.step, ordered.order.kind, ordered.order.review2) == ("review_2", "review_2", "model-b")
+    assert calls
+    assert all(call == (REPO, "develop", NUMBER) for call in calls)
 
 
 def _state(ops: Ops, task: str) -> machine.State:
@@ -355,12 +425,14 @@ def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: M
     order = state.order
     assert (state.step, order.kind, order.head) == ("review_1", "review_1", HEAD)
     [job] = _jobs(ops)
+    # the hub's notices route names the finding classes while its switch `finding_classes` is on (ADR-2294)
+    classes = ops.hub.app.state.hub.config.features.enabled(features.FINDING_CLASSES)
     assert job == {
         "id": str(order.id),
         "kind": "coordinator",
         "session_id": session,
         "prompt_id": str(prompt_id(order.id, UUID(session))),
-        "text": texts.text(order, REPO, NUMBER),
+        "text": texts.text(order, REPO, NUMBER, classes=classes),
         "line": "the coordinator of the task's pull request has a job for this session.",
         "covers": [str(order.id)],
     }
@@ -382,15 +454,21 @@ def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: M
 
 
 def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: datetime) -> None:
-    """Review 1, Review 2, the checks as auto-merge judges them, the closing comment and `done`."""
-    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    """Review 1, Review 2, the checks as auto-merge judges them, the closing comment and `done`; the reviews are review
+    comments while `records_decide` is off and review records while it is on (only that source counts,
+    `agent_hub.pulls.review_source`)."""
+    records = ops.hub.app.state.hub.config.features.enabled(features.RECORDS_DECIDE)
+    given: dict[str, Any] = {"comment": None, "record": (task, session)} if records else {}
+    _review(ops, repo, 1, "no_defect", at=now, **{"comment": 501, **given})
     assert _sweep(ops, now + timedelta(minutes=5)) == 1
     review2 = _state(ops, task).order
     assert review2 is not None
-    assert (review2.kind, review2.comments, review2.labels, review2.report) == ("review_2", (501,), ("ci",), False)
+    labels = None if records else ("ci",)  # while the record decides no job names the label `ci`, which starts nothing
+    found = (review2.kind, review2.comments, review2.labels, review2.report, review2.records)
+    assert found == ("review_2", (None,) if records else (501,), labels, False, records)
     _post(ops, str(review2.id), session)
     _turn(ops, session)
-    _review(ops, repo, 2, "no_defect", comment=502, at=now)
+    _review(ops, repo, 2, "no_defect", at=now, **{"comment": 502, **given})
     # the raw rollup counts the cancellers' skipped runs as success: never a reason to close
     _set(ops, repo, ci="success", labels=["ci"])
     assert _sweep(ops, now + timedelta(minutes=10)) == 0
@@ -413,7 +491,7 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     assert _sweep(ops, now + timedelta(minutes=15)) == 1
     closing = _state(ops, task).order
     assert closing is not None
-    assert (closing.kind, closing.comments) == ("closing", (501, 502))
+    assert (closing.kind, closing.comments) == ("closing", (None, None) if records else (501, 502))
     _post(ops, str(closing.id), session)
     assert _sweep(ops, now + timedelta(minutes=20)) == 0
     assert _state(ops, task).step == "done"
@@ -422,6 +500,110 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     hub = [step for actor, step in steps if actor == "hub"]
     assert hub == ["observe", "review_1", "review_2", "checks", "closing", "done"]
     assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
+
+
+@pytest.fixture
+def comments_decide(ops: Ops) -> Iterator[None]:
+    """The hub of the test with the switch `records_decide` off: the review comments decide, as before the one
+    activation (docs/platform/pull-request-records.md); the test hub's own state is on."""
+    state = ops.hub.app.state
+    original = state.hub
+    every = original.config.features
+    switches = features.Switches(every.environment, every.on - {features.RECORDS_DECIDE})
+    state.hub = dataclasses.replace(original, config=dataclasses.replace(original.config, features=switches))
+    yield
+    state.hub = original
+
+
+def _first_job(ops: Ops) -> tuple[str, str, str, datetime, dict[str, Any]]:
+    """A task in the mode whose head got its first job, `review_1`: task, session, repository, time and the job."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "working")
+    assert _sweep(ops, now) == 0
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    [job] = _jobs(ops)
+    return task, session, repo, now, job
+
+
+@pytest.mark.usefixtures("comments_decide")
+def test_with_records_off_the_jobs_ask_for_review_comments_as_before(ops: Ops) -> None:
+    """`records_decide` off: the review job asks for the A38 review comment, Review 2 names the label `ci`, and the head
+    closes as before."""
+    task, session, repo, now, job = _first_job(ops)
+    order = cast(machine.Order, _state(ops, task).order)
+    assert (order.kind, order.records) == ("review_1", False)
+    assert '"a38_review": true' in job["text"]
+    assert texts.RECORD_LOOP[-1] not in job["text"]
+    assert "review.verdict rejected" not in job["text"]
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _reviewed_and_closed(ops, task, session, repo, now)
+
+
+def test_with_records_on_the_jobs_ask_for_the_review_record(ops: Ops) -> None:
+    """`records_decide` on (the test hub's state, docs/platform/pull-request-records.md, "When the comments end"): the
+    review job asks for the record of `review.verdict` and for no comment, Review 2 names no label, and the head closes
+    on its reviews and checks as before."""
+    task, session, repo, now, job = _first_job(ops)
+    order = cast(machine.Order, _state(ops, task).order)
+    assert (order.kind, order.records) == ("review_1", True)
+    assert texts.RECORD_PART.format(run=1) in job["text"]
+    assert texts.RECORD_LOOP[-1] in job["text"]
+    assert '"a38_review": true' not in job["text"]
+    assert "github.comment" not in job["text"]
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _reviewed_and_closed(ops, task, session, repo, now)
+
+
+def test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_records(ops: Ops) -> None:
+    """`records_decide` and `pull_records_closing` on (the test hub's state): the review rows of the head come from
+    review records and name no comment (`comment_id` NULL); the closing job names no closing comment and no comment
+    `None`, the hub records no closing comment, and it stores its closing record of the head.
+
+    The whole accepting path of the kind `closing`: the sweep's facts (`store.facts`, `records_decide` of
+    `kinds.decides`), the machine's recorded closing (`machine._checks`), the insert in the transaction that keeps the
+    job (`store._closing_records`, `hub_records.closing`, `INSERT_BY_NAME`), the job's text (`texts.RECORDED_CLOSING`),
+    once per head (`pull_record_closing_once`: a later sweep adds none), and the page's reads: the records of the pull
+    request (`GET .../records`, `records_of_pull`) and the records of its head (`pull_extension`, `head_records`)."""
+    task, session, repo, now, job = _first_job(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    assert _sweep(ops, now + timedelta(minutes=5)) == 1
+    review2 = cast(machine.Order, _state(ops, task).order)
+    assert (review2.kind, review2.comments, review2.records) == ("review_2", (None,), True)
+    assert "None" not in texts.text(review2, REPO, NUMBER)
+    _post(ops, str(review2.id), session)
+    _turn(ops, session)
+    _review(ops, repo, 2, "no_defect", comment=None, at=now, record=(task, session))
+    _set(ops, repo, ci="success", labels=["ci"])
+    _checks(ops, repo, "success", built=now + timedelta(minutes=15))
+    assert _sweep(ops, now + timedelta(minutes=15)) == 1
+    state = _state(ops, task)
+    closing = cast(machine.Order, state.order)
+    assert (closing.kind, closing.recorded, closing.hub, closing.comments) == ("closing", True, False, (None, None))
+    assert state.write_of(machine.CLOSING_COMMENT) is None
+    text = texts.text(closing, REPO, NUMBER)
+    assert texts.RECORDED_CLOSING in text
+    assert "Finished at head" not in text
+    assert "None" not in text
+    found = ops.desk.rows("SELECT head_sha, codes FROM hub.pull_record WHERE kind = 'closing'")
+    assert found == [(HEAD, ["finished"])]
+    _sweep(ops, now + timedelta(minutes=15))  # the same closing job of the head: no second record
+    assert len(ops.desk.rows("SELECT id FROM hub.pull_record WHERE kind = 'closing'")) == 1
+    # the page's reads through the Agent API (`PullRecords.tsx`): the history of the pull request and its head
+    response = ops.scene.writer.browser.get(f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/records")
+    assert response.status_code == 200, response.text
+    shown = [item for item in response.json()["records"] if item["kind"] == "closing"]
+    expected = {"head_sha": HEAD, "codes": ["finished"], "login": None, "session_id": None, "task_id": task}
+    assert [{key: item[key] for key in expected} for item in shown] == [expected]
+    with ops.hub.pool.connection() as connection:
+        head = record_store.pull_extension(connection, UUID(str(ops.desk.org)), REPO, NUMBER, head=HEAD)["head_records"]
+    assert [item["id"] for item in head if item["kind"] == "closing"] == [shown[0]["id"]]
 
 
 def _ended(ops: Ops, session: str, state: str, at: datetime) -> None:
@@ -449,6 +631,7 @@ def _main_sessions(ops: Ops, task: str) -> list[tuple[Any, ...]]:
     return cast(list[tuple[Any, ...]], found)
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_an_unconfirmed_job_is_audited_offered_again_and_wakes_an_ended_task(
     ops: Ops, published: MemoryPublisher
 ) -> None:
@@ -516,6 +699,7 @@ def _woken_takes_the_job(ops: Ops, task: str, repo: str, order: machine.Order, *
     assert hub[-1] == {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_an_unconfirmed_job_whose_result_is_there_is_no_undelivered_job(ops: Ops) -> None:
     """A review comment of the job's run posted after the job counts as its delivery: no `undelivered` row, the next
     job follows with its own row."""
@@ -536,6 +720,7 @@ def test_an_unconfirmed_job_whose_result_is_there_is_no_undelivered_job(ops: Ops
     assert hub[-1] == {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_a_session_that_ended_after_its_delivered_job_gets_the_next_job_started(ops: Ops) -> None:
     """Review 1 of #1899: a session that ended after its job was delivered ends no turn any more; once it ended at least
     `GUARD_AFTER` ago, the machine orders the head's next job and the wake starts a session for it."""
@@ -737,6 +922,7 @@ def _driver(ops: Ops, task: str) -> dict[str, Any]:
     return cast(dict[str, Any], value)
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     """The addendum "Every open pull request" (this task's own run: #1899 got no closing job once #1944 was opened):
     an older open pull request of the task keeps its own state under `others` and gets its own jobs, which the device
@@ -799,6 +985,7 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     _restored_and_kept_closed(ops, task, session, repo, second=second, newer=newer, now=now)
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_the_pull_request_before_keeps_its_state_when_its_new_job_waits_behind_the_newer_one(ops: Ops) -> None:
     """Review 2 of #2144 at 4c2e688 (R2-2): a newer pull request becomes the task's while the one before gets a new job
     in the same pass (Review 1 found defects); that job must wait behind the newer one's first job (`store._one_job`),
@@ -876,6 +1063,7 @@ def _second_repo(ops: Ops) -> str:
     return second
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_an_older_pull_request_seen_first_gets_no_second_closing_and_its_own_wait(ops: Ops) -> None:
     """Review 1 of #1958: an older open pull request the driver sees for the first time (the rollout, or a link that
     comes later) gets no closing job for its head (its closing step may have run, as on #1899); the wait of each pull
@@ -926,6 +1114,7 @@ def test_an_older_pull_request_seen_first_gets_no_second_closing_and_its_own_wai
     assert (driver["number"], driver["step"]) == (NUMBER + 6, "review_1")
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_an_older_pull_request_seen_first_without_clean_reviews_gets_its_closing_job(ops: Ops) -> None:
     """Review 1 of #1958 (round 3): an older open pull request seen first while its session's turn runs is not kept and
     audits nothing, so the next pass sees it first again; seen first with a review missing it gets its review job and,
@@ -1218,6 +1407,7 @@ def test_a_closing_pull_request_s_delivered_job_holds_the_next(ops: Ops) -> None
     assert (renewed.order.kind, renewed.order.head) == ("review_1", "d" * 40)
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 @pytest.mark.parametrize("case", ["closed", "merged", "new_head", "unread", "result", "invalid", "draft"])
 def test_a_decision_that_drops_or_replaces_a_delivered_job_waits(ops: Ops, case: str) -> None:
     """Reviews 1 of #2055 at 7dd5b13 and 4d57f92, one rule for every way `machine.decide` drops or replaces a job: the
@@ -1371,6 +1561,7 @@ def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
     assert store.wait_of(nothing, task, {**held, "checks": "failure"}) == (machine.CHECKS_HELD, None, ())
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_a_wait_in_checks_names_why_and_audits_each_new_reason(ops: Ops) -> None:
     """Item 6b of the second live test (the driver sat 4 hours in `checks`): the facts the hub may not decide on name
     auto-merge's read reason, fresh facts name `light_missing`, `checks_held` or `checks_pending`; each new reason is
@@ -1653,9 +1844,13 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
             return SimpleNamespace(data=answers[path], has_next=False)
 
     raised: list[Exception] = []
+    switched: list[bool] = []
 
-    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool) -> hubfacts.Built:
+    async def build(
+        _read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool, **named: Any
+    ) -> hubfacts.Built:
         assert (name, number, triage) == (REPO, NUMBER, True)  # the coordinator's pull request: the triage of 1467 too
+        switched.append(named.get("classes") is True)  # Review 1 of #2294 (D3): the switch from the features
         if raised:
             raise raised.pop()
         return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
@@ -1679,6 +1874,9 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
     kept = run(switches)
     assert kept["facts"] == {"checks": "pending", "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
     assert asked == list(answers)
+    # ADR-2294: `build_due` takes the switch `finding_classes` from the features, none without them
+    assert features.FINDING_CLASSES in switches.on  # the tests' hub has every feature on
+    assert switched == [False, True]
     with ops.hub.pool.connection() as connection:
         found = store.facts(connection, UUID(task), switches, now)
     assert found is not None
@@ -1688,6 +1886,8 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         raised.append(error)
         assert run(switches)["failure"] == code
     assert asked == list(answers)
+    run(features.Switches(switches.environment, switches.on - {features.FINDING_CLASSES}))
+    assert switched[-1] is False  # the switch off: the build is asked as before
 
 
 def test_a_due_pull_request_outside_the_reader_s_scope_is_neither_built_nor_kept(
@@ -1734,7 +1934,9 @@ def test_a_due_pull_request_outside_the_reader_s_scope_is_neither_built_nor_kept
         assert [str(item.repo_id) for item in hubfacts.due(connection, now, 1, repos=[UUID(repo)])] == [repo]
     built: list[str] = []
 
-    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool) -> hubfacts.Built:
+    async def build(
+        _read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool, **_named: Any
+    ) -> hubfacts.Built:
         built.append(name)
         return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
 
@@ -1957,6 +2159,7 @@ def test_a_coordinated_pull_request_names_its_branch(ops: Ops) -> None:
     assert (found[0].branch, found[0].base, found[0].light) == ("feature", "develop", ())
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
 def test_a_stale_failure_wakes_nobody_and_a_red_run_is_re_run_once(ops: Ops) -> None:
     """ADR-1467 on the real path: the failure of an older head on the head is left out (the head waits for its checks,
     the count kept), a red run the hub may re-run gets the job `rerun` once, the same attempt still red waits, and

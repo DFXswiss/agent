@@ -36,11 +36,16 @@ PLATFORM: Mapping[str, object] = {
     "browser.live_max_kbps": 3000,
     "browser.search_url": "",
     "guest_operator_root": True,
-    "default_models.opus": "claude-opus-5-5",
+    "default_models.opus": "claude-opus-5-6",
     "default_models.sonnet": "claude-sonnet-5-5",
+    "model_guest_changes": {
+        "claude-opus-5-6": "CLI-355-default-models",
+        "claude-sonnet-5-6": "CLI-355-default-models",
+    },
 }
-"""The decisions of a platform device of class M6 with the hub's seeded defaults and the first program's default
-models of the example catalog (`first_program_defaults`, decisions/CLI-355.md decision 9)."""
+"""The decisions of a platform device of class M6 with the hub's seeded defaults, the first program's default models
+of the example catalog (`first_program_defaults`, decisions/CLI-355.md decision 9) and the guest changes its models
+need (`requires_guest_change`, the amendment of decision 9 of 2026-12-23)."""
 
 
 def wired(leaves: Mapping[str, object] = PLATFORM) -> dict[str, object]:

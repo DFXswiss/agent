@@ -973,6 +973,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   soll alles zentral“ (zum Dashboard der Abos, [E-30](#e-30))
 - **Bezug:** ergänzt [E-30](#e-30), [E-07](#e-07) und [§4 Punkt 2](#k-4-b2); Zugänge einer Person werden nur nach
   ihrem ausdrücklichen Schalten genutzt.
+  **Amended by [ADR-1907](adr/1907-an-admins-private-organization-uses-the-organizations-accesses.md)** (behind the switch `admin_private_accesses`): while the switch is on, a member's release of a subscription to an organization also serves the private organization of every active admin of that organization, without the member naming it.
+  The release still names only the organization; a member who does not want this withdraws the release for it.
 - **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69): mehrere
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
@@ -3784,6 +3786,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Workspace (= die Einstellung von DFX): Orchestrator `claude-fable-5-2`, Ausführender `claude-opus-5-5`,
      einzelne Session `claude-opus-5-5`.
      Ein Team kann sie ändern.
+     Changed by [E-99](#e-99): in DFX's setting the executor and the single session use `claude-opus-5-6`; the
+     orchestrator keeps `claude-fable-5-2`, and a team's own setting stays as it is.
+     The release that brings E-99 ships with the former values (`claude-opus-5-5`, [E-99](#e-99) point 4).
+     Since the rollout was carried out on 2026-12-24 (#2367) they use `claude-opus-5-6`.
 - **Wortlaut:** „When a task is created, the person decides between: 1.
   To-do only: just a task, nothing happens. 2.
   Give it to a session: one session works on it directly. 3.
@@ -4410,6 +4416,29 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Überträgt den Grundsatz von [ADR-989](adr/989-orchestrator-decides-obvious-choices-itself.md) (der gehostete Orchestrator entscheidet offensichtliche Wahlen selbst) auf jede Session; hält [E-72](#e-72) (die Session handelt als Agent ihres Tasks).
 - **Umsetzung:** offen – [ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), Pull Request #2194: die Regeltexte; die Prüfung des Grundes einer Frage und das Weiterführen eines frühen Stillstands hinter dem Schalter `work_through` (`src/agent_hub/features.json`); das Ein- oder Ausschalten in einer Umgebung ist ein einzeiliger Pull Request für sich (CONTRIBUTING.md).
 
+<a id="e-99"></a>
+
+### E-99 – The default model of a session without a chosen model is the 5.6 Opus model, never on a device whose program does not know it
+
+- **Datum:** 2026-12-23
+- **Rule:**
+  1. **The default.**
+     The platform's default for a session without a chosen model is `claude-opus-5-6`: the Opus model the first agent program takes for its own choice (`first_program_defaults.opus` of the catalog), and in DFX's setting the model of the executor and of the single session ([E-82](#e-82) point 3).
+     The value is the hub's ([E-76](#e-76)).
+  2. **An explicit choice stays.**
+     A model a person, a task or an organization chose explicitly stays as it is, and so does every model a task or session has stored.
+     The defaults of Sonnet, Haiku and Fable stay as they are.
+  3. **Never on a device whose program does not know it.**
+     The catalog names per model the guest change a VM's golden must hold for its program to know the model; the hub sends that rule to every device, and the runner passes such a model to no guest without the change: a required model fails the start visibly, and so does a role model, which the hub binds with the session's first order; only an unbound preference is left out.
+     Such a failure is the golden's, never the checkpoint's: a checkpoint the session restored is not refused for it, so the platform's next attempt continues the conversation.
+  4. **The rollout** ([decisions/CLI-355.md](decisions/CLI-355.md) decision 9, rollout amendment of 2026-12-23).
+     The release that brings this rule ships with the former values, the default of point 1 stays `claude-opus-5-5` in it, and a later change sets `claude-opus-5-6`, once every runner device is updated and no VM of an older golden lives.
+     Carried out on 2026-12-24 (#2367): the default of point 1 is `claude-opus-5-6`.
+- **Relation:** Changes [E-82](#e-82) point 3 (DFX's setting of the executor and the single session) and decision 9 of [decisions/CLI-355.md](decisions/CLI-355.md) (its amendment).
+  Keeps [E-76](#e-76) (the hub decides; the runner applies the hub's rule to the VM, which only it knows) and [E-89](#e-89) (the minimum runner version does not rise for it, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+- **Implementation:** built – pull request #2229 (the amendment to decision 9 in decisions/CLI-355.md and to [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)); the release order and the way back are in the amendment to decision 9.
+  Point 4: pull request #2346 (the former values, the rollout amendment to decision 9); the change that sets `claude-opus-5-6` is pull request #2367.
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -4426,18 +4455,25 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Offene To-dos halten keinen Release auf: Ein Release ist der Entscheid eines Admins in eigener Verantwortung, und die Regeln der Plattform binden ihn dabei nicht.
   Die Einträge zu einem Pull Request sehen nur Mitglieder, auch bei öffentlichen Repositories.
   Jeder Aufruf der Agent-API bleibt dabei innerhalb von 100 ms.
+  Die Plattform schaltet hart um: Es gibt keine Zeit, in der Einträge und Kommentare nebeneinander laufen und verglichen werden.
+  Vor der Umschaltung gelten die Kommentare wie heute; ab ihr gelten nur die Einträge, in allen koordinierten Repositories zugleich.
+  Ab dann schreibt die Plattform auf einem koordinierten Pull Request keinen Kommentar mehr für einen Review, einen Bericht, einen visuellen Review, einen Abschluss oder einen Hinweis.
+  Alle Teile werden vorher gebaut, und alle Schalter der koordinierten Repositories werden in einem einzigen Pull Request zusammen eingeschaltet, auf Anordnung des Auftraggebers; der Weg zurück schaltet dieselben Zeilen aus.
 - **Wortlaut:** „neu sollen alle informationen zu diesem pr und seinen reviews und co nur noch auf agent in der zentralen datenbank liegen […], nicht mehr in das github gepusht werden.
   es genügt wenn wir diese informationen für uns haben […]“.
   „ein veröffentlichter pr soll im pr beschrieb immer einen Link zu seinem agent Page haben.
   direkt ganz oben“.
   „ist dieser gefundene mangel ein echter blocker um diesen pr zu blockieren oder ist es nur ein blocker um den task noch nicht als erledigt zu betrachten? […] dann ist es besser den pr schon einmal zu mergen und die offenen punkte als Mangel bzw als offenes To-Do im entsprechenden Task zu erfassen“.
   Am selben Tag entschieden, in seinen Worten: „neu geben wir nur noch admins schreibrechte, alle mitarbeiter können neu nur noch via agent arbeiten, und mergen“; „ja, fehlender test ist nur ein to-do“; „nein, offene to-dos halten den release nicht auf, releases sind admin entscheidungen und admins sind nicht gebunden an die agent regeln“; „ja, reviews sind nur noch für mitglieder sichtbar“.
+  Ebenfalls am 2026-12-23 zur Art der Umstellung: „ich will keine ergleichsphase, ich will hart umschalten“.
+  Am selben Tag, in einer schriftlichen Anweisung in englischer Sprache: „no volume measurement is needed“; die Regel, dass jeder Aufruf innerhalb von 100 ms antwortet, bleibt und wird durch die normalen Zeittests des Repositories gezeigt, einmal vor der Umschaltung.
 - **Bezug:** Führt [E-93](#e-93) weiter: Auch die Einträge der Reviews entstehen in der Agent-Datenbank, statt aus Kommentaren gelesen zu werden.
   Ändert die Merge-Bedingung von [ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), die Ready-Bedingung von [ADR-1298](adr/1298-no-ready-before-review-1-and-review-2.md) und die Qualitätsregeln für Pull Requests in `docs/a38.md` (vollständige Tests, in sich geschlossener Pull Request).
-  Ändert [E-80](#e-80) Punkt 1 (Review-Datensätze und, Art für Art, die anderen Datensätze wie der lokale CI-Bericht entstehen nicht mehr als Kommentar; die Zeile mit der Adresse steht vor der Zusammenfassung des Pull-Request-Texts).
+  Ändert [E-80](#e-80) Punkt 1 (Review-Datensätze und die anderen Datensätze wie der lokale CI-Bericht entstehen ab der einen Umschaltung nicht mehr als Kommentar; die Zeile mit der Adresse steht vor der Zusammenfassung des Pull-Request-Texts).
   Ändert [E-80](#e-80) Punkt 3 (die zwei Review-Datensätze und der lokale CI-Bericht sind Einträge der Agent-Datenbank statt Kommentare im A38-Format) und die Regel für Pull-Request-Texte ([ADR-702](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` „Pull request text“).
   Ändert für die Einträge die Regel, dass Repository und Nummer eines Pull Requests ausserhalb der Kern-Repositories auf dem Gerät bleiben und die Registrierung ihn nur als versiegeltes Link-Tag nennt ([ADR-1145](adr/1145-one-review-comment-per-head.md)), als letzter Schritt des Konzepts.
   Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
+  Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
   Hält [E-66](#e-66) und [E-67](#e-67).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
   Dieser Eintrag trägt keine Kennung `E-NN` (Entscheid des Auftraggebers vom 2026-12-23, [Teil D](#teil-d--pflege) Punkt 1).
@@ -5134,4 +5170,4 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Texte der Pull Requests tragen keine Zeile mit der Adresse ihrer Seite.
     Der lokale CI-Bericht, der visuelle Review, der Release-Datensatz, der Abschlusskommentar und die Hinweise werden weiter auf GitHub gepostet.
     Review-Kommentare in öffentlichen Repositories sieht jeder.
-  - Schließt: das Konzept in [pull-request-records.md](pull-request-records.md), Schritt für Schritt hinter seinen Schaltern, zuerst für die Kern-Repositories, zuletzt für alle anderen; bis dahin bleibt der Review eines Pull Requests ausserhalb der Kern-Repositories ein Kommentar auf GitHub (in öffentlichen Repositories für jeden sichtbar)
+  - Schließt: das Konzept in [pull-request-records.md](pull-request-records.md), Schritt für Schritt hinter seinen Schaltern gebaut und für die koordinierten Repositories in einer einzigen Umschaltung eingeschaltet, zuletzt für alle anderen; bis dahin bleibt der Review eines Pull Requests ausserhalb der Kern-Repositories ein Kommentar auf GitHub (in öffentlichen Repositories für jeden sichtbar)

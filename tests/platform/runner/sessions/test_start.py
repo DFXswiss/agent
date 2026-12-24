@@ -333,6 +333,29 @@ def test_the_details_of_a_capacity_refusal() -> None:
     assert unknown["capacity"] == "unknown"
 
 
+def test_the_details_of_a_model_the_golden_does_not_know_stay_within_the_bound() -> None:
+    """decisions/CLI-355.md decision 9, amendment: the details of a required model the VM's golden does not know name
+    the step and the guest change; every text stays within the bound of the `session.status` details (256 printable
+    ASCII characters), also for the longest model ID (128) and change name (64) the hub's contracts allow."""
+    short = failure.model_details("claude-opus-5-6", "CLI-355-default-models")
+    assert short == {
+        "step": "model",
+        "model_guest_change": "CLI-355-default-models",
+        "cause": (
+            "The agent program of this VM's golden does not know the model claude-opus-5-6: it needs the guest change"
+            " CLI-355-default-models (decisions/CLI-355.md decision 9)."
+        ),
+    }
+    long = failure.model_details("m" * 128, "C" * 64)
+    assert long["model_guest_change"] == "C" * 64
+    for value in long.values():
+        assert isinstance(value, str)
+        assert len(value) <= failure.TEXT_MAX
+        assert all(" " <= char <= "~" for char in value)
+    assert str(long["cause"]).startswith("The agent program of this VM's golden does not know the model mmm")
+    assert start_module._unknown_model("m" * 128, "C" * 64).details == long
+
+
 @pytest.mark.parametrize(
     ("setup", "reason"),
     [

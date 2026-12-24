@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/guest-enroll.response.json",
+  "title": "POST /v1/guest/enroll response",
+  "description": "ML-06, first part: the guest's link and how often it reports, in seconds (the hub's figure)",
+  "type": "object",
+  "properties": {
+    "link": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "report_s": {
+      "const": 30
+    }
+  },
+  "required": ["link", "report_s"],
+  "additionalProperties": false
+}

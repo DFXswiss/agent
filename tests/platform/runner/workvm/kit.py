@@ -28,7 +28,7 @@ from agent_runner.vm import diskfit
 from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
 from agent_runner.workvm import browser_helper, jobs, records, sync
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import Deps, Settings, WorkVms
+from agent_runner.workvm.manager import Deps, GuestState, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 TASK = "0193000a-0000-7000-8000-0000000000a1"
@@ -344,7 +344,7 @@ class FakeHelper:
         self.applied: list[tuple[str, bytes]] = []
         self.pack: bytes = b""
 
-    async def __call__(  # noqa: PLR0911, PLR0912 - one branch per helper command
+    async def __call__(  # noqa: PLR0911, PLR0912, PLR0915 - one branch per helper command
         self,
         vm: WorkVm,
         argv: Sequence[str],
@@ -361,6 +361,11 @@ class FakeHelper:
         if tuple(argv) == workvm_metrics.PROBE_ARGV:  # the CPU probe (CPU-HEALTH) with the file systems (DISK-SERIES)
             proc = self.world.proc_answer
             return ShellResult(proc.returncode, self.world.disk_text + proc.stdout, proc.truncated)
+        if list(argv) == jobs.link_argv():  # the guest's one sign-in, then the helper's list (ML-06)
+            self.world.shell_calls.append((vm.id, "guestlink.link"))
+            assert isinstance(stdin, bytes)
+            self.world.guest_codes.append((vm.id, stdin))
+            return self.world.helper_fail.get("guestlink.link", ShellResult(0, b"[]\n", False))
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -590,6 +595,8 @@ class World:
     """Lima's stderr tail of a failing operation (`LimaError.detail`)."""
     shell_calls: list[tuple[str, str]] = field(default_factory=list)
     helper_fail: dict[str, ShellResult] = field(default_factory=dict)
+    guest_codes: list[tuple[str, bytes]] = field(default_factory=list)
+    """The stdin of every `workvm-guestlink link` (ML-06): VM and the hub's code with its address."""
     volumes: list[tuple[str, int, bytes]] = field(default_factory=list)
     """The openings of each VM's task volume: VM, size and key (`workvm-job crypt`)."""
     started: list[dict[str, Any]] = field(default_factory=list)
@@ -864,7 +871,21 @@ class World:
             ]
             return diskfit.figures(world.disk_free_gib * gib, None, disks)
 
+        # the hub's guest link routes (ML-06): the hub gives no link, ends nothing and names no state; a test that
+        # names the switch replaces them (`Deps.guest_links` is off by default, so these are not called otherwise)
+        async def guest_link(_vm: WorkVm) -> bytes | None:
+            return None
+
+        async def guest_end(_vm: WorkVm) -> None:
+            return None
+
+        async def guest_states() -> dict[str, GuestState]:
+            return {}
+
         return Deps(
+            guest_link=guest_link,
+            guest_end=guest_end,
+            guest_states=guest_states,
             disk_measured=disk_measured,
             start_request=None,
             emit=emit,

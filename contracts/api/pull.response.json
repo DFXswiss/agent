@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pull.response.json",
   "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} response",
-  "description": "body of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} (03-api.md section 4.20, ADR-1137 section 7): one pull request of a listed core repository with every stored field, its task, the checks of its head and its A38 review comments; each pull request says whether the caller ignores it (ignored, ADR-1035 amendment 1)",
+  "description": "body of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} (03-api.md section 4.20, ADR-1137 section 7): one pull request of a listed core repository with every stored field, its task, the checks of its head and its A38 review comments; each pull request says whether the caller ignores it (ignored, ADR-1035 amendment 1); while the switch pull_records is on also counts (the counts of its records) and head_records (the review record of each run, the release record of each type and the newest record of every other kind at its head, docs/platform/pull-request-records.md); off, the answer has neither",
   "type": "object",
   "properties": {
     "id": {
@@ -624,6 +624,16 @@
     },
     "ignored": {
       "type": "boolean"
+    },
+    "counts": {
+      "$ref": "objects.json#/$defs/pull_record_counts"
+    },
+    "head_records": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "$ref": "objects.json#/$defs/pull_record"
+      }
     },
     "decision": {
       "description": "only while the switches pull_decision_read and e93_agent_db_authority are both on (absent while either is off): the stored decision of the pull request (hub.core_pull_decision, ADR-1869 part 1), null when none is stored. covers (pull_request_rules) names what it covers: the pull request's own rules and the hub-wide gates; a stored merge means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it. on_head is true only when head_sha is the head_sha of this answer: it says only that the stored head is the answer's head, not how fresh the decision is; the job assesses at most 100 open pull requests per pass of 60 s, so a complete cycle can take several passes; assessed_at gives the time of the assessment.",

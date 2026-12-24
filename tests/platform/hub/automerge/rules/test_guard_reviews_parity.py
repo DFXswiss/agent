@@ -63,14 +63,23 @@ def test_a_comment_alone_reads_alike(body: str) -> None:
         found = ("error", str(error))
     assert found == expected
     declared = guard._declared_sha(body) or HEAD
-    for head, markdown_only, rules_bound, covered in itertools.product(
-        (declared, OTHER, "short"), (False, True), (False, True), (None, frozenset({declared}), frozenset({HEAD}))
+    # `classes`: the switch `finding_classes` (ADR-2294), `merge_blockers` in place of `blocks_merge`
+    for head, markdown_only, rules_bound, covered, classes in itertools.product(
+        (declared, OTHER, "short"),
+        (False, True),
+        (False, True),
+        (None, frozenset({declared}), frozenset({HEAD})),
+        (False, True),
     ):
-        assert copy._declaration_reasons(
-            body, head=head, markdown_only=markdown_only, rules_bound=rules_bound, covered_heads=covered
-        ) == guard._declaration_reasons(
-            body, head=head, markdown_only=markdown_only, rules_bound=rules_bound, covered_heads=covered
-        ), (head, markdown_only, rules_bound, covered)
+        named: dict[str, Any] = {
+            "head": head,
+            "markdown_only": markdown_only,
+            "rules_bound": rules_bound,
+            "covered_heads": covered,
+        }
+        assert copy._declaration_reasons(body, **named, classes=classes) == guard._declaration_reasons(
+            body, **named, classes=classes
+        ), (head, markdown_only, rules_bound, covered, classes)
 
 
 SESSION_NAMED = "01a27476-3fa3-7a69-99dc-a9f86364b961"
@@ -153,6 +162,22 @@ ODD_CALLS: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = [
         ({"schema": "a38-review/v2", "blocks_merge": True, "defects": 2, "lanes": [{"id": i} for i in guard.RUNS[1]]},),
         {},
     ),
+    # the switch `finding_classes` (ADR-2294): the count of merge blockers is the signal of a v2 block
+    *(
+        ("_second_run_merge_signal", ({"schema": "a38-review/v2", **signal, "defects": defects},), {"classes": on})
+        for signal, defects in (
+            ({"merge_blockers": 2}, 2),
+            ({"merge_blockers": 0}, 0),
+            ({"merge_blockers": 1}, 2),
+            ({"merge_blockers": -1}, 0),
+            ({"merge_blockers": True}, 1),
+            ({"blocks_merge": False}, 0),
+            ({"blocks_merge": False, "merge_blockers": 0}, 0),
+            ({}, 0),
+        )
+        for on in (False, True)
+    ),
+    ("_second_run_merge_signal", ({"schema": "a38-review/v1", "merge_blockers": 1, "defects": 1},), {"classes": True}),
 ]
 
 
@@ -219,12 +244,14 @@ def test_the_choice_of_the_comments_agrees(selection: dict[str, Any]) -> None:
     rng = random.Random(str(selection))
     for _ in range(150):
         found = comments(rng, rng.randint(0, 6))
-        for head, committed, markdown_only, rules_bound in (
-            (HEAD, COMMITTED, False, True),
-            (HEAD, COMMITTED, True, False),
-            (HEAD64, COMMITTED, False, True),
-            ("short", COMMITTED, False, True),
-            (HEAD, "not a time", False, True),
+        for head, committed, markdown_only, rules_bound, classes in (
+            (HEAD, COMMITTED, False, True, False),
+            (HEAD, COMMITTED, True, False, False),
+            (HEAD64, COMMITTED, False, True, False),
+            ("short", COMMITTED, False, True, False),
+            (HEAD, "not a time", False, True, False),
+            (HEAD, COMMITTED, False, True, True),  # the switch `finding_classes` on (ADR-2294)
+            (HEAD64, COMMITTED, True, False, True),
         ):
             args = {
                 "author_id": AUTHOR,
@@ -233,6 +260,7 @@ def test_the_choice_of_the_comments_agrees(selection: dict[str, Any]) -> None:
                 "head": head,
                 "markdown_only": markdown_only,
                 "rules_bound": rules_bound,
+                **({"classes": True} if classes else {}),
                 **selection,
             }
             first, reasons = copy.select_review_comment(found, **args)

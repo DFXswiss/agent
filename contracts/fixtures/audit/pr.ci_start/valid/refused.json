@@ -1,0 +1,6 @@
+{
+  "event": "refused",
+  "state": "refused",
+  "reason": "review1_missing",
+  "checks": 0
+}

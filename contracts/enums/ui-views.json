@@ -185,6 +185,7 @@
       "/o/:org/t/:task/children",
       "/o/:org/t/:task/watchers",
       "/o/:org/t/:task/worklogs",
+      "/o/:org/t/:task/todos",
       "/o/:org/topics",
       "/o/:org/topics/all",
       "/o/:org/topics/:topic",
@@ -194,9 +195,15 @@
       "/o/:org/settings/issue-types/all",
       "/o/:org/settings/resolutions",
       "/o/:org/settings/resolutions/all",
+      "/o/:org/settings/automation",
+      "/o/:org/settings/automation/all",
+      "/o/:org/settings/automation/rules/:rule",
+      "/o/:org/settings/automation/rules/:rule/runs",
+      "/o/:org/topics/:topic/automation/all",
       "/offers",
       "/github/:owner/:repo/pull/:number",
       "/github/:owner/:repo/pull/:number/all",
+      "/github/:owner/:repo/pull/:number/ci-starts/:wg",
       "/deploy/:target/:request",
       "/deploy/:target/:request/keys"
     ]

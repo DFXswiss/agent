@@ -14,14 +14,15 @@
 //   the card table "Subscriptions" (`useOverviewColumns`): every subscription once, the least free first (the hub's
 //   order) until a head orders the rows the page holds, the first ten and "Show all {n}"; a subscription that asks its
 //   owner for a login or a check says so in its row as a ring with its word, with its action in the row's menu, and the
-//   card's head holds the search over the names (`?subq=`), the way to the full list of exactly the waiting ones
+//   card's head holds the search over the names (in the card's state only, never in the address: the names are
+//   e-mail addresses), the way to the full list of exactly the waiting ones
 //   (`/subscriptions/all?waiting=1`, the hub's number of them) and "Add subscription". `?charts=1` and `?list=` of
 //   older links are ignored. Below the heading, while the hub has
 //   the pause by urgency on, one line with how many tasks it holds now per organization and its thresholds
 //   (`UrgencyHoldsLine`, ADR-1148 section 7.3).
 // - `/subscriptions/all` (`SubscriptionsAllScreen`), the full list in the shell of every full list (`FullListPage`
-//   with a body of its own: way back, heading, search over the names of the subscriptions and "Sort by" in the
-//   address): every subscription once (06-web.md section 12.3b, 2026-12-02), in two categories by its use ("DFX Workspace" – the ones sessions may use – and "View only" –
+//   with a body of its own: way back, heading, search over the names of the subscriptions in the page's state only
+//   (`localSearch`) and "Sort by" in the address): every subscription once (06-web.md section 12.3b, 2026-12-02), in two categories by its use ("DFX Workspace" – the ones sessions may use – and "View only" –
 //   "measure only"), each with its own total, in three levels (`SectionList`: the total of the category, a click its
 //   subscriptions, a click on one its windows, its facts – status, note, use, listed, plan, changed – and the way to
 //   the settings). "Sort by" (2026-12-04: "Wir brauchen einen Filter, also sortiert nach … am wenigsten frei, wieder
@@ -87,6 +88,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { WindowedList } from '../../lists/WindowedList';
 import { NetFreeChart, useSubscriptionsRead } from '../../subscriptions/NetFree';
+import { AddressNotes, AddressOutcomes, notesById } from '../../subscriptions/AddressOutcomes';
 import { OrgSubscriptions } from '../../subscriptions/OrgSubscriptions';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
@@ -123,7 +125,8 @@ function useSubscriptionsPage(rangeId: string | null) {
   // the reads the start page of net free shares (`NetFree.tsx`), in the variant of the switch "Fable": only that
   // variant is read (SUB-VARIANT), `page.asking` names the subscriptions that ask their owner to act, as the hub names
   // them, and `listed` holds while a variant just switched to is read
-  const { locked, rows, listed, now, page, read, load, reload } = useSubscriptionsRead(rangeId, fable);
+  const { locked, rows, listed, now, page, read, load, reload, addresses } = useSubscriptionsRead(rangeId, fable);
+  const notes = useMemo(() => notesById(addresses), [addresses]);
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
@@ -182,6 +185,9 @@ function useSubscriptionsPage(rangeId: string | null) {
     round,
     closeLogin: () => setLoginKey(null),
     reload,
+    addresses,
+    // each own record's outcome for its own row (`AddressNote`), the same object while the outcomes stay
+    notes,
   };
 }
 
@@ -359,9 +365,6 @@ function Availability({
   );
 }
 
-/** The keys of the address of the card "Subscriptions": its search over the names of the rows the page holds. */
-const LIST_SEARCH = 'subq';
-
 /** The card "Subscriptions" of the landing page as the prototype's card table (`subTable`): every subscription once, in
  *  the hub's order (least free first) until a column head orders the rows the page holds, the first ten with "Show
  *  all {n}" to the full list (C3). The ones that wait for their owner's login or check are no list of their own: each
@@ -381,7 +384,8 @@ function Rows({
 }) {
   const { t, locale, fullName } = useTexts();
   const { now, onLogin, fable } = state;
-  const [query, setQuery] = useQueryParam(LIST_SEARCH);
+  // the search text stays in the state of the card only, never in the address (module comment)
+  const [query, setQuery] = useState('');
   // the search: by the address a row is titled with and its second line (`fullName`), which change with the addresses
   // read and the locale
   const items = useMemo(() => {
@@ -411,7 +415,7 @@ function Rows({
               placeholder={t('subscriptions.all.search')}
               value={query}
               autoComplete="off"
-              onChange={(event) => setQuery(event.target.value === '' ? null : event.target.value)}
+              onChange={(event) => setQuery(event.target.value)}
               data-testid="subscriptions.search"
             />
             {waitingCount > 0 && (
@@ -591,13 +595,16 @@ export function SubscriptionsScreen() {
       )}
       {/* the login stays while a variant just switched to is read: it depends on the rows, not on a variant */}
       {state.listed && <LoginSection state={state} />}
+      {/* the members' addresses of the own records this load could not store: one line per kind with how many and
+          the step, each record's own row says why (ADR-1892 section 6c, `AddressOutcomes`) */}
+      <AddressOutcomes outcomes={state.addresses} testId="subscriptions.addresses" />
       {/* the subscriptions of the user's organizations that wait for an admin's login or check (ADR-1892): the first
           ten, then the way to the full list of the waiting ones */}
       <OrgSubscriptions now={state.now} />
       {page !== null && page.entries.size > 0 && (
         // owner, 2026-12-11 (amends ADR-796 C6 for this page): the figures, then the charts open at the top, then only
         // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
-        <>
+        <AddressNotes.Provider value={state.notes}>
           <Availability state={state} variant={page.variant} found={page.entries} asking={page.asking}>
             <Charts
               state={state}
@@ -611,7 +618,7 @@ export function SubscriptionsScreen() {
             />
           </Availability>
           <Rows state={state} variant={page.variant} found={page.entries} asking={page.asking} />
-        </>
+        </AddressNotes.Provider>
       )}
       {/* with subscriptions listed, "Add subscription" stands on the row of the closed list (`Rows`) */}
       {rows !== null && (page === null || page.entries.size === 0) && <AddLink />}
@@ -764,8 +771,15 @@ export function SubscriptionsAllScreen() {
       back={{ to: `/subscriptions${fable ? `?${FABLE_KEY}=1` : ''}`, label: t('subscriptions.title') }}
       search={listed}
       searchLabel={t('subscriptions.all.search')}
+      localSearch
       {...(listed && { sorts, filters, intro: <FableSwitch state={state} /> })}
-      body={(view) => (only ? <WaitingBody state={state} view={view} /> : <AllBody state={state} view={view} />)}
+      // each own record's row says why its address was not stored for the members (`AddressNote`), as on the landing
+      // page
+      body={(view) => (
+        <AddressNotes.Provider value={state.notes}>
+          {only ? <WaitingBody state={state} view={view} /> : <AllBody state={state} view={view} />}
+        </AddressNotes.Provider>
+      )}
       testId="subscriptions.all"
     />
   );

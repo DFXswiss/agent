@@ -11,7 +11,8 @@
     ["detail", "text"],
     ["seq", "bigint"],
     ["written_at", "timestamp with time zone"],
-    ["source", "text"]
+    ["source", "text"],
+    ["owner", "text"]
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
@@ -27,11 +28,14 @@
     "detail": null,
     "seq": 1,
     "written_at": {"time": "now"},
-    "source": "delivery"
+    "source": "delivery",
+    "owner": "octo-org"
   },
   "notes": {
     "columns": [
-      "an event of a GitHub pull request, stored once (ADR-2032 S3a, migration 20261222201947_github_mirror)"
+      "an event of a GitHub pull request, stored once (ADR-2032 S3a, migration 20261222201947_github_mirror), under",
+      "the owner whose hook spoke for its delivery, null for an event of before (ADR-2032 S3b, migration",
+      "20261223224127_github_mirror_owner)"
     ],
     "append_only": [
       "an event of a pull request is stored once and never changed: a second hook's copy is nothing (E-66, ADR-2032",

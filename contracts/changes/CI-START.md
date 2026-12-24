@@ -1,0 +1,38 @@
+# CI-START – The start of heavy checks as a platform action
+
+Additive contract changes (ADR-027 section 3) of the start of heavy checks ([pull-request-records.md](../../docs/platform/pull-request-records.md), "The comments end").
+A member with write rights starts the checks of `.agent/ci.json` of the current head of an open pull request through the Agent API, as the comment `/agent-ci run <head sha> [<check> ...]` starts them (ADR-889).
+It works the same in the web, a local agent and the hosted orchestrator.
+Everything belongs to the switch `ci_start_action` of `src/agent_hub/features.json`, off: while it is off the four routes answer `404 not_found` like an unknown path, the agent tool's `pr ci-start` and `pr ci-starts` end as `hub_refused` `ci_start_action_off` before any other request, the web shows no control, and the comment command is the only way, as before.
+The comment command is unchanged in either state.
+
+An older client never names a new route or field.
+An older hub has none of them: the runner reads `404` as switched off and asks again after five minutes; an older runner answers the controller's new operations `unknown_op`, and the controller then reads no starts.
+New refusals reach only a request that names a new route.
+They use existing codes (`400 request_invalid`, `403 forbidden`, `403 mode_needs_instruction`, `404 not_found`, `409 conflict` with the `detail.reason` values `not_open`, `not_the_head` and `duplicate` of the comment command and the merge requests, `review1_missing` of the review rule, and for the device's end `ended`, `expired`, `not_open` and `not_the_head`).
+A start names checks, light or heavy, as the comment command does (ADR-889 section 2 point 5); the controller refuses one only with `unknown_check`, and the hub decides from the pull request it keeps whether the start's head is still the open pull request's head (the derived states `not_open`, `not_the_head` and `expired`, read without rewriting the row).
+
+## Endpoints (`api/INDEX.json`, owner `CI-START`)
+
+| Endpoint | Name | Right |
+|---|---|---|
+| `GET /v1/workgroups/{wg}/ci-starts` | `workgroup-ci-starts` | wg:read |
+| `POST /v1/workgroups/{wg}/ci-starts` | `workgroup-ci-starts-post` | wg:write |
+| `GET /v1/device/ci-starts` | `device-ci-starts` | device:wg |
+| `POST /v1/device/ci-starts/{start}` | `device-ci-start-post` | device:wg |
+
+- `api/workgroup-ci-starts.request.json` / `.response.json`: query `repo`, `number`, `before` → `{starts, cut}`, a page of at most 20 `ci_start`, newest first, the next page before the last start.
+- `api/workgroup-ci-starts-post.request.json` / `.response.json`: `{repo, number, head_sha, checks}` (0 to 20 names) → `ci_start`.
+- `api/device-ci-starts.request.json` / `.response.json`: → `{starts, cut}`, at most 20 open starts of the device's workgroups whose head is current, oldest first (one line of the runner's socket).
+- `api/device-ci-start-post.request.json` / `.response.json`: `{outcome, reason}` → `{state}`.
+- `api/config.response.json`: `features.ci_start_action`.
+- `enums/ui-views.json`: the pattern `/github/:owner/:repo/pull/:number/ci-starts/:wg` of the view type `other`, the full list of the starts of one pull request in one workgroup (the hub serves the page as a route of `SPA_ROUTES`).
+- Fixtures: `valid` and `invalid` of every new request and response.
+
+## Audit
+
+- New audit action `pr.ci_start` (`{event, state, reason, checks}`: `requested`, `refused` (result `denied`, a refusal of the hub) or `taken` / `refused` by the device; `checks` the number of names, never a name or the repository) and the reads `read.workgroup.ci_starts` and `read.device.ci_starts`, each with fixtures.
+
+## Storage
+
+- New table `hub.ci_start` (migration `20261223180000_ci_start`), its row history kept per workgroup, in the workgroup's backup; the hub deletes no row.

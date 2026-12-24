@@ -11,7 +11,6 @@ change. Red on the old state: nothing continued a session that stopped early
 
 from __future__ import annotations
 
-import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +21,7 @@ import jsonschema
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
+from pydantic import ValidationError
 
 from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -36,7 +36,9 @@ from agent_hub.errors import HubError, busy
 from agent_hub.http.routing import served_routes
 from agent_hub.notices import early_stop
 from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.outbox import bodies
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.movedtarget.test_movedtarget import NUMBER, REPO, _mode, _operation, _pull, _session, _turn
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
@@ -51,8 +53,9 @@ SEQ = [0]
 
 @pytest.fixture(autouse=True)
 def _first_pass() -> None:
-    """Every test starts the job at the first case (the cursor is the process's own)."""
+    """Every test starts the job at the first case with an empty note (both are the process's own)."""
     jobs._after[0] = store.FIRST
+    jobs._noted.clear()
 
 
 def _now(ops: Ops) -> datetime:
@@ -210,6 +213,25 @@ def test_with_the_switch_off_nothing_is_decided_listed_served_or_named(ops: Ops)
     for switches, value in ((OFF, OMIT), (ON, rule.VERSION)):
         request = SimpleNamespace(config=SimpleNamespace(features=switches))
         assert device_state.provide(cast(StateRequest, request)) == {device_state.FIELD: value}
+
+
+@switched_off
+def test_with_the_switch_off_a_session_that_kept_its_rule_still_reports_and_the_case_is_stored(ops: Ops) -> None:
+    """#2335, Review 2 of #2310 finding 10: a session the runner started with the rule keeps it until its next start,
+    also when the switch goes off, and still reports its early stops; the hub with the switch off still stores such a
+    case with its turn (the outbox handler has no switch) and decides and lists nothing."""
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    SEQ[0] = ops.outbox.position() + 1
+    detail = {"rule": rule.VERSION, "cause": "open", "at": format_time(now - timedelta(minutes=1)), "turn": 3}
+    item = ops.outbox.audit(SEQ[0], "session.stopped_early", detail, session_id=session)
+    assert ops.outbox.statuses(item) == [(SEQ[0], "ok", None)]
+    rows = ops.desk.rows("SELECT event, turn FROM hub.early_stop_event WHERE session_id = %s", session)
+    assert rows == [("found", 3)]
+    assert _decide(ops, _now(ops), OFF) == {}
+    assert _events(ops, session) == [("found", None, None)]
+    assert _notices(ops) == []
 
 
 def test_the_harness_rules_name_the_handed_line_and_the_bound_as_built() -> None:
@@ -556,6 +578,143 @@ def test_a_report_is_bound_to_its_own_turn_end_once(ops: Ops) -> None:
     assert _decide(ops, now) == {}
 
 
+def test_two_idle_transitions_of_the_same_millisecond_bind_no_case(ops: Ops) -> None:
+    """#2310, Review 2 of #2194 finding 3: the runner stamps a page of journal records within one millisecond, so two
+    turn ends of a session can carry the same device time; a report of that time names neither alone and stores no
+    case (fail closed), instead of binding to the newer one."""
+    now = _now(ops)
+    _task, session = ops.session()
+    ended = now - timedelta(minutes=4)
+    _session(ops, session, "working", now - timedelta(minutes=5))
+    _session(ops, session, "idle", ended)
+    _session(ops, session, "working", ended, "platform_prompt")
+    _session(ops, session, "idle", ended)  # the next turn's end, stamped within the same millisecond
+    assert _report(ops, session, ended) == [(SEQ[0], "ok", None)]
+    assert _events(ops, session) == []
+    assert _decide(ops, now) == {}
+
+
+def test_a_replay_after_a_second_idle_transition_of_the_same_millisecond_binds_nothing_new(ops: Ops) -> None:
+    """The report came while its turn end was the only one of its time and stored its case; a second turn end of the
+    same millisecond follows, and the report is replayed: the replay binds nothing - neither a second case nor the
+    newer turn end."""
+    now = _now(ops)
+    _task, session = ops.session()
+    ended = now - timedelta(minutes=4)
+    _session(ops, session, "working", now - timedelta(minutes=5))
+    _session(ops, session, "idle", ended)
+    assert _report(ops, session, ended) == [(SEQ[0], "ok", None)]
+    [(seq,)] = ops.desk.rows("SELECT turn_seq FROM hub.early_stop_event WHERE session_id = %s", session)
+    _session(ops, session, "working", ended, "platform_prompt")
+    _session(ops, session, "idle", ended)
+    assert _report(ops, session, ended) == [(SEQ[0], "ok", None)]
+    assert ops.desk.rows("SELECT event, turn_seq FROM hub.early_stop_event WHERE session_id = %s", session) == [
+        ("found", seq)
+    ]
+
+
+def test_a_replay_whose_turn_end_left_the_window_binds_no_newer_turn_end_of_the_same_millisecond(ops: Ops) -> None:
+    """#2335, Review 2 of #2310 finding 3: the `idle` transitions 2 and 4 share a millisecond, and the session's newest
+    transition is 67, so 2 lies outside the newest `TURN_SCAN_LIMIT` transitions and 4 inside. A replay of the report
+    of 2 names neither alone: the ambiguity is judged over every `idle` transition of that time, not only over the
+    newest, so the replay stores no case and never binds to 4."""
+    now = _now(ops)
+    _task, session = ops.session()
+    ended = now - timedelta(minutes=90)
+    _session(ops, session, "working", ended - timedelta(minutes=1))
+    _session(ops, session, "idle", ended)
+    assert _report(ops, session, ended) == [(SEQ[0], "ok", None)]
+    [(seq,)] = ops.desk.rows("SELECT turn_seq FROM hub.early_stop_event WHERE session_id = %s", session)
+    assert seq == 2
+    _session(ops, session, "working", ended, "platform_prompt")
+    _session(ops, session, "idle", ended)  # transition 4, stamped within the same millisecond as 2
+    for index in range(31):  # transitions 5 to 66
+        _turn(ops, session, ended + timedelta(minutes=1 + 2 * index))
+    _session(ops, session, "working", ended + timedelta(minutes=70))  # transition 67, the newest
+    [(newest,)] = ops.desk.rows("SELECT max(seq) FROM hub.session_transition WHERE session_id = %s", session)
+    assert newest == store.TURN_SCAN_LIMIT + 3
+    assert _report(ops, session, ended) == [(SEQ[0], "ok", None)]  # the replay under a fresh outbox sequence
+    rows = ops.desk.rows("SELECT event, turn_seq FROM hub.early_stop_event WHERE session_id = %s", session)
+    assert rows == [("found", 2)]
+
+
+def test_the_runners_turn_is_stored_and_listed_with_the_continuation(ops: Ops) -> None:
+    """#2310, Review 2 of #2194 finding 1: the report names the runner's number of its turn (`turn`); the hub stores it
+    with the case, keeps it off every other event and lists it with the continuation, so the runner hands it only at
+    exactly that turn. The audit keeps the detail as sent."""
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    SEQ[0] = ops.outbox.position() + 1
+    detail = {"rule": rule.VERSION, "cause": "open", "at": format_time(now - timedelta(minutes=1)), "turn": 7}
+    item = ops.outbox.audit(SEQ[0], "session.stopped_early", detail, session_id=session)
+    assert ops.outbox.statuses(item) == [(SEQ[0], "ok", None)]
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    rows = ops.desk.rows("SELECT event, turn FROM hub.early_stop_event WHERE session_id = %s ORDER BY at, id", session)
+    assert sorted(rows) == [("found", 7), ("ordered", None)]
+    [notice] = _notices(ops)
+    assert notice["turn"] == 7
+    assert [row[3] for row in audit_rows(ops.desk, "session.stopped_early")][-1] == detail
+
+
+def test_a_report_of_a_stored_turn_end_with_another_turn_number_changes_nothing(ops: Ops) -> None:
+    """#2335, Review 2 of #2310 finding 12: a second report of a turn end whose case is stored, naming another turn
+    number, stores no second case and leaves the first case's turn as it was (one case per turn end,
+    `early_stop_event_turn`); the item itself is taken (`ok`)."""
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    detail = {"rule": rule.VERSION, "cause": "open", "at": format_time(now - timedelta(minutes=1)), "turn": 7}
+    for turn in (7, 8):
+        SEQ[0] = ops.outbox.position() + 1
+        item = ops.outbox.audit(SEQ[0], "session.stopped_early", {**detail, "turn": turn}, session_id=session)
+        assert ops.outbox.statuses(item) == [(SEQ[0], "ok", None)]
+    rows = ops.desk.rows("SELECT event, turn FROM hub.early_stop_event WHERE session_id = %s", session)
+    assert rows == [("found", 7)]
+
+
+@pytest.mark.parametrize("turn", [0, -1, 2**31, "7", 1.5])
+def test_a_report_with_a_turn_out_of_form_never_reaches_a_case(ops: Ops, turn: Any) -> None:
+    """The outbox contract refuses a turn out of its form (the hub's detail schema names the same,
+    `agent_hub.audit.detail_schemas`), as for an unknown kind."""
+    assert rule.VERSION in rule.VERSIONS
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    seq = ops.outbox.position() + 1
+    detail = {"rule": rule.VERSION, "cause": "question", "at": format_time(now - timedelta(minutes=1)), "turn": turn}
+    item = ops.outbox.audit(seq, "session.stopped_early", detail, session_id=session)
+    with pytest.raises(jsonschema.ValidationError):
+        ops.outbox.statuses(item)
+    assert _events(ops, session) == []
+
+
+def test_the_hubs_model_takes_a_turn_absent_or_named_never_null() -> None:
+    """`bodies.StoppedEarly` (#2310, Review 1): `turn` may be left out (a runner before #2310) or name a turn, never be
+    `null` (`bodies._absent_not_null`): the hub's own model refuses what the outbox contract has no form for."""
+    base = {"rule": rule.VERSION, "cause": "open", "at": "2026-12-23T12:00:00.000Z"}
+    assert bodies.StoppedEarly.model_validate(base).turn is None
+    assert bodies.StoppedEarly.model_validate({**base, "turn": 7}).turn == 7
+    with pytest.raises(ValidationError):
+        bodies.StoppedEarly.model_validate({**base, "turn": None})
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_report_of_an_earlier_version_of_the_rule_is_still_taken(ops: Ops, version: int) -> None:
+    """A released hub may have sent version 1 before #2310 raised it, and version 2 before #2335 raised it: a guest
+    that still holds one of them reports a case the hub stores (`rule.VERSIONS`)."""
+    assert rule.VERSION == 3
+    assert frozenset({1, 2, 3}) == rule.VERSIONS
+    now = _now(ops)
+    _task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2))
+    seq = ops.outbox.position() + 1
+    detail = {"rule": version, "cause": "question", "at": format_time(now - timedelta(minutes=1))}
+    item = ops.outbox.audit(seq, "session.stopped_early", detail, session_id=session)
+    assert ops.outbox.statuses(item) == [(seq, "ok", None)]
+    assert _events(ops, session) == [("found", None, None)]
+
+
 def test_a_report_of_a_turn_end_beyond_the_newest_transitions_is_no_case(ops: Ops) -> None:
     """`store.TURN_SCAN_LIMIT`: a report reaches the hub right after its own transition, so a turn end further back
     than the session's newest `TURN_SCAN_LIMIT` transitions is a report so late that newer turns ended since - it
@@ -585,28 +744,27 @@ def test_a_report_of_a_rule_version_the_hub_never_wrote_is_refused(ops: Ops, ver
     assert _events(ops, session) == []
 
 
-def test_two_decisions_of_one_session_run_one_after_the_other(ops: Ops) -> None:
-    """Review 2 at 60f3a92: the bound is counted under the session's transaction lock, so a second decider of a case
-    of the same session waits for the first one's commit and counts its continuation (`store.SESSION_LOCK`)."""
+def test_a_decision_never_waits_for_the_session_s_lock_and_a_later_pass_decides_it_once(ops: Ops) -> None:
+    """Review 2 at 60f3a92 and ADR-2194 point 17: the bound is counted under the session's transaction lock
+    (`store.SESSION_LOCK`), which a decision only tries, so no statement waits for it (the 100 ms bound of every hub
+    statement). While another decision of the session holds it, a decision returns at once without reading or writing
+    (`Decided.locked`), and the job's pass neither decides nor counts the case; once the lock is free, the next pass
+    decides it exactly once. Two decisions of one session never count its continuations at the same time."""
     _task, session, _ended = _case(ops)
     now = _now(ops)
     with transaction(ops.hub.pool) as connection:
         [case] = [found for found in store.undecided(connection, now, 100)[0] if str(found.session_id) == session]
-    decided: list[str | None] = []
-
-    def decide() -> None:
-        with transaction(ops.hub.pool) as connection:
-            decided.append(store.decide(connection, case, now).event)
-
-    with transaction(ops.hub.pool) as holder:
+    with transaction(ops.hub.pool) as holder:  # another decision of the session holds its lock
         holder.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.SESSION_LOCK, session))
-        waiting = threading.Thread(target=decide)
-        waiting.start()
-        waiting.join(0.5)
-        assert waiting.is_alive()  # the decision waits for the session's lock
-        assert decided == []
-    waiting.join(10)
-    assert decided == [store.ORDERED]
+        with transaction(ops.hub.pool) as connection:
+            assert store.decide(connection, case, now) == store.Decided(None, locked=True)
+        assert _decide(ops, now) == {}  # neither decided nor failed: the case stays undecided
+        assert [row[0] for row in _events(ops, session)] == ["found"]
+    assert jobs._after[0] == store.FIRST
+    assert list(jobs._noted) == [case.id]  # the next pass reads the case first (ADR-2194 point 18)
+    assert _decide(ops, now) == {"ordered": 1}
+    assert _decide(ops, now) == {}  # decided exactly once
+    assert [row[0] for row in _events(ops, session)] == ["found", "ordered"]
 
 
 def test_a_continuation_that_changed_nothing_ends_the_row(ops: Ops) -> None:
@@ -785,6 +943,109 @@ def test_a_pass_takes_at_most_its_limit_and_the_next_goes_on_after_it(
     assert _decide(ops, now) == {"ordered": 1}
     assert _decide(ops, now) == {}  # every case is decided; the cursor is back at the first case
     assert jobs._after[0] == store.FIRST
+
+
+def _locked(
+    monkeypatch: pytest.MonkeyPatch, sessions: set[str], *, once: bool = False, tried: list[str] | None = None
+) -> set[str]:
+    """`store.decide` answers `Decided.locked` for the cases of `sessions` - as while another decision of the
+    session holds its lock, without holding one, so no hub statement waits (the 100 ms bound) - and decides the
+    others; with `once` a session leaves `sessions` at its first skip, and `tried` collects the session of every
+    case tried. `sessions` is returned: a test empties it to free the lock."""
+    original = store.decide
+
+    def decide(connection: Any, case: store.Case, now: datetime) -> store.Decided:
+        if tried is not None:
+            tried.append(str(case.session_id))
+        if str(case.session_id) not in sessions:
+            return original(connection, case, now)
+        if once:
+            sessions.discard(str(case.session_id))
+        return store.Decided(None, locked=True)
+
+    monkeypatch.setattr(store, "decide", decide)
+    return sessions
+
+
+def _found(ops: Ops, session: str) -> tuple[UUID, datetime]:
+    """The ID and the stored time of the session's case."""
+    [(case, at)] = ops.desk.rows(
+        "SELECT id, at FROM hub.early_stop_event WHERE session_id = %s AND event = 'found'", session
+    )
+    return UUID(str(case)), at
+
+
+def test_a_case_a_full_pass_skipped_is_decided_first_by_the_very_next_pass(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2335 at 217e299, point 1 (ADR-2194 point 18): a pass that reached its limit with newer
+    cases leaves its cursor after its last case, past a case it skipped as locked; the job notes that case, and
+    the very next pass decides it first, before the cases of its scan, within the same limit."""
+    monkeypatch.setattr(jobs, "DECIDE_LIMIT", 2)
+    sessions = [_case(ops)[1] for _ in range(4)]
+    now = _now(ops) + timedelta(minutes=1)
+    _locked(monkeypatch, {sessions[0]}, once=True)
+    assert _decide(ops, now) == {"ordered": 1}  # the first case skipped, the second decided
+    last, last_at = _found(ops, sessions[1])
+    assert jobs._after[0] == (last_at, last)  # a full pass: the scan goes on after its last case
+    assert list(jobs._noted) == [_found(ops, sessions[0])[0]]
+    assert _decide(ops, now) == {"ordered": 2}  # the noted case, then one case of the scan
+    assert [row[0] for row in _events(ops, sessions[0])] == ["found", "ordered"]
+    assert [row[0] for row in _events(ops, sessions[2])] == ["found", "ordered"]
+    assert [row[0] for row in _events(ops, sessions[3])] == ["found"]  # the limit of the pass held
+    assert jobs._noted == {}
+
+
+def test_a_skipped_case_is_decided_by_the_next_pass_also_once_the_window_passed_it(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2335 at 217e299, point 1: a case skipped at the edge of `store.SCAN_WINDOW` is outside the
+    window at the next pass's time, so that pass's scan no longer reads it; the job's note still has it decided,
+    once."""
+    _task, session, _ended = _case(ops)
+    case, at = _found(ops, session)
+    edge = at + store.SCAN_WINDOW - timedelta(seconds=1)
+    _locked(monkeypatch, {session}, once=True)
+    assert _decide(ops, edge) == {}  # inside the window, skipped
+    assert list(jobs._noted) == [case]
+    later = at + store.SCAN_WINDOW + timedelta(minutes=1)
+    with transaction(ops.hub.pool) as connection:
+        assert case not in [found.id for found in store.undecided(connection, later, 100)[0]]  # out of the scan
+    assert sum(_decide(ops, later).values()) == 1
+    assert [row[0] for row in _events(ops, session)].count("found") == 1
+    assert len(_events(ops, session)) == 2  # one decision, `final` or `ordered`
+    assert jobs._noted == {}
+    assert _decide(ops, later) == {}
+
+
+def test_the_note_is_bounded_keeps_a_case_locked_again_and_drops_one_decided_meanwhile(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2335 at 217e299, point 1: the note holds at most `jobs.NOTED_MAX` cases; a case skipped while
+    it is full is left to the scan, a noted case skipped again stays noted, a noted case the scan returns as well
+    is tried once in the pass, and a noted case decided meanwhile leaves the note."""
+    monkeypatch.setattr(jobs, "NOTED_MAX", 1)
+    sessions = [_case(ops)[1] for _ in range(2)]
+    now = _now(ops) + timedelta(minutes=1)
+    tried: list[str] = []
+    locked = _locked(monkeypatch, set(sessions), tried=tried)
+    assert _decide(ops, now) == {}
+    first = _found(ops, sessions[0])[0]
+    assert list(jobs._noted) == [first]  # the second skipped case found the note full
+    assert _decide(ops, now) == {}  # both locked again
+    assert tried == [sessions[0], sessions[1], sessions[0], sessions[1]]  # the noted case first, each once a pass
+    assert list(jobs._noted) == [first]
+    locked.discard(sessions[0])
+    with transaction(ops.hub.pool) as connection:  # another pass of the hub decides the noted case meanwhile
+        [case] = store.noted(connection, [first])
+        assert store.decide(connection, case, now).event == store.ORDERED
+    with transaction(ops.hub.pool) as connection:
+        assert store.noted(connection, [first]) == []
+    locked.clear()
+    assert _decide(ops, now) == {"ordered": 1}  # the second case, by the scan
+    assert jobs._noted == {}
+    assert [row[0] for row in _events(ops, sessions[0])] == ["found", "ordered"]
+    assert [row[0] for row in _events(ops, sessions[1])] == ["found", "ordered"]
 
 
 def test_a_hub_without_switches_decides_nothing(ops: Ops) -> None:

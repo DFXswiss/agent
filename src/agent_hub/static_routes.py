@@ -79,6 +79,15 @@ SPA_ROUTES = (
     "/o/{org}/settings/issue-types/all",
     "/o/{org}/settings/resolutions",
     "/o/{org}/settings/resolutions/all",
+    # the automation rules (ADR-906 section 8, WM-15a): the organization's page and its full list, the page of a rule
+    # and the full list of its runs, and a topic's view "Automation" - a child route of the topic shell
+    # (`web/src/ui/screens/automation/topic-views.ts`) - with its full list, a route of its own
+    "/o/{org}/settings/automation",
+    "/o/{org}/settings/automation/all",
+    "/o/{org}/settings/automation/rules/{rule}",
+    "/o/{org}/settings/automation/rules/{rule}/runs",
+    "/o/{org}/topics/{topic}/automation",
+    "/o/{org}/topics/{topic}/automation/all",
     "/o/{org}/s/{session}",
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",
@@ -175,6 +184,9 @@ SPA_ROUTES = (
     # the GitHub-shaped deep link of one pull request (PR-DEEP-LINK): the path of its address on github.com
     "/github/{owner}/{repo}/pull/{number}",
     "/github/{owner}/{repo}/pull/{number}/all",
+    # every start of checks of that pull request in one workgroup, the sub-page of its section "Heavy checks"
+    # (docs/platform/pull-request-records.md, "The comments end")
+    "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}",
     # the approval page of a production deploy request (ADR-849 section 7), the link the people of a target receive
     "/deploy/{target}/{request}",
     # its sub-page of every approval key of the person (calm pages C3 and C4)

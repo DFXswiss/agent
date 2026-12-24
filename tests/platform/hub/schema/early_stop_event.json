@@ -14,7 +14,8 @@
     ["reason", "text"],
     ["answers", "integer"],
     ["device_id", "uuid"],
-    ["at", "timestamp with time zone"]
+    ["at", "timestamp with time zone"],
+    ["turn", "bigint"]
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
@@ -31,7 +32,8 @@
     "turn_at": {"time": "now"},
     "turn_seq": 1,
     "device_id": {"uuid": "new"},
-    "at": {"time": "now"}
+    "at": {"time": "now"},
+    "turn": 3
   },
   "indexes": [
     "(case_id) WHERE (event = ANY (ARRAY['final'::text, 'ordered'::text]))",
@@ -45,7 +47,8 @@
   ],
   "notes": {
     "columns": [
-      "the cases of the early-stop check, append-only (#2194, migration 20261223084500_early_stop_event)"
+      "the cases of the early-stop check, append-only (#2194, migration 20261223084500_early_stop_event); turn, the",
+      "runner's number of the reported turn of a found row, last (#2310, migration 20261223165531_early_stop_turn)"
     ],
     "append_only": [
       "every step of a case of the early-stop check (#2194, migration 20261223084500_early_stop_event)"

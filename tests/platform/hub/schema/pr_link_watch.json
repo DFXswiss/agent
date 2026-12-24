@@ -20,6 +20,9 @@
     ["text_mark", "text"]
   ],
   "primary_key": ["wg_id", "epoch", "tag"],
+  "indexes": [
+    "(wg_id, epoch, tag COLLATE \"C\") WHERE ((repo_id IS NOT NULL) AND (state <> 'merged'::text))"
+  ],
   "plaintext_allowed": [
     "repo_id"
   ],
@@ -34,6 +37,9 @@
     ],
     "primary_key": [
       "ADR-608"
+    ],
+    "indexes": [
+      "the candidates of `watch.reader_ended` (ADR-608 amendment of 2026-12-22), migration 20261222225014_pr_link_watch_reader"
     ],
     "plaintext_allowed": [
       "the core repository of a watched link's pull request, a row ID of `core_repo`, kept only for a core repository",

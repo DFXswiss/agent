@@ -13,6 +13,10 @@
   a case `superseded`, `agent_hub.earlystop.store.decide`). The text is the hub's (`agent_hub.earlystop.texts`),
   `prompt_id` derived from the case and the session
   (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over is the same prompt and the guest takes it once.
+  `turn` names the reported turn in the runner's count of the session's turns (`session.stopped_early {turn}`,
+  #2310): the device hands the continuation only while, under the session's delivery lock, that turn is still the
+  session's newest, so a turn of a person that began and ended between this listing and the hand-over - also text
+  typed into the pane - leaves it `held`. A case an older runner reported names no turn, and the field is left out.
 - `outcome`: `delivered` appends the case's `delivered` row once (the unique index `early_stop_event_delivered`) with
   its audit row `session.early_stop` (step `delivered`, the device as actor); a repeated report is answered from a
   read and writes nothing (ADR-1191), and the global audit lock of the write is waited for at most `LOCK_WAIT_MS` (a
@@ -46,8 +50,8 @@ LIST_WINDOW = moved_target.LIST_WINDOW
 """How old an ordered continuation the devices are still listed, the moved-target answers' window of the same job: one
 that waited longer is stale."""
 _LISTED = (
-    "SELECT o.case_id, s.id, o.cause FROM hub.session s"
-    " CROSS JOIN LATERAL (SELECT e.case_id, f.cause, e.at FROM hub.early_stop_event e"
+    "SELECT o.case_id, s.id, o.cause, o.turn FROM hub.session s"
+    " CROSS JOIN LATERAL (SELECT e.case_id, f.cause, f.turn, e.at FROM hub.early_stop_event e"
     " JOIN hub.early_stop_event f ON f.id = e.case_id AND f.device_id = %(device)s"
     " WHERE e.session_id = s.id AND e.event = 'ordered' AND e.at > %(since)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = e.case_id AND d.event = 'delivered')"
@@ -106,8 +110,9 @@ def listed(connection: Any, device: UUID, limit: int, now: datetime, switches: S
             "text": texts.text(str(cause)),
             "line": LINE,
             "covers": [str(case)],
+            **({} if turn is None else {"turn": int(turn)}),  # the reported turn (#2310), none from an older runner
         }
-        for case, session, cause in connection.execute(_LISTED, params).fetchall()
+        for case, session, cause, turn in connection.execute(_LISTED, params).fetchall()
     ]
 
 

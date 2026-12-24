@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner ignores subscriptions.admin_private and refuses an order of an admin's private organization on a subscription of an organization its owner is an admin of"}

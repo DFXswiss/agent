@@ -152,6 +152,90 @@ def test_the_branches_the_device_tests_reach_only_with_long_texts_agree() -> Non
         )
 
 
+PAGE = "https://agent.example.org/github/DFXswiss/agent/pull/2279"
+PAGE_BODIES = [
+    f"{PAGE}\n\nEN:\nOne.",
+    f"{PAGE}\r\n\r\nEN:\r\nOne.",
+    f"{PAGE}\nEN:\nOne.",
+    f"{PAGE} \n\nEN:\nOne sentence.\nTwo sentences.",
+    PAGE,
+    f"{PAGE}\n",
+    f"{PAGE}\n{PAGE}\n\nEN:\nOne.",
+    f"EN:\n{PAGE}",
+    f"x {PAGE}\n\nEN:\nOne.",
+    f"{PAGE}0x\n\nEN:\nOne.",
+    "http://localhost:8788/github/o/r/pull/1\n\nEN:\nOne.",
+    "https://agent.example.org/github/o/r/pull/0\n\nEN:\nOne.",
+    "https://agent.example.org/github/o/pull/1\n\nEN:\nOne.",
+    f"{PAGE}\n\nEN:\nOne.\n\n## Production impact\n\n- Running processes: none - no process changes here at all.\n",
+]
+"""Pull request texts with and without the page line first (PR-2279, ADR-702 amendment of 2026-12-23)."""
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("body", PAGE_BODIES)
+def test_the_page_line_is_judged_alike_by_both_copies(body: str, on: bool) -> None:
+    """Both copies skip exactly the same first line while the switch is on (`page_line`), none while it is off, and
+    judge the rest alike: summary, sections and the whole text."""
+    rule = text_rules.repo_rule((ROOT / "CONTRIBUTING.md").read_text("utf-8"), "CONTRIBUTING.md")
+    assert rule is not None
+    hub_rule = as_hub({"__rule__": dataclasses.asdict(rule)})
+    assert text.unlinked(body) == text_rules.unlinked(body)
+    assert text.PAGE_LINE.pattern == text_rules.PAGE_LINE.pattern
+    for found_rule, hub_found in ((rule, hub_rule), (text_rules.TEAM, text.TEAM)):
+        assert plain(text.summary(body, hub_found, pull=True, page_line=on)) == plain(
+            text_rules.summary(body, found_rule, pull=True, page_line=on)
+        )
+        assert plain(text.summary(body, hub_found, page_line=on)) == plain(
+            text_rules.summary(body, found_rule, page_line=on)
+        )
+        for markdown_only in (False, True):
+            assert plain(text.required(body, hub_found, markdown_only=markdown_only, page_line=on)) == plain(
+                text_rules.required(body, found_rule, markdown_only=markdown_only, page_line=on)
+            )
+            assert plain(
+                text.pull_request(TITLE, body, hub_found, markdown_only=markdown_only, release=False, page_line=on)
+            ) == plain(
+                text_rules.pull_request(
+                    TITLE, body, found_rule, markdown_only=markdown_only, release=False, page_line=on
+                )
+            )
+
+
+@pytest.mark.parametrize("judged", [text_rules.pull_request, "hub"])
+def test_the_page_line_stands_before_the_summary_and_counts_for_no_limit_only_while_the_switch_is_on(
+    judged: Any,
+) -> None:
+    """The amended rule (CONTRIBUTING.md "Pull request text"), in both copies: with the switch on (`page_line`) a text
+    with the line first keeps the rule exactly as it keeps it without; any other first line, or the line further
+    down, is judged as before; with the switch off - also the default, a state not known - the line is judged like any
+    other line, as before the change."""
+    found = as_hub_call if judged == "hub" else judged
+    rule = text_rules.repo_rule((ROOT / "CONTRIBUTING.md").read_text("utf-8"), "CONTRIBUTING.md")
+    assert rule is not None
+
+    def codes(body: str, **on: bool) -> set[str]:
+        return {item[0] for item in plain(found(TITLE, body, rule, markdown_only=False, release=False, **on))}
+
+    assert codes(GOOD) == codes(GOOD, page_line=True) == set()
+    assert codes(f"{PAGE}\n\n{GOOD}", page_line=True) == set()
+    assert codes(f"{PAGE}\r\n{GOOD}", page_line=True) == set()
+    longer = GOOD.replace("EN:\n", "EN:\nOne.\nTwo.\nThree.\nFour.\n", 1)
+    assert codes(f"{PAGE}\n\n{longer}", page_line=True) == {"summary_too_long"}
+    assert "summary_labels" in codes(f"See {PAGE}\n\n{GOOD}", page_line=True)
+    # the switch off: the line is the summary's first line, so the labels come too late, as before
+    assert "summary_labels" in codes(f"{PAGE}\n\n{GOOD}")
+    assert "summary_labels" in codes(f"{PAGE}\n\n{GOOD}", page_line=False)
+    assert text_rules.unlinked(f"{PAGE}\nrest") == "rest"
+    assert text_rules.unlinked(f"rest\n{PAGE}") == f"rest\n{PAGE}"
+    assert text_rules.unlinked("") == ""
+
+
+def as_hub_call(title: str, body: str, rule: Any, **kwargs: Any) -> list[Any]:
+    """`text.pull_request` with the device's rule turned into the hub's."""
+    return text.pull_request(title, body, as_hub({"__rule__": dataclasses.asdict(rule)}), **kwargs)
+
+
 def test_the_codes_the_message_and_the_constants_agree() -> None:
     assert text.CODES == text_rules.CODES
     for name in ("MESSAGE_LIMIT", "SECTION_LIMIT", "LABEL_LIMIT", "NONE_REASON", "MANY_FILES", "EN", "DE"):

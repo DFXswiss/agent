@@ -10,14 +10,16 @@ export const COVERS = ['route:/subscriptions/limits/:subscription', 'list:subscr
 const FIRST = 'Volume subscription 01';
 
 test('route:/subscriptions/limits/:subscription', async ({ volume }, info) => {
-  // the full list, searched for the subscription: the levels that hold its line stand open while a search is set
+  // the full list, searched for the subscription: the levels that hold its line stand open while a search is set; the
+  // search is typed, as it never stands in the address of a subscription page (review of pull request 2260)
   await openView(volume, info, {
     id: 'route:/subscriptions/all',
-    path: `/subscriptions/all#q=${encodeURIComponent(FIRST)}`,
+    path: '/subscriptions/all',
     ready: (page) => page.getByTestId('subscriptions.sections'),
     primary: (page) => page.getByTestId('subscriptions.all.sort'),
   });
   const page = volume.page;
+  await page.getByTestId('calm.filter.search').fill(FIRST);
   const account = page.getByTestId('subscriptions.account').filter({ hasText: FIRST }).first();
   await account.getByTestId('subscriptions.account.toggle').click({ timeout: 60_000 });
   const path = await account.getByTestId('subscriptions.account.limits').getAttribute('href');

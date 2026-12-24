@@ -34,6 +34,7 @@ from starlette.routing import BaseRoute
 
 from agent_hub import __version__, signals, static_routes
 from agent_hub.auth.keys import KeyResolver, check_resolvers
+from agent_hub.automerge import review_columns
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import open_served_pool
@@ -127,6 +128,9 @@ def _configure_registries(config: HubConfig) -> None:
     session_rows.bind(config.features)
     # the device of a workgroup's booked Mac is the scheduler's preference only while the switch is on (ADR-1106)
     scheduler_load.bind(config.features)
+    # auto-merge's decision takes the reviews of the review columns only while `records_decide` is on (its report path
+    # has no switches at hand)
+    review_columns.bind(config.features)
     # an open to-do keeps a task open only while the switch `task_todos` is on (pull-request-records.md)
     completion.bind(config.features)
     # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)

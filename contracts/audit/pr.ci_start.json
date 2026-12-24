@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.ci_start.json",
+  "title": "audit detail pr.ci_start",
+  "description": "detail of audit rows with action pr.ci_start: one step of a start of heavy checks (docs/platform/pull-request-records.md, \"The comments end\"): requested (a person's start stored, target_kind ci_start), refused (the hub refused a person's start, result denied, target_kind workgroup, with the reason not_open, not_the_head, review1_missing or duplicate), taken or refused by the CI controller of a device (actor_kind device, the controller's reason unknown_check); state is the start's state after the step, checks the number of named checks (0: every heavy check). No repository, branch or check name in the audit: the start names them. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "event": {
+      "type": "string",
+      "enum": [
+        "requested",
+        "refused",
+        "taken"
+      ]
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "open",
+        "taken",
+        "refused"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "not_open",
+            "not_the_head",
+            "review1_missing",
+            "duplicate",
+            "unknown_check"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "checks": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20
+    }
+  },
+  "required": [
+    "event",
+    "state",
+    "reason",
+    "checks"
+  ],
+  "additionalProperties": false
+}

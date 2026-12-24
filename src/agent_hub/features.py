@@ -158,6 +158,13 @@ OPEN_PULL_GUARD = "open_pull_guard"
 the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull
 request waits for a named person (its label `waits-for:<login>`), and the device hands the hub's notice of the kind
 `pull`. Off, the job orders nothing and no notice of the kind is listed. No route is behind it."""
+PULL_PAGE_LINK = "pull_page_link"
+"""The address of a pull request's page as the first line of its text (PR-2279, `docs/platform/pull-request-records.md`
+"The link at the top of the pull request text"): on, the registration of a `github.create_pull_request` or of a
+`github.update_pull_request` that changes the text answers the address without its number for a coordinated repository
+(`agent_hub.operations.pullpage`), which the device puts first in the text it writes; the hub's job `pulls.page_link`
+puts it first in a text opened or edited on GitHub itself (PR-2319, `agent_hub.pulls.page_link`). Off, the registration
+answers nothing of it, and the job notes and writes nothing. No route is behind it."""
 PULL_SUPERVISION = "pull_supervision"
 """The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
 `supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the
@@ -277,6 +284,15 @@ route `PUT /v1/github-identities/{id}/head-read-installation`, the verification 
 `dfx_app.verify` and its use by the job `centralbuilds.loop`. Off, the route does not exist, nothing of it is read or
 verified and every head read goes through the organization's chosen installation as before; a stored authorization
 stays stored and is used by nothing."""
+ADMIN_PRIVATE_ACCESSES = "admin_private_accesses"
+"""An admin's private organization uses the accesses of the organizations its owner is an active admin of (ADR-1907,
+`agent_hub.subscriptions.shared.admin_orgs`): a session of a private organization whose owner is its only active user
+member is placed on every subscription the one rule releases for those organizations, the operator's pool they are
+granted included, with the same limits and judged by the same figures of the hold by urgency; its use of such a record
+is kept in `hub.subscription_usage`; the private organization's own views (its quotas, its figure) follow; the device
+state names `subscriptions.admin_private` true, so the runner and the central relay admit such an order through their
+own verified logs (`agent_runner.model.hosted.admin_orgs`). Off, nothing of it applies: every statement runs as before,
+the device state does not name the field and the runner and the relay check as before. No route is behind it."""
 PULLS_ONE_PAGE = "pulls_one_page"
 """The one complete page "Pull Requests" of an organization (ADR-1516 section 9, the owner's order of 2026-12-21): in
 the web client `/o/:org/pulls` shows every view of the open pull requests and the workgroup pages lead there, and the
@@ -295,9 +311,15 @@ GITHUB_DELIVERY_LEDGER = "github_delivery_ledger"
 """The ledger of GitHub's deliveries (ADR-2032 package S1, W3 of ADR-1937, `agent_hub.deliveryledger`): the job
 `deliveryledger.compare` compares the list of deliveries of every App webhook the hub may list with the stored
 deliveries every 30 seconds and writes `hub.gh_hook_health` and `hub.gh_delivery_gap`, and the route
-`GET /v1/platform/github-mirror` shows them; it asks GitHub for nothing again (the redelivery is S1c's), so its
-activation beyond the development hub follows S1c (plan section 8, S1). Off, the job sends nothing and writes nothing,
-and the route does not exist; the rows written while it was on stay stored."""
+`GET /v1/platform/github-mirror` shows them; by itself it asks GitHub for nothing again - the redelivery is the switch
+`github_delivery_redelivery` (S1c). Off, the job sends nothing and writes nothing, and the route does not exist; the
+rows written while it was on stay stored."""
+GITHUB_DELIVERY_REDELIVERY = "github_delivery_redelivery"
+"""The redelivery of the deliveries the ledger found missing (ADR-2032 package S1c, `agent_hub.deliveryledger.ledger`,
+step 5): while `github_delivery_ledger` is on too, each pass of the job `deliveryledger.compare` asks GitHub to send a
+missing delivery again (`POST /app/hook/deliveries/{id}/attempts`), bounded per pass, per hour and per gap, and records
+each ask in `hub.gh_redelivery`. Off, the job asks nothing, as in S1a, and a gap closes `stored` only through a
+person's redelivery or `expired` after GitHub's three days; the gaps' due times stay stored. No route is behind it."""
 PLACEMENT_FREE_FIGURE = "placement_free_figure"
 """The placement goes by the free figure of the devices (ADR-2020 D-2020-15, package ML-22, KONZEPT E-71 as changed on
 2026-12-22, `agent_hub.scheduler.load.free_placement`): among devices of equal occupancy the one with the higher
@@ -362,6 +384,18 @@ them with the pull reader's tables and counts each difference by cause, and the 
 `GET /v1/platform/github-mirror` (its field `mirror`). Nothing reads the mirror's facts yet, and no route is behind it.
 Off, both jobs read and write nothing, and neither the textfile nor the route names the mirror; the rows written while
 it was on stay, and the projector goes on from its position when it is on again."""
+GITHUB_MIRROR_CHECKS_MODEL = "github_mirror_checks_model"
+"""A head's check runs, statuses and workflow runs in the mirror (ADR-2032 package S4, `agent_hub.ghmirror.checks`):
+with `github_mirror` on, the job `ghmirror.project` also projects the stored deliveries `check_run`, `status` and
+`workflow_run` into the mirror, bound to the owner whose hook spoke for each (ADR-2032 S3b), which a consumer on the hub
+reads for one owner through `agent_hub.ghmirror.ci.head_checks`; no route is behind it. Off, these events are skipped
+as before, `head_checks` answers `unknown`, and the rows written while it was on stay; a rebuild of the mirror
+(`agent-hub ghmirror rebuild`) projects the deliveries stored while it was off."""
+GITHUB_OWNER_MAP = "github_owner_map"
+"""The mapping of a GitHub owner to a platform organization (ADR-2032 S3b, `agent_hub.ghmirror.owners`): on, an admin of
+an organization asks for an owner (`PUT /v1/orgs/{org}/github-owners/{owner}`), a platform operator confirms it
+(`POST /v1/platform/github-owners/{owner}/confirm`) and either ends it (`DELETE /v1/orgs/{org}/github-owners/{owner}`).
+Off, the three routes answer `404 not_found`; the rows stay. Nothing reads the mapping yet."""
 PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
 """The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
 `agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every covered link -
@@ -382,9 +416,18 @@ round takes until then instead of reading the pull request at GitHub. Off, the a
 those of before and every device reads as before."""
 PULL_RECORDS = "pull_records"
 """Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
-extended `review.verdict` stores a review record beside the comment and the page shows the reviews. The tables
-`hub.pull_record` and `hub.pull_finding` and the storage of `agent_hub.records.store` exist; nothing calls it yet, no
-route and no operation is behind the switch, and off nothing reads or writes them."""
+extended `review.verdict` stores a review record beside the comment and the page shows the reviews. On, check H3f of
+the registration takes `review_record` (`agent_hub.operations.review_records`), check H3g takes `local_ci_record` of a
+local CI report's comment (`agent_hub.operations.local_ci_records`), `GET
+/v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds `counts` and `head_records`, and the routes of
+`agent_hub.records.routes` exist; nothing compares a review comment with a record. Off, the field is ignored, the routes
+answer as unknown ones and nothing reads or writes the records."""
+PULL_RECORDS_LOCAL_CI = "pull_records_local_ci"
+"""The record of kind `local_ci` (docs/platform/pull-request-records.md, "The local CI record"), the switch of its kind:
+check H3g stores the local CI record of a report only while `pull_records` and this switch are on
+(`agent_hub.operations.local_ci_records.taken`), and the record alone counts - the report's comment is not posted and
+its readers read the record (`agent_hub.records.device_local_ci`) - only while `records_decide` is on as well. With
+this switch off the local CI report is exactly as before, whatever the other switches say."""
 TASK_TODOS = "task_todos"
 """The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
 `hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`. Behind
@@ -395,12 +438,72 @@ condition of a finished task - an open to-do holds `task.complete` and the hub's
 finishes as before; nothing reads or writes the to-dos."""
 FINDING_CLASSES = "finding_classes"
 """The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
-classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
-condition. Nothing is behind the switch yet; off, the merge condition and the reviews are as before."""
+classes of finding"; ADR-2294): the review prompts of the coordinator's jobs and the record the hub posts
+(`agent_hub.coordinator.texts.CLASSES_PROMPT`), the to-dos of a review record for the task responsible for the pull
+request (`agent_hub.records.review.store_review`), and the merge condition of the executor's assessment and of the
+stored decision (rule `merge_blockers`: the merge blockers of the review records at exactly the assessed head sum to
+zero, `agent_hub.mergepolicy.engine.HEAD_BLOCKERS`, and are unknown while that head has no review record, which holds
+the merge); `REVIEW.md` states both states. Off, the merge condition, the prompts and the records are as before."""
 RECORDS_DECIDE = "records_decide"
-"""The record decides (docs/platform/pull-request-records.md, "Order of the work"): the hub takes reviews from records
-only and the light checks start on the record. Nothing is behind the switch yet; off, the hub reads reviews from
-comments as before."""
+"""The record decides (docs/platform/pull-request-records.md, "Order of the work"). One line for the hub, as every
+switch; it acts per repository, only on a repository whose Ready, CI and merge the hub decides: a listed coordinated
+core repository (`hub.core_repo.coordinated`, an entry of `core_repos.json`), the scope of the hub's flow
+(`agent_hub.prflow`) and of the stored decision (`agent_hub.evaluation.decide`). Every other repository keeps its
+comments. On, the review facts of such a pull request (the rows of `hub.core_review` and the review columns of
+`hub.core_pull`) come from review records only: the reader parses no review comment into them
+(`agent_hub.pulls.store.Context.records_decide`), and the transaction that stores a review record writes them
+(`agent_hub.records.store.decide_review`) and, for a Review 1 without a merge blocker, records the dispatch of the
+head's light checks as an intent of the hub's flow (`agent_hub.prflow.jobs.plan_record` and `record_planned`, called
+by `decide_review`, while `hub_pr_orchestration` is on). Every assessment by the kept facts takes Review 1 and Review 2
+from the review columns, not from the comments the facts were built from (`agent_hub.automerge.review_columns`): the
+flow's passes (`prflow.facts`), the stored decision (`evaluation.decide`, recomputed by the job's next cycle, which
+assesses every open pull request of such a repository anyway), the merge executor's assessor (`mergepolicy.engine`)
+and auto-merge's decision of a task link (`automerge.store` through `hubfacts.facts_of`); only a review of exactly the
+head counts, and only while a review record of that head carries it (a comment without a record counts for nothing,
+rows of comments parsed before stay as history), and no Review 2 is waived for a merge (ADR-1153). The claim of the
+one review comment of a head (ADR-1145) is not written for a pull request of such a repository: the uniqueness of the
+review record takes its place (`agent_hub.operations.reviews.claim`). The workflow that listens for the comment stays.
+Never turn it on before the registration of review records (the operation that stores them and calls `decide_review`)
+is merged: until then no record is written, while the reader already stops parsing review comments and the claim
+stops, so no review would count. Off, every path is as before: the comments decide."""
+PULL_RECORDS_CLOSING = "pull_records_closing"
+"""The start of the kind `closing` (docs/platform/pull-request-records.md, "Closing and notice records";
+`agent_hub.records.hub_records`): with `pull_records` on as well, the coordinator's step that orders the closing job
+stores the hub's closing record, and with `records_decide` on too nobody posts the closing comment (the job names
+`agent_hub.coordinator.texts.RECORDED_CLOSING`). Off, no closing record is stored and the closing comment is as
+before, whatever the other switches say."""
+PULL_RECORDS_NOTICE = "pull_records_notice"
+"""The start of the kind `notice` (docs/platform/pull-request-records.md, "Closing and notice records";
+`agent_hub.records.hub_records`): with `pull_records` on as well, the guard of open pull requests stores a notice
+record with each order and person-wait count, and check H3h takes a session's `notice_record`
+(`agent_hub.operations.notice_records`); with `records_decide` on too the guard's notice asks for the parameter `notice`
+instead of a comment (`agent_hub.notices.pull`). Off, no notice record is stored, H3h ignores the field, and every
+notice is as before, whatever the other switches say."""
+PULL_RECORDS_RELEASE = "pull_records_release"
+"""The release record of a pull request (docs/platform/pull-request-records.md, "How a release is recorded"), the switch
+of its kind beside `pull_records`: while both are on, check H3f (release) of the registration of a `github.comment`
+takes `release_record` (`agent_hub.operations.release_records`) and the device state names `limits.release_record`
+true; while `records_decide` is on as well, the record alone counts and the comment is not posted. Either off, the field
+is ignored and the comment is posted exactly as before."""
+PULL_RECORDS_VISUAL_REVIEW = "pull_records_visual_review"
+"""The kind of record `visual_review` (docs/platform/pull-request-records.md, "The visual review as a record"), the
+visual review of screenshot baselines of ADR-1525: while it and `pull_records` are on, check H3f stores the record
+of a `review.verdict` with `visual_record` (`agent_hub.operations.review_records`); while it and `records_decide` are
+on, the record alone counts - the answer says `decides`, a visual review comment of a listed coordinated core
+repository is refused (`visual_recorded`), and the facts build adds the carry of the records (`visual_carry.on`). With
+it off, or with the other switch off, that part is exactly as before: the facts are ignored, the comment is posted and
+the carry reads the comments."""
+PULL_RECORDS_ALL_REPOSITORIES = "pull_records_all_repositories"
+"""The records of the pull requests outside the core repositories (docs/platform/pull-request-records.md, "Order of the
+work", last step; `agent_hub.records.outside`). It acts only while `pull_records` is on as well. On, the hub names
+`all_repositories` in `GET /v1/device/core-repos`, so a device names a pull request it creates, pushes to or rebases
+with its head in the clear also outside the core repositories, and the hub keeps it as a row of `hub.pull_record_pull`
+(`POST /v1/device/pr-involvement`); check H3f of a `review.verdict` stores the review record of such a pull request
+against that row (`agent_hub.operations.review_records`), without a comparison with a comment; the record routes and
+`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos` serve such a pull request. A repository the hub lists only for
+the overview (`hub.core_repo.coordinated` false) keeps its review comments (`not_core`). Off, a pull request outside the
+core repositories behaves exactly as before: its review stays a comment, the device names nothing more and the routes
+answer `404` for it."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -411,6 +514,27 @@ it on. The continuation of an early stop of a main session (`agent_hub.earlystop
 `earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
 `question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
 writes nothing and no notice of the kind is listed: every question is passed and every turn end left as before."""
+CI_START_ACTION = "ci_start_action"
+"""The start of the heavy checks of a pull request head as a platform action (docs/platform/pull-request-records.md,
+"The comments end"; `agent_hub.cistart`): on, a member with write rights asks the hub with
+`POST /v1/workgroups/{wg}/ci-starts` (the web's control on the pull request page, `agent-platform pr ci-start` of a
+local agent and of the hosted orchestrator), and the CI controller takes each start once through
+`GET /v1/device/ci-starts` and `POST /v1/device/ci-starts/{start}`. Off, the routes do not exist (`404`), the CLI
+refuses with `ci_start_action_off`, the web shows no control, and the comment `/agent-ci run <head sha> [<check> ...]`
+is the only way, as before. On, the CI controller ends the comment command: the device's read of the starts tells it
+that the hub offers them (`action`), and a new command is handled and starts nothing (`Controller.comments_end`)."""
+GUEST_HUB_LINK = "guest_hub_link"
+"""The guest of a work VM speaks to the hub itself (ML-06 of docs/platform/runner-host-inventory.md, first part;
+ADR-2020 D-2020-7 and D-2020-9, contracts/changes/ML-06.md, `agent_hub.guestlink`): the routes
+`POST /v1/device/guest-links` (a device asks for a link of a work VM it started and gets a single-use enrollment code,
+valid for minutes), `GET /v1/device/guest-links` (the state of the device's recent links),
+`POST /v1/device/guest-links/end` (the device deleted the VM: its links end), `POST /v1/guest/enroll` (the VM signs in
+once with the code and its own new key) and `POST /v1/guest/health` (the VM's signed health report).
+A device that reads a link `live` takes it as the VM's answer instead of asking the VM through `limactl shell`, between
+its own asks as far apart as the hub's `own_ask_max_s` of the same answer allows. The device state names `guest_links`
+true to a platform device while the switch is on
+(`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
+section is absent: a device calls none of them and asks every work VM itself as before; the table stays."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -438,6 +562,7 @@ FEATURES = (
     COORDINATOR_CHECK_TRIAGE,
     COORDINATOR_LIGHT_ON_PUSH,
     OPEN_PULL_GUARD,
+    PULL_PAGE_LINK,
     PULL_SUPERVISION,
     TESTS_IN_RUN_VM,
     WORK_VM_ONE_CORE,
@@ -454,6 +579,7 @@ FEATURES = (
     ORG_SUBSCRIPTIONS,
     FLEET_DEVICE_HARDWARE,
     HEAD_READ_INSTALLATION,
+    ADMIN_PRIVATE_ACCESSES,
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULL_DECISION_READ,
@@ -467,15 +593,26 @@ FEATURES = (
     WORK_VM_ANYWHERE,
     GITHUB_HOOK_KINDS,
     GITHUB_WRITE_ECHO,
+    GITHUB_DELIVERY_REDELIVERY,
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
     HUB_PULL_FACTS,
     ROUNDS_FROM_HUB,
     PULL_RECORDS,
+    PULL_RECORDS_LOCAL_CI,
     TASK_TODOS,
     FINDING_CLASSES,
     RECORDS_DECIDE,
+    PULL_RECORDS_CLOSING,
+    PULL_RECORDS_NOTICE,
+    PULL_RECORDS_RELEASE,
+    PULL_RECORDS_VISUAL_REVIEW,
+    PULL_RECORDS_ALL_REPOSITORIES,
     WORK_THROUGH,
+    GITHUB_MIRROR_CHECKS_MODEL,
+    CI_START_ACTION,
+    GITHUB_OWNER_MAP,
+    GUEST_HUB_LINK,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

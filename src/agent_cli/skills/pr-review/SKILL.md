@@ -153,6 +153,19 @@ by a sentence in the pull request.
 An existing element whose job is different
 is not a substitute, and the review names the element and its job.
 
+## Finding classes
+
+While the hub's switch `finding_classes` is off, every finding of a stage is a defect as the sections above say.
+While it is on, the hub's review jobs name it in their prompt, and the review works as `REVIEW.md` ("Three classes of finding") states:
+- It reads the to-do list of the task first (`task.todo_list`); what stands there as open is known and is not reported again.
+- It checks every to-do the pull request claims as done; one that is not done is a finding of the class `task_todo`.
+- It gives every finding one class: `merge_blocker` with exactly one harm (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `task_todo`, or `hint`.
+- Where a reviewer cannot decide between `merge_blocker` and `task_todo`, the harms `security`, `data` and `money` decide for the merge blocker and every other case for the to-do.
+- A missing test is a `task_todo`, never a merge blocker of its own.
+- A defect from before the pull request that it neither touches nor worsens is reported once and becomes a task of its own, not a finding of this pull request.
+- Only merge blockers gate the stage and count as `defects`; in the machine block of a second-run comment `merge_blockers`, the same count, takes the place of `blocks_merge` ([Review completion](../../../../docs/a38.md#review-completion)).
+- A reduced review of a later head (`agent a38 review-scope --classes`) does the same for the difference it reviews.
+
 ## Verdicts
 
 - `approved` → close the matching checklist key with evidence.

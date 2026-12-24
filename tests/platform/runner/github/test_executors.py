@@ -403,6 +403,33 @@ def test_create_pull_request_opens_a_draft_or_returns_the_existing_one(store_dsn
     with_env(store_dsn, github, body)
 
 
+PAGE_PREFIX = f"https://agent.example.org/github/{REPO}/pull/"
+
+
+def test_create_pull_request_with_the_hubs_page_address_writes_it_first_and_reads_nothing_after(
+    store_dsn: str, github: GitHub
+) -> None:
+    """PR-2279 with ADR-2032 pull request B: the second write with the page address first is the one extra request of a
+    creation, and its own answer is the result - no read after it; without the hub's answer the creation is as above."""
+
+    async def body(env: Env) -> None:
+        params = {"repo": REPO, "head": "topic", "base": "main", "title": "Topic", "body": "Text.", "draft": True}
+        created = await execute(env, "github.create_pull_request", params, checked={"pull_page": PAGE_PREFIX})
+        number = created["number"]
+        assert created["url"] == f"https://github.example/{REPO}/pull/{number}"
+        assert github.journal() == [
+            f"GET /repos/{REPO}/pulls?head=octo-org%3Atopic&base=main&state=open",
+            f"POST /repos/{REPO}/pulls",
+            f"PATCH /repos/{REPO}/pulls/{number}",
+        ]
+        sent = [r["body"] for r in github.double.journal.records() if r["method"] == "PATCH"]
+        assert sent == [{"body": f"{PAGE_PREFIX}{number}\n\nText."}]
+        stored = next(p for p in github.repo()["pulls"] if p["number"] == number)
+        assert stored["body"] == f"{PAGE_PREFIX}{number}\n\nText."
+
+    with_env(store_dsn, github, body)
+
+
 def test_create_pull_request_answers_a_pull_request_opened_meanwhile(store_dsn: str) -> None:
     lists: list[list[Any]] = [[], [{"number": 7, "html_url": "https://github.com/o/r/pull/7", "id": 70, "draft": True}]]
 
@@ -585,6 +612,24 @@ def test_comment_posts_once_and_unknown_numbers_are_not_found(store_dsn: str, gi
         assert github.journal() == [f"POST /repos/{REPO}/issues/1/comments"]
         assert [c["body"] for c in github.repo()["comments"]][-1] == "Done."
         assert (await fails(env, "github.comment", {"repo": REPO, "number": 42, "body": "x"})).code == "not_found"
+
+    with_env(store_dsn, github, body)
+
+
+def test_a_report_whose_record_alone_counts_is_not_posted(store_dsn: str, github: GitHub) -> None:
+    """Pull request records, switch `records_decide`: the hub stored the local CI record and answered `post: false`
+    (`local_ci_record.alone`), so nothing is checked or posted and the result says so without a comment."""
+
+    async def body(env: Env) -> None:
+        checked = {"local_ci_record": {"accepted": True, "post": False}}
+        params = {"repo": REPO, "number": 1, "body": "Local CI report."}
+        result = await execute(env, "github.comment", params, checked=checked)
+        assert result == {"local_ci_record": {"accepted": True, "posted": False}}
+        assert github.journal() == []
+        # any other answer of the hub posts the comment
+        posted = await execute(env, "github.comment", params, checked={"local_ci_record": {"accepted": True}})
+        assert posted["url"].startswith(f"https://github.example/{REPO}/pull/1#issuecomment-")
+        assert github.journal() == [f"POST /repos/{REPO}/issues/1/comments"]
 
     with_env(store_dsn, github, body)
 

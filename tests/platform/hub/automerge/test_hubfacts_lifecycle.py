@@ -12,6 +12,7 @@ decision."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -19,7 +20,9 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub import features
+from agent_hub.automerge import hubfacts, review_columns, visual_carry
+from agent_hub.automerge import store as automerge_store
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import OFF
@@ -31,6 +34,7 @@ from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import report
+from tests.platform.hub.tasks.support import audit_rows
 
 HEAD = "a" * 40
 """The head of the link's pull request as the reader stored it (`support.core`)."""
@@ -70,7 +74,8 @@ class Scene:
             if isinstance(found, Exception):
                 raise found
             assert isinstance(found, hubfacts.Built), found
-            return found
+            # with the mark the hub's build adds while the switch `records_decide` is on (`review_columns.mark`)
+            return replace(found, facts={**found.facts, **review_columns.mark()})
 
         monkeypatch.setattr(pull_reader.Reader, "_reconcile_due", nothing)
         monkeypatch.setattr(pull_reader.Reader, "_read_queue", nothing)
@@ -129,6 +134,170 @@ def test_a_reader_pass_builds_keeps_and_the_decision_orders_on_the_kept_facts(sc
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None), found
     scene.run()
     assert len(scene.built) == 1  # fresh: nothing due
+
+
+REVIEWED = (
+    "UPDATE hub.core_pull SET review1_result = 'no_defect', review1_on_head = true, review2_result = 'no_defect',"
+    " review2_on_head = true WHERE repo_id = %s"
+)
+"""The review columns of a clean Review 1 and Review 2 of the head, as review records set them (no change of the
+facts' freshness: the row's `read_at` stays)."""
+RECORDS = (
+    "WITH p AS (SELECT org_id, repo_id, number, head_sha FROM hub.core_pull WHERE repo_id = %s),"
+    " r AS (INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+    " run, passes, models, blockers, todos, hints) SELECT gen_random_uuid(), p.org_id, gen_random_uuid(), p.repo_id,"
+    " p.number, 'review', p.head_sha, gen_random_uuid(), gen_random_uuid(), now(), k.run, 1, ARRAY['model-one'], 0,"
+    " 0, 0 FROM p CROSS JOIN (VALUES (1::smallint), (2::smallint)) k(run)"
+    " RETURNING id, org_id, repo_id, number, head_sha, run)"
+    " INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, model,"
+    " model_read, author, at, read_at, blocks_merge) SELECT gen_random_uuid(), r.org_id, r.repo_id, r.number, r.id,"
+    " r.run, r.head_sha, 'no_defect', 0, CASE WHEN r.run = 2 THEN 'model-one' END, true, 'dev-one', now(), now(),"
+    " CASE WHEN r.run = 2 THEN false END FROM r"
+)
+"""The review records of a clean Review 1 and Review 2 of the head with their review rows, as
+`records.store.decide_review` writes them: only with them does a run of the review columns count while the switch is
+on (`review_columns.COLUMNS`). Written before the build, whose kept facts are then fresh."""
+
+
+@pytest.mark.parametrize(
+    ("records", "commented", "recorded", "reason"),
+    [
+        (False, True, None, "executor_unavailable"),  # off: the comments the build parsed decide, as before
+        (False, False, RECORDS, "review1"),  # off: the review columns decide nothing
+        (True, True, None, "review1"),  # on: a comment without a record counts for nothing
+        (True, False, RECORDS, "executor_unavailable"),  # on: the record decides without a comment
+        # on: columns the reader counted from comments before the switch, without a record of the head, count for
+        # nothing (Review 2 of #2296, defect 1)
+        (True, True, "", "review1"),
+    ],
+    ids=["off-comment", "off-record", "on-comment", "on-record", "on-columns-without-record"],
+)
+def test_with_records_the_links_decision_takes_the_reviews_of_the_review_columns(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, records: bool, commented: bool, recorded: str | None, reason: str
+) -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, "The record decides"): auto-merge's decision of a
+    task link (`automerge.store._decided`) takes Review 1 and Review 2 of a pull request of a listed coordinated
+    repository from its review columns (`hubfacts.facts_of` with `records`, `review_columns`) while a record of the
+    head carries them, never from the comments the kept facts were built from; off, everything is as before.
+    `recorded`: None writes no review columns, else the columns and this statement (empty: no record). The pass keeps
+    the facts as a build of the switch's state keeps them (`Scene`, `review_columns.mark`)."""
+    monkeypatch.setattr(review_columns, "_BOUND", [records])
+    facts = BUILT if commented else {**BUILT, "review1": "missing", "review2": "missing"}
+    if recorded is not None:
+        scene.desk.execute(REVIEWED, str(scene.repo.id))
+        if recorded:
+            scene.desk.execute(recorded, str(scene.repo.id))
+    scene.run(built(facts))
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", reason, None), found
+
+
+def test_with_records_facts_a_build_without_the_switch_kept_wait_for_the_next_build(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`hubfacts.kept_many` with the switch on (`review_columns.comment_decided`): facts a build of the switch off kept
+    (without its mark), with no draft hold beside a Review 1 a comment gave, are not fresh even beside the records of
+    the head - the link waits for the facts of the next build (`not_read_yet`)."""
+    scene.desk.execute(REVIEWED, str(scene.repo.id))
+    scene.desk.execute(RECORDS, str(scene.repo.id))
+    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    scene.run(built(BUILT))
+    [(kept,)] = scene.desk.rows("SELECT facts FROM hub.core_pull_facts WHERE repo_id = %s", str(scene.repo.id))
+    assert review_columns.BUILT not in kept
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "not_read_yet", None), found
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        "UPDATE hub.core_repo SET coordinated = false WHERE id = %s",
+        "UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %s",
+    ],
+    ids=["overview-only", "unlisted"],
+)
+def test_with_records_no_build_runs_for_a_repository_out_of_scope(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    """D4 of Review 1 at 3ff319f8: the facts build applies the switch (the class owed to the records, the hold kept with
+    its time, the mark) only where the decision takes the records, because a pass builds only the pull requests of a
+    listed, coordinated repository (`hubfacts.due`, the expression of `Kept.in_scope`): out of scope nothing is built
+    with the switch on, so no build of the switch replaces what the comments decided there."""
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    scene.desk.execute(scope, str(scene.repo.id))
+    scene.run(built())
+    assert scene.built == []
+    assert scene.desk.rows("SELECT 1 FROM hub.core_pull_facts WHERE repo_id = %s", str(scene.repo.id)) == []
+
+
+@pytest.mark.parametrize("records", [False, True], ids=["off", "on"])
+def test_with_records_no_start_of_the_ci_gate_is_ordered(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, records: bool
+) -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, the inventory entry of auto-merge's start of the
+    gate): a head with a clean Review 1 and no run of a required light workflow. Off, the hub orders the device to start
+    the CI gate once per head, as before (`test_decision`); on, it orders none and spends nothing of the head
+    (`dispatched` stays empty, no audit `dispatched`): the gate reads the Review 1 comment and would start nothing, and
+    the hub's flow starts the light checks on the Review 1 record (`agent_hub.prflow.plan.record_dispatch`)."""
+    monkeypatch.setattr(review_columns, "_BOUND", [records])
+    scene.desk.execute(REVIEWED, str(scene.repo.id))
+    scene.desk.execute(RECORDS, str(scene.repo.id))
+    scene.run(built({**BUILT, "checks": "pending", "light_missing": True}))
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "checks", None), found
+    if records:
+        assert found["dispatch"] is None
+    else:
+        assert found["dispatch"]["workflow"] == "ci-after-review-1.yml"
+    [(dispatched,)] = scene.desk.rows("SELECT dispatched FROM hub.auto_merge_state")
+    assert (dispatched is None) is records
+    events = [row[3]["event"] for row in audit_rows(scene.desk, automerge_store.AUDIT)]
+    assert ("dispatched" in events) is not records
+
+
+VISUAL = (
+    "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+    " visual_base_sha, visual_result, visual_defects, visual_files, visual_digest) SELECT gen_random_uuid(), org_id,"
+    " gen_random_uuid(), repo_id, number, 'visual_review', head_sha, gen_random_uuid(), gen_random_uuid(), now(),"
+    " repeat('b', 40), 'approved', 0, 2, repeat('e', 64) FROM hub.core_pull WHERE repo_id = %s"
+)
+"""A visual review record of the head against the reviewed head `b...b`, as `records.store.insert_visual` writes it."""
+
+
+@pytest.mark.parametrize(
+    ("decide", "kind", "carried"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+    ids=["both-on", "kind-off", "decide-off"],
+)
+def test_the_pass_gives_the_build_the_visual_records_of_its_head_only_while_both_switches_are_on(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, decide: bool, kind: bool, carried: bool
+) -> None:
+    """`hubfacts.build_due` (docs/platform/pull-request-records.md, "The visual review as a record"): while
+    `records_decide` and `pull_records_visual_review` are on it reads the visual records of the due heads in one
+    statement (`records.store.visual_of_heads`) and gives each build those of its head (`visual_carry.with_carry`),
+    whose fact the kept row holds; with either off the build gets none."""
+    monkeypatch.setattr(review_columns, "_BOUND", [decide])
+    switches = frozenset({features.PULL_RECORDS_VISUAL_REVIEW}) if kind else frozenset()
+    scene.context.config = SimpleNamespace(features=features.Switches("dev", switches))
+    scene.desk.execute(VISUAL, str(scene.repo.id))
+    given: list[list[tuple[str, str]]] = []
+
+    async def build(*_args: Any, **_kwargs: Any) -> hubfacts.Built:
+        return built()
+
+    async def with_carry(_read: Any, _repo: str, _number: int, found: hubfacts.Built, records: Any) -> hubfacts.Built:
+        given.append([(record.head, record.visual.base) for record in records])
+        if not records:
+            return found
+        return replace(found, facts={**found.facts, visual_carry.KEY: [{"base": "b" * 40, "record": "r"}]})
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    monkeypatch.setattr(visual_carry, "with_carry", with_carry)
+    scene.run()
+    assert given == ([[(HEAD, "b" * 40)]] if carried else [[]])
+    [(facts,)] = scene.desk.rows("SELECT facts FROM hub.core_pull_facts WHERE repo_id = %s", str(scene.repo.id))
+    assert (visual_carry.KEY in facts) is carried
 
 
 @pytest.mark.parametrize(
@@ -316,6 +485,30 @@ def test_the_named_checks_over_the_kept_rows(checks: tuple[Any, ...], read: bool
     assert hubfacts.named_checks(("e2e",), kept) == expected
     assert hubfacts.named_checks((), kept) == "none"
     assert hubfacts.facts_of(kept, Conditions(0, ("e2e",), 0)).named_checks == expected
+
+
+@pytest.mark.parametrize(
+    ("reviews", "expected"),
+    [
+        (None, ("missing", "missing")),  # no review columns read: both missing, never the comments
+        (("no_defect", True, None, False), ("clean", "missing")),  # no one-review waiver for a merge (ADR-1153)
+        (("no_defect", True, "no_defect", True), ("clean", "clean")),
+        (("no_defect", False, "no_defect", True), ("missing", "clean")),  # a review of an older head
+        (("defects", True, "no_defect", True), ("defects", "clean")),
+    ],
+)
+def test_with_records_the_facts_take_the_review_columns(
+    reviews: tuple[Any, ...] | None, expected: tuple[str, str]
+) -> None:
+    """`hubfacts.facts_of` with `records` (the switch `records_decide`): Review 1 and Review 2 come from the kept
+    review columns and the facts key follows them; without, the facts the build parsed decide, as before."""
+    kept = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT}, True, (), reviews=reviews)
+    conditions = Conditions(0, (), 0)
+    found = hubfacts.facts_of(kept, conditions, records=True)
+    assert (found.review1, found.review2) == expected
+    before = hubfacts.facts_of(kept, conditions)
+    assert (before.review1, before.review2) == (BUILT["review1"], BUILT["review2"])
+    assert (found.facts_key == before.facts_key) is (expected == (BUILT["review1"], BUILT["review2"]))
 
 
 def test_freshness_reads_every_condition() -> None:

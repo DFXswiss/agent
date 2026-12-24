@@ -21,6 +21,15 @@
       },
       "minItems": 0,
       "maxItems": 5000
+    },
+    "own_addresses": {
+      "type": "array",
+      "description": "ADR-1892 section 6c: every subscription record of the caller, also the primary one and the login of the second agent program, with its addresses sealed for the members of the caller's organizations and the organizations where one is due (missing, cleared by a login with a new account, or under an older epoch), which the caller's client writes with PUT /v1/subscriptions/{id}/addresses; empty without an organization; absent from an older hub",
+      "items": {
+        "$ref": "objects.json#/$defs/own_subscription_address"
+      },
+      "minItems": 0,
+      "maxItems": 201
     }
   },
   "required": [

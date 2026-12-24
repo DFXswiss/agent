@@ -6,6 +6,7 @@ Amended on 2026-12-19 (section 6): orders repeat hourly, blockers are counted, a
 Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back" (sections 2 and 3): a task in the working mode `coordinator` that handed a pull request back counts as a task without the mode for it.
 Amended on 2026-12-21 (section 7): a head whose Review 2 names another model than the hub decides for its base is ordered at once, once per head, with a notice that names the model ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) decision 8).
 Amended by the ADR-1882 amendment of 2026-12-23: a head whose Review 2 names the base's `review2_model` is not ordered for it when a task of the pull request fell back to that model (`openpulls.store.review2_due`).
+Amended by the ADR-1882 second amendment of 2026-12-23: the same holds when a task of the pull request cannot start the preferred model at all, and a Review 2 due for such a pull request names the base's `review2_model` (`openpulls.store._unstartable`).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
