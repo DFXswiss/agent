@@ -108,12 +108,19 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 1. No push run of `check` on `develop`, `staging` or `main` runs the check of the launcher any more, as it runs no web part.
    The job needs no setup step for it either way: `scripts/launcher/go.sh` fetches the pinned Go itself.
 2. A feature pull request and the merge queue of `develop` keep the check in the job `check`, with the same command, as a part of the step that runs the parts side by side: its result is required there, its output has a group of its own, and a part that fails, is cancelled or never started fails the step.
-   It runs beside the platform tests as the first part of the lane that then runs the web part and the release build part, in the copy of the checkout the web parts use, so its build never appears in the checkout while the platform tests run there.
-   It never runs beside the web part: in a lane of its own at the normal priority it took the processor from the web and UI tests, and a hook of `web/tests/ui/setup.ts` ran into its 10 s (run 51547383463 on `cf1ec199`: the web part red after 68 s, the launcher check 120 s, the release build part 111 s, the platform tests 357 s).
-   First in the lane it ends early, so the guard of decision 3 gets its result within its wait.
-   It keeps the normal priority like the Vitest runs, since its Go tests bound their calls by a second or two; the platform tests step back behind both.
+   The part decides as the release build part does.
+   A dispatch on a feature branch runs the check only when the head differs from the tip of `develop` in what the check reads; otherwise the part says so in one line and passes.
+   What the check reads: `launcher/`, `scripts/launcher/`, `images/launcher/` (a Go test reads the hub roots there), `tests/platform/launcher/` (the guard of decision 3), `scripts/light_consistency.py` (it runs that guard), the `Makefile` and the workflow file.
+   It fails closed: a fetch or a comparison that does not succeed runs the check.
+   The merge queue of `develop` always runs it on the merge result, and so does a dispatch on `develop` or `main`, so no launcher change reaches `develop` unchecked.
+   When it runs, it runs in the lane beside the platform tests, after the web part and before the release build part, in the copy of the checkout the web parts use, so its build never appears in the checkout while the platform tests run there.
+   It never runs beside the web part: in a lane of its own at the normal priority it took the processor from the web and UI tests, and a hook of `web/tests/ui/setup.ts` ran into its 10 s.
+   That was run 51547383463 on `cf1ec199`: the web part red after 68 s, the launcher check 120 s, the release build part 111 s, the platform tests 357 s, and the job 402 s of its 420 s.
+   So a lane of its own repaired neither the time nor the load, and the comparison with `develop` takes the check out of every run that does not need it.
+   It keeps the normal priority, since its Go tests bound their calls by a second or two; the platform tests step back behind it.
 3. One guard of `tests/platform/launcher` reads the build of the launcher.
-   In a feature run the step names it the build of the copy and the result of the launcher part, which the guard waits for; on a push the step says that there is no launcher check, and the guard is skipped instead of fetching the Go toolchain and building inside a push run.
+   The platform tests of the job never run it: the step tells them in every run that it is skipped, so no run fetches the Go toolchain and builds inside the platform tests, and nothing waits for a build.
+   The launcher part runs that guard itself, right after the check wrote the build and on that build (`python3 -I scripts/light_consistency.py launcher`).
 4. The release head gets the check in the release suites: the job `e2e static` of `platform-web.yml` runs `make launcher-check`, and the release gate requires that job by name (`REQUIRED_JOBS`) at exactly the release head before `main`.
    The suites start by hand only, so the step costs no second of a push.
    The platform suite (`platform-runner`) runs every test of `tests/platform/launcher` on the release head as before, the guard of the built binary included.
@@ -122,15 +129,20 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 ### Consequences
 
 - The push run of `check` is again what decision 5 describes: the JSON and Markdown checks and the platform consistency tests, without the 68 to 87 s of the launcher step.
-- A launcher that is not formatted, fails `go vet` or a Go test, or does not build shows on `develop` no earlier than in the release suites on `staging`, where the release gate holds the merge into `main`; each pull request still gets the check before its merge.
+- A launcher that is not formatted, fails `go vet` or a Go test, or does not build shows on `develop` no earlier than in the release suites on `staging`, where the release gate holds the merge into `main`; each pull request still gets the check before its merge, in the merge queue and, when it changes what the check reads, in its own run.
+- A feature run that changes nothing the launcher check reads spends a fetch and a comparison on it instead of the check.
+- A feature run that does change it runs the web part, the launcher check and the release build part one after the other beside the platform tests; whether that fits the 7 minutes of the job on GitHub's runner is not measured.
 - The release suites cost 68 to 87 s more in the job `e2e static`, whose limit is 9 minutes.
-- `tests/platform/test_ci_start_rule.py` and `tests/platform/test_light_consistency.py` pin that no push runs the launcher check and that a feature run requires it.
+- `tests/platform/test_ci_start_rule.py` and `tests/platform/test_light_consistency.py` pin that no push runs the launcher check and that a feature run requires its part.
+  The first derives the compared paths from the check script, the Makefile and the launcher's Go files and runs the part in a real clone for every case: a change of each path, no such change, a fetch or a comparison that fails, the merge queue, and a dispatch on `develop`, `staging` and `main`.
   `tests/platform/test_develop_merge_gate.py` pins that a dispatch and a queue run still run it, `tests/platform/test_release_gate.py` pins the step of `e2e static`, and `tests/platform/test_ci_budget.py` pins the unchanged sums.
 
 ### Alternatives
 
 - A lane of its own for the launcher check beside the web lane: tried first, and the web and UI tests lost the processor to it (run 51547383463).
-- The launcher check after the web part, or with `nice -n 19`: its result could reach the guard of decision 3 later than that guard waits (not measured), and its Go tests bound their calls by a second or two.
+- The launcher check first in the lane, before the web part, with the guard of decision 3 waiting for its result: the web part would start later in every feature run, and the guard would depend on a wait.
+- The launcher check with `nice -n 19` beside the web part: no measurement proves that this priority is enough for the web and UI tests, and its Go tests bound their calls by a second or two.
+- The pins of the step in `tests/platform/test_ci_start_rule.py` and `tests/platform/test_light_consistency.py` among the compared paths: they describe the workflow file, which is compared, and they change with every pull request that touches another part of the job, which would run the check for nothing.
 - Run the launcher check beside the platform tests on a push as well: it needs the processor the tests use, and a push that is already near its limit gains nothing certain.
 - A job of its own for the launcher check on a push: one more automatic job, which the budget of 10 runner-minutes has no room for.
 - A higher limit of `check` on `staging` or `main`: the budget would not hold, and the owner kept it.

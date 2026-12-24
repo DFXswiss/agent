@@ -623,7 +623,9 @@ So no push run of develop, staging or main runs them: `static` runs the same Pyt
 On the release head they run in `platform-web` of the manual `release suites` on `staging`: its job `web` runs ESLint, Prettier and tsc of `web/`, its job `vitest` every Vitest file including the web consistency and UI tests, and its job `e2e static` the static checks of `e2e/platform`.
 The release gate requires all three jobs on exactly the release head before the merge into `main`.
 The check of the launcher (`make launcher-check`: format, vet, its Go tests and its darwin build) follows the same rule since the amendment of 2026-12-24 to ADR-1998.
-On feature PRs and merge groups `check` runs it as a part beside the platform tests, no push run of develop, staging or main runs it, and on the release head it runs in the job `e2e static` of `platform-web`.
+On merge groups `check` always runs it, as a part beside the platform tests and after the web checks; no push run of develop, staging or main runs it, and on the release head it runs in the job `e2e static` of `platform-web`.
+On a feature PR `check` runs it only when the head differs from develop in what the check reads: `launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml`.
+Otherwise the part says in one line that no launcher check is needed; a comparison that fails runs the check.
 A manual run of `check` on staging runs what the push run of staging runs: the JSON, Markdown and platform consistency checks, without the web parts, the release build checks and the check of the launcher.
 A person starts it for a staging head whose push run did not end green, the release gate counts it as that head's `check`, and the gate requires the jobs of `platform-web` that run the parts left out on exactly the same head.
 A manual run of `check` on develop or main still runs every part, since no gate requires the release suites on such a head.

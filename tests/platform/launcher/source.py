@@ -6,7 +6,6 @@ import os
 import re
 import struct
 import subprocess
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -40,43 +39,25 @@ def go_const(path: str, name: str) -> str:
     return match.group(1)
 
 
-CHECK_RESULT = "LAUNCHER_CHECK_RESULT"
-"""The environment variable that names the file `make launcher-check` leaves its result in when it runs beside the
-tests (the part `launcher` of the parts step of the job `check`, .github/workflows/platform-pr-check.yml, which
-names the build that part writes in `LAUNCHER_BINARY`)."""
-CHECK_WAIT = 170.0
-"""The seconds `built_binary` waits for that result: under the limit of a test (180 s, tests/platform/pytest.ini),
-and about twice what the check takes alone (68 to 87 s on GitHub's runner). The part is the first of its lane: it
-starts with the tests and has only them beside it, at a lower priority. Beside the web part as well it took 120 s
-(run 51547383463)."""
 CHECK_SKIPPED = ("LAUNCHER_CHECK", "skipped")
-"""The environment variable and its value by which the job `check` says that this run has no launcher check: a push
-runs none (ADR-1998, amendment of 2026-12-24), and the release suites run it on the release head."""
+"""The environment variable and its value by which the job `check` of platform-pr-check.yml tells its platform tests
+not to read the launcher's build. Where that job runs the launcher check (its part `launcher`: a feature head that
+changes what the check reads, the merge queue, a dispatch on develop or main), the part runs the guard of the build
+itself, right after the build (`scripts/light_consistency.py launcher`, which runs it without this variable). Where
+it runs none (a push, a dispatch on staging, a feature head that equals develop there; ADR-1998, amendment of
+2026-12-24), the release suites build and check the launcher on the release head."""
 
 
 def check_skipped() -> bool:
-    """Whether this run has no launcher check and so no build of it to read (`CHECK_SKIPPED`). A test that needs the
-    build is skipped then: building it here would fetch the Go toolchain inside a push run."""
+    """Whether the test that reads the launcher's build is skipped here (`CHECK_SKIPPED`): building it in the
+    platform tests of the job would fetch the Go toolchain and build beside every other part."""
     name, value = CHECK_SKIPPED
     return os.environ.get(name) == value
 
 
-def wait_for_check(result: Path, seconds: float) -> None:
-    """Returns once `result` is there: the launcher check beside the tests ended, so nothing writes its build any
-    more. A check that does not end in `seconds` fails the test that asked."""
-    deadline = time.monotonic() + seconds
-    while not result.is_file():
-        assert time.monotonic() < deadline, f"the launcher check left no result at {result} in {seconds:g} s"
-        time.sleep(0.2)
-
-
 def built_binary() -> Path:
-    """The darwin/arm64 build of the launcher: `make launcher-check` writes it. The job `check` runs that beside the
-    consistency tests of a feature pull request and names its result in `CHECK_RESULT`, which is waited for here, so
-    the build is read whole. Where no build is found, it is built here with the pinned toolchain."""
-    beside = os.environ.get(CHECK_RESULT)
-    if beside:
-        wait_for_check(Path(beside), CHECK_WAIT)
+    """The darwin/arm64 build of the launcher: `make launcher-check` writes it (the launcher part of the job `check`
+    runs it right before the guard that reads the build); elsewhere it is built here with the pinned toolchain."""
     path = Path(os.environ.get("LAUNCHER_BINARY", BUILD))
     if not path.is_file():
         go = subprocess.run([str(ROOT / "scripts/launcher/go.sh")], check=True, capture_output=True, text=True)

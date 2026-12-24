@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import plistlib
 import re
-import threading
-from pathlib import Path
 
 import pytest
 
@@ -65,7 +63,7 @@ def test_the_source_starts_no_program_that_asks_the_directory_service() -> None:
 
 def test_the_built_binary_imports_no_directory_function() -> None:
     if source.check_skipped():
-        pytest.skip("a push runs no launcher check (ADR-1998): the release suites build and check it")
+        pytest.skip("the launcher part of the job `check` or the release suites run this guard on their build")
     symbols = [name.removeprefix("_") for name in imported_symbols(built_binary().read_bytes())]
     assert symbols, "the binary imports nothing - no Mach-O file of the launcher"
     found = [name for name in symbols if name.startswith(DIRECTORY_FUNCTIONS)]
@@ -75,60 +73,14 @@ def test_the_built_binary_imports_no_directory_function() -> None:
         assert name in symbols, name
 
 
-def test_the_build_is_read_only_after_the_check_beside_the_tests_ended(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The job `check` runs `make launcher-check` beside these tests and names the file its result goes to: the build
-    is returned only once that file is there, so a build that is still being written is never read."""
-    result = tmp_path / "launcher.result"
-    binary = tmp_path / "agent-launcher"
-    binary.write_bytes(b"built")
-    monkeypatch.setenv(source.CHECK_RESULT, str(result))
-    monkeypatch.setenv("LAUNCHER_BINARY", str(binary))
-    ends = threading.Timer(0.5, result.write_text, args=("0 1\n",))
-    ends.start()
-    try:
-        assert built_binary() == binary
-        assert result.is_file()
-    finally:
-        ends.join()
-
-
-def test_a_check_beside_the_tests_that_never_ends_fails_the_guard(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    binary = tmp_path / "agent-launcher"
-    binary.write_bytes(b"built")
-    monkeypatch.setenv(source.CHECK_RESULT, str(tmp_path / "launcher.result"))
-    monkeypatch.setenv("LAUNCHER_BINARY", str(binary))
-    monkeypatch.setattr(source, "CHECK_WAIT", 0.3)
-    with pytest.raises(AssertionError, match="the launcher check left no result"):
-        built_binary()
-
-
-def test_without_a_check_beside_the_tests_the_build_is_read_at_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    binary = tmp_path / "agent-launcher"
-    binary.write_bytes(b"built")
-    monkeypatch.delenv(source.CHECK_RESULT, raising=False)
-    monkeypatch.setenv("LAUNCHER_BINARY", str(binary))
-    monkeypatch.setattr(source, "CHECK_WAIT", 0.0)
-    assert built_binary() == binary
-    # a result that is there already is not waited for either
-    result = tmp_path / "launcher.result"
-    result.write_text("0 1\n", encoding="utf-8")
-    monkeypatch.setenv(source.CHECK_RESULT, str(result))
-    assert built_binary() == binary
-
-
-def test_a_run_without_a_launcher_check_skips_the_guard_of_the_build(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A push run of the job `check` runs no launcher check (ADR-1998) and says so: the guard of the built binary is
-    skipped there instead of building one, which would fetch the Go toolchain. Any other value skips nothing."""
+def test_the_platform_tests_of_the_light_job_skip_the_guard_of_the_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The platform tests of the job `check` are told not to read the launcher's build (`CHECK_SKIPPED`): the guard
+    of the built binary is skipped there instead of building one, which would fetch the Go toolchain; the launcher
+    part of the job runs it on its own build. Any other value skips nothing."""
     name, value = source.CHECK_SKIPPED
     monkeypatch.setenv(name, value)
     assert source.check_skipped()
-    with pytest.raises(pytest.skip.Exception, match="a push runs no launcher check"):
+    with pytest.raises(pytest.skip.Exception, match="the launcher part of the job `check` or the release suites"):
         test_the_built_binary_imports_no_directory_function()
     for other in ("", "run", value.upper()):
         monkeypatch.setenv(name, other)
