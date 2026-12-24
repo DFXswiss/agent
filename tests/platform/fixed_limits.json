@@ -69,7 +69,9 @@
    "NOTED_MAX": "page"
   },
   "src/agent_hub/earlystop/store.py": {
+   "JOB_SCAN_LIMIT": "page",
    "MAX_CONTINUATIONS": "retry",
+   "PENDING_MAX": "time",
    "SCAN_PAGE_LIMIT": "page",
    "TURN_SCAN_LIMIT": "page"
   },
@@ -3189,6 +3191,9 @@
   },
   "src/agent_hub/subscriptions/steps.py": {
    "LIMIT 2": "integer"
+  },
+  "src/agent_hub/subscriptions/stepcourse.py": {
+   "LIMIT 2": "integer"
   }
  },
  "contracts": {
@@ -4179,7 +4184,9 @@
    "/$defs/variant/properties/subscriptions/maxItems": "open",
    "/$defs/preview/properties/lines/items/properties/held/maxItems": "answer",
    "/$defs/preview/properties/lines/items/properties/held/items/properties/subscriptions/maxItems": "answer",
-   "/properties/owner_requests/properties/subscriptions/maxItems": "answer"
+   "/properties/owner_requests/properties/subscriptions/maxItems": "answer",
+   "/properties/history_page/properties/counted/maximum": "integer",
+   "/properties/history_page/properties/total/maximum": "integer"
   },
   "contracts/api/subscriptions-usage-hours.response.json": {
    "/$defs/line/properties/tokens/maxItems": "page",

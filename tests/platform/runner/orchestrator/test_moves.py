@@ -379,7 +379,7 @@ def test_the_next_main_session_takes_over_the_parked_orchestrator_of_its_task(st
         old = await _claimed(k)
         pairing = k.guest.pairing_id
         assert await moves.step(k.env) == ["saved"]
-        await _ended(k, old)
+        await _ended(k, old, ago=40 * 3600.0)  # the starts in between failed for 40 hours
         assert await _forgotten(k) == [old]  # parked: the sweep keeps the row and its state
         new = await k.add_session(2, state="working", vm_id=OTHER_VM)
         await _reconcile(k, _restore_order(new, pairing))
@@ -482,6 +482,73 @@ def test_a_parked_orchestrator_goes_to_no_other_owner_task_or_late_session(
             assert await store.get(conn, new) is None
         if case == "expired":
             assert old not in await _forgotten(k)  # past the bound the sweep forgets the parked row
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("named", ["ended", "next"])
+def test_a_withdrawn_parked_orchestrator_loses_its_kept_state_at_once(store_dsn: str, named: str) -> None:
+    """Review 1 of #2583: the hub lists a parked pairing as revoked (its owner's revocation, a person's stop, a closed
+    task, a new pairing). The device deletes the row and the sealed state at that reconcile, not 30 days after the end
+    - also when the hub names the next session, whose restore never came. Another parked pairing stays."""
+
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await _ck(k)
+        old = await _claimed(k)
+        pairing = k.guest.pairing_id
+        assert await moves.step(k.env) == ["saved"]
+        await _ended(k, old)
+        new = await k.add_session(2, state="working")
+        other = {"session_id": old, "step": "revoked", "pairing_id": "01a22cdd-9c7d-7aaa-b550-0000000000cc"}
+        await _reconcile(k, {"orchestrators": [other]})
+        assert await moves.saved_state(k.env, old) is not None
+        item = {"session_id": old if named == "ended" else new, "step": "revoked", "pairing_id": pairing}
+        await _reconcile(k, {"orchestrators": [item]})
+        assert await moves.saved_state(k.env, old) is None
+        assert await _forgotten(k) == []
+        assert k.guest.of("end") == [(old, pairing)]
+        assert any(f"orchestrator_forgotten session_id={old}" in line for line in k.lines)
+        await _reconcile(k, {"orchestrators": [item]})  # a repeat changes nothing
+        assert k.guest.of("end") == [(old, pairing)]
+
+    run(store_dsn, body)
+
+
+def test_a_withdrawn_orchestrator_of_a_session_that_goes_on_loses_its_kept_state(store_dsn: str) -> None:
+    """While the session goes on its row ends and stays (no checkpoint is taken), but the sealed state is deleted at
+    that reconcile; the next steps keep nothing of it again. A revocation that reaches the device while the session is
+    paused waits for the resume (review 1 of #2583): no guest can be told before, and a guest never told keeps its claim
+    and refuses new keys, so the session could never be connected again."""
+
+    from agent_runner.orchestrator import work  # noqa: PLC0415
+
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await _ck(k)
+        sid = await _claimed(k)
+        pairing = k.guest.pairing_id
+        assert await moves.step(k.env) == ["saved"]
+        before = await _row(k, sid)
+        await _move(k, sid, VM, "suspended")
+        revoked = {"orchestrators": [{"session_id": sid, "step": "revoked", "pairing_id": pairing}]}
+        await _reconcile(k, revoked)
+        assert k.guest.of("end") == []
+        assert (await _row(k, sid)).state == "handed_over"
+        await _move(k, sid, VM)
+        await _reconcile(k, revoked)
+        assert k.guest.of("end") == [(sid, pairing)]
+        assert await moves.saved_state(k.env, sid) is None
+        assert (await _row(k, sid)).state == "ended"
+        await _reconcile(k, revoked)
+        assert k.guest.of("end") == [(sid, pairing)]  # once
+        assert await moves.step(k.env) == []
+        # a save that read its row just before the revocation (a VM being retired) writes nothing back
+        assert await moves.save(k.env, await _session(k, sid), before) == "withdrawn"
+        assert await moves.saved_state(k.env, sid) is None
+        # the owner connects the session anew: the guest is asked for fresh keys and they are registered
+        assert await work.run_item(k.env, work.Item(sid, "keys", None)) == "registered"
+        assert (await _row(k, sid)).state == "registered"
 
     run(store_dsn, body)
 

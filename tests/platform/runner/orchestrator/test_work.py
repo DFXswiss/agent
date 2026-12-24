@@ -423,8 +423,14 @@ def test_a_revoked_pairing_ends_the_orchestrator_in_the_vm(store_dsn: str) -> No
             await store.register(conn, sid, pairing, k.env.now())
         async with k.env.db.connection() as conn:
             await conn.execute("UPDATE runner.vm SET state = 'stopped'")
-        assert await work.run_item(k.env, item) == "ended"  # a VM that does not run is not asked
+        # a VM that does not run is not asked: the row waits until its guest can be told
+        assert await work.run_item(k.env, item) == "not_running"
         assert len(k.guest.of("end")) == 2
+        assert await k.rows("SELECT state FROM runner.orchestrator") == [("registered",)]
+        async with k.env.db.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'running'")
+        assert await work.run_item(k.env, item) == "ended"
+        assert len(k.guest.of("end")) == 3
 
     run(store_dsn, body)
 

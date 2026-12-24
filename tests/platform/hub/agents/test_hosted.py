@@ -33,6 +33,7 @@ from agent_hub.orgs import routes as org_routes
 from agent_hub.orgs.append import trust_entry
 from agent_hub.profiles import store as profiles_store
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, Profile
+from agent_hub.scheduler import load
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import apply
 from agent_hub.stream.publish import CLOSE_KEYS
@@ -462,6 +463,13 @@ def _takeovers(scene: Scene) -> list[tuple[str, dict[str, Any]]]:
     return [(str(row[2]), row[5]) for row in audits(scene, "agent.takeover")]
 
 
+def _withdrawn(scene: Scene) -> list[str]:
+    """The pairings of the scene's session its device is told to delete (`pending`, step `revoked`)."""
+    with scene.hub.pool.connection() as connection:
+        work = orchestrator.pending(connection, uuid.UUID(scene.device.id), scene.hub.clock())
+    return [item["pairing_id"] for item in work if (item["session_id"], item["step"]) == (scene.session, "revoked")]
+
+
 def test_a_suspend_keeps_the_hosted_orchestrator_and_its_own_end_parks_it(world: World, fleet: Fleet) -> None:
     """ADR-320 section 4 and the owner's decision of 2026-12-22 (ADR-940 section 7): a suspend keeps the hosted
     orchestrator; an end by itself (`stopped`, `failed`) parks it - still `active`, its claim `missing`, so no session
@@ -546,15 +554,13 @@ def test_the_next_main_session_on_the_same_device_takes_over_the_parked_orchestr
     assert len([t for t in _takeovers(scene) if t[1]["step"] == "taken"]) == 1
 
 
-@pytest.mark.parametrize(
-    "case", ["person_stop", "closed_task", "closed_after_park", "other_device", "re_paired", "revoked", "bound"]
-)
+@pytest.mark.parametrize("case", ["person_stop", "closed_task", "closed_after_park", "re_paired", "revoked", "bound"])
 def test_a_parked_orchestrator_is_never_taken_over_where_the_decision_does_not_allow_it(
     world: World, fleet: Fleet, case: str
 ) -> None:
     """The limits of the owner's decision of 2026-12-22: a session a person stopped and a closed task end the
-    orchestrator as before; the next session on another device (its state is not there) drops it; a pairing the owner
-    made anew, one the owner revoked, and one nobody took over within the bound are never taken over."""
+    orchestrator as before; a pairing the owner made anew, one the owner revoked, and one nobody took over within the
+    bound are never taken over."""
     scene = hosted_scene(world, fleet)
     agent = orchestrator_of(scene)
     if case == "person_stop":
@@ -568,10 +574,11 @@ def test_a_parked_orchestrator_is_never_taken_over_where_the_decision_does_not_a
     if case in ("person_stop", "closed_task"):
         assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
         assert _takeovers(scene) == []
+        assert _withdrawn(scene) == [str(agent.agent_id)]
         return
     assert row["state"] == "active"
-    device = world.device("platform") if case == "other_device" else None
-    nxt = _next_main(scene, device, state="working" if case == "re_paired" else "vm_ready")
+    assert _withdrawn(scene) == []  # parked: the device keeps its state
+    nxt = _next_main(scene, state="working" if case == "re_paired" else "vm_ready")
     if case == "re_paired":
         register(nxt)  # the owner opened the page and paired the new session: new keys are registered
     if case == "revoked":
@@ -600,8 +607,212 @@ def test_a_parked_orchestrator_is_never_taken_over_where_the_decision_does_not_a
     assert row["state"] == "revoked"
     assert str(row["session_id"]) == scene.session  # never bound to the new session
     steps = [detail["step"] for _agent, detail in _takeovers(scene)]
-    dropped = ("other_device", "re_paired", "closed_after_park")
+    dropped = ("re_paired", "closed_after_park")
     assert steps == (["parked", "dropped"] if case in dropped else ["parked"])
+    # the device is told to delete the state it keeps, also one that was away for longer than any bound
+    assert _withdrawn(scene) == [str(agent.agent_id)]
+    world.hub.clock.advance(3 * orchestrator.TAKEOVER_BOUND_SECONDS)
+    assert _withdrawn(scene) == [str(agent.agent_id)]
+
+
+def test_a_withdrawn_takeover_stays_listed_after_a_new_request(world: World, fleet: Fleet) -> None:
+    """The next session took the orchestrator over, but its device has not adopted it yet. The owner revokes it and asks
+    for a new one on that running session: the device is told of the revoked pairing as well as of the new keys, else
+    it would keep the parked state."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "stopped")
+    nxt = _next_main(scene)
+    transition(nxt, "working")
+    assert scene.user.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code == 200
+    world.hub.clock.advance(1)
+    assert nxt.request().status_code == 200
+    with world.hub.pool.connection() as connection:
+        work = orchestrator.pending(connection, uuid.UUID(scene.device.id), world.hub.clock())
+    assert work == [
+        {"session_id": nxt.session, "step": "revoked", "pairing_id": str(agent.agent_id)},
+        {"session_id": nxt.session, "step": "keys", "pairing_id": None},
+    ]
+
+
+def test_an_orchestrator_revoked_while_its_session_is_paused_is_listed_once_it_runs(world: World, fleet: Fleet) -> None:
+    """Review 1 of #2583: no guest can be told during a pause. The device hears of the revocation when the session runs
+    again, before the owner's new request, so the guest gives up its claim and takes new keys."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "idle")
+    transition(scene, "suspended")
+    assert scene.user.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code == 200
+    assert _withdrawn(scene) == []
+    transition(scene, "resuming")
+    assert _withdrawn(scene) == []
+    transition(scene, "working")
+    assert _withdrawn(scene) == [str(agent.agent_id)]
+    world.hub.clock.advance(1)
+    assert scene.request().status_code == 200
+    with world.hub.pool.connection() as connection:
+        work = orchestrator.pending(connection, uuid.UUID(scene.device.id), world.hub.clock())
+    assert [item["step"] for item in work] == ["revoked", "keys"]
+
+
+def test_the_list_of_withdrawn_orchestrators_is_bounded(world: World, fleet: Fleet) -> None:
+    """The device state names the newest `WITHDRAWN_LISTED` revoked pairings, oldest of them first."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "stopped")
+    assert scene.user.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code == 200
+    execute(
+        world.hub,
+        "INSERT INTO hub.agent SELECT (jsonb_populate_record(a, jsonb_build_object('id', '00000000-0000-7000-9000-'"
+        " || lpad(i::text, 12, '0'), 'gen', i + 10, 'revoked_at', a.revoked_at + make_interval(secs => i)))).*"
+        " FROM hub.agent a, generate_series(1, %s) i WHERE a.id = %s",
+        orchestrator.WITHDRAWN_LISTED,
+        agent.agent_id,
+    )
+    expected = [f"00000000-0000-7000-9000-{i:012d}" for i in range(1, orchestrator.WITHDRAWN_LISTED + 1)]
+    assert _withdrawn(scene) == expected
+
+
+def test_a_revocation_during_a_long_pause_is_listed_behind_newer_ones(world: World, fleet: Fleet) -> None:
+    """Review 1 of #2583: `WITHDRAWN_LISTED` newer revocations on the device push the paused session's pairing out of
+    the newest ones. Its guest is told all the same once the session runs, before the new request, and only once."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "idle")
+    transition(scene, "suspended")
+    assert scene.user.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code == 200
+    _task, ended = insert_session(scene.hub, scene.draft, scene.user, scene.device, state="stopped")
+    execute(
+        world.hub,
+        "INSERT INTO hub.agent SELECT (jsonb_populate_record(a, jsonb_build_object('id', '00000000-0000-7000-9000-'"
+        " || lpad(i::text, 12, '0'), 'gen', i + 10, 'session_id', %s::text,"
+        " 'revoked_at', a.revoked_at + make_interval(secs => i)))).*"
+        " FROM hub.agent a, generate_series(1, %s) i WHERE a.id = %s",
+        ended,
+        orchestrator.WITHDRAWN_LISTED,
+        agent.agent_id,
+    )
+    transition(scene, "resuming")
+    assert _withdrawn(scene) == []
+    transition(scene, "working")
+    assert _withdrawn(scene) == [str(agent.agent_id)]
+    world.hub.clock.advance(1)
+    assert scene.request().status_code == 200
+    with world.hub.pool.connection() as connection:
+        work = orchestrator.pending(connection, uuid.UUID(scene.device.id), world.hub.clock())
+    assert len(work) == orchestrator.WITHDRAWN_LISTED + 2
+    assert [(item["session_id"], item["step"]) for item in work[-2:]] == [
+        (scene.session, "revoked"),
+        (scene.session, "keys"),
+    ]
+
+
+def test_the_platform_s_failed_starts_of_40_hours_do_not_end_the_connection(world: World, fleet: Fleet) -> None:
+    """The owner's orchestrator of 2026-12-22: its session ended with `device_failed`, the starts after it failed with
+    `model_access_unavailable`, and the one that worked came about 40 hours after the end. Every placement prefers the
+    device that keeps the state, and that session takes the orchestrator over without the owner."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    ended = scene.session
+    transition(scene, "failed", "device_failed")
+    task, owner = uuid.UUID(scene.task), uuid.UUID(scene.user.id)
+    for _attempt in range(3):
+        world.hub.clock.advance(13 * 3600)
+        with world.hub.pool.connection() as connection, connection.transaction():
+            now = world.hub.clock()
+            assert orchestrator.expire_restores(connection, now) == []
+            assert load.preference(connection, task, None, owner, now) == load.Pin(scene.device.id)
+            chosen = load.Pin("chosen")  # an operator's choice stays first
+            assert load.preference(connection, task, chosen, owner, now) == chosen
+        transition(_next_main(scene, state="requested"), "failed", "model_access_unavailable")
+    nxt = _next_main(scene)
+    transition(nxt, "working")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], str(row["session_id"]), row["vm_claim"]) == ("active", nxt.session, "missing")
+    taken = {"agent": str(agent.agent_id), "step": "taken", "from_session": ended}
+    assert _takeovers(scene)[-1] == (str(agent.agent_id), taken)
+    with world.hub.pool.connection() as connection:
+        now = world.hub.clock()
+        work = orchestrator.pending(connection, uuid.UUID(scene.device.id), now)
+        assert work == [{"session_id": nxt.session, "step": "restore", "pairing_id": str(agent.agent_id)}]
+        assert load.preference(connection, task, None, owner, now) is None  # nothing is parked any more
+
+
+def test_a_session_on_another_device_leaves_the_orchestrator_parked_for_its_own(world: World, fleet: Fleet) -> None:
+    """The next session runs on another device, where the state is not: it is not connected, nothing is ordered there,
+    and the orchestrator is not lost for it - the session after it, on the device that keeps the state, takes it over.
+    """
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "failed", "device_failed")
+    elsewhere = _next_main(scene, world.device("platform"))
+    transition(elsewhere, "working")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], str(row["session_id"])) == ("active", scene.session)
+    with world.hub.pool.connection() as connection:
+        now, owner = world.hub.clock(), uuid.UUID(scene.user.id)
+        for device in (scene.device, elsewhere.device):
+            assert orchestrator.pending(connection, uuid.UUID(device.id), now) == []
+        assert hosted.connected(connection, uuid.UUID(elsewhere.session), owner) is False
+    transition(elsewhere, "failed", "stalled")
+    back = _next_main(scene)
+    transition(back, "working")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], str(row["session_id"])) == ("active", back.session)
+    assert [detail["step"] for _agent, detail in _takeovers(scene)] == ["parked", "taken"]
+
+
+@pytest.mark.parametrize("state", ["no_device", "vm_ready", "working", "ended"])
+def test_a_person_s_stop_of_the_next_session_ends_the_parked_orchestrator(
+    world: World, fleet: Fleet, state: str
+) -> None:
+    """Reviews of #2583: the next session waits for a device, starts, runs or ended on another, and a person stops it.
+    What the session before parked ends with the order, before any end is reported, so a later session on the first
+    device never takes it over; that device is told to delete the state. An `interrupt` ends nothing."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "failed", "device_failed")
+    elsewhere = _next_main(scene, world.device("platform"), "requested" if state == "no_device" else "vm_ready")
+    if state == "no_device":
+        execute(world.hub, "UPDATE hub.session SET device_id = NULL WHERE id = %s", elsewhere.session)
+    if state == "working":
+        transition(elsewhere, "working")
+    if state == "ended":  # by itself, before the person's stop arrives
+        transition(elsewhere, "failed", "stalled")
+    control = f"/v1/sessions/{elsewhere.session}/control"
+    assert scene.user.browser.post(control, json={"action": "interrupt"}).status_code == 200
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert row["state"] == "active"
+    assert scene.user.browser.post(control, json={"action": "stop"}).status_code == 200
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
+    assert _withdrawn(scene) == [str(agent.agent_id)]
+    transition(_next_main(scene), "working")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], str(row["session_id"])) == ("revoked", scene.session)
+    assert [detail["step"] for _agent, detail in _takeovers(scene)] == ["parked", "dropped"]
+
+
+def test_new_keys_of_the_owner_on_another_device_end_the_parked_orchestrator(world: World, fleet: Fleet) -> None:
+    """The owner connects the session on the other device on the page: the parked orchestrator is revoked (`replaced`)
+    and its device is no preference any more, so a later session there never gets the old pairing back."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "stopped")
+    elsewhere = _next_main(scene, world.device("platform"), state="working")
+    register(elsewhere)
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"]) == ("revoked", "replaced")
+    with world.hub.pool.connection() as connection:
+        task, owner = uuid.UUID(scene.task), uuid.UUID(scene.user.id)
+        assert load.preference(connection, task, None, owner, world.hub.clock()) is None
 
 
 def test_a_completing_page_ends_the_parked_orchestrator_of_the_task_it_closes(world: World, fleet: Fleet) -> None:
