@@ -302,8 +302,9 @@ existing code of the closed list that an older runner reads, and that says what 
 for the request now, ask again later. It wins over `CHILD_MODEL_REFUSAL`: updating the runner settles both."""
 CHILD_CAPACITY_REFUSAL = "workvm_unavailable"
 """The error code of a `subagent.request` denied because no usable eligible device has room for the child now and the
-child cannot wait for a device: the parent's runner has not announced `capacity.move`, or no other active device of the
-workgroup did (rule E-92, `agent_hub.operations.placement.Waits`, only while the hub switch `child_anywhere` is on; a
+child cannot wait for a device: the parent's runner has not announced `capacity.move`, no other active device of the
+workgroup did, or the task holds `agent_hub.operations.placement.TASK_LIVE_MAX` sessions that have not ended already
+(rule E-92, `agent_hub.operations.placement.Waits`, only while the hub switch `child_anywhere` is on; a
 reviewer of its own program, ADR-1882, falls back in `_review_fallback` instead): the same existing code of the closed
 list as `CHILD_VERSION_REFUSAL`, read by every runner, and what is true - no place for a work VM of the child now, ask
 again later. No full or ineligible device is named instead."""

@@ -836,7 +836,7 @@
    "LIST_MAX": "answer"
   },
   "src/agent_hub/operations/placement.py": {
-   "WAITING_MAX": "open"
+   "TASK_LIVE_MAX": "open"
   },
   "src/agent_hub/orgs/access.py": {
    "PAGE_MAX": "page"

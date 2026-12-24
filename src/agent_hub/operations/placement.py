@@ -26,15 +26,15 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
   and never the parent's device for want of another. When the parent's runner announced `capacity.move` and another
   device of the workgroup did as well that the scheduler's conditions on a candidate that do not depend on the moment
   let through and that runs the program the task is pinned to (`other_mover`,
-  `agent_hub.scheduler.load.other_structural`: one that could ever start the child), and while fewer than
-  `WAITING_MAX` first children of the parent's device wait (`waiting_full`), it is created without a device, the
+  `agent_hub.scheduler.load.other_structural`: one that could ever start the child), and while the parent's task has
+  fewer than `TASK_LIVE_MAX` sessions that have not ended (`task_full`), it is created without a device, the
   registration answers `child_elsewhere` (its device is not its parent's), the parent's device lists it `requested`
   (with `reason` to a runner of `subagent.retry`, `agent_hub.operations.remote.listing`) and the sweep places it on
   the first fitting device once one has room (`agent_hub.scheduler.reschedule`,
   `agent_hub.sessions.child_retry.waiting_candidates`), or ends it `stopped` once it waited longer than
   `agent_hub.sessions.child_retry.OVERDUE` (`agent_hub.scheduler.reschedule.end_leftovers`). Otherwise - that runner
-  cannot follow a child elsewhere, no device but the parent's could ever take it, or `WAITING_MAX` children of the
-  parent's device wait already - the request is denied with `workvm_unavailable`
+  cannot follow a child elsewhere, no device but the parent's could ever take it, or the parent's task has
+  `TASK_LIVE_MAX` sessions that have not ended already - the request is denied with `workvm_unavailable`
   (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`), so a parent never waits for a child that cannot start.
   A child of its own program never waits (ADR-1882: `other_mover` does not ask whether another device runs that
   program): with no device of that program with room now, the registration takes the reviewer's fallback model
@@ -342,13 +342,13 @@ def _by_order(
     # The child waits only where a device could ever start it: another device of the workgroup that takes a remote
     # child, runs the program the task is pinned to and that the scheduler could ever take for it (`other_mover`; the
     # parent's own device never takes a child placed later, gap V5 (a)), only a child of its task's program
-    # (`other_mover` does not ask whether that device runs a child's own program, ADR-1882), and only while fewer than
-    # `WAITING_MAX` first children of the parent's device wait (`waiting_full`); else the request is denied
+    # (`other_mover` does not ask whether that device runs a child's own program, ADR-1882), and only while the
+    # parent's task has fewer than `TASK_LIVE_MAX` sessions that have not ended (`task_full`); else it is denied
     routable = (
         moving
         and runtime is None
         and other_mover(connection, task.wg_id, parent_device, task.id)
-        and not waiting_full(connection, parent_device)
+        and not task_full(connection, task.id)
     )
     return Waits(waiting_reason(candidates, eligible, ordered, now), routable=routable)
 
@@ -368,33 +368,38 @@ def other_mover(connection: Connection, wg_id: UUID, parent_device: UUID, task_i
     return load.other_structural(connection, wg_id, parent_device, CAPACITY_MOVE, runtime=runtime)
 
 
-WAITING_MAX = 20
-"""At most this many first children of the parent sessions on one device wait without a device at once (rule E-92,
-the switch `child_anywhere` on): a further one is denied as without a device that could ever take it (`waiting_full`,
-`Waits.routable` False, `agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`). Each waiting first child is a row of
-its parent's device state (`agent_hub.operations.remote.listing`, `remote_children`, the contract's `maxItems` 10000)
-and a lookup of its reason there (`remote.WAITS_SQL`), and it holds no placement of its own; the figure is the number
-of waiting children the timing scene measures that device state with (`TRIES` of
-`tests/platform/hub/operations/test_child_placement_timing.py`), a figure for the owner's decision."""
-WAITING_OF_DEVICE_SQL = (
-    "SELECT count(*) FROM (SELECT 1 FROM hub.session c WHERE c.device_id IS NULL AND c.state = 'requested'"
-    " AND c.parent_session_id IS NOT NULL AND c.retry_of IS NULL AND (SELECT p.device_id FROM hub.session p"
-    " WHERE p.id = c.parent_session_id) = %s ORDER BY c.created_at, c.id LIMIT %s) w"
+TASK_LIVE_MAX = 20
+"""A first child waits without a device only while its task has fewer than this many sessions that have not ended
+(rule E-92, the switch `child_anywhere` on); at the bound a further child that finds no device with room is denied as
+without a device that could ever take it (`task_full`, `Waits.routable` False,
+`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`), so at most `TASK_LIVE_MAX` - 1 first children of one task
+wait at once.
+
+The decision (Review 1 of #2046 at f128e74b, pass 23; the other texts refer here): the bound is the task's, never its
+device's. The registration holds the task's row (`agent_hub.sessions.taskstate.lock_task`), so two requests of the task
+never both see the last place, and the count reads the task's own sessions alone (`LIVE_OF_TASK_SQL`), whatever other
+tasks and devices hold - a bound of a device's waiting children read the waiting children of every device. It counts
+every session of the task that has not ended (its main session, its running and its waiting children alike), not
+only the waiting ones: no index holds the waiting first children by task, the hub bounds no number of a task's
+sessions (`agent_hub.config.DEFAULT_SUBAGENT_MAX_TOTAL` is 0, no limit), and a count of the waiting ones among the
+task's sessions would read every session of the task that has not ended; a count of all of them stopped at the bound
+reads at most `TASK_LIVE_MAX` entries without a new index. The figure, the bound of before on the waiting first
+children of a device, is one for the owner's decision."""
+LIVE_OF_TASK_SQL = (
+    "SELECT count(*) FROM (SELECT 1 FROM hub.session s WHERE s.task_id = %s"
+    # the literals of the index predicate, never parameters: a generic plan matches the partial index only so
+    " AND s.state NOT IN ('stopped', 'failed') LIMIT %s) w"
 )
-"""The first children that wait without a device whose parent runs on a device, counted up to a limit
-(`waiting_full`): the partial index `session_waiting_first` (hub migration `20261223212858_session_waiting_first`)
-holds exactly the waiting first children, in this order, and each one's parent's device is read by its primary key in
-a subquery per entry (no join the planner could turn into a read of every session of the device); the scan stops at
-the limit, so it reads at most the waiting first children of every device until the limit of this one is found - each
-device holds at most `WAITING_MAX` of them - never a session of another kind, an ended one or one with a device
-(ADR-1191)."""
+"""The sessions of a task that have not ended, counted up to a limit (`task_full`): the partial index
+`session_task_live` (hub migration `20261224093000_session_task_live`, which `agent_hub.capacity.room.need_many` reads
+as well) holds exactly them, keyed by the task, so the scan reads the task's own entries and stops at the limit - at
+most `TASK_LIVE_MAX` entries, never an ended session or a session of another task or device (ADR-1191)."""
 
 
-def waiting_full(connection: Connection, parent_device: UUID) -> bool:
-    """`WAITING_MAX` first children of parents on `parent_device` wait without a device already (one statement,
-    `WAITING_OF_DEVICE_SQL`)."""
-    row = connection.execute(WAITING_OF_DEVICE_SQL, (parent_device, WAITING_MAX)).fetchone()
-    return int(cast(tuple[int], row)[0]) >= WAITING_MAX
+def task_full(connection: Connection, task_id: UUID) -> bool:
+    """The task holds `TASK_LIVE_MAX` sessions that have not ended already (one statement, `LIVE_OF_TASK_SQL`)."""
+    row = connection.execute(LIVE_OF_TASK_SQL, (task_id, TASK_LIVE_MAX)).fetchone()
+    return int(cast(tuple[int], row)[0]) >= TASK_LIVE_MAX
 
 
 @dataclass(frozen=True)
@@ -404,10 +409,9 @@ class Waits:
     (`agent_hub.scheduler.reschedule`, `agent_hub.sessions.child_retry.waiting_candidates`) or ends it after
     `agent_hub.sessions.child_retry.OVERDUE`; without (the parent's runner has not announced `capacity.move` and cannot
     follow a child elsewhere, no other device of the workgroup the scheduler could ever take for the task announced it,
-    `other_mover`, or `WAITING_MAX` children of the parent's device wait already, `waiting_full`) the registration
-    denies the request
-    (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`); a child of its own program (ADR-1882) is never routable
-    and takes its fallback (`agent_hub.operations.register._review_fallback`)."""
+    `other_mover`, or the parent's task has `TASK_LIVE_MAX` sessions that have not ended already, `task_full`) the
+    registration denies the request (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`); a child of its own
+    program (ADR-1882) is never routable and takes its fallback (`agent_hub.operations.register._review_fallback`)."""
 
     reason: str
     """Why it waits, in the scheduler's typed reasons (03-api.md section 4.6.2): `capacity_exhausted` while usable

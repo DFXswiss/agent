@@ -2063,33 +2063,75 @@ def test_a_first_child_waits_at_most_until_well_before_its_parents_runner_drops_
     assert child_retry.OVERDUE + timedelta(seconds=runner_remote.PARAMS_CEILING_S) < runner_remote.KEEP_PARAMS
 
 
-def test_at_most_waiting_max_first_children_of_a_device_wait_and_the_next_request_is_denied(
+def _waiting_elsewhere(ops: Ops, device: Actor, count: int) -> None:
+    """`count` other tasks, each with a working main session on `device` and one first child that waits without a
+    device (the rows of the registration, without their transitions, as `Ops.occupy` writes a session): waiting first
+    children of other tasks and another device, for the count of a task's sessions to pass over."""
+    for _ in range(count):
+        task, parent, now = new_id(), new_id(), ops.hub.clock()
+        values = (task, ops.desk.org, ops.desk.wg, ops.desk.scene.writer.id)
+        ops.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 0, 'working', %s)",
+            parent,
+            *values,
+            device.id,
+            now,
+        )
+        ops.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state,"
+            " created_at) VALUES (%s, %s, %s, %s, %s, %s, 1, 'requested', %s)",
+            new_id(),
+            *values,
+            parent,
+            now,
+        )
+
+
+def test_a_first_child_waits_only_while_its_task_is_below_task_live_max_and_the_count_reads_only_its_task(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #2046 at 76f27565, finding 4: with `placement.WAITING_MAX` lowered to 2, two first children of the
-    parent's device wait without a device; the next request is denied `workvm_unavailable` and makes no child, and the
-    parent's device state still lists every waiting child (nothing is cut). At the bound the registration's count
-    (`placement.WAITING_OF_DEVICE_SQL`) reads the partial index `session_waiting_first` and examines each waiting child
-    and its parent's row, no more, and the device state's read of the children (`remote.listing`) each session of the
-    parent's device and their children at most once as a child and once as a parent."""
-    monkeypatch.setattr(placement, "WAITING_MAX", 2)
+    """Review 1 of #2046 at f128e74b, pass 23 (`placement.TASK_LIVE_MAX`, lowered to 3 here): another task of the
+    parent's device reaches its bound with its parent and two waiting first children (its next request is denied), and
+    three tasks whose parents run on the other device have a waiting first child each; none of them counts for the
+    parent's task. With its parent and one waiting child (one below the bound) the parent's next child is admitted and
+    waits; at the bound the next request is denied `workvm_unavailable` and makes no child, and the parent's device
+    state still lists every waiting child (nothing is cut). The count (`placement.LIVE_OF_TASK_SQL`) reads the partial
+    index `session_task_live` alone and examines at most the bound's entries at the bound (the worst case) and the one
+    session of a task below it (the common case), whatever the other tasks hold; the device state's read of the
+    children (`remote.listing`) each session of the parent's device and their children at most once as a child and
+    once as a parent."""
+    monkeypatch.setattr(placement, "TASK_LIVE_MAX", 3)
+    other = _leftover_parent(ops)
+    assert _states(ops, _requested(ops, other, 2, monkeypatch)) == ["requested", "requested"]
+    _denied(ops, other)
+    _waiting_elsewhere(ops, ops.scene.other_device, 3)
     parent = _leftover_parent(ops)
     children = _requested(ops, parent, 2, monkeypatch)
     assert _states(ops, children) == ["requested", "requested"]
     _denied(ops, parent)
     listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
     assert [listed[child]["state"] for child in children] == ["requested", "requested"]
-    indexes, examined = _examined(ops, placement.WAITING_OF_DEVICE_SQL, (ops.device.id, 2))
-    assert "session_waiting_first" in indexes, indexes
-    assert examined <= 2 * 2, examined
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", parent)
+    below, _below_parent = ops.session()
+    with ops.hub.pool.connection() as connection:
+        assert placement.task_full(connection, UUID(task))
+        assert not placement.task_full(connection, UUID(below))
+    indexes, examined = _examined(ops, placement.LIVE_OF_TASK_SQL, (task, 3))
+    assert indexes == {"session_task_live"}, indexes
+    assert examined <= 3, examined
+    indexes, examined = _examined(ops, placement.LIVE_OF_TASK_SQL, (below, 3))
+    assert indexes == {"session_task_live"}, indexes
+    assert examined <= 1, examined
     sent: list[tuple[str, int]] = []
     now = ops.hub.clock()
     with ops.hub.pool.connection() as connection:
         remote.listing(cast(Any, _Counted(connection, sent)), UUID(ops.device.id), now)
     params = (remote.INSTRUCT, remote.LIST_MAX, remote.INSTRUCT, remote.LIST_MAX, ops.device.id, now - remote.RECENT)
     _indexes, read = _examined(ops, sent[0][0], params)
-    # the sessions of the parent's device and their children - here the parent and its two waiting children - each at
-    # most once as a child and once as a parent, whatever join the planner takes
+    # the sessions of the parent's device and their children - here two parents with two waiting children each and the
+    # main session of the task below its bound - each at most once as a child and once as a parent, whatever join the
+    # planner takes
     [(own,)] = ops.desk.rows(
         "SELECT count(*) FROM hub.session WHERE device_id = %s"
         " OR parent_session_id IN (SELECT id FROM hub.session WHERE device_id = %s)",

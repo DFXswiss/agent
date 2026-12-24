@@ -23,10 +23,11 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
   statement of whether such a child could ever start (`placement.other_mover`, `load.other_structural_sql`, measured on
   its own as well), the registration of a waiting child, the sweep's read and filter of a waiting child
   (`child_retry.waiting`, then `child_retry.waiting_candidates`), the statement the sweep adds (`child_retry.leftovers`,
-  one batch of the oldest waiting first children: off for the leftovers, on for the overdue ones), the
-  registration's count of the waiting first children of the parent's device at its bound (`placement.waiting_full`,
-  `placement.WAITING_MAX` of them waiting), the parent's `remote_children`
-  (`remote.listing`, whose statement then reads the reason of a waiting child), the parent's `GET /v1/device/state`
+  one batch of the oldest waiting first children: off for the leftovers, on for the overdue ones), the parent's
+  `remote_children` (`remote.listing`, whose statement then reads the reason of a waiting child), the registration's
+  count of the sessions of a task that have not ended (`placement.task_full`, `_task_counts`) with `OTHERS` waiting
+  first children of other tasks on other devices beside it - for the parent's task at its bound (the worst case) and
+  for a task below it (the common case) -, the parent's `GET /v1/device/state`
   and `PUT /v1/tasks/{task}/placement`, which re-runs the scheduler for the workgroup inside the request while
   `TRIES` children wait, with the switch on and then rolled off (the read of the waiting sessions leaves the children
   out in its SQL, `reschedule.FIRSTS_OUT`) - every one held to the bound.
@@ -190,8 +191,9 @@ def _full_phase(
     """The paths of a child that finds no device with room (module docstring), in this order: the placement, the
     registration, the sweep's read and filter of a waiting child (`child_retry.waiting`, then
     `child_retry.waiting_candidates`), `child_retry.leftovers`, the parent's `remote_children` (`remote.listing`,
-    whose statement reads the reason of a waiting child), its `GET /v1/device/state` (V1) and
-    `PUT /v1/tasks/{task}/placement`. Each step begins with the estate online and its scores fresh (`_fresh`)."""
+    whose statement reads the reason of a waiting child), on the head the registration's count of a task's sessions
+    (`_task_counts`), the parent's `GET /v1/device/state` (V1) and `PUT /v1/tasks/{task}/placement`. Each step begins
+    with the estate online and its scores fresh (`_fresh`)."""
     with owner.transaction():
         owner.execute(_FULL, {"wg": ops.desk.wg})
     _fresh(ops, owner)
@@ -201,6 +203,8 @@ def _full_phase(
     _made(ops, children, head=head)
     _fresh(ops, owner)
     _waiting_reads(ops, children, head=head, figures=figures)
+    if head:
+        _task_counts(ops, owner, task, figures=figures, monkeypatch=monkeypatch)
     _fresh(ops, owner)
     _full_requests(ops, task, hub_time=hub_time, figures=figures, monkeypatch=monkeypatch)
 
@@ -300,17 +304,76 @@ def _waiting_reads(ops: Ops, children: list[str], *, head: bool, figures: dict[s
             figures[f"child_retry.leftovers ({len(batch)} of {TRIES} first children waiting)"] = _slowest(
                 lambda: child_retry.leftovers(connection, start, limit)
             )
-            # the registration's count of the waiting first children of the parent's device, at its bound
-            # (`placement.WAITING_MAX`: the registrations above made `TRIES` of them)
-            assert placement.waiting_full(connection, UUID(ops.device.id))
-            figures[f"placement.waiting_full ({TRIES} first children waiting)"] = _slowest(
-                lambda: placement.waiting_full(connection, UUID(ops.device.id))
-            )
         listed = remote.listing(connection, UUID(ops.device.id), now)
         # the parent's device lists the waiting children on the head (children elsewhere); on the base they are on it
         assert head == ({item["session_id"] for item in listed} >= set(children)), listed
         figures["remote.listing (parent's device)"] = _slowest(
             lambda: remote.listing(connection, UUID(ops.device.id), now)
+        )
+
+
+OTHERS = 1_000
+_OTHERS_WAITING = """
+WITH d AS (SELECT array_agg(id) AS a FROM hub.device WHERE id <> %(device)s),
+  t AS (SELECT array_agg(id) AS a FROM hub.task WHERE id <> %(task)s),
+  parents AS (
+    INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)
+    SELECT {v7}, t.a[1 + i %% cardinality(t.a)], %(org)s, %(wg)s, %(owner)s, d.a[1 + i %% cardinality(d.a)], 0,
+      'working', %(now)s
+    FROM d, t, generate_series(1, %(count)s) i RETURNING id, task_id)
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at)
+SELECT {v7}, p.task_id, %(org)s, %(wg)s, %(owner)s, p.id, 1, 'requested', %(now)s FROM parents p
+RETURNING id, parent_session_id, task_id
+""".replace("{v7}", V7)
+"""`OTHERS` other tasks, each with a working main session on a device other than the parent's and one first child that
+waits without a device (the rows of a registration, without their transitions): the waiting first children of other
+tasks and devices beside the parent's task while the registration's count of a task's sessions is measured."""
+
+
+def _task_counts(
+    ops: Ops,
+    owner: psycopg.Connection[Any],
+    task: str,
+    *,
+    figures: dict[str, list[float]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The registration's count of the sessions of a task that have not ended (`placement.task_full`) with
+    `_OTHERS_WAITING` beside it, ended again afterwards so the later steps measure the scene as before: for the
+    parent's task at its bound - the worst case: the bound set to the sessions the task holds, its parent, the `TRIES`
+    children placed with room and the `TRIES` that wait, more entries than production's `placement.TASK_LIVE_MAX` -
+    and for one of the other tasks below it (the common case: its parent and its waiting child)."""
+    values: dict[str, Any] = {
+        "device": ops.device.id,
+        "task": task,
+        "org": ops.desk.org,
+        "wg": ops.desk.wg,
+        "owner": ops.scene.writer.id,
+        "now": ops.hub.clock(),
+        "count": OTHERS,
+    }
+    with owner.transaction():
+        made = owner.execute(_OTHERS_WAITING, values).fetchall()
+    assert len(made) == OTHERS, len(made)
+    [(live,)] = ops.desk.rows(
+        "SELECT count(*) FROM hub.session WHERE task_id = %s AND state NOT IN ('stopped', 'failed')", task
+    )
+    assert int(live) > TRIES, live  # at least the parent and the `TRIES` children that wait (`_made`)
+    monkeypatch.setattr(placement, "TASK_LIVE_MAX", int(live))
+    below = UUID(str(made[0][2]))
+    with ops.hub.pool.connection() as connection:
+        assert placement.task_full(connection, UUID(task))
+        figures[f"placement.task_full (at its bound of {live}, {OTHERS} other tasks waiting)"] = _slowest(
+            lambda: placement.task_full(connection, UUID(task))
+        )
+        assert not placement.task_full(connection, below)
+        figures[f"placement.task_full (a task below its bound, {OTHERS} other tasks waiting)"] = _slowest(
+            lambda: placement.task_full(connection, below)
+        )
+    ended = [row[0] for row in made] + [row[1] for row in made]
+    with owner.transaction():
+        owner.execute(
+            "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE id = ANY(%s)", (values["now"], ended)
         )
 
 
@@ -366,6 +429,9 @@ def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
     ops: Ops, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hub = ops.hub
+    # the parent's task holds the `TRIES` children placed with room when its `TRIES` children that wait are registered:
+    # its bound of sessions leaves room for all of them (the base has no bound)
+    monkeypatch.setattr(placement, "TASK_LIVE_MAX", 2 * TRIES + 1, raising=False)
     task, parent = _estate(ops, owner)
     quiet(
         migrated_db,

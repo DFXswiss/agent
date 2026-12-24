@@ -95,7 +95,7 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
         placement, "with_room", lambda _connection, items, _now: [item for item in items if not item.capacity.low]
     )
     # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait (the task
-    # is pinned to no program), and no first child waits yet
+    # is pinned to no program), and the task is below its bound of sessions that have not ended
     monkeypatch.setattr(
         placement,
         "other_mover",
@@ -103,7 +103,7 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
             item.device_id != str(parent) and item.device_id not in older for item in found
         ),
     )
-    monkeypatch.setattr(placement, "waiting_full", lambda *_args: False)
+    monkeypatch.setattr(placement, "task_full", lambda *_args: False)
 
     def run(
         parent: str,
