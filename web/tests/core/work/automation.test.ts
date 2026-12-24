@@ -18,6 +18,7 @@ import {
   readRulesPage,
   readRuns,
   readTemplates,
+  recheckRule,
   RULE_FIGURE_MAX,
   RULE_KIND,
   RUNS_TOTAL_BOUND,
@@ -433,6 +434,34 @@ describe('the writes of the rules', () => {
       throw new HubError('unavailable', 503);
     });
     await expect(createRule(t.context, t.org, A, spec)).rejects.toBeInstanceOf(HubError);
+    expect(t.client.of(route)).toHaveLength(0);
+  });
+
+  it('checks a rule its save stored again before more is written for it, and never stores it', async () => {
+    const t = await taskWorld();
+    const route = `PUT /v1/orgs/${t.org}/rules/${A}`;
+    const read = `GET /v1/orgs/${t.org}/rules/${A}`;
+    const spec = {
+      topic_id: null,
+      trigger: { kind: 'children_done' },
+      condition: {},
+      actions: [{ kind: 'status', status: 'completed' }],
+      enabled: true,
+    } as const;
+    t.client.on(read, () => ({ rule: rule(A) }));
+    expect(await recheckRule(t.context, t.org, A, spec)).toMatchObject({ outcome: 'stored', rule: { version: 1 } });
+    for (const changed of [
+      { version: 2, actions: [{ kind: 'offer' }] },
+      { version: 2, state: 'archived', archived_at: AT },
+    ]) {
+      t.client.on(read, () => ({ rule: rule(A, changed) }));
+      expect(await recheckRule(t.context, t.org, A, spec)).toMatchObject({ outcome: 'changed', rule: { version: 2 } });
+    }
+    // a rule it stored that the hub no longer finds is no rule to store anew
+    t.client.on(read, () => {
+      throw new HubError('not_found', 404);
+    });
+    await expect(recheckRule(t.context, t.org, A, spec)).rejects.toBeInstanceOf(HubError);
     expect(t.client.of(route)).toHaveLength(0);
   });
 

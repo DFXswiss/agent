@@ -712,6 +712,78 @@ describe('a new rule', () => {
     });
   }
 
+  /** A hub that stores and answers the rule a `PUT` sends and refuses its name events as unavailable while `refuse`;
+   *  the test may alter `stored` as another admin would. */
+  function nameLost(t: World) {
+    const state: { stored: Record<string, unknown> | null; refuse: boolean } = { stored: null, refuse: true };
+    const original = t.client.request.bind(t.client);
+    vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
+      const own = target.startsWith(`/v1/orgs/${t.org}/rules/`) && !target.includes('?');
+      if (method === 'PUT' && own) {
+        const { enabled, ...spec } = (init as { body: Record<string, unknown> }).body;
+        state.stored = { ...rule(t, target.split('/').at(-1)!), ...spec, state: enabled ? 'enabled' : 'disabled' };
+        return { rule: state.stored };
+      }
+      if (method === 'GET' && own && state.stored !== null) return { rule: state.stored };
+      if (method === 'POST' && target === '/v1/events' && state.refuse) throw new HubError('unavailable', 503);
+      return original(method, target, init);
+    });
+    return state;
+  }
+  const events = (t: World) =>
+    vi.mocked(t.client.request).mock.calls.filter(([method, target]) => method === 'POST' && target === '/v1/events');
+
+  async function submitNameLost(t: World) {
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    const dialog = await screen.findByTestId('automation.new');
+    fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+    expect(await within(dialog).findByTestId('automation.new.failed')).toHaveTextContent('its name could not be saved');
+    expect(puts(t)).toHaveLength(1);
+    expect(events(t)).toHaveLength(1);
+    return dialog;
+  }
+
+  it('names a stored rule whose name failed when it still is the rule submitted', async () => {
+    const t = await world();
+    hub(t);
+    const state = nameLost(t);
+    const dialog = await submitNameLost(t);
+    state.refuse = false;
+    fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+    await waitFor(() => expect(screen.queryByTestId('automation.new')).toBeNull());
+    expect(puts(t)).toHaveLength(1);
+    expect(events(t)).toHaveLength(2);
+    expect(screen.getByTestId('automation.org.notice')).toHaveTextContent('is saved.');
+  });
+
+  for (const [what, change] of meanwhile) {
+    it(`names no stored rule whose name failed once it was ${what} meanwhile, and links the rule`, async () => {
+      const t = await world();
+      hub(t);
+      const state = nameLost(t);
+      const dialog = await submitNameLost(t);
+      // another admin changes or archives the rule before the name is tried again
+      state.stored = change(state.stored!);
+      state.refuse = false;
+      fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+      const changed = await within(dialog).findByTestId('automation.new.changed');
+      expect(changed).toHaveTextContent('The rule exists and was changed');
+      expect(within(changed).getByRole('link')).toHaveAttribute(
+        'href',
+        `/o/${t.org}/settings/automation/rules/${state.stored.rule_id as string}`,
+      );
+      expect(within(dialog).queryByTestId('automation.new.save')).toBeNull();
+      expect(puts(t)).toHaveLength(1);
+      expect(events(t)).toHaveLength(1);
+      expect(screen.queryByTestId('automation.org.notice')).toBeNull();
+      const reads = t.client.of(`GET /v1/orgs/${t.org}/rules`).length;
+      fireEvent.click(within(dialog).getByTestId('automation.new.cancel'));
+      await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/rules`).length).toBe(reads + 1));
+    });
+  }
+
   it('says a catalog that could not be read, asks once while the read is on its way, and drops a late answer', async () => {
     const t = await world();
     hub(t);
