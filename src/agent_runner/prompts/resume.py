@@ -83,7 +83,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.model import access, orders
 from agent_runner.prompts import queue
-from agent_runner.sessions import failure, lifetime, records
+from agent_runner.sessions import failure, lifetime, pull_repos, records
 from agent_runner.sessions.desired import Desired, desired_sessions, program_fields, vm_choice, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
@@ -337,7 +337,10 @@ class Resumer:
         try:
             if isinstance(placed, Exception):
                 raise placed
-            await self._resume(session, desired, placed, amend, made)
+            # the proposal `_resume` resolves lives only for this attempt (`access.attempt`): a failure before the
+            # delivery, a retry the session waits for in `resuming` and a cancellation leave none
+            with access.attempt(env.context, sid):
+                await self._resume(session, desired, placed, amend, made)
         except Withdrawn:
             # the withdrawal failed the session with its cause (`model_access_unavailable`) and stopped its guest; that
             # cause is never overwritten
@@ -432,6 +435,8 @@ class Resumer:
                 # a golden switch and a move (`sessions.lifetime`, ADR-320 section 4)
                 "limits": await lifetime.limits(env, session.id, session.depth, row.id),
                 **program_fields(desired),  # the pinned program on every resume (ADR-1027)
+                # the task's open pull requests the hub knows, for the guest of the VM it resumes on
+                **await pull_repos.fields(env, session.id, session.depth, row.id),
             }
             if amend is not None:
                 await amend(session, request)
@@ -460,6 +465,7 @@ class Resumer:
                     await self._record_gone(session.id)
                 if await self._withdrawn(session.id):
                     # nothing is delivered: the new guest session is stopped, and the cause the withdrawal set stays
+                    access.provisions(env.context).proposed.pop(session.id, None)
                     with contextlib.suppress(Exception):
                         await stop_guest(env, session.id, row.id)
                     raise Withdrawn
@@ -473,8 +479,9 @@ class Resumer:
         """The record the resume's provisioning was opened from is still the one this device caches
         (`access.record_present`, read under the session's lock): a purge of it between its opening and here may have
         found the session without that stamp and left it alone (`model.gateways.on_purge`), so the resume checks it
-        itself before it delivers anything."""
-        stamp = access.provisions(self.env.context).stamps.get(session_id)
+        itself before it delivers anything. The stamp is the one the resume proposed (`access.Provisions.proposed`),
+        not yet installed."""
+        stamp = access.provisions(self.env.context).proposed.get(session_id)
         return await access.record_present(self.env, stamp, getattr(desired, "agent_program", None))
 
     async def _record_gone(self, session_id: str) -> None:
@@ -485,6 +492,7 @@ class Resumer:
         env = self.env
         found = access.provisions(env.context)
         found.stamps.pop(session_id, None)
+        found.proposed.pop(session_id, None)
         found.withdrawn.add(session_id)
         async with env.transaction() as conn:
             await fail(conn, env.outbox, session_id, access.UNAVAILABLE, at=env.at())

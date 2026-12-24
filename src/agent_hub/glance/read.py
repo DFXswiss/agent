@@ -42,7 +42,7 @@ from agent_hub.attention.store import row_json as attention_row_json
 from agent_hub.consumption.totals import usage_totals
 from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import check
-from agent_hub.pulls import tasks
+from agent_hub.pulls import review_source, tasks
 from agent_hub.sessions import rows
 
 Connection = psycopg.Connection[Any]
@@ -121,13 +121,17 @@ def title_prefix(connection: Connection, task_id: UUID, org_id: UUID) -> str | N
     return f"{head} - " if found is not None and found[0] == 1 else None
 
 
+_SHOWN = review_source.SHOWN
 _PULL_COLUMNS = (
     "p.repo_id, r.full_name, r.alias, r.read_error, r.reader, p.number, p.title, p.author, p.draft, p.state, p.base,"
-    " p.head, p.head_sha, p.created_at, p.merged_at, p.closed_at, p.review1_count, p.review1_result,"
-    " p.review1_head_sha, p.review1_on_head, p.review2_count, p.review2_result, p.review2_head_sha, p.review2_on_head,"
-    " p.ci, p.mergeable, p.mergeable_current, p.merge_ready, p.read_at,"
-    " COALESCE(tk.via, CASE WHEN tm.n = 1 THEN 'title' END)"
+    " p.head, p.head_sha, p.created_at, p.merged_at, p.closed_at, "
+    + ", ".join(_SHOWN[f"review{run}_{name}"] for run in (1, 2) for name in ("count", "result", "head_sha", "on_head"))
+    + ", p.ci, p.mergeable, p.mergeable_current, "
+    + _SHOWN["merge_ready"]
+    + ", p.read_at, COALESCE(tk.via, CASE WHEN tm.n = 1 THEN 'title' END)"
 )
+"""The columns of a pull request of the task; the review columns and `merge_ready` as a page shows them
+(`review_source.SHOWN`, joined by `review_source.join`, the parameter `%(records)s`)."""
 _PULLS = (
     "WITH candidate AS (SELECT x.repo_id, x.number FROM hub.core_pull_task x"
     " WHERE x.task_id = %(task)s AND x.org_id = %(org)s"
@@ -137,6 +141,7 @@ _PULLS = (
     " JOIN hub.core_pull p ON p.repo_id = c.repo_id AND p.number = c.number AND p.org_id = %(org)s"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     + tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
+    + review_source.join()
     + " WHERE t.id = %(task)s ORDER BY p.created_at DESC, p.number DESC LIMIT %(limit)s"
 )
 """The task's pull requests (module docstring): the candidates - the pull requests of the task's own rows (index
@@ -356,9 +361,13 @@ INTERNAL = ("repo_id", "read_error", "reader")
 """Fields of a pull request the answer does not carry (the reasons of its stages come from them)."""
 
 
-def pulls_of(connection: Connection, task_id: UUID, org_id: UUID) -> tuple[list[dict[str, Any]], int]:
-    """The task's pull requests with their stages and reverts (module docstring), and how many there are."""
-    params = {"task": task_id, "org": org_id, "prefix": title_prefix(connection, task_id, org_id), "limit": LIMIT}
+def pulls_of(
+    connection: Connection, task_id: UUID, org_id: UUID, *, records: bool = False
+) -> tuple[list[dict[str, Any]], int]:
+    """The task's pull requests with their stages and reverts (module docstring), and how many there are; `records` is
+    the switch `records_decide` (`review_source.params`)."""
+    prefix = title_prefix(connection, task_id, org_id)
+    params = {"task": task_id, "org": org_id, "prefix": prefix, "limit": LIMIT, **review_source.params(records)}
     found = connection.execute(_PULLS, params).fetchall()
     total = int(found[0][-1]) if found else 0
     pulls = [_pull(row[:-1]) for row in found]
@@ -378,13 +387,13 @@ def pulls_of(connection: Connection, task_id: UUID, org_id: UUID) -> tuple[list[
     return answer, total
 
 
-def glance(connection: Connection, task_id: UUID) -> dict[str, Any]:
-    """The glance of a task the caller reads (module docstring)."""
+def glance(connection: Connection, task_id: UUID, *, records: bool = False) -> dict[str, Any]:
+    """The glance of a task the caller reads (module docstring); `records` is the switch `records_decide`."""
     task = rows.task_json(connection, task_id)
     assert task is not None
     attention = attention_row_json(connection, task_id)
     word = state_word(task, attention)
-    pulls, total = pulls_of(connection, task_id, UUID(str(task["org_id"])))
+    pulls, total = pulls_of(connection, task_id, UUID(str(task["org_id"])), records=records)
     return {
         "task": task,
         "attention": attention,

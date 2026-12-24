@@ -6,9 +6,9 @@ device that runs the program, its own combination and its access decision), the 
 review child (bounded by its `review` profile alone, like any review subagent), the device state
 (`GET /v1/device/state`: the own combination joined, `review2_models`), the access facts of a session
 (`access.SESSION` with the own combination joined) and the outside check of a production-log query
-(`loki.service.OUTSIDE`). The volume is the one of `test_program_limits_timing.volume` (sessions of many owners, most of
-them ended, a long log of decisions, limits and observations, many stored records) with 20 000 review children of
-their own combination and 50 000 production-log queries of other tasks added; it is an estimate of production's: no
+(`loki.service.OUTSIDE`). The volume is the one of `test_program_limits_timing.volume` (sessions of many owners,
+most of them ended, a long log of decisions, limits and observations, many stored records) with 20 000 review children
+of their own combination and 50 000 production-log queries of other tasks added; it is an estimate of production's: no
 production row was read.
 
 The \"before\" figures of ADR-1191 section 6 are taken by this same file on the base branch's source with
@@ -38,6 +38,7 @@ from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.device.support import CAPACITY
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
 from tests.platform.hub.models.test_program_limits import _pinned, _record
@@ -174,7 +175,11 @@ def _keyed_lookups(connection: Any, task: str) -> None:
 
 @pytest.mark.usefixtures("estate")
 def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    keys: Keys,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    migrated_db: HubDatabase,
+    central_images: Switched,
 ) -> None:
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk = _desk(keys)
@@ -184,6 +189,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER)
+    central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
     ops = keys.bill.meter.ops
     figures: dict[str, list[float]] = {}
 
@@ -265,6 +271,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
     for item in sorted(owned, key=lambda found: -found.largest)[:6]:
         print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:150]}")
     assert all(max(found) < BOUND for found in figures.values()), figures
+    central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
 
 
 @pytest.mark.usefixtures("estate")

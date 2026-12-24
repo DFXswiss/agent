@@ -15,6 +15,9 @@
     ["branch_sha", "text"],
     ["checked_at", "timestamp with time zone"]
   ],
+  "indexes": [
+    "(repo_id, branch, number) WHERE (state = 'outstanding'::text)"
+  ],
   "plaintext_allowed": [
     "repo_id",
     "branch",
@@ -25,6 +28,10 @@
     "columns": [
       "the stages of a merged core pull request and its revert (TASK-GLANCE, migration",
       "20261214173809_core_pull_stages)"
+    ],
+    "indexes": [
+      "the outstanding stages of a branch, which the count of a release pull request reads (migration",
+      "20261224090000_release_todos_due)"
     ],
     "plaintext_allowed": [
       "the stages of a merged core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages): the",

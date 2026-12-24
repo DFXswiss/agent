@@ -582,8 +582,9 @@ device lane of `TimedExecutor`."""
 
 def device_work(owner: Owner | None) -> bool:
     """Whether work handed over in the context of `owner` belongs to the device lane: a request of a route under
-    `DEVICE_ROUTES`, also after its answer (a stream still open, a plain request's late work). Jobs, threads and tasks
-    of the process and every other request run on the general lane."""
+    `DEVICE_ROUTES`, also after its answer (a stream still open, a plain request's late work). Threads and tasks of the
+    process and every other request run on the general lane; the passes of the periodic jobs run on threads of their own
+    (`agent_hub.jobs.runner.JobRunner`), only work a job hands over itself comes here."""
     return owner is not None and bool(owner.method) and owner.route.startswith(DEVICE_ROUTES)
 
 
@@ -599,7 +600,8 @@ class TimedExecutor(ThreadPoolExecutor):
     holds. The connections follow the same lanes (`agent_hub.db.pool.HubPool`). The device lane has as many threads as
     the one lane had before (`device_workers` defaults to `max_workers`), so the device calls get no fewer threads.
     `queued` and `busy` count both lanes; `device_queued` and `device_busy` the device lane alone; `threads` is the
-    threads of both."""
+    threads of both. The periodic jobs do not run here (`agent_hub.jobs.runner`): their passes never take a thread of a
+    request."""
 
     def __init__(self, max_workers: int, device_workers: int | None = None) -> None:
         super().__init__(max_workers=max_workers, thread_name_prefix="agent-hub-worker")

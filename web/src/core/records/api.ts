@@ -13,13 +13,19 @@
 //   request (outside the core repositories).
 // - `readRecords`: `GET …/records?before=` - the records newest first, 50 a page, `before` the `next` of the page
 //   before (`{records, next}`).
+// - `readOutside`: while the hub's switches `pull_records` and `pull_records_all_repositories` are on, a pull request
+//   outside the core repositories (`404` of `readPull`) through the first page of `GET …/records`, which then names the
+//   hub's row of it (`pull`: its head, task and counts) and the records of that head (`head_records`, at most
+//   `HEAD_RECORDS`, also when they lie beyond the first page); it has no state and no stored decision. Without the row
+//   the page rejects as `not_found`.
 // - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, by
 //   position (`{record, findings}`).
 //
 // The to-dos (the contracts of DFXswiss/agent#2291, `contracts/api/task-todo*.json`; the task names the organization):
 // - `readTaskTodos`: `GET /v1/tasks/{task}/todos?after=` - the to-dos of a task by position, 50 a page, `after` the
 //   `next_after` of the page before, and the task's count of open to-dos the hub keeps (`{todos, next_after,
-//   open_todos}`).
+//   open_todos}`); and the run of each review record the page's to-dos came from (`review_runs`, #2413), which a row
+//   of a review's to-do carries as `run` (absent from an older hub).
 //
 // Writes of a person (the hub decides the rights of the table "The to-do list of a task" and answers the to-do as it
 // stored it with the task's count of open to-dos, `{todo, open_todos}`):
@@ -27,6 +33,7 @@
 //   the event route (`POST /v1/events`); then `POST /v1/tasks/{task}/todos {todo_id}` with that ID.
 // - `finishTodo`: `POST …/todos/{todo}/done {repo, number, head_sha}` - done by that pull request at that head.
 // - `dropTodo`: `POST …/todos/{todo}/drop {}` - a person only.
+// - `reopenTodo`: `POST …/todos/{todo}/reopen {}` - a done or dropped to-do open again, a person only.
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
 import type { PullRef } from '../pulls/address';
@@ -41,8 +48,10 @@ import {
   isFinding,
   isPullCounts,
   isPullRecord,
+  isPullRecordPull,
   isSha,
   isTodo,
+  isUuid,
   MAX_FINDINGS,
   PAGE,
   type PullCounts,
@@ -101,7 +110,10 @@ const plainRows = (records: readonly PullRecord[]): RecordRow[] => records.map((
 /** The pull request as the records show it. */
 export interface PullView {
   readonly headSha: string;
-  readonly state: 'open' | 'merged' | 'closed';
+  /** The state the hub keeps; null for a pull request outside the core repositories, whose row keeps none. */
+  readonly state: 'open' | 'merged' | 'closed' | null;
+  /** Whether the view is of a pull request outside the core repositories (`readOutside`). */
+  readonly outside: boolean;
   /** Whether the hub's answer carries the records at all (an older hub, or the records not served yet: false). */
   readonly served: boolean;
   /** The review record of each run and the newest record of every other kind at the head, in the hub's order. */
@@ -145,6 +157,7 @@ export async function readPull(
   return {
     headSha: answer.head_sha,
     state: answer.state,
+    outside: false,
     served,
     head: await recordRows(context, org, ref.repo, head, wgOf),
     counts: counts as PullCounts | null,
@@ -153,6 +166,37 @@ export async function readPull(
       decision !== null && (decision as Decision).on_head && (decision as Decision).head_sha === answer.head_sha
         ? (decision as Decision)
         : null,
+  };
+}
+
+/** A pull request outside the core repositories (module comment, `readOutside`): the first page of its records names
+ *  the hub's row of it (`pull`) and the records of the row's head (`head_records`, whatever page of the history holds
+ *  them); a page without the row rejects as `not_found`, as the hub answers an unknown one. */
+export async function readOutside(
+  context: Client,
+  org: string,
+  ref: PullRef,
+  wgOf: (task: string | null) => string | null = () => null,
+): Promise<PullView> {
+  const answer = await context.client.request('GET', `${pullPath(org, ref)}/records`);
+  if (!isRecord(answer) || !Array.isArray(answer.records) || answer.records.length > PAGE) return invalid();
+  if (!answer.records.every(isPullRecord) || answer.records.some((record) => record.number !== ref.number))
+    return invalid();
+  const pull = answer.pull;
+  if (pull === undefined) throw new HubError('not_found', 404);
+  if (!isPullRecordPull(pull) || pull.repo !== ref.repo.toLowerCase() || pull.number !== ref.number) return invalid();
+  const records = answer.head_records;
+  if (!Array.isArray(records) || records.length > HEAD_RECORDS || !records.every(isPullRecord)) return invalid();
+  // a record of another head or of another pull request is no record of this head: the answer is not used
+  if (records.some((record) => record.head_sha !== pull.head_sha || record.number !== ref.number)) return invalid();
+  return {
+    headSha: pull.head_sha,
+    state: null,
+    outside: true,
+    served: true,
+    head: await recordRows(context, org, ref.repo, records, wgOf),
+    counts: pull.counts,
+    decision: null,
   };
 }
 
@@ -190,6 +234,9 @@ export async function readFindings(context: Pick<Client, 'client'>, org: string,
 export interface TodoRow {
   readonly todo: Todo;
   readonly text: string | null;
+  /** The run of the review record a review's to-do came from (`review_runs` of the list, #2413); absent for any other
+   *  to-do and from an older hub. */
+  readonly run?: 1 | 2;
 }
 
 export interface TodoPage {
@@ -207,6 +254,13 @@ const POSITION_MAX = 2147483647;
 const isOpenTodos = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= OPEN_TODOS_MAX;
 
+/** `review_runs` of the list (#2413): the run of each review record by its ID, at most a page of them; absent from an
+ *  older hub. */
+const isReviewRuns = (value: unknown): value is Readonly<Record<string, 1 | 2>> =>
+  isRecord(value) &&
+  Object.keys(value).length <= PAGE &&
+  Object.entries(value).every(([record, run]) => isUuid(record) && (run === 1 || run === 2));
+
 /** One page of the to-dos of the task `task` of the workgroup `wg`, by position, after the position `after` (null: the
  *  first page; module comment). */
 export async function readTaskTodos(
@@ -222,13 +276,19 @@ export async function readTaskTodos(
   const next = answer.next_after;
   if (
     !(next === null || (Number.isSafeInteger(next) && (next as number) >= 1 && (next as number) <= POSITION_MAX)) ||
-    !isOpenTodos(answer.open_todos)
+    !isOpenTodos(answer.open_todos) ||
+    !(answer.review_runs === undefined || isReviewRuns(answer.review_runs))
   )
     return invalid();
   const todos: Todo[] = answer.todos;
+  const runs = new Map(Object.entries((answer.review_runs ?? {}) as Readonly<Record<string, 1 | 2>>));
   const texts = await readTodoTexts(context, org, wg, task, todos);
+  const runOf = (todo: Todo): { run?: 1 | 2 } => {
+    const run = todo.origin === 'review' && todo.record_id !== null ? runs.get(todo.record_id) : undefined;
+    return run === undefined ? {} : { run };
+  };
   return {
-    rows: todos.map((todo) => ({ todo, text: texts.get(todo.id) ?? null })),
+    rows: todos.map((todo) => ({ todo, text: texts.get(todo.id) ?? null, ...runOf(todo) })),
     nextAfter: next as number | null,
     openTodos: answer.open_todos,
   };
@@ -297,6 +357,12 @@ export async function finishTodo(
 /** Drops an open to-do (a person only, module comment). */
 export async function dropTodo(context: Pick<Client, 'client'>, task: string, todo: string): Promise<Written> {
   const answer = await context.client.request('POST', `${todosPath(task)}/${enc(todo)}/drop`, { body: {} });
+  return written(answer, task, todo);
+}
+
+/** Opens a done or dropped to-do again (a person only, module comment). */
+export async function reopenTodo(context: Pick<Client, 'client'>, task: string, todo: string): Promise<Written> {
+  const answer = await context.client.request('POST', `${todosPath(task)}/${enc(todo)}/reopen`, { body: {} });
   return written(answer, task, todo);
 }
 

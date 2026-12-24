@@ -21,9 +21,13 @@ from agent_runner.sessions.start import Starter, StartFailed
 from agent_runner.startguard import counts, reconcile
 from agent_runner.startguard.reconcile import AGENT_START_MAX_S, AGENT_START_TIMEOUT_S, STEPS, Watch
 from agent_runner.vm import records as vm_records
+from tests.platform.runner import decided
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import PLATFORM, Kit, deciding, desired, guest_unreachable, kit, session_id, wire
+from .kit import OWN_ORDERS, PLATFORM, Kit, deciding, desired, guest_unreachable, kit, session_id, wire
+
+MODEL_RULE = start.MODEL_GUEST_CHANGES
+"""The hub's decision of the models' guest changes, which an older hub does not send."""
 
 
 def run(rig: Rig, body: Any) -> None:
@@ -322,6 +326,42 @@ def test_a_start_set_up_again_on_a_golden_that_does_not_know_its_model_ends_visi
         assert statuses[-1]["reason"] == "agent_start_failed"
         assert statuses[-1]["details"]["model_guest_change"] == "CLI-355-default-models"
         assert statuses[-1]["details"]["step"] == "model"
+
+    run(rig, body)
+
+
+def test_a_child_set_up_again_without_the_hubs_rule_of_the_models_ends_with_it(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Second review of #2229, L2: a new subagent of the first program on its owner's API key is set up again while
+    the device holds the hub's decisions without `model_guest_changes` - a real missing decision, read by the real
+    `known_model`. `Starter.restart` raises that failure of the step `model` like `FINAL_REASONS`, so the child ends
+    `agent_start_failed`, its `session.status` event carries the details that name the missing decision, and its
+    parent learns the failed outcome."""
+
+    async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
+        return access.Opened("test-own-key-not-real", 1)
+
+    monkeypatch.setattr(access, "owner_opened", opened)
+
+    async def body(env: Any) -> None:
+        found, service, _now = await started(env)
+        child = session_id(2)
+        wanted = desired(2, depth=1, parent_session_id=session_id(), model_access_pref="api_key")
+        assert (await Starter(found.session_env).start(wanted)).started, found.lines
+        setattr(env.context, reconcile.CONTROLLER, SimpleNamespace(specs={child: object()}))  # its request is kept
+        orders.remember(found.session_env.context, child, OWN_ORDERS["api_key"])  # the order its registration named
+        decided.install(base={name: value for name, value in decided.PLATFORM.items() if name != MODEL_RULE})
+        await reconcile._start_again(env.context, service, await found.stored(child))
+        await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
+        assert (await found.transitions(child))[-1] == ("failed", "agent_start_failed")
+        assert f"runner.session start_restart_failed session_id={child} code=agent_start_failed" in found.lines
+        statuses = [
+            item
+            for header, item in await found.pushed_events()
+            if header["kind"] == "session.status" and header["session"] == child
+        ]
+        assert (statuses[-1]["details"]["step"], statuses[-1]["details"]["decision_missing"]) == ("model", MODEL_RULE)
 
     run(rig, body)
 

@@ -53,6 +53,15 @@ describe('subscription address', () => {
     expect(await codeOf(() => sa.openAddress(other(), BINDING, VECTOR))).toBe('decrypt_failed');
   });
 
+  it('refuses an organization key that is not 32 bytes before it derives anything', async () => {
+    for (const length of [16, 31, 33, 64]) {
+      const wrong = () => Secret.of(new Uint8Array(length));
+      expect(await codeOf(() => sa.addressKey(wrong()))).toBe('header_invalid');
+      expect(await codeOf(() => sa.sealAddress(wrong(), BINDING, 'team@example.com'))).toBe('header_invalid');
+      expect(await codeOf(() => sa.openAddress(wrong(), BINDING, VECTOR))).toBe('header_invalid');
+    }
+  });
+
   it('refuses a text out of form', async () => {
     expect(await codeOf(() => sa.openAddress(key(), BINDING, VECTOR.slice(1)))).toBe('header_invalid');
     expect(await codeOf(() => sa.sealAddress(key(), BINDING, 'no-at'))).toBe('header_invalid');

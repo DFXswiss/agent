@@ -13,7 +13,8 @@ Measured, `TRIES` calls each, at the hub (`HubTime`), every figure asserted belo
 
 - `admission, placed over the estate`: a new ticket of an idle main session judged in full - the workgroup's
   candidates, the eligible targets of `work.placed` in one statement, their occupancy under the placement lock and the
-  bookings of every ranked device in three statements (`room.booked_many`) - placed on the first device with room;
+  bookings of every ranked device in three statements plus the batched needs of the tasks a move books there
+  (`room.booked_many` with `room.need_many`) - placed on the first device with room;
 - `admission, placed on the scene's other device`: the same where only the scene's other device may take it (the one
   device of the estate whose requests the harness can sign), so the following paths are its own;
 - the paths that take no placement lock, each without a held lock and again under `, audit lock held` while another
@@ -57,6 +58,7 @@ from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded, body
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
@@ -138,7 +140,11 @@ def switches() -> Switches | None:
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per block
-    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    world: World,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    central_images: Switched,
 ) -> None:
     desk = Desk(org_device_scene(world))
     scene, hub = desk.scene, desk.hub
@@ -149,6 +155,7 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
         connection.execute(_HISTORY, {**values, "count": PLACEMENTS})
         connection.execute("ANALYZE hub.work_placement, hub.device")
     quiet(migrated_db, "hub.work_placement", "hub.device")
+    central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
     # the write log's windows stay open for the whole run (module docstring): every call under the held lock repeats a
     # row the unlocked sequence stored
     monkeypatch.setattr(hub.app.state.hub.read_log, "window", 24 * 3600.0)
@@ -243,6 +250,7 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
     counts = {name: len(found) for name, found in figures.items()}
     assert all(counts[name] == counts[name + HELD] == TRIES for name in LOCK_FREE), counts
     assert all(max(found) < BOUND for found in figures.values()), figures
+    central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
 
 
 def _orders(hub: Any, device: str, target: Any) -> None:

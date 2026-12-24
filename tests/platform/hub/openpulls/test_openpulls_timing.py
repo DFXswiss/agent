@@ -5,17 +5,23 @@ PostgreSQL, with 100 orders of the guard listed beside the volume of the monitor
 ended main sessions and 2,000 hosted orchestrators of other users) and `ENDED_ORDERS` undelivered orders of sessions
 that ended (they stay stored, E-66, and the listing must not read them), measured by the same timer around the hub
 app's whole ASGI stack. `delivered` is measured from an undelivered order each time: the reset sets it undelivered
-again outside the timer."""
+again outside the timer. The notice record the guard's sweep writes with an order or a count is measured per call
+(its own test)."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
+from agent_hub.openpulls import store
+from agent_hub.records import kinds
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
@@ -128,3 +134,84 @@ def test_the_open_pull_notices_stay_below_100_ms(
         "POST /v1/device/notices/{id} pull delivered (repeated)": (post("delivered", "delivered"), lambda: None),
     }
     _measure(ops, monkeypatch, routes)
+
+
+RECORDS = 200_000
+"""Notice records of other pull requests of the measured pull request's repository in `hub.pull_record` (the notice
+record's timing test)."""
+CALLS = 200
+BOUND_S = 0.1
+
+
+@pytest.mark.timing
+def test_the_notice_record_of_the_sweep_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The notice record the guard's sweep writes with an order or a count (`store._notice_record`,
+    docs/platform/pull-request-records.md, "Closing and notice records"): `hub_records.INSERT`, by the pull request's
+    key and the task's primary key, for a notice that names Review 2 of another model and for a count of a person-wait
+    with its login, each below 100 ms in every one of `CALLS` calls (ADR-1191: every statement, measured with the wait
+    for the pool's connection), beside `RECORDS` notice records of other pull requests in the repository. Every call
+    writes a record: a notice record is one per order, so nothing is reset between the calls."""
+    task, _session_id = ops.session()
+    repo, pull_id = str(uuid7()), str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, 'invented-org/invented-records', now(), 'ok', 60, false)",
+        repo,
+        ops.desk.org,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7,"
+        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile')",
+        pull_id,
+        ops.desk.org,
+        repo,
+        "c" * 40,
+    )
+    owner.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, task_id, at, codes)"
+        " SELECT gen_random_uuid(), t.org_id, t.wg_id, %s, 1000 + n, 'notice', lpad(to_hex(n), 40, '0'), t.id,"
+        " now(), ARRAY['told'] FROM hub.task t, generate_series(1, %s) n WHERE t.id = %s",
+        (repo, RECORDS, task),
+    )
+    quiet(migrated_db, *(f"hub.{table}" for table in ("core_repo", "core_pull", "pull_record")))
+    pool, now = ops.hub.pool, _now(ops)
+    pull = store.Pull(
+        UUID(repo),
+        7,
+        UUID(str(ops.desk.org)),
+        "invented-org/invented-records",
+        "c" * 40,
+        ("waits-for:dev-one",),
+        UUID(task),
+        UUID(pull_id),
+        records=kinds.level(ops.hub.app.state.hub.config.features, "notice"),
+    )
+    assert pull.records != kinds.OFF  # the test hub's switches: every one on
+
+    def told() -> None:
+        with transaction(pool) as connection:
+            store._notice_record(connection, pull, "notice", now, review2_model="invented-model")
+
+    def waits() -> None:
+        with transaction(pool) as connection:
+            store._notice_record(connection, pull, store.WAITS, now)
+
+    for name, call in (("_notice_record (notice, review2_model)", told), ("_notice_record (waits, login)", waits)):
+        spent: list[float] = []
+        for _ in range(CALLS):
+            started = time.perf_counter()
+            call()
+            spent.append(time.perf_counter() - started)
+        spent.sort()
+        print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
+        assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
+    stored = ops.desk.rows(
+        "SELECT codes, login, count(*) FROM hub.pull_record WHERE repo_id = %s AND number = 7 GROUP BY codes, login"
+        " ORDER BY login NULLS FIRST",
+        repo,
+    )
+    assert stored == [(["told", "review2_model"], None, CALLS), (["waits_for_person"], "dev-one", CALLS)]

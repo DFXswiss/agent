@@ -58,7 +58,7 @@ from .readme_only import (
     pull_is_markdown_only,
     pull_markdown_and_guard_docs,
 )
-from . import object_ids
+from . import local_ci_gate, object_ids
 
 API_ORIGIN = "https://api.github.com"
 API_HOST = "api.github.com"
@@ -1727,6 +1727,54 @@ def fetch_file_at_ref(api: GitHubApi, repo: str, path: str, ref: str) -> bytes |
     return _decode_contents_file(data)
 
 
+FINDING_CLASSES_FILE = Path(__file__).resolve().parents[1] / "agent_hub" / "features.json"
+"""Where the run reads the switch: the hub's switch file in the guard's own
+trusted source tree (the action ``a38-guard`` runs with ``PYTHONPATH`` on the
+``src`` of its pinned revision, never the consumer's work tree), so the guard
+reads it without a GitHub request and reads a review comment as the hub of
+that revision writes it. A tree without the file is off."""
+FINDING_CLASSES_ENVIRONMENT = "prd"
+"""The environment of the switch file the guard follows: production's."""
+_finding_classes: list[bool] = [False]
+"""The switch of this run (``main``); off unless the run read it on."""
+
+
+def finding_classes_in(raw: bytes | None) -> bool:
+    """Whether the switch file ``raw`` turns finding_classes on in the
+    production environment; anything else, also a file that does not parse,
+    is off."""
+    if raw is None:
+        return False
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return False
+    features = data.get("features") if isinstance(data, dict) else None
+    entry = features.get("finding_classes") if isinstance(features, dict) else None
+    environments = entry.get("environments") if isinstance(entry, dict) else None
+    if not isinstance(environments, dict):
+        return False
+    return environments.get(FINDING_CLASSES_ENVIRONMENT) is True
+
+
+def finding_classes_of() -> bool:
+    """The hub's switch finding_classes of the guard's own source tree
+    (``FINDING_CLASSES_FILE``), read from disk, never from GitHub. A file that
+    is absent or cannot be read is off: the guard then reads every comment
+    exactly as before."""
+    try:
+        raw = FINDING_CLASSES_FILE.read_bytes()
+    except OSError:
+        return False
+    return finding_classes_in(raw)
+
+
+def classes_now(classes: bool | None) -> bool:
+    """``classes`` as given (the runner passes its hub's switch), else this
+    run's (``_finding_classes``)."""
+    return _finding_classes[0] if classes is None else classes
+
+
 def fetch_merge_base(api: GitHubApi, repo: str, base_sha: str, head_sha: str) -> str | None:
     """Merge-base commit of the exact base and head SHAs, or None when GitHub has none."""
     if base_sha == head_sha:
@@ -2800,13 +2848,30 @@ REVIEW1_LATER = (
     "local CI run started before the defect-free Review 1 comment of this head;"
     " run the full suite again after that comment"
 )
+REVIEW1_UNRECORDED = (
+    "local CI report needs the clean Review 1 record of this head before its run;"
+    " run the full suite again after that record"
+)
+"""``report_review_order_reason`` while the hub's review records decide and no clean, counting Review 1 record of the
+head names its time (``assess_pull`` ``review_at``)."""
+REVIEW1_RECORD_LATER = (
+    "local CI run started before the clean Review 1 record of this head;"
+    " run the full suite again after that record"
+)
+"""``report_review_order_reason`` while the hub's review records decide and the run started before the time of the
+clean, counting Review 1 record of the head (``assess_pull`` ``review_at``)."""
 
 
-def report_review_order_reason(body: str, first_on_head_at: str) -> str | None:
+def report_review_order_reason(
+    body: str, first_on_head_at: str, *, missing: str = REVIEW1_MISSING, later: str = REVIEW1_LATER
+) -> str | None:
     """Why a local CI report is no Ready evidence because of its order to Review 1; None when the order holds.
 
     The full suite runs only after the defect-free Review 1 comment of the
-    same head (``first_on_head_at``, from ``first_review_on_head_at``). The
+    same head (``first_on_head_at``, from ``first_review_on_head_at``; while
+    the hub's review records decide, the time of the clean Review 1 record
+    of the head, ``missing`` the reason without one and ``later`` the reason
+    for a run that started before it). The
     report does not record when its run started, only ``recorded_at`` when
     it ended (truncated to the second) and each job's duration. Every job
     ran between the start and the end, so the start was at the latest
@@ -2819,20 +2884,20 @@ def report_review_order_reason(body: str, first_on_head_at: str) -> str | None:
 
     review_at = _utc(first_on_head_at) if first_on_head_at else None
     if review_at is None:
-        return REVIEW1_MISSING
+        return missing
     try:
         report = parse_comment(body)
     except LocalCiError:
         return None
     recorded = _utc(report.recorded_at)
     if recorded is None:
-        return REVIEW1_LATER
+        return later
     longest = max((run.duration_s for run in report.runs), default=0.0)
     if not math.isfinite(longest) or longest < 0:
-        return REVIEW1_LATER
+        return later
     latest_start = recorded.timestamp() + 1.0 - longest
     if latest_start < review_at.timestamp():
-        return REVIEW1_LATER
+        return later
     return None
 
 
@@ -3469,6 +3534,29 @@ def select_gate_report(
     )
 
 
+def _gate_report(
+    api: GitHubApi,
+    snap: PullSnapshot,
+    comments: Sequence[Mapping[str, Any]],
+    *,
+    policy: Mapping[str, Any] | None,
+    changed_paths: Sequence[str] | None,
+    local_ci: local_ci_gate.Records | None,
+) -> tuple[Mapping[str, Any] | None, str | None]:
+    """``select_gate_report`` on the report comments, or - while the hub's local CI records decide (``local_ci``) - on
+    the records of the head in the shape of the author's report comments (``local_ci_gate.as_comments``), so the same
+    selection and report gate judge them; no report comment counts then. Without a record that is a report, the
+    absence names why (``local_ci_gate.absent``)."""
+    if local_ci is None:
+        return select_gate_report(api, snap, comments, policy=policy, changed_paths=changed_paths)
+    if local_ci.unread is not None:
+        return None, local_ci_gate.absent(local_ci)
+    pull = (snap.repo, snap.head_sha, snap.author_id)
+    reports = local_ci_gate.as_comments(local_ci, policy, pull=pull, changed_paths=changed_paths)
+    found, absence = select_gate_report(api, snap, reports, policy=policy, changed_paths=changed_paths)
+    return found, absence if found is not None or absence is not None else local_ci_gate.absent(local_ci)
+
+
 def reload_gate_report(
     api: GitHubApi,
     snap: PullSnapshot,
@@ -3494,7 +3582,20 @@ def assess_pull(
     runtime_revision: str | None = None,
     runtime_env: Mapping[str, str] | None = None,
     event_actor: tuple[int, str] | None = None,
+    classes: bool | None = None,
+    local_ci: local_ci_gate.Records | None = None,
+    review_at: str | None = None,
 ) -> Assessment:
+    """The guard's assessment of one pull request. ``local_ci``: the hub's local CI records of the head while they
+    decide (switch ``records_decide``, ``local_ci_gate``); in the shape of the author's report comments they take the
+    place of those, and no report comment counts then. None: the author's report comment decides, as before.
+    ``review_at``: while the hub's review records decide, the time of the clean, counting Review 1 record of exactly
+    this head ('' without one), which takes the place of the first defect-free Review 1 comment's time in the order of
+    the report to Review 1 (``report_review_order_reason``, ``REVIEW1_UNRECORDED`` without one). None: the comments'
+    time, as before."""
+    # ``classes``: the hub's switch finding_classes (ADR-2294); None takes
+    # this run's (``classes_now``), off unless the run read it on.
+    review_switch = {"classes": True} if classes_now(classes) else {}
     snap = pull or fetch_pull(api, repo, number)
     # Closed no-op happens before trusted config lookup.
     if snap.state != "open":
@@ -3565,8 +3666,8 @@ def assess_pull(
             )
     workflow_problems.extend(migration_problems)
     comments = collect_comments(api, snap.repo, snap.number)
-    author_comment, absence = select_gate_report(
-        api, snap, comments, policy=policy, changed_paths=paths
+    author_comment, absence = _gate_report(
+        api, snap, comments, policy=policy, changed_paths=paths, local_ci=local_ci
     )
     write_ready, write_ready_reason = resolve_write_ready(
         api, snap, event_actor=event_actor
@@ -3601,10 +3702,15 @@ def assess_pull(
         one_review_author=one_review_for(trusted.config, snap.author_login),
         record=review_record,
         rules_base_sha=snap.base_sha,
+        **review_switch,
     )
     report_body = author_comment.get("body") if author_comment is not None else None
+    first_at = str(review_record.get("first_on_head_at") or "") if review_at is None else review_at
+    by_record = review_at is not None
+    missing = REVIEW1_UNRECORDED if by_record else REVIEW1_MISSING
+    later = REVIEW1_RECORD_LATER if by_record else REVIEW1_LATER
     order_reason = (
-        report_review_order_reason(report_body, str(review_record.get("first_on_head_at") or ""))
+        report_review_order_reason(report_body, first_at, missing=missing, later=later)
         if isinstance(report_body, str)
         else None
     )
@@ -3808,7 +3914,10 @@ def publish_assessment(
     assessment: Assessment,
     *,
     force: bool = False,
+    classes: bool | None = None,
 ) -> Assessment:
+    # ``classes`` as in ``assess_pull``.
+    review_switch = {"classes": True} if classes_now(classes) else {}
     if assessment.skip_publish:
         return assessment
     if assessment.closed:
@@ -3857,6 +3966,7 @@ def publish_assessment(
                     fresh.author_login,
                 ),
                 record=gate_record,
+                **review_switch,
             )
             _apply_review_record(assessment, gate_record)
             if not gate_ok:
@@ -4003,6 +4113,7 @@ def publish_assessment(
             fresh.author_login,
         ),
         record=fresh_record,
+        **review_switch,
     )
     _apply_review_record(assessment, fresh_record)
     review_changed = fresh_ok != assessment.review_ok or list(fresh_reasons) != list(
@@ -4809,6 +4920,11 @@ def main(argv: Sequence[str] | None = None, *, env: MutableMapping[str, str] | N
             return 1
 
         try:
+            # The hub's switch finding_classes (ADR-2294), read once per run of
+            # the guard on GitHub, which builds its own client, from the switch
+            # file of its own source tree (no GitHub request); a caller that
+            # hands in its client keeps it off (``finding_classes_of``).
+            _finding_classes[0] = api is None and finding_classes_of()
             return _run(args, environ, client)
         except RuntimeError as exc:
             if is_rate_limit_error(exc):

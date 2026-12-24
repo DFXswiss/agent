@@ -356,7 +356,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
   },
-  // ADR-1821 section 2: the person's two approval keys, set up inline where the release is approved
+  // ADR-1821 section 2: the person's approval key, set up inline where the release is approved
   ApprovalKeys: {
     modules: [
       'src/ui/release/ReleaseCard.tsx',
@@ -364,9 +364,10 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/deploy/DeployApprovalScreen.tsx',
     ],
     reason:
-      "the two key steps of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
+      "the key step of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
-      'action of the release pull request while the person has fewer than two registered keys - one component, the ' +
+      'action of the release pull request, open without a registered key and closed for a further one after that - ' +
+      'one component, the ' +
       'same read of `GET /v1/me/approval-passkeys`, never both on one page; and inline on the approval page of a ' +
       'production deploy request (ADR-849 section 7) while the person has fewer than two keys',
   },
@@ -839,6 +840,16 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/topics/:topic',
     module: 'src/ui/screens/timeline/TimelineAllScreen.tsx',
   },
+  // every card of one column of a topic's status board, and every lane of its swimlane (WM-20): the board - the view
+  // `board` of the topic's shell (`screens/board/topic-views.ts`), a child of this route - shows the first ten of each
+  '/o/:org/topics/:topic/board/columns/:column': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/board/BoardColumnScreen.tsx',
+  },
+  '/o/:org/topics/:topic/board/lanes': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/board/BoardLanesScreen.tsx',
+  },
   // every type a topic's list names, the hidden ones too (WM-19b): the settings - the view `settings` of the topic's
   // shell (`screens/topic-settings/topic-views.ts`), a child of this route - show the first ten
   '/o/:org/topics/:topic/settings/types': {
@@ -854,6 +865,22 @@ const SUB_PAGES: Readonly<
   '/o/:org/settings/resolutions/all': {
     landing: '/o/:org/settings/resolutions',
     module: 'src/ui/screens/work-config/ResolutionsScreen.tsx',
+  },
+  // every automation rule of the organization, the archived ones too, and every run of a rule on the tasks of one
+  // workgroup (WM-15a): the organization's page and the rule's page show the first ten
+  '/o/:org/settings/automation/all': {
+    landing: '/o/:org/settings/automation',
+    module: 'src/ui/screens/automation/RulesScreen.tsx',
+  },
+  '/o/:org/settings/automation/rules/:rule/runs': {
+    landing: '/o/:org/settings/automation/rules/:rule',
+    module: 'src/ui/screens/automation/RuleScreen.tsx',
+  },
+  // every rule that acts on a topic's tasks, the archived ones too (WM-15a): the view `automation` of the topic's shell
+  // (`screens/automation/topic-views.ts`), a child of this route, shows the first ten
+  '/o/:org/topics/:topic/automation/all': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/automation/RulesScreen.tsx',
   },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {

@@ -28,7 +28,7 @@ from agent_runner.vm import diskfit
 from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
 from agent_runner.workvm import browser_helper, jobs, records, sync
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import Deps, GuestState, Settings, WorkVms
+from agent_runner.workvm.manager import Deps, GuestGrant, GuestState, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 TASK = "0193000a-0000-7000-8000-0000000000a1"
@@ -365,7 +365,10 @@ class FakeHelper:
             self.world.shell_calls.append((vm.id, "guestlink.link"))
             assert isinstance(stdin, bytes)
             self.world.guest_codes.append((vm.id, stdin))
-            return self.world.helper_fail.get("guestlink.link", ShellResult(0, b"[]\n", False))
+            answered = self.world.helper_fail.get("guestlink.link", ShellResult(0, b"[]\n", False))
+            if answered.returncode == 0 and vm.id not in self.world.unsigned:  # it signed in before the helper answered
+                self.world.enrolled.add(vm.id)
+            return answered
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -597,6 +600,11 @@ class World:
     helper_fail: dict[str, ShellResult] = field(default_factory=dict)
     guest_codes: list[tuple[str, bytes]] = field(default_factory=list)
     """The stdin of every `workvm-guestlink link` (ML-06): VM and the hub's code with its address."""
+    enrolled: set[str] = field(default_factory=set)
+    """The VMs whose guest signed in with a code (a `workvm-guestlink link` that answered): the hub's enrolled links."""
+    unsigned: set[str] = field(default_factory=set)
+    """The VMs whose guest cannot reach the hub: their `workvm-guestlink link` answers like `list` but signs in no
+    link, so the hub never names an enrolled link of them."""
     volumes: list[tuple[str, int, bytes]] = field(default_factory=list)
     """The openings of each VM's task volume: VM, size and key (`workvm-job crypt`)."""
     started: list[dict[str, Any]] = field(default_factory=list)
@@ -873,7 +881,7 @@ class World:
 
         # the hub's guest link routes (ML-06): the hub gives no link, ends nothing and names no state; a test that
         # names the switch replaces them (`Deps.guest_links` is off by default, so these are not called otherwise)
-        async def guest_link(_vm: WorkVm) -> bytes | None:
+        async def guest_link(_vm: WorkVm) -> GuestGrant | None:
             return None
 
         async def guest_end(_vm: WorkVm) -> None:

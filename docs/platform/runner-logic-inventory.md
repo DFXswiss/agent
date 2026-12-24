@@ -79,12 +79,14 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
-| medium | 193 | 29 | 13 | 235 |
+| medium | 193 | 29 | 14 | 236 |
 | low | 92 | 24 | 89 | 205 |
-| total | 424 | 69 | 106 | 599 |
+| total | 424 | 69 | 107 | 600 |
 
-599 items in 974 modules; 474 modules decide nothing (their line in the module table names why).
+600 items in 991 modules; 490 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
+The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
+AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
 They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
 They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
 On 2026-12-22 the item MI-45 (the device's copy of the orchestrator takeover bound, which #1993 added and the inventory had missed) was added with the verdict "moves" to WP-13; its line numbers refer to fdbfe1d, and it was MI-44 until develop gave that ID to the resource limits of `rlimits.py`.
@@ -96,6 +98,9 @@ On 2026-12-23 the item GB-50 (the daemon's bound of a hold below its own GitHub 
 The figures were counted again from the summary and the module table at the head of #2145 after its merge of develop 2afa54e, which had brought in an item and module lines no count above included: 599 items, 970 module lines, of which 468 name no item.
 The new item is WV-51 (low, stays, #1776); the ten new module lines are `src/agent_runner/runplace/__init__.py`, `reconcile.py`, `seal.py`, `source.py`, `stream.py`, `target.py` and `wiring.py` (#1776), `src/agent_runner/ci/placed.py` and `src/agent_runner/ci/reconcile.py` (#2098) and `src/agent_runner/metrics/guestdisk.py` (#1865), seven of which name no item.
 They were counted again on 2026-12-23 by #2265, which removed GA-10 and WV-38 with the refusal of test runs for public repositories: 599 items, 974 module lines, of which 474 name no item.
+On 2026-12-24 #2347 (pull request records) added eight module lines: the two legacy modules the runner now calls (`a38_visual`, `local_ci_gate`) and six modules of `src/agent_runner/operations/` (`local_ci_record`, `notice_record`, `release_record`, `record_fields`, `record_kinds`, `review_record`), of which seven name no item.
+It adds no item: while the hub's local CI records decide, `local_ci_gate` writes them as the report comments their runs would have posted, and the guard's own selection and report gate (EB-01) judge them.
+They were counted again on 2026-12-24 by #2399 from the summary and the module table at its head, which no count above included in full: 600 items, 991 module lines, of which 490 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -2299,8 +2304,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, local-state
-  - Where: `src/agent_guest/draftpr.py` `observe` (154), `event` (178), `_first` (141), `checkout_repo` (87); `src/agent_guest/hook_addons/draft_pr.py` `written` (39); `src/agent_guest/mcp_tools/request_operation.py` `draft_kind` (127)
-  - Decides: whether a write or commit is the first change of a repository without a known pull request of the task, and then tells the session and journals `session.pr_missing`.
+  - Where: `src/agent_guest/draftpr.py` `observe` (226), `event` (251), `_first` (169), `checkout_repo` (108), `seed` (208), `known` (221); `src/agent_guest/sessions.py` `SessionManager._ready` (1072); `src/agent_guest/hook_addons/draft_pr.py` `written` (39); `src/agent_guest/mcp_tools/request_operation.py` `draft_kind` (127)
+  - Decides: whether a write or commit is the first change of a repository without a known pull request of the task, and then tells the session and journals `session.pr_missing`; the repositories the start's `pull_repos` names (guest change `PULL-REPOS`) are known from the start.
   - Package: WP-10
 - ID: GU-31
   - Risk: medium
@@ -3138,6 +3143,17 @@ covers that.
   - Where: `src/agent_runner/orgs/book.py` `OrgBook.extend_org` (351), `OrgBook._relevant` (308), `OrgBook._clashes` (322), `_founder` (77)
   - Decides: a new copy is stored (founder key pinned on first use) only when it assigns this device under its own certification and the org has platform access; a copy that claims IDs or keys of another copy is refused.
   - Package: -
+- ID: AP-01
+  - Risk: medium
+  - Verdict: stays
+  - Kind: admit, policy-check
+  - Where: `src/agent_runner/orgs/book.py` `admin_member` (411); `src/agent_runner/model/hosted.py` `admin_private_on` (89), `admin_orgs` (96), `private_served` (116); `src/agent_runner/relay/resolver.py` `ExecutorResolver.served` (81), used in `ExecutorResolver._ordered_shared` (149) and `ExecutorResolver._shared` (199); `src/agent_runner/relay/tasks.py` (88);
+    the device's direct path `src/agent_runner/model/ordered.py` `_program_org` (171), `_served_opened` (221)
+  - Decides: an order of an admin's private organization on a subscription of another organization is admitted only while the hub's device state names `subscriptions.admin_private` and the verified logs entitle it (ADR-1907 section 4).
+    Such a subscription is a further subscription released for that organization, or its own subscription of the second program, which the session's device (or the relay) opens with that organization's credential key only when its cached record is the ordered one.
+    Entitled means: the session's organization is private with its owner as the only active user member, and the owner is an active admin of that organization, which the device acts in; else the runner and the central relay refuse it as before (`not_released`, `sealed_use`).
+    A check that protects the device from a dishonest hub against its verified logs (ADR-820 section 3 point 3), which stays on the device (ADR-1907, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md)); the relay's part runs on the central executor, which is central (ADR-820 section 1).
+  - Package: -
 - ID: CR-53
   - Risk: medium
   - Verdict: stays
@@ -3156,8 +3172,8 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: policy-check, admit, local-state
-  - Where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._page` (175)
-  - Decides: Whether an event of the hub is accepted, rejected (audited, cursor advances), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`).
+  - Where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._page` (175), `Inbox._note`
+  - Decides: Whether an event of the hub is accepted, rejected (audited, cursor advances), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`), and whether the wraps are asked for again for a missing key (local state `Inbox.missing`, `generation`, `asked`).
   - Package: -
 - ID: MI-20
   - Risk: medium
@@ -4089,9 +4105,9 @@ covers that.
 - ID: AR-01
   - Risk: low
   - Verdict: stays
-  - Kind: schedule
-  - Where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (373), `PERIOD_S` (57)
-  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint or a reconnect asks for, and that a failed pull is tried again only after that period.
+  - Kind: schedule, retry-policy
+  - Where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (858), `PERIOD_S` (125), `RETRY_FIRST_S` (126), `Inbox._wait_after` (849), `Inbox._settle` (359)
+  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint (also `reconcile` after lost hints), a reconnect, a stored key (`key_arrived`), a new scope or a pull cut at its round limit asks for, and that a failed pull or one that left a scope blocked by a failing consumer or begin, whoever started it, is tried again after 1 s, doubling up to that period (ADR-1191).
   - Package: -
 - ID: CR-35
   - Risk: low
@@ -4221,6 +4237,7 @@ covers that.
   - Kind: retry-policy, threshold, policy-check, fallback
   - Where: `src/agent_guest/delivery.py` `Delivery.deliver` (424), `Delivery._wait_ready` (526), `Delivery._drop` (499), `Delivery._refuse` (659), `deliverable` (251)
   - Decides: the terminal mechanics of a delivery: that text starting with `!` or `/name` or holding control characters cannot be typed into the agent program, the settle time after an interrupt, and that a prompt held for a session that was suspended meanwhile is withdrawn so the runner hands it over again.
+    A held continuation of an early stop is refused instead, so the hub's next listing hands it over anew (#2335).
     The waits, the retry count and the refusal after them are GU-34.
   - Package: -
 - ID: GU-18
@@ -4359,7 +4376,7 @@ covers that.
   - Where: `src/agent_runner/config.py` `check_platform`, `_container_image`, `CONTAINER_HOST_REFUSED`, `Config.container_host` (setting `LOGIN_CONTAINER_IMAGE`); `src/agent_runner/login/container.py` `ready`, `Proxy`, `DOCKER_TIMEOUT_S`, `READY_TIMEOUT_S`, `READY_POLL_S`, `PROBE_TIMEOUT_S`, `DIAL_FRESH_S`, `HEAD_TIMEOUT_S`, `CONNECT_TIMEOUT_S`, `MAX_TUNNELS`, `MAX_DIALED`, `MAX_BRIDGE_WAITING`
   - Decides: only the central executor's own Linux aarch64 host runs the runner outside macOS, and only with `LOGIN_SANDBOX=container`; there it runs no VM, reports no VM capacity and refuses the VM and operator secret settings, and each login's browser runs in a container of its own.
     A physical necessity of ADR-820 section 3: only the host knows its own system and engine, and a nested login VM cannot run inside a VM.
-    The container's proxy takes HTTPS only to the fixed sign-in hosts `SIGNIN_HOSTS` and to public addresses only, and Docker is only the service account's own rootless engine (`check_account`, `trusted_socket`); fixed boundaries, nothing is chosen.
+    The container's proxy takes HTTPS only to the fixed sign-in hosts `SIGNIN_HOSTS` and the fixed hosts the sign-in pages embed (`proxy_host`), and to public addresses only, and Docker is only the service account's own rootless engine (`check_account`, `trusted_socket`); fixed boundaries, nothing is chosen.
     The time limits bound one Docker call, one start or one proxy request, never a choice of the device.
     No runner device runs it.
   - Package: -
@@ -4420,8 +4437,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: fallback, choose
-  - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`
-    For the model rule also: `src/agent_runner/subagents/guest_features.py` `holds_change` (801-809); `src/agent_runner/sessions/start.py` `known_model` (196-221), `model_body` (224-252).
+  - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`; `src/agent_runner/sessions/pull_repos.py` `fields`, `PULLS`
+    For the model rule also: `src/agent_runner/subagents/guest_features.py` `KNOWN_CHANGES` (802), `holds_change` (809-818); `src/agent_runner/sessions/start.py` `known_model` (195-220), `model_body` (223-251).
   - Decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working, the former limits of the hosted orchestrator's start for a guest without `ORCHESTRATOR-LIFETIME`).
     By the hub's rule `decisions.model_guest_changes` (decisions/CLI-355.md decision 9, amendment of 2026-12-23) it also decides a visible failure for a required or bound model the program of the VM's golden does not know - a role model is bound with the session's first order - or a start without `--model` for such a model that is an unbound preference.
     That failure never counts against a restored checkpoint (`sessions.failure.model_step`).
@@ -4759,12 +4776,16 @@ covers that.
   - Items: none - format: validates the config of an immutable job
 - Module: `src/agent_cli/a38_review.py`
   - Items: GU-31
+- Module: `src/agent_cli/a38_visual.py`
+  - Items: GU-31
 - Module: `src/agent_cli/account_login.py`
   - Items: GU-32, GU-36
 - Module: `src/agent_cli/keys.py`
   - Items: none - signed text formats
 - Module: `src/agent_cli/local_ci.py`
   - Items: none - report block parsing
+- Module: `src/agent_cli/local_ci_gate.py`
+  - Items: none - format: writes the hub's local CI records of a head as the author's report comments, which the guard's own selection and report gate judge (EB-01); `job_digest` is the one form of the digest of a job's definition
 - Module: `src/agent_cli/object_ids.py`
   - Items: none - format: the shape of a commit ID
 - Module: `src/agent_cli/pg.py`
@@ -5048,6 +5069,8 @@ covers that.
   - Items: none - reads the usage of a Responses answer for the journal; decides nothing
 - Module: `src/agent_guest/routing.py`
   - Items: GU-14
+- Module: `src/agent_guest/run_timeout.py`
+  - Items: none - holds the hub's most a test run may ask for (`run_lifetime.TIMEOUT_MAX_SECONDS`, ADR-1849) and its refusal sentence, kept equal to it by a test; decides nothing
 - Module: `src/agent_guest/sandbox/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_guest/sandbox/landlock.py`
@@ -5069,7 +5092,7 @@ covers that.
 - Module: `src/agent_guest/server.py`
   - Items: GU-14
 - Module: `src/agent_guest/sessions.py`
-  - Items: GU-15, GU-20, GU-24, GU-25, GU-30, RV-08
+  - Items: GU-15, GU-20, GU-22, GU-24, GU-25, GU-30, RV-08
 - Module: `src/agent_guest/skills.py`
   - Items: AD-04
 - Module: `src/agent_guest/state.py`
@@ -5482,6 +5505,8 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/github/a38.py`
   - Items: GA-01
+- Module: `src/agent_runner/github/a38_local_ci.py`
+  - Items: none - reads the hub's local CI records of a head (pull request records, switch `records_decide`, `agent_hub.records.device_local_ci`), which decide whether the records or the comments count; an answer outside its contract, of another head or pull request, or a failed read after the hub named the records deciding counts no report, so the approval gate holds
 - Module: `src/agent_runner/github/a38_models.py`
   - Items: GA-01
 - Module: `src/agent_runner/github/a38_report.py`
@@ -5634,6 +5659,8 @@ covers that.
   - Items: RG-02
 - Module: `src/agent_runner/github/review_once.py`
   - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
+- Module: `src/agent_runner/github/review_records.py`
+  - Items: none - reads the hub's review facts of a head (pull request records, switch `records_decide`, `agent_hub.pulls.device_reviews`), which decide whether the records or the comments count; a read that fails counts no review, so the place that asked holds
 - Module: `src/agent_runner/github/review_rule.py`
   - Items: RG-02
 - Module: `src/agent_runner/github/revoke.py`
@@ -5876,7 +5903,7 @@ covers that.
 - Module: `src/agent_runner/model/gateways.py`
   - Items: DV-03, MQ-29, MQ-38, MQ-39, MQ-40, MQ-51
 - Module: `src/agent_runner/model/hosted.py`
-  - Items: MQ-42
+  - Items: AP-01, MQ-42
 - Module: `src/agent_runner/model/journal.py`
   - Items: none - handler registration only
 - Module: `src/agent_runner/model/limits.py`
@@ -5886,7 +5913,7 @@ covers that.
 - Module: `src/agent_runner/model/operator.py`
   - Items: MQ-24, MQ-25, MQ-26, MQ-27
 - Module: `src/agent_runner/model/ordered.py`
-  - Items: MQ-33
+  - Items: AP-01, MQ-33
 - Module: `src/agent_runner/model/orders.py`
   - Items: none - parsing of the hub's access order
 - Module: `src/agent_runner/model/pauses.py`
@@ -5900,7 +5927,7 @@ covers that.
 - Module: `src/agent_runner/notices/__init__.py`
   - Items: none - package docstring only
 - Module: `src/agent_runner/notices/delivery.py`
-  - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the attempt bound with it, an identity match and no decision (#2335, `credentials.acting.prompt_refused`)
 - Module: `src/agent_runner/notices/hints.py`
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
 - Module: `src/agent_runner/notices/tasks.py`
@@ -5988,14 +6015,26 @@ covers that.
   - Items: none - carries out the hub's hold of a send for the owner's confirmation (ADR-904 decision 8, the one reading for `telegram.send` and `mail.send`): acts when the hub says so and asks again after the hub's `retry_after_seconds`, `decision_missing` without the hub's schedule (rule E-76); `MAX_ASK_AGAIN` is the contract's bound (format, bound)
 - Module: `src/agent_runner/operations/journal.py`
   - Items: SE-33
+- Module: `src/agent_runner/operations/local_ci_record.py`
+  - Items: none - format: names the clear facts of a local CI report for the hub (check H3g) and passes on its answer; the hub checks and stores the record (pull request records, rule E-76)
+- Module: `src/agent_runner/operations/notice_record.py`
+  - Items: none - format: the form of a session's `notice` and the clear facts of its notice record for the hub (check H3h); the hub checks and stores it
 - Module: `src/agent_runner/operations/pipeline.py`
   - Items: EA-02, SE-40, SE-42, SE-43, SE-44, SE-45, SE-46, SE-47, SE-48, SE-49, SE-51
+- Module: `src/agent_runner/operations/record_fields.py`
+  - Items: none - format: the table of the kinds of record a registration names and of the hub's answers the pipeline keeps and words
+- Module: `src/agent_runner/operations/record_kinds.py`
+  - Items: none - format: reads the hub's flags `limits.<kind>_record` and `limits.<kind>_decides` of the device state; `decides` reads the hub's flag and decides nothing
 - Module: `src/agent_runner/operations/records.py`
   - Items: SE-50
 - Module: `src/agent_runner/operations/register.py`
   - Items: SE-50
+- Module: `src/agent_runner/operations/release_record.py`
+  - Items: none - format: names the clear facts of a release record for the hub (check H3f) and carries out its answer (`post`); the hub checks and stores the record
 - Module: `src/agent_runner/operations/results.py`
   - Items: SE-48
+- Module: `src/agent_runner/operations/review_record.py`
+  - Items: none - format: names the clear facts of a review or visual review record for the hub (check H3f) and passes on its answer; `decides` reads the hub's answer `{accepted, decides}` and decides nothing
 - Module: `src/agent_runner/operations/rules.py`
   - Items: SE-40
 - Module: `src/agent_runner/operations/settings.py`
@@ -6027,7 +6066,7 @@ covers that.
 - Module: `src/agent_runner/orgs/audit.py`
   - Items: none - reports refusals only
 - Module: `src/agent_runner/orgs/book.py`
-  - Items: CR-47, CR-48, CR-49, RV-03
+  - Items: AP-01, CR-47, CR-48, CR-49, RV-03
 - Module: `src/agent_runner/orgs/db.py`
   - Items: none - store session helper
 - Module: `src/agent_runner/orgs/keys.py`
@@ -6199,11 +6238,11 @@ covers that.
 - Module: `src/agent_runner/reconcile/__init__.py`
   - Items: none - empty
 - Module: `src/agent_runner/reconcile/connect.py`
-  - Items: none - connect hook wiring
+  - Items: none - connect hook wiring; lets the inbox ask for the wraps again
 - Module: `src/agent_runner/reconcile/engine.py`
   - Items: SE-63
 - Module: `src/agent_runner/reconcile/hints.py`
-  - Items: none - wakes engine only
+  - Items: none - wakes the engine and the inbox's pull and lets the inbox ask for the wraps again
 - Module: `src/agent_runner/reconcile/logs.py`
   - Items: SE-62
 - Module: `src/agent_runner/reconcile/reconcile.py`
@@ -6231,13 +6270,13 @@ covers that.
 - Module: `src/agent_runner/relay/loop.py`
   - Items: MQ-54
 - Module: `src/agent_runner/relay/resolver.py`
-  - Items: MQ-54
+  - Items: AP-01, MQ-54
 - Module: `src/agent_runner/relay/secrets.py`
   - Items: MQ-54
 - Module: `src/agent_runner/relay/server.py`
   - Items: MQ-54
 - Module: `src/agent_runner/relay/tasks.py`
-  - Items: MQ-54
+  - Items: AP-01, MQ-54
 - Module: `src/agent_runner/relay/wires.py`
   - Items: none - the wires of the providers (a protocol format)
 - Module: `src/agent_runner/requests/__init__.py`
@@ -6279,7 +6318,7 @@ covers that.
 - Module: `src/agent_runner/rules/op_prechecks.py`
   - Items: none - registers the pre-check of the hub's question rule (ADR-2194)
 - Module: `src/agent_runner/rules/questions.py`
-  - Items: none - carries the hub's question rule of the device state to the guests, records what each start handed once the guest accepted it (`runner.session_question_rule`) and refuses a question of a session whose start handed the rule when its reason is none of that rule's; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
+  - Items: none - carries the hub's question rule to the guests, keeps each start as an attempt with its rule (`runner.session_question_attempt`), records the rule of the accepted attempt (`runner.session_question_rule`) and refuses a question of a session whose start handed the rule when its reason is none of that rule's; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/rules/session_state.py`
@@ -6355,6 +6394,8 @@ covers that.
   - Items: SE-33, SE-34
 - Module: `src/agent_runner/sessions/profiles.py`
   - Items: none - crypto and parsing
+- Module: `src/agent_runner/sessions/pull_repos.py`
+  - Items: SE-12
 - Module: `src/agent_runner/sessions/readwatch.py`
   - Items: SE-23
 - Module: `src/agent_runner/sessions/reconcile.py`
@@ -6692,6 +6733,11 @@ covers that.
   - `MARGIN` (transport): how long the source waits beyond the call's own timeout for its close before it counts the stream as broken
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
+- Module: `src/agent_runner/workvm/resultfiles.py`
+  - Items: none - applies the hub's limits and keep time of the result files of test runs (`test_run_files` of the device state, ADR-2488); a value it cannot read refuses the run visibly (`decision_missing test_run_files`)
+  - `COLLECT_SECONDS` (transport): how long the VM may take to hand the files over, as the workspace mirror's transfer; a lifetime of the hub cuts it
+  - `ENTRY_BYTES`, `LIST_BYTES`, `PATH_MAX` (format): what a file and the names of a run may take in the tar and in `run.json`, so an untrusted VM or device never decides what the daemon holds
+  - `LISTED`, `LISTED_BYTES` (format): how many names a result lists; its counts are complete
 - Module: `src/agent_runner/workvm/service.py`
   - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - Module: `src/agent_runner/workvm/session_request.py`

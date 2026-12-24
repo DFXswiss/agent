@@ -56,12 +56,20 @@ export const LIST_IDS = [
   'topics',
   // every epic on the timeline of a topic, or every child of one epic, by rank (work management, WM-22; ADR-796 C4)
   'topic.timeline',
+  // every card of one column of the status board of a topic, and every lane of its swimlane, in the order of the hub
+  // (work management, WM-20; ADR-796 C4)
+  'topic.board.cards',
+  'topic.board.lanes',
   // every own issue type and every resolution of an organization, the archived ones too (work management, WM-19a;
   // ADR-796 C4)
   'work.types',
   'work.resolutions',
   // every type the list of a topic names, in its order, the hidden ones too (work management, WM-19b; ADR-796 C4)
   'topic.types',
+  // every automation rule of the organization or of a topic, the archived ones too, and the runs of one rule on the
+  // tasks of one workgroup (work management, WM-15a; ADR-796 C4)
+  'work.rules',
+  'work.rule-runs',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',

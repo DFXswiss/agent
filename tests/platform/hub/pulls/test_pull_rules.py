@@ -84,12 +84,6 @@ def test_the_newest_review_of_each_run_counts() -> None:
     assert rules.reviews([]) == (RunState(), RunState())
 
 
-def test_one_review_authors_match_without_case() -> None:
-    assert rules.one_review("Dev-One", ("dev-one", "other"))
-    assert not rules.one_review("dev-two", ("dev-one",))
-    assert not rules.one_review("dev-one", ())
-
-
 def test_merge_ready_needs_every_fact() -> None:
     ready = derive.derive(READY, "develop")
     assert (ready.merge_ready, ready.pull_class, ready.counted, ready.release) == (True, "merge_ready", True, False)
@@ -116,10 +110,6 @@ def test_merge_ready_needs_every_fact() -> None:
         {"review2_head_sha": OLD},
     ):
         assert not derive.derive(replace(READY, **change), "develop").merge_ready, change
-    # the one-review waiver: Review 1 alone suffices, never without it
-    alone = replace(READY, review2_result=None, review2_head_sha=None)
-    assert derive.derive(alone, "develop", one_review=True).merge_ready
-    assert not derive.derive(replace(alone, review1_result=None), "develop", one_review=True).merge_ready
 
 
 def test_counted_and_release() -> None:

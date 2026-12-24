@@ -130,7 +130,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
-from agent_hub.scheduler import diskroom, occupancy
+from agent_hub.scheduler import counters, diskroom, occupancy
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.vm_size import SIZES, SOLD, disk_gib
 
@@ -270,13 +270,6 @@ CATEGORIES: Mapping[str, str] = {
 """Waiting reason -> category of the situation view (contracts/enums/task-states.json `scheduling_categories`)."""
 
 
-def _count(value: object) -> int:
-    """A reported counter as a non-negative integer (anything else counts as 0)."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return 0
-    return min(max(value, 0), MAX_COUNT)
-
-
 def score(cpu_use_pct: int, memory_use_pct: int) -> int:
     """The load score of a device (ADR-819 section 1): the larger of its CPU use and its RAM use in whole percent, at
     most 100. A device is as loaded as its scarcer resource."""
@@ -328,15 +321,16 @@ def free_share(
     container (`diskroom.session_room_mib`: the measured free space less the growth of every disk less the hub's
     `reserved` disk on the device) divided by the container's size (`DISK_SIZE`). The binding resource is the one with
     the smallest share, the first of `FREE_BINDINGS` among equal ones. Without the size (or a size of 0), without the
-    disk figures or with incomplete ones (`diskroom.incomplete`) the disk share is unknown and the figure is None. The
-    device measures, the hub computes (E-76)."""
+    disk figures or with incomplete ones (`diskroom.incomplete`) the disk share is unknown and the figure is None;
+    beside figures the reservation was not judged against (`diskroom.REFUSED`) the disk share is 0. The device
+    measures, the hub computes (E-76)."""
     cpu = _share_milli(LOAD_FULL_PCT - cpu_use_pct, LOAD_FULL_PCT)
     memory = _share_milli(LOAD_FULL_PCT - memory_use_pct, LOAD_FULL_PCT)
     size = figures.get(DISK_SIZE)
     room = None if diskroom.incomplete(figures) else diskroom.session_room_mib(figures, reserved)
     if not isinstance(size, int) or isinstance(size, bool) or size <= 0 or room is None:
         return Free(None, None, cpu, memory, None)
-    disk = _share_milli(room, size)
+    disk = 0 if isinstance(room, diskroom.Refusal) else _share_milli(room, size)  # refused: no room is offered
     shares = dict(zip(FREE_BINDINGS, (cpu, memory, disk), strict=True))
     binding = min(FREE_BINDINGS, key=lambda name: shares[name])
     return Free(shares[binding], binding, cpu, memory, disk)
@@ -385,11 +379,11 @@ class Capacity:
 
     @classmethod
     def of(cls, value: Mapping[str, Any] | None) -> Capacity:
-        """The capacity of a stored `device.capacity` (missing or malformed counters are 0)."""
+        """The capacity of a stored `device.capacity` (missing or malformed counters are 0, `counters.count`)."""
         found = value if isinstance(value, Mapping) else {}
-        optional = {key: _count(found[key]) for key in OPTIONAL_KEYS if key in found}
+        optional = {key: counters.count(found[key]) for key in OPTIONAL_KEYS if key in found}
         return cls(
-            **{key: _count(found.get(key)) for key in CAPACITY_KEYS},
+            **{key: counters.count(found.get(key)) for key in CAPACITY_KEYS},
             sessions_per_vm=optional.get("sessions_per_vm", 0),
             disk_free_mib=optional.get("disk_free_mib"),
             optional=optional,
@@ -689,12 +683,16 @@ class Candidate:
 
     def _disk_holds(self, need: int) -> bool:
         """`need` MiB fit the container's room less every reservation (`diskroom.session_room_mib`), an older runner's
-        free disk less them; incomplete figures never; a device that reports no disk always."""
+        free disk less them; incomplete figures never, nor figures the reservation was not judged against
+        (`diskroom.REFUSED`, answered before any comparison: `need` may be negative); a device that reports no disk
+        always."""
         capacity = self.capacity
         figures = capacity.optional
         if any(key in figures for key in diskroom.MEASURED) and diskroom.incomplete(figures):
             return False  # incomplete figures are never read as room
         room = diskroom.session_room_mib(figures, self.reserved)
+        if isinstance(room, diskroom.Refusal):
+            return False  # never a room, whatever the need
         if room is not None:
             return need <= room
         return capacity.disk_free_mib is None or need <= capacity.disk_free_mib - self.reserved.container_mib

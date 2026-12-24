@@ -946,7 +946,12 @@ export function OverviewScreen() {
         <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>
           {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
           {mode !== 'board' && groupBy === PERSON && (
-            <PeopleStatus people={people.people} failed={people.failed} narrowed={narrowed} />
+            <PeopleStatus
+              people={people.people}
+              failed={people.failed}
+              narrowed={narrowed}
+              counting={people.counting !== undefined}
+            />
           )}
           {mode === 'list' || mode === 'board' ? (
             <TaskTable
@@ -1040,13 +1045,17 @@ export function ViewSwitch({
   readonly onChange: (mode: ViewMode) => void;
 }) {
   const { t } = useI18n();
+  // while the hub has work management on, a topic has its status board (WM-20): the board of this switch is then named
+  // the situation board, so that "Board" names one thing (ADR-906 section 3); its mode and its code stay `board`
+  const { app } = useAppEnv();
+  const work = useStore(workManagementOn, app.store);
   // the one switch of the app between views (`ToggleGroup`, as the start page's "By situation | By person")
   return (
     <ToggleGroup
       value={value}
       values={VIEW_MODES}
       label={t('ticketing.mode.label')}
-      text={(mode) => t(`ticketing.mode.${mode}`)}
+      text={(mode) => t(work && mode === 'board' ? 'ticketing.mode.situation' : `ticketing.mode.${mode}`)}
       onChange={onChange}
       testId="tasks.mode"
     />
