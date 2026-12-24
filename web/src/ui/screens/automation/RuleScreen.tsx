@@ -9,7 +9,8 @@
 // and until the editor of WM-15c the agent tool changes what a rule does and switches it.
 //
 // Every read of the page is the hub's at this visit (`GET /v1/orgs/{org}/rules/{rule}`, the runs) and the names to the
-// start. A write is followed by a read of the page, and the actions - the name too - wait for that read (`held`); an
+// start - the rule's, and the topics', statuses' and resolutions' it names (`readRulePageNames`). A write is followed by a
+// read of the page and of the runs, and the actions - the name too - wait for that read (`held`); an
 // open dialog closes when the rule is held or no longer editable. An archive the hub confirmed holds also when that
 // read fails: the rule is shown archived and offers no action.
 import { useMemo, useState } from 'react';
@@ -45,7 +46,7 @@ import { workgroupLabel } from '../tasks/FirstTask';
 import { useOrgView } from '../tasks/hooks';
 import { type ConfigPage, readView, useConfigPage } from '../work-config/hooks';
 import { INPUT, type Notice, NoticeLine, NotOpen, SECTION, SECTION_TITLE } from '../work-config/parts';
-import { useActionNames, useReadableWorkgroups, useRuleProfiles, useRuns } from './hooks';
+import { readRulePageNames, useReadableWorkgroups, useRuleProfiles, useRuns } from './hooks';
 import { automationPath, ProfileDialog, rulePath, runsPath } from './parts';
 import { outcomeWord, ruleLabel, stateWord, useRuleWords } from './words';
 import '../../../core/i18n/lazy/automation';
@@ -84,6 +85,43 @@ function Description({ text }: { readonly text: string }) {
         </Disclosure>
       )}
     </div>
+  );
+}
+
+/** The most characters of each sentence of a rule's condition the page shows at once, as for the description: a query of
+ *  up to 50 clauses of up to 100 values each, a topic or a status by its name, can be more than 10,000 characters
+ *  (`MAX_LEAVES`, `MAX_VALUES` of `agent_hub.tasks.query`; ADR-796 C2). */
+export const CONDITION_PREVIEW_CHARS = DESCRIPTION_PREVIEW_CHARS;
+
+/** The preview of one sentence of a condition: null when it has at most `CONDITION_PREVIEW_CHARS` characters, shown as
+ *  it is; else its first characters, ended by "…". */
+export function conditionPreview(line: string): string | null {
+  const chars = [...line];
+  return chars.length > CONDITION_PREVIEW_CHARS ? `${chars.slice(0, CONDITION_PREVIEW_CHARS).join('')}…` : null;
+}
+
+/** A rule's condition: each sentence as it is, a long one as its preview, and then the whole condition closed until it is
+ *  asked for (C2, C6; the pattern of `Description`). */
+function Condition({ lines }: { readonly lines: readonly string[] }) {
+  const { t } = useI18n();
+  const previews = lines.map(conditionPreview);
+  return (
+    <>
+      {lines.map((line, index) => (
+        <p key={index} className="[overflow-wrap:anywhere]" data-testid="automation.rule.condition.line">
+          {previews[index] ?? line}
+        </p>
+      ))}
+      {previews.some((preview) => preview !== null) && (
+        <Disclosure summary={t('automation.rule.condition-all')} testId="automation.rule.condition.more">
+          {lines.map((line, index) => (
+            <p key={index} className="[overflow-wrap:anywhere]">
+              {line}
+            </p>
+          ))}
+        </Disclosure>
+      )}
+    </>
   );
 }
 
@@ -232,11 +270,7 @@ function RuleFacts({ org, rule, readable }: { readonly org: string; readonly rul
       </dd>
       <dt className={FACT_LABEL}>{t('automation.fact.condition')}</dt>
       <dd className={FACT_VALUE} data-testid="automation.rule.condition">
-        {conditions.map((line) => (
-          <p key={line} className="[overflow-wrap:anywhere]">
-            {line}
-          </p>
-        ))}
+        <Condition lines={conditions} />
       </dd>
       <dt className={FACT_LABEL}>{t('automation.fact.actions')}</dt>
       <dd className={FACT_VALUE}>
@@ -257,15 +291,18 @@ function RuleFacts({ org, rule, readable }: { readonly org: string; readonly rul
   );
 }
 
-/** The first ten runs of the rule on the tasks of the chosen workgroup. */
+/** The first ten runs of the rule on the tasks of the chosen workgroup, read again after every write of the page
+ *  (`written`). */
 function RunsSection({
   org,
   rule,
   readable,
+  written,
 }: {
   readonly org: string;
   readonly rule: string;
   readonly readable: boolean;
+  readonly written: number;
 }) {
   const { t, locale } = useI18n();
   const reason = useReason();
@@ -273,7 +310,7 @@ function RunsSection({
   // only a reader of the organization's scope reads runs (invariant 16): another reader reads nothing
   const wg = readable ? chosen.wg : null;
   const { wgs, choose } = chosen;
-  const runs = useRuns(org, rule, wg, RUNS_SHOWN);
+  const runs = useRuns(org, rule, wg, RUNS_SHOWN, written);
   const items = useMemo(() => runs.runs.map((run) => ({ ...run, org })), [runs.runs, org]);
   // the way to the full list (C3): "Show all {n}" with the hub's total of the runs, "more than" its bound when the hub
   // counted past it, and the link without a number from a hub of before the total (#2407) - never a count of the page's
@@ -352,9 +389,17 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
-  const page: ConfigPage<Rule> = useConfigPage(org, RULE_KIND, (session) => readRule(session.tasks, org, rule));
+  // the rule and the names it shows, side by side, at every visit and after every write (06-web.md section 12.2a)
+  const page: ConfigPage<Rule> = useConfigPage(org, RULE_KIND, (session) =>
+    Promise.all([readRule(session.tasks, org, rule), readRulePageNames(session, org)]).then(([found]) => found),
+  );
   const readable = page.scope === 'readable';
-  useActionNames(org, readable);
+  // the writes of the page: each reads the rule and its runs again (06-web.md section 12.1g)
+  const [written, setWritten] = useState(0);
+  const readAgain = () => {
+    setWritten((count) => count + 1);
+    page.reload();
+  };
   // an archive the hub confirmed - its answer to the archive - holds while the read after it has not shown it: an archive
   // is never undone, so a failed re-read never makes the last read rule editable again
   const [archived, setArchived] = useState<Rule | null>(null);
@@ -387,7 +432,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
       say('failed', t('automation.archive.failed', { reason: reason(requestErrorCode(error)) }), true);
     }
     setActing(false);
-    page.reload();
+    readAgain();
   };
   const notFound = page.read.status === 'error' && page.read.code === 'not_found' && value === null;
   // the name and description in the menu, the archive - it cannot be undone - in its destructive group (calm pages C13,
@@ -474,7 +519,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
               {t('automation.rule.edit-later')}
             </p>
           )}
-          <RunsSection org={org} rule={rule} readable={readable} />
+          <RunsSection org={org} rule={rule} readable={readable} written={written} />
         </>
       )}
       {open && dialog === 'profile' && (
@@ -486,7 +531,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
           onSaved={(name) => {
             setDialog(null);
             say('done', t('automation.profile.saved', { name }));
-            page.reload();
+            readAgain();
           }}
         />
       )}

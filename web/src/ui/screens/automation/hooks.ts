@@ -1,6 +1,8 @@
 // The reads of the automation pages (ADR-906 section 8; work package WM-15a). The rules and their sealed names are read
 // at every visit and after every write through `useConfigPage` of WM-19a (the hub's rows and the names of `rule.profile`
-// read to the start, side by side; the rows of an earlier read stay while a new one runs). Two reads of their own:
+// read to the start, side by side; the rows of an earlier read stay while a new one runs), and with them the names the
+// rules name - topics, statuses, resolutions (`readListNames`, `readRulePageNames`). Two reads of their own, also read again
+// at every visit and after every write:
 //
 // - the archived rules of a full list after its first page (`useMoreRules`), and
 // - the runs of a rule on the tasks of one workgroup (`useRuns`), whose workgroup the page lets the reader choose.
@@ -27,7 +29,8 @@ import {
   ruleProfiles,
   type RunsPage,
 } from '../../../core/work/automation';
-import { loadResolutionNames, loadWorkNames } from '../../../core/work/names';
+import { readTopics } from '../../../core/tasks/tickets';
+import { readResolutionNames, readWorkNames } from '../../../core/work/names';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
@@ -53,6 +56,8 @@ export interface RulesRead {
  *  page shows one row per rule, the archived one winning (`oneRowPerRule`). */
 export function useRulesRead(org: string, topic: string | undefined, archived: boolean): ConfigPage<RulesRead> {
   return useConfigPage(org, RULE_KIND, async (app: AppSession): Promise<RulesRead> => {
+    // the names of the topics the rows name, side by side with the rules (it never fails)
+    const named = readListNames(app, org);
     const query = { topic };
     const both = () =>
       Promise.all([
@@ -64,6 +69,7 @@ export function useRulesRead(org: string, topic: string | undefined, archived: b
       [live, old] = await both();
       if (old !== null && figuresDiffer(live.figures, old.figures)) throw new RequestError(RULES_INCONSISTENT);
     }
+    await named;
     return { live: live.items, archived: old, figures: live.figures, full: live.full, fullReason: live.fullReason };
   });
 }
@@ -136,9 +142,10 @@ export type RunsRead =
 /**
  * The runs of `rule` on the tasks of `wg`, newest first: the first `limit`, and the next pages on request (`loadMore`),
  * with the hub's total of the first page (`total`, null from a hub of before it). `wg` null reads nothing (the reader
- * reads no workgroup). Every answer is checked against the request it answers.
+ * reads no workgroup). Every answer is checked against the request it answers. `written` counts the writes of the page:
+ * each new value reads the runs again, as the page reads the rule again after every write (06-web.md section 12.1g).
  */
-export function useRuns(org: string, rule: string, wg: string | null, limit: number) {
+export function useRuns(org: string, rule: string, wg: string | null, limit: number, written = 0) {
   const { app } = useAppEnv();
   const [round, setRound] = useState(0);
   // every visit of a workgroup is a request of its own: coming back to one never takes the answer of an earlier visit
@@ -146,7 +153,7 @@ export function useRuns(org: string, rule: string, wg: string | null, limit: num
   const asked = `${org} ${rule} ${wg ?? ''} ${limit}`;
   const [visit, setVisit] = useState({ asked, n: 0 });
   if (visit.asked !== asked) setVisit({ asked, n: visit.n + 1 });
-  const key = `${asked} ${visit.n} ${round}`;
+  const key = `${asked} ${visit.n} ${round} ${written}`;
   const [first, setFirst] = useState<{ readonly key: string; readonly read: RunsRead } | null>(null);
   useEffect(() => {
     if (wg === null) return;
@@ -175,13 +182,15 @@ export function useRuns(org: string, rule: string, wg: string | null, limit: num
   };
 }
 
-/** Pulls the names a rule's actions show (the names of the workflows' statuses and of the resolutions) once per
- *  sign-in; only for a reader of the organization's scope. */
-export function useActionNames(org: string, readable: boolean): void {
-  const { app } = useAppEnv();
-  useEffect(() => {
-    if (!readable) return;
-    loadWorkNames(app.tasks, org).catch(() => 0);
-    loadResolutionNames(app.tasks, org).catch(() => 0);
-  }, [app, org, readable]);
-}
+/** Reads the names of the topics a list of rules shows again, beside the list's own read: at every visit and after
+ *  every write (06-web.md section 12.2a). A failure leaves the page's words for a name not known here and never fails the
+ *  list. Run inside the read of `useConfigPage`, so only for a reader of the organization's scope (invariant 16). */
+export const readListNames = (app: AppSession, org: string): Promise<unknown> =>
+  readTopics(app.tasks, org).catch(() => null);
+
+/** Reads the names a rule's page shows again, beside the rule: the topics', the workflows' statuses' and the
+ *  resolutions', at every visit and after every write (06-web.md section 12.2a), with the failure of `readListNames`. */
+export const readRulePageNames = (app: AppSession, org: string): Promise<unknown> =>
+  Promise.all([readTopics(app.tasks, org), readWorkNames(app.tasks, org), readResolutionNames(app.tasks, org)]).catch(
+    () => null,
+  );

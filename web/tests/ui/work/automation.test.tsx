@@ -1277,7 +1277,9 @@ describe('the page of a rule', () => {
     );
     expect(screen.getByTestId('automation.rule.trigger')).toHaveTextContent('"later_field"');
     expect(screen.getByTestId('automation.rule.condition')).toHaveTextContent('die Änderung verursacht hat');
-    expect(screen.getByTestId('automation.rule.condition')).toHaveTextContent(
+    // the query's sentence is longer than the preview: its whole text is behind "Ganze Bedingung zeigen" (C2)
+    fireEvent.click(screen.getByTestId('automation.rule.condition.more.toggle'));
+    expect(screen.getByTestId('automation.rule.condition.more.panel')).toHaveTextContent(
       'assignee IN ((hier nicht bekannt), Bob) AND own_type IN (Spike, (hier nicht bekannt)) AND resolution = (hier nicht bekannt) AND sprint = (hier nicht bekannt)',
     );
     const actions = within(screen.getByTestId('automation.rule.actions')).getAllByRole('listitem');
@@ -1720,8 +1722,9 @@ describe('the page of a rule', () => {
     fireEvent.click(toggle);
     const panel = within(condition).getByTestId('automation.rule.condition.more.panel');
     expect(panel).toHaveTextContent('Only when a person caused the change.');
-    expect(panel.textContent).toContain(`topic IN (${'Topic with a long name '.repeat(4)}0, `);
-    expect(panel.textContent).toContain(`${'Topic with a long name '.repeat(4)}99)`);
+    // a name with spaces is quoted, as the query field writes it
+    expect(panel.textContent).toContain(`topic IN ("${'Topic with a long name '.repeat(4)}0", `);
+    expect(panel.textContent).toContain(`"${'Topic with a long name '.repeat(4)}99")`);
     expect([...panel.textContent!].length).toBeGreaterThan(9000);
   });
 
@@ -1782,7 +1785,9 @@ describe('the reads of a rule after a write and at a revisit (06-web.md 12.1g, 1
       }
       await ready('automation.rule.page');
       await waitFor(() => expect(screen.getAllByTestId('automation.runs.list.item')).toHaveLength(2));
-      expect(screen.getAllByTestId('automation.runs.list.item')[0]).toHaveAttribute('data-run', runId(1));
+      expect(
+        within(screen.getAllByTestId('automation.runs.list.item')[0]!).getByTestId('automation.run'),
+      ).toHaveAttribute('data-run', runId(1));
       expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`)).toHaveLength(asked + 1);
     });
   }

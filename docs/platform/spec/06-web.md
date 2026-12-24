@@ -5718,6 +5718,9 @@ a condition `web/src/core/work/rule-text.ts`.
   The condition is the actor ("only when a person caused the change", "no person", or one person) and the query the task
   must match, written as text of the query language (`conditionText`), an ID by its name or "(not known here)"; the text
   is shown, never sent.
+  Each sentence of the condition of at most 160 characters is shown as it is, a longer one as its first 160 characters
+  with "…" and "Show the whole condition" below, closed until it is asked for (C2: a query of up to 50 clauses of up to
+  100 values each, a topic by its name, can pass 10,000 characters).
   Who saved the rule last, with the version and the time: the rule acts with that person's rights.
   The runs on the tasks of one workgroup the reader reads (a choice when there are several, kept in the address as
   `workgroup`): the first ten, newest first, each with its task (its key and title where the store holds them, else
@@ -5767,6 +5770,11 @@ a condition `web/src/core/work/rule-text.ts`.
   (`GET /v1/orgs/{org}/rule-catalog`) and the runs (`GET …/rules/{rule}/runs?workgroup=`), with the names of the rules
   read to the start, at every visit and after every write; a failed read is said by the calm read state with "Reload",
   a failed re-read above what the earlier read showed.
+  A rename and an archive are writes of the rule's page: the runs of the chosen workgroup are read again with the rule.
+  The names a rule names are read beside the page's read, at every visit and after every write (§12.2a): the topics' on
+  the lists and the rule's page (`readTopics`), the workflows' statuses and the resolutions on the rule's page
+  (`readWorkNames`, `readResolutionNames`), never once per sign-in; only for a reader of the organization's scope, and a
+  failed name read leaves the words for a name not known here, never a failed page.
   Every read is checked against the request it answers: a later page of rules or runs that answers after the list was
   read again, or after another workgroup was chosen, is dropped, and coming back to a workgroup reads its runs afresh.
   A full list reads the live and the archived rules side by side, two answers of the hub: it shows one row per rule, the

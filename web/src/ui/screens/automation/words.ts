@@ -3,7 +3,7 @@
 // topic's, a person's, a status's or a resolution's sealed name. A name this reader cannot open or that is missing is
 // the page's word for it, never an ID (rule E-19). One hook gathers the names (`useRuleWords`), so every place that
 // shows a rule says it the same way.
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import {
   type Action,
   type Condition,
@@ -21,7 +21,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
-import { loadTopics, selectTopics } from '../../../core/tasks/tickets';
+import { selectTopics } from '../../../core/tasks/tickets';
 import { useDirectory } from '../tasks/hooks';
 import '../../../core/i18n/lazy/automation';
 
@@ -96,14 +96,12 @@ export interface RuleWords {
 }
 
 /** The names of `org` and the sentences of a rule (module comment); `readable`: the reader opens the organization's
- *  sealed events (invariant 16), else no name is pulled and the neutral words stand. */
+ *  sealed events (invariant 16), else the neutral words stand. The names are the ones the store holds: the page that
+ *  shows them reads them again at every visit and after every write, beside its own read (`readListNames`,
+ *  `readRulePageNames` of `hooks.ts`), so this hook reads nothing. */
 export function useRuleWords(org: string, readable: boolean): RuleWords {
   const { t, locale } = useI18n();
   const { app } = useAppEnv();
-  // the topics' names are pulled only for a reader of the organization's scope: another reader reads nothing
-  useEffect(() => {
-    if (readable) loadTopics(app.tasks, org).catch(() => 0);
-  }, [app, org, readable]);
   const topics = useStore(
     useMemo(() => selectTopics(org), [org]),
     app.store,
