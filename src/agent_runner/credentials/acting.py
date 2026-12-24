@@ -297,18 +297,21 @@ async def continuation(
 ) -> None:
     """Store a continuation prompt the platform writes for the session's interrupted turn with that turn's acting user
     (module docstring); a repeated hand-over of the same prompt keeps the first row, but a row of the same session the
-    guest has not accepted yet takes the person `still_acting` checked for this hand-over (and loses a refusal of an
-    earlier hand-over, `prompt_refused`): nobody when that person was
-    dropped meanwhile, the person again once they write again. The row so never names a person the latest check did
-    not keep, and it names the person `session.continued` names. `actor_typed`: the continued turn was typed into the
-    pane (`TURN_TYPED`), so its person is the attached writer, kept for the audit, and the continuation is a typed
-    turn again (`prompt_accepted`): never named as a co-author, never passed on (ADR-636 point 5)."""
+    guest has not accepted yet takes the person `still_acting` checked for this hand-over: nobody when that person was
+    dropped meanwhile, the person again once they write again. A new hand-over loses a refusal of an earlier one
+    (`prompt_refused`); a registration again of a continuation still bound to its notice (`notices.delivery.again`) is
+    no new hand-over and keeps it, decided in this statement (Review 2 of #2335 at 80407f6, finding 6). The row so never
+    names a person the latest check did not keep, and it names the person `session.continued` names. `actor_typed`: the
+    continued turn was typed into the pane (`TURN_TYPED`), so its person is the attached writer, kept for the audit, and
+    the continuation is a typed turn again (`prompt_accepted`): never named as a co-author, never passed on (ADR-636
+    point 5)."""
     if cause not in CAUSES:
         raise ValueError("unknown continuation cause")
     await conn.execute(
         "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed)"
         " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
-        " actor_typed = EXCLUDED.actor_typed, refused_at = NULL"
+        " actor_typed = EXCLUDED.actor_typed, refused_at = CASE WHEN runner.platform_prompt.notice_id IS NULL"
+        " THEN NULL ELSE runner.platform_prompt.refused_at END"
         " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
         (prompt_id, session_id, actor_id, cause, actor_typed and actor_id is not None),
     )

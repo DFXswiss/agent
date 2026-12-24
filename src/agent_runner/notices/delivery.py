@@ -58,17 +58,20 @@ person waits, also none handed to the guest and not accepted yet (`at_turn`): th
 (#2194, Review 2 at 60f3a92 and Review 2 of #2194 finding 1). A paused session is the hub's `paused`, never continued;
 a newer turn makes the continuation obsolete (`held`, the hub stops listing it)."""
 UNREPORTED_TRIES = 30
-"""How many fetches a handed notice of `REPORT_UNLISTED` is reported again after the hub no longer lists it, while the
-hub keeps refusing it with another answer than `404`: about an hour at the tick of `events.TICK_S`; then it is given up
-(`report_given_up`), so `Memory.unreported` stays bounded (the hub counts the answer as delivered after its own hold,
-`agent_hub.movedtarget.store.DELIVERY_HOLD_MAX`)."""
+"""How many fetches a handed notice of `REPORT_UNLISTED` that is bound to nothing in the runner's store is reported
+again after the hub no longer lists it, while the hub keeps refusing it with another answer than `404`: about an hour
+at the tick of `events.TICK_S`; then it is given up (`report_given_up`), so `Memory.unreported` stays bounded (the hub
+counts the answer as delivered after its own hold, `agent_hub.movedtarget.store.DELIVERY_HOLD_MAX`), as on develop. A
+continuation bound to its notice (`REGISTERED`) is never given up by a count (`_settle_unlisted`)."""
 DELIVERED, HELD = "delivered", "held"
 REGISTERED = "registered"
 """Not an outcome the hub learns: the continuation of an early stop went to a guest of
 `guest_features.CONTINUATION_TURN` with its turn (#2335, Review 2 of #2310 finding 1), and only the guest's acceptance
 decides it (`settled`); until then nothing is reported. Such a continuation is bound to its notice in the runner's
 store (`bound`), so its outcome reaches the hub also after a lost answer of the guest and after a restart of the
-daemon (#2335, Review 2 of #2335 finding 4)."""
+daemon (#2335, Review 2 of #2335 finding 4). The binding is kept until the hub took the outcome or answered `404`, or
+the guest refused the registration, or the task's wipe removes its row: no count of the device gives up an outcome the
+hub has not taken (rule E-76; Review 2 of #2335 at 80407f6, finding 8)."""
 BOUND_LIMIT = 100
 """The page of bound continuations one fetch reads besides the bindings of the notices the hub lists (`bound`): the
 next page after the one the fetch before read, in the order of their platform prompts, from the oldest again once a
@@ -121,8 +124,8 @@ class Memory:
     longer lists them, and reported with every fetch until the hub takes it or answers `404` (`report`), at most
     `UNREPORTED_TRIES` fetches after the listing ended (`tries`)."""
     tries: dict[Key, int] = field(default_factory=dict)
-    """Notice and session -> the fetches its `delivered` was reported again after the hub no longer listed it, or its
-    bound continuation was read on a page and settled again while the hub did not list it (`bound`)."""
+    """Notice and session -> the fetches its `delivered` was reported again after the hub no longer listed it (only a
+    notice of `unreported`, never a bound continuation)."""
     bound_after: tuple[Any, str] | None = None
     """Where the next page of bound continuations starts: the creation time and the prompt ID of the last one of a full
     page, None to start from the oldest (`bound`)."""
@@ -130,7 +133,8 @@ class Memory:
     """Notice and session -> the time of the daemon's loop before which its outcome is not reported again: the hub's
     own `Retry-After` of a refusal that holds (`429`, `5xx`). Kept until the hub took the outcome or that time passed,
     also while a bound continuation is on no page `bound` read (`run_once`), so each entry lives at most its
-    `Retry-After`."""
+    `Retry-After`. For a bound continuation the time is also kept in the runner's store (`notice_not_before`, `_WAIT`),
+    and a daemon after a restart takes it from there when `bound` reads it (Review 2 of #2335 at 80407f6, finding 7)."""
     unavailable: bool = False
     """The hub answered without the route once (logged once per daemon)."""
 
@@ -268,10 +272,11 @@ async def hand(context: Any, notice: Notice) -> str:
         async def still() -> bool:
             return await at_turn(context, notice.session_id, answered)
 
-        async def bind(conn: Any) -> None:
+        async def bind(conn: Any) -> bool:
             covers = list(notice.covers)
             await conn.execute(_BIND, (notice.id, covers, answered, notice.prompt_id, notice.session_id))
             carried.append(True)
+            return True
 
         extra.update(still=still, turn=answered, bind=bind)
     elif notice.kind in TURN_BOUND and not await rests(context, notice.session_id):
@@ -291,7 +296,12 @@ async def again(context: Any, notice: Notice) -> None:
     """Register a bound continuation that is not settled yet once more while its session is still idle at its turn
     (`run_once`, #2335, Review 2 of #2335 finding 3): a restart of the guest's control process loses its queued
     deliveries but not its registration, and the guest takes the same prompt with the same turn again and queues it
-    (`agent_guest.prompts.PromptRegistry.register`). Its answer decides nothing: the acceptance does (`settled`)."""
+    (`agent_guest.prompts.PromptRegistry.register`). Its answer decides nothing: the acceptance does (`settled`).
+    It is no new hand-over: the platform prompt keeps a refusal the journal wrote meanwhile (`acting.continuation`), and
+    in the transaction that checked the guest, before the registration is sent, the binding must still be the notice's
+    and neither accepted nor refused (`_UNDECIDED`), else nothing is sent; a refusal the guest journaled and the runner
+    has not read yet is answered by the guest itself, which never registers a prompt with a turn again once it refused
+    it (Review 2 of #2335 at 80407f6, finding 6)."""
     if notice.turn is None:
         return
     answered: int = notice.turn
@@ -300,6 +310,9 @@ async def again(context: Any, notice: Notice) -> None:
 
     async def still() -> bool:
         return await at_turn(context, notice.session_id, answered)
+
+    async def undecided(conn: Any) -> bool:
+        return await (await conn.execute(_UNDECIDED, (notice.prompt_id, notice.id))).fetchone() is not None
 
     line = speaker.check(speaker.PLATFORM + notice.line)
     await drivers.deliver(
@@ -311,34 +324,48 @@ async def again(context: Any, notice: Notice) -> None:
         cause=CAUSES[notice.kind],
         still=still,
         turn=answered,
+        bind=undecided,
     )
 
 
 _BIND = (
-    "UPDATE runner.platform_prompt SET notice_id = %s, notice_covers = %s::uuid[], notice_turn = %s"
-    " WHERE prompt_id = %s AND session_id = %s"
+    "UPDATE runner.platform_prompt SET notice_id = %s, notice_covers = %s::uuid[], notice_turn = %s,"
+    " notice_not_before = NULL WHERE prompt_id = %s AND session_id = %s"
 )
 """The notice a continuation registered with its turn answers, kept with its platform prompt (`hand`; the primary
 key)."""
 _UNBIND = (
-    "UPDATE runner.platform_prompt SET notice_id = NULL, notice_covers = NULL, notice_turn = NULL"
+    "UPDATE runner.platform_prompt SET notice_id = NULL, notice_covers = NULL, notice_turn = NULL,"
+    " notice_not_before = NULL WHERE prompt_id = %s AND notice_id = %s"
+)
+"""The binding goes once the hub took the outcome or answered `404`, or the guest refused the registration (`unbind`;
+the primary key), with the hub's time of a refused report."""
+_UNDECIDED = (
+    "SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND notice_id = %s AND accepted_at IS NULL"
+    " AND refused_at IS NULL"
+)
+"""The continuation is still bound to the notice and neither accepted nor refused (`again`; the primary key)."""
+_WAIT = (
+    "UPDATE runner.platform_prompt SET notice_not_before = now() + make_interval(secs => %s)"
     " WHERE prompt_id = %s AND notice_id = %s"
 )
-"""The binding goes once the hub took the outcome, the guest refused the registration, or it was given up (`unbind`;
-the primary key)."""
+"""The hub's `Retry-After` of a refused report of a bound continuation, kept with its binding (`report`; the primary
+key)."""
 _BOUND = (
-    "SELECT notice_id::text, session_id::text, prompt_id::text, notice_covers::text[], notice_turn, created_at"
-    " FROM runner.platform_prompt WHERE notice_id IS NOT NULL"
+    "SELECT notice_id::text, session_id::text, prompt_id::text, notice_covers::text[], notice_turn, created_at,"
+    " EXTRACT(EPOCH FROM notice_not_before - now())::float8 FROM runner.platform_prompt WHERE notice_id IS NOT NULL"
     " AND (created_at, prompt_id) > (%s::timestamptz, %s::uuid) ORDER BY created_at, prompt_id LIMIT %s"
 )
-"""One page of the bound continuations after `Memory.bound_after`, in the order of their platform prompts (`bound`;
-the partial index `platform_prompt_notice`, a range on its two columns)."""
+"""One page of the bound continuations after `Memory.bound_after`, in the order of their platform prompts, each with
+the seconds left of the hub's time of a refused report (`bound`; the partial index `platform_prompt_notice`, a range on
+its two columns)."""
 _BOUND_LISTED = (
-    "SELECT notice_id::text, session_id::text, prompt_id::text, notice_covers::text[], notice_turn, created_at"
-    " FROM runner.platform_prompt WHERE prompt_id = ANY(%s::uuid[]) AND notice_id IS NOT NULL"
+    "SELECT notice_id::text, session_id::text, prompt_id::text, notice_covers::text[], notice_turn, created_at,"
+    " EXTRACT(EPOCH FROM notice_not_before - now())::float8 FROM runner.platform_prompt"
+    " WHERE prompt_id = ANY(%s::uuid[]) AND notice_id IS NOT NULL"
 )
-"""The bindings of the platform prompts of the notices the hub lists, whatever page they are on (`bound`; the primary
-key, at most the 100 notices of one listing, `contracts/api/device-notices.response.json`)."""
+"""The bindings of the platform prompts of the notices the hub lists, whatever page they are on, as `_BOUND` reads them
+(`bound`; the primary key, at most the 100 notices of one listing, `contracts/api/device-notices.response.json`)."""
 _FIRST = ("-infinity", "00000000-0000-0000-0000-000000000000")
 """Where the first page starts (`Memory.bound_after` None): before every platform prompt."""
 _DECIDED = (
@@ -356,7 +383,9 @@ async def bound(context: Any, listed: Collection[str] = ()) -> dict[str, Notice]
     """The continuations bound to their notice and not settled with the hub yet (`hand`, `_BIND`), by the ID of their
     platform prompt: the bindings of the listed prompts `listed` (`_BOUND_LISTED`) and the next page of all of them
     (`_BOUND`, `BOUND_LIMIT`): what `run_once` settles, listed or not, also after a restart of the daemon. Only the IDs
-    and the turn are kept, no text: the notice's text and line are empty here. Empty without a deliverer."""
+    and the turn are kept, no text: the notice's text and line are empty here. The hub's time of a refused report kept
+    with a binding (`_WAIT`) becomes the daemon's own (`Memory.not_before`) where the daemon holds none for it, as after
+    a restart (Review 2 of #2335 at 80407f6, finding 7). Empty without a deliverer."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return {}
@@ -369,9 +398,11 @@ async def bound(context: Any, listed: Collection[str] = ()) -> dict[str, Notice]
             named = await (await conn.execute(_BOUND_LISTED, (sorted(listed),))).fetchall()
     kept.bound_after = (page[-1][5], str(page[-1][2])) if len(page) >= BOUND_LIMIT else None
     found: dict[str, Notice] = {}
-    for ident, session, prompt, covers, turn, _created in [*page, *named]:
+    for ident, session, prompt, covers, turn, _created, wait in [*page, *named]:
         notice = Notice(str(ident), "early_stop", str(session), str(prompt), "", "", tuple(map(str, covers)), turn)
         found[notice.prompt_id] = notice
+        if wait is not None and wait > 0 and notice.key not in kept.not_before:
+            kept.not_before[notice.key] = _now() + float(wait)
     return found
 
 
@@ -382,6 +413,15 @@ async def unbind(context: Any, notice: Notice) -> None:
         return
     async with deliverer.env.transaction() as conn:
         await conn.execute(_UNBIND, (notice.prompt_id, notice.id))
+
+
+async def _waits(context: Any, notice: Notice, seconds: float) -> None:
+    """The hub's time of a refused report of the bound continuation kept with its binding (`_WAIT`, `report`)."""
+    deliverer = deliverer_for(context)
+    if deliverer is None:
+        return
+    async with deliverer.env.transaction() as conn:
+        await conn.execute(_WAIT, (seconds, notice.prompt_id, notice.id))
 
 
 async def settled(context: Any, notice: Notice) -> str | None:
@@ -411,11 +451,12 @@ def _now() -> float:
     return asyncio.get_running_loop().time()
 
 
-async def report(context: Any, notice: Notice, outcome: str) -> None:
+async def report(context: Any, notice: Notice, outcome: str, *, stored: bool = False) -> None:
     """`POST /v1/device/notices/{id}` once per outcome (package docstring, "Outcome"). The outcome counts as told only
     when the hub took it (`2xx`) or answered that the notice is no longer open (`404 not_found`); any other refusal, and
     a hub that cannot be reached, is told again with a later fetch - after a refusal that names `Retry-After` (`429`,
-    `5xx`) not before the hub's time has passed."""
+    `5xx`) not before the hub's time has passed, which for a continuation bound to its notice in the runner's store
+    (`stored`) is also kept with the binding (`_WAIT`), so a restart of the daemon keeps it."""
     sync = runtime(context)
     kept = memory(context)
     key = notice.key
@@ -429,6 +470,8 @@ async def report(context: Any, notice: Notice, outcome: str) -> None:
         if refused.status != 404:
             if refused.retry_after is not None:
                 kept.not_before[key] = _now() + refused.retry_after
+                if stored:
+                    await _waits(context, notice, float(refused.retry_after))
             return
     except HubTransportError as failed:
         _line(context, f"report_failed id={notice.id} error={type(failed).__name__}")
@@ -493,7 +536,7 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
         else:
             _delivered(kept, notice, outcome)
     if outcome is not None:
-        await report(context, notice, outcome)
+        await report(context, notice, outcome, stored=binding is not None)
         await _told(context, kept, notice, outcome, binding)
 
 
@@ -514,23 +557,18 @@ async def _told(context: Any, kept: Memory, notice: Notice, outcome: str, bindin
 async def _settle_unlisted(context: Any, kept: Memory, prompts: set[str], held_over: Mapping[str, Notice]) -> None:
     """Every bound continuation on the page `bound` read whose platform prompt the hub no longer lists (`prompts`; the
     session took it and works, a newer turn began, or the daemon restarted after the hub stopped listing it): settled
-    and reported, at most `UNREPORTED_TRIES` reads of this daemon after its listing ended, then given up and unbound
-    (`settle_given_up`): at most `UNREPORTED_TRIES` times the cycle of `BOUND_LIMIT` in fetches (one more than there
-    are full pages). A failure of one ends only its round."""
+    and reported once per cycle of `BOUND_LIMIT` (one fetch more than there are full pages), until the hub took the
+    outcome or answered `404` (`_told`). Nothing counts these reads and nothing gives the binding up: a settled outcome
+    waits through any number of the hub's refusals and `Retry-After` times, and an unsettled one is kept until the guest
+    decides it, the session begins a newer turn, or the task's wipe removes its row (`REGISTERED`; Review 2 of #2335 at
+    80407f6, finding 8). A failure of one ends only its round."""
     for prompt, notice in held_over.items():
         if prompt in prompts:
             continue
-        key = notice.key
-        kept.tries[key] = kept.tries.get(key, 0) + 1
         try:
-            if kept.tries[key] > UNREPORTED_TRIES:
-                del kept.tries[key]
-                await unbind(context, notice)
-                _line(context, f"settle_given_up id={notice.id}")
-                continue
             outcome = await settled(context, notice)
             if outcome is not None:
-                await report(context, notice, outcome)
+                await report(context, notice, outcome, stored=True)
                 await _told(context, kept, notice, outcome, notice)
         except Exception as exc:
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")

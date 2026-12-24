@@ -100,7 +100,7 @@ from agent_guest import sessions, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.journal import JournalError
-from agent_guest.prompts import prompt_digest, withdraw_stale
+from agent_guest.prompts import prompt_digest, withdraw, withdraw_stale
 from agent_guest.state import Session
 
 TYPED_MAX = 200
@@ -532,10 +532,7 @@ class Delivery:
         with self._lock:
             self._queued.discard((session_id, prompt_id))
         with self.context.journal.transaction() as db:
-            db.execute(
-                "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
-                (session_id, prompt_id),
-            )
+            withdraw(db, session_id, prompt_id, refused=False)  # no refusal: its registration again is taken
 
     def _settle(self, session_id: str) -> bool:
         """After an ``interrupt`` of the session: wait the rest of ``INTERRUPT_SETTLE_SECONDS`` once; True when it
@@ -684,8 +681,10 @@ class Delivery:
         return None if row is None else row[0] is not None
 
     def _refuse(self, session_id: str, prompt_id: str) -> None:
-        """``prompt_refused delivery_failed`` and the registration withdrawn, unless the hook accepted it already; its
-        text is then refused by the hook for ``WITHDRAWN_SECONDS`` (``withdrawn``)."""
+        """``prompt_refused delivery_failed`` and the registration withdrawn, only when its unused row was still there
+        (``prompts.withdraw``): a row the hook accepted, or one that is gone - withdrawn by the acceptance of a newer
+        turn, refused or dropped before, its outcome journaled then - is never refused (again) (Review 2 of #2335 at
+        80407f6, finding 2). Its text is then refused by the hook for ``WITHDRAWN_SECONDS`` (``withdrawn``)."""
         now = self.context.journal.clock.now()
         at = iso_ms(now)
         with self._lock:
@@ -693,19 +692,14 @@ class Delivery:
             self._queued.discard((session_id, prompt_id))
         with self.context.journal.transaction() as db:
             row = db.execute(
-                "SELECT used_at, sha256 FROM prompt_registry WHERE session_id = ? AND prompt_id = ?",
+                "SELECT sha256 FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
                 (session_id, prompt_id),
             ).fetchone()
-            if row is not None and row[0] is not None:
+            if row is None or not withdraw(db, session_id, prompt_id):
                 return
-            if row is not None:
-                with self._lock:
-                    self._withdrawn[(session_id, str(row[1]))] = now + WITHDRAWN_SECONDS
-            db.execute(
-                "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
-                (session_id, prompt_id),
-            )
-            body = {"state": "prompt_refused", "prompt_id": prompt_id, "reason": "delivery_failed", "at": at}
+            with self._lock:
+                self._withdrawn[(session_id, str(row[0]))] = now + WITHDRAWN_SECONDS
+            body ={"state": "prompt_refused", "prompt_id": prompt_id, "reason": "delivery_failed", "at": at}
             self.context.journal.insert(db, "session.state", body, session_id)
 
     # -- interrupt ----------------------------------------------------------------------------------------------

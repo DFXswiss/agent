@@ -679,6 +679,11 @@ QUESTION_RULE = WORK_THROUGH
 `human.question`, `human.approval` and `person.request` and the operation error code `question_needs_reason`; only the
 operations of such a guest's sessions are checked (`agent_runner.rules.questions`): an older guest's session asks as
 before."""
+QUESTION_ACCEPTED = Change("WORK-THROUGH-ACCEPTED")
+"""The guest change of #2310 (one guest version step): the guest's `sandbox_ready` names the question rule of the start
+it accepted (`question_rule`, null for none), so the runner expects that form of acknowledgement from it
+(`agent_runner.rules.questions`, form `rule`); a record of such a guest that names neither acknowledges nothing (Review
+2 of #2335 at 80407f6, finding 4). It adds no request field, so nothing is gated on the way to the guest."""
 HANDOVER = Change("WORK-THROUGH-HANDOVER")
 """The guest change of #2335 (Review 2 of #2310, findings 1 and 2; one guest version step): the guest binds a
 hand-over of the work-through rules to its own state. `CONTINUATION_TURN` and `QUESTION_ATTEMPT` name it for each

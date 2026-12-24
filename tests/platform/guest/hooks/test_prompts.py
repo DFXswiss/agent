@@ -310,18 +310,73 @@ def test_a_stale_continuation_typed_into_the_pane_is_refused_and_not_a_turn_with
     assert rows == (0,)
 
 
+def test_a_prompt_the_guest_submits_itself_takes_exactly_its_own_unused_registration(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """Review 2 of #2335 at 80407f6, finding 1 (`decide` with `prompt_id`, the piped programs' worker): its own row is
+    accepted with its sender line, never another row of the same text; a row that is gone - here withdrawn by the
+    acceptance of a newer turn, its refusal journaled then - is not accepted as typed text and nothing more is
+    journaled; a stale row is withdrawn and refused with its own prompt ID."""
+    prompts.register(session_id(), PROMPT_ID, "same", SPEAKER)
+    context.journal.clock.advance(1)  # type: ignore[attr-defined]
+    prompts.register(session_id(), PROMPT_ID_2, "same", OTHER_SPEAKER)
+    assert prompts.decide(session_id(), "same", prompt_id=PROMPT_ID_2) == (True, OTHER_SPEAKER)
+    assert prompts.decide(session_id(), "same", prompt_id=PROMPT_ID_2) == (False, None)  # used: no typed turn
+    assert [body["prompt_id"] for body in bodies(context, "session.state")] == [PROMPT_ID_2]
+    _start(context, 3)
+    later = "01a1ee56-6000-7003-8f1b-340691d99f13"
+    prompts.register(session_id(), later, "Go on.", None, 3)
+    _start(context, 4)
+    assert prompts.decide(session_id(), "Go on.", prompt_id=later) == (False, None)  # stale: withdrawn and refused
+    refused = bodies(context, "session.state")[-1]
+    assert (refused["state"], refused["reason"], refused["prompt_id"]) == ("prompt_refused", "unregistered", later)
+    assert prompts.decide(session_id(), "Go on.", prompt_id=later) == (False, None)  # gone: nothing more
+    assert len(bodies(context, "session.state")) == 2
+
+
 def test_the_purge_forgets_the_count_and_the_turns_the_rows_hold(
     context: ControlContext, prompts: PromptRegistry
 ) -> None:
     """`forget` (the session's purge, `agent_guest.sessions`; Review 1 of #2335 at 5706a02, finding 5): the session's
-    count (`turns:`) and the turn its row holds (`turn_hold:`) go, the count of another session stays."""
+    count (`turns:`), the turn its row holds (`turn_hold:`) and the row it refused (`turn_refused:`) go, the count of
+    another session stays."""
     _start(context, 3)
     prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)
+    prompts.register(session_id(), PROMPT_ID_2, "Again.", None, 3)
     with context.journal.transaction() as db:
+        assert prompts_module.withdraw(db, session_id(), PROMPT_ID_2) is True
         prompts_module.started(db, OTHER_SESSION_ID, 5)
         prompts_module.forget(db, session_id())
         rows = db.execute("SELECT key FROM guest_meta WHERE key LIKE 'turn%' ORDER BY key").fetchall()
     assert [row[0] for row in rows] == [f"turns:{OTHER_SESSION_ID}"]
+
+
+def test_a_refused_continuation_is_never_registered_with_its_turn_again(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """Review 2 of #2335 at 80407f6, finding 6: the guest refused the continuation's row at its turn (here the
+    delivery's refusal, `withdraw`), and the runner's registration again crossed that refusal. It is `state_conflict`
+    though the count is still that turn, so the refused continuation never comes back; a row withdrawn for a resume
+    (`refused` False) and a row that held no turn are registered again as before, and a refusal of a row that is gone
+    remembers nothing."""
+    _start(context, 3)
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)
+    prompts.register(session_id(), PROMPT_ID_2, "Again.", None, 3)
+    later = "01a1ee56-6000-7003-8f1b-340691d99f13"
+    prompts.register(session_id(), later, "Plain.")
+    with context.journal.transaction() as db:
+        assert prompts_module.withdraw(db, session_id(), PROMPT_ID) is True
+        assert prompts_module.withdraw(db, session_id(), PROMPT_ID_2, refused=False) is True
+        assert prompts_module.withdraw(db, session_id(), later) is True
+        assert prompts_module.withdraw(db, session_id(), "01a1ee56-6000-7003-8f1b-340691d99f14") is False
+        kept = db.execute("SELECT key FROM guest_meta WHERE key LIKE 'turn_refused:%'").fetchall()
+    assert [row[0] for row in kept] == [f"turn_refused:{session_id()}:{PROMPT_ID}"]
+    with pytest.raises(StateError) as error:
+        prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)
+    assert error.value.code == "state_conflict"
+    prompts.register(session_id(), PROMPT_ID_2, "Again.", None, 3)
+    prompts.register(session_id(), later, "Plain.")
+    assert prompts.decide(session_id(), "Go on.", delivering=True) == (False, None)
 
 
 def session_id() -> str:

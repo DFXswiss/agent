@@ -237,9 +237,12 @@ Pull request #2335 fixes the findings of the first and the second review of #231
 6. **The runner keeps the rule of each start.**
    A guest named the rule back and the runner took it, so a null or a list it never sent, or a repeated acknowledgement, could change the record.
    Every start is now an attempt of the runner's own with the rule it handed (`runner.session_question_attempt`, runner migration `20261223203015_session_question_attempt`); the guest acknowledges only which attempt it accepted, and an acknowledgement no outstanding attempt matches changes nothing and is logged (`runner.rules question_ack_unmatched`).
-   The guarantee that a question the guest passed on is never refused holds for guests of `WORK-THROUGH-ACCEPTED` and `WORK-THROUGH-HANDOVER`; one exception is a guest with `WORK-THROUGH` alone after a changed retry, in both directions ("Question gate" decision 6).
-   The guarantee holds for a start the runner recorded an attempt for; after an acknowledgement that matches no outstanding attempt, for example for a start an older runner prepared, the previous record stays until the next start: with a rule it refuses every question the guest passes on, without one (or without a record) the session is unchecked until then.
-   The runner keeps that record on purpose: an acknowledgement it cannot match never loosens the check.
+   Each attempt records the form of acknowledgement its guest gives (`ack_form`: `attempt`, `rule` or `none`, from the guest's changes), and an acknowledgement counts only for an attempt of its own form.
+   The guest and the pre-check agree about every start the runner recorded an attempt for and the guest acknowledged in the form that attempt expects.
+   An acknowledgement that matches no outstanding attempt in that form - also one that names neither field while no attempt of a guest that names neither is the newest outstanding one - changes nothing and is logged.
+   The one remaining exception is a guest with `WORK-THROUGH` alone after a retried start that changed the rule, until the next start ("Question gate" decision 6).
+   After an unmatched acknowledgement, for example for a start an older runner prepared, the previous record stays until the next start: with a rule it refuses every question the guest passes on, without one (or without a record) the session is unchecked until then.
+   The runner keeps that record on purpose: an acknowledgement it cannot match never loosens or tightens the check.
 7. **Plans and imperatives.**
    A plan request counts only where the plan ends after the word "plan", also with an inflected verb and without a question mark, and outside a request form an imperative that is not of class (2) or (4) opens work ("Early stop" decision 7, which states the limits in the same words as `agent_hub.earlystop.rule` and `contracts/changes/EARLY-STOP.md`).
    The differences from the rule before #2310 are named in `contracts/changes/EARLY-STOP-RULE-3.md`.
@@ -259,12 +262,21 @@ Pull request #2335 fixes the findings of the first and the second review of #231
 13. **Review 2 of #2335.**
     The device reads the acceptance and the turn of a continuation in one statement, so no acceptance is read as a newer turn without it.
     The acceptance of a newer turn withdraws a superseded continuation at once, so a working session is never told of it as a waiting instruction (point 5).
-    The device binds the notice to the continuation's platform prompt before the registration goes out (`runner.platform_prompt.notice_id`), counts a lost answer of the guest as registered, registers a listed continuation again while it is not settled, and settles a bound continuation also after its own restart; the binding goes once the hub took the outcome.
-    Each attempt records the form of acknowledgement it expects (`by_attempt`), so an acknowledgement that names less than its start expects changes nothing and is logged (point 6).
+    The device binds the notice to the continuation's platform prompt before the registration goes out (`runner.platform_prompt.notice_id`), counts a lost answer of the guest as registered, registers a listed continuation again while it is not settled, and settles a bound continuation also after its own restart; the binding goes once the hub took the outcome (point 15).
+    Each attempt records the form of acknowledgement it expects, so an acknowledgement that names less than its start expects changes nothing and is logged (point 6).
     Before "nur" class (4) reads a German verb only in its imperative forms and never as the first part of a compound, still as version 3, which no released hub has sent (`contracts/changes/EARLY-STOP-RULE-3.md`).
 14. **Review 1 of #2335 at 69f0b7e.**
-    The device reads the binding of every listed continuation by its platform prompt, so a listed one is never handed again whatever the number of bindings, and reads the others page by page from where the page before ended, so every binding is settled or given up.
+    The device reads the binding of every listed continuation by its platform prompt, so a listed one is never handed again whatever the number of bindings, and reads the others page by page from where the page before ended, so every binding is read again within one fetch more than there are full pages.
     A held turn whose row the delivery already refused or withdrew is dropped without a refusal, so no prompt is refused twice (point 5).
+15. **Review 2 of #2335 at 80407f6.**
+    A prompt the guest's own worker submits is taken only as exactly its unused registration, never as typed text, because a row a newer turn withdrew must not run as a turn of no platform prompt.
+    Every withdrawal of the guest goes through one function, and a refusal is journaled only when it actually removed an unused row, because a refusal of a row that is gone would contradict the outcome journaled when it went.
+    A start records one of three forms of acknowledgement from its guest's changes, and a record that names neither field acknowledges only a start of a guest that names neither, because a guest that must name its attempt or rule and does not has not acknowledged that start (point 6).
+    Every definitive answer of the guest below `500` to a registration is a refusal, also `401`, because the client raises another class for it while the guest holds nothing in either case.
+    A registration again of a bound continuation keeps its refusal and is sent only while the binding is undecided, and the guest refuses a registration with a turn of a prompt it refused before, because a refusal crossing that registration must not be erased or let the continuation run.
+    The hub's `Retry-After` of a refused report of a bound continuation is kept with the binding, because the daemon's memory is lost with a restart.
+    A bound continuation is never given up by a count of the device: it stays until the hub took the outcome or answered `404`, the guest refused it, or the task's wipe, because the device decides nothing the hub has not decided (rule E-76).
+    A notice bound to nothing keeps the in-memory give-up of develop after `UNREPORTED_TRIES` fetches, because the hub counts such an answer after its own hold.
 
 ## Alternatives
 

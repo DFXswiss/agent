@@ -1424,7 +1424,9 @@ class SessionManager:
                 self._hand_over(session_id, prompt, running)
                 return
             try:
-                accepted, speaker = PromptRegistry(self.context.journal, self.context.state).decide(session_id, text)
+                # exactly its own unused registration, never typed text: a row a newer turn withdrew does not run
+                registry = PromptRegistry(self.context.journal, self.context.state)
+                accepted, speaker = registry.decide(session_id, text, prompt_id=prompt_id)
             except StateError:
                 return
         if not accepted:

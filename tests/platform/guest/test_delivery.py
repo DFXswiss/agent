@@ -21,7 +21,7 @@ from agent_guest.control_routes import prompts as control_prompts
 from agent_guest.driver import ClaudeCodeDriver
 from agent_guest.journal import JournalError
 from agent_guest.prompts import PromptRegistry
-from agent_guest.state import Session
+from agent_guest.state import Session, StateError
 from tests.platform.guest.conftest import SESSION_ID, ControlClient, make_session
 from tests.platform.guest.sessions.conftest import FakeSystem, TmuxRunner
 
@@ -492,6 +492,33 @@ def test_a_continuation_the_acceptance_of_a_newer_turn_withdrew_is_never_typed(
     assert ("prompt_refused", "unregistered") in states
 
 
+def test_a_continuation_withdrawn_while_its_delivery_waits_is_not_refused_again_when_the_session_stops(
+    context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
+) -> None:
+    """Review 2 of #2335 at 80407f6, finding 2: a continuation registered at turn 3 waits while its session works; the
+    acceptance of a newer turn withdraws it (`prompt_refused unregistered`), then the session stops. The wait ends
+    without a ready session, and the refusal of the delivery finds no unused row: one refusal, no `delivery_failed`."""
+    put(context, "working")
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    engine = make(wait_seconds=1.0)
+
+    def stop(elapsed: float) -> None:
+        if elapsed < 30.0:
+            return
+        if registered(context):
+            assert registry.decide(SESSION_ID, "typed into the pane") == (True, None)
+        set_state(context, "stopped")
+
+    clock_.on_sleep = stop
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Go on.") is False
+    assert tui.keys == []
+    refusals = [(body["prompt_id"], body["reason"]) for body in journal(context) if body["state"] == "prompt_refused"]
+    assert refusals == [(PROMPT_ID, "unregistered")]
+
+
 @pytest.mark.parametrize("dropped", [False, True], ids=["refused", "dropped"])
 def test_a_continuation_the_delivery_refused_or_dropped_is_not_refused_again_by_a_newer_turn(
     context: ControlContext, engine: delivery.Delivery, dropped: bool
@@ -515,6 +542,31 @@ def test_a_continuation_the_delivery_refused_or_dropped_is_not_refused_again_by_
     with context.journal.transaction() as db:
         held = db.execute("SELECT count(*) FROM guest_meta WHERE key LIKE 'turn_hold:%'").fetchone()
     assert held == (0,)
+
+
+@pytest.mark.parametrize("dropped", [False, True], ids=["refused", "dropped"])
+def test_a_registration_again_after_the_delivery_refused_the_continuation_is_refused(
+    context: ControlContext, engine: delivery.Delivery, dropped: bool
+) -> None:
+    """Review 2 of #2335 at 80407f6, finding 6: the delivery refused the continuation at its turn (`delivery_failed`)
+    and the runner's registration again, sent before it read that refusal, arrives while the count is still that
+    turn. The guest answers it `409 state_conflict` and holds no row, so the refused continuation never runs; a
+    continuation withdrawn for a resume (`_drop`) is taken again."""
+    put(context, "idle")
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    if dropped:
+        engine._drop(SESSION_ID, PROMPT_ID)
+        registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+        assert registered(context)
+        return
+    engine._refuse(SESSION_ID, PROMPT_ID)
+    with pytest.raises(StateError) as error:
+        registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    assert (error.value.code, registered(context)) == ("state_conflict", False)
+    assert registry.decide(SESSION_ID, "Go on.", prompt_id=PROMPT_ID) == (False, None)
 
 
 def test_a_prompt_waits_while_the_session_works(
@@ -603,9 +655,10 @@ def test_a_refusal_never_overrides_an_acceptance(context: ControlContext, engine
     PromptRegistry(context.journal, context.state).check(SESSION_ID, "Accepted.")
     engine._refuse(SESSION_ID, PROMPT_ID)
     assert [body["state"] for body in journal(context)] == ["prompt_accepted"]
-    # Refusing a prompt that is not registered (any more) still reports it.
+    # A prompt that is not registered (any more) had its outcome journaled when it went: not refused (again) (Review
+    # 2 of #2335 at 80407f6, finding 2).
     engine._refuse(SESSION_ID, SECOND_ID)
-    assert without_at(journal(context))[-1] == refused(SECOND_ID)
+    assert [body["state"] for body in journal(context)] == ["prompt_accepted"]
 
 
 def test_close_stops_waiting_without_refusing(

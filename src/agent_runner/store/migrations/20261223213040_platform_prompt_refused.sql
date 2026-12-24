@@ -5,18 +5,23 @@
 -- set by the state observer `agent_runner.credentials.session_state` while the prompt is not accepted. A continuation of
 -- an early stop that a guest of the change `WORK-THROUGH-HANDOVER` took with its turn is reported only once settled
 -- (`agent_runner.notices.delivery.settled`): accepted, or refused - before this column a refused one was never settled
--- and was given up unreported (Review 1 of #2335, finding 4). A new hand-over of the same prompt clears it
--- (`agent_runner.credentials.acting.continuation`).
+-- and was given up unreported (Review 1 of #2335, finding 4). A new hand-over of the same prompt, one that is not bound
+-- to a notice, clears it (`agent_runner.credentials.acting.continuation`); a registration again of a bound one keeps it
+-- (Review 2 of #2335 at 80407f6, finding 6).
 -- `notice_id`, `notice_covers` and `notice_turn` bind such a continuation to the hub's notice it answers: written in
 -- the transaction that checked the guest, before the registration is sent (`agent_runner.notices.delivery.hand`), and
--- cleared once the hub took the outcome, the guest refused the registration, or the daemon gave it up
--- (`agent_runner.notices.delivery.unbind`). Kept in the store and not only in the daemon's memory, so the outcome
--- reaches the hub also after a lost answer of the guest and after a restart of the daemon (Review 2 of #2335, finding
--- 4). The partial index `platform_prompt_notice` holds only bound rows, so the daemon's read of them
--- (`agent_runner.notices.delivery.bound`, the oldest first, bounded) stays small. The columns hold IDs and a count, no
--- content; the task wipe removes the row with the session. Additive: older code ignores them.
+-- cleared once the hub took the outcome or answered `404`, or the guest refused the registration
+-- (`agent_runner.notices.delivery.unbind`); the device never gives a binding up by a count of its own. Kept in the
+-- store and not only in the daemon's memory, so the outcome reaches the hub also after a lost answer of the guest and
+-- after a restart of the daemon (Review 2 of #2335, finding 4). `notice_not_before`: the time before which the outcome
+-- is not reported again, the hub's own `Retry-After` of a refusal of that report, so a restart of the daemon keeps it
+-- (Review 2 of #2335 at 80407f6, finding 7); cleared with the binding. The partial index `platform_prompt_notice`
+-- holds only bound rows, so the daemon's read of them (`agent_runner.notices.delivery.bound`, the oldest first,
+-- bounded) stays small. The columns hold IDs, a count and a time, no content; the task wipe removes the row with the
+-- session. Additive: older code ignores them.
 ALTER TABLE runner.platform_prompt ADD COLUMN refused_at timestamptz;
 ALTER TABLE runner.platform_prompt ADD COLUMN notice_id uuid;
 ALTER TABLE runner.platform_prompt ADD COLUMN notice_covers uuid[];
 ALTER TABLE runner.platform_prompt ADD COLUMN notice_turn integer;
+ALTER TABLE runner.platform_prompt ADD COLUMN notice_not_before timestamptz;
 CREATE INDEX platform_prompt_notice ON runner.platform_prompt (created_at, prompt_id) WHERE notice_id IS NOT NULL;

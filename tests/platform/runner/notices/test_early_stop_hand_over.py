@@ -25,7 +25,8 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent_runner.credentials import acting
 from agent_runner.credentials import session_state as credentials_state
-from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.errors import RunnerError
+from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnauthorized, GuestUnreachable
 from agent_runner.modes import drivers
 from agent_runner.notices import delivery
 from agent_runner.prompts import wake as prompts_wake
@@ -424,11 +425,21 @@ def test_a_registered_continuation_the_guest_refused_is_settled_held(store_dsn: 
     _run(store_dsn, body)
 
 
+async def _refused_at(pool: AsyncConnectionPool[Any]) -> bool:
+    """Whether the continuation's platform prompt is marked refused (`refused_at`)."""
+    async with pool.connection() as conn:
+        query = "SELECT refused_at IS NOT NULL FROM runner.platform_prompt WHERE prompt_id = %s"
+        row = await (await conn.execute(query, (PROMPT,))).fetchone()
+    assert row is not None
+    return bool(row[0])
+
+
 @pytest.mark.usefixtures("newer")
-def test_a_new_hand_over_of_a_refused_continuation_clears_its_refusal(store_dsn: str, rig: Any) -> None:
-    """Review 1 of #2335 at 5706a02, finding 5 (`acting.continuation`): the refusal marks the platform prompt; a new
-    hand-over of the same prompt stores it again without the refusal (`refused_at` NULL), so its outcome is open again
-    until the guest decides it."""
+def test_only_a_new_hand_over_of_a_refused_continuation_clears_its_refusal(store_dsn: str, rig: Any) -> None:
+    """Review 1 of #2335 at 5706a02, finding 5, and Review 2 of #2335 at 80407f6, finding 6 (`acting.continuation`):
+    the refusal marks the platform prompt. A store of the same prompt while it is still bound to its notice - the
+    registration again of `again` - keeps the refusal, so the continuation stays `held`; a new hand-over, once the
+    binding went, stores it again without the refusal, so its outcome is open again until the guest decides it."""
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Counting(pool)
@@ -440,9 +451,140 @@ def test_a_new_hand_over_of_a_refused_continuation_clears_its_refusal(store_dsn:
         cause = delivery.CAUSES["early_stop"]
         async with pool.connection() as conn:
             await acting.continuation(conn, session_id=MAIN, prompt_id=PROMPT, actor_id=None, cause=cause)
-            found = await conn.execute("SELECT refused_at FROM runner.platform_prompt WHERE prompt_id = %s", (PROMPT,))
-            assert await found.fetchone() == (None,)
+        assert (await _refused_at(pool), await delivery.settled(_context(), NOTICE)) == (True, delivery.HELD)
+        await delivery.unbind(_context(), NOTICE)
+        async with pool.connection() as conn:
+            await acting.continuation(conn, session_id=MAIN, prompt_id=PROMPT, actor_id=None, cause=cause)
+        assert (await _refused_at(pool), await delivery.settled(_context(), NOTICE)) == (False, None)
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("when", ["before", "under_lock"])
+@pytest.mark.usefixtures("newer")
+def test_a_refusal_committed_before_the_registration_again_is_kept_and_nothing_is_sent(
+    store_dsn: str, rig: Any, when: str
+) -> None:
+    """Review 2 of #2335 at 80407f6, finding 6: the fetch read the continuation unsettled, then the journal committed
+    the guest's refusal - before `again` began, or once it held the session's lock, after its check of the turn - and
+    `again` registers it once more. The store of the prompt keeps the refusal and the check in the transaction that
+    checked the guest finds the binding decided (`_UNDECIDED`), so no registration is sent, and it is settled `held`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        deliverer = Locking(env)
+        rig(deliverer)
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
         assert await delivery.settled(_context(), NOTICE) is None
+
+        async def refuse() -> None:
+            await _refused(pool, PROMPT, "delivery_failed")
+
+        if when == "before":
+            await refuse()
+        else:
+            deliverer.entered = refuse
+        await delivery.again(_context(), NOTICE)
+        assert (env.turns, await _refused_at(pool)) == ([TURN], True)
+        assert await delivery.settled(_context(), NOTICE) == delivery.HELD
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("meanwhile", ["newer_turn", "instruction", "no_turn"])
+@pytest.mark.usefixtures("newer")
+def test_again_registers_nothing_once_the_session_left_its_turn(store_dsn: str, rig: Any, meanwhile: str) -> None:
+    """Review 2 of #2335 at 80407f6, finding 9 (the real `again`): the session began a newer turn, or an instruction of
+    a person waits for it - never handed first for the continuation -, or the notice names no turn: no registration
+    goes out, and the binding stays for the acceptance to settle."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        deliverer = Locking(env)
+        rig(deliverer)
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
+        notice = NOTICE
+        if meanwhile == "newer_turn":
+            await _turn(pool, ended=True)
+        elif meanwhile == "instruction":
+            await _person(pool, "pending")
+        else:
+            notice = replace(NOTICE, turn=None)
+        await delivery.again(_context(), notice)
+        assert (env.turns, deliverer.advanced, list(await delivery.bound(_context()))) == ([TURN], [], [PROMPT])
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_again_registers_an_undecided_continuation_with_its_turn(store_dsn: str, rig: Any) -> None:
+    """Review 2 of #2335 at 80407f6, finding 9 (the real `again`): while the session is still idle at its turn and the
+    binding is undecided, the same prompt goes to the guest again with its turn."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
+        await delivery.again(_context(), NOTICE)
+        assert (env.turns, env.prompts) == ([TURN, TURN], [(MAIN, PROMPT, TEXT)] * 2)
+
+    _run(store_dsn, body)
+
+
+class Answering(Counting):
+    """The guest answers the registration with `failure`, the exception the runner's client raises
+    (`guestlink.client.GuestClient._check`)."""
+
+    def __init__(self, pool: AsyncConnectionPool[Any], failure: Exception) -> None:
+        super().__init__(pool)
+        self.failure = failure
+
+    async def client(self, _row: Any) -> Any:
+        failure = self.failure
+
+        class Guest:
+            async def __aenter__(self) -> Guest:
+                return self
+
+            async def __aexit__(self, *_exc: object) -> None:
+                return None
+
+            async def register_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+                raise failure
+
+        return Guest()
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (GuestUnauthorized("prompts"), delivery.HELD),
+        (GuestRefused("prompts", 400, "request_invalid"), delivery.HELD),
+        (GuestRefused("prompts", 503, "unavailable"), delivery.REGISTERED),
+        (GuestProtocolError("prompts"), delivery.REGISTERED),
+        (GuestUnreachable("prompts"), delivery.REGISTERED),
+        (RunnerError("guest_unavailable", "prompts"), delivery.REGISTERED),
+    ],
+    ids=["401", "400", "503", "protocol", "unreachable", "runner"],
+)
+@pytest.mark.usefixtures("newer")
+def test_every_definitive_answer_below_500_is_a_refusal_whatever_its_class(
+    store_dsn: str, rig: Any, failure: Exception, expected: str
+) -> None:
+    """Review 2 of #2335 at 80407f6, finding 5 (`drivers._refused`): the client raises `GuestUnauthorized` for `401`
+    and `GuestRefused` for every other answer of `400` or more. Every answer below `500` is the guest's refusal - the
+    binding goes and the continuation is `held` -; a server error, an answer out of form, an unreachable guest and a
+    failure of the runner without a status leave the answer unknown, so it stays bound and `REGISTERED`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        rig(Locking(Answering(pool, failure)))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == expected
+        bound = [] if expected == delivery.HELD else [PROMPT]
+        assert list(await delivery.bound(_context())) == bound
 
     _run(store_dsn, body)
 
@@ -533,6 +675,44 @@ def test_settled_without_a_deliverer_or_without_a_turn_is_open(
     _run(store_dsn, body)
 
 
+def test_the_bindings_without_a_deliverer_are_none_and_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2335 at 80407f6, finding 9: `bound`, `unbind` and `_waits` of a daemon without a deliverer (the
+    device not enrolled) read nothing and write nothing."""
+    monkeypatch.setattr(delivery, "deliverer_for", lambda _context: None)
+
+    async def body() -> None:
+        assert await delivery.bound(_context(), [PROMPT]) == {}
+        await delivery.unbind(_context(), NOTICE)  # no store to write: nothing raised
+        await delivery._waits(_context(), NOTICE, 1.0)
+
+    asyncio.run(body())
+
+
+def test_the_turn_goes_only_to_a_vm_of_a_guest_of_the_change(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2335 at 80407f6, finding 9 (`drivers._with_turn`): without a VM nothing goes out; without a turn,
+    or to a guest without `CONTINUATION_TURN`, the registration goes without a turn and `bind` is never asked."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        asked: list[bool] = []
+
+        async def bind(_conn: Any) -> bool:
+            asked.append(True)
+            return True
+
+        async def older(_conn: Any, _vm_id: str | None, _feature: Any) -> bool:
+            return False
+
+        row = SimpleNamespace(id="vm-00000001")
+        assert await drivers._with_turn(env, None, TURN, bind) == (False, TURN)
+        assert await drivers._with_turn(env, row, None, bind) == (True, None)
+        monkeypatch.setattr(drivers, "current_guest", older)
+        assert await drivers._with_turn(env, row, TURN, bind) == (True, None)
+        assert asked == []
+
+    _run(store_dsn, body)
+
+
 def test_at_turn_of_a_session_the_runner_does_not_know_is_false(store_dsn: str, rig: Any) -> None:
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         rig(Locking(Env(pool)))
@@ -597,12 +777,15 @@ def test_settled_reads_the_acceptance_and_the_turn_in_one_snapshot(store_dsn: st
         await _idle(pool)
         assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
 
+        ran: list[bool] = []
+
         async def accept() -> None:
             await _accepted(pool, PROMPT)
+            ran.append(True)
 
         env.after = accept
         assert await delivery.settled(_context(), NOTICE) is None
-        assert env.after is None  # the acceptance committed between the read and its answer
+        assert ran == [True]  # the acceptance committed between the read and its answer
         assert await delivery.settled(_context(), NOTICE) == delivery.DELIVERED
 
     _run(store_dsn, body)
@@ -832,7 +1015,7 @@ def test_every_page_of_bound_continuations_comes_round_again(
         assert found.reports == [_report(KEY2, "held")]
         assert await delivery.run_once(ctx) == 0  # beyond the last row: an empty page, the next starts again
         assert await delivery.run_once(ctx) == 0  # the older one again
-        assert (found.reports, delivery.memory(ctx).tries) == ([_report(KEY2, "held")], {(KEY, MAIN): 2})
+        assert (found.reports, delivery.memory(ctx).tries) == ([_report(KEY2, "held")], {})  # nothing counts reads
         assert list(await delivery.bound(_context())) == [PROMPT]
 
     _run(store_dsn, body)
@@ -865,9 +1048,52 @@ def test_the_hub_s_time_holds_for_a_bound_continuation_whose_page_comes_round_be
         await delivery.run_once(ctx)  # the older one again, before the hub's time: not posted
         assert found.reports == [_report(KEY, "held"), _report(KEY2, "held")]
         clock[0] = 161.0
+        async with pool.connection() as conn:  # the time kept with the binding passed as well (finding 7)
+            await conn.execute("UPDATE runner.platform_prompt SET notice_not_before = now() - interval '1 second'")
         await delivery.run_once(ctx)  # an empty page after the older one
         await delivery.run_once(ctx)  # the older one after the hub's time: posted and unbound
         assert found.reports == [_report(KEY, "held"), _report(KEY2, "held"), _report(KEY, "held")]
         assert await delivery.bound(_context()) == {}
+
+    _run(store_dsn, body)
+
+
+async def _not_before(pool: AsyncConnectionPool[Any]) -> Any:
+    """The hub's time of a refused report kept with the binding (`notice_not_before`)."""
+    async with pool.connection() as conn:
+        query = "SELECT notice_not_before FROM runner.platform_prompt WHERE prompt_id = %s"
+        row = await (await conn.execute(query, (PROMPT,))).fetchone()
+    assert row is not None
+    return row[0]
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_restart_of_the_daemon_keeps_the_hub_s_time_of_a_bound_continuation(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2335 at 80407f6, finding 7: the hub refuses the report of a settled bound continuation with
+    `Retry-After` (`429`, 60 s); the time is kept with the binding. The daemon restarts and loses its memory: its first
+    fetch takes the time from the store and posts nothing before it passed; once it passed the report is posted, taken,
+    and the binding goes with its time."""
+    clock = [100.0]
+    monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        rig(Locking(Counting(pool)))
+        found = hub([[]] * 3, [HubRefusal(429, "rate_limited", retry_after=60), {"state": "held"}])
+        await _idle(pool)
+        await _bind(pool, KEY, PROMPT, TURN)
+        await _refused(pool, PROMPT, "delivery_failed")
+        assert await _not_before(pool) is None
+        await delivery.run_once(_context())  # refused for 60 s, the time kept with the binding
+        assert (found.reports, await _not_before(pool) is not None) == ([_report(KEY, "held")], True)
+        restarted = _context()
+        await delivery.run_once(restarted)  # a new daemon within the hub's time: nothing posted
+        assert found.reports == [_report(KEY, "held")]
+        assert delivery.memory(restarted).not_before[(KEY, MAIN)] > clock[0] + 50
+        clock[0] += 61.0
+        await delivery.run_once(restarted)  # after the hub's time: posted, taken and unbound
+        assert found.reports == [_report(KEY, "held")] * 2
+        assert (await delivery.bound(_context()), await _not_before(pool)) == ({}, None)
 
     _run(store_dsn, body)
