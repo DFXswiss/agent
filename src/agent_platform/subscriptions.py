@@ -311,12 +311,17 @@ def _contract_time(value: object) -> bool:
 
 
 def _contract_use(value: object) -> bool:
-    """`use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7). The contract names no
-    uniqueness of `orgs`, so neither does this check; the opener's `valid_use` refuses a repeated one before."""
+    """`use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
+    `uniqueItems`)."""
     if not isinstance(value, dict) or set(value) != {"pool", "orgs"} or not isinstance(value["pool"], bool):
         return False
     orgs = value["orgs"]
-    return isinstance(orgs, list) and len(orgs) <= MAX_ORGS and all(_text(org, UUID7_RE) for org in orgs)
+    return (
+        isinstance(orgs, list)
+        and len(orgs) <= MAX_ORGS
+        and all(_text(org, UUID7_RE) for org in orgs)
+        and len(set(orgs)) == len(orgs)
+    )
 
 
 def _contract_mailbox(value: object) -> bool:
@@ -361,8 +366,8 @@ REQUIRED = ("email", "kind")
 def contract_body(body: object) -> bool:
     """Exactly what `contracts/credentials/claude_subscription.json` allows, every constraint of it: an object, its
     required fields (`REQUIRED`), no field it does not name and each field as `CONTRACT` checks it (`expires_at` in the
-    time form of a signed header, at most `MAX_SCOPES` scopes, `use.orgs` at most `MAX_ORGS` UUIDv7; the contract
-    names no uniqueness). The address writers (`agent_platform.subaddresses`, ADR-1892) admit only such a body;
+    time form of a signed header, at most `MAX_SCOPES` scopes, `use.orgs` at most `MAX_ORGS` UUIDv7, each at
+    most once). The address writers (`agent_platform.subaddresses`, ADR-1892) admit only such a body;
     every other operation keeps the lenient `valid_body`, which keeps the fields of a later version."""
     return (
         isinstance(body, dict)

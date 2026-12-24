@@ -4,11 +4,11 @@
 // - `loadSubscriptions`: `GET /v1/me/subscriptions` (metadata and the newest reading), then every record (`GET
 //   /v1/subscriptions/{id}`), checked like every own record: the answer names the user, the header the record, the
 //   user and the kind; the author is the user or a device the verified logs entitle to the user's `CK`; signature, the
-//   user's `CK` of the record's epoch, a body of `contracts/credentials/claude_subscription.json` (`isSubscriptionRecord`).
-//   Only label, note, address, status, use and the reading leave this module – never the token. The primary record is
-//   `own sessions`; a record that does not open is `unverifiable` with its code - or `unchecked` when only its author
-//   is unknown while a log of the user's orgs, or the platform log one of them needs, is missing (no verdict yet,
-//   ADR-082 section 9.14).
+//   user's `CK` of the record's epoch, a body of `contracts/credentials/claude_subscription.json`
+//   (`isSubscriptionRecord`). Only label, note, address, status, use and the reading leave this module – never the
+//   token. The primary record is `own sessions`; a record that does not open is `unverifiable` with its code - or
+//   `unchecked` when only its author is unknown while a log of the user's orgs, or the platform log one of them needs,
+//   is missing (no verdict yet, ADR-082 section 9.14).
 //   Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
 //   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
@@ -117,9 +117,9 @@ export const isMailbox = (value: unknown): value is Mailbox =>
   value.email.length <= 254 &&
   EMAIL_RE.test(value.email);
 
-/** `login_needed`: the hub's need of the record asks its owner (a blocker; never "not readable", 2026-12-01). `unchecked`: an author the
- *  logs do not name while a log of the user's orgs, or the platform log one of them needs, is missing - no verdict
- *  yet. */
+/** `login_needed`: the hub's need of the record asks its owner (a blocker; never "not readable", 2026-12-01).
+ *  `unchecked`: an author the logs do not name while a log of the user's orgs, or the platform log one of them needs,
+ *  is missing - no verdict yet. */
 export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable' | 'unchecked';
 
 export interface SubscriptionReading {
@@ -191,15 +191,16 @@ const isContractMailbox = (value: unknown): boolean =>
   isText(1, 1024)(value.imap_password) &&
   isAddress(value.email);
 
-/** `use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7). The contract names no
- *  uniqueness of `orgs`, so neither does this check (`isUse`, the page's own reading, refuses a repeated one). */
+/** `use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
+ *  `uniqueItems`). */
 const isContractUse = (value: unknown): boolean =>
   isRecord(value) &&
   Object.keys(value).length === 2 &&
   typeof value.pool === 'boolean' &&
   Array.isArray(value.orgs) &&
   value.orgs.length <= MAX_ORGS &&
-  value.orgs.every(matches(UUID7_RE));
+  value.orgs.every(matches(UUID7_RE)) &&
+  new Set(value.orgs).size === value.orgs.length;
 
 /** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
  *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */

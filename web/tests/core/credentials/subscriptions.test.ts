@@ -322,6 +322,17 @@ describe('changes', () => {
     await expect(renameSubscription(t.context, A, 'x')).rejects.toMatchObject({ code: 'unauthorized' });
   });
 
+  it('opens no record whose use repeats an organization, so a rename or a note never drops its use', async () => {
+    // Review 2 of #2355 at dcc0ee5: such a record breaks the contract (`uniqueItems`); an edit of it would send the
+    // empty use as its mirror and the hub would remove the stored one, so the editor refuses it and writes nothing
+    const { t, hub } = await world();
+    await hub.add(A, body({ name: 'Old', use: { pool: false, orgs: [ORG, ORG] } }));
+    await expect(renameSubscription(t.context, A, 'New')).rejects.toMatchObject({ code: 'params_invalid' });
+    await expect(noteSubscription(t.context, A, 'for reviews')).rejects.toMatchObject({ code: 'params_invalid' });
+    expect(hub.puts).toEqual([]);
+    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [ORG, ORG] });
+  });
+
   it('removes a subscription, a gone one too', async () => {
     const { t, hub } = await world();
     await hub.add(A, body());

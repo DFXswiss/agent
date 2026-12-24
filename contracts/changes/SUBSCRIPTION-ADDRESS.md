@@ -70,6 +70,8 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
 - `version` of `own_subscription_address` is the version the hub observed, for information only; a writer names the version in the signed header of the record it opened.
 - An older client that sends no `sig` is refused `400 request_invalid`; it never stores an address.
 - Fixture `api/subscription-addresses.request/invalid/no-sig.json`; the other fixtures of the request carry `sig`.
+- `credentials/claude_subscription.json`: `use.orgs` gains `uniqueItems: true`, the rule its description named already (each organization at most once, checked by the clients and the runner); fixture `credentials/claude_subscription/invalid/use-orgs-uniqueItems.json`.
+- One invalid fixture per constraint of the credential contracts of both subscription kinds, named by the constraint, below `fixtures/credentials/`.
 
 ## Events
 

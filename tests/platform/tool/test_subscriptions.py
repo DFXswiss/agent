@@ -348,7 +348,7 @@ PROGRAM_KIND = "openai_subscription"
 CONTRACT_KINDS = (KIND, PROGRAM_KIND)
 KEYWORDS = ("type", "enum", "pattern", "maxLength", "maxItems", "minimum", "maximum")
 """The keywords of the two credential contracts a body can break at any value; `minLength` and `minItems` only above
-0, `required` per field and `additionalProperties` when false."""
+0, `required` per field, `additionalProperties` when false and `uniqueItems` when true."""
 
 
 def _resolved(node: Json, schema: Json, common: Json) -> Json:
@@ -375,6 +375,8 @@ def constraints(node: Json, schema: Json, common: Json, prefix: str = "") -> set
     names |= {f"{prefix}required-{name}" for name in node.get("required", [])}
     if node.get("additionalProperties") is False:
         names.add(prefix + "additionalProperties")
+    if node.get("uniqueItems") is True:
+        names.add(prefix + "uniqueItems")
     for name, child in node.get("properties", {}).items():
         names |= constraints(child, schema, common, f"{prefix}{name}-")
     if "items" in node:
@@ -414,12 +416,13 @@ def test_the_contract_check_decides_every_fixture_of_the_first_programs_contract
     assert subscriptions.contract_body(content) is (validity == "valid")
 
 
-def test_the_contract_check_admits_what_only_the_lenient_check_refuses() -> None:
-    """`orgs` of `use` may repeat an organization under the contract (no `uniqueItems`); the opener's `valid_use`
-    refuses it before, `contract_body` follows the contract."""
+def test_both_checks_refuse_a_use_that_repeats_an_organization() -> None:
+    """Review 2 of #2355 at dcc0ee5: `orgs` of `use` names each organization at most once (`uniqueItems`); the strict
+    `contract_body` refuses a repeated one like the opener's `valid_use`, also with `email` null, which would end a
+    stored address."""
     org = "0190f000-0000-7000-8000-0000000000d1"
     body = {"email": None, "kind": "setup_token", "use": {"pool": False, "orgs": [org, org]}}
-    assert (subscriptions.contract_body(body), subscriptions.valid_body(body)) == (True, False)
+    assert (subscriptions.contract_body(body), subscriptions.valid_body(body)) == (False, False)
 
 
 def _sealed_as(owner: str, kind: str, content: object, key: bytes, user: User) -> Json:

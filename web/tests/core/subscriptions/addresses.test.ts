@@ -597,9 +597,11 @@ describe('the address of a subscription sealed in its record', () => {
     expect(isSubscriptionRecord(fixture.content)).toBe(fixture.validity === 'valid');
   });
 
-  it('admits a use that repeats an organization, as the contract does; the reading of the page refuses it', () => {
+  it('refuses a use that repeats an organization, as the contract does and the reading of the page', () => {
+    // Review 2 of #2355 at dcc0ee5: `orgs` names each organization at most once (`uniqueItems`); admitted with `email`
+    // null, such a body would end a stored address
     const body = { email: null, kind: 'setup_token', use: { pool: false, orgs: [OTHER_ORG, OTHER_ORG] } };
-    expect([isSubscriptionRecord(body), isUse(body.use)]).toEqual([true, false]);
+    expect([isSubscriptionRecord(body), isUse(body.use)]).toEqual([false, false]);
   });
 
   it.each(PROGRAM_CASES)("writes no address of the organization's program record when %s", async (_, change) => {
