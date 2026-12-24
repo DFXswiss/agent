@@ -1612,6 +1612,12 @@ class Estate:
                     Jsonb({"usable": True, "binding": None, "release": None}),
                 ),
             ),
+            # a step of that course (migration 20261224091001_subscription_step)
+            (
+                "INSERT INTO hub.subscription_step (credential_id, step, ts, owner_id, at, general, fable)"
+                " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",
+                (self.subscription, writer.id),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"
@@ -1771,6 +1777,11 @@ class Estate:
                 "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry)"
                 " VALUES (%s, 'seat-a', %s, %s, %s)",
                 (device.id, now, now, Jsonb({"label": "seat-a"})),
+            ),
+            (
+                "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
+                " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z', '2026-11-21T12:01:00Z', true, 10.0, 0.0)",
+                (device.id,),
             ),
             ("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device.id, now)),
             (

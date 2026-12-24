@@ -440,14 +440,17 @@ Operation types and parameter examples:
   `{"type": "workvm.release", "params": {}}`
 - `test.run` – run tests, lint or formatting checks of a repository, private or public, in a fresh VM with a copy of your
   workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; its test VM is a work VM of exactly
-  1 core, so `cpus`, when named, is 1; `cwd`, `timeout_seconds` up to 86400 and `vault` - items of the agent vault, as
+  1 core, so `cpus`, when named, is 1; `cwd`, `timeout_seconds` up to 5280 and `vault` - items of the agent vault, as
   for `workvm_exec` below - optional).
+  5280 seconds is the work time of the run's VM, which lives 90 minutes from its start, the last 2 minutes kept for the
+  output and the deletion: a larger `timeout_seconds` is refused with `params_invalid` and a message that names the
+  limit; split a longer suite into several runs.
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
   be `pending` first.
   While the platform's lifetime rule for test VMs is on, the result also names `lifetime`: the run's VM lives at most
-  90 minutes from its start, so a longer `timeout_seconds` is cut and such a run ends `timed_out` with the reason
-  `lifetime`; split a longer suite into several runs.
+  90 minutes from its start, so a run whose start, transfer and setup leave its job less time than it asked for ends
+  `timed_out` with the reason `lifetime`.
   Its test VM has exactly 1 core like every work VM, and a larger size is refused with `vm_size_invalid` (section
   "Your work VM", point 4):
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
@@ -515,7 +518,9 @@ Operation types and parameter examples:
   `{"type": "review.verdict", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "outcome": "passed", "summary": "The change is correct and the tests pass.", "evidence": [{"kind": "test_run", "ref": "tr-0123456789ab"}]}}`
 <!-- switch: pull_records -->
   A review run also gives its record in the optional parameter `record`, for example `"record": {"run": 1,
-  "passes": 1, "models": ["claude-opus-5-5"], "findings": [{"class": "task_todo"}]}` (section "Review records").
+  "passes": 1, "models": ["claude-opus-5-5"], "findings": [{"class": "task_todo"}], "automerge_class": "bugfix"}`
+  (section "Review records"); `automerge_class` only when the pull request's text declares an auto-merge class and
+  the review confirms it at this head, else leave it out.
 <!-- switch end -->
 - `security.report` – report the structured result of a security scan you ran with `test.run` (kind `security`):
   `{"type": "security.report", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "tool": "semgrep", "passed": true, "findings": {"critical": 0, "high": 0, "medium": 1, "low": 2, "info": 0}, "run_id": "tr-0123456789ab"}}`
@@ -977,6 +982,8 @@ head it reviewed (section "Every other action is an operation").
 - `record` holds the clear facts: `run` (1 or 2), `passes` (the complete passes, 1 to 5), `models` (the model number
   of each lane, in lane order) and `findings` in their order, each with its `class`, the `harm` of a merge blocker and,
   for a to-do of the task it finds not done, that to-do's ID in `reopens`.
+  `automerge_class` (`bugfix`, `feature_off` or `tests`) is given only when the pull request's text declares an
+  auto-merge class and the review confirms that class at this head; a record without it confirms no class.
   The text of the review stays in `summary`, sealed; the platform reads only the clear facts.
 - A refused record stores nothing, and the refusal (`params_invalid`, `review_record=<reason>`) names what to correct
   before you give the verdict again: `review_recorded` (a record of the same run at the same head exists),
@@ -999,13 +1006,20 @@ head it reviewed (section "Every other action is an operation").
   of its task created, pushed to or rebased through the platform: its reviews are records only, and no review comment
   is asked for, posted or needed for it; this holds before every sentence of these rules that keeps the review
   comments of pull requests outside the core repositories.
-  Give each review as `review.verdict` with `record` at exactly the head the platform keeps for it; a verdict it
-  answers with `review_record` `not_kept` (no such pull request kept yet) stored no record, so give it again with its
-  record once a session of the task pushed to the pull request.
+  Give each review as `review.verdict` with `record` at exactly the head the platform keeps for it.
+  Only the task whose session created, pushed to or rebased the pull request last gives its records: a verdict the
+  platform answers with `review_record` `not_core` stored no record - it keeps no row of that pull request, or your
+  session's task is not the task of its row - and that review stays a comment, posted as these rules say for review
+  comments.
+  A verdict refused with `review_record=stale_head` names another head than the one the platform keeps: wait a few
+  minutes, check that your review is of the pull request's current head, and give it once more; give it at most twice
+  in all, and after the second refusal, as for a head pushed outside the platform, that review stays a comment.
   The repository's workflows run on their own triggers, as before: no review comment and no record starts them.
   Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`, so ask
   a person with `human.question` and the reason `reserved_approval` once both records of the head exist without a
   merge blocker.
+  Its merge is a person's as well: `github.merge` is refused there, so request none and name the merge as an open
+  point for a person.
 - A repository its organization lists for the overview only keeps its review comments: the platform answers
   `review_record` `not_core` there, and the review of that pull request stays a comment.
 <!-- switch end -->
@@ -1028,7 +1042,10 @@ Records decide only together with the switch `pull_records`, which the activatio
 
 - A review record is the verdict a review subagent gives itself with `review.verdict` and its parameter `record` at
   exactly the head it reviewed: `run` (1 or 2), `passes`, `models` (the model number of each lane) and `findings`,
-  each with its `class`.
+  each with its `class`, and `automerge_class` when the pull request's text declares an auto-merge class and the
+  review confirms it.
+  Auto-merge takes the confirmed class only from the counted Review 1 and Review 2 record of exactly the head (or the
+  reviews a visually carried head keeps), never from a comment: both must name the declared class.
   A merge blocker is a finding of the class `merge_blocker`: it holds the merge, and a record without one is a record
   without a defect.
 - Case (a), a pull request of a listed, coordinated core repository: its reviews are records only, and no review
@@ -1447,7 +1464,13 @@ Since the owner decision of 2026-12-14 the platform merges every finished pull r
 Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) it merges only a pull request whose head is in a class that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that stays off on staging and production -, whatever the pull request's setting or the mode say; the platform reads the class itself (ADR-1316 P5).
 A pull request a person's merge order covers (ADR-1433) needs no class: the platform merges it on the same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
+<!-- switch: !records_decide -->
 The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block, and a wrong class is a review defect; the platform checks only mechanical facts.
+<!-- switch end -->
+<!-- switch: records_decide -->
+The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with `automerge_class` in their record in section "Where records decide", case (a); a wrong class is a review defect, and the platform checks only mechanical facts.
+A pull request that keeps its review comments confirms the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block.
+<!-- switch end -->
 A pull request in no class, or whose declared class does not hold, shows "Auto-merge: waiting - not_eligible: <reason>"; the platform does not merge it by itself and does not tell your session of it.
 When your finished pull request waits `not_eligible`, ask the hub to merge it with `github.merge` (ADR-1905), unless an instruction of the task says draft only, no merge or Ready only; only when that answers `no_grant` tell the person in one sentence who provides the grant.
 The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request in a class cannot be merged; act on that notice.

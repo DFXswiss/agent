@@ -7,8 +7,11 @@ delivery new in the feed (never a replay), with the payload it parsed from the s
 (`hub.github_delivery_raw`). A delivery of a repository that is no listed core repository (`hub.core_repo` with
 `unlisted_at` NULL, matched by its `full_name`) changes nothing.
 
-**Written at once, without a call to GitHub** (the delivery's `seq` in `delivery_seq`, `written_by` `delivery`; every
-change of a pull request's state, head, draft, CI or class is a row of `hub.core_pull_change` with cause `delivery`):
+**Written at once, without a call to GitHub** (every change of a pull request's state, head, draft, CI or class is a
+row of `hub.core_pull_change` with cause `delivery` and the delivery's `seq`). Only a `pull_request` payload marks the
+row as read (`read_at` the hub's time, `written_by` `delivery`, the delivery's `seq` in `delivery_seq`): a check or a
+push of the base reads no field of the pull request, so its write keeps the marks of the last read, and freshness
+bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.facts`) never take it for a read:
 
 - `pull_request`: number, title (cut to 300 characters), author, draft, labels, state (`merged` when GitHub says it was
   merged), base and head branch, head SHA, who merged it and GitHub's four times - when the payload's `updated_at` is
@@ -34,11 +37,8 @@ change of a pull request's state, head, draft, CI or class is a row of `hub.core
   current is marked not current (`mergeable_current` false; GitHub computes it again after a move of the base).
 
 The derived fields (`class`, `counted`, `merge_ready`, `release`, `on_head` of the reviews) are computed again with
-every write (`agent_hub.pulls.derive`). The one-review waiver applies when the pull request's author is in the
-repository's `hub.core_repo.one_review_authors`, the list of its `.github/pr-guard.json` that the reader keeps. While
-the reader has not read that list yet (NULL), the hand-off never decides the waiver: where the waiver alone would decide
-`merge_ready`, the stored `merge_ready` stays, the class is derived without the waiver, and a derived `waiting` becomes
-`merge_ready` when the kept flag is true; every real class change is written as a change row.
+every write (`agent_hub.pulls.derive`); no author is waived Review 2 for `merge_ready` (ADR-1153, `derive.reviewed`),
+so the hand-off needs no waiver list. Every real class change is written as a change row.
 
 **Queued reads** (`Read`, put into `agent_hub.pulls.queue.QUEUE` by `enqueue` after the commit, reasons of
 `queue.REASONS`):
@@ -120,6 +120,10 @@ PULL_COLUMNS = (
     "review2_head_sha",
     "class",
     "merge_ready",
+    "counted",
+    "release",
+    "review1_on_head",
+    "review2_on_head",
 )
 WRITTEN = (
     "title",
@@ -145,6 +149,18 @@ WRITTEN = (
     "review1_on_head",
     "review2_on_head",
 )
+QUIET = frozenset({"ci", "ci_counts", "class", "merge_ready"})
+"""The written columns whose change alone moves no `changed_at` (the trigger function `hub.core_pull_changed()` of
+migration `20261222190503_core_pull_responsible_task`)."""
+MOVES = tuple(name for name in WRITTEN if name not in QUIET)
+"""The written columns whose change moves `changed_at` (`store_pull` without `read`), the derived ones included:
+`_pulls` reads every one of them (`PULL_COLUMNS`)."""
+CHANGED = (
+    "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s"
+    " AND (changed_at IS NULL OR changed_at < %s)"
+)
+"""Move `changed_at` of a row whose `read_at` stays (as `agent_hub.records.store.VISUAL_CHANGED`): the trigger takes
+`read_at` for a change of a column outside `QUIET` and keeps an own `changed_at` only in an update of none of them."""
 NEW_PULL = {
     "mergeable": None,
     "mergeable_current": False,
@@ -168,14 +184,12 @@ class Read:
 
 @dataclass(frozen=True)
 class Repo:
-    """A listed core repository: its row, its organization, its counting base, its listed branches and the authors of
-    its one-review waiver (None while the reader has not read them)."""
+    """A listed core repository: its row, its organization, its counting base and its listed branches."""
 
     id: UUID
     org_id: UUID
     counting_base: str | None
     branches: frozenset[str]
-    one_review_authors: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -320,21 +334,14 @@ def listed_repos(connection: Any, full_name: str) -> list[Repo]:
     longer handed to the reader, also before the job `pulls.sync_overview` unlists it)."""
     rows = connection.execute(
         "SELECT r.id, r.org_id, r.default_branch,"
-        " COALESCE(array_agg(b.name) FILTER (WHERE b.unlisted_at IS NULL AND b.name IS NOT NULL), '{}'),"
-        " r.one_review_authors"
+        " COALESCE(array_agg(b.name) FILTER (WHERE b.unlisted_at IS NULL AND b.name IS NOT NULL), '{}')"
         " FROM hub.core_repo r LEFT JOIN hub.core_branch b ON b.repo_id = r.id"
         " WHERE r.full_name = %s AND r.unlisted_at IS NULL AND " + IN_EFFECT + " GROUP BY r.id ORDER BY r.id",
         (full_name,),
     ).fetchall()
     return [
-        Repo(
-            row_id,
-            org_id,
-            derive.counting_base(names, default_branch),
-            frozenset(names),
-            None if authors is None else frozenset(login.lower() for login in authors),
-        )
-        for row_id, org_id, default_branch, names, authors in rows
+        Repo(row_id, org_id, derive.counting_base(names, default_branch), frozenset(names))
+        for row_id, org_id, default_branch, names in rows
     ]
 
 
@@ -376,21 +383,9 @@ def _change(
     )
 
 
-def derived(facts: derive.Facts, repo: Repo, author: str, old: Mapping[str, Any] | None) -> dict[str, object]:
-    """The derived columns of `facts` (module docstring): with the repository's waiver list the author decides the
-    one-review waiver; without it, where the waiver alone would decide, only the stored `merge_ready` stays and the
-    class is the one derived without the waiver, `waiting` turned into `merge_ready` when the kept flag is true."""
-    if repo.one_review_authors is not None:
-        one_review = author.lower() in repo.one_review_authors  # GitHub's logins ignore case
-        return dict(derive.derive(facts, repo.counting_base, one_review=one_review).columns())
-    without = dict(derive.derive(facts, repo.counting_base).columns())
-    if old is None or without == derive.derive(facts, repo.counting_base, one_review=True).columns():
-        return without
-    kept = bool(old["merge_ready"])
-    pull_class = without["class"]
-    if pull_class == "waiting" and kept:
-        pull_class = "merge_ready"
-    return {**without, "class": pull_class, "merge_ready": kept}
+def derived(facts: derive.Facts, repo: Repo) -> dict[str, object]:
+    """The derived columns of `facts` in the repository `repo` (module docstring)."""
+    return dict(derive.derive(facts, repo.counting_base).columns())
 
 
 def store_pull(
@@ -402,9 +397,12 @@ def store_pull(
     values: Mapping[str, Any],
     seq: int,
     now: datetime,
+    read: bool = True,
 ) -> None:
     """Write the pull request `number` with `values` over `old` (None: a new row), its derived fields computed again,
-    and a change row per changed state, head, draft, CI and class."""
+    and a change row per changed state, head, draft, CI and class. `read` False: `values` hold no field of the pull
+    request's payload (a check or a push of its base), so `read_at`, `written_by` and `delivery_seq` stay those of its
+    last read and only a change of a column of `MOVES` moves `changed_at` (`CHANGED`)."""
     row = {**(old if old is not None else NEW_PULL), **values}
     facts = derive.Facts(
         state=row["state"],
@@ -423,7 +421,7 @@ def store_pull(
         review2_head_sha=row["review2_head_sha"],
     )
     previous_class = row["class"]
-    row.update(derived(facts, repo, row["author"], old))
+    row.update(derived(facts, repo))
     written = [Jsonb(row[name]) if name == "ci_counts" else row[name] for name in WRITTEN]
     if old is None:
         connection.execute(
@@ -431,12 +429,20 @@ def store_pull(
             f" delivery_seq) VALUES (%s, %s, %s, %s, {', '.join(['%s'] * len(WRITTEN))}, %s, 'delivery', %s)",
             (new_id(now), repo.org_id, repo.id, number, *written, now, seq),
         )
-    else:
+    elif read:
         connection.execute(
             f"UPDATE hub.core_pull SET {', '.join(f'{name} = %s' for name in WRITTEN)}, read_at = %s,"
             " written_by = 'delivery', delivery_seq = %s WHERE repo_id = %s AND number = %s",
             (*written, now, seq, repo.id, number),
         )
+    else:
+        connection.execute(
+            f"UPDATE hub.core_pull SET {', '.join(f'{name} = %s' for name in WRITTEN)}"
+            " WHERE repo_id = %s AND number = %s",
+            (*written, repo.id, number),
+        )
+        if any(old[name] != row[name] for name in MOVES):
+            connection.execute(CHANGED, (now, repo.id, number, now))
     before: Mapping[str, Any] = old if old is not None else {}
     found: list[tuple[str, object, object]] = []
     kind = _state_change(before.get("state"), row["state"])
@@ -574,7 +580,8 @@ def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: da
     changed: list[int] = []
     differs = "head_sha = %s AND (ci IS DISTINCT FROM %s OR ci_counts IS DISTINCT FROM %s)"
     for old in _pulls(connection, repo, differs, (head_sha, ci, Jsonb(counts))):
-        store_pull(connection, repo, old["number"], old, values={"ci": ci, "ci_counts": counts}, seq=seq, now=now)
+        values = {"ci": ci, "ci_counts": counts}
+        store_pull(connection, repo, old["number"], old, values=values, seq=seq, now=now, read=False)
         if old["ci"] != ci and old["state"] == "open":
             changed.append(old["number"])
     return changed
@@ -686,7 +693,7 @@ def _push(hand: Hand) -> list[Read]:
         for old in _pulls(connection, repo, "base = %s AND state = 'open'", (branch,)):
             if old["mergeable_current"]:
                 values = {"mergeable_current": False}
-                store_pull(connection, repo, old["number"], old, values=values, seq=hand.seq, now=hand.now)
+                store_pull(connection, repo, old["number"], old, values=values, seq=hand.seq, now=hand.now, read=False)
             reads.append(Read(Key.pull(repo.id, old["number"]), "base_moved"))
     rows = connection.execute(
         "SELECT number FROM hub.core_pull WHERE repo_id = %s AND head = %s AND state = 'open' ORDER BY number",

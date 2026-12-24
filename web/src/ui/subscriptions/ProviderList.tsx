@@ -59,6 +59,7 @@ import { searchMatches } from '../../core/calm/query';
 import { NameWithId } from '../calm/NameWithId';
 import { useI18n } from '../i18n';
 import { type RowProps, WindowedList } from '../lists/WindowedList';
+import { AddressNote } from './AddressOutcomes';
 import { OLD_MS, useTexts, useWhen } from './texts';
 import { OrgName } from './UseEditor';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
@@ -406,6 +407,8 @@ function Account({
                 </span>
               )}
             </span>
+            {/* why its address was not stored for the members by this page's writes (`AddressNote`) */}
+            <AddressNote id={row.key} testId="subscriptions.account.address" />
             <span className="flex min-w-0 flex-col pl-6">
               {figure !== null && only && (
                 <span className="text-gray-700" data-testid="subscriptions.account.when">

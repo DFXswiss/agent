@@ -85,6 +85,18 @@ OTHER_BRACES = {
     # the closed form of a work VM's ID and the check of the waiting audit rows widened again for the guest's link
     # (ML-06, first part), keeping the launcher's routes
     "20261223113814_guest_link": "'/v1/device/launcher/orders/{id}/result'",
+    # later braces no entry listed, so the test failed on develop: the event of a moved target branch named in a comment
+    # (ADR-1316 P9b), the quantifiers of the hook ledger and of the redelivery identity (ADR-2032 S1, S1c), routes named
+    # in comments, and the JSON of a queue entry named in a comment (#2046)
+    "20261221212136_moved_target_event": "`session.target_moved {rule, at}`",
+    "20261222182000_github_delivery_ledger": "'^(app|owner):[a-z0-9][a-z0-9/-]{0,79}$'",
+    "20261223180000_ci_start": "`POST /v1/device/ci-starts/{start}`",
+    "20261223190000_pull_record_agreement": "`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`",
+    "20261223202833_github_delivery_redelivery": "'^app:[1-9][0-9]{0,19}$'",
+    "20261223230756_session_waiting_ordinary": "`PUT /v1/tasks/{task}/placement`",
+    "20261224090004_pull_record_pull_head": "`GET /v1/device/core-reviews/{owner}/{name}/{head}`",
+    "20261224090137_subscription_address_head": "`PUT /v1/subscriptions/{id}/addresses`",
+    "20261224093002_device_vm_queue_task": '`[{"task_id": <task>}]`',
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

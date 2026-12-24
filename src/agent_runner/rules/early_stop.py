@@ -23,14 +23,19 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_guest import early_stop as guest_rule
+from agent_runner.orgs.db import session as store_session
+from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession
-from agent_runner.subagents.guest_features import EARLY_STOP_RULE, current_guest
+from agent_runner.subagents.guest_features import CONTINUATION_TURN, EARLY_STOP_RULE, current_guest
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 TARGET = "/v1/device/early-stop-rule"
 FIELD = "early_stop_rule_version"
 """The field of the device state that names the version of the hub's rule."""
+TURNS = "accepted_turns"
+"""The field of the start of a main session with the runner's count of its accepted prompts
+(`agent_guest.prompts.TURNS`, guest change `WORK-THROUGH-HANDOVER`, #2335)."""
 _HELD: list[dict[str, Any] | None] = [None]
 """The rule last fetched, None before the first, after one that could not be used or while the hub names none."""
 
@@ -81,9 +86,17 @@ async def take(context: Any, desired: Mapping[str, Any] | None) -> None:
 
 
 async def amend(context: Any, session: LocalSession, request: dict[str, Any]) -> None:
-    """The held rule with the start of a main session whose guest applies it (module docstring)."""
+    """The held rule with the start of a main session whose guest applies it (module docstring), and with it to a guest
+    of `CONTINUATION_TURN` the runner's count of the session's accepted prompts (`accepted_turns`, #2335): the count the
+    guest's acceptance of a continuation is checked against (`notices.delivery.hand`). Only a session started with the
+    rule reports early stops, so only such a start needs the count; the guest keeps counting from it across later
+    starts of the same VM (`agent_guest.prompts.started`)."""
     rule = _HELD[0]
     if rule is None or session.depth != 0:
         return
-    if await current_guest(context.pool, session.vm_id, EARLY_STOP_RULE):
-        request[guest_rule.FIELD] = rule
+    if not await current_guest(context.pool, session.vm_id, EARLY_STOP_RULE):
+        return
+    request[guest_rule.FIELD] = rule
+    if await current_guest(context.pool, session.vm_id, CONTINUATION_TURN):
+        async with store_session(context.pool) as conn:
+            request[TURNS] = await records.turn_of(conn, session.id)

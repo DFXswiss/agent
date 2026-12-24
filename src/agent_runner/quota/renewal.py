@@ -304,7 +304,7 @@ class Renewer:
                 self.retry_at[current.id] = now + RETRY_S
                 return False
             fields.setdefault("refresh_token", body["refresh_token"])
-            token = fields["token"]
+            token, expires_at = fields["token"], fields["expires_at"]
             new_body = _merge(body, fields)
             fields.clear()
             try:  # the epoch the body was just opened with exists: sealing cannot miss a key
@@ -314,16 +314,17 @@ class Renewer:
             item = Pending(current.id, current.owner, current.version, current.record, sealed)
             await _keep(self.context, item)
             _line(self.context, f"renewal_stored id={current.id} base={current.version}")
-            await self._hand_over(current, token)
+            await self._hand_over(current, token, expires_at)
             return await self._flush(item, now)
         finally:
             answer.clear()
 
-    async def _hand_over(self, current: Subscription, token: str) -> None:
-        """The new token to this device's sessions on the record first (module docstring, step 3a); a failure only
+    async def _hand_over(self, current: Subscription, token: str, expires_at: str | None = None) -> None:
+        """The new token to this device's sessions on the record first (module docstring, step 3a), with its end
+        (`expires_at`), so the pool hands out no token within its margin (`model.operator.renewed`); a failure only
         logs: the pool takes the record once the hub has it."""
         try:
-            await gateways.hand_over(self.context, current.id, current.version + 1, token)
+            await gateways.hand_over(self.context, current.id, current.version + 1, token, expires_at)
         except Exception as exc:
             _line(self.context, f"hand_over_failed id={current.id} error={type(exc).__name__}")
 

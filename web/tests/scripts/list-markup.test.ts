@@ -521,6 +521,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the closed list of the dialog that adds a type to a topic: native <option>s of the types its list does not ' +
       'name yet (at most the five built-in types and the 50 live own types)',
   },
+  'src/ui/screens/automation/RuleScreen.tsx': {
+    count: 3,
+    reason:
+      'the closed list of the workgroups whose runs of a rule are shown (native <option>s of the workgroups of the ' +
+      "organization the reader reads) and the numbered list of a rule's actions in their order (at most ten)",
+  },
+  'src/ui/screens/automation/parts.tsx': {
+    count: 1,
+    reason: 'the ready rules of the catalog as radio buttons of the dialog of a new rule (at most 20)',
+  },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {
@@ -700,10 +710,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   // milestones (ADR-1049 section 9)
   'src/ui/records/PullRecords.tsx': {
-    count: 2,
+    count: 3,
     reason:
-      'the section of the records per organisation that links the pull request (a handful), and the to-do list of ' +
-      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page")',
+      'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
+      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
+      'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
   },
   'src/ui/records/TodoList.tsx': {
     count: 1,
@@ -772,6 +783,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the organisations the user is an admin of (a handful) and, on the landing page, the first ten waiting ' +
       'subscriptions of one (OVERVIEW_LIMIT); the full list of all of them is a WindowedList (ADR-1892)',
+  },
+  'src/ui/subscriptions/AddressOutcomes.tsx': {
+    count: 1,
+    reason:
+      "the summary of the page's own writes of the members' addresses: one line per kind of outcome, a closed set " +
+      '(unreadable, unwritable, one per reason of a refusal), at most OVERVIEW_LIMIT = 10 with the rest counted on ' +
+      "the last line; each record's outcome stands on its own row (ADR-1892 section 6c)",
   },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,

@@ -25,15 +25,18 @@ import pytest
 
 from agent_hub import features
 from agent_hub.coordinator import carry, scope
+from agent_hub.coordinator.machine import Found
 from agent_hub.device import features as device_features
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import register, review_records, reviews
 from agent_hub.operations.device_state import API
-from agent_hub.pulls import a38_reviews
+from agent_hub.pulls import a38_reviews, handoff
+from agent_hub.pulls import signals as pull_signals
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.a38_reviews import Review
 from agent_hub.pulls.graphql import Comment, Pull
+from agent_hub.pulls.queue import DirtyQueue, Item, Key
 from agent_hub.records import lists, store
 from agent_runner.operations import checks, failures
 from agent_runner.operations import review_record as runner_record
@@ -420,7 +423,7 @@ def test_the_reader_compares_no_comment_with_a_record(ops: Ops, monkeypatch: pyt
     repo = seed(ops, task)
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     parsed = {"agrees": Review(1, HEAD, "defects", 2), "differs": Review(1, HEAD, "no_defect", 0)}
-    monkeypatch.setattr(a38_reviews, "read_comment_once", parsed.get)
+    monkeypatch.setattr(a38_reviews, "read_comment_once", lambda body, **_: parsed.get(body))
     read_pull(ops, repo, "agrees", "differs")
     assert pull_counts(ops) == (0, 0, 1)
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(2,)]
@@ -457,7 +460,7 @@ def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False) 
         checks=(),
         checks_cursor=None,
     )
-    context = pull_store.Context(frozenset(), (), records_decide=records_decide)
+    context = pull_store.Context(frozenset(), records_decide=records_decide)
     with ops.hub.pool.connection() as connection, connection.transaction():
         pull_store.write_pull(connection, kept, pull, context, cause="read", now=now)
 
@@ -500,6 +503,43 @@ def test_with_records_decide_the_record_writes_its_review_row_and_the_review_col
     ]
     assert ops.desk.rows(REVIEW_COLUMNS) == [(1, "defects", HEAD, 1, "no_defect", HEAD)]
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(1,)]
+
+
+@pytest.mark.parametrize("switches", [None, IN_ADDITION], ids=["records-decide-on", "records-decide-off"])
+def test_a_record_puts_its_pull_request_into_the_readers_queue_after_its_commit(
+    ops: Ops, switches: Switches | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cause 2 of #2474 (develop e539dff8a): the record's review row moves the pull request's `changed_at`, which makes
+    the kept facts of the head stale (`hubfacts.fresh`), and nothing on GitHub changes after a record, so the sweep said
+    `assessment_pending` until the reader read the pull request by chance. With `records_decide` on, the accepted
+    record puts the pull request into the central reader's queue after the commit (`pulls.signals.RECORDED`, reason
+    `review`) and nothing more; a repetition writes no row and queues nothing, nor does a record while the comment
+    decides."""
+    monkeypatch.setattr(pull_store, "review2_model", lambda repo, base: None)
+    waiting = DirtyQueue()
+    monkeypatch.setattr(handoff, "QUEUE", waiting)
+    task, session = ops.session()
+    repo = seed(ops, task)
+    first = verdict(ops, session)
+    assert told(ops.register(first).json()) == ACCEPTED
+    queued = [Item(Key.pull(repo, 7), frozenset({"review"}))] if switches is None else []
+    assert waiting.take() == queued
+    for item in queued:
+        waiting.done(item.key)
+    assert told(ops.register(first).json()) == (*ACCEPTED[:3], True)
+    assert waiting.stats() == {"waiting": 0, "reading": 0, "dropped": 0}
+
+
+def test_the_signal_of_a_record_queues_the_pull_request_and_nothing_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`pulls.signals.on_recorded`, as `agent_hub.signals` delivers it: the key of the pull request with the reason
+    `review` into the dirty queue (`handoff.enqueue`), in memory, no statement; the signal is the area's subscriber."""
+    waiting = DirtyQueue()
+    monkeypatch.setattr(handoff, "QUEUE", waiting)
+    repo = UUID(str(uuid7()))
+    pull_signals.on_recorded(pull_signals.RECORDED, {"repo_id": repo, "number": 7})
+    pull_signals.on_recorded(pull_signals.RECORDED, {"repo_id": repo, "number": 7})  # coalesced into one read
+    assert waiting.take() == [Item(Key.pull(repo, 7), frozenset({"review"}))]
+    assert dict(pull_signals.SUBSCRIBERS) == {pull_signals.RECORDED: [pull_signals.on_recorded]}
 
 
 @pytest.mark.parametrize("switches", [None, IN_ADDITION], ids=["records-decide-on", "records-decide-off"])
@@ -548,6 +588,42 @@ def test_the_coordinator_scope_names_review_comments_only(ops: Ops, switches: Sw
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEW, repo)
     with ops.hub.pool.connection() as connection:
         assert carry.candidates(connection, repo, 7, NEW, "dev-one") == {1: carry.Candidate(1, 901, OLD)}
+        assert scope.findings(connection, repo, 7, NEW, earlier) == ()
+
+
+def test_with_the_records_deciding_the_coordinator_reads_the_records_and_no_comment(ops: Ops) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding" (ADR-1468 and ADR-1476 with the records): a
+    clean Review 1 comment of the author on `OLD` from before the activation, then a clean Review 1 record of `OLD` and
+    a Review 2 record of `HEAD` with a merge blocker. After a push the candidates of the carry-over and of the scope
+    with `records` are the review records - the clean Review 1 record, never the comment - and the scope's findings
+    are the records with merge blockers, Review 2 included, by their clear facts; without `records` both read as
+    before."""
+    task, session = ops.session()
+    repo = seed(ops, task, head=OLD)
+    earlier = ops.hub.clock() - timedelta(hours=1)
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, 7, 901, 1, %s, 'no_defect', 0, 'dev-one', %s, %s)",
+        new_id(),
+        ops.desk.org,
+        repo,
+        OLD,
+        earlier,
+        earlier,
+    )
+    clean = verdict(ops, session, head_sha=OLD, findings=[{"class": "hint"}])
+    assert told(ops.register(clean).json()) == ACCEPTED
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", HEAD, repo)
+    assert told(ops.register(verdict(ops, session, run=2, models=["model-a", "model-a"])).json()) == ACCEPTED
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEW, repo)
+    kept: list[tuple[Any, ...]] = ops.desk.rows("SELECT run, id, at FROM hub.pull_record ORDER BY run")
+    (_one, first, at), (_two, second, _at) = kept
+    with ops.hub.pool.connection() as connection:
+        found = carry.candidates(connection, repo, 7, NEW, "dev-one", records=True)
+        assert found == {1: carry.Candidate(1, None, OLD, record_id=first)}
+        assert carry.candidates(connection, repo, 7, NEW, "dev-one") == {1: carry.Candidate(1, 901, OLD)}
+        assert scope.record_findings(connection, repo, 7, NEW, at) == (Found(str(second), 2, HEAD, 1),)
+        assert scope.record_findings(connection, repo, 7, HEAD, at) == ()  # a record of the head is no earlier one
         assert scope.findings(connection, repo, 7, NEW, earlier) == ()
 
 
@@ -823,7 +899,7 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     unrecorded = parse_decision(ops.register(body).json())
     assert (unrecorded.state, unrecorded.review_record, unrecorded.record_refused) == ("accepted", False, "not_kept")
     assert set(runner_record.REFUSED_SENTENCES) == set(review_records.REASONS)
-    assert runner_record.HUB_API <= runner_record.HUB_VISUAL == API
+    assert runner_record.HUB_API <= runner_record.HUB_VISUAL < runner_record.HUB_CLASS == API
 
 
 @pytest.mark.parametrize(

@@ -310,9 +310,37 @@ def test_the_failure_reason_and_detail_are_kept_with_the_session(rig: Rig) -> No
             "The device had no disk space for this subagent (capacity_exhausted, disk)"
         )
         assert retries.cause_of("agent_exited", None, waiting=False) == "The subagent failed (agent_exited)."
+        # a first child that waits since its registration for another reason (rule E-92): that reason, no device room
+        assert retries.cause_of("device_offline", None, waiting=True) == (
+            "No eligible device can take this subagent now (device_offline); the platform starts it on another device"
+            " as soon as one has room."
+        )
         assert retries.cause_of("capacity_exhausted", "disk", waiting=True, undecided=True) == (
             "The device had no disk space for this subagent (capacity_exhausted, disk); the hub has not decided yet"
             " whether another device takes it."
         )
 
     run(rig, body)
+
+
+def test_the_reason_of_a_waiting_child_is_passed_on_as_the_hub_named_it() -> None:
+    """The device keeps no list of the hub's reasons (`retries.listed_reason`): a known text code and an unknown one
+    are passed on unchanged without a log line, and the cause sentence follows only the code; an absent field is no
+    decision and logs nothing; a field that is present but no text - an integer, and an explicit `null` - is logged as
+    a missing decision and passed on as none."""
+    lines: list[str] = []
+    assert retries.listed_reason({"reason": "capacity_exhausted"}, "child", lines.append) == "capacity_exhausted"
+    assert retries.cause_of("capacity_exhausted", None, waiting=True) == retries.CAUSE_WAITING.format(
+        what="room", code="capacity_exhausted"
+    )
+    assert retries.listed_reason({"reason": "never_heard_of"}, "child", lines.append) == "never_heard_of"
+    assert retries.cause_of("never_heard_of", None, waiting=True) == retries.CAUSE_WAITING_DEVICE.format(
+        code="never_heard_of"
+    )
+    assert lines == []
+    assert retries.listed_reason({}, "child", lines.append) is None
+    assert lines == []
+    assert retries.listed_reason({"reason": 42}, "child", lines.append) is None
+    assert lines == ["decision_missing field=reason child_session_id=child cause=not_text"]
+    assert retries.listed_reason({"reason": None}, "other", lines.append) is None
+    assert lines[1:] == ["decision_missing field=reason child_session_id=other cause=not_text"]

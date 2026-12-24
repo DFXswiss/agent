@@ -1,10 +1,12 @@
 """The sections `limits` and `remote_children` of `GET /v1/device/state` (ADR-088 section 2, ADR-631 section 7;
 extension point `<area>/device_state.py:SECTION`).
 
-- `limits`: `{"api": 13, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
-  "subagent_max_runtime_seconds", "release_bases", "release_heads"}` - the release branches the runner measures a
-  `github.merge` and an auto-merge candidate against (`agent_hub.operations.releases`) and the subagent limits of
-  this hub (`AGENT_HUB_SUBAGENT_*`, 0 = no limit). The limits are the one source of the runner: its pre-check of
+- `limits`: `{"api": 14, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
+  "subagent_max_runtime_seconds", "subagent_max_task_live" (optional), "subagent_max_device_waiting" (optional),
+  "release_bases", "release_heads"}` - the release branches the runner measures a `github.merge` and an auto-merge
+  candidate against (`agent_hub.operations.releases`) and the subagent limits of this hub (`AGENT_HUB_SUBAGENT_*`, as
+  `agent_hub.config.SubagentLimits` defines and publishes them: 0 = no limit, except `subagent_max_task_live` and
+  `subagent_max_device_waiting`, which have no 0). The limits are the one source of the runner: its pre-check of
   `subagent.request`, the runtime end of children, `get_context.limits` and the harness context. `pull_page_link`
   (PR-2279) is the hub's switch of that name, which the device's rule of pull request texts takes
   (`agent_runner.github.pull_page.publish`); `finding_classes` (ADR-2294) is the hub's switch of that name, with
@@ -49,7 +51,7 @@ from agent_hub.features import (
 from agent_hub.operations import releases, remote
 from agent_hub.records import kinds
 
-API = 13
+API = 14
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
 the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
@@ -83,7 +85,8 @@ reason (`agent_hub.operations.notice_records`); it takes `visual_record` in a re
 `visual_comment` in one of `github.comment` that carries a visual review record, stores the visual review record while
 `pull_records` and `pull_records_visual_review` are on and, while `records_decide` and `pull_records_visual_review` are
 on, answers `decides` and refuses the visual review comment (docs/platform/pull-request-records.md, the kind
-`visual_review`)."""
+`visual_review`); 14: the hub also takes the optional `automerge_class` in `review_record`, the auto-merge class the
+review confirms, and stores it with the review record (docs/platform/pull-request-records.md, "Shapes")."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

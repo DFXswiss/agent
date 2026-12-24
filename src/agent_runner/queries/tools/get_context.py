@@ -1,6 +1,8 @@
 """`get_context {}` (03-api.md section 8.1, ADR-024): organization, workgroup, task, session, the task owner's
 workgroup access and the subagent limits of the platform's settings (`subagents.limits`, ADR-088 section 2: 0 = no
-limit, null = unknown while the hub sends none; for a guest before ADR-088 clamped into its former contract).
+limit, null = unknown while the hub sends none; for a guest before ADR-088 clamped into its former contract; the
+optional bounds on a subagent that waits for a device, E-92-V5, only when the hub sends them and only to a guest with
+`guest_features.WAITING_BOUNDS`).
 
 Names and the title come from the verified profile and `task.meta` events (an object without one is shown by its
 ID, the title is then empty), the task state from `GET /v1/device/tasks/{task}`, the session from the local row.
@@ -32,7 +34,7 @@ from agent_runner.sessions.agent_name import automatic_name
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.subagents.extensions import QueryCall, QueryOutcome
-from agent_runner.subagents.guest_features import NAMES, current_guest
+from agent_runner.subagents.guest_features import NAMES, WAITING_BOUNDS, current_guest
 
 API_VERSION = 1
 MAX_CHILDREN = 100
@@ -96,13 +98,14 @@ async def get_context(call: QueryCall) -> QueryOutcome:
             )
             current = await current_guest(conn, session.vm_id)
             named = await current_guest(conn, session.vm_id, NAMES)
+            waiting = await current_guest(conn, session.vm_id, WAITING_BOUNDS)
             given = await profiles.given_name(conn, key, scope.org_id, session.task_id, wg_id=scope.wg_id)
             kept = await profiles.kept(conn, refetch.AGENT_NAME, scope.org_id, session.task_id, scope_id=scope.wg_id)
         if given is None and not kept:  # a task this device wiped (ADR-776) and none kept since: the hub sends it again
             given = await refetch.latest_name(
                 call.context, org_id=scope.org_id, wg_id=scope.wg_id, task_id=session.task_id, kind=refetch.AGENT_NAME
             )
-        limits = subagent_limits.context_limits(subagent_limits.current(call.context), current)
+        limits = subagent_limits.context_limits(subagent_limits.current(call.context), current, waiting)
         task_title = await title(call, scope.wg_id, session.task_id)
         result = {
             "org": {"id": scope.org_id, "name": common.display(org_name, scope.org_id)},

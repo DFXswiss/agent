@@ -877,6 +877,47 @@ describe('task list and home', () => {
     expect(screen.getByTestId('tasks.summary.show-all')).toHaveTextContent(/^Show all 11$/);
   });
 
+  // KEPT-COUNTS: while the hub counts the tasks again it answers `counting`; the page says so with the one note of the
+  // counters (`CountingNote`), shows no earlier figure as current and no failure, and its figures after the retry
+  it('says that the tasks are being counted while the hub counts them, then shows its figures', async () => {
+    const t = await taskWorld();
+    const base = `/o/${t.org}/w/${t.wg}`;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows(t, 12), next_before: null }));
+    for (const scope of [t.org, t.wg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    const none = { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 };
+    let total: number | null = 11;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () =>
+      total === null
+        ? { counting: { reason: 'building' } }
+        : {
+            total,
+            by_status: { todo: total, inProgress: 0, completed: 0 },
+            by_urgency: { low: 0, normal: total, high: 0, urgent: 0 },
+            by_situation: none,
+          },
+    );
+    mount(t, [{ path: '/o/:org/w/:wg', element: <TaskListScreen /> }], base);
+    const total_ = () => screen.getByTestId('tasks.summary.figure.total');
+    await waitFor(() => expect(total_()).toHaveTextContent(/^All tasks11$/));
+    expect(screen.queryByTestId('tasks.summary.counting')).toBeNull();
+    // the hub counts again: the note, dashes instead of the earlier figures, the plain way to the list, no failure
+    total = null;
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    const note = await screen.findByTestId('tasks.summary.counting');
+    expect(note).toHaveAttribute('role', 'status');
+    expect(note).toHaveTextContent(/^The tasks are being counted\. The figures appear shortly\.$/);
+    expect(total_()).toHaveTextContent(/^All tasks–$/);
+    expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveAttribute('href', `${base}/all`);
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
+    // asked again after the retry: the figures, and the note is gone
+    total = 12;
+    await waitFor(() => expect(total_()).toHaveTextContent(/^All tasks12$/), { timeout: 8_000 });
+    expect(screen.queryByTestId('tasks.summary.counting')).toBeNull();
+    expect(screen.getByTestId('tasks.summary.show-all')).toHaveTextContent(/^Show all 12$/);
+  }, 15_000);
+
   it('searches the titles on the sub-page of all tasks and clears the search with "Reset"', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows(t, 2), next_before: null }));

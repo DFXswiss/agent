@@ -51,12 +51,15 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # `task_todo` of `task.complete` (10); PR-2279: `pull_page` in a registration of a pull request write (11);
         # pull request records: `review_record` in a registration of `review.verdict` (12); `local_ci_record` in a
         # registration of a local CI report, `notice_record` in a registration of `github.update_issue` and
-        # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13)
-        "api": 13,
+        # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13); the
+        # auto-merge class a review confirms in `review_record` (14)
+        "api": 14,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
         "subagent_max_runtime_seconds": 0,
+        "subagent_max_task_live": 20,  # no 0: the sessions of a task while a first child waits (#2046)
+        "subagent_max_device_waiting": 100,  # no 0: the waiting first children of a device (#2046)
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
@@ -169,11 +172,13 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 13,
+        "api": 14,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
         "subagent_max_runtime_seconds": 3600,
+        "subagent_max_task_live": 20,  # the default of `SubagentLimits` (#2046)
+        "subagent_max_device_waiting": 100,  # the default of `SubagentLimits` (#2046)
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)

@@ -1983,6 +1983,11 @@ counter sets that filter, a second click clears it (the tiles are also a filter 
 They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status, urgency or
 person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps the last numbers and says so.
+While the hub answers `counting` instead of figures (KEPT-COUNTS), every place that shows its figures shows dashes or nothing, never an earlier figure and no error, says that the tasks are being counted, and asks again after five seconds (`COUNTING_RETRY_MS`).
+The note is one element (`CountingNote` of `ui/screens/tasks/TaskCounters.tsx`, the text `tasks.dashboard.counting`), quiet and in place, so a figure that arrives replaces it without a jump.
+It stands under the counters of the task overview (`dashboard.counts.counting`), under the summary of the task list of a workgroup (`tasks.summary.counting`), in the head of Home's cards "Waiting for you" and "My tasks" (`home.card.waiting.counting`, `home.card.mine.counting`) and under the tiles of an organization's card (`home.org-card.counting`).
+The badge of the entry Home, which shows nothing at zero, shows a grey dash instead of the red count, with the note as its title and as the text of a screen reader (`shell.badge.attention.counting`).
+The counters per person of the task overview (`tasks.group.person.counting`) and the member list (`PeopleStatus`) say the same of their figures.
 The hub counts the five task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
 Every row's attention record names its state as `work_state`; the client shows these values and derives and adds up none of them (E-58).
 A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
@@ -3440,7 +3445,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
   stopped) or, without one, the setting (on, off, by default), the reason of the closed list
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
-  "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
+  "protected path, a person merges it – or the hub could not read every changed file at GitHub", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
   Below `sm` the row says the state alone and its "Details" the whole line (§5.6 "Calm pages").
   `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
   A pull request a person's merge order covers needs no class (ADR-1433): the hub merges it on the mechanical conditions alone, and the link's `auto_merge` names the order (`merge_order`).
@@ -3652,7 +3657,11 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The records of the platform ([pull request records](../pull-request-records.md) "The page", `ui/records/PullRecords.tsx`): below the links, one card per organization that links the pull request, only while the hub has `pull_records` or `task_todos` on; with both off nothing of it is rendered or read and the page is as before.
   With `pull_records` on it reads `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` and shows its parts in this order.
   First the stored decision, only when the answer carries one with `on_head` true, with when it was assessed (`assessed_at`, the shared time label) and its blockers; a stored `merge` reads "The pull request's own rules pass", never "can merge".
-  Each blocker is said in the words of the merge requests (§5.6, `merge.reason.<code>`; a code without words of its own reads "another reason"), its code on request; the first ten stand on the page, the others folded ("The other {n} blockers").
+  The blockers stand under "Still missing" as a plain list, one line each, never in the words of the merge requests (§5.6), whose reasons are other codes.
+  A code that is the same condition in auto-merge (`AUTO_MERGE_BLOCKERS`, `core/records/model.ts`) has the words of auto-merge (`pulls.auto-merge.reason.<code>`), every other code (`DECISION_BLOCKERS`) words of its own (`records.decision.blocker.<code>`).
+  The hub stores only the code, also when it could not read the fact at GitHub, so the words of `draft_hold`, `changes_requested`, `pr_text`, `protected_path` and `merge_method` name both cases.
+  `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
+  The first ten blockers stand on the page, the others folded ("The other {n} reasons").
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
   Then the tasks, then the other records of the head.
   Last "Earlier heads", folded, which reads `…/records` newest first, a page of 50 at a time ("Load more" hands the answer's `next` back as `before`) up to 200 records, and shows the records of every head but the current one by their clear facts.
@@ -5687,6 +5696,145 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   Off, and on a hub from before it, the view is not offered, its address and the full list are the not-found page and
   nothing of them is read; a reader whose verified log gives no right on the organization's scope is told that the
   configuration is open to members only, and nothing is read.
+
+### 12.1g The automation rules (WM-15a; [ADR-906](../adr/906-work-management.md) §§8, 10)
+
+The organization's page "Automation" `/o/:org/settings/automation` of the category "Organization" (after the issue
+types and the resolutions) with its full list `/o/:org/settings/automation/all`, the page of one rule
+`/o/:org/settings/automation/rules/:rule` with the full list of its runs `/o/:org/settings/automation/rules/:rule/runs`,
+and a topic's view "Automation" `/o/:org/topics/:topic/automation` (`order` 80, before the settings) with its full list
+`/o/:org/topics/:topic/automation/all`, routes of the feature `work_management`.
+The parts are `web/src/ui/screens/automation/`, their reads and writes `web/src/core/work/automation.ts`, and the text of
+a condition `web/src/core/work/rule-text.ts`.
+
+- **What the lists show.**
+  The organization's page shows how many rules are switched on and off and the first ten that are not archived, the
+  switched-on ones first, each newest first as the hub sends them; a topic's view shows the rules of the topic and those
+  of the whole organization, which act on its tasks too.
+  The two figures are those of the live state; the archived rules are reached through the full list.
+  The figures are the hub's answer for the list's scope, and whether the organization reached a bound and which one
+  the hub's answer for the whole organization, also on a topic's view (`figures`, `full`, `full_reason`, #2323); where
+  the hub names none, no figure and no bound is shown, and the page counts nothing itself.
+  An admin of a full organization is offered no "New rule" and is told in one sentence why: at the bound of the rules
+  that are not archived, to archive one to add another; at the bound of all stored rules, the archived ones included,
+  that no new rule can be added; from a hub of before the reason, that no new rule can be added now; an empty list then
+  names no "New rule".
+  "New rule" waits while the list is read again (after a save the list shown is the one before it, which may have had
+  room for the rule just saved); a catalog that answers once a new rule is no longer permitted - the organization is
+  full, the reader lost the right - opens nothing, and a dialog not submitted yet closes then, while a submitted one
+  stays, so a creation that may be stored is recovered as below.
+  A catalog that could not be read is said by the calm read state with its reason and "Reload", which reads it again,
+  and a catalog without a ready rule in one line; both go with the next read of the catalog, so no failure stays once a
+  read opened the dialog.
+  A row is the rule's sealed name (`rule.profile`), "Rule without a name" or "Name not readable here", as the link to the
+  rule's page, with what it applies to and its state.
+  The way to the full list, which also lists the archived rules, page by page ("Load more"), with a search over the
+  names, is the shared overview's "Show all {n}" (§12.3c) with the hub's number of the scope's live rules
+  (`figures.live`) when it is more than ten; with ten or fewer it is "All rules, the archived ones too".
+  A hub of before that number gets "Show all rules, the archived ones too" without a number when the list holds more
+  than ten; the page counts no total of its own and never adds the hub's figures up.
+- **What the rule's page shows.**
+  The rule's name and description: a description of one line of at most 160 characters as it is, a longer one or one of
+  several lines as its first 160 characters on one line with "…" and "Show the whole description" below it, closed until
+  it is asked for (C2: up to 2,000 characters in as many lines keep the page short); what it applies to (the whole organization or a topic by its name), its state, its
+  trigger, its condition and its actions, each in whole sentences (`words.ts`): a person by the name the directory gives,
+  a topic, a status or a resolution by its sealed name, and a name not known here in words of its own, never an ID; a
+  number and a day an action sets as the reader's language writes them (`Intl`, the day as the UTC day it is), and an
+  estimate in its hours, minutes and seconds that are not zero ("1 h 1 min 1 s", "0 min" for none).
+  The condition is the actor ("only when a person caused the change", "no person", or one person) and the query the task
+  must match, written as text of the query language (`conditionText`), an ID by its name or "(not known here)"; the text
+  is shown, never sent.
+  Each sentence of the condition of at most 160 characters is shown as it is, a longer one as its first 160 characters
+  with "…" and "Show the whole condition" below, closed until it is asked for (C2: a query of up to 50 clauses of up to
+  100 values each, a topic by its name, can pass 10,000 characters).
+  Who saved the rule last, with the version and the time: the rule acts with that person's rights.
+  The runs on the tasks of one workgroup the reader reads (a choice when there are several, kept in the address as
+  `workgroup`): the first ten, newest first, each with its task (its key and title where the store holds them, else
+  "Task", as the link to the task), its outcome in words, its step in a chain of rules and its time, and the way to the
+  full list, read page by page: the shared overview's "Show all {n}" (§12.3c) with the hub's total of the rule's runs in
+  that workgroup (`total`, #2407) when it is more than ten, "Show all, more than 10,000" when the hub counted past its
+  bound, and from a hub of before that total "Show all runs on the tasks of this workgroup" without a number when there
+  are more than ten; the page counts no total of its own, and a total out of the contract's range is a failed read.
+- **What an admin does.**
+  "New rule" reads the catalog's ready rules and opens the one dialog (`Sheet`): a choice of the ready rules, each with
+  its name and a sentence of what it does, the rule's name (the ready rule's name until the person types one), an
+  optional description and "Switch the rule on at once"; on the organization's page the rule is the whole
+  organization's, on a topic's view the topic's.
+  The rule is stored first under an ID the client chose once, then its name (the sealed `rule.profile`,
+  `{name, description?}`): the dialog reads that ID first (`GET /v1/orgs/{org}/rules/{rule}`) and stores the rule
+  (`PUT /v1/orgs/{org}/rules/{rule}`) only when the organization holds none of it, so a save repeated after a lost answer
+  never replaces the rule its first save stored; a rule stored whose name failed stays stored, the dialog says so and
+  "Save rule" sends the name again, and closing it reads the page again.
+  A creation without an answer (anything but a refusal of the hub) holds the submission: the ready rule, the switch, the
+  name and the description are locked, the dialog says that it is not known whether the rule was stored, and offers
+  "Try again" and "Cancel" only.
+  "Try again" recovers exactly that submission: the rule found under the ID is named and announced only when it is
+  exactly the rule submitted (scope, trigger, condition, actions and switched as submitted); one another admin changed
+  or archived since is said as such with "Open the rule", nothing more is written (no name), and "Close" reads the page
+  again.
+  A name sent again after it failed reads the stored rule again first (`GET /v1/orgs/{org}/rules/{rule}`, never a
+  `PUT`) and is written only while that rule is exactly the one its creation stored; one changed or archived since is
+  said the same way and gets no name.
+  A name has 1 to 100 code points on one line and a description at most 2,000, as the contract counts them.
+  On the rule's page the actions are the shared action group (C13): its menu "More actions of the rule" with "Name and
+  description", and "Archive" in its destructive group; no action stands beside the menu.
+  "Name and description" changes the sealed profile (a newest event this browser cannot open is refused in words, never
+  replaced); "Archive" asks first and archives (`POST …/archive`); an archived rule is read only.
+  An archive the hub confirmed - its answer to the archive - holds also when the read after it fails: the page shows the
+  rule archived and offers no action, and the focus goes to the notice of the archive, since the menu it came from is
+  gone.
+  The page offers no switch and writes no stored rule whole: the hub's `PUT` replaces a rule whole without a version, so
+  a switch could undo a save another admin or the agent tool made since the page read the rule.
+  Switching a rule off and on comes with the version of a rule (#2277, `POST …/rules/{rule}/switch` with the version) in a pull request of its
+  own; until then the agent tool switches a rule, and the page says so.
+  What a rule does is not changed here yet: the editor of a trigger, a condition and actions follows in WM-15c, and until
+  then the agent tool changes it.
+  A member reads every page and is told that only an admin adds, changes and archives rules.
+- **The reads.**
+  The rules (`GET /v1/orgs/{org}/rules`, with `topic` on a topic's view, with `archived=true` page by page on a full
+  list), one rule (`GET /v1/orgs/{org}/rules/{rule}`), the catalog when "New rule" is chosen
+  (`GET /v1/orgs/{org}/rule-catalog`) and the runs (`GET …/rules/{rule}/runs?workgroup=`), with the names of the rules
+  read to the start, at every visit and after every write; a failed read is said by the calm read state with "Reload",
+  a failed re-read and a failed further page above what the earlier read showed (`ReadState`, `StaleFailure`), and the
+  focus goes to the page's heading when "Reload" makes a failure go.
+  Every read of a page starts at once, side by side (§12.2a): the rule's page starts the rule, the names it shows and the
+  runs of the chosen workgroup together, never the runs after the rule.
+  A rename and an archive are writes of the rule's page: the rule, its names and the runs of the chosen workgroup are read
+  again; the runs read before stay shown meanwhile and above a failed re-read, never for another workgroup.
+  Every name a page shows is read beside the page's read, at every visit and after every write (§12.2a): the topics' on
+  the lists (`readTopics`); on the rule's page the topics', the key prefixes, the workflows' statuses and own types', the
+  resolutions' (`readWorkNames`, `readResolutionNames`) and the members' and workgroups' (`PROFILE_KINDS`); the members'
+  and workgroups' and the key prefixes of the runs' tasks on the full list of runs (`readTopicKeys`); never once per
+  sign-in, and only for a reader of the organization's scope.
+  A failed name read is said above the page with "Reload", which keeps what it shows with the words for a name not known
+  here; the full list of runs says a failed read of the rule the same way, keeping the runs it read on their own.
+  Every read is checked against the request it answers: a later page of rules or runs that answers after the list was
+  read again, or after another workgroup was chosen, is dropped, and coming back to a workgroup reads its runs afresh.
+  A full list reads the live and the archived rules side by side, two answers of the hub: it shows one row per rule, the
+  archived one where both name a rule archived between them, and when the hub's figures of the two answers differ - a
+  rule changed its state between them, so neither may name it - it reads both once more, never more than once.
+  When the figures of that second pair differ again, the list is not shown as complete: the calm read state says that
+  the rules changed while they were read, so the list could not be read in one consistent state, with "Reload" (above
+  an earlier list, which stays, that the rules changed while they were read again and the list shows the last
+  consistent state); against a hub that names no figures such a change cannot be seen.
+- **Focus and announcements.**
+  As on the pages of §12.1c: what an action did is said in a line above the facts, which takes the focus only where the
+  focus fell to the page's body until the read after the action answered; every action of the rule, its name too, waits
+  from a write until that read, and an open dialog closes when the rule is held or no longer editable.
+  The notice of a new rule takes the focus the same way, since the read after the save removes "New rule" when the
+  organization is full then; a control that goes while it has the focus - "New rule", the rule's actions, the choice
+  of the workgroup - hands it on to the page's heading, after a notice that takes it for its action.
+- **The switch** (invariants 10 and 11).
+  Off, and on a hub from before it, no page or view is offered, their addresses are the not-found page and nothing of
+  them is read; a reader whose verified log gives no right on the organization's scope is told that the configuration
+  is open to members only, and nothing is read - also not the runs of a workgroup such a reader reads through a support
+  release, and no workgroup is offered.
+  A reader who loses the scope after a read is told the same and keeps nothing of it: no row, no further page, no run
+  and no sealed name in a heading; a submitted "New rule" dialog stays as it was submitted, nothing in it can be
+  changed, and it sends no further request - no creation, no read of the stored rule, no name - while the reader lacks
+  the scope or the admin right.
+  The access is checked as each request of a save is sent, an event after its sealing, also in the dialog of a rule's
+  name: a request already on its way cannot be recalled, and the hub refuses what the reader may no longer do.
 
 ### 12.2 Performance budget
 

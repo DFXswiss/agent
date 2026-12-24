@@ -48,10 +48,14 @@ Writes
   listed coordinated repository in every cycle, without a selection, so its next cycle recomputes the decision with
   Review 1 and Review 2 of the review columns (`agent_hub.automerge.review_columns`). The record's row of
   `hub.core_review` moves the pull request's `changed_at` (trigger `core_review_changed`), as a parsed review comment
-  does, which only makes the kept facts of the head stale until the reader builds them again
-  (`agent_hub.automerge.hubfacts.fresh`); until then the decision names the missing facts (fail closed). A fixed
-  number of statements, each by a key or one index range; no GitHub call and no stored decision in the caller's
-  transaction. The caller sends the frame `pulls` after its commit when the answer says `changed`.
+  does, which makes the kept facts of the head stale until the reader reads the pull request again and builds them
+  after that read (`agent_hub.automerge.hubfacts.fresh`: a build takes the reader's `read_at`, which the record does not
+  move); until then the decision names the missing facts (fail closed). Nothing on GitHub changes with a record, so
+  no delivery asks for that read: the answer says `read` when the row was written, and the caller puts the pull
+  request into the reader's queue after its commit (the signal `agent_hub.pulls.signals.RECORDED`, E-93: the central
+  reader alone reads). A fixed number of statements, each by a key or one index range; no GitHub call and no stored
+  decision in the caller's transaction. The caller sends the frame `pulls` after its commit when the answer says
+  `changed`.
 - `insert_visual` (migration `20261223202000_pull_record_visual`): a record of the kind `visual_review` with its clear
   facts (`Visual`, `check_visual`) on the one insert path (`insert_record` with `NewRecord.visual`) in one transaction
   of at most four statements - the organization of the giver's task, the pull request's row held to the end, the record,
@@ -100,6 +104,11 @@ Reads (`PAGE` rows a page, keyset pagination)
 
 Review records (switch `pull_records`; while `records_decide` is off the review comment decides)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
+- A review record keeps the auto-merge class it confirms (`NewRecord.automerge_class`, migration
+  `20261224090002_pull_record_automerge_class`), None for none, in a column of its row: written with the record and
+  answered with it (`Record.api`); while `records_decide` is on, auto-merge takes it from the counted record of each
+  run (`agent_hub.automerge.review_columns`), and while it is off auto-merge reads the confirmation line of the review
+  comment.
 - Nothing compares a review record with a review comment (docs/platform/pull-request-records.md, "The one
   activation": one hard switch, no comparison phase). The columns `core_pull.record_agreed` and `record_differed` of
   migration `20261223190000_pull_record_agreement` are retired: no code writes or reads them, and they keep their
@@ -151,10 +160,14 @@ kind; part of `INSERT_COLUMNS`."""
 INSERT_COLUMNS: LiteralString = (
     "id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes, models, blockers, todos,"
     " hints, base_sha, ran_at, runner_version, ci_private, ci_omitted, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms,"
-    " ci_timeouts_ms, ci_digests, release_type, release_outcome, release_findings, release_base, " + VISUAL_COLUMNS
+    " ci_timeouts_ms, ci_digests, release_type, release_outcome, release_findings, release_base, "
+    + VISUAL_COLUMNS
+    + ", automerge_class"
 )
 """The columns `insert_record` writes, every kind's facts in columns of its own (`_record` reads them by position); the
-codes and login of a closing or notice record are written by `agent_hub.records.hub_records` alone."""
+codes and login of a closing or notice record are written by `agent_hub.records.hub_records` alone. `automerge_class`
+(migration `20261224090002_pull_record_automerge_class`): the auto-merge class a review record confirms, NULL for none
+and on every other kind."""
 RECORD_COLUMNS: LiteralString = INSERT_COLUMNS + ", codes, login"
 READ_COLUMNS: LiteralString = RECORD_COLUMNS + ", pull_id"
 """The columns a read of a record answers: `RECORD_COLUMNS` and the row of `hub.pull_record_pull` a record of a pull
@@ -174,7 +187,7 @@ _INSERT_RECORD: LiteralString = (
     " %(hints)s, %(base)s, %(ran_at)s, %(runner_version)s, %(private)s, %(omitted)s, %(jobs)s, %(outcomes)s,"
     " %(exits)s, %(durations)s, %(timeouts)s, %(digests)s, %(release_type)s, %(release_outcome)s,"
     " %(release_findings)s, %(release_base)s, %(visual_base)s, %(visual_result)s, %(visual_defects)s, %(visual_files)s,"
-    " %(visual_digest)s)"
+    " %(visual_digest)s, %(automerge_class)s)"
 )
 INSERT_RECORD: LiteralString = (
     _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
@@ -222,9 +235,10 @@ facts build of `agent_hub.automerge.hubfacts.build_due`, at most `PER_PASS` pull
 `core_pull_repo_id_number_key` and one range of `pull_record_head` each."""
 INSERT_OUTSIDE_RECORD: LiteralString = (
     "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run,"
-    " passes, models, blockers, todos, hints) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(kind)s,"
-    " %(head)s, %(session)s, %(task)s, %(at)s, %(run)s, %(passes)s, %(models)s, %(blockers)s, %(todos)s, %(hints)s)"
-    " ON CONFLICT (pull_id, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
+    " passes, models, blockers, todos, hints, automerge_class) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s,"
+    " %(kind)s, %(head)s, %(session)s, %(task)s, %(at)s, %(run)s, %(passes)s, %(models)s, %(blockers)s, %(todos)s,"
+    " %(hints)s, %(automerge_class)s) ON CONFLICT (pull_id, head_sha, run) WHERE kind = 'review' DO NOTHING"
+    " RETURNING id"
 )
 """The record of a pull request outside the core repositories (`NewRecord.outside`: `repo` is its row of
 `hub.pull_record_pull`); nothing for a second review record of the run and head (`pull_record_outside_review`)."""
@@ -594,6 +608,9 @@ class NewRecord:
     release: Release | None = None
     visual: Visual | None = None
     outside: bool = False
+    automerge_class: str | None = None
+    """The auto-merge class a review record confirms (`lists.AUTOMERGE_CLASSES`), None for none and for every other
+    kind."""
 
 
 @dataclass(frozen=True)
@@ -645,12 +662,21 @@ class Record:
     release: Release | None = None
     visual: Visual | None = None
     outside: bool = False
+    automerge_class: str | None = None
+    """As of `NewRecord`."""
 
     def api(self) -> dict[str, Any]:
-        """The record in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes")."""
+        """The record in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes"); a review names
+        the auto-merge class it confirms, null for none."""
         review = None
         if self.kind == "review":
-            review = {"run": self.run, "passes": self.passes, "models": list(self.models or ()), "counts": self.counts}
+            review = {
+                "run": self.run,
+                "passes": self.passes,
+                "models": list(self.models or ()),
+                "counts": self.counts,
+                "automerge_class": self.automerge_class,
+            }
         return {
             "codes": None if self.codes is None else list(self.codes),
             "login": self.login,
@@ -789,7 +815,7 @@ def _record(row: Sequence[Any]) -> Record:
         id=row[0],
         org=row[1],
         wg=row[2],
-        repo=row[38] if outside else row[3],
+        repo=row[39] if outside else row[3],
         number=int(row[4]),
         kind=row[5],
         head=row[6],
@@ -803,9 +829,10 @@ def _record(row: Sequence[Any]) -> Record:
         ci=_ci(row[16:27]) if row[5] == "local_ci" else None,
         release=None if row[27] is None else Release(row[27], row[28], int(row[29]), row[30]),
         visual=_visual(row[31:36]) if row[5] == "visual_review" else None,
-        codes=None if row[36] is None else tuple(row[36]),
-        login=row[37],
+        codes=None if row[37] is None else tuple(row[37]),
+        login=row[38],
         outside=outside,
+        automerge_class=row[36],
     )
 
 
@@ -879,12 +906,21 @@ def _check(new: NewRecord) -> None:
     if new.visual is not None:
         check_visual(new.head, new.visual)
     if new.kind != "review":
-        if new.run is not None or new.passes is not None or new.models or new.findings:
+        given = new.run is not None or new.passes is not None or new.automerge_class is not None
+        if given or new.models or new.findings:
             raise _refuse("params_invalid", "review_facts")
         return
+    _check_review(new)
+
+
+def _check_review(new: NewRecord) -> None:
+    """The facts of a review record: run, complete passes, the model number of each lane and the auto-merge class it
+    confirms, None or one of `lists.AUTOMERGE_CLASSES` (`params_invalid`, reason `review_facts`), then its findings."""
     if new.run not in lists.REVIEW_RUNS or new.passes is None or not 1 <= new.passes <= lists.MAX_PASSES:
         raise _refuse("params_invalid", "review_facts")
     if not 1 <= len(new.models) <= lists.MAX_LANES or not all(MODEL_RE.fullmatch(model) for model in new.models):
+        raise _refuse("params_invalid", "review_facts")
+    if new.automerge_class is not None and new.automerge_class not in lists.AUTOMERGE_CLASSES:
         raise _refuse("params_invalid", "review_facts")
     _check_findings(new.findings)
 
@@ -1105,6 +1141,7 @@ def insert_record(
         release=new.release,
         visual=new.visual,
         outside=new.outside,
+        automerge_class=new.automerge_class,
     )
     return Stored(record, findings, [todo_of[i] for i in opening], reopened)
 
@@ -1154,6 +1191,7 @@ def _record_params(new: NewRecord, record_id: UUID, counts: dict[str, int]) -> d
         "visual_defects": None if visual is None else visual.defects,
         "visual_files": None if visual is None else visual.files,
         "visual_digest": None if visual is None else visual.digest,
+        "automerge_class": new.automerge_class if review else None,
     }
 
 
@@ -1397,10 +1435,13 @@ def reopen_todo(
 @dataclass(frozen=True)
 class Decided:
     """What `decide_review` did: whether the review columns of the pull request changed (the caller sends the frame
-    `pulls` after its commit). The dispatch of the light checks of a clean Review 1 is planned and recorded inside it
-    (`prflow.jobs.plan_record` and `prflow.jobs.record_planned`); its outcome is no part of the answer."""
+    `pulls` after its commit), and whether it wrote the record's row of `hub.core_review` (`read`): that row moved the
+    pull request's `changed_at`, so the caller puts the pull request into the reader's queue after its commit
+    (`agent_hub.pulls.signals.RECORDED`). The dispatch of the light checks of a clean Review 1 is planned and recorded
+    inside it (`prflow.jobs.plan_record` and `prflow.jobs.record_planned`); its outcome is no part of the answer."""
 
     changed: bool
+    read: bool = False
 
 
 def decide_review(connection: Any, stored: Stored, *, switches: Any, now: datetime) -> Decided:
@@ -1451,7 +1492,7 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
         changed = kept.write_reviews(connection, record.repo, record.number, now)
         if planned is not None:
             flow.record_planned(connection, planned, switches=switches, now=now)
-    return Decided(changed)
+    return Decided(changed, read=True)
 
 
 # ----------------------------------------------------------------------------------------------------------- reads
