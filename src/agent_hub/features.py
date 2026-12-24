@@ -538,6 +538,16 @@ against that row (`agent_hub.operations.review_records`), without a comparison w
 the overview (`hub.core_repo.coordinated` false) keeps its review comments (`not_core`). Off, a pull request outside the
 core repositories behaves exactly as before: its review stays a comment, the device names nothing more and the routes
 answer `404` for it."""
+PULL_RECORDS_OUTSIDE_HUB = "pull_records_outside_hub"
+"""The hub acts itself for the pull requests outside the core repositories (docs/platform/pull-request-records.md, "The
+hub acts outside the core repositories"; `agent_hub.records.outside_read`, `agent_hub.records.outside_write`). It acts
+only while `pull_records` and `pull_records_all_repositories` are on as well. On, the reader `pulls.read` reads the open
+rows of `hub.pull_record_pull` in the repositories the hub's existing installation reaches, check H3e decides a Ready of
+such a pull request from that read and its review records instead of `not_coordinated`, the job
+`records.outside_write` marks an accepted one ready, and the hub's start registers the Ready-only writer of the
+installation's organization (`agent_hub.prflow.ready_writer`, not while `hub_pr_live` is on), which also lets the hub
+write Ready in the core repositories. Off, all of that is exactly as before: nothing reads GitHub for such a pull
+request, H3e answers `not_coordinated` and no writer is registered."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -644,6 +654,7 @@ FEATURES = (
     PULL_RECORDS_RELEASE,
     PULL_RECORDS_VISUAL_REVIEW,
     PULL_RECORDS_ALL_REPOSITORIES,
+    PULL_RECORDS_OUTSIDE_HUB,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
     CI_START_ACTION,
