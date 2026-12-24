@@ -1,6 +1,6 @@
 // The overview of the release as the hub answers it, and the one function that locks the approval
 // (`core/release/overview.ts`, ADR-1821 section 12): a strict form, exactly one reason in a fixed order, and an
-// exception that holds only for exactly the red checks of exactly the head.
+// exception that holds only for a person who may give one and only while it names every open check of exactly the head.
 import { describe, expect, it } from 'vitest';
 import {
   checkUrl,
@@ -18,7 +18,13 @@ const BASE = '1'.repeat(40);
 const RED = ['platform / unit', 'release gate'];
 const read = (change: Record<string, unknown> = {}): ReleaseOverview => overviewOf(releaseOverview(change), 2274);
 const red = (change: Record<string, unknown> = {}) =>
-  read({ checks_state: 'red', red: RED, lock: 'checks_red', ...change });
+  read({
+    checks_state: 'red',
+    open: RED,
+    exception: { reason: null, checks: [] },
+    lock: 'checks_red',
+    ...change,
+  });
 
 describe('the answer', () => {
   it('reads what the release brings', async () => {
@@ -57,7 +63,10 @@ describe('the answer', () => {
     ['an empty name', { switches: [''] }],
     ['an unknown check state', { checks: [{ name: 'a', state: 'odd', run: null }] }],
     ['a run out of form', { checks: [{ name: 'a', state: 'passed', run: -1 }] }],
-    ['a red check without a name', { red: [''] }],
+    ['an open check without a name', { open: [''] }],
+    ['an exception out of form', { exception: true }],
+    ['an unknown reason against the exception', { exception: { reason: 'because', checks: [] } }],
+    ['no names of the required checks', { exception: { reason: 'github_requires_checks', checks: null } }],
   ])('refuses %s', (_name, change) => {
     expect(() => read(change)).toThrow('unavailable');
   });
@@ -82,18 +91,37 @@ describe('the lock', () => {
     expect(lock({ overview: read({ lock: 'checks_running' }) })).toBe('checks_running');
   });
 
-  it('opens for red checks only with an exception of exactly these checks and this head', () => {
+  it.each(['checks_red', 'checks_missing', 'checks_running'])(
+    'opens for %s only with an exception that names every open check of this head',
+    (code) => {
+      const exception: Exception = { head: HEAD, checks: RED };
+      const held = (change: Record<string, unknown> = {}) => red({ lock: code, ...change });
+      expect(lock({ overview: held() })).toBe(code);
+      expect(lock({ overview: held(), exception })).toBeNull();
+      // a further open check and a new head take the tick away, one that passed since does not
+      expect(lock({ overview: held({ open: [...RED, 'x'] }), exception })).toBe(code);
+      expect(lock({ overview: held({ open: [RED[0]] }), exception })).toBeNull();
+      expect(covers({ head: '9'.repeat(40), checks: RED }, held())).toBe(false);
+      expect(covers({ head: HEAD, checks: [RED[0]!] }, held())).toBe(false);
+      // checks the hub cannot name take no exception
+      expect(lock({ overview: held({ open: [], exception: null }), exception })).toBe(code);
+    },
+  );
+
+  it('names why this person can give no exception, also with the tick', () => {
     const exception: Exception = { head: HEAD, checks: RED };
-    expect(lock({ overview: red() })).toBe('checks_red');
-    expect(lock({ overview: red(), exception })).toBeNull();
-    // a further red check, one less and a new head take the tick away
-    expect(lock({ overview: red({ red: [...RED, 'x'] }), exception })).toBe('checks_red');
-    expect(lock({ overview: red({ red: [RED[0]] }), exception })).toBe('checks_red');
-    expect(covers({ head: '9'.repeat(40), checks: RED }, red())).toBe(false);
-    expect(covers({ head: HEAD, checks: [RED[1]!, RED[0]!] }, red())).toBe(false);
+    for (const reason of ['exception_not_admin', 'github_rules_unread', 'github_requires_checks']) {
+      const overview = red({ exception: { reason, checks: [] } });
+      expect(lock({ overview })).toBe(reason);
+      expect(lock({ overview, exception })).toBe(reason);
+      expect(covers(exception, overview)).toBe(false);
+    }
+  });
+
+  it('lifts nothing but the checks', () => {
+    const exception: Exception = { head: HEAD, checks: RED };
     expect(covers({ head: HEAD, checks: [] }, read())).toBe(false);
-    // no other reason gives way
-    for (const code of ['checks_running', 'checks_missing', 'frozen', 'changes_requested', 'release_blocked'])
+    for (const code of ['checks_unread', 'checks_unclear', 'frozen', 'changes_requested', 'release_blocked'])
       expect(lock({ overview: red({ lock: code }), exception })).toBe(code);
   });
 });

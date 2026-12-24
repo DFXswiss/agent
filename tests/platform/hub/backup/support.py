@@ -1086,16 +1086,17 @@ class Estate:
                 # the exception of that approval for one red check and what the release brings (ADR-1821 section 12,
                 # migration 20261224111936_release_page)
                 "INSERT INTO hub.release_exception (id, approval_id, release_id, org_id, wg_id, person_id, number,"
-                " head, checks, at) VALUES (%s, %s, %s, %s, %s, %s, 1830, repeat('c', 40), '[\"unit\"]'::jsonb, %s)",
-                (new_id(), approval_id, release_id, org, wg, writer.id, now),
+                " head, checks, role, rules_read_at, at) VALUES (%s, %s, %s, %s, %s, %s, 1830, repeat('c', 40),"
+                ' \'[{"name": "unit", "state": "failed"}]\'::jsonb, \'admin\', %s, %s)',
+                (new_id(), approval_id, release_id, org, wg, writer.id, now, now),
             ),
             (
                 "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total,"
-                " migrations, switches, read_at, read_error, error_at) VALUES (%s, 1830, repeat('c', 40),"
-                " repeat('b', 40),"
+                " migrations, switches, read_at, read_error, error_at, required, rules_read_at, rules_error,"
+                " rules_error_at) VALUES (%s, 1830, repeat('c', 40), repeat('b', 40),"
                 ' ARRAY[1829], 1, \'{"hub": ["20261224111936_release_page"], "runner": []}\'::jsonb,'
-                " ARRAY['merge_requests'], %s, 'moved', %s)",
-                (org, now, now),
+                " ARRAY['merge_requests'], %s, 'moved', %s, ARRAY['static'], %s, 'forbidden', %s)",
+                (org, now, now, now, now),
             ),
             (
                 "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head,"

@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agent_core.signing import b64url_encode
+from agent_hub.automerge.rules.checks import LIFECYCLE_OPEN
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import ed25519_public_raw
@@ -325,15 +326,25 @@ def facts(
     )
 
 
-def pull_facts(checkpoints: Checkpoints, *, head: str = HEAD, gate: str | None = "success", **changes: Any) -> None:
+def pull_facts(
+    checkpoints: Checkpoints,
+    *,
+    head: str = HEAD,
+    gate: str | None = "success",
+    lifecycle: dict[str, Any] | None = None,
+    **changes: Any,
+) -> None:
     """The facts of the merge assessment the hub's reader keeps of the release pull request, green unless `changes`
-    (`conditions.Facts`) or `gate` (the commit status `release gate`) say otherwise."""
+    (`conditions.Facts`), `gate` (the commit status `release gate`) or `lifecycle` (`rules.checks.lifecycle_open`) say
+    otherwise."""
     repo = corpus.REPOS[0]
     found = replace(corpus.release_facts(repo), **changes)
     data = {key: value for key, value in asdict(found).items() if key not in _UNSTORED}
     data["head_at"] = format_time(found.head_at)
     data["merge_methods"] = list(found.merge_methods or ())
     data[KEY] = {"config": config_subset(repo.config()), "release_gate": gate}
+    if lifecycle is not None:
+        data[LIFECYCLE_OPEN] = lifecycle
     now = checkpoints.outbox.hub.clock()
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
@@ -383,20 +394,32 @@ def red_checks(checkpoints: Checkpoints) -> None:
     pull_facts(checkpoints, gate="failure", checks="failure", red_checks=True)
 
 
-def overview_row(checkpoints: Checkpoints, *, head: str = HEAD, base: str = BASE) -> None:
-    """What the job `release.overview` kept of the release pull request for exactly `head` and `base`."""
-    desk = checkpoints.outbox.desk
+def overview_row(
+    checkpoints: Checkpoints, *, head: str = HEAD, base: str = BASE, required: tuple[str, ...] = ()
+) -> None:
+    """What the job `release.overview` kept of the release pull request for exactly `head` and `base`, and just now of
+    the checks GitHub requires on `main` (`required`)."""
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
     desk.execute(
         "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total,"
-        " migrations, switches, read_at) VALUES (%s, %s, %s, %s, ARRAY[1829, 1828], 2,"
-        ' \'{"hub": ["20261224111936_release_page"], "runner": []}\', ARRAY[\'merge_requests\'], %s)'
-        " ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_sha = EXCLUDED.base_sha",
+        " migrations, switches, read_at, required, rules_read_at) VALUES (%s, %s, %s, %s, ARRAY[1829, 1828], 2,"
+        ' \'{"hub": ["20261224111936_release_page"], "runner": []}\', ARRAY[\'merge_requests\'], %s, %s::text[], %s)'
+        " ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_sha = EXCLUDED.base_sha,"
+        " required = EXCLUDED.required, rules_read_at = EXCLUDED.rules_read_at",
         desk.org,
         NUMBER,
         head,
         base,
-        checkpoints.outbox.hub.clock(),
+        now,
+        list(required),
+        now,
     )
+
+
+def org_role(checkpoints: Checkpoints, user: str, role: str) -> None:
+    """The role of `user` in the scene's organization as its signed membership log projects it."""
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.org_member SET role = %s WHERE org_id = %s AND principal_id = %s", role, desk.org, user)
 
 
 def scene_release(checkpoints: Checkpoints) -> None:

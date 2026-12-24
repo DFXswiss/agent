@@ -468,7 +468,8 @@ async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
-    """`checks`, `light_missing`, `red_checks`, `migrations` and what the link's named checks need (`Checked`:
+    """`checks`, `light_missing`, `red_checks`, `migrations`, what the lifecycle still waits for by name
+    (`checks.LIFECYCLE_OPEN`, only when something is open) and what the link's named checks need (`Checked`:
     `automerge._check_facts`, `lifecycle_of`, `ignored_suites`); with `triage` (the pull request of a task in the
     working mode `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
@@ -490,6 +491,7 @@ async def _check_facts(
     ignored: frozenset[int] | None = frozenset()
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
     names: tuple[str, ...] = ()
+    still_open: dict[str, Any] | None = None
     if both is not None:
         shas = (head,) if other == head else (head, other)
         workflows, names = checks.required_lifecycle(config, base_ref, _labels(pull))
@@ -501,6 +503,7 @@ async def _check_facts(
                 runs = [run for sha in shas for run in await workflow_runs(read, repo, sha, number)]
             except GitHubAppError as error:
                 _swallow(error)
+        still_open = checks.lifecycle_open(workflows, names, runs, runs=both[0], statuses=both[1])
         required = "success"
         if workflows:
             if runs is None:
@@ -525,6 +528,8 @@ async def _check_facts(
         "red_checks": True if both is None else checks.red_checks(*both, verdicts),
         "migrations": migrations,
     }
+    if still_open is not None:
+        facts[checks.LIFECYCLE_OPEN] = still_open  # named for the release page (ADR-1821 section 12)
     if triage and head_lists is not None and merge_lists is not None:
         facts["triage"] = await coordinator_checks.triage(
             read, repo, head, head_runs=head_lists[0], merge_runs=merge_lists[0],
@@ -1369,8 +1374,9 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
-    for name in (REVIEW2_MODEL_READ, READY_HOLD):
-        facts.pop(name, None)  # the Ready rule's alone: never part of auto-merge's key or decision
+    for name in (REVIEW2_MODEL_READ, READY_HOLD, checks.LIFECYCLE_OPEN):
+        # the Ready rule's and the release page's alone: never part of auto-merge's key or decision
+        facts.pop(name, None)
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")
         facts["review1"], facts["review2"] = reviewed

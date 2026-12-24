@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/pr.release_exception.json",
   "title": "audit detail pr.release_exception",
-  "description": "detail of audit rows with action pr.release_exception: a person's deliberate exception for the red checks of exactly one head, stored with their verified release approval in the same transaction (ADR-1821 section 12): pull the number of the release pull request, head its head, count the number of the excepted checks, checks their names as a JSON array in printable ASCII, part and parts the position of this row among the rows of one exception, since more names than fit into 256 characters go on in the next row, and a single longer name is cut with three dots (hub.release_exception keeps every name in full). The person is the actor, the release request target_id (target_kind release_request). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action pr.release_exception: an admin's deliberate exception for the checks of exactly one head that did not pass, stored with their verified release approval in the same transaction (ADR-1821 section 12): pull the number of the release pull request, head its head, count the number of the excepted checks, checks each one's state and name (`failed: platform / unit`; failed, missing, running or skipped) as a JSON array in printable ASCII, role the person's role in the organization that allowed it, rules_read_at when the hub read which checks GitHub itself requires (none of the excepted ones was), part and parts the position of this row among the rows of one exception, since more names than fit into 256 characters go on in the next row, and a single longer name is cut with three dots (hub.release_exception keeps every name in full). The person is the actor, the release request target_id (target_kind release_request). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "pull": {
@@ -33,6 +33,15 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 50
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "admin"
+      ]
+    },
+    "rules_read_at": {
+      "$ref": "../common.json#/$defs/time"
     }
   },
   "required": [
@@ -41,7 +50,9 @@
     "count",
     "checks",
     "part",
-    "parts"
+    "parts",
+    "role",
+    "rules_read_at"
   ],
   "additionalProperties": false
 }

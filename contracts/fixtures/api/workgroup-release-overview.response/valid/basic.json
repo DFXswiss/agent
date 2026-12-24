@@ -41,15 +41,27 @@
       "run": null
     },
     {
+      "name": "static",
+      "state": "missing",
+      "run": null
+    },
+    {
       "name": "platform / lint",
       "state": "passed",
       "run": 8
     }
   ],
-  "checks_state": "red",
-  "red": [
+  "checks_state": "missing",
+  "open": [
     "platform / unit",
-    "release gate"
+    "release gate",
+    "static"
   ],
-  "lock": "checks_red"
+  "exception": {
+    "reason": "github_requires_checks",
+    "checks": [
+      "release gate"
+    ]
+  },
+  "lock": "checks_missing"
 }

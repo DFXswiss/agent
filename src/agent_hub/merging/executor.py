@@ -476,12 +476,18 @@ def _wait_for_facts(connection: Connection, row: tuple[Any, ...], now: datetime)
 
 
 def _cleared(
-    pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, assessment: Assessment | None
+    pool: Pool,
+    clock: Callable[[], datetime],
+    row: tuple[Any, ...],
+    assessor: Assessor,
+    assessment: Assessment | None,
+    assessed: Assessment | None = None,
 ) -> str | None:
     """Revalidate the claimed request in one transaction and settle it when a check fails; None when the write may
     follow. With `assessment` (the second check, right before the write) the lease must still hold, a failed assessment
     ends it after every other check (`assessment_failed` is the last reason, ADR-1660 section 4), and the lease is
-    renewed for the write."""
+    renewed for the write. `assessed` is the assessor's own answer: where it failed and only a release's exception let
+    it pass, the exception is judged again here (ADR-1821 section 12)."""
     with pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)
@@ -489,6 +495,8 @@ def _cleared(
             return "lost"  # the lease ran out: another pass may hold the request; this one writes nothing
         reason = revalidate(connection, fresh, now, assessor)
         reasons: tuple[str, ...] = ()
+        if assessment is not None and assessment.passes and assessed is not None and not assessed.passes:
+            assessment = release_exception.excepted(connection, pinned(fresh), assessed, now)
         if reason is None and assessment is not None and _facts_pending(assessment, fresh, now):
             _wait_for_facts(connection, fresh, now)
             return policy.FACTS_PENDING
@@ -676,8 +684,8 @@ def _unread(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> 
 
 
 def _with_exception(pool: Pool, clock: Callable[[], datetime], request: Pinned, assessment: Assessment) -> Assessment:
-    """The assessment, passing for a release whose person excepted exactly the red checks of its head (ADR-1821 section
-    12, `release.exception.excepted`); every other one unchanged, without a statement for any other base."""
+    """The assessment, passing for a release whose admins excepted the checks of its head that did not pass (ADR-1821
+    section 12, `release.exception.excepted`); every other one unchanged, without a statement for any other base."""
     if assessment.passes or not release_text.governs(request.repo, request.base):
         return assessment
     with pool.connection() as connection:
@@ -697,8 +705,9 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
     stopped = _cleared(pool, clock, row, assessor, None)
     if stopped is not None:
         return stopped
-    assessment = _with_exception(pool, clock, request, assessor.assess(request))
-    stopped = _cleared(pool, clock, row, assessor, assessment)
+    assessed = assessor.assess(request)
+    assessment = _with_exception(pool, clock, request, assessed)
+    stopped = _cleared(pool, clock, row, assessor, assessment, assessed)
     if stopped is not None:
         return stopped
     try:

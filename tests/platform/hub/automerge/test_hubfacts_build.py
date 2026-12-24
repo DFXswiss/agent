@@ -15,6 +15,7 @@ from typing import Any, cast
 import pytest
 
 from agent_hub.automerge import declared, hubfacts
+from agent_hub.automerge.rules import checks
 from agent_hub.prflow import plan as prflow_plan
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -476,6 +477,34 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
         read.answers[f"/repos/{REPO}/actions/runs"] = change["runs"]
     found = build(read).facts
     assert {name: found[name] for name in facts} == facts
+
+
+@pytest.mark.parametrize(
+    ("lifecycle", "running", "named"),
+    [
+        (CONFIG["lifecycle"], False, None),
+        ({"required_workflows": [".github/workflows/none.yml"], "required_checks": {
+            ".github/workflows/none.yml": ["unit", "check"]}}, False,
+         {"missing": [".github/workflows/none.yml", "unit"], "running": [], "read": True}),
+        (CONFIG["lifecycle"], True, {"missing": [], "running": [".github/workflows/check.yml"], "read": True}),
+        (CONFIG["lifecycle"], None, {"missing": [], "running": [], "read": False}),
+    ],
+    ids=["nothing open", "a workflow and a check without a run", "a running workflow", "workflow runs unread"],
+)  # fmt: skip
+def test_what_the_lifecycle_waits_for_is_kept_by_name(
+    rules: Rules, lifecycle: dict[str, Any], running: bool | None, named: dict[str, Any] | None
+) -> None:
+    """For the release page (ADR-1821 section 12): the words `pending` and `failure` name nothing a person could
+    except. Red without the change: no such fact; auto-merge's own facts and key are the same with and without it."""
+    rules.config = {**CONFIG, "lifecycle": lifecycle}
+    read, path = world(), f"/repos/{REPO}/actions/runs"
+    if running is None:
+        read.answers[path] = GitHubAppError("unavailable", 502)
+    elif running:
+        read.answers[path]["workflow_runs"][0].update(status="in_progress", conclusion=None)
+    built = build(read)
+    assert built.facts.get(checks.LIFECYCLE_OPEN) == named
+    assert (checks.LIFECYCLE_OPEN in built.facts) is (named is not None)
 
 
 @pytest.mark.parametrize(

@@ -19,7 +19,7 @@ import pytest
 
 from agent_hub import github_access
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, GraphQLIssue
-from agent_hub.release import exception, overview
+from agent_hub.release import exception, overview, rules
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import freeze_path, grant, manage, pull
 from tests.platform.hub.release.support import (
@@ -85,7 +85,7 @@ def test_the_overview_names_what_the_release_brings(checkpoints: Checkpoints) ->
     ]
     assert body["switches"] == ["merge_requests"]
     assert body["checks"] == [{"name": "platform / unit", "state": "passed", "run": 7}]
-    assert (body["checks_state"], body["red"], body["lock"]) == ("green", [], None)
+    assert (body["checks_state"], body["open"], body["exception"], body["lock"]) == ("green", [], None, None)
     assert body["read_at"] is not None
 
 
@@ -103,7 +103,8 @@ def test_red_checks_are_named_and_lock_the_approval(checkpoints: Checkpoints) ->
     scene_release(checkpoints)
     red_checks(checkpoints)
     body = found(checkpoints)
-    assert (body["checks_state"], body["red"], body["lock"]) == ("red", list(RED), "checks_red")
+    assert (body["checks_state"], body["open"], body["lock"]) == ("red", list(RED), "checks_red")
+    assert body["exception"] == {"reason": "exception_not_admin", "checks": []}  # the scene's writer is a member
     assert [item["name"] for item in body["checks"]] == [*RED, "platform / lint"]
     assert refused(checkpoints) == "checks_red"
 
@@ -201,13 +202,29 @@ FILES = {
 }
 
 
+UNPROTECTED = {
+    "name": "main",
+    "protected": False,
+    "protection": {
+        "enabled": False,
+        "required_status_checks": {"enforcement_level": "off", "contexts": [], "checks": []},
+    },
+}
+
+
 class App:
-    """The App client as `overview.App`: answers in order, the queries it was asked, its guard's state."""
+    """The App client as `overview.App`: answers in order, the queries it was asked, its guard's state; its REST reads
+    (`rest`) of the rules of `main`, which require nothing."""
 
     def __init__(self, *answers: Any, guard: str = "ok") -> None:
         self.answers = list(answers)
         self.asked: list[Mapping[str, Any]] = []
+        self.paths: list[str] = []
         self.guard = SimpleNamespace(state=lambda _now: guard)
+
+    async def rest(self, path: str, params: Mapping[str, Any] | None = None, *, keep: bool = True) -> Any:
+        self.paths.append(path)
+        return SimpleNamespace(data=[] if path == rules.RULES_PATH else UNPROTECTED, has_next=False)
 
     async def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> GraphQLAnswer:
         self.asked.append(dict(variables or {}))
@@ -365,8 +382,15 @@ def test_the_job_reads_only_what_the_installation_permits(checkpoints: Checkpoin
     facts(checkpoints)
     process.scope = Scope(org, permitted=False)
     assert overview.collect(context) == 0
+    assert process.app.paths == []
     process.app, process.scope = App(page(commit(7)), FILES), Scope(org)
     assert overview.collect(context) == 1
+    assert process.app.paths == [rules.RULES_PATH, rules.BRANCH_PATH]
+    with hub.pool.connection() as connection:
+        kept = rules.kept(connection, UUID(str(org)), NUMBER, hub.clock())
+    assert kept == rules.Rules((), hub.clock())  # GitHub requires nothing on main: a fact read, no assumption
+    assert overview.collect(context) == 0  # the pair is read already, the rules are read again every pass
+    assert len(process.app.paths) == 4
     with hub.pool.connection() as other, hub.pool.connection():
         other.execute("SELECT pg_advisory_lock(%s)", (overview.LOCK_KEY,))
         assert overview.collect(context) == 0  # another hub process runs the pass

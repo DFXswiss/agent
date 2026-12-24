@@ -663,7 +663,7 @@ MERGE_MANAGER_AUDIT = "org.merge_manager org.merge_manager_end"
 of 2026-12-18, contracts/changes/ADR-1660.md)."""
 RELEASE_APPROVAL_AUDIT = "pr.release_approval pr.release_exception"
 """A release request of DFXswiss/agent got a verified approval, was ordered by the second one or was voided, or its
-approval excepted the red checks of exactly its head (ADR-1821, contracts/changes/ADR-1821.md)."""
+approval excepted the open checks of exactly its head (ADR-1821, contracts/changes/ADR-1821.md)."""
 MERGE_CONSTRAINTS_AUDIT = "workgroup.merge_constraints"
 """A person publishes a workgroup's merge constraints (never a device, KONZEPT E-88), which the hub keeps for its own
 merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md)."""

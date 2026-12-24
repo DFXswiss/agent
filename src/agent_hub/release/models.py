@@ -30,4 +30,5 @@ class ApprovalBody(BaseModel):
     credential_id: Credential
     signature: Armored
     exception: list[CheckName] | None = Field(default=None, min_length=1, max_length=50)
-    """The red checks of the head the person excepts, exactly as the overview names them (ADR-1821 section 12)."""
+    """The checks of the head that did not pass and that the person excepts, as the overview names them (ADR-1821
+    section 12)."""

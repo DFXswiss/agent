@@ -45,7 +45,7 @@ import {
   UNDELIVERED,
   unusedKeys,
 } from '../../core/release/releaseApproval';
-import { CHECKS_RED, covers, type Exception, lockOf } from '../../core/release/overview';
+import { CHECK_LOCKS, covers, type Exception, EXCEPTION_REASONS, lockOf } from '../../core/release/overview';
 import { HubError } from '../../core/net/signedFetch';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import type { DeepLinkHit } from '../../core/pulls/deeplink';
@@ -63,7 +63,14 @@ import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members
 import { useAppEnv } from '../shell/context';
 import { ApprovalKeys } from './ApprovalKeys';
 import { useReleaseGrant } from './ReleaseCard';
-import { LockedApproval, type OverviewState, RedChecks, ReleaseOverview, useReleaseOverview } from './ReleaseOverview';
+import {
+  LockedApproval,
+  OpenChecks,
+  type OverviewState,
+  ReleaseOverview,
+  RequiredChecks,
+  useReleaseOverview,
+} from './ReleaseOverview';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
 
@@ -98,15 +105,14 @@ const REASONS = [
 ];
 /** The reasons with a sentence of their own under `release.lock.*`: what locks the approval before the click, and the
  *  hub's refusals with the same reasons (ADR-1821 section 12). */
-const LOCKS = [
+const LOCKS: readonly string[] = [
   'overview_unread',
   'overview_missing',
   'checks_unread',
-  'checks_running',
-  'checks_missing',
+  ...CHECK_LOCKS,
   'checks_unclear',
-  CHECKS_RED,
   'exception_mismatch',
+  ...EXCEPTION_REASONS,
   'draft',
   'not_mergeable',
   'changes_requested',
@@ -124,6 +130,7 @@ const PASSING: readonly string[] = [
   'overview_missing',
   'checks_unread',
   'checks_running',
+  'github_rules_unread',
   UNDELIVERED,
 ];
 
@@ -344,10 +351,13 @@ function Flow({
     }
   };
 
-  const give = async (ready: Extract<View, { kind: 'ready' }>, key: ApprovalKey) => {
-    // exactly the red checks the person ticked, none while nothing but a green head is approved
+  /** The open checks, all of them ticked by the person; nothing while nothing but a green head is approved. */
+  const excepted = (): { readonly exception?: readonly string[] } => {
     const { overview } = state;
-    const excepted = overview !== null && covers(exception, overview) ? overview.red : null;
+    return overview !== null && covers(exception, overview) ? { exception: overview.open } : {};
+  };
+
+  const give = async (ready: Extract<View, { kind: 'ready' }>, key: ApprovalKey) => {
     setBusy(true);
     setNotice(null);
     try {
@@ -357,7 +367,7 @@ function Flow({
         key,
         rpId: ready.rpId,
         origin,
-        ...(excepted !== null && { exception: excepted }),
+        ...excepted(),
       });
       await deliver(ready, signed);
     } catch (caught) {
@@ -371,7 +381,8 @@ function Flow({
   const resend = async (ready: Extract<View, { kind: 'ready' }>, signed: Signed) => {
     setBusy(true);
     setNotice(null);
-    await deliver(ready, signed);
+    // the exception is no part of the signed bytes: a box ticked since the first send goes along
+    await deliver(ready, { ...signed, ...excepted() });
     setBusy(false);
   };
 
@@ -569,7 +580,8 @@ function Ready({
   const stalled = state === 'open' && count >= REQUIRED_KEYS;
   const wanted = state === 'open' && !stalled;
   const offered = wanted && lock === null;
-  const red = wanted && open && !proposal.expired && overview?.lock === CHECKS_RED && overview.head === head;
+  // the box only for a person who may tick it, while nothing but the open checks holds the release (or it is ticked)
+  const exceptable = wanted && overview?.exception?.reason === null && (lock === null || CHECK_LOCKS.includes(lock));
   const unused = unusedKeys(keys, approval);
   const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
   // the approvals the hub stored for this request (at most the hub's bound): one row each of the shared list
@@ -644,7 +656,10 @@ function Ready({
           />
         )}
       </div>
-      {red && <RedChecks overview={overview} ticked={covers(exception, overview)} disabled={busy} onTick={onExcept} />}
+      {lock === 'github_requires_checks' && <RequiredChecks names={overview?.exception?.checks ?? []} />}
+      {exceptable && (
+        <OpenChecks overview={overview} ticked={covers(exception, overview)} disabled={busy} onTick={onExcept} />
+      )}
       {wanted && lock !== null && <LockedApproval code={lock} />}
       {kept !== null && offered && (
         // the kept approval: sent again with the same bytes, no new gesture

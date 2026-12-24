@@ -97,6 +97,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - Amended on 2026-12-24: #2490 adds one caller to the reader client (E1 and E2), the job `release.overview` (`agent_hub.release.overview.run_pass` → `read_one`), only while the switch `merge_requests` is on.
   For an open release pull request of DFXswiss/agent it asks GraphQL once per pair of its head and the head of `main`: one query per 100 commits `main` does not have (`PAGES` 40 at most) and one for the names of the migrations and the feature switches at both commits.
   The client's rate guard is asked before each read, every answer carries `rateLimit`, and a failed read is asked again after `RETRY` 60 seconds at the earliest.
+  While such a pull request is open, every pass (30 seconds) also reads over REST which checks GitHub requires on `main` (`agent_hub.release.rules.run_pass`): `GET /repos/{o}/{r}/rules/branches/main` (one page as a rule, `RULE_PAGES` 10 at most) and `GET /repos/{o}/{r}/branches/main`, both conditional on their ETag, so an unchanged answer costs no quota.
   It writes nothing at GitHub; no new exit.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.

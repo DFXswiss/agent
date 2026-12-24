@@ -4380,6 +4380,7 @@
    "/$defs/device_task_mode/properties/version/maximum": "integer",
    "/$defs/direct_message_header/properties/keys/maxProperties": "answer",
    "/$defs/epoch/maximum": "integer",
+   "/$defs/error/properties/detail/properties/checks/maxItems": "answer",
    "/$defs/error/properties/detail/properties/conditions/maxItems": "open",
    "/$defs/error/properties/detail/properties/devices/maxItems": "answer",
    "/$defs/error/properties/detail/properties/modes/maxItems": "answer",
@@ -5663,12 +5664,13 @@
   "contracts/api/workgroup-release-overview.response.json": {
    "/properties/checks/items/properties/run/anyOf/0/maximum": "integer",
    "/properties/checks/maxItems": "answer",
+   "/properties/exception/anyOf/0/properties/checks/maxItems": "answer",
    "/properties/migrations/anyOf/0/maxItems": "answer",
+   "/properties/open/maxItems": "answer",
    "/properties/pull/maximum": "integer",
    "/properties/pulls/anyOf/0/items/properties/number/maximum": "integer",
    "/properties/pulls/anyOf/0/maxItems": "answer",
-   "/properties/pulls_total/anyOf/0/maximum": "integer",
-   "/properties/red/maxItems": "answer"
+   "/properties/pulls_total/anyOf/0/maximum": "integer"
   },
   "contracts/audit/pr.release_approval.json": {
    "/properties/count/maximum": "integer",

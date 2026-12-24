@@ -37,9 +37,13 @@
     }
   ],
   "checks_state": "red",
-  "red": [
+  "open": [
     "platform / unit",
     "release gate"
   ],
+  "exception": {
+    "reason": null,
+    "checks": []
+  },
   "lock": "checks_red"
 }

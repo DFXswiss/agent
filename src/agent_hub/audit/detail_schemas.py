@@ -3219,8 +3219,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "checks": [{"type": "string", "minLength": 4, "maxLength": 256}],
             "part": [{"type": "integer", "minimum": 1, "maximum": 50}],
             "parts": [{"type": "integer", "minimum": 1, "maximum": 50}],
+            "role": [{"type": "string", "enum": ["admin"]}],
+            "rules_read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
         },
-        "required": ["pull", "head", "count", "checks", "part", "parts"],
+        "required": ["pull", "head", "count", "checks", "part", "parts", "role", "rules_read_at"],
     },
     "pr.same": {
         "properties": {

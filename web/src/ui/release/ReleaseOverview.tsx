@@ -5,8 +5,10 @@
 // nothing older.
 //
 // - `useReleaseOverview` reads it on mount, every `EVERY_MS` while the page is visible and on every reconnect.
-// - `RedChecks`: the one box that releases in spite of red checks. It names every check that did not pass; the approval
-//   then carries exactly these names, and the hub logs them.
+// - `OpenChecks`: the one box that releases in spite of checks that did not pass, shown only to a person who may give
+//   that exception. It names each of them with its state (failed, missing, running); the approval then carries exactly
+//   these names, and the hub logs them.
+// - `RequiredChecks`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
 // - `LockedApproval`: the locked button, beside the sentence that names its one reason.
 import { type ComponentType, useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -128,7 +130,7 @@ function PullRow({ item }: RowProps<ReleasePullItem>) {
   );
 }
 
-const RING = { failed: 'bad', running: 'work', skipped: 'cancel', passed: 'ok' } as const;
+const RING = { failed: 'bad', missing: 'wait', running: 'work', skipped: 'cancel', passed: 'ok' } as const;
 const checkKey = (item: ReleaseCheck): string => item.name;
 
 function CheckRow({ item }: RowProps<ReleaseCheck>) {
@@ -242,8 +244,8 @@ export function ReleaseOverview({ state }: { readonly state: OverviewState }) {
   );
 }
 
-/** The box that releases in spite of the red checks it names (module comment). */
-export function RedChecks({
+/** The box that releases in spite of the open checks it names (module comment). */
+export function OpenChecks({
   overview,
   ticked,
   disabled,
@@ -256,6 +258,7 @@ export function RedChecks({
 }) {
   const { t } = useI18n();
   const id = useId();
+  const items = overview.checks.filter((item) => overview.open.includes(item.name));
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="release.exception" data-ticked={String(ticked)}>
       <label htmlFor={id} className="flex min-h-11 min-w-0 items-start gap-2 text-sm text-red-800">
@@ -265,20 +268,37 @@ export function RedChecks({
           className="mt-1 h-4 w-4 shrink-0"
           checked={ticked}
           disabled={disabled}
-          onChange={(event) => onTick(event.target.checked ? { head: overview.head, checks: [...overview.red] } : null)}
+          onChange={(event) =>
+            onTick(event.target.checked ? { head: overview.head, checks: [...overview.open] } : null)
+          }
           data-testid="release.exception.tick"
         />
-        <span className="min-w-0">{t('release.exception.tick', { count: String(overview.red.length) })}</span>
+        <span className="min-w-0">{t('release.exception.tick', { count: String(overview.open.length) })}</span>
       </label>
       <OverviewList
-        items={overview.red}
-        getKey={nameKey}
-        Row={NameRow}
+        items={items}
+        getKey={checkKey}
+        Row={CheckRow}
         label={t('release.exception.names')}
-        limit={overview.red.length}
+        limit={items.length}
         testId="release.exception.names"
       />
     </div>
+  );
+}
+
+/** The checks GitHub itself requires and that did not pass (module comment). */
+export function RequiredChecks({ names }: { readonly names: readonly string[] }) {
+  const { t } = useI18n();
+  return (
+    <OverviewList
+      items={names}
+      getKey={nameKey}
+      Row={NameRow}
+      label={t('release.exception.required')}
+      limit={names.length}
+      testId="release.exception.required"
+    />
   );
 }
 

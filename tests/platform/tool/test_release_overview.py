@@ -22,7 +22,8 @@ OVERVIEW: Json = {
     "switches": ["merge_requests"],
     "checks": [{"name": "platform / unit", "state": "failed", "run": 7}],
     "checks_state": "red",
-    "red": ["platform / unit"],
+    "open": ["platform / unit"],
+    "exception": {"reason": "exception_not_admin", "checks": []},
     "lock": "checks_red",
 }
 

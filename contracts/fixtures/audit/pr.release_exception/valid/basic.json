@@ -2,7 +2,9 @@
   "pull": 2274,
   "head": "2222222222222222222222222222222222222222",
   "count": 2,
-  "checks": "[\"platform / unit\",\"release gate\"]",
+  "checks": "[\"failed: platform / unit\",\"failed: release gate\"]",
   "part": 1,
-  "parts": 1
+  "parts": 1,
+  "role": "admin",
+  "rules_read_at": "2026-12-24T09:00:00.000Z"
 }

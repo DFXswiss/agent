@@ -519,6 +519,15 @@ def test_with_records_the_facts_take_the_review_columns(
     assert (found.facts_key == before.facts_key) is (expected == (BUILT["review1"], BUILT["review2"]))
 
 
+def test_what_the_lifecycle_waits_for_is_no_part_of_auto_merge() -> None:
+    """The names kept for the release page (ADR-1821 section 12) change neither auto-merge's facts nor their key."""
+    named = {"missing": ["unit"], "running": [], "read": True}
+    plain = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT}, True, ())
+    with_names = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT, hubfacts.checks.LIFECYCLE_OPEN: named}, True, ())
+    conditions = Conditions(0, (), 0)
+    assert hubfacts.facts_of(with_names, conditions) == hubfacts.facts_of(plain, conditions)
+
+
 def test_freshness_reads_every_condition() -> None:
     """`hubfacts.fresh` row by row (module docstring, "Decided on")."""
     now = FIXED_NOW

@@ -47,7 +47,8 @@ export const releaseOverview = (change: Record<string, unknown> = {}): Record<st
   switches: ['merge_requests'],
   checks: [{ name: 'platform / unit', state: 'passed', run: 11 }],
   checks_state: 'green',
-  red: [],
+  open: [],
+  exception: null,
   lock: null,
   ...change,
 });

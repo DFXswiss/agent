@@ -40,6 +40,7 @@ from tests.platform.hub.release.support import (
     configure_mailbox,
     enroll,
     fingerprint_of,
+    org_role,
     path,
     pull_facts,
     release_text,
@@ -197,13 +198,14 @@ SELECT {V7}, %(org)s, %(repo)s, encode(sha256(convert_to((n / 100)::text, 'UTF8'
   'ci', 'job ' || n %% 100, 'completed', 'success', n, %(now)s FROM generate_series(1, %(checks)s) n;
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
 SELECT {V7}, %(org)s, %(repo)s, %(head)s, 'check_run', 'platform', 'job ' || n, 'completed',
-  CASE WHEN n <= 50 THEN 'failure' ELSE 'success' END, n, %(now)s FROM generate_series(1, 300) n;
+  CASE WHEN n <= 49 THEN 'failure' ELSE 'success' END, n, %(now)s FROM generate_series(1, 299) n;
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
   updated_at, class, counted, merge_ready, release, read_at, written_by)
 SELECT {V7}, %(org)s, %(repo)s, 10000 + n, 'A change', 'a', false, 'merged', 'develop', 'b' || n, repeat('e', 40),
   %(now)s, %(now)s, 'waiting', false, false, false, %(now)s, 'reconcile' FROM generate_series(1, 5000) n;
 UPDATE hub.release_overview SET contained = (SELECT array_agg(10000 + n) FROM generate_series(1, 1000) n),
-  contained_total = 1000, switches = (SELECT array_agg('switch_' || n) FROM generate_series(1, 80) n),
+  contained_total = 1000, required = (SELECT array_agg('job ' || n) FROM generate_series(100, 149) n),
+  switches = (SELECT array_agg('switch_' || n) FROM generate_series(1, 80) n),
   migrations = jsonb_build_object('hub', (SELECT jsonb_agg('20261224093006_name_' || n) FROM generate_series(1, 100) n),
   'runner', '[]'::jsonb) WHERE number = %(number)s;
 ANALYZE hub.core_check, hub.core_pull, hub.release_overview
@@ -214,13 +216,15 @@ ANALYZE hub.core_check, hub.core_pull, hub.release_overview
 def test_the_overview_and_an_exception_stay_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1821 section 12: the page's read with 200 titles, 300 checks of the head (50 red), 100 migrations and 80
-    switches, the approval that excepts the 50 red checks (request and exception reset outside the timer), and the
-    executor's look at the exception, among 100,000 checks of other heads and 5,000 pull requests."""
+    """ADR-1821 section 12: the page's read with 200 titles, 300 checks of the head (49 red and the red release
+    gate), 100 migrations, 80 switches and 50 checks GitHub requires, an admin's approval that excepts the 50 red ones
+    (request and exception reset outside the timer), and the executor's look at the exception, among 100,000 checks of
+    other heads and 5,000 pull requests."""
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, writer = checkpoints.outbox.hub, checkpoints.scene.writer
     scene_release(checkpoints)
+    org_role(checkpoints, writer.id, "admin")
     assert grant(checkpoints, writer.id, base="main", release=True)[0] == 200
     keep(checkpoints, merge_criteria={"checks_green": True})
     _mailbox, device = configure_mailbox(checkpoints)
@@ -229,9 +233,9 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
         if statement.strip():
             owner.execute(statement, {**known, "now": hub.clock(), "checks": CHANGES})
     quiet(migrated_db, "hub.core_check", "hub.core_pull", "hub.release_overview")
-    check(checkpoints, "job 1", "failure", id=1)
+    check(checkpoints, "release gate", "failure", kind="status", workflow="", status="failure")
     pull_facts(checkpoints, gate="failure", checks="failure", red_checks=True)
-    red = sorted(f"platform / job {n}" for n in range(1, 51))
+    red = sorted([*(f"platform / job {n}" for n in range(1, 50)), "release gate"])
     release = release_text(hub.clock())
     seq, signed = device.propose(release)
     keys = [enroll(checkpoints, writer.id) for _ in range(2)]
@@ -263,12 +267,13 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
     asked = {"repo": "DFXswiss/agent", "number": NUMBER}
     page = path(checkpoints).replace("release-approvals", "release-overview")
     answer = ok(browser.get(page, params=asked))
-    assert (len(answer["pulls"]), len(answer["checks"]), answer["red"], answer["lock"]) == (
+    assert (len(answer["pulls"]), len(answer["checks"]), answer["open"], answer["lock"]) == (
         overview.SHOWN_PULLS,
         300,
         red,
         "checks_red",
     )
+    assert answer["exception"] == {"reason": None, "checks": []}
     measured = {
         "GET release-overview": _measure(timer, lambda: ok(browser.get(page, params=asked))),
         "POST release-approvals (exception of 50)": _measure(

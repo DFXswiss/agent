@@ -19,7 +19,8 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
    (`proposal_mismatch`) - read through `targets`;
 5. the text has not expired (`expired`) and the organization's merges are not frozen (`frozen`); after step 6, nothing
    the release page locks holds the head (`overview.admit`, section 12): the overview read, no conflict, the checks
-   green - or red with the exception of exactly the red ones (`exception.admit`), stored with the approval;
+   green - or an exception of an admin of the organization that names every check that did not pass, none of them one
+   GitHub requires (`exception.admit`), stored with the approval;
 6. the hub's own facts of the pull request (`facts.check`): open from `staging` into `main` (`not_open`), the text's
    head (`stale_head`), facts read within `facts.MAX_AGE` (`facts_missing`), `main` at the text's base (`stale_base`),
    GitHub's merge with exactly the text's parents and tree (`stale_tree`); and for a stored request what the reader
@@ -118,7 +119,7 @@ class Approval:
     credential_id: str
     signature: str
     exception: tuple[str, ...] | None = None
-    """The red checks the person excepts (`exception.admit`); None without an exception."""
+    """The checks that did not pass and that the person excepts (`exception.admit`); None without an exception."""
 
 
 def _audit(connection: Connection, row: tuple[Any, ...], event: str, *, user: UUID, now: datetime, count: int) -> None:
@@ -419,7 +420,7 @@ def approve(
         return None, HubError("conflict", detail={"reason": moved})
     if freeze.frozen(connection, org):
         raise HubError("conflict", detail={"reason": "frozen"})
-    excepted = overview.admit(connection, org, release, body.exception, now)
+    excepted = overview.admit(connection, org, release, body.exception, user=user, now=now)
     point = _point(connection, user, body.credential_id)
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
@@ -453,7 +454,7 @@ def approve(
         person=user,
         number=release.pull,
         head=release.head,
-        names=excepted,
+        found=excepted,
         now=now,
     )
     counting = {item[1] for item in given if _counts(item[1], item[5])} | {fingerprint}

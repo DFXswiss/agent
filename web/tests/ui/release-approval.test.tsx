@@ -872,7 +872,8 @@ describe('what the release brings and what locks the click', () => {
       { name: 'platform / lint', state: 'passed', run: 13 },
     ],
     checks_state: 'red',
-    red: RED,
+    open: RED,
+    exception: { reason: null, checks: [] },
     lock: 'checks_red',
   };
 
@@ -978,11 +979,69 @@ describe('what the release brings and what locks the click', () => {
   it('takes the tick away with a further red check', async () => {
     const made = await shown(failing);
     fireEvent.click(screen.getByTestId('release.exception.tick'));
-    made.hub.overview = () => releaseOverview({ ...failing, red: [...RED, 'x'] });
+    const further = { name: 'platform / further', state: 'failed', run: 14 };
+    made.hub.overview = () =>
+      releaseOverview({ ...failing, checks: [...failing.checks, further], open: [...RED, further.name] });
     fireEvent.click(screen.getByTestId('release.approve.reload'));
-    await waitFor(() => expect(screen.getByTestId('release.exception.names')).toHaveTextContent('x'));
+    await waitFor(() => expect(screen.getByTestId('release.exception.names')).toHaveTextContent('further'));
     expect(screen.getByTestId('release.exception.tick')).not.toBeChecked();
     expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red');
+  });
+
+  it('names a missing and a running check with its state, and releases with the tick', async () => {
+    const checks = [
+      { name: 'platform / browser', state: 'missing', run: null },
+      { name: 'platform / unit', state: 'running', run: 12 },
+    ];
+    const open = checks.map((check) => check.name);
+    await shown({ ...failing, checks, open, checks_state: 'running', lock: 'checks_running' });
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_running');
+    expect(screen.getByTestId('release.exception.names')).toHaveTextContent('Has not runplatform / browser');
+    expect(screen.getByTestId('release.exception.names')).toHaveTextContent('Runningplatform / unit');
+    fireEvent.click(screen.getByTestId('release.exception.tick'));
+    expect(screen.getByTestId('release.approve.give')).toBeEnabled();
+  });
+
+  it('offers no tick where this person can give no exception, and says why', async () => {
+    const reasons: [string, string[], string][] = [
+      ['exception_not_admin', [], 'only an admin of this organization on the platform'],
+      ['github_rules_unread', [], 'no fresh reading of which checks GitHub requires'],
+      ['github_requires_checks', [RED[0]!], "only an account on GitHub's bypass list could merge"],
+    ];
+    for (const [reason, checks, words] of reasons) {
+      await shown({ ...failing, exception: { reason, checks } });
+      expect(screen.queryByTestId('release.exception')).toBeNull();
+      expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', reason);
+      expect(screen.getByTestId('release.approve.withheld')).toHaveTextContent(words);
+      const required = screen.queryByTestId('release.exception.required');
+      if (checks.length === 0) expect(required).toBeNull();
+      else {
+        expect(required).toHaveTextContent(RED[0]!);
+        expect(required).not.toHaveTextContent(RED[1]!);
+      }
+      cleanup();
+    }
+  });
+
+  it('sends a kept approval again with the box ticked since', async () => {
+    const made = await shown();
+    const requestId = await requestIdOf(releaseText());
+    const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      if (bodies.length === 1) throw new HubError('conflict', 409, { reason: 'checks_running' });
+      return answer(requestId, [{ fingerprint: print, person_id: made.t.me.id }]);
+    };
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('still running'));
+    made.hub.overview = () => releaseOverview(failing);
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    fireEvent.click(await screen.findByTestId('release.exception.tick'));
+    fireEvent.click(screen.getByTestId('release.approve.resend'));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect('exception' in bodies[0]!).toBe(false);
+    expect(bodies[1]).toEqual({ ...bodies[0], exception: RED });
   });
 
   it('sends no exception for a green head, and says the refusal of one that no longer fits', async () => {
@@ -993,7 +1052,7 @@ describe('what the release brings and what locks the click', () => {
       throw new HubError('conflict', 409, { reason: 'exception_mismatch' });
     };
     fireEvent.click(screen.getByTestId('release.approve.give'));
-    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('red checks changed'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('changed since you'));
     expect('exception' in bodies[0]!).toBe(false);
   });
 

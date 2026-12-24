@@ -6,8 +6,10 @@
 //   (`brings` null) - never what belongs to another head.
 // - `lockOf`: exactly one reason why the approval is locked, null when it is offered: first what only the page knows (a
 //   closed pull request, an expired proposal, no overview, a proposal of another head or base), then the hub's own
-//   `lock`, which `POST release-approvals` refuses with as well. Only `checks_red` gives way, and only to an exception
-//   that names exactly the checks the hub names as red for this head (`covers`).
+//   `lock`, which `POST release-approvals` refuses with as well. Only the locks of the checks (`CHECK_LOCKS`) give way,
+//   only where the hub says that this person may except them (`exception`: an admin of the organization, no check
+//   GitHub itself requires), and only to an exception that names every check the hub holds open for this head
+//   (`covers`); where the person may not, the hub's reason for that is the one shown.
 import { isPlainObject } from '../encoding/json';
 import { HubError } from '../net/signedFetch';
 import type { RequestsContext } from '../requests/client';
@@ -18,13 +20,24 @@ const invalid = (): never => {
   throw new HubError('unavailable', 200);
 };
 
-export const CHECK_STATES = ['failed', 'running', 'skipped', 'passed'] as const;
+export const CHECK_STATES = ['failed', 'missing', 'running', 'skipped', 'passed'] as const;
 export type CheckState = (typeof CHECK_STATES)[number];
 export const CHECKS_STATES = ['unread', 'running', 'missing', 'unclear', 'red', 'green'] as const;
 export type ChecksState = (typeof CHECKS_STATES)[number];
 export const SERIES = ['hub', 'runner'] as const;
 
-/** One check of the head; `run` is GitHub's ID of the check run, null for a commit status. */
+/** Why the asking person can give no exception for the open checks. */
+export const EXCEPTION_REASONS = ['exception_not_admin', 'github_rules_unread', 'github_requires_checks'] as const;
+export type ExceptionReason = (typeof EXCEPTION_REASONS)[number];
+
+/** Whether the asking person may except the open checks: `reason` null, or why not. */
+export interface Exceptable {
+  readonly reason: ExceptionReason | null;
+  /** The checks GitHub itself requires (`github_requires_checks`), else none. */
+  readonly checks: readonly string[];
+}
+
+/** One check of the head; `run` is GitHub's ID of the check run, null for a commit status and a missing check. */
 export interface ReleaseCheck {
   readonly name: string;
   readonly state: CheckState;
@@ -58,8 +71,10 @@ export interface ReleaseOverview {
   readonly brings: Brings | null;
   readonly checks: readonly ReleaseCheck[];
   readonly checksState: ChecksState;
-  /** The checks an exception must name, exactly. */
-  readonly red: readonly string[];
+  /** The checks that did not pass (failed, missing, running or skipped): an exception must name all of them. */
+  readonly open: readonly string[];
+  /** Null when something else than these checks holds the release. */
+  readonly exception: Exceptable | null;
   /** The hub's one reason why the release takes no approval now, null for none. */
   readonly lock: string | null;
 }
@@ -90,6 +105,13 @@ function checkOf(value: unknown): ReleaseCheck {
   if (!isPlainObject(value) || !(CHECK_STATES as readonly unknown[]).includes(value.state)) return invalid();
   if (value.run !== null && !count(value.run, 1)) return invalid();
   return { name: text(value.name), state: value.state as CheckState, run: value.run };
+}
+
+function exceptableOf(value: unknown): Exceptable | null {
+  if (value === null) return null;
+  if (!isPlainObject(value)) return invalid();
+  if (value.reason !== null && !(EXCEPTION_REASONS as readonly unknown[]).includes(value.reason)) return invalid();
+  return { reason: value.reason as ExceptionReason | null, checks: listOf(value.checks, text) };
 }
 
 /** What the hub read of the pair, null while it read nothing: all five fields or none. */
@@ -124,7 +146,8 @@ export function overviewOf(value: unknown, number: number): ReleaseOverview {
     brings: bringsOf(value),
     checks: listOf(value.checks, checkOf),
     checksState: state as ChecksState,
-    red: listOf(value.red, text),
+    open: listOf(value.open, text),
+    exception: exceptableOf(value.exception),
     lock,
   };
 }
@@ -144,18 +167,19 @@ export interface Exception {
   readonly checks: readonly string[];
 }
 
-/** Whether `exception` names exactly the checks that are red now, for exactly this head: a further red check or a new
- *  head takes the tick away. */
+/** Whether the person may give an exception now and `exception` names every check that is open now, for exactly this
+ *  head: a further open check, a new head or a lost right takes the tick away; one that passed since does not. */
 export const covers = (exception: Exception | null, overview: ReleaseOverview): boolean =>
   exception !== null &&
-  overview.red.length > 0 &&
+  overview.exception?.reason === null &&
+  overview.open.length > 0 &&
   exception.head === overview.head &&
-  exception.checks.length === overview.red.length &&
-  exception.checks.every((name, index) => name === overview.red[index]);
+  overview.open.every((name) => exception.checks.includes(name));
 
 /** The page has read no overview: still reading, or the read failed. */
 export const UNREAD_OVERVIEW = 'overview_unread';
-export const CHECKS_RED = 'checks_red';
+/** The hub's locks that an exception may lift. */
+export const CHECK_LOCKS: readonly string[] = ['checks_red', 'checks_missing', 'checks_running'];
 
 /** The one reason why the approval of a proposal is locked, null when it is offered (module comment). */
 export function lockOf(input: {
@@ -173,6 +197,6 @@ export function lockOf(input: {
   if (overview === null) return UNREAD_OVERVIEW;
   if (overview.head !== input.head) return 'stale_head';
   if (overview.base !== null && overview.base !== input.base) return 'stale_base';
-  if (overview.lock === CHECKS_RED && covers(input.exception, overview)) return null;
-  return overview.lock;
+  if (overview.lock === null || !CHECK_LOCKS.includes(overview.lock)) return overview.lock;
+  return covers(input.exception, overview) ? null : (overview.exception?.reason ?? overview.lock);
 }

@@ -7,7 +7,8 @@
   off, or without a provider, it reads nothing and every release approval is refused (`facts_missing`, or the routes
   are gone); the sweep runs anyway, so the reader's recorded changes void a request also then.
 - `release.overview` every `INTERVAL_SECONDS`, a little after `release.facts`, reads what a release brings once per
-  pair of its head and the head of `main` (`overview.collect`, section 12).
+  pair of its head and the head of `main`, and every time which checks GitHub requires on `main` (`overview.collect`,
+  `rules.run_pass`, section 12).
 - `release.trust` every `TRUST_SECONDS`, first at once, reads the trusted configuration of the hub's host
   (`HubConfig.release_trust_dir`, `trust.reload`) into memory; the only reader of those files. A failed read leaves no
   trust in memory (fail-closed) and is logged with its code only.

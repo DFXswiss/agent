@@ -1,9 +1,11 @@
-"""U-HUB-release (ADR-1821 section 12): a release with red checks passes only with a person's deliberate exception that
-names exactly the checks the hub holds as red for exactly the approved head, given with the verified passkey approval,
-stored and audited in its transaction; the executor lets the checks pass for that release, head and names alone.
+"""U-HUB-release (ADR-1821 section 12 with its amendment of 2026-12-24): a release whose checks did not all pass goes on
+only with the deliberate exception of an admin of the organization that names every open check - failed, missing or
+running - of exactly the approved head, none of which GitHub itself requires, given with the verified passkey approval,
+stored and audited in its transaction; the executor lets the checks pass for that release, head and names alone, and
+asks the role and GitHub's rules again right before it writes.
 
-Red on the old state: the route knew no exception and took an approval of a red head, and the merge assessment refused
-every release (`person`: an ordered release was no person's act for it)."""
+Red on the old state: any person with a release grant could except red checks, whatever GitHub requires, and nobody a
+missing or running one."""
 
 from __future__ import annotations
 
@@ -15,13 +17,15 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import MAX_DETAIL_TEXT
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import constraints, engine
 from agent_hub.merging import executor
-from agent_hub.merging.policy import Assessment, Pinned
+from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.release import exception, gate
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
-from tests.platform.hub.merging.support import Writer, grant, local_client, session_client
+from agent_hub.release import facts as release_facts
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.merging.support import Writer, grant, local_client, manage, session_client
 from tests.platform.hub.merging.test_merge_constraints import keep
 from tests.platform.hub.release.support import (
     BASE,
@@ -34,6 +38,7 @@ from tests.platform.hub.release.support import (
     configure_mailbox,
     enroll,
     facts,
+    org_role,
     overview_row,
     pull_facts,
     red_checks,
@@ -44,16 +49,19 @@ from tests.platform.hub.release.support import (
 from tests.platform.hub.tasks.support import audit_rows
 
 OTHER = "1" * 40
+RED_FACTS: dict[str, Any] = {"gate": "failure", "checks": "failure", "red_checks": True}
 
 
 class Release:
-    """The release pull request with red checks, a person with a grant and two keys, and the device's proposal."""
+    """The release pull request with red checks, a person with a grant and two keys who is an admin of the organization
+    on the platform, and the device's proposal."""
 
     def __init__(self, checkpoints: Checkpoints) -> None:
         self.checkpoints = checkpoints
         scene_release(checkpoints)
         red_checks(checkpoints)
         self.writer = checkpoints.scene.writer
+        org_role(checkpoints, self.writer.id, "admin")
         assert grant(checkpoints, self.writer.id, base="main", release=True)[0] == 200
         _mailbox, self.device = configure_mailbox(checkpoints)
         self.keys = [enroll(checkpoints, self.writer.id) for _ in range(2)]
@@ -87,6 +95,14 @@ class Release:
         assert self.stored() == []
         return str(answer[1]["detail"]["reason"])
 
+    def page(self) -> dict[str, Any]:
+        """What the page shows the person (`GET .../release-overview`)."""
+        wg = self.checkpoints.scene.wg
+        asked = {"repo": "DFXswiss/agent", "number": NUMBER}
+        status, body = error(self.writer.browser.get(f"/v1/workgroups/{wg}/release-overview", params=asked))
+        assert status == 200, body
+        return dict(body)
+
     def stored(self) -> list[tuple[Any, ...]]:
         return self.checkpoints.outbox.desk.rows(
             "SELECT a.person_id::text, e.person_id::text, e.number, e.head, e.checks FROM hub.release_exception e"
@@ -110,25 +126,38 @@ def release(checkpoints: Checkpoints) -> Release:
     return Release(checkpoints)
 
 
+def _green(checkpoints: Checkpoints) -> None:
+    """The red checks of `red_checks` passed since."""
+    check(checkpoints, "unit", "success")
+    check(checkpoints, "release gate", "success", kind="status", workflow="", status="success")
+    pull_facts(checkpoints)
+
+
 def test_red_checks_take_no_approval_without_an_exception(release: Release) -> None:
     assert release.reason(release.give()) == "checks_red"
     assert release.checkpoints.outbox.desk.rows("SELECT 1 FROM hub.release_approval") == []
 
 
 def test_the_exception_is_stored_and_audited_with_the_verified_approval(release: Release) -> None:
+    """Red without the change: neither the states of the checks nor the role and the read that justified it."""
+    read_at = release.checkpoints.outbox.hub.clock()
     status, body = release.give(exception=list(reversed(RED)))  # any order
     assert status == 200, body
     writer = release.writer.id
-    assert release.stored() == [(writer, writer, NUMBER, HEAD, list(RED))]
-    [row] = audit_rows(release.checkpoints.outbox.desk, exception.AUDIT)
+    assert release.stored() == [(writer, writer, NUMBER, HEAD, [{"name": name, "state": "failed"} for name in RED])]
+    desk = release.checkpoints.outbox.desk
+    assert desk.rows("SELECT role, rules_read_at FROM hub.release_exception") == [("admin", read_at)]
+    [row] = audit_rows(desk, exception.AUDIT)
     assert (row[0], str(row[1])) == ("user", writer)
     assert row[3] == {
         "pull": NUMBER,
         "head": HEAD,
         "count": 2,
-        "checks": json.dumps(list(RED)),
+        "checks": json.dumps([f"failed: {name}" for name in RED]),
         "part": 1,
         "parts": 1,
+        "role": "admin",
+        "rules_read_at": format_time(read_at),
     }
 
 
@@ -151,14 +180,96 @@ def test_a_repeated_approval_stores_and_audits_its_exception_once(release: Relea
     "names",
     [
         [RED[0]],
-        [*RED, "platform / lint"],
         [RED[0], RED[0]],
         ["platform / UNIT", RED[1]],
     ],
-    ids=["one missing", "a green one more", "one twice", "another spelling"],
+    ids=["one missing", "one twice", "another spelling"],
 )
 def test_a_wrong_list_is_refused(release: Release, names: list[str]) -> None:
     assert release.reason(release.give(exception=names)) == exception.MISMATCH
+
+
+def test_a_check_that_passed_since_the_page_was_read_is_not_stored(release: Release) -> None:
+    status, body = release.give(exception=[*RED, "platform / lint"])
+    assert status == 200, body
+    assert [item["name"] for item in release.stored()[0][4]] == list(RED)
+
+
+# --- who may except, and what GitHub lets through ---
+
+
+def _denied(release: Release) -> str:
+    """The reason why the person may not except, the same on the page, where nothing is offered, and at the route."""
+    status, body = release.give(exception=list(RED))
+    assert release.stored() == []
+    assert release.checkpoints.outbox.desk.rows("SELECT 1 FROM hub.release_approval") == []
+    reason = str(body["detail"]["reason"])
+    assert status == (403 if reason == exception.NOT_ADMIN else 409), body
+    page = release.page()
+    assert (page["lock"], page["exception"]["reason"]) == ("checks_red", reason)
+    return reason
+
+
+def test_only_an_admin_of_the_organization_gives_an_exception(release: Release) -> None:
+    """Red without the change: the grant alone was enough. A person who is an admin on GitHub alone is a member here:
+    the hub reads no role of GitHub."""
+    assert release.page()["exception"] == {"reason": None, "checks": []}
+    org_role(release.checkpoints, release.writer.id, "member")
+    assert _denied(release) == exception.NOT_ADMIN
+
+
+def test_no_other_role_of_the_platform_stands_for_the_admin(release: Release) -> None:
+    """A merge manager who is a platform operator, but no admin of the organization."""
+    writer = release.writer.id
+    manage(release.checkpoints, writer)
+    release.checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.platform_role (user_id, role, granted_seq) VALUES (%s, 'operator', 1)", writer
+    )
+    org_role(release.checkpoints, writer, "member")
+    assert _denied(release) == exception.NOT_ADMIN
+
+
+def test_a_member_approves_a_green_release(checkpoints: Checkpoints) -> None:
+    release = Release(checkpoints)
+    org_role(checkpoints, release.writer.id, "member")
+    _green(checkpoints)
+    assert release.give()[0] == 200
+
+
+@pytest.mark.parametrize("name", ["unit", "release gate"])
+def test_a_check_github_requires_takes_no_exception(release: Release, name: str) -> None:
+    overview_row(release.checkpoints, required=(name, "lint"))
+    assert _denied(release) == exception.REQUIRED
+    shown = {"unit": RED[0], "release gate": RED[1]}[name]
+    assert release.give(exception=list(RED))[1]["detail"]["checks"] == [shown]
+    assert release.page()["exception"]["checks"] == [shown]
+
+
+def test_a_required_check_that_never_ran_on_the_head_is_named(release: Release) -> None:
+    overview_row(release.checkpoints, required=("sealed",))
+    names = [*RED, "sealed"]
+    status, body = release.give(exception=names)
+    assert (status, body["detail"]) == (409, {"reason": exception.REQUIRED, "checks": ["sealed"]})
+    assert {item["name"]: item["state"] for item in release.page()["checks"]}["sealed"] == "missing"
+
+
+def test_a_required_check_that_passed_or_was_skipped_holds_nothing(release: Release) -> None:
+    """GitHub takes a skipped required check as passed."""
+    check(release.checkpoints, "docs", "skipped", id=9)
+    overview_row(release.checkpoints, required=("lint", "docs"))
+    status, body = release.give(exception=[*RED, "platform / docs"])
+    assert status == 200, body
+
+
+@pytest.mark.parametrize("unread", ["never", "stale"])
+def test_without_a_fresh_read_of_githubs_rules_there_is_no_exception(release: Release, unread: str) -> None:
+    old = release.checkpoints.outbox.hub.clock() - release_facts.MAX_AGE - timedelta(seconds=1)
+    release.checkpoints.outbox.desk.execute(
+        "UPDATE hub.release_overview SET rules_read_at = %s, required = %s::text[]",
+        None if unread == "never" else old,
+        None if unread == "never" else [],
+    )
+    assert _denied(release) == exception.RULES_UNREAD
 
 
 @pytest.mark.parametrize("names", [[], [""], ["x"] * 51], ids=["empty", "no name", "too many"])
@@ -200,36 +311,80 @@ def test_an_exception_holds_for_its_head_alone(release: Release) -> None:
     assert release.reason(release.give(exception=list(RED))) in ("stale_head", "request_void")
 
 
-def test_green_checks_take_no_exception(checkpoints: Checkpoints) -> None:
+def test_checks_that_turned_green_need_no_exception(checkpoints: Checkpoints) -> None:
     release = Release(checkpoints)
-    check(checkpoints, "unit", "success")
-    check(checkpoints, "release gate", "success", kind="status", workflow="", status="success")
-    pull_facts(checkpoints)
-    assert release.reason(release.give(exception=list(RED))) == exception.MISMATCH
-    assert release.give()[0] == 200
+    _green(checkpoints)
+    status, body = release.give(exception=list(RED))
+    assert status == 200, body
     assert release.stored() == []
+    assert audit_rows(checkpoints.outbox.desk, exception.AUDIT) == []
 
 
-def test_a_running_check_takes_no_exception(release: Release) -> None:
+def test_a_running_check_is_excepted_by_its_name(release: Release) -> None:
+    """Red without the change: `checks_running`, stricter than GitHub."""
     check(release.checkpoints, "e2e", None, status="in_progress", id=9)
-    assert release.reason(release.give(exception=list(RED))) == "checks_running"
-    assert release.reason(release.give(exception=[*RED, "platform / e2e"])) == "checks_running"
+    assert release.page()["open"] == [*RED, "platform / e2e"]
+    assert release.reason(release.give()) == "checks_running"
+    assert release.reason(release.give(exception=list(RED))) == exception.MISMATCH
+    status, body = release.give(exception=[*RED, "platform / e2e"])
+    assert status == 200, body
+    assert release.stored()[0][4][-1] == {"name": "platform / e2e", "state": "running"}
+
+
+def test_a_missing_check_is_excepted_by_its_name(release: Release) -> None:
+    """Red without the change: `checks_missing`, stricter than GitHub. The release gate and a check of the trusted
+    lifecycle never ran, and a workflow of it still runs."""
+    checkpoints = release.checkpoints
+    checkpoints.outbox.desk.execute("DELETE FROM hub.core_check WHERE name = 'release gate'")
+    pull_facts(checkpoints, gate="missing", checks="failure", red_checks=True)
+    assert release.page()["checks_state"] == "missing"
+    assert release.reason(release.give()) == "checks_missing"
+    lifecycle = {"missing": ["browser", "lint"], "running": [".github/workflows/e2e.yml"], "read": True}
+    pull_facts(checkpoints, lifecycle=lifecycle, gate="missing", checks="failure", red_checks=True, light_missing=True)
+    states = {item["name"]: item["state"] for item in release.page()["checks"]}
+    assert states == {
+        "platform / unit": "failed",
+        "browser": "missing",
+        "release gate": "missing",
+        ".github/workflows/e2e.yml": "running",
+        "platform / lint": "passed",  # it ran since the facts were built
+    }
+    names = [name for name, state in states.items() if state != "passed"]
+    assert release.reason(release.give(exception=names[:-1])) == exception.MISMATCH
+    status, body = release.give(exception=names)
+    assert status == 200, body
+    assert {item["name"]: item["state"] for item in release.stored()[0][4]} == {name: states[name] for name in names}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"lifecycle": {"missing": [], "running": [], "read": False}},
+        {"light_missing": True},
+        {"gate": "pending"},
+        {"gate": "missing"},
+    ],
+    ids=["workflow runs unread", "a workflow without a name", "a wait nobody shows", "a gap nobody shows"],
+)
+def test_what_the_hub_cannot_name_takes_no_exception(release: Release, change: dict[str, Any]) -> None:
+    pull_facts(release.checkpoints, **{**RED_FACTS, **change})
+    page = release.page()
+    assert (page["checks_state"], page["open"], page["exception"]) == ("unclear", [], None)
+    assert release.reason(release.give(exception=list(RED))) == "checks_unclear"
 
 
 def test_another_blocker_is_never_excepted(release: Release) -> None:
-    red: dict[str, Any] = {"gate": "failure", "checks": "failure", "red_checks": True}
     for change, reason in (
         ({"changes_requested": True}, "changes_requested"),
         ({"draft": True}, "draft"),
         ({"migrations": "failure"}, "migrations"),
     ):
-        pull_facts(release.checkpoints, **red, **change)
+        pull_facts(release.checkpoints, **RED_FACTS, **change)
         assert release.reason(release.give(exception=list(RED))) == reason
+        assert release.page()["exception"] is None
 
 
-def test_a_missing_gate_and_unread_checks_take_no_exception(release: Release) -> None:
-    pull_facts(release.checkpoints, gate="missing", checks="failure", red_checks=True)
-    assert release.reason(release.give(exception=list(RED))) == "checks_missing"
+def test_unread_checks_take_no_exception(release: Release) -> None:
     release.checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET checks_read = false")
     assert release.reason(release.give(exception=list(RED))) == "checks_unread"
 
@@ -241,10 +396,10 @@ def test_red_facts_without_a_named_check_are_unclear(checkpoints: Checkpoints) -
     assert release.reason(release.give(exception=list(RED))) == "checks_unclear"
 
 
-def test_more_red_checks_than_one_exception_names_are_unclear(release: Release) -> None:
-    for index in range(exception.MAX_RED):
+def test_more_open_checks_than_one_exception_names_are_unclear(release: Release) -> None:
+    for index in range(exception.MAX_OPEN):
         check(release.checkpoints, f"part {index}", "failure", id=100 + index)
-    names = [RED[0], RED[1], *(f"platform / part {index}" for index in range(exception.MAX_RED - 2))]
+    names = [RED[0], RED[1], *(f"platform / part {index}" for index in range(exception.MAX_OPEN - 2))]
     assert release.reason(release.give(exception=names)) == "checks_unclear"
 
 
@@ -254,9 +409,7 @@ def test_more_red_checks_than_one_exception_names_are_unclear(release: Release) 
 def test_a_green_release_two_people_ordered_passes_the_real_assessment(checkpoints: Checkpoints) -> None:
     """Red on the old state: `person` was no origin `release`, so the hub refused every approved release."""
     release = Release(checkpoints)
-    check(checkpoints, "unit", "success")
-    check(checkpoints, "release gate", "success", kind="status", workflow="", status="success")
-    pull_facts(checkpoints)
+    _green(checkpoints)
     release.order(None)
     keep(checkpoints, merge_criteria={"checks_green": True})
     writer, rows = release.run()
@@ -284,29 +437,83 @@ def _refused(release: Release) -> tuple[str, list[str]]:
 def test_a_further_red_check_voids_the_exception(release: Release) -> None:
     release.order()
     check(release.checkpoints, "e2e", "failure", id=9)
-    pull_facts(release.checkpoints, gate="failure", checks="failure", red_checks=True)
-    assert "checks" in _refused(release)[1]
+    pull_facts(release.checkpoints, **RED_FACTS)
+    blockers = _refused(release)[1]
+    assert blockers[0] == exception.MISMATCH  # the page says this one first
+    assert "checks" in blockers
 
 
-def test_a_check_that_runs_again_voids_the_exception(release: Release) -> None:
+@pytest.mark.parametrize("change", ["unit", "sealed"])
+def test_a_check_github_requires_since_voids_the_exception(release: Release, change: str) -> None:
+    release.order()
+    overview_row(release.checkpoints, required=(change,))
+    assert _refused(release)[1][0] == exception.REQUIRED
+
+
+def test_rules_that_no_longer_read_void_the_exception(release: Release) -> None:
+    release.order()
+    old = release.checkpoints.outbox.hub.clock() - release_facts.MAX_AGE - timedelta(seconds=1)
+    release.checkpoints.outbox.desk.execute("UPDATE hub.release_overview SET rules_read_at = %s", old)
+    assert _refused(release)[1][0] == exception.RULES_UNREAD
+
+
+def test_an_approver_who_is_no_admin_any_more_voids_the_exception(release: Release) -> None:
+    release.order()
+    org_role(release.checkpoints, release.writer.id, "member")
+    assert _refused(release)[1][0] == exception.NOT_ADMIN
+
+
+def test_the_exception_is_judged_again_right_before_the_write(
+    release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The role is removed after the first judgement of the exception and before the write's own transaction."""
+    release.order()
+    judged: list[bool] = []
+    first = executor._with_exception
+
+    def then_removed(*args: Any) -> Assessment:
+        found = first(*args)
+        judged.append(found.passes)
+        org_role(release.checkpoints, release.writer.id, "member")
+        return found
+
+    monkeypatch.setattr(executor, "_with_exception", then_removed)
+    assert _refused(release)[1][0] == exception.NOT_ADMIN
+    assert judged == [True]
+
+
+def test_an_excepted_check_that_runs_again_stays_excepted(release: Release) -> None:
+    """GitHub would let the merge through whether the check it does not require failed or runs."""
     release.order()
     check(release.checkpoints, "unit", None, status="in_progress")
-    assert "checks" in _refused(release)[1]
+    keep(release.checkpoints)
+    assert [row[0] for row in release.run()[1]] == ["merged"]
 
 
 def test_a_further_blocker_is_refused_in_spite_of_the_exception(release: Release) -> None:
     release.order()
-    red: dict[str, Any] = {"gate": "failure", "checks": "failure", "red_checks": True}
-    pull_facts(release.checkpoints, **red, changes_requested=True)
+    pull_facts(release.checkpoints, **RED_FACTS, changes_requested=True)
     assert "changes_requested" in _refused(release)[1]
 
 
 def test_an_exception_whose_check_turned_green_still_holds_for_the_others(release: Release) -> None:
     release.order()
     check(release.checkpoints, "unit", "success")
-    pull_facts(release.checkpoints, gate="failure", checks="failure", red_checks=True)
+    pull_facts(release.checkpoints, **RED_FACTS)
     keep(release.checkpoints)
     assert [row[0] for row in release.run()[1]] == ["merged"]
+
+
+def test_the_executor_merges_with_missing_and_running_checks_excepted(release: Release) -> None:
+    checkpoints = release.checkpoints
+    checkpoints.outbox.desk.execute("DELETE FROM hub.core_check WHERE name = 'release gate'")
+    check(checkpoints, "e2e", None, status="queued", id=9)
+    pull_facts(checkpoints, gate="missing", checks="failure", red_checks=True)
+    release.order(("platform / unit", "release gate", "platform / e2e"))
+    keep(checkpoints)
+    writer, rows = release.run()
+    assert [(head, method) for _id, head, method in writer.calls] == [(HEAD, "merge")]
+    assert [row[0] for row in rows] == ["merged"]
 
 
 def _pinned(release: Release, **changes: Any) -> Pinned:
@@ -327,12 +534,16 @@ def _pinned(release: Release, **changes: Any) -> Pinned:
     return Pinned(**values)
 
 
-def _excepted(release: Release, pinned: Pinned, *blockers: str) -> bool:
+def _judged(release: Release, pinned: Pinned, *blockers: str) -> Assessment:
     hub = release.checkpoints.outbox.hub
     refused = Assessment(False, "", engine.VERSION, None, (blockers[0],), blockers=blockers)
     with hub.pool.connection() as connection:
-        found = exception.excepted(connection, pinned, refused, hub.clock())
-    assert found.passes or found is refused
+        return exception.excepted(connection, pinned, refused, hub.clock())
+
+
+def _excepted(release: Release, pinned: Pinned, *blockers: str) -> bool:
+    found = _judged(release, pinned, *blockers)
+    assert found.passes or found.blockers == blockers
     return found.passes
 
 
@@ -372,13 +583,15 @@ def test_an_approval_without_the_exception_takes_it_away(release: Release) -> No
     assert not _excepted(release, _pinned(release), "checks")
 
 
-def test_old_facts_are_no_exception(release: Release) -> None:
+def test_old_facts_make_the_release_wait(release: Release) -> None:
+    """Nothing can be judged on them: the request waits for the next build, as every request does."""
     release.order()
     keep(release.checkpoints)
     release.checkpoints.outbox.desk.execute(
         "UPDATE hub.core_pull_facts SET built_at = %s", release.checkpoints.outbox.hub.clock() - timedelta(hours=2)
     )
-    assert not _excepted(release, _pinned(release), "checks")
+    found = _judged(release, _pinned(release), "checks")
+    assert (found.passes, found.reasons, found.blockers) == (False, (FACTS_PENDING,), ())
 
 
 # --- the checks by name ---

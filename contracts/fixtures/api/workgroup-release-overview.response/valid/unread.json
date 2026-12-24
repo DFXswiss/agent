@@ -9,6 +9,7 @@
   "switches": null,
   "checks": [],
   "checks_state": "unread",
-  "red": [],
+  "open": [],
+  "exception": null,
   "lock": "facts_missing"
 }

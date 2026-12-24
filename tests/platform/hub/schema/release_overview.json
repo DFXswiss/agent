@@ -10,7 +10,11 @@
     ["switches", "ARRAY"],
     ["read_at", "timestamp with time zone"],
     ["read_error", "text"],
-    ["error_at", "timestamp with time zone"]
+    ["error_at", "timestamp with time zone"],
+    ["required", "ARRAY"],
+    ["rules_read_at", "timestamp with time zone"],
+    ["rules_error", "text"],
+    ["rules_error_at", "timestamp with time zone"]
   ],
   "primary_key": ["org_id", "number"],
   "writer": ["SELECT", "INSERT", "UPDATE"],

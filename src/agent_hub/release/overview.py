@@ -7,10 +7,13 @@ section 12).
   `main` does not have (GitHub's comparison, `PAGES` pages at most), the file names of the two migration series
   (`SERIES`) and the feature switches (`FEATURES`) at both commits. Only numbers and names are kept
   (`hub.release_overview`), never a file's text (E-67); a failed read keeps its code and is asked again after `RETRY`.
+  Every pass also reads which checks GitHub itself requires on `main` (`release.rules`).
 - **Answered** (`view`, `GET /v1/workgroups/{wg}/release-overview?repo=&number=`): the kept read only when it is of
   exactly the current head and the current head of `main`, else nulls - facts of another head are never shown as
   current -, with the titles the hub keeps of the pull requests (`hub.core_pull.title`, E-83), the checks of the head
-  as they are now and `lock`, the one reason why the release takes no approval. The hub's own tables only (ADR-1191).
+  as they are now, the ones that did not pass (`open`), `lock`, the one reason why the release takes no approval, and
+  whether the asking person may except those checks (`exception`, `exception.withheld`). The hub's own tables only
+  (ADR-1191).
 - **Refused** (`admit`): `POST .../release-approvals` asks the same reasons in the same order before it verifies the
   passkey's signature, so nothing the page locks passes the hub.
 """
@@ -29,6 +32,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import github_access
+from agent_hub.automerge.hubfacts import AppRead
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -39,7 +43,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls.derive import RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer
 from agent_hub.pulls.reader import app_of as reader_app_of
-from agent_hub.release import exception, facts
+from agent_hub.release import exception, facts, rules
 from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release
 
 Connection = psycopg.Connection[Any]
@@ -115,15 +119,32 @@ def _held(connection: Connection, org: UUID, row: tuple[Any, ...] | None, now: d
     return None if _current(row) else "overview_missing"
 
 
+def _admin(connection: Connection, org: UUID, user: UUID) -> bool:
+    """The user is an active admin of the organization on the platform; nothing else gives an exception."""
+    return rights.org_role(connection, org, user) == exception.ADMIN
+
+
 def admit(
-    connection: Connection, org: UUID, release: Release, named: tuple[str, ...] | None, now: datetime
-) -> tuple[str, ...]:
-    """The checks the approval of `release` excepts, none without an exception; `409 conflict` with the page's own
-    reason otherwise (module docstring)."""
+    connection: Connection, org: UUID, release: Release, named: tuple[str, ...] | None, *, user: UUID, now: datetime
+) -> exception.Excepted | None:
+    """The exception the approval of `release` by `user` carries, None without one; refused with the page's own reason
+    otherwise (module docstring)."""
     reason = _held(connection, org, _state(connection, org, release.pull), now)
     if reason is not None:
         raise HubError("conflict", detail={"reason": reason})
-    return exception.admit(exception.read(connection, org, release.pull, now), release.head, named)
+    found = exception.read(connection, org, release.pull, now)
+    return exception.admit(found, release.head, named, admin=_admin(connection, org, user))
+
+
+def _exception(
+    connection: Connection, org: UUID, user: UUID, found: exception.Found | None, lock: str | None
+) -> dict[str, Any] | None:
+    """Whether the asking person may except the open checks: `reason` None, or why not with the names of the `checks`
+    GitHub requires; None when something else than nameable checks holds the release."""
+    if found is None or not found.open or lock != f"checks_{found.state}":
+        return None
+    held = exception.withheld(found, admin=_admin(connection, org, user))
+    return {"reason": None, "checks": []} if held is None else {"reason": held[0], "checks": list(held[1])}
 
 
 def view(connection: Connection, user: UUID, wg: UUID, *, repo: str, number: int, now: datetime) -> dict[str, Any]:
@@ -153,7 +174,8 @@ def view(connection: Connection, user: UUID, wg: UUID, *, repo: str, number: int
         "switches": list(row[14]) if current else None,
         "checks": [{"name": c.name, "state": c.state, "run": c.run} for c in checks[:SHOWN_CHECKS]],
         "checks_state": exception.UNREAD if found is None else found.state,
-        "red": [] if found is None else list(found.red),
+        "open": [] if found is None else list(found.names),
+        "exception": _exception(connection, org, user, found, lock),
         "lock": lock,
     }
 
@@ -405,7 +427,9 @@ def collect(context: Any) -> int:
             scope.refresh_installed()
             scope.refresh(connection)
             permitted = [(org, number) for org, number in pulls if scope.permits(org, REPO)]
-            read = run_pass(context.pool, context.clock, app, permitted, PROCESS.loop.run_until_complete)
+            run = PROCESS.loop.run_until_complete
+            read = run_pass(context.pool, context.clock, app, permitted, run)
+            rules.run_pass(context.pool, context.clock, app.guard, AppRead(app, context.clock), permitted, run)
         finally:
             connection.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
     if read:

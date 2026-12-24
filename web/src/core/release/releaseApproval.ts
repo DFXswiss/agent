@@ -247,7 +247,7 @@ export interface ApproveInput {
   readonly key: ApprovalKey;
   readonly rpId: string;
   readonly origin: string;
-  /** The red checks the person excepted, exactly as the hub names them (`overview.ts`, ADR-1821 section 12). */
+  /** The open checks the person excepted, as the hub names them (`overview.ts`, ADR-1821 section 12). */
   readonly exception?: readonly string[];
 }
 

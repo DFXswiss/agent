@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-release-overview.response.json",
   "title": "GET /v1/workgroups/{wg}/release-overview response",
-  "description": "Body of a successful response to GET /v1/workgroups/{wg}/release-overview (ADR-1821 section 12), from the hub's own tables only: head is the current head of the release pull request staging -> main, base the head of main the hub's fresh or last facts name (null before the first read). pulls (the newest 200 numbers with the title the hub keeps, null for one it does not keep), pulls_total, migrations (the names main does not have yet, by series) and switches (the feature switches whose production value goes on) are the hub's background read of exactly this pair of head and base, taken at read_at; all five are null while there is none, never those of another head. checks are the checks of the head and of GitHub's merge of it as the hub holds them now, the ones that did not pass first (at most 300; run is GitHub's ID of the check run, null for a commit status or a workflow without a run), checks_state their one state, and red the names an exception must carry exactly. lock is the one reason why POST /v1/workgroups/{wg}/release-approvals takes no approval without an exception now, in the words of its refusals, null when nothing of the pull request holds it.",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/release-overview (ADR-1821 section 12), from the hub's own tables only: head is the current head of the release pull request staging -> main, base the head of main the hub's fresh or last facts name (null before the first read). pulls (the newest 200 numbers with the title the hub keeps, null for one it does not keep), pulls_total, migrations (the names main does not have yet, by series) and switches (the feature switches whose production value goes on) are the hub's background read of exactly this pair of head and base, taken at read_at; all five are null while there is none, never those of another head. checks are the checks of the head and of GitHub's merge of it as the hub holds them now, the ones that did not pass first (at most 300; run is GitHub's ID of the check run, null for a commit status or a workflow without a run; state missing: the trusted lifecycle, the release gate or GitHub requires it and it has no run), checks_state their one state, and open the names of every check that did not pass, all of which an exception must carry (empty while the state is unread, unclear or green, or none can be named). exception tells whether the asking person may give one: null when something else than these checks holds the release, else reason null (they may) or why not - exception_not_admin, github_rules_unread or github_requires_checks, then with the names of the checks GitHub itself requires on main. lock is the one reason why POST /v1/workgroups/{wg}/release-approvals takes no approval without an exception now, in the words of its refusals, null when nothing of the pull request holds it.",
   "type": "object",
   "properties": {
     "pull": {
@@ -145,6 +145,7 @@
             "type": "string",
             "enum": [
               "failed",
+              "missing",
               "running",
               "skipped",
               "passed"
@@ -182,7 +183,7 @@
         "green"
       ]
     },
-    "red": {
+    "open": {
       "type": "array",
       "maxItems": 50,
       "items": {
@@ -190,6 +191,47 @@
         "minLength": 1,
         "maxLength": 2100
       }
+    },
+    "exception": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "exception_not_admin",
+                    "github_rules_unread",
+                    "github_requires_checks"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "checks": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2100
+              }
+            }
+          },
+          "required": [
+            "reason",
+            "checks"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "lock": {
       "anyOf": [
@@ -214,7 +256,8 @@
     "switches",
     "checks",
     "checks_state",
-    "red",
+    "open",
+    "exception",
     "lock"
   ],
   "additionalProperties": false
