@@ -1,33 +1,38 @@
 """U-HUB-subscriptions (timing, rule E-87, ADR-1191 sections 2 and 6): the routes that manage an organization's
-subscriptions of the second program by their ID (ADR-1882, "Amendment of 2026-12-24: several subscriptions of the second
-program per organization") answer within 100 ms for every single call with 201 records - the primary one and `FURTHER`
-further ones, the most an organization holds (`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`).
+subscriptions by their ID answer within 100 ms for every single call while both agent programs are full (ADR-1882 as
+amended on 2026-12-24, the owner decision of a limit per program): the primary record of the second program and
+`FURTHER` further ones of each program (`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`), beside them the KAS login
+and `COMPANY` company GitHub records - 422 records, every one a rotation of the organization's key carries.
 
-Every record is sealed and signed as a client stores it, and has a reading, a need of a login and `ENDED` ended limits;
-the primary one has them under both of its access keys. Behind them lie the records and limits of other owners of
-`test_org_program_subscription_timing`. Every call is measured at the hub (`AtHub`), the cold first one of the list
-right after a restart without a kept signature check included, and so is every statement (`agent_hub.http.timing`).
-Marked `timing`: CI runs it without coverage tracing."""
+Every record is sealed and signed as a client stores it; every subscription has a reading, a need of a login, a sealed
+address and `ENDED` ended limits, the primary one under both of its access keys. Behind them lie the records and limits
+of other owners of `test_org_program_subscription_timing`. Every call is measured at the hub (`AtHub`), the cold first
+one of the list right after a restart without a kept signature check included, and so is every statement
+(`agent_hub.http.timing`), the slowest one named per route (`Routes`). Marked `timing`: CI runs it without coverage
+tracing."""
 
 from __future__ import annotations
 
+import secrets
 from datetime import timedelta
 from typing import Any
 
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
-from agent_hub.crypto.encoding import format_time
+from agent_hub.credentials.records import MAX_GITHUB_RECORDS, MAX_SUBSCRIPTIONS
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.subaddress import SEALED_BYTES
 from agent_hub.http import timing
 from agent_hub.models import limits
 from tests.platform.hub import statement_budget
-from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, status
+from tests.platform.hub.credentials.login_timing import BOUND, TRIES, status
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions import test_org_kas as kas
+from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import (
     AtHub,
@@ -37,11 +42,15 @@ from tests.platform.hub.subscriptions.test_org_owned_timing import (
 )
 from tests.platform.hub.subscriptions.test_org_program_manage import (
     _ask,
+    _full,
     _list,
     _login,
+    _mine,
+    _moved,
     _primary,
     _put,
     _sealed,
+    _start,
     _studio,
     _write,
 )
@@ -57,7 +66,12 @@ from tests.platform.hub.subscriptions.test_org_program_subscription_timing impor
 pytestmark = [pytest.mark.timing, pytest.mark.timeout(900)]
 
 FURTHER = 200
-"""The further records of the organization beside its primary one."""
+"""The further records of each program beside the primary one."""
+FIRST = first_program.KIND
+COMPANY = 20
+"""The company GitHub records of the organization."""
+COMPANY_BODY = {"token": "company-token", "login": "company"}
+ROTATIONS = 10
 ENDED = 60
 """Ended limits of every record: more than one page of its history (50)."""
 _V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
@@ -66,35 +80,88 @@ _HISTORY = f"""
 INSERT INTO hub.access_limit (id, access_key, kind, at, until, ended_at, org_id, session_id, device_id, created_at)
 SELECT {_V7}, k.key, 'exhausted', %(now)s - i * interval '1 hour', NULL, %(now)s - i * interval '50 minutes',
   %(org)s, {_V7}, %(device)s, %(now)s
-FROM (SELECT id::text AS key FROM hub.credential WHERE owner_id = %(org)s AND kind = %(kind)s
+FROM (SELECT id::text AS key FROM hub.credential WHERE owner_id = %(org)s AND kind = ANY(%(kinds)s)
       UNION ALL SELECT %(own)s) k, generate_series(1, %(count)s) i
 """
 _READINGS = """
 INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)
 SELECT id, owner_id, %(windows)s, false, %(now)s - interval '5 minutes', %(device)s
-FROM hub.credential WHERE owner_id = %(org)s AND kind = %(kind)s
+FROM hub.credential WHERE owner_id = %(org)s AND kind = ANY(%(kinds)s)
 """
 _NEEDS = """
 INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)
 SELECT id, owner_id, 'token_expired', 'human_check', %(now)s, %(now)s, %(device)s
-FROM hub.credential WHERE owner_id = %(org)s AND kind = %(kind)s
+FROM hub.credential WHERE owner_id = %(org)s AND kind = ANY(%(kinds)s)
 """
 
 
-def _further(studio: Studio) -> list[str]:
-    """`FURTHER` further records sealed by the admin under epoch 1, inserted as the hub stores them."""
-    admin, now, ids = studio.scene.admin, studio.hub.clock(), []
+class Routes:
+    """The slowest single request at the hub and the slowest single statement of each route."""
+
+    def __init__(self, desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.hub, self.patch = AtHub(desk, monkeypatch), monkeypatch
+        self.limiter = desk.hub.app.state.hub.limiter
+        self.requests: dict[str, float] = {}
+        self.statements: dict[str, tuple[float, str]] = {}
+
+    def once(self, name: str, call: Any) -> None:
+        at_hub = timing.Timings()
+        self.patch.setattr(timing, "TIMINGS", at_hub)
+        self.limiter._buckets["session"].clear()  # the clock of the test stands still, so no bucket refills
+        self.requests[name] = max(self.requests.get(name, 0.0), self.hub.once(call))
+        for item in at_hub.snapshot().statements:
+            if item.largest > self.statements.get(name, (0.0, ""))[0]:
+                self.statements[name] = (item.largest, item.shape.text)
+
+    def tries(self, name: str, call: Any) -> None:
+        for _ in range(TRIES):
+            self.once(name, call)
+
+    def check(self) -> None:
+        for name, seconds in self.requests.items():
+            longest, text = self.statements[name]
+            print(f"\nE-87 {name}: {seconds * 1000:.1f} ms, statement {longest * 1000:.1f} ms {text[:60]}")
+        assert all(seconds < BOUND for seconds in self.requests.values()), self.requests
+        assert all(longest < BOUND for longest, _text in self.statements.values()), self.statements
+
+
+def _record(studio: Studio, kind: str, record_id: str, version: int = 1, epoch: int = 1) -> dict[str, Any]:
+    """A record of the organization sealed by the admin under its key of `epoch`."""
+    bodies = {KIND: PROGRAM_LOGIN, FIRST: first_program._body(), kas.KAS: kas.STORED_BODY, "github": COMPANY_BODY}
+    return studio.desk.record(
+        studio.org_actor, kind, record_id=record_id, version=version, epoch=epoch, author=studio.scene.admin,
+        key=studio.org_key(epoch), body=bodies[kind],
+    )  # fmt: skip
+
+
+def _further(studio: Studio, kind: str, count: int) -> list[str]:
+    """`count` further records of the kind sealed by the admin under epoch 1, inserted as the hub stores them."""
+    now, ids = studio.hub.clock(), []
+    made = [_record(studio, kind, str(uuid7())) for _ in range(count)]
     with studio.hub.pool.connection() as connection, connection.transaction():
-        for _ in range(FURTHER):
-            record_id = str(uuid7())
-            record = _sealed(studio, admin, record_id)
+        for record in made:
+            ids.append(str(record["header"]["id"]))
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
                 " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, false)",
-                (record_id, studio.org, KIND, _header_text(record), _raw(record["ct"]), _raw(record["sig"]), now, now),
+                (ids[-1], studio.org, kind, _header_text(record), _raw(record["ct"]), _raw(record["sig"]), now, now),
             )
-            ids.append(record_id)
     return ids
+
+
+def _addresses(studio: Studio) -> None:
+    """A sealed address of every subscription, as long as each one is (its bytes are random: the hub opens none)."""
+    held = studio.rows(
+        "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)", studio.org, [KIND, FIRST]
+    )
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        for (record_id,) in held:
+            connection.execute(
+                "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at,"
+                " record_version) VALUES (%s, %s, 1, %s, 'written', %s, %s, 1)",
+                (record_id, studio.org, b64u_encode(secrets.token_bytes(SEALED_BYTES)), studio.scene.admin.id,
+                 studio.hub.clock()),
+            )  # fmt: skip
 
 
 def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
@@ -108,8 +175,8 @@ def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
         }
     ]
     values = {
-        "now": now, "org": studio.org, "kind": KIND, "device": studio.scene.device.id, "record": primary,
-        "own": limits.own_key(studio.org, "openai"), "windows": Jsonb(windows),
+        "now": now, "org": studio.org, "kind": KIND, "kinds": [KIND, FIRST], "device": studio.scene.device.id,
+        "record": primary, "own": limits.own_key(studio.org, "openai"), "windows": Jsonb(windows),
     }  # fmt: skip
     with owner.transaction():
         for statement in (_READINGS, _NEEDS):
@@ -117,162 +184,187 @@ def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
         owner.execute(_HISTORY, {**values, "count": ENDED})
         owner.execute(_OTHER_RECORDS, {**values, "count": RECORDS})
         owner.execute(_OTHER_LIMITS, {**values, "count": LIMITS})
-    tables = ("credential", "access_limit", "subscription_quota", "subscription_need")
+    _addresses(studio)
+    tables = (
+        "credential", "access_limit", "subscription_quota", "subscription_need", "subscription_address",
+        "subscription_address_head",
+    )  # fmt: skip
     quiet(migrated_db, *(f"hub.{table}" for table in tables))
 
 
-def _reads(studio: Studio, hub: AtHub, primary: str, further: str) -> dict[str, float]:
-    """The list, cold and warm, and what an admin and a device read of one record."""
+def _reads(studio: Studio, routes: Routes, ids: dict[str, str]) -> None:
+    """The list, cold and warm, what an admin and a device read of one record, and the admin's own views."""
     admin, client = studio.scene.admin, studio.desk.client(studio.scene.other_device)
     base = f"/v1/orgs/{studio.org}/subscriptions"
-    found = {}
     for query in ("", "?records=sealed"):
         _restart_without_warmed_signatures()
-        found[f"GET /v1/orgs/{{org}}/subscriptions{query}"] = hub.slowest(
-            lambda q=query: status(admin.browser.get(base + q), 200)
+        routes.tries(
+            f"GET /v1/orgs/{{org}}/subscriptions{query}", lambda q=query: status(admin.browser.get(base + q), 200)
         )
-    rows = _list(studio, query="?records=sealed")["program_records"]
+    found = _list(studio, query="?records=sealed")
+    rows = found["program_records"]
     assert [row["kind"] for row in rows] == [*[KIND] * (FURTHER + 1), kas.KAS]
+    assert (len(found["subscriptions"]), len(found["addresses"])) == (FURTHER, 2 * FURTHER + 1)
     assert all(row["need"] is not None and row["reading"] is not None for row in rows[:-1])
-    for name, record_id in (("primary", primary), ("further", further)):
+    for name, record_id in ids.items():
         path = f"/v1/subscriptions/{record_id}"
-        found[f"GET /v1/subscriptions/{{id}} ({name})"] = hub.slowest(lambda p=path: status(admin.browser.get(p), 200))
-        found[f"GET /v1/subscriptions/{{id}}/limits ({name})"] = hub.slowest(
-            lambda p=path: status(admin.browser.get(f"{p}/limits"), 200)
-        )
+        routes.tries(f"GET /v1/subscriptions/{{id}} ({name})", lambda p=path: status(admin.browser.get(p), 200))
+        limits_name = "GET /v1/subscriptions/{id}/limits"
+        routes.tries(f"{limits_name} ({name})", lambda p=path: status(admin.browser.get(f"{p}/limits"), 200))
         page = admin.browser.get(f"{path}/limits").json()
         assert (len(page["limits"]), page["next_cursor"] is None) == (50, False)
-        found[f"GET /v1/subscriptions/{{id}}/limits?cursor= ({name})"] = hub.slowest(
-            lambda p=path, c=page["next_cursor"]: status(admin.browser.get(f"{p}/limits", params={"cursor": c}), 200)
+        routes.tries(
+            f"{limits_name}?cursor= ({name})",
+            lambda p=path, c=page["next_cursor"]: status(admin.browser.get(f"{p}/limits", params={"cursor": c}), 200),
         )
-        found[f"GET /v1/device/subscriptions/{{id}} ({name})"] = hub.slowest(
-            lambda i=record_id: status(client.get(f"/v1/device/subscriptions/{i}"), 200)
+        routes.tries(
+            f"GET /v1/device/subscriptions/{{id}} ({name})",
+            lambda i=record_id: status(client.get(f"/v1/device/subscriptions/{i}"), 200),
         )
     listed = f"/v1/device/subscriptions?owner_id={studio.org}"
-    found["GET /v1/device/subscriptions?kind="] = hub.slowest(lambda: status(client.get(f"{listed}&kind={KIND}"), 200))
-    found["GET /v1/device/subscriptions"] = hub.slowest(lambda: status(client.get(listed), 200))
-    return found
+    for name, query in (("second program", f"&kind={KIND}"), ("first program", "")):
+        routes.tries(f"GET /v1/device/subscriptions ({name})", lambda q=query: status(client.get(f"{listed}{q}"), 200))
+    for path in ("/v1/me/subscriptions", "/v1/me/subscriptions/summary", "/v1/me/attention/summary"):
+        routes.tries(f"GET {path}", lambda p=path: status(admin.browser.get(p), 200))
 
 
-def _writes(studio: Studio, hub: AtHub, primary: str, ids: list[str]) -> dict[str, float]:
-    """Every write of a record by an admin and by a device, `TRIES` of each on their own; the versions afterwards are
-    1 + 2 * `TRIES` for the primary record and 1 + 3 * `TRIES` for `ids[0]`."""
+def _writes(studio: Studio, routes: Routes, primary: str, further: str) -> None:
+    """Every write of a record of the second program by an admin and by a device, `TRIES` of each on their own."""
     admin, device = studio.scene.admin, studio.scene.device
-    found: dict[str, float] = {}
-
-    def once(name: str, call: Any) -> None:
-        found[name] = max(found.get(name, 0.0), hub.once(call))
-
-    further = ids[0]
     for version in range(2, 2 + TRIES):
         for name, record_id in (("primary", primary), ("further", further)):
             sealed = _sealed(studio, admin, record_id, version, **PROGRAM_LOGIN, name=f"Seat {version}")
-            once(
+            routes.once(
                 f"PUT /v1/subscriptions/{{id}} ({name})",
                 lambda r=sealed, v=version: status(_put(admin, r, v - 1), 200),
             )
     _online(studio, device)
     for version in range(2 + TRIES, 2 + 2 * TRIES):
         renewed = _sealed(studio, device, further, version)
-        once(
+        routes.once(
             "PUT /v1/device/subscriptions/{id} (a renewal)",
             lambda r=renewed, v=version: status(_write(studio, r, v - 1), 200),
         )
     for step in range(TRIES):
         version = 2 + 2 * TRIES + step
-        once("POST /v1/device-requests (slot)", lambda: status(_ask(studio, admin, further)[1], 200))
+        routes.once("POST /v1/device-requests (slot)", lambda: status(_ask(studio, admin, further)[1], 200))
         request_id = _login(studio, further)
         answer = _sealed(studio, device, further, version)
-        once(
+        routes.once(
             "PUT /v1/device/subscriptions/{id} (a login's answer)",
             lambda r=answer, v=version, q=request_id: status(_write(studio, r, v - 1, request_id=q), 200),
         )
         request_id = _login(studio, primary)
         answer = _sealed(studio, device, primary, 2 + TRIES + step)
-        once(
+        routes.once(
             "PUT /v1/device/credentials/{owner}/{kind} (a login's answer, slot)",
             lambda r=answer, v=2 + TRIES + step, q=request_id: status(_store(studio, device, r, v - 1, q), 200),
         )
-    return found
 
 
-def _changes(studio: Studio, hub: AtHub, primary: str, ids: list[str]) -> dict[str, float]:
-    """A removal and a creation in turn at the bound, by an admin and by a login, a creation beyond it, the rotation of
-    the organization's key over every record and, at the end, the removal of the primary record."""
+def _changes(studio: Studio, routes: Routes, second: list[str], first: list[str]) -> None:
+    """A removal and a creation in turn at the limit of each program, by an admin and by a login, and a creation and a
+    login beyond it."""
     admin, device = studio.scene.admin, studio.scene.device
-    found: dict[str, float] = {}
-
-    def once(name: str, call: Any) -> None:
-        found[name] = max(found.get(name, 0.0), hub.once(call))
-
-    for removed in ids[1 : 1 + TRIES]:
-        once(
-            "DELETE /v1/subscriptions/{id} (further)",
+    for step, removed in enumerate(second[1 : 1 + TRIES]):
+        routes.once(
+            "DELETE /v1/subscriptions/{id} (second program)",
             lambda i=removed: status(admin.browser.delete(f"/v1/subscriptions/{i}"), 200),
         )
-        by_login = ids.index(removed) % 2 == 0
         record_id = str(uuid7())
-        request_id = _login(studio, record_id) if by_login else ""
-        if by_login:
+        if step % 2:
+            request_id = _login(studio, record_id)
             sealed = _sealed(studio, device, record_id)
-            once(
+            routes.once(
                 "PUT /v1/device/subscriptions/{id} (a login creates)",
                 lambda r=sealed, q=request_id: status(_write(studio, r, 0, request_id=q), 200),
             )
         else:
             sealed = _sealed(studio, admin, record_id)
-            once(
-                "PUT /v1/subscriptions/{id} (creates)",
+            routes.once(
+                "PUT /v1/subscriptions/{id} (creates, second program)",
                 lambda r=sealed: status(_put(admin, r, 0, org_id=studio.org), 200),
             )
         beyond = _sealed(studio, admin, str(uuid7()))
-        once(
-            "PUT /v1/subscriptions/{id} (beyond the bound)",
-            lambda r=beyond: status(_put(admin, r, 0, org_id=studio.org), 400),
+        routes.once(
+            "PUT /v1/subscriptions/{id} (beyond the limit, second program)",
+            lambda r=beyond: _full(_put(admin, r, 0, org_id=studio.org), "second"),
         )
-    held = studio.rows("SELECT id::text, version, kind FROM hub.credential WHERE owner_id = %s", studio.org)
-    assert len(held) == FURTHER + 2  # the KAS login as well, which every rotation carries
-    sealed_again = [
-        studio.desk.record(
-            studio.org_actor, kind, record_id=record_id, version=version + 1, epoch=2, author=admin,
-            key=studio.org_key(2), body=PROGRAM_LOGIN if kind == KIND else kas.STORED_BODY,
+        routes.once(
+            "POST /v1/device-requests (beyond the limit)",
+            lambda: _full(_ask(studio, admin, str(uuid7()))[1], "second"),
         )
-        for record_id, version, kind in held
-    ]  # fmt: skip
-    readers = [device, studio.scene.other_device, admin]
-    once(
-        "POST /v1/orgs/{org}/credentials/rotate (201 records and the KAS login)",
-        lambda: status(_key_epoch(studio, 2, readers, sealed_again), 200),
-    )
-    once(
-        "DELETE /v1/subscriptions/{id} (primary)",
-        lambda: status(admin.browser.delete(f"/v1/subscriptions/{primary}"), 200),
-    )
-    return found
+    for removed in first[1 : 1 + TRIES]:
+        routes.once(
+            "DELETE /v1/subscriptions/{id} (first program)",
+            lambda i=removed: status(admin.browser.delete(f"/v1/subscriptions/{i}"), 200),
+        )
+        made, beyond = (_record(studio, FIRST, str(uuid7())) for _ in range(2))
+        routes.once(
+            "PUT /v1/subscriptions/{id} (creates, first program)",
+            lambda r=made: status(_put(admin, r, 0, org_id=studio.org), 200),
+        )
+        routes.once(
+            "PUT /v1/subscriptions/{id} (beyond the limit, first program)",
+            lambda r=beyond: _full(_put(admin, r, 0, org_id=studio.org), "first"),
+        )
 
 
-def test_the_routes_by_id_answer_within_100_ms_with_201_program_records(
+def _rotations(studio: Studio, routes: Routes) -> None:
+    """`ROTATIONS` rotations of the organization's key over every record it can hold, each one a request of its own."""
+    readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
+    for epoch in range(2, 2 + ROTATIONS):
+        held = studio.rows("SELECT id::text, version, kind FROM hub.credential WHERE owner_id = %s", studio.org)
+        assert len(held) == 2 * FURTHER + COMPANY + 2  # the primary record and the KAS login beside them
+        sealed_again = [_record(studio, kind, record_id, version + 1, epoch) for record_id, version, kind in held]
+        routes.once(
+            f"POST /v1/orgs/{{org}}/credentials/rotate ({len(held)} records)",
+            lambda e=epoch, r=sealed_again: status(_key_epoch(studio, e, readers, r), 200),
+        )
+
+
+def _transfers(studio: Studio, routes: Routes, first: list[str]) -> None:
+    """A transfer to the organization while the second program is full: refused at the first program's limit, started
+    and moved with one place left; a move takes that place, so the next one needs a removal."""
+    admin = studio.scene.admin
+    for removed in first[1 + TRIES : 1 + 2 * TRIES]:
+        mine = _mine(studio)
+        started = "POST /v1/orgs/{org}/subscription-transfers"
+        routes.once(f"{started} (beyond the limit)", lambda m=mine: _full(_start(studio, m)[1], "first"))
+        status(admin.browser.delete(f"/v1/subscriptions/{removed}"), 200)
+        jobs: list[str] = []
+
+        def start(record_id: str = mine, found: list[str] = jobs) -> None:
+            job, answer = _start(studio, record_id)
+            status(answer, 200)
+            found.append(job)
+
+        routes.once(started, start)
+        routes.once(
+            "PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}",
+            lambda j=jobs[0], m=mine: status(_moved(studio, j, m), 200),
+        )
+
+
+def test_the_routes_answer_within_100_ms_while_both_programs_are_full(
     desk: Any, owner: Any, migrated_db: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert FURTHER == MAX_SUBSCRIPTIONS
+    assert (FURTHER, COMPANY) == (MAX_SUBSCRIPTIONS, MAX_GITHUB_RECORDS)
     studio = _studio(desk)
     primary = _primary(studio)
     kas._stored(studio)
-    with statement_budget.fixture_setup("201 records"):
-        ids = _further(studio)
+    with statement_budget.fixture_setup("422 records"):
+        second, first = _further(studio, KIND, FURTHER), _further(studio, FIRST, FURTHER)
+        _further(studio, "github", COMPANY)
         _volume(studio, owner, migrated_db, primary)
-    at_hub = timing.Timings()
-    monkeypatch.setattr(timing, "TIMINGS", at_hub)
-    hub = AtHub(desk, monkeypatch)
-    figures = {
-        **_reads(studio, hub, primary, ids[0]),
-        **_writes(studio, hub, primary, ids),
-        **_changes(studio, hub, primary, ids),
-    }
-    statements = sorted(at_hub.snapshot().statements, key=lambda item: -item.largest)
-    for item in statements[:6]:
-        print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count} {item.owner}: {item.shape.text[:150]}")
-    report(figures)
-    assert all(seconds < BOUND for seconds in figures.values()), figures
-    assert statements
-    assert all(item.largest < BOUND for item in statements)
+    routes = Routes(desk, monkeypatch)
+    _reads(studio, routes, {"primary": primary, "second program": second[0], "first program": first[0]})
+    _writes(studio, routes, primary, second[0])
+    _changes(studio, routes, second, first)
+    _rotations(studio, routes)
+    _transfers(studio, routes, first)
+    routes.once(
+        "DELETE /v1/subscriptions/{id} (primary)",
+        lambda: status(studio.scene.admin.browser.delete(f"/v1/subscriptions/{primary}"), 200),
+    )
+    routes.check()
