@@ -5,9 +5,8 @@
 launcher accepts each and refuses each change of it. This test rebuilds the vectors with the hub's code and compares
 them with the committed file, and checks that the hub's contract admits each order of a known kind, so a change of the
 hub's signing or of the contract that the launcher does not follow fails here. The vector `start_with_address` names the
-image's address, which this revision's contract does not have: the hub's contract refuses it and the launcher refuses it
-`schema` (`orders_test.go`); pull request #2231 (ML-05 part 2) adds the address to the contract and the launcher
-together. `python3 -I tests/platform/launcher/test_order_vectors.py` writes the file anew.
+image's address (`$defs/start_image`, ML-05 from #2231): the hub's contract admits it and the launcher accepts it with
+that address (`orders_test.go`). `python3 -I tests/platform/launcher/test_order_vectors.py` writes the file anew.
 
 The launcher's other copies of what the hub defines are tied to the hub's definitions here as well: the signed texts of
 a request and an answer with their labels, time window, nonce size and largest body (`agent_core.signing`); the report

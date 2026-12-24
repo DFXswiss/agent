@@ -87,7 +87,9 @@ PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json"
 # (`.github/workflows/ci-*.yml`, under the names the owner gave); the owner's order of 11 December to cut the runs
 # per head made the six cancellers one workflow with one run per push (ADR-957; the six files were deleted, and their
 # names return as the called links of one chain, ADR-957, addendum "One canceller row", whose files the CI workflow
-# table `docs/ci-workflows.md` links one by one). These files may change; the rest of the legacy side stays untouched.
+# table `docs/ci-workflows.md` links one by one). The workflow that runs every heavy suite, the legacy one too, and
+# enters the results came new as well (`.github/workflows/heavy-results.yml`), with a row in that table. These files may
+# change; the rest of the legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
         ".github/workflows/ci-after-review-1.yml",
@@ -99,6 +101,7 @@ ORDERED_CI_FILES = frozenset(
         ".github/workflows/ci-cancel-platform-web-e2e.yml",
         ".github/workflows/ci-cancel-platform-web.yml",
         ".github/workflows/ci-cancel-test.yml",
+        ".github/workflows/heavy-results.yml",
         "docs/ci-workflows.md",
         "tests/test_pr_lifecycle.py",
         ".github/a38.json",

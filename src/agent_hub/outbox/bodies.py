@@ -832,6 +832,25 @@ class VmQueue(Strict):
     entries: list[VmQueueEntry] = Field(max_length=100)
 
 
+class VmAssignmentCheck(Strict):
+    """The check a CI VM carries (`contracts/outbox/objects.json#/$defs/vm_assignment_check`): the runner's opaque
+    check ID, the check's name and the head commit when the controller named it."""
+
+    check_id: Annotated[str, StringConstraints(pattern=r"^ck-[0-9a-f]{12}$")]
+    check: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
+    sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")] | None = None
+
+
+class VmAssignment(Strict):
+    """What a work VM is assigned to (`contracts/outbox/objects.json#/$defs/vm_assignment`): its role (the scope the
+    runner's own code set), its work image, whether a job runs in it now and, for a CI VM, its check."""
+
+    role: Literal["task", "session", "run", "ci", "browser", "login"]
+    executing: bool
+    image: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:+-]{0,99}$")] | None = None
+    ci: VmAssignmentCheck | None = None
+
+
 REAL_DECIMALS = 6
 REAL_SAMPLE_FIELDS = (
     "cpu_ratio",
@@ -970,6 +989,8 @@ class MetricSample(Strict):
     """Device samples only (VM-QUEUE): the device's VM start queue."""
     purpose: Literal["work", "test_run", "ci"] | None = None
     """Work VM samples only (ADR-1836): what the work VM is for, by the scope the runner's own executors set."""
+    assignment: VmAssignment | None = None
+    """Work VM samples only (contracts/changes/FLEET-ASSIGNMENT.md): what the work VM is assigned to now."""
 
     @field_validator(*REAL_SAMPLE_FIELDS)
     @classmethod
@@ -1045,7 +1066,17 @@ class MetricSample(Strict):
             raise ValueError("only a device sample carries the VM start queue")
         if self.purpose is not None and self.entity_kind != "workvm":
             raise ValueError("only a work VM sample names its purpose")
+        self._assignment_fits()
         return self
+
+    def _assignment_fits(self) -> None:
+        """FLEET-ASSIGNMENT: only a work VM sample names an assignment, and only a CI VM's names a check."""
+        if self.assignment is None:
+            return
+        if self.entity_kind != "workvm":
+            raise ValueError("only a work VM sample names its assignment")
+        if self.assignment.ci is not None and self.assignment.role != "ci":
+            raise ValueError("only the VM of a CI check names a check")
 
 
 class MetricsBody(Strict):

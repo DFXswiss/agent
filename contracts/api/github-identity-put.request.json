@@ -16,7 +16,7 @@
     },
     "key": {
       "type": "object",
-      "description": "company records only (owner an organization): the new epoch of the organization's credential key (current + 1) created for this write and its wraps for every reader device (active member devices assigned to a workgroup of the organization); admins seal each version under a fresh key and cannot read it back (ADR-078 section 1, key model KM-35)",
+      "description": "company records only (owner an organization): the new epoch of the organization's credential key (current + 1) created for this write and its wraps for every reader device (active member devices assigned to a workgroup of the organization); admins seal each version under a fresh key and cannot read it back (ADR-078 section 1, key model KM-35). The new epoch seals no other record of the organization again, so while the organization holds its kas record whose author (an admin or an admin's agent) is no reader of the organization's key any more, the write is 409 conflict with reason org_rotate_first and nothing is stored: an admin who stays rotates the key first (POST /v1/orgs/{org}/credentials/rotate, ADR-418 as amended on 2026-12-23)",
       "properties": {
         "epoch": {
           "$ref": "../common.json#/$defs/epoch"

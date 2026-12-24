@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by ADR-1821 (contracts/changes/ADR-1821.md): the release approvals of DFXswiss/agent, two of which with distinct approval keys order the merge of the release pull request staging -> main (03-api.md section 4.5).",
+  "description": "Endpoints added by ADR-1821 (contracts/changes/ADR-1821.md): the release approvals of DFXswiss/agent, one of which with an allowlisted approval key orders the merge of the release pull request staging -> main (03-api.md section 4.5).",
   "rights": [
     "wg:read",
     "wg:write"

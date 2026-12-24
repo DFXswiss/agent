@@ -45,6 +45,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - The check `credential_org_check` of `hub.credential` admits `claude_subscription` next to `github` for an organization's record.
   *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"): the migration `20261221215857_org_program_subscription` widens it further to at most one primary `openai_subscription` record of the organization; the rule "never primary" below holds for its `claude_subscription` records.*
   *Amended 2026-12-24 by ADR-1882 (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): the migration `20261224093007_org_program_subscriptions` admits further `openai_subscription` records of the organization, never primary like its `claude_subscription` records; no route creates one.*
+  *Amended 2026-12-23 (owner decision on the KAS login, below): the migration `20261224120548_org_kas` admits one primary `kas` record of the organization as well.*
 - An organization's subscription is never primary and has the same body, the same API objects and the same mirrors (`hub.subscription_use`, `hub.subscription_quota`, the usage and history rows keyed by the record ID) as a user's further subscription.
 - The record keeps its ID when it moves to the organization, so every reading, limit, usage row and history entry of it stays attached.
 - `hub.subscription_transfer` keeps a transfer job: the organization, the starting admin, the direction (`to_org` or `to_user`), its filter as text, its state and times.
@@ -64,6 +65,12 @@ Their only readers are the organization's devices; an admin wraps each epoch but
   its signature verifies under the key that log names for the author, and its epoch is an epoch of `OCK` the hub holds; else it is `unverifiable`.
   A member that is no admin, a removed or demoted admin, a revoked agent, a device outside the organization's workgroups or decertified, and an admin of another organization write nothing that verifies.
   Like the stored wraps of the admins, the verdict does not read the switch `org_subscriptions`.
+  *Amended 2026-12-23 ([ADR-418](418-subscription-mailboxes-from-kas.md), "The author of the organization's record: a former reader"):* the hub keeps no stored verdict for the organization's `kas` record (a verdict places sessions on subscriptions, and no session uses it); it shares the readers of `OCK`, the right and the `404` rule of this section, and the clients verify its author.
+  The clients open it also when its author was an admin of the organization (or an admin's agent that is not revoked, never a device) in an earlier state of the verified log and left, but only under the newest epoch of `OCK` the client holds.
+  So the remaining admins read it and the all-or-nothing rotation is not blocked by the record's author, and nothing a former admin signs under an older epoch after the rotation opens.
+  This holds only while the remaining admins hold the current epoch, which they lose when the admin who made that epoch leaves (see "Open questions").
+  Before the rotation, and for a client that has not received the newest epoch yet, the former admin's signature under the epoch it still holds is accepted (`rotation_due` marks it).
+  Every other record of the organization keeps the rule of the current readers.
   *Fixed 2026-12-22:* the verdict looked for the readers only in the organizations the owner is a member of; an organization is a member of none, so every record of an organization was `unverifiable` and no session was placed on it.
 - **Platform devices**: `OCK` is never sealed for the platform key (amended after the review after the merge of #1913): a platform device holds it only as a device reader, that is while it is assigned to a workgroup of the organization (KM-35), like every other device.
   (Superseded on 2026-12-21: a device is a reader only while a valid central certificate names it, section 6 "Amended 2026-12-21"; a platform runner device never.)
@@ -305,7 +312,46 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
 - The owner decided on 2026-12-21 for option A: every admin of DFX may also read the company GitHub records sealed under DFX's credential key.
 - So the organization's `cred` scope stays one key for its company records and its subscriptions; no scope of its own for subscriptions.
 
+## Owner decision of 2026-12-23 on the KAS login (answers the open question)
+
+The open question of this ADR - whether the KAS login of the mail provider (`credentials set-kas`, until then a record of a user) moves to the organization too - is answered **yes**; the recommendation "not now" is replaced.
+The owner decided on 2026-12-23:
+
+- An active admin of an organization has access to everything of that organization, the KAS login of the mail provider included, without a grant per person.
+- The KAS login is a login of the company, not of a person: an organization is the only owner of a `kas` record.
+
+What follows (the details in [ADR-418](418-subscription-mailboxes-from-kas.md), section "Amendment of 2026-12-23"):
+
+- An organization owns at most one `kas` record, its primary record of the kind, sealed under `OCK` with the readers, the right `org:admin` and the `404` rule of this ADR; the migration `20261224120548_org_kas` widens `credential_org_check` for it.
+  The hub keeps no stored verdict for it (section 2's verdict places sessions on subscriptions, and no session uses the `kas` record); the clients, the tool and the web, verify its author with the rule of a former reader of ADR-418.
+  No device reads it: the device routes serve an organization only its records of `records.ORG_PRIMARY_KINDS`.
+- Every active admin stores, replaces, reads and removes it (`/v1/orgs/{org}/kas`); the password is shown only to the person's own identity, and each reveal is audited without the value (`credential.reveal`).
+- A user's `kas` record from before moves to the organization without the password being typed again (`POST /v1/orgs/{org}/kas/move`, one statement); until it is moved it stays readable, deletable and rotated with the user's `CK`.
+- The rotation of `OCK` (section 2) seals the organization's `kas` record again with every other record, all or nothing: `GET /v1/orgs/{org}/subscriptions` lists it among `program_records`, and `POST /v1/orgs/{org}/credentials/rotate` takes one record more.
+  A `kas` record whose author left the organization still opens for the remaining admins under the newest epoch (the rule of a former admin, ADR-418), so it does not block the rotation of an updated tool; a tool from before blocks on it, so `org_kas` is switched on only after the tools are updated.
+  That holds only while the current epoch of `OCK` was made by an admin who stays.
+  When the admin who left also made that epoch (in a new organization the admin's first `set-kas` makes epoch 1), the remaining admins hold no key of it (`org_key_missing`) and cannot rotate (see "Open questions").
+  A company GitHub record makes a new epoch of `OCK` with its own write (section 2 above: "unlike a company GitHub record") and seals no other record again, which would leave such a `kas` record under an epoch below the newest one.
+  So while the `kas` record's author is no reader of `OCK` any more, the hub refuses that write with `409 conflict` `org_rotate_first` and stores nothing, and an admin who stays rotates first (ADR-418, "The author of the organization's record: a former reader").
+- Never to a session (the owner's order of 2026-12-23): an admin's agent is a reader of `OCK` (section 2), so the key cannot keep the KAS login from the hosted orchestrator or a session's agent; the hub's routes do, and such an agent never receives the sealed record.
+  Every route of `/v1/orgs/{org}/kas` answers an agent paired to a session (`agents.scope.session_paired`), after the `404` rule, `403 forbidden` `human_only`; `GET /v1/orgs/{org}/subscriptions` leaves the `kas` item out of `program_records` for it.
+  Its rotation of `OCK` is `403 forbidden` `human_only` while the organization holds its `kas` record, since a rotation must carry every record; without one it rotates as before (ADR-418, "Never to a session").
+- Behind the switch `org_kas` (`src/agent_hub/features.json`), which works together with `org_subscriptions`; the key rule needs no switch, as in section 2.
+
 ## Open questions for the owner
 
-- Whether the KAS login of the mail provider (`credentials set-kas`, a record of a user) should move to the organization too.
-  Recommendation: not now; an admin can set a subscription's own mailbox directly, and the KAS login stays with its user.
+The KAS login is answered above.
+Found on 2026-12-23 (#2192, Review 2), open:
+
+- **The admin who made an epoch of `OCK` leaves**:
+  a wrap of the organization's `cred` scope counts only while its signer is a reader or an active admin now (`check_cred_wrap`, `may_wrap_cred`; vector `cred_org_removed_admin_is_no_wrapper`, KM-35).
+  For `org` and `wg` scopes the log keeps a former holder's wraps valid (`log.epoch_holders`), but the epochs of `OCK` are no entries of the log, so there is no such rule for it.
+  The admin who makes an epoch (`org-rotate`, or the first epoch of a transfer or a KAS login) signs every wrap of it; when that admin is removed or demoted, every reader's wrap of that epoch - the remaining admins' and the devices' - is refused, and records under it, subscriptions and the KAS login alike, open for nobody.
+  The remaining admins then hold no key of the current epoch, at most an older one, and no catch-up helps (the stored wraps exist, signed by the former admin); the rotation cannot start (it must open every record first).
+  `credentials show-kas`, `reveal-kas`, `set-kas`, `move-kas`, `subscriptions mailbox --from-kas` and `subscriptions org-rotate` answer `org_key_missing`: an epoch of a record or of the hub above every held one, after the wraps are read once more (`agent_platform.orgsubs`).
+  `subscriptions org` lists such a subscription as `unverifiable` `org_key_missing`.
+  Shown by `tests/platform/tool/test_org_kas.py::test_the_remaining_admins_lose_the_key_when_the_admin_who_made_its_epoch_leaves` (no epoch left) and `::test_a_remaining_admin_without_the_current_epoch_gets_org_key_missing_everywhere` (an older epoch left).
+- There is no working path for the remaining admins with today's tools: they would have to delete every record of the organization and make a new epoch, which `org-rotate` refuses without a key of the current one.
+  Until the owner decides, the safe order is: an admin who stays runs `agent-platform subscriptions org-rotate --org <org>` before the admin who made the current epoch is removed or demoted, so that the new epoch is made and wrapped by an admin who stays (a rotation by the admin who leaves would sign the new epoch with that admin's key again).
+  The symptom of the wrong order is `org_key_missing` for every remaining admin; the tool's hint for it (`errors.NEXT_FOR_REASON`) and the web's text `credentials.orgkas.key-missing` name this case.
+- Options for the decision: a rule for `cred` wraps like `epoch_holders` (accept the wrap of a former admin for an epoch it was a reader of, bounded like the rule of a former reader in ADR-418), or a recovery path that deletes the unreadable records and starts a new epoch; both change the key model (KM-35, the shared vectors) and are left to a change of their own.
