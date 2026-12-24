@@ -17,9 +17,11 @@ statement, together with the device's kind and class, and builds `decisions` fro
 - the fields of WP-00: `vm_size` `{cpus, memory_mib, disk_gib}` (the session-VM warm pool and the golden image; RAM and
   disk follow the cores in the table of the device's class, `agent_hub.vm_size`, and the field is left out for a device
   without a class or for cores its class does not offer), `idle` `{session_s, vm_s, workvm_s, workvm_keep_stopped_s,
-  browser_s, mac_s, mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`, `workvm` `{max_size}` (the
-  cores of the largest work VM), `context` `{interval_s, workspace_mib, transcript_mib, wait_s}`, `log_max_mib`,
-  `browser` `{live_max_kbps, search_url}` and `guest_operator_root`. A leaf without a stored value is left out, and so
+  browser_s, mac_s, mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`, `workvm` `{max_size,
+  max_size_by_person}` (the cores of the largest work VM, and whether a person set them for this one device, `_workvm`:
+  only such a value holds a test VM, ADR-2054 as corrected on 2026-12-24), `context` `{interval_s,
+  workspace_mib, transcript_mib, wait_s}`, `log_max_mib`, `browser` `{live_max_kbps, search_url}` and
+  `guest_operator_root`. A leaf without a stored value is left out, and so
   is a group without any leaf: the device then refuses the work that needs it with `decision_missing <field>` and
   applies no default of its own (`agent_runner.decisions`).
 
@@ -205,12 +207,14 @@ def _search_url(value: str) -> bool:
 @dataclass(frozen=True)
 class DecisionRequest:
     """What a provider of a field of `decisions` may use: the device state's request, the stored values of the device
-    (the most specific with a value, by leaf), its kind and its class (None: no class)."""
+    (the most specific with a value, by leaf), its kind, its class (None: no class) and the leaves whose value is an
+    override of this one device (`own`: a person set it, never a platform or kind default)."""
 
     state: StateRequest
     stored: Mapping[str, object]
     kind: str
     vm_class: str | None
+    own: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -276,9 +280,23 @@ def _vm_size(request: DecisionRequest) -> object:
     }
 
 
+_stored_workvm = _group("workvm")
+
+
+def _workvm(request: DecisionRequest) -> object:
+    """`workvm`: its stored leaves and `max_size_by_person`, computed and never stored: whether `max_size` is an
+    override of this one device, which only a person sets (`set_value`). The device holds the test VM of a `test.run`
+    to `max_size` only then; the default holds the other VMs alone (ADR-2054 as corrected on 2026-12-24)."""
+    leaves = _stored_workvm(request)
+    if not isinstance(leaves, dict):
+        return OMIT
+    return {**leaves, "max_size_by_person": "workvm.max_size" in request.own}
+
+
 FIELDS: Mapping[str, Provider] = {
     "vm_size": _vm_size,
     **{name: _group(name) for name in GROUPS},
+    "workvm": _workvm,
     **{name: _scalar(name) for name in SCALARS},
 }
 """The fields of `decisions` of WP-00 (`<area>/decisions.py:FIELDS` of the area `device`)."""
@@ -321,6 +339,8 @@ def providers(point: ExtensionPoint) -> Mapping[str, Callable[..., Any]]:
     return current if current is not None else configure(point)
 
 
+DEVICE_RANK = 2
+"""The rank of an override of one device in `STORED_SQL` (1 a kind default, 0 the platform default)."""
 STORED_SQL = (
     f"SELECT d.kind, {vm_size.class_sql('d')}, COALESCE((SELECT jsonb_agg(jsonb_build_array(c.field, c.value, c.rank))"
     " FROM (SELECT o.field, o.value, 2 AS rank FROM hub.device_decision o WHERE o.device_id = d.id"
@@ -339,7 +359,8 @@ def compose(state: StateRequest) -> dict[str, Any]:
     if row is None:
         return {}
     rows = [(str(item[0]), item[1], int(item[2])) for item in cast(list[list[Any]], row[2])]
-    request = DecisionRequest(state=state, stored=resolve(rows), kind=str(row[0]), vm_class=row[1])
+    own = frozenset(resolve([item for item in rows if item[2] == DEVICE_RANK]))
+    request = DecisionRequest(state=state, stored=resolve(rows), kind=str(row[0]), vm_class=row[1], own=own)
     found: dict[str, Any] = {}
     for name, provide in providers(DECISION_FIELDS).items():
         value = provide(request)

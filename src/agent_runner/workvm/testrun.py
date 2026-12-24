@@ -4,9 +4,10 @@
 
 1. **Checks** (the operation fails, nothing ran): the requested cores (`cpus`, a size of the device class's table: 1,
    2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5, with RAM and disk from that row; a size name `size` or other cores are
-   `vm_size_invalid`, `agent_runner.vm_size`), credit on a platform device (`credit_exhausted`), the cores
-   cap of the one VM (`decisions.workvm.max_size`), a ready work image and boundary (`workvm_unavailable`); no number of
-   VMs per organization or owner - the run VM waits in the queue until the free resources admit it (ADR-075 addendum 2).
+   `vm_size_invalid`, `agent_runner.vm_size`), credit on a platform device (`credit_exhausted`), the largest
+   test VM the device physically has, or a person's limit of it (`Settings.run_max_cpus`), a
+   ready work image and boundary (`workvm_unavailable`); no number of VMs per organization or owner - the run VM waits
+   in the queue until the free resources admit it (ADR-075 addendum 2).
    Vault items of the run (`vault`, ADR-904 stage S1c) are asked from the hub before the run VM is obtained without
    being opened (`_vault_precheck`): a refusal fails the operation with its reason. They are opened only in the VM's
    turn, right before the job starts (`_open_vault`): the hub decides each use again then, so a revocation, the end
@@ -371,7 +372,7 @@ class TestRuns:
             vm_size.cpus(requested or vm_size.MIN_CPUS, None)
         else:
             # only a declaration may name the cores: they are known after the export, and `obtain` checks them again
-            await self.workvms.check_new(session, cpus=requested or vm_size.MIN_CPUS)
+            await self.workvms.check_new(session, cpus=requested or vm_size.MIN_CPUS, scope=RUN_SCOPE)
         # one export and registration per session at a time: two identical requests arriving together join
         async with self.locks.setdefault(session.id, asyncio.Lock()):
             await self.export(ctx.env, session, exported)
@@ -457,12 +458,13 @@ class TestRuns:
         try:
             need = await resources.declared(str(params["command"]), str(params.get("cwd", WORKSPACE)), read)
         except resources.DeclarationError as error:
-            raise OperationFailed(error.code, message=resources.printable(str(error))) from None
-        # the one-run test VM is sized as its scope `run`, set here by this executor, never by a caller: it keeps the
-        # sizes of the class table while the hub's cap names no such scope (ADR-1836), and is held to the cap like
-        # every work VM while it does (ADR-2054, `work_vm_one_core_all`): a larger cpus or declaration is
-        # `vm_size_invalid` before the run's VM starts; a placed run by every class's table (`any_class`, ADR-1776),
-        # the cap held alike
+            text = str(error)
+            if error.code == vm_size.CODE:  # a test VM: the sentence of the class table, not the one of a work VM
+                text = f"{vm_size.message(error.detail)} Resource declaration {error.path}:{error.line}."
+            raise OperationFailed(error.code, message=resources.printable(text)) from None
+        # the one-run test VM is sized as its scope `run`, set here by this executor, never by a caller: it takes the
+        # sizes of the class table, since the hub's cap of the work VMs names no such scope (ADR-1836; ADR-2054 as
+        # corrected on 2026-12-24); a placed run by every class's table (`any_class`, ADR-1776)
         choice = self.workvms.size_for(need, requested, scope=RUN_SCOPE, any_class=placed)
         if choice is None:  # no size named: the hub's default (a named number of cores always gives a choice)
             return cast(

@@ -108,11 +108,12 @@ The review does not change files.
   The number of CPU cores N is the only size input of a request for a VM; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Default = 1 core when no size is given ([KONZEPT E-84](docs/platform/KONZEPT.md#e-84) point 2): a VM request that names no size (no cores and no resource declaration) gets 1 core, for every guest; the hub names it, the device only applies it.
   The default of 1 core is the same for session, work, test, browser, subagent and pool VMs and CI runs.
-  A work VM, the test VM of `test.run` included, has exactly 1 core by [KONZEPT E-97](docs/platform/KONZEPT.md#e-97).
+  A work VM has exactly 1 core by [KONZEPT E-97](docs/platform/KONZEPT.md#e-97).
   Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding or fallback for a request; an invalid size is refused at once),
   never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
   A work VM has exactly 1 core while the hub says so ([KONZEPT E-97](docs/platform/KONZEPT.md#e-97), [ADR-2054](docs/platform/adr/2054-every-work-vm-has-one-core-test-run-included.md)).
-  Every work VM - task, session, subagent and browser VM and the test VM of `test.run` - has 1 core, and no larger work VM is offered anywhere.
+  Every work VM - task, session, subagent and browser VM - has 1 core, and no larger work VM is offered anywhere.
+  The test VM of `test.run` is no work VM of this rule and may have more cores: counting it in was a wrong reading of the owner's words, corrected on 2026-12-24.
   Never offer, document, declare or round to a larger work VM in a text, schema, example or error message: the work-VM offer is `work_vm` of `contracts/vm/packages.json`, and this rule does not touch the session VM of a workgroup, a CI VM or history.
   Never let a device decide the cap: the hub names it and refuses a larger work start while the switch `work_vm_one_core_all` is on.
 - **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): the hub does not delete, as a general rule.

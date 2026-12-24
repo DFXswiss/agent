@@ -751,6 +751,11 @@ def test_more_cores_than_the_device_gives_fail_loud() -> None:
     assert str(requested.value) == (
         f"It needs 12 CPU / 24 GiB, more than this device gives one work VM. {vm_size.WORK_SENTENCE}"
     )
+    with pytest.raises(TooLarge) as tested:
+        choose(None, 12, max_cpus=8, test_vm=True)
+    assert str(tested.value) == (
+        "It needs 12 CPU / 24 GiB, more than this device gives one test VM: at most 8 CPU cores."
+    )
     assert choose(None, 8, max_cpus=8) is not None
 
 

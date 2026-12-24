@@ -74,8 +74,10 @@ from agent_runner.vm.capacity import (
     Usage,
     allocated_bytes,
     compute,
+    host_reserve_mib,
     measured_used_mib,
     physical_memory_mib,
+    vm_footprint_mib,
 )
 from agent_runner.vm.lima import LimaError, blocking
 from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
@@ -1243,6 +1245,23 @@ async def room_mib(db: Any, config: Any, device_admission: admission.Admission, 
     return found.balance_mib - device_admission.pending()
 
 
+def run_max_cpus(config: Any) -> int:
+    """The cores of the largest test VM of a `test.run` on this device (ADR-2054 as corrected on 2026-12-24): the
+    largest size of the table of its class whose cores the machine physically has and whose RAM fits beside the host's
+    base need, at least the smallest size; less only where a person limited this one device
+    (`Config.workvm_run_limit`), never for the hub's default. What is free now is the admission's (`WorkVms._fits`)."""
+    cores = os.cpu_count() or 1
+    room = int(physical_memory_mib()) - host_reserve_mib(config.memory_reserve_mib)
+    fitting = [
+        cpus
+        for cpus in vm_size.offered(config.vm_class)
+        if cpus <= cores and vm_footprint_mib(vm_size.memory_mib(cpus, config.vm_class)) <= room
+    ]
+    physical = max(fitting, default=vm_size.MIN_CPUS)
+    limit = config.workvm_run_limit
+    return physical if limit is None else min(physical, limit)
+
+
 def workvms_for(context: Any) -> WorkVms | None:
     """The daemon's work VMs; None on a device without slots or before enrollment."""
     found = existing(context)
@@ -1283,6 +1302,7 @@ def workvms_for(context: Any) -> WorkVms | None:
     settings = Settings(
         slots=count,
         max_cpus=config.workvm_max_cpus,
+        run_max_cpus=run_max_cpus(config),
         idle_seconds=config.workvm_idle_seconds,
         queue_seconds=config.workvm_queue_seconds,
         ssh_port_base=config.workvm_ssh_port_base,

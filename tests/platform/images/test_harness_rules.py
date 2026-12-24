@@ -187,16 +187,15 @@ MANDATORY = [
     "this is the platform's controlled interface",
     "`workvm_exec` and `workvm_browse` obtain a work VM automatically when you have none.",
     # ADR-2054 (owner decision of 2026-12-22, which replaced the sizes of ADR-390 and ADR-1085 for work VMs): a work VM
-    # has exactly 1 core and no larger one is offered, the test VM of test.run included
+    # has exactly 1 core and no larger one is offered; the test VM of test.run is none (corrected on 2026-12-24)
     "4. A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk, and no larger work VM is offered",
     "grössere arbeits vm dürfen gar nicht angeboten werden",
-    "browser and the test VM of `test.run`.",
-    "Name no size: `cpus`, when you name it, is 1, and any other value or an old size name",
+    "The test VM of `test.run` is no work VM and may have more cores",
+    "For a work VM name no size: `cpus`, when you name it, is 1, and any other value or an old size name",
     "is refused at once with `vm_size_invalid`.",
     "`agent-resources: cpus=1`; while the platform caps work VMs, one above 1 core is refused with its file and line",
     "One above the limit of the device is refused first, by that limit, also where the platform caps work VMs",
     "The context of your session names the cap in a line `Work VM size: ...`, and which requests it holds.",
-    "A test that cannot run on 1 core and 2 GiB of RAM is an open decision of the owner",
     "type `workvm.request` only with `scope` `session` when you are",
     "a subagent that needs its own VM",
     "The work VM is temporary",
@@ -215,7 +214,9 @@ MANDATORY = [
     "Every test of a public or a private repository runs there, a single targeted test as well",
     "may be refused with `params_invalid` naming `test.run`",
     "The run tests your workspace as it is, uncommitted edits included.",
-    "Its test VM has exactly 1 core like every work VM",
+    # the owner's rule of 2026-12-24: 1 core by default, more only by an explicit number, never rounded
+    "Its test VM has exactly 1 core unless you name `cpus` (1, 2, 4, 8, 12 or 16",
+    "the platform never chooses more on its own and never rounds",
     "A larger work VM from before the rule starts no new job",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"
     " the work VM",
@@ -466,7 +467,7 @@ FORBIDDEN = [
     "lint and formatting while you work",
     "Every script you write that runs in a work VM or a test run",
     '"cpus": 4, "command": "bash scripts/ci.sh"',
-    # ADR-2054: no example sizes a test VM of test.run above the one core every work VM may have
+    # no example sizes a test VM above the default of 1 core (sessions copy the examples)
     '"kind": "unit", "cpus": 4',
     # ADR-2054 (owner decision of 2026-12-22): no larger work VM is offered anywhere
     "1, 2, 4, 8 or 12",
@@ -894,7 +895,9 @@ def test_the_vm_sizes_are_those_of_the_catalogue(text: str) -> None:
     flat = " ".join(text.split())
     assert listed not in flat
     assert "A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk" in flat
-    assert flat.count("exactly 1 core") >= 3
+    assert "exactly 1 core" in flat
+    sizes = sorted({size["cpus"] for found in catalogue["classes"].values() for size in found["sizes"]})
+    assert f"name `cpus` ({', '.join(map(str, sizes[:-1]))} or {sizes[-1]}," in flat  # the test VM of test.run
 
 
 def test_the_guide_of_the_agent_tool_says_the_same() -> None:

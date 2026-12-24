@@ -2679,9 +2679,14 @@ measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.
-A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM, the test VM of a test run included, has
-exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97); a record keeps the size its
-VM really had, also one from before that rule.
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM has
+exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97).
+The test VM of a test run may have more: counting it in was a wrong reading of the owner's words, corrected on
+2026-12-24.
+A test run without a named number always gets exactly 1 core; it gets more only by an explicit number, in the request
+(`cpus`) or in the repository's resource declaration of the command (`agent-resources`).
+The platform never chooses more on its own, never rounds and never falls back to another number.
+A record keeps the size its VM really had, also one from before that rule.
 A run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
 one written before keeps its old size name (`standard`, `large`, `xlarge`) as history, its `cpus`/`memory_mib` from
 the hub's `sizes`.

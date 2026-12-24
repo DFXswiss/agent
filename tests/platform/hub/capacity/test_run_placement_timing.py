@@ -26,11 +26,7 @@ Measured, `TRIES` calls each, at the hub (`HubTime`):
 - `device state, caller` and `device state, target`: `GET /v1/device/state` with the section `run_placements`;
 - `occupancy counted, before` and `occupancy counted, after`: the work units of every device of the workgroup
   (`agent_hub.scheduler.occupancy.counts` under the placement lock, which every placement path reads), once with the
-  statement of the base without the branch of running placed runs and once with it;
-- `run above the cap, not started` and `run above the cap, started and ended`: the poll of a run of two cores while
-  `work_vm_one_core_all` is on (ADR-2054; the suite's hub runs with it off, so `starts.dispatch` is called with every
-  switch on, timed from the start of its transaction to its end, `_capped`): a waiting ticket is refused with the
-  rule, a run whose attempt started and ended goes on to its outcome.
+  statement of the base without the branch of running placed runs and once with it.
 
 The estate also holds `RUNNING` running and `ENDED` ended attempts of earlier placed runs, so every call above runs
 with them.
@@ -451,48 +447,6 @@ def _measure(
     )
     assert set(answers["run admission, ineligible"]) == {"ineligible"}, answers
     _occupancy(desk, figures=figures, answers=answers)
-    _capped(desk, figures=figures, answers=answers, mains=mains, operations=operations)
-
-
-def _capped(
-    desk: Desk,
-    *,
-    figures: dict[str, list[float]],
-    answers: dict[str, list[str]],
-    mains: list[str],
-    operations: dict[str, str],
-) -> None:
-    """The one-core rule of ADR-2054 meeting a run of two cores (module docstring): the open tickets that waited
-    `busy` (no attempt) are refused, the runs of the report phase (started and ended) go on to their outcome."""
-    from agent_hub.capacity import starts  # noqa: PLC0415
-    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
-    from tests.platform import feature_switches  # noqa: PLC0415
-
-    hub, caller = desk.hub, desk.scene.device.id
-    every = feature_switches.without()
-    for name, first, ticket in (
-        ("run above the cap, not started", 2 * TRIES, 3000),
-        ("run above the cap, started and ended", 4 * TRIES, 5000),
-    ):
-        figures[name], answers[name] = [], []
-        for index in range(TRIES):
-            session = mains[first + index]
-            request = starts.Request(
-                session_id=UUID(session),
-                ticket=f"{ticket + index:016x}",
-                cpus=2,
-                kind="run",
-                action="poll",
-                operation_id=UUID(operations[session]),
-                declared=None,
-            )
-            started = time.perf_counter()
-            with hub.pool.connection() as connection, connection.transaction():
-                found = starts.dispatch(
-                    connection, UUID(caller), request, hub.clock(), 90, effects=Effects(), switches=every
-                )
-            figures[name].append(time.perf_counter() - started)
-            answers[name].append(str(found.get("reason") or found.get("placement_state")))
 
 
 _GONE = {

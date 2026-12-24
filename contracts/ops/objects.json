@@ -1954,8 +1954,8 @@
           "maximum": 86400
         },
         "cpus": {
-          "$ref": "../common.json#/$defs/work_vm_cpus",
-          "description": "optional and, when named, 1: the test VM of a run is a work VM of exactly 1 core (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); any other cpus and a request that names size are vm_size_invalid before any other check; a resource declaration of command above 1 core is vm_size_invalid while the hub caps the scope run"
+          "$ref": "../common.json#/$defs/vm_cpus",
+          "description": "optional: the cores of the run's test VM, a size of the class table of the device it runs on (default: 1 core, or what the resource declaration of command names); the test VM is no work VM of the one-core rule (counted in by a wrong reading of the owner's words, corrected on 2026-12-24, KONZEPT E-97, ADR-2054); any other cpus and a request that names size are vm_size_invalid before any other check"
         },
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"
