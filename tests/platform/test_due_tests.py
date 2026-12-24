@@ -4,6 +4,7 @@ and enters its row. The commands of these tests are real processes in a small re
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import importlib.util
 import io
 import json
@@ -150,7 +151,7 @@ def test_a_run_without_a_result_keeps_its_row(
 def test_a_run_that_cannot_start_here_is_named_and_the_next_one_runs(
     repository: Repository, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    repository.definition["kinds"][0]["needs"] = ["A_SERVER"]
+    repository.definition["kinds"][0]["needs"] = ["bash", "web/tests/", "A_SERVER"]
     repository.definition["kinds"][2]["commands"] = ["no-such-program {paths}"]
     repository.save()
     monkeypatch.delenv("A_SERVER", raising=False)
@@ -162,6 +163,22 @@ def test_a_run_that_cannot_start_here_is_named_and_the_next_one_runs(
     assert f"{PAGES}: no result, a program is missing here (exit code 127): cd web && no-such-program" in err
     monkeypatch.setenv("A_SERVER", "here")
     assert call(repository, "run", ONE) == 0
+    # a check without a report would be entered red for a program or a package that is not there
+    for need, why in (("web/node_modules/", "is not installed"), ("no-such-program", "the program no-such-program is")):
+        repository.definition["kinds"][3]["needs"] = [need]
+        repository.rows[MERGE] = "0,0,,"
+        repository.save()
+        assert call(repository, "run", MERGE) == 2
+        assert f"{MERGE}: no result, " in (err := capfd.readouterr().err)
+        assert why in err
+        assert MERGE not in rows(repository)
+
+
+def test_the_options_of_the_caller_reach_no_run(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Such an option could leave a case out of both the list and the run."""
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--no-such-option")
+    assert call(repository, "run", ONE) == 0
+    assert rows(repository)[ONE].result == "pass"
 
 
 def test_a_command_that_wrote_no_report_gives_no_result(
@@ -234,7 +251,8 @@ def test_two_runs_that_share_something_wait_for_each_other(repository: Repositor
     repository.definition["kinds"][3]["alone"] = "one address"
     repository.save()
     second = threading.Thread(target=call, args=(repository, "run", MERGE))
-    with open(repository.out / "heavy-run-platform-web-e2e.lock", "a", encoding="utf-8") as lock:
+    name = f"heavy-run-{hashlib.sha256(b'one address').hexdigest()[:16]}.lock"
+    with open(repository.out / name, "a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         second.start()
         second.join(0.5)
@@ -264,6 +282,19 @@ def test_a_red_line_is_entered_and_named(repository: Repository, capfd: pytest.C
     repository.save()
     assert call(repository, "enter", stdin=line) == 1
     assert rows(repository)[MERGE].result == "fail"
+
+
+def test_a_line_older_than_the_row_is_not_reported_as_entered(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    assert call(repository, "run", MERGE) == 0
+    line = capfd.readouterr().out
+    newer = f"{datetime.now(UTC) + timedelta(minutes=1):%Y-%m-%dT%H:%M:%SZ}"
+    repository.rows[MERGE] = f"{newer},1.000,4,fail"
+    repository.save()
+    assert call(repository, "enter", stdin=line) == 1
+    assert f"{MERGE}: pass, not entered: the row of {newer} (fail) stays" in capfd.readouterr().err
+    assert rows(repository)[MERGE].last_run == newer
 
 
 @pytest.mark.parametrize(

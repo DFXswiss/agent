@@ -16,8 +16,8 @@ central file touches no run; it is named as a hint.
 
 `run` starts one run with its own commands, in a directory of its own that is removed at the end, and needs no other
 run. It lists the cases of the run first, so a case that did not run is noticed. What the suite's workflow installs has
-to be there (`suites`); a run whose `needs` are not in the environment is refused before it starts. Two runs of a kind
-with `alone` wait for each other on one machine. The result comes from the reports alone; a run whose commands failed
+to be there (`suites`); a run whose `needs` are not here is refused before it starts. Two runs with the same `alone`
+wait for each other on one machine. The result comes from the reports alone; a run whose commands failed
 although every test passed has failed. A run without a result (a program that is missing, a file that did not load, a
 test that was left out) is named and leaves its row as it is.
 
@@ -40,6 +40,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -190,8 +191,8 @@ def listing(discovery: str, command: str, out: Path) -> tuple[str, Path]:
 def shell(command: str, root: Path) -> int:
     """The exit code of a command of the definition, its output on standard error."""
     print(f"+ {command}", file=sys.stderr, flush=True)
-    # a cache in the checkout would be shared with the other runs
-    env = {**os.environ, "PYTEST_ADDOPTS": f"{os.environ.get('PYTEST_ADDOPTS', '')} -p no:cacheprovider".strip()}
+    # a cache in the checkout would be shared with the other runs, and options of the caller could leave tests out
+    env = {**os.environ, "PYTEST_ADDOPTS": "-p no:cacheprovider"}
     code = subprocess.run(["bash", "-c", command], cwd=root, env=env, check=False, stdout=sys.stderr).returncode
     if code in NOT_STARTED:
         raise NoResult(f"a program is missing here (exit code {code}): {command}")
@@ -200,11 +201,11 @@ def shell(command: str, root: Path) -> int:
 
 @contextlib.contextmanager
 def alone(kind: Any) -> Iterator[None]:
-    """Wait for the other runs of the kind on this machine, when the definition says that they share something."""
+    """Wait for the runs on this machine that share the same thing by the definition."""
     if not kind.alone:
         yield
         return
-    name = re.sub(r"\W+", "-", kind.suite)
+    name = hashlib.sha256(kind.alone.encode()).hexdigest()[:16]
     with open(Path(tempfile.gettempdir(), f"heavy-run-{name}.lock"), "a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
@@ -254,14 +255,28 @@ def commands_in(checkout: Checkout, name: str, out: Path) -> list[str]:
     return commands
 
 
+def missing(kind: Any, root: Path) -> str | None:
+    """Why a run of this kind cannot start here: the first of its `needs` that is not there."""
+    for need in kind.needs:
+        if "/" in need:
+            if not (root / need).exists():
+                return f"{need} is not installed"
+        elif need.isupper():
+            if not os.environ.get(need):
+                return f"{need} is not set"
+        elif shutil.which(need) is None:
+            return f"the program {need} is missing"
+    return None
+
+
 def started(checkout: Checkout, name: str) -> Any:
     """Start the run and give its row."""
     kinds = {run.name: checkout.definition.kinds[run.kind] for run in checkout.definition.runs}
     if name not in kinds:
         raise NoResult(f"no such run in {heavy.DEFINITION}")
     kind = kinds[name]
-    if missing := [need for need in kind.needs if not os.environ.get(need)]:
-        raise NoResult(f"{missing[0]} is not set; .github/workflows/ has the preparation of the suite {kind.suite}")
+    if why := missing(kind, checkout.root):
+        raise NoResult(f"{why}; .github/workflows/ has the preparation of the suite {kind.suite}")
     cores = str(len(os.sched_getaffinity(0)))
     with alone(kind):
         return of_job(checkout, name, cores) if kind.job else of_tests(checkout, name, kind.discovery, cores)
@@ -323,7 +338,7 @@ def main(
 
 
 def entered(checkout: Checkout, found: Iterable[tuple[str, Any]], now: datetime | None) -> int:
-    """Enter these runs; 1 when one of them failed or cannot be entered."""
+    """Enter these runs; 1 when one of them failed, cannot be entered or is older than the row that is there."""
     code = 0
     for name, run in found:
         try:
@@ -331,8 +346,10 @@ def entered(checkout: Checkout, found: Iterable[tuple[str, Any]], now: datetime 
         except (OSError, ValueError) as error:
             print(error, file=sys.stderr)
             return 1
-        print(f"{name}: {run.result}", file=sys.stderr)
-        code = max(code, int(run.result != "pass"))
+        row = results.held(checkout.file)[name]
+        kept = "" if row == run else f", not entered: the row of {row.last_run} ({row.result}) stays"
+        print(f"{name}: {run.result}{kept}", file=sys.stderr)
+        code = max(code, int(bool(kept) or run.result != "pass"))
     return code
 
 
