@@ -138,6 +138,11 @@
             }
           ],
           "description": "the last check that found a difference; null when none did"
+        },
+        "catch_rounds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "the rounds of this generation's catch-up (the tasks written while its count ran) that ended without the workgroup becoming ready; a number that keeps rising while it is building means its writes outpace the catch-up, and its counters read every task until they ease"
         }
       },
       "required": [
@@ -149,7 +154,8 @@
         "ready_at",
         "checked_at",
         "drifts",
-        "drift_at"
+        "drift_at",
+        "catch_rounds"
       ],
       "additionalProperties": false
     }

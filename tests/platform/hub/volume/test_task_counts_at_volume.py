@@ -163,10 +163,10 @@ def _timed_steps(monkeypatch: Any) -> list[float]:
     steps: list[float] = []
     original = kept.step
 
-    def step(connection: Any, now: Any) -> bool:
+    def step(connection: Any, now: Any, **options: Any) -> Any:
         began = time.perf_counter()
         try:
-            return original(connection, now)
+            return original(connection, now, **options)
         finally:
             steps.append((time.perf_counter() - began) * 1000)
 

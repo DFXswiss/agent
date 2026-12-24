@@ -9,7 +9,8 @@
       "ready_at": "2026-12-23T09:58:40.000Z",
       "checked_at": null,
       "drifts": 0,
-      "drift_at": null
+      "drift_at": null,
+      "catch_rounds": 0
     }
   ]
 }

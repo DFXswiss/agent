@@ -26,7 +26,11 @@
 -- `generation`, `cursor_at`, `cursor_id`, `since_xmin`, `built`) - the previous release during a rollout, after a
 -- rollback, or a hand. While it is set, no request reads the counts per person and topic (the present read answers),
 -- and the next step of this release's job starts every workgroup again under its next generation and clears it. The
--- counts of part 1 stay read: the previous release keeps them as this one does. And per generation (Review 1 of #2239):
+-- counts of part 1 stay read: the previous release's job takes this one's state over exactly at every commit point
+-- (Review 2 of #2239 at 609154f, finding 1) - a zeroing it does itself, a counting it goes on from the cursor, and a
+-- catch-up, which it does not know, keeps the cursor at 1970-01-01 UTC and the zero UUID (`COUNTED`, older than every
+-- task), so it counts nothing again, folds the marks since `since_xmin` and sets the workgroup ready. And per
+-- generation (Review 1 of #2239):
 -- `hub.task_count_wg.by_generation` is the generation this release's job set `ready`; the counts per person and topic
 -- are read only where it equals `generation`, so a generation another release's job set `ready` is never read per
 -- person and topic, also when the mark of that write were lost, and this release's job counts it again.
@@ -34,13 +38,17 @@
 -- The catch-up of a backfill (Review 2 of #2239, finding 2): `hub.task_count_wg.catch_xmin` and `catch_cursor` are the
 -- round of the fold of the tasks marked during a backfill, which now goes in steps of at most `FOLD_BATCH` tasks after
 -- the backfill's last step; a workgroup becomes `ready` only with a step that folded every mark it saw.
+-- `catch_rounds` counts the rounds of it that ended without `ready` (Review 2 of #2239 at 609154f, finding 2): the
+-- backfill takes the building workgroup with the fewest first, so one whose writes outpace its catch-up holds no other
+-- up, and the state route shows it.
 --
 -- The zeroing of a new generation (Review 1 of #2239, C1): `hub.task_count_wg.zero_cursor` is the place of the steps
 -- that set the kept rows of a workgroup to zero, at most `ZERO_PAGE` rows each, before its backfill counts - one
 -- step that set the 43,463 + 68,570 rows per dimension of 100,000 tasks to zero at once took about 440 ms.
 --
 -- Rollout. Additive: three nullable columns of `hub.task_count_key`, four of `hub.task_count_wg` and one column with a
--- constant default of `hub.task_count_job` (no rewrite), two new tables, the mark function replaced, one trigger
+-- constant default of each of `hub.task_count_wg` and `hub.task_count_job` (no rewrite; the check of `catch_rounds`
+-- reads the one row per workgroup), two new tables, the mark function replaced, one trigger
 -- function on two tables.
 -- Every workgroup starts again under its next generation (`building`, before the trigger exists): its requests take
 -- the present read until this release's job has counted it with the new dimensions. The previous hub code neither reads
@@ -93,7 +101,8 @@ UPDATE hub.task_count_wg SET state = 'building', generation = generation + 1, cu
   since_xmin = NULL, built = 0, started_at = now();
 
 ALTER TABLE hub.task_count_wg ADD COLUMN catch_xmin bigint NULL, ADD COLUMN catch_cursor uuid NULL,
-  ADD COLUMN zero_cursor text[] NULL, ADD COLUMN by_generation bigint NULL;
+  ADD COLUMN zero_cursor text[] NULL, ADD COLUMN by_generation bigint NULL,
+  ADD COLUMN catch_rounds integer NOT NULL DEFAULT 0 CHECK (catch_rounds >= 0);
 ALTER TABLE hub.task_count_job ADD COLUMN by_stale boolean NOT NULL DEFAULT false;
 
 CREATE FUNCTION hub.task_count_writer() RETURNS trigger LANGUAGE plpgsql AS $$

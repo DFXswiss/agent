@@ -22,7 +22,8 @@ each request; at 100,000 tasks single requests passed 100 ms. Here the hub keeps
   zero in steps of at most `ZERO_PAGE` rows (`_zero`), then is counted in steps of `BUILD_STEP` tasks along the
   index `task_wg`; then its catch-up (`_catch_up`) folds the tasks of it marked since the backfill began (`since_xmin`)
   in steps of at most `FOLD_BATCH`, in rounds like the fold's, and sets it `ready` with a step that folded every mark
-  of its round at once.
+  of its round at once. A step of the job is a fold step or a backfill step, never both (`step`); the backfill takes
+  the building workgroup with the fewest catch-up rounds that ended without it becoming ready (`catch_rounds`).
 - **Drift** (`check`). Once per `CHECK_INTERVAL` the job counts one ready workgroup fully and compares it, in one
   snapshot (`REPEATABLE READ`), with what a request reads; a difference is logged, counted and starts a new backfill
   under the next generation.
@@ -45,6 +46,9 @@ counts per person and topic and the drift check answer None in the same statemen
 the next step of this job starts every workgroup again (`restart`), which clears it. And per generation: a workgroup
 becomes `ready` here with `by_generation` its generation, so a generation another release's job set `ready` is never
 read per person and topic, also when the mark of that write were lost (`_BY_READY`), and this job counts it again.
+The previous release's job may take over a backfill at any commit of this one: it ends a zeroing with its own, goes on
+counting from the cursor, and reads a catch-up as a backfill with nothing left to count (`COUNTED`), which it ends by
+folding the marks since `since_xmin`; so its counts of part 1 stay exact, and its write sets `by_stale`.
 
 A step that fails is rolled back whole; the job counts the failed steps in a row (`attempts`, the error's class) and
 waits `BACKOFF_SECONDS` before the next pass. Nothing is deleted (rule E-66): a count that falls to zero stays a row.
@@ -730,7 +734,7 @@ def _job(connection: Connection, now: datetime | None = None) -> Job:
 
 _NEW_GENERATION = (
     "state = %s, generation = generation + 1, cursor_at = NULL, cursor_id = NULL, since_xmin = NULL,"
-    " catch_xmin = NULL, catch_cursor = NULL, zero_cursor = NULL, built = 0, started_at = %s"
+    " catch_xmin = NULL, catch_cursor = NULL, catch_rounds = 0, zero_cursor = NULL, built = 0, started_at = %s"
 )
 """The columns of a workgroup whose counts start again under its next generation (`building`, the cursors of the
 zeroing, the backfill and its catch-up at their start), with `BUILDING` and the time as parameters."""
@@ -905,11 +909,19 @@ def _keep_keys(connection: Connection, rows: Sequence[tuple[Any, ...]]) -> None:
     )
 
 
-def fold_step(connection: Connection, now: datetime) -> bool:
+NOTHING, MORE, ROUND, BUILT = "nothing", "more", "round", "built"
+"""What a step of the job did (`step`): nothing; a fold step after which its round goes on (`MORE`); the fold step that
+ended its round (`ROUND`); a backfill step (`BUILT`)."""
+
+
+def fold_step(connection: Connection, now: datetime, job: Job | None = None) -> str:
     """One step of the fold (module docstring) in the caller's transaction, which holds the job's lock: at most
     `FOLD_BATCH` marked tasks after the round's cursor; the round ends, and the watermark moves to its `xmin`, with the
-    step that finds fewer. Whether more marked tasks wait for the next step."""
-    job = _job(connection, now)
+    step that finds fewer. `NOTHING` when nothing is marked since the watermark (nothing written), `MORE` when the
+    round goes on, `ROUND` when this step ended it - also with the tasks of its last batch (Review 2 of #2239 at
+    609154f, finding 3: such a step is a fold step, and no backfill step follows in its transaction)."""
+    if job is None:
+        job = _job(connection, now)
     xmin = job.round_xmin
     if xmin is None:
         xmin = int(cast(tuple[int], connection.execute(XMIN_SQL).fetchone())[0])
@@ -924,21 +936,20 @@ def fold_step(connection: Connection, now: datetime) -> bool:
     ]
     if not tasks and job.round_cursor is None:
         # nothing marked since the watermark: the round would change nothing, so it is not written
-        return False
+        return NOTHING
     _apply(connection, tasks)
-    more = len(tasks) == FOLD_BATCH
-    if more:
+    if len(tasks) == FOLD_BATCH:
         connection.execute(
             "UPDATE hub.task_count_job SET round_xmin = %s, round_cursor = %s, step_at = %s, attempts = 0 WHERE id = 1",
             (xmin, tasks[-1], now),
         )
-    else:
-        connection.execute(
-            "UPDATE hub.task_count_job SET watermark = GREATEST(watermark, %s), round_xmin = NULL,"
-            " round_cursor = NULL, rounds = rounds + 1, step_at = %s, attempts = 0 WHERE id = 1",
-            (xmin, now),
-        )
-    return more
+        return MORE
+    connection.execute(
+        "UPDATE hub.task_count_job SET watermark = GREATEST(watermark, %s), round_xmin = NULL,"
+        " round_cursor = NULL, rounds = rounds + 1, step_at = %s, attempts = 0 WHERE id = 1",
+        (xmin, now),
+    )
+    return ROUND
 
 
 @dataclass(frozen=True)
@@ -953,6 +964,7 @@ class Building:
     catch_xmin: int | None = None
     catch_cursor: UUID | None = None
     zero_cursor: list[str] | None = None
+    catch_rounds: int = 0
 
 
 def build_step(connection: Connection, now: datetime) -> bool:
@@ -961,11 +973,16 @@ def build_step(connection: Connection, now: datetime) -> bool:
     rows (`_zero`); the step that ends it takes the backfill's `since_xmin`. Every later step counts at most
     `BUILD_STEP` tasks along `task_wg` (the newest first) after the cursor; the step that finds fewer begins the
     catch-up (`_catch_up`), which folds the tasks marked since `since_xmin` in steps of at most `FOLD_BATCH` and sets
-    the workgroup `ready`. Whether a backfill step was made."""
+    the workgroup `ready`. Whether a backfill step was made.
+
+    The step takes the building workgroup with the fewest catch-up rounds that ended without it becoming ready
+    (`catch_rounds`), then the lowest ID (Review 2 of #2239 at 609154f, finding 2): a workgroup whose writes outpace
+    its catch-up gives the next one its turn after each of its rounds, so it holds no other workgroup up, and two such
+    workgroups take turns round by round."""
     connection.execute(WRITER_SQL)
     found = connection.execute(
-        "SELECT wg_id, generation, cursor_at, cursor_id, since_xmin, catch_xmin, catch_cursor, zero_cursor"
-        " FROM hub.task_count_wg WHERE state = %s ORDER BY wg_id LIMIT 1 FOR UPDATE",
+        "SELECT wg_id, generation, cursor_at, cursor_id, since_xmin, catch_xmin, catch_cursor, zero_cursor,"
+        " catch_rounds FROM hub.task_count_wg WHERE state = %s ORDER BY catch_rounds, wg_id LIMIT 1 FOR UPDATE",
         (BUILDING,),
     ).fetchone()
     if found is None:
@@ -1009,14 +1026,24 @@ def build_step(connection: Connection, now: datetime) -> bool:
             (last[1], last[0], len(batch), wg.wg_id),
         )
         return True
-    # every task is counted: the catch-up's first round takes what was marked since the backfill began
+    # every task is counted: the catch-up's first round takes what was marked since the backfill began, and the
+    # cursor says to the previous release that nothing is left to count (`COUNTED`)
     xmin = int(cast(tuple[int], connection.execute(XMIN_SQL).fetchone())[0])
     connection.execute(
-        "UPDATE hub.task_count_wg SET cursor_at = NULL, cursor_id = NULL, built = built + %s, catch_xmin = %s,"
+        "UPDATE hub.task_count_wg SET cursor_at = %s, cursor_id = %s, built = built + %s, catch_xmin = %s,"
         " catch_cursor = NULL WHERE wg_id = %s",
-        (len(batch), xmin, wg.wg_id),
+        (*COUNTED, len(batch), xmin, wg.wg_id),
     )
     return True
+
+
+COUNTED = (datetime(1970, 1, 1, tzinfo=UTC), UUID(int=0))
+"""The cursor of a backfill whose tasks are all counted, kept through its catch-up (Review 2 of #2239 at 609154f,
+finding 1). The previous release's job knows no catch-up: when it takes a workgroup over at any commit of the
+catch-up, it reads a backfill with nothing left to count after this cursor - no task is older -, folds every task of
+the workgroup marked since `since_xmin` (each folded against the key it was counted under, so a task the catch-up
+folded already changes nothing) and sets it `ready`; it never counts the workgroup's tasks a second time. A NULL
+cursor would be the start of the task list to it."""
 
 
 _ZERO_TABLES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
@@ -1116,7 +1143,14 @@ def _catch_up(connection: Connection, now: datetime, wg: Building) -> bool:
     once - the marks since `since_xmin` that this snapshot sees, as the backfill's last step folded them before: a task
     marked by a transaction this snapshot does not see carries a mark at or above the snapshot's oldest running
     transaction, which the watermark has not passed (a round of the fold ends before a backfill step runs), so the fold
-    takes it once the workgroup is `ready`."""
+    takes it once the workgroup is `ready`.
+
+    The catch-up ends once the tasks the workgroup's writes mark during one round fit one step (`FOLD_BATCH`). Writes
+    that mark more for every round keep it `building` - its counters take the present read meanwhile, as before the
+    kept counts - and it ends with the first round after they ease (Review 2 of #2239 at 609154f, finding 2). Making it
+    `ready` earlier and leaving the rest to the fold would be wrong: the fold's watermark has passed marks of the
+    workgroup the fold skipped while it was `building`. Each such round is counted (`catch_rounds`, in the state route,
+    logged `tasks.counts catch_up`) and gives the other building workgroups their turn first."""
     after = "" if wg.catch_cursor is None else " WHERE p.id > %s"
     since = cast(int, wg.since_xmin)
     params: list[Any] = [wg.wg_id, since, wg.wg_id, since] + ([] if wg.catch_cursor is None else [wg.catch_cursor])
@@ -1129,27 +1163,40 @@ def _catch_up(connection: Connection, now: datetime, wg: Building) -> bool:
         return True
     if wg.catch_cursor is None:
         connection.execute(
-            "UPDATE hub.task_count_wg SET state = %s, since_xmin = NULL, catch_xmin = NULL, catch_cursor = NULL,"
-            " by_generation = generation, ready_at = %s WHERE wg_id = %s",
+            "UPDATE hub.task_count_wg SET state = %s, cursor_at = NULL, cursor_id = NULL, since_xmin = NULL,"
+            " catch_xmin = NULL, catch_cursor = NULL, by_generation = generation, ready_at = %s WHERE wg_id = %s",
             (READY, now, wg.wg_id),
         )
         LOG.info("tasks.counts ready generation=%d", wg.generation)
         return True
-    # the round ended over several steps: the next one takes what was marked since it began
+    # the round ended over several steps: the next one takes what was marked since it began, and the next building
+    # workgroup with fewer such rounds goes first (`build_step`)
     xmin = int(cast(tuple[int], connection.execute(XMIN_SQL).fetchone())[0])
     connection.execute(
-        "UPDATE hub.task_count_wg SET since_xmin = %s, catch_xmin = %s, catch_cursor = NULL WHERE wg_id = %s",
+        "UPDATE hub.task_count_wg SET since_xmin = %s, catch_xmin = %s, catch_cursor = NULL,"
+        " catch_rounds = catch_rounds + 1 WHERE wg_id = %s",
         (wg.catch_xmin, xmin, wg.wg_id),
     )
+    LOG.info("tasks.counts catch_up generation=%d rounds=%d", wg.generation, wg.catch_rounds + 1)
     return True
 
 
-def step(connection: Connection, now: datetime) -> bool:
-    """One step of the job: a fold step, or, when nothing is left to fold, a backfill step. Whether more work waits."""
-    more = fold_step(connection, now) or build_step(connection, now)
+def step(connection: Connection, now: datetime, *, backfill_first: bool = False) -> str:
+    """One step of the job, one transaction with one kind of work (Review 2 of #2239 at 609154f, finding 3): a fold
+    step (`fold_step`), or, when nothing is marked since the watermark, a backfill step (`build_step`) - so a step stays
+    within the bound of one of them. After a step that ended a round of the fold, `run` asks for a backfill step first
+    (`backfill_first`): writes that mark tasks between every step then never hold a backfill up, and the fold's next
+    round follows with the step after it. What the step did: `NOTHING`, `MORE`, `ROUND` or `BUILT`."""
+    job = _job(connection, now)
+    if backfill_first and build_step(connection, now):
+        did = BUILT
+    else:
+        did = fold_step(connection, now, job)
+        if did == NOTHING and build_step(connection, now):
+            did = BUILT
     # a step that did not fail: the failed steps in a row are 0 again
     connection.execute("UPDATE hub.task_count_job SET attempts = 0 WHERE id = 1 AND attempts <> 0")
-    return more
+    return did
 
 
 def backoff(attempts: int) -> timedelta:
@@ -1186,6 +1233,7 @@ def run(context: Any) -> int:
     """One pass of the job `tasks.counts` (module docstring): register new workgroups, then steps until nothing is
     left or `PASS_STEPS`, then at most one drift check. The number of steps made."""
     made = 0
+    did = NOTHING
     with transaction(context.pool) as connection:
         if _waiting(connection, context.clock()):
             return 0
@@ -1197,7 +1245,7 @@ def run(context: Any) -> int:
                     return made
                 if index == 0:
                     register(connection, context.clock())
-                more = step(connection, context.clock())
+                did = step(connection, context.clock(), backfill_first=did == ROUND)
         except Exception as error:
             LOG.error("tasks.counts: a step failed with %s", type(error).__name__)
             with transaction(context.pool) as connection:
@@ -1206,7 +1254,7 @@ def run(context: Any) -> int:
                     _negative(connection, context.clock())
             return made
         made += 1
-        if not more:
+        if did == NOTHING:
             break
         time.sleep(PAUSE_SECONDS)
     check(context)
@@ -1352,7 +1400,9 @@ WORKGROUPS_MAX = 1000
 def status(connection: Connection, wgs: Iterable[UUID]) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/tasks/counts/status`: the job's state and that of the counts of `wgs` (the workgroups of
     the organization the reader reads), each with its `generation`, the tasks its backfill counted so far, when it
-    started and became ready, its last check and how often a check found a difference. `marked`: the tasks of `wgs`
+    started and became ready, its last check, how often a check found a difference, and the rounds of the catch-up of
+    this generation that ended without it becoming ready (`catch_rounds`, `_catch_up`: a number that keeps rising while
+    it is `building` means its writes outpace the catch-up). `marked`: the tasks of `wgs`
     marked since the watermark, at most `READ_PENDING_MAX + 1` counted (a request with more takes the present read).
 
     The job's part names its health only - its failed steps in a row, the time and the class of the last failure, a
@@ -1372,13 +1422,13 @@ def status(connection: Connection, wgs: Iterable[UUID]) -> dict[str, Any]:
     found = {
         row[0]: row
         for row in connection.execute(
-            "SELECT wg_id, state, generation, built, started_at, ready_at, checked_at, drifts, drift_at"
+            "SELECT wg_id, state, generation, built, started_at, ready_at, checked_at, drifts, drift_at, catch_rounds"
             " FROM hub.task_count_wg WHERE wg_id = ANY(%s)",
             (wanted,),
         ).fetchall()
     }
     # a workgroup the job has not entered yet (made since its last pass) is building: its counters read every task
-    rows = [found.get(wg, (wg, BUILDING, 1, 0, None, None, None, 0, None)) for wg in wanted]
+    rows = [found.get(wg, (wg, BUILDING, 1, 0, None, None, None, 0, None, 0)) for wg in wanted]
     return {
         "job": {
             "attempts": int(attempts),
@@ -1397,6 +1447,7 @@ def status(connection: Connection, wgs: Iterable[UUID]) -> dict[str, Any]:
                 "checked_at": _time(row[6]),
                 "drifts": int(row[7]),
                 "drift_at": _time(row[8]),
+                "catch_rounds": int(row[9]),
             }
             for row in rows
         ],
