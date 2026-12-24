@@ -715,7 +715,7 @@ What exists only here:
 - `python3 -I scripts/heavy_results_check.py` names the runs that are due; `python3 scripts/heavy_tests.py` names all runs, and with the name of one it prints the commands that start it.
 - `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come only from the list of jobs of a run of `heavy-results`.
 - `gh workflow run heavy-results.yml`, started by a person, runs all heavy suites on the newest commit of develop, or with `-f commit=<full SHA>` on that one, and opens a draft pull request with their rows.
-- The release gate reads the rows for `staging` -> `main` as its item `heavy results`; it does not judge the response times yet.
+- The release gate reads the rows for `staging` -> `main` as its item `heavy results`.
 - `gh workflow run platform-heavy-results-check.yml`, started by a person on develop, posts the status `heavy results check` on the head of `develop` -> `staging`; it informs and is required nowhere.
 - A green status can outlive its limit between two judgements ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md) point 14), so whoever merges compares its time with the clock.
 - A new test file belongs to the run whose path fits it best, and the light checks fail when none does; a test no suite can run stands under `skipped` with its reason.

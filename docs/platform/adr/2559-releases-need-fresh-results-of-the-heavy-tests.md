@@ -173,7 +173,6 @@ This decision keeps what was decided for this repository and why:
 
 Not built yet, each in a pull request of its own:
 
-- The release gate does not judge the response times.
 - No light check compares the rows with what a pull request touches, so until then the author and both reviews see to it.
 - No command starts what is due: `scripts/heavy_results_check.py` names it, `scripts/heavy_tests.py` prints the commands of one run, and `heavy-results.yml` runs all suites at once.
 - The rows of the three runs that are a job of `platform-web` come only from the list of jobs of a run of `heavy-results`.
