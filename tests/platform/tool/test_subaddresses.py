@@ -410,6 +410,9 @@ def test_a_record_due_in_many_organizations_is_written_in_requests_of_at_most_fi
     [
         (PlatformError("hub_refused", hub_error="version_conflict"), "stale", {}),
         (PlatformError("hub_refused", hub_error="forbidden"), "failed", {"code": "forbidden"}),
+        # Review 2 of #2372 at e7bc384: an answer without a hub code (`hub.py`) is named by its reason
+        (PlatformError("hub_refused", reason="response_invalid", status=502), "failed", {"code": "response_invalid"}),
+        (PlatformError("hub_unreachable"), "failed", {"code": "hub_unreachable"}),
     ],
 )
 def test_a_refused_later_request_keeps_the_stored_organizations_and_the_next_record_goes_on(
@@ -450,6 +453,13 @@ def test_a_refused_later_request_keeps_the_stored_organizations_and_the_next_rec
         (LogUnverifiable("hub_refused", reason="log_chain"), "log_chain"),
         (LogUnverifiable("hub_refused", reason="founder_untrusted"), "founder_untrusted"),
         (LogUnverifiable("hub_refused", reason="log_signature"), "log_signature"),
+        # Review 2 of #2372 at e7bc384: the plain refusals without a hub code `Account.org_log` and the hub client raise
+        # (`account.unverified` for a platform log that does not verify or a page out of form, `hub.py` for an answer
+        # without a hub code, a missing platform root key) are named by their reason, never `hub_refused`
+        (PlatformError("hub_refused", reason="log_signature"), "log_signature"),
+        (PlatformError("hub_refused", reason="response_invalid", status=502), "response_invalid"),
+        (PlatformError("invalid_argument", reason="platform_root_key_missing"), "platform_root_key_missing"),
+        (PlatformError("hub_unreachable"), "hub_unreachable"),
     ],
 )
 def test_an_organization_whose_log_is_unavailable_is_named_and_the_others_go_on(

@@ -42,7 +42,6 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-from agent_platform.account import LogUnverifiable
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
 from agent_runner.crypto.errors import CryptoError
@@ -306,20 +305,24 @@ def _targets(opener: Opener, entry: dict[str, Any], email: str | None) -> list[s
     return sorted(orgs)
 
 
+def _refusal(error: PlatformError) -> str:
+    """The code that says why a request or a log read failed: the hub's code (`hub_error`) where the hub answered with
+    one, else the error's reason - a log or an answer that does not verify (`LogUnverifiable` and `unverified`: a crypto
+    code, `log_genesis`, `log_chain`, `founder_untrusted`, `response_invalid`) or a missing platform root key - and only
+    without either the error's own code (for example `hub_unreachable`)."""
+    return str(error.fields.get("hub_error") or error.fields.get("reason") or error.code)
+
+
 def _epoch(account: Any, org: str) -> int | str:
-    """The current epoch of `org`'s member key from its verified log, else why there is none: the reason of a log the
-    hub served but that does not verify here (`LogUnverifiable`: `log_genesis`, `log_chain`, `founder_untrusted` or the
-    crypto code), the hub's code of a log that cannot be read (`PlatformError`, as `_put` names it), the code of a
-    `CryptoError`, `log_missing` for a log the account does not hold (`KeyError`, as `Opener.key`), `epoch_unknown`
-    for a verified log that names no epoch of at least 1 (the log state answers 0 for a scope it does not know).
-    Never an epoch of a log that did not verify."""
+    """The current epoch of `org`'s member key from its verified log, else why there is none: the code of a log that
+    cannot be read or verified (`PlatformError`, also `LogUnverifiable`, named by `_refusal` as `_put` names a refused
+    write), the code of a `CryptoError`, `log_missing` for a log the account does not hold (`KeyError`, as
+    `Opener.key`), `epoch_unknown` for a verified log that names no epoch of at least 1 (the log state answers 0 for a
+    scope it does not know). Never an epoch of a log that did not verify."""
     try:
         epoch = account.org_log(org).state.epoch(ORG, org)
-    except LogUnverifiable as error:
-        # before the general refusal: its code is `hub_refused`, its reason says why the log does not verify
-        return str(error.fields.get("reason") or error.code)
     except PlatformError as error:
-        return str(error.fields.get("hub_error") or error.code)
+        return _refusal(error)
     except CryptoError as error:
         return error.code
     except KeyError:
@@ -478,8 +481,8 @@ def _put(
     """Writes the items of one record in requests of at most `MAX_WRITE` naming the record the command opened
     (`opened`: the version of its verified header and its signature). Returns the organizations of the requests the hub
     stored and, when a request was refused, why the record's write ended there (`stale` for `409 version_conflict`: a
-    version a login replaced since, or the same version of a record created again; else `failed` with the hub's code),
-    naming the organizations not stored (`orgs`).
+    version a login replaced since, or the same version of a record created again; else `failed` with the code
+    `_refusal` names), naming the organizations not stored (`orgs`).
     Each request commits on its own, so the organizations of the requests before a refusal stay stored."""
     stored: list[str] = []
     for start in range(0, len(items), MAX_WRITE):
@@ -488,7 +491,7 @@ def _put(
         try:
             account.call("PUT", f"/v1/subscriptions/{segment(record_id)}/addresses", body)
         except PlatformError as error:
-            code = str(error.fields.get("hub_error") or error.code)
+            code = _refusal(error)
             rest = [item["org_id"] for item in items[start:]]
             if code == "version_conflict":
                 return stored, _skip(record_id, "stale", orgs=rest)
