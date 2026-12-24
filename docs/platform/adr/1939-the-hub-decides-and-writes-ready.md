@@ -249,7 +249,7 @@ The retries are bounded per head like merges (`automerge.store.MAX_REFUSALS`): a
 `readying.MAX_ATTEMPTS` (3) hub Ready intents of one head, a session's counted as well; the failure that reaches the
 bound is told once with the reason `stopped` (a person marks it ready, or a new head starts afresh), and afterwards
 nothing is recorded, written, audited or told for that head.
-Amended on 2026-12-24 (KONZEPT E-60, switch `hub_self_merge`): the hub's own pass without a device (`automerge.hubdecide`) wants such a Ready again by itself before the bound, so a finished draft needs no device's report for it.
+Amended on 2026-12-24 ([KONZEPT E-60](../KONZEPT.md#e-60), switch `hub_self_merge`): the hub's own pass without a device (`automerge.hubdecide`) wants such a Ready again by itself before the bound, so a finished draft needs no device's report for it.
 The task is not told of that attempt; its audited `readied` names the code of the one before, and the failure that reaches the bound is still told through a device's report.
 A Ready that happened is never told as failed: when any hub Ready of the head was written (`done`, also an older one
 than the newest), or the reader's row no longer shows an open draft at that head (a person marked it ready
