@@ -34,6 +34,7 @@ from .conftest import REPO
 from .run10_kit import R10, run10
 from .test_merge_base import repo, world
 from .test_watch import NOTICE, assign, checked_out, conflicting, rows, wg_key, with_hub
+from .test_watch import Hub as WatchHub
 from .watch_kit import SIGNED, guest, state
 
 MARK, NEWER = "a" * 64, "b" * 64
@@ -59,6 +60,17 @@ class Hub:
             return answer
         self.reports += body["items"]
         return {"items": [{**{k: item[k] for k in ("wg_id", "epoch", "tag")}, "found": True} for item in body["items"]]}
+
+
+class CoreHub(WatchHub):
+    """`test_watch`'s double of the hub's two routes, whose answer names the repository as one the hub serves
+    (`core_repos`), so `assign` and `with_hub` take it as it is."""
+
+    async def request(self, method: str, path: str, body: Any = None) -> Any:
+        answer = await super().request(method, path, body)
+        if method == "GET":
+            answer["core_repos"] = [REPO.lower()]
+        return answer
 
 
 def hub_pull(github: Any, **changes: Any) -> dict[str, Any]:
@@ -90,7 +102,7 @@ def counted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return opened
 
 
-def core(hub: Hub, pull: dict[str, Any] | None) -> None:
+def core(hub: Hub | WatchHub, pull: dict[str, Any] | None) -> None:
     hub.items[0]["core"] = True
     if pull is None:
         hub.items[0].pop("pull", None)
@@ -139,6 +151,39 @@ def test_the_hubs_state_is_reported_and_github_is_read_only_when_the_hub_asks(
             await watch.run_once(deliverer)
             assert (hub.reports[-1]["state"], len(opened)) == (ended, 2)
         assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_text_the_hub_asks_for_is_read_from_the_rounds_query(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-809 section 3 for the read of step 10: the pull request whose title and text the hub asks for
+    (`text_due`) and its base tip come from the round's one GraphQL query, not from `GET /pulls/{n}` and
+    `GET /git/ref/heads/{b}` on the `core` quota; a round the hub asks for nothing sends no query.
+
+    Red on the old state: the round named only the links it reads the state of to its batch, so every text the
+    hub asked for was read with REST."""
+    github = start_github(world=world())
+    hub = CoreHub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        core(hub, hub_pull(github))
+        before = len(r.journal())
+        await watch.run_once(deliverer)
+        sent = r.journal()[before:]
+        assert hub.reports[-1]["pull"]["text_mark"] == MARK  # judged, as the hub asked
+        assert "POST /graphql" in sent
+        assert f"GET /repos/{REPO}/pulls/1" not in sent
+        assert [path for path in sent if "/git/ref/heads/" in path] == []
+        core(hub, hub_pull(github, text_mark=NEWER, text_due=False))
+        before = len(r.journal())
+        await watch.run_once(deliverer)
+        assert "POST /graphql" not in r.journal()[before:]
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
