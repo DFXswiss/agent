@@ -102,9 +102,37 @@ _PULL = _PULL_OF.format(number="%s", org="%s", name="%s")
 """The row of the pull request (`PULL_COLUMNS` columns, the repository's ID last): the listed coordinated core
 repository of the organization (`core_repo_listed_name`) with the pull request by its key (`(repo_id, number)` of
 `hub.core_pull`); no row for another repository."""
-PULL_COLUMNS = 23
+_PULL_NAMES = (
+    "reader",
+    "read_error",
+    "number",
+    "title",
+    "state",
+    "draft",
+    "head",
+    "head_sha",
+    "base",
+    "mergeable",
+    "mergeable_head_sha",
+    "mergeable_base_sha",
+    "mergeable_current",
+    "ci",
+    "as_of",
+    "labels",
+    "author",
+    "node_id",
+    "changed_files",
+    "changed_files_head",
+    "release",
+    "default_branch",
+    "repo_id",
+)
+"""The names of the columns of `_PULL_OF` in its order, as `READ` selects them from its lateral by name."""
+PULL_COLUMNS = len(_PULL_NAMES)
 READ = (
-    "SELECT s.task_id, s.org_id, x.*, x.as_of IS NOT NULL AND EXISTS (SELECT 1 FROM hub.operation o"
+    "SELECT s.task_id, s.org_id, "
+    + ", ".join(f"x.{name}" for name in _PULL_NAMES)
+    + ", x.as_of IS NOT NULL AND EXISTS (SELECT 1 FROM hub.operation o"
     " WHERE o.task_id = s.task_id AND o.created_at > %(from)s AND o.type = ANY(%(writes)s)"
     " AND (o.state = ANY(%(open)s) OR o.finished_at > x.as_of - make_interval(secs => %(skew)s))"
     " AND o.id IS DISTINCT FROM %(asking)s)"
