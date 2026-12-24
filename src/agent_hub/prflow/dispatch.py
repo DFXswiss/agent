@@ -34,10 +34,19 @@ and otherwise sends the dispatches of `live.GitHubWriter` - each light workflow 
 with the inputs `head`, `pr` and, where the workflow takes it, `base` - through the provider's role
 `coordinator` and its existing operation `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata` and `contents`
 read), whose client meters every answer in the hub's meter; no new App, key, secret, permission or variable. A
-repository without light workflows is refused `no_light_workflows`, a recovery of a repository whose retries are a
-person's (`light.manual_retry`) `manual_retry`, GitHub's refusal `github_<status>` and a provider's failure its code;
-each is recorded with the intent's run and shown with it. No GitHub call happens in a request path (KONZEPT E-88,
-E-93): only this job calls, from the hub.
+recovery of a repository whose retries are a person's (`light.manual_retry`) is refused `manual_retry`, GitHub's
+refusal `github_<status>` and a provider's failure its code; each is recorded with the intent's run and shown with it.
+A start without light workflows never gets that far: the job holds it before the claim (below). No GitHub call happens
+in a request path (KONZEPT E-88, E-93): only this job calls, from the hub.
+
+One start never ends the pass: a failed read of the hold or of the trusted workflows (`Dispatcher.held`, `trusted_of`)
+is counted as `error` of that start and logged with its reason, the start keeps no record and waits for a later pass
+within `store.LIVE_WINDOW`, and the pass goes on with the next one; `live._one` treats a failure after it the same way.
+Neither a held start nor an `error` counts towards the `LIMIT` outcomes that end a pass. A pass that stops before the
+last pending intent - after `LIMIT` outcomes or `PAGES` full pages - leaves its position for the next pass (`RESUME`),
+which goes on after it; a pass that reads to the end lets the next one start with the oldest again. So starts held or
+failing at the front never use up the pages of every pass and hide the newer ones. A broken connection still ends the
+pass at its next page read.
 
 The light workflows of a repository are those `light.LIGHT` names (DFXswiss/agent and DFXswiss/app, as the gate and
 `prflow.live` dispatch them), else those of the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,
@@ -210,11 +219,16 @@ class _Bound:
 
 DISPATCHER: list[Any] = [Dispatcher()]
 """The writer of the passes (tests set a double)."""
+RESUME: list[tuple[Any, Any] | None] = [None]
+"""The position (`recorded_at`, `id`) after which the next pass of this process reads, when the last one stopped before
+the last pending intent; None: the next pass starts with the oldest (module docstring)."""
+ERROR = "error"
+"""The outcome of a start whose read or claim failed (`_one`, `live._one`): no record, tried again by a later pass."""
 
 
 def names_of(found: object) -> tuple[str, ...]:
     """The file names of the kept `lifecycle.light_workflows` (`_TRUSTED`), in their order; none for a value out of
-    form, whose repository is then refused `no_light_workflows` unless `light.LIGHT` names it."""
+    form, whose start is then held as `held:no_light_workflows` unless `light.LIGHT` names its repository (`_one`)."""
     if not isinstance(found, list):
         return ()
     names = [match.group(1) for path in found if isinstance(path, str) and (match := _WORKFLOW_PATH.fullmatch(path))]
@@ -238,10 +252,14 @@ def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor
     planner never records."""
     if row[4] not in RECORDS_WRITES or row[9] != store.LIVE:
         return "ignored"
-    held = dispatcher.held(cast(UUID, row[0]))
-    if held is not None:
-        return f"held:{held}"
-    name, trusted = trusted_of(pool, row)
+    try:
+        held = dispatcher.held(cast(UUID, row[0]))
+        if held is not None:
+            return f"held:{held}"
+        name, trusted = trusted_of(pool, row)
+    except Exception:  # one start's failed read is its error and never ends the pass; it keeps no record
+        LOG.exception("prflow.dispatch key=%s org=%s: the read before the claim failed", row[5], row[0])
+        return ERROR
     if not trusted and not dispatcher.lists(name):
         return f"held:{NO_LIGHT}"  # facts without the trusted list yet: held, never spent on a refusal
     return live._one(pool, row, now, dispatcher.bound(trusted), assessor)
@@ -253,7 +271,8 @@ def run_pass(pool: Any, now: datetime, dispatcher: Any, assessor: Assessor | Non
     deciding = FactsAssessor(records=True) if assessor is None else assessor
     counted: dict[str, int] = {}
     start = now - store.LIVE_WINDOW
-    after: tuple[Any, Any] = (start, UUID(int=0))
+    # after the position the last pass stopped at, else the oldest; `_PENDING` reads nothing older than the window
+    after: tuple[Any, Any] = RESUME[0] or (start, UUID(int=0))
     handled = 0
     for _ in range(PAGES):
         with transaction(pool) as connection:
@@ -261,10 +280,14 @@ def run_pass(pool: Any, now: datetime, dispatcher: Any, assessor: Assessor | Non
         for row in rows:
             name = _one(pool, row, now, dispatcher, deciding)
             counted[name] = counted.get(name, 0) + 1
-            handled += name not in (live.DEFERRED, "locked") and not name.startswith("held:")
-        if len(rows) < LIMIT or handled >= LIMIT:
+            handled += name not in (live.DEFERRED, "locked", ERROR) and not name.startswith("held:")
+        if len(rows) < LIMIT:
+            RESUME[0] = None  # read to the end: the next pass starts with the oldest again
             break
         after = (rows[-1][7], rows[-1][8])
+        RESUME[0] = after
+        if handled >= LIMIT:
+            break
     if counted:
         LOG.info("prflow.dispatch %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted
