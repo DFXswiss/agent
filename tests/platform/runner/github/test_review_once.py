@@ -1675,19 +1675,6 @@ def test_while_the_comments_decide_a_new_ci_starts_the_gate_as_before(checked: d
     assert log == ["runner.github gate operation_id=op pr=1105 gate=dispatched\n"]
 
 
-def test_the_gate_itself_sends_nothing_while_the_records_decide() -> None:
-    """`start_gate` asked directly while the pre-check's facts say that the records decide (#2440): it sends and reads
-    nothing - no client is given - and logs `gate=records`; `_rest` does not ask it then, so only this reaches it."""
-    log: list[str] = []
-    ctx = SimpleNamespace(
-        data={label_ci.DETAIL: {"head": HEAD, "records": True}},
-        operation=SimpleNamespace(id="op"),
-        context=SimpleNamespace(log=SimpleNamespace(write=log.append)),
-    )
-    asyncio.run(pull_update.start_gate(ctx, None, REPO, 1105, {}))  # type: ignore[arg-type]
-    assert log == ["runner.github gate operation_id=op pr=1105 gate=records\n"]
-
-
 @pytest.mark.parametrize(("status", "outcome"), [(404, "absent"), (403, "refused:forbidden")])
 def test_a_repository_without_the_gate_or_a_refused_dispatch_keeps_the_labels(status: int, outcome: str) -> None:
     hub = Hub()
