@@ -614,6 +614,14 @@ Notes to the verdicts:
   A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8, except H-31 (`none`), which is `-`.
   Every other row is `-`.
 
+### Rows that end with the records
+
+Amended on 2026-12-24 (#2403): with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md) on, the rows below end; a row ends only where the code on develop proves it or that concept names its replacement, and every other row stays.
+A row that ends gets no new work in any package; its verdict and package above stay as the record of what held.
+
+- H-40: ends; the carry by records reads no poster (`visual_copy.cover_recorded`).
+- H-59: ends; replaced by the review record of the older head (`carry.review2_counts`).
+
 ### Counts
 
 | Verdict | Rows |
