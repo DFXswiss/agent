@@ -86,7 +86,9 @@ def _store(scene: Scene, run: int, *found: Finding, decided: bool = False) -> No
         stored = store.insert_record(connection, new)
         if decided:
             switches = Switches("dev", frozenset({RECORDS_DECIDE}))
-            assert store.decide_review(connection, stored, switches=switches, now=scene.desk.hub.clock()).written
+            store.decide_review(connection, stored, switches=switches, now=scene.desk.hub.clock())
+            written = connection.execute("SELECT 1 FROM hub.core_review WHERE record_id = %s", (stored.record.id,))
+            assert written.fetchone() is not None  # the record's review row
 
 
 class _Asked:

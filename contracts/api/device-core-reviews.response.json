@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-core-reviews.response.json",
+  "title": "GET /v1/device/core-reviews/{owner}/{name}/{head} response",
+  "description": "The review facts of one head of a pull request of a core repository as the hub counts them (docs/platform/pull-request-records.md, agent_hub.pulls.device_reviews), the one read of every place of a device that waits for Review 1 or Review 2. records false: the comments decide for that repository as before, with the reason (switch: records_decide is off; not_core: a device of no workgroup of the organization of AGENT_HUB_CORE_REPOS_ORG, or no listed coordinated core repository). records true: the review records decide; pull is null when the hub keeps no such pull request (without number: none or more than one whose current head is head_sha), else review1 and review2 are the counted review of that run of head_sha from its record, null without one. A device that cannot read this answer while the records decide holds what waits for the review.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/comments"
+    },
+    {
+      "$ref": "#/$defs/records"
+    }
+  ],
+  "$defs": {
+    "comments": {
+      "type": "object",
+      "properties": {
+        "records": {
+          "const": false
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "switch",
+            "not_core"
+          ]
+        }
+      },
+      "required": [
+        "records",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "records": {
+      "type": "object",
+      "properties": {
+        "records": {
+          "const": true
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "pull": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/pull"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "review1": {
+          "$ref": "#/$defs/review"
+        },
+        "review2": {
+          "$ref": "#/$defs/review"
+        }
+      },
+      "required": [
+        "records",
+        "head_sha",
+        "pull",
+        "review1",
+        "review2"
+      ],
+      "additionalProperties": false
+    },
+    "sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "pull": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "head_sha": {
+          "description": "the current head of the pull request; the review facts are those of the asked head",
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "required": [
+        "number",
+        "head_sha"
+      ],
+      "additionalProperties": false
+    },
+    "review": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "at": {
+              "description": "the time of the review record",
+              "$ref": "../common.json#/$defs/time"
+            },
+            "defects": {
+              "description": "the merge blockers of the review",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "model": {
+              "description": "the model of a Review 2 whose lanes name one alike (hub.core_review.model), else null",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "counts": {
+              "description": "the hub counts the review for its run: always for Review 1; a Review 2 of the model the approval policy decides for the base, or of the fallback of a task that fell back",
+              "type": "boolean"
+            },
+            "clean": {
+              "description": "counts and has no merge blocker",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "at",
+            "defects",
+            "model",
+            "counts",
+            "clean"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

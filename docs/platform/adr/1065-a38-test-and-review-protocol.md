@@ -263,6 +263,7 @@ So, superseding only the automatic starts of sections 8 and 9:
   staging`, or Actions -> release suites -> Run workflow); it calls each heavy suite on exactly that head, as in
   section 9, and its jobs show in the release pull request's Checks.
   Corrected by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): GitHub lists no check run of a dispatched run in a pull request's checks, so the suites show there as commit statuses `... (workflow_dispatch)`, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run.
+  A cancelled run of a suite ends its status that still stands `pending` as `error` ("cancelled"), linking the run to start again, in the suite's own run and in the release suites alike ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
   A person may also start a suite's own workflow there; the newest counted run decides, as before.
 - The gate starts no suite: not on any event, not as the fallback of section 9, not on its schedule.
   It holds `actions: read` and no right to dispatch.

@@ -210,8 +210,10 @@ PULL_COUNTS: LiteralString = (
 )
 """The counts of the pull request whose row `LOCK_PULL` holds (key `core_pull_repo_id_number_key`; each run one probe
 of `pull_record_review`, read in this statement's snapshot, taken after the lock). `open_blockers` is the sum of the
-two records' counts: a finding has no identity across records, so a blocker both runs name counts twice, and the merge
-condition `merge_blockers` reads only whether it is above 0."""
+two records' counts: a finding has no identity across records, so a blocker both runs name counts twice. The merge
+condition `merge_blockers` does not read it: it counts the same sum over the review records at exactly the head it
+assesses (`agent_hub.mergepolicy.engine.HEAD_BLOCKERS`, ADR-2294 point 5), reads only whether that sum is above 0, and
+is unknown while that head has no review record."""
 OUTSIDE_COUNTS: LiteralString = (
     "UPDATE hub.pull_record_pull p SET open_blockers = CASE WHEN p.head_sha = %(head)s THEN"
     " COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
@@ -944,13 +946,11 @@ def reopen_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, now: date
 
 @dataclass(frozen=True)
 class Decided:
-    """What `decide_review` did: whether it wrote the review row, whether the review columns of the pull request changed
-    (the caller sends the frame `pulls` after its commit), and what became of the dispatch of the light checks
-    (`prflow.jobs.on_record`; `off` while the switch is off, `outside` for a repository the hub does not coordinate)."""
+    """What `decide_review` did: whether the review columns of the pull request changed (the caller sends the frame
+    `pulls` after its commit). The dispatch of the light checks of a clean Review 1 is planned and recorded inside it
+    (`prflow.jobs.plan_record` and `prflow.jobs.record_planned`); its outcome is no part of the answer."""
 
-    written: bool
     changed: bool
-    dispatch: str
 
 
 def decide_review(connection: Any, stored: Stored, *, switches: Any, now: datetime) -> Decided:
@@ -964,9 +964,9 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
 
     record = stored.record
     if record.kind != "review" or record.counts is None or not switches.enabled(RECORDS_DECIDE):
-        return Decided(False, False, "off")
+        return Decided(False)
     if connection.execute(COORDINATED, (record.repo, record.org)).fetchone() is None:
-        return Decided(False, False, "outside")
+        return Decided(False)
     blockers = record.counts["merge_blocker"]
     run = int(record.run or 0)
     models = set(record.models or ())
@@ -997,12 +997,11 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
             },
         ).fetchone()
         if row is None:
-            return Decided(False, False, "known")
+            return Decided(False)
         changed = kept.write_reviews(connection, record.repo, record.number, now)
-        dispatch = "not_clean"
         if planned is not None:
-            dispatch = flow.record_planned(connection, planned, switches=switches, now=now)
-    return Decided(True, changed, dispatch)
+            flow.record_planned(connection, planned, switches=switches, now=now)
+    return Decided(changed)
 
 
 # ----------------------------------------------------------------------------------------------------------- reads

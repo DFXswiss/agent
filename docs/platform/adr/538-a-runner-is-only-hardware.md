@@ -269,6 +269,9 @@ sentence names devices of an organization itself, that sentence holds.
     Built as an opt-in setting by pull request #1860: `LOGIN_SANDBOX=container`, the only setting that admits the runner on a Linux aarch64 host (`agent_runner.login.container`, central-executor.md §2).
     The container's network boundary as built: the browser reaches only HTTPS to a fixed list of the provider's sign-in hosts (`login.container.SIGNIN_HOSTS`), through a proxy of the executor that refuses every other name before it is resolved and every address that is not a public internet address.
     The login's mailbox is not on the list: the executor reads it over IMAP, never in the browser.
+    Amended 2026-12-24: the list also holds the hosts the sign-in pages embed (`login.container.EMBEDDED_HOSTS` and `EMBEDDED_HOST_RE`: the pages' scripts at `assets-proxy.anthropic.com` and `s-cdn.anthropic.com`, and the hCaptcha that attests the request for the sign-in mail).
+    They were read from the provider's sign-in page in the image's browser; refused, the page had no scripts and could request no sign-in mail.
+    They are destinations of the proxy only, never of a login's authorize URL.
     The containers run in the service account's own rootless Docker engine; the executor never uses the host's system engine (central-executor.md §2).
     Building it confirms nothing: the confirmation is the orchestrator's of 2026-12-19 above (pull request #1846), and the hub host's hold of section 7 stays in force until a person has approved the activation of the container mode on the hub host.
 
