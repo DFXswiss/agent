@@ -8088,38 +8088,40 @@ def test_a_failing_command_fails_the_web_part_on_both_ways(
     assert run_web_static(tmp_path, _web_static_step()["run"], **case) == (every_check, 7)
 
 
-DECISION_MUTATIONS: list[tuple[str, str, str, str, dict[str, Any]]] = [
+DECISION_MUTATIONS: list[tuple[str, str, tuple[str, str], dict[str, Any]]] = [
     # the fail-closed branch removed: a failed fetch takes the branch as unchanged
-    ("fetch-failure-skips", "unchanged", '[ -n "$base" ] &&', '[ -z "$base" ] ||', {"origin": False}),
+    ("fetch-failure-skips", "unchanged", ('[ -n "$base" ] &&', '[ -z "$base" ] ||'), {"origin": False}),
     # a diff error taken as "unchanged": only exit 0 may skip
     (
         "diff-error-skips",
         "unchanged",
-        '&& git diff --quiet --no-renames "$base" HEAD -- "$@"',
-        '&& { git diff --quiet --no-renames "$base" HEAD -- "$@" || [ $? -gt 1 ]; }',
+        (
+            '&& git diff --quiet --no-renames "$base" HEAD -- "$@"',
+            '&& { git diff --quiet --no-renames "$base" HEAD -- "$@" || [ $? -gt 1 ]; }',
+        ),
         {"diff_error": True},
     ),
     # the dispatch condition removed: a run of the merge queue would compare and skip
     (
         "queue-compares",
         "merge_base",
-        '[ "$EVENT" != "workflow_dispatch" ]',
-        "false",
+        ('[ "$EVENT" != "workflow_dispatch" ]', "false"),
         {"event": "merge_group", "ref": QUEUE_REF},
     ),
     # the ref conditions removed: a dispatch on develop or main compares and skips
-    ("develop-compares", "merge_base", '|| [ "$REF" = "refs/heads/develop" ]', "", {"ref": "refs/heads/develop"}),
-    ("main-compares", "merge_base", '|| [ "$REF" = "refs/heads/main" ]', "", {"ref": "refs/heads/main"}),
+    ("develop-compares", "merge_base", ('|| [ "$REF" = "refs/heads/develop" ]', ""), {"ref": "refs/heads/develop"}),
+    ("main-compares", "merge_base", ('|| [ "$REF" = "refs/heads/main" ]', ""), {"ref": "refs/heads/main"}),
 ]
-"""Changes of `merge_base` and `unchanged` that each make a part skip what it has to run."""
+"""Changes of `merge_base` and `unchanged` that each make a part skip what it has to run: the function, the old and the
+new text, and the case that notices it."""
 
 
-@pytest.mark.parametrize(("label", "name", "old", "new", "case"), DECISION_MUTATIONS)
+@pytest.mark.parametrize(("label", "name", "change", "case"), DECISION_MUTATIONS)
 def test_the_tests_catch_each_mutation_of_the_decision(
-    tmp_path: Path, label: str, name: str, old: str, new: str, case: dict[str, Any]
+    tmp_path: Path, label: str, name: str, change: tuple[str, str], case: dict[str, Any]
 ) -> None:
     """Each mutation of the decision makes one case of the tests of all three parts take the wrong way."""
-    mutated = _in_part(_web_check_step()["run"], name, old, new)
+    mutated = _in_part(_web_check_step()["run"], name, *change)
     base: dict[str, Any] = {"event": DISPATCH, "changed": "docs/a.md"}
     for part in ("web", "launcher", "build"):
         (tmp_path / part).mkdir()
