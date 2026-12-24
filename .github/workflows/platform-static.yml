@@ -1,8 +1,9 @@
 # Only light checks run automatically (owner decision of 2026-12-22, ADR-1998): every run of this job, a push to
 # develop, staging or main as well as a dispatch, runs the same Python lint and types with two mypy workers and nothing
-# else. The web and E2E static checks and the web consistency and UI tests left the push run: a feature pull request
-# gets them in the job `check` of platform-pr-check.yml, develop in platform-web.yml (jobs `web`, `vitest` and
-# `e2e static`) of an ordered run of the heavy suites, of which both releases require a fresh pass (ADR-2559).
+# else. The web and E2E static checks and the web consistency and UI tests left the push run: a pull request that
+# changes what they read gets them in `check` of platform-pr-check.yml (ADR-2546), develop in platform-web.yml (jobs
+# `web`, `vitest` and `e2e static`) of an ordered run of the heavy suites, of which both releases require a fresh pass
+# (ADR-2559).
 # Platform static gate of every push to develop, staging and main (develop and staging are the heads of the release
 # pull requests) and of every pull request whose Review 1 comment names its head:
 # ruff (lint and format) and mypy over the platform paths and the migration series without a database
@@ -83,9 +84,9 @@ jobs:
       contents: read
       statuses: write
     # Within the default CI budget of CONTRIBUTING.md, 10 runner-minutes per push (tests/platform/test_ci_budget.py):
-    # 3 on develop, staging and main, 2 on a feature dispatch and in the merge queue, 9 only for a manual `extended`
-    # dispatch. Every run does the same work, about 1.5 minutes (ADR-1998).
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') && 3 || 2 }}
+    # 2 on every event, 9 only for a manual `extended` dispatch. Every run does the same work, about 1.5 minutes; the
+    # third minute of a push went to `check` (ADR-1998, amendment of 2026-12-24).
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || 2 }}
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'

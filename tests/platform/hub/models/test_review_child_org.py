@@ -35,8 +35,8 @@ KIND = "openai_subscription"
 
 
 def _org_record(keys: Keys, org: str | None = None) -> str:
-    """The organization's subscription of the second program: its one primary record of the kind (the migration
-    `20261221215857_org_program_subscription` admits it); `org` another organization than the scene's."""
+    """The organization's subscription of the second program: its primary record of the kind (the check
+    `credential_org_check` admits it); `org` another organization than the scene's."""
     record = new_id()
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -854,9 +854,9 @@ def test_the_organizations_subscription_serves_a_task_that_read_production_logs(
     assert _order(keys, child)[:3] == ("subscription", "shared", record)
 
 
-def test_an_organization_holds_at_most_one_record_of_the_kind(keys: Keys) -> None:
-    """The migration's check and the unique index `credential_owner_primary`: an organization's record of the kind is
-    its primary one, and a second one is refused."""
+def test_an_organization_holds_at_most_one_primary_record_of_the_kind(keys: Keys) -> None:
+    """The unique index `credential_owner_primary`: a second primary record of the kind is refused; the check
+    `credential_org_check`: an organization holds no API key of the program."""
     _org_record(keys)
     with pytest.raises(Exception, match="credential_owner_primary"):
         _org_record(keys)

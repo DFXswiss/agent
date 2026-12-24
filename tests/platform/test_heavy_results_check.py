@@ -7,7 +7,6 @@ the heavy suites."""
 
 from __future__ import annotations
 
-import ast
 import importlib.util
 import json
 import re
@@ -108,11 +107,27 @@ class Repository:
         (self.root / name).parent.mkdir(parents=True, exist_ok=True)
         (self.root / name).write_text(text, encoding="utf-8")
 
-    def check(self, *options: str) -> int:
+    def save(self) -> None:
         self.write("tests/platform/heavy-suites.json", json.dumps(self.definition))
         lines = [",".join(results.HEADER), *(f"{name},{run}" for name, run in sorted(self.rows.items()))]
         self.write(RESULTS, "\n".join(lines) + "\n")
+
+    def check(self, *options: str) -> int:
+        self.save()
         return int(check.main(options, self.root, NOW))
+
+    def git(self, *args: str) -> str:
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+        done = subprocess.run(["git", "-C", str(self.root), *who, *args], check=True, capture_output=True, text=True)
+        return done.stdout.strip()
+
+    def commit(self) -> str:
+        """The SHA of a new commit of everything, which a check fetches from this directory."""
+        self.save()
+        self.git("init", "--quiet")
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--message", "state")
+        return self.git("rev-parse", "HEAD")
 
     def verdict(self, code: int) -> dict[str, Any]:
         assert self.check("--json", str(self.root / "verdict.json")) == code
@@ -450,6 +465,73 @@ def test_a_missing_result_file_is_not_judged(repository: Repository) -> None:
     assert check.main([], repository.root) == 2
 
 
+def test_a_commit_is_judged_by_its_own_files(repository: Repository, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """The gate and the manual check judge the head they name, whatever their own checkout holds."""
+    passed = repository.commit()
+    repository.rows[A] = f"{FRESH},{RUN[:-4]}fail"
+    failed = repository.commit()
+    elsewhere, url = tmp_path_factory.mktemp("elsewhere"), repository.root.as_uri()
+    for commit, code in ((passed, 0), (failed, 1)):
+        assert check.main(["--commit", commit, "--url", url], elsewhere, NOW) == code
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_link_in_a_commit_is_read_as_its_text(repository: Repository) -> None:
+    """A commit cannot point the check at a file of the machine that judges it."""
+    outside = repository.root.parent / f"{repository.root.name}-results.csv"
+    repository.save()
+    outside.write_text((repository.root / RESULTS).read_text(encoding="utf-8"), encoding="utf-8")
+    repository.commit()
+    (repository.root / RESULTS).unlink()
+    (repository.root / RESULTS).symlink_to(outside)
+    repository.git("add", "--all")
+    repository.git("commit", "--quiet", "--message", "link")
+    commit = repository.git("rev-parse", "HEAD")
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 2
+
+
+@pytest.mark.parametrize(
+    ("commit", "text"),
+    [
+        ("HEAD", "the commit is no full lower-case SHA"),
+        ("A" * 40, "the commit is no full lower-case SHA"),
+        ("a" * 39, "the commit is no full lower-case SHA"),
+        ("--upload-pack=touch x", "the commit is no full lower-case SHA"),
+        ("0" * 40, "commit 00000000 could not be fetched (CalledProcessError)"),
+    ],
+)
+def test_a_commit_that_cannot_be_read_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str], commit: str, text: str
+) -> None:
+    repository.commit()
+    target = repository.root.parent / f"{repository.root.name}.json"
+    options = [f"--commit={commit}", "--url", repository.root.as_uri(), "--json", str(target)]
+    assert check.main(options, repository.root, NOW) == 2
+    assert capsys.readouterr().out == f"Not judged: {text}\n"
+    assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "error"
+
+
+def test_a_fetch_without_an_end_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit = repository.commit()
+    monkeypatch.setattr(check, "GIT_SECONDS", 0)
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 2
+    assert capsys.readouterr().out == f"Not judged: commit {commit[:8]} could not be fetched (TimeoutExpired)\n"
+
+
+def test_a_commit_without_the_definition_is_not_judged_and_names_no_directory(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repository.commit()
+    repository.git("rm", "--quiet", "tests/platform/heavy-suites.json")
+    repository.git("commit", "--quiet", "--message", "no definition")
+    commit = repository.git("rev-parse", "HEAD")
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 2
+    out = capsys.readouterr().out
+    assert out.endswith("No such file or directory: 'tests/platform/heavy-suites.json'\n")
+
+
 Change = Callable[[dict[str, Any]], object]
 
 
@@ -684,20 +766,9 @@ def test_every_test_file_is_found_or_named_as_outside(committed: Any) -> None:
     assert [name for name in lost if holds_a_test.search((ROOT / name).read_text(encoding="utf-8"))] == []
 
 
-NOT_ON_THE_RELEASE_HEAD = {"platform-hub-volume.yml"}
-"""Heavy suites that no release head needs today (ADR-1191 section 7: a hosted runner is no place for it)."""
-
-
 def workflow(name: str) -> dict[Any, Any]:
     loaded: dict[Any, Any] = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
     return loaded
-
-
-def literal(text: str, name: str) -> Any:
-    """The value of the constant `name` in Python source, also inside of a workflow."""
-    found = re.search(rf"^( *){name} = (?:frozenset\()?(\{{.*?\}})", text, re.DOTALL | re.MULTILINE)
-    assert found is not None, name
-    return ast.literal_eval(found.group(2))
 
 
 def test_the_workflows_of_the_definition(committed: Any) -> None:
@@ -730,39 +801,28 @@ def test_every_job_of_a_heavy_suite_has_a_row_or_needs_none(committed: Any) -> N
 
 
 def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
-    started = {suite.workflow: suite.name for suite in committed.suites if not suite.called_by}
-    released = {file: name for file, name in started.items() if file not in NOT_ON_THE_RELEASE_HEAD}
-    assert released.keys() | NOT_ON_THE_RELEASE_HEAD == started.keys()
-    gate = (WORKFLOWS / "platform-release-gate.yml").read_text(encoding="utf-8")
-    assert literal(gate, "HEAVY") == released
-    calls = {job["uses"] for job in workflow("platform-release-suites.yml")["jobs"].values() if "uses" in job}
-    assert calls == {f"./.github/workflows/{file}" for file in released}
-    rule = (ROOT / "tests" / "platform" / "test_ci_start_rule.py").read_text(encoding="utf-8")
-    assert literal(rule, "HEAVY_SUITES") == released.keys()
+    """The run a person orders calls every suite that no other suite calls, so each required row can get a result."""
+    started = {suite.workflow for suite in committed.suites if not suite.called_by}
+    calls = [job["uses"] for job in workflow("heavy-results.yml")["jobs"].values() if "uses" in job]
+    assert sorted(calls) == sorted(f"./.github/workflows/{file}" for file in started)
     checks = json.loads((ROOT / ".agent" / "ci.json").read_text(encoding="utf-8"))["checks"]
     named = {entry["name"] for entry in checks if entry.get("kind", "heavy") == "heavy"}
     assert named == {suite.check for suite in committed.suites if suite.check}
 
 
 def test_the_documents_name_the_suites_of_the_definition(committed: Any) -> None:
-    names = [suite.name for suite in committed.suites]
+    names = sorted(suite.name for suite in committed.suites)
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
-    assert sorted(re.findall(r"^- Suite: `([^`]+)`$", contributing, re.MULTILINE)) == sorted(names)
+    assert sorted(re.findall(r"^- Suite: `([^`]+)`$", contributing, re.MULTILINE)) == names
     protocol = (ROOT / "docs" / "a38.md").read_text(encoding="utf-8")
-    listed = re.search(r"The repository's heavy suites on GitHub Actions \(([^)]*)\)", protocol)
-    assert listed is not None
-    assert sorted(re.findall(r"`([^`]+)`", listed.group(1))) == sorted(names)
     spec = (ROOT / "docs" / "platform" / "spec" / "07-testing.md").read_text(encoding="utf-8")
-    released = [suite.name for suite in committed.suites if suite.workflow not in NOT_ON_THE_RELEASE_HEAD]
-    started = [suite.name for suite in committed.suites if suite.name in released and not suite.called_by]
-    for text, form, expected in (
-        (protocol, r"mandatory in stage 3\): ([^;]*);", released),
-        (protocol, r"itself the heavy suites on GitHub Actions \(([^)]*)\)", started),
-        (spec, r"heavy\s+suites \(([^)]*)\) run only", released),
+    for text, form in (
+        (protocol, r"The repository's heavy suites on GitHub Actions \(([^)]*)\)"),
+        (spec, r"The heavy\s+suites \(([^)]*)\) run only"),
     ):
         found = re.search(form, text)
         assert found is not None, form
-        assert sorted(re.findall(r"`([^`]+)`", found.group(1))) == sorted(expected)
+        assert sorted(re.findall(r"`([^`]+)`", found.group(1))) == names
 
 
 def test_the_check_runs_without_the_dependencies_of_the_project() -> None:

@@ -346,7 +346,8 @@ def run(args: argparse.Namespace, root: Path, empty: Path, now: datetime) -> int
             raise results.ReportError("not as `scripts/last_test_results.py` writes it (a row twice or out of order)")
         inventory = heavy.tests_of(root, definition)
     except (OSError, ValueError, TypeError, csv.Error) as error:
-        line = f"Not judged: {error}".replace(f"{root}/", "").replace("\n", " ")[:MESSAGE]
+        text = f"Not judged: {error}".replace(f"{root}/", "").replace(f"{empty}/", "")
+        line = text.replace("\n", " ")[:MESSAGE]
         print(line)
         if args.json:
             write(args.json, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})

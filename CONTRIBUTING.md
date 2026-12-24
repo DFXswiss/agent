@@ -238,8 +238,8 @@ The review does not change files.
   The gate dispatches nothing for a pull request whose head is a long-lived branch (`develop`, `staging` or `main`, compared without case);
   such a back-merge pull request gets a notice and nothing, since its dispatch would run on that branch's ref, join the group of its push runs and outlive the pull request's close. (4) heavy suites never start automatically, only by hand (see "Heavy test suites (manual start only)" below);
   (5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its runs the same way; a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
-  Staging is no exception to (4) since the amendment of 2026-12-19 of [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) sections 8 and 9: a person starts the heavy suites on the newest staging head, the release gate starts none, and a run there replaces a run of an older staging head in the suite's group, also one a person started there (the exception to (5)).
-  Since [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
+  Staging is no exception to (4): no push, no release gate and no other workflow starts a heavy suite there, and no release needs a heavy run on its head ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+  A run a person starts on a newer staging head still replaces a run of an older staging head in the suite's group (the exception to (5)).
   A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending one, and `cancel-in-progress: false` protects only the run in progress.
   So in the groups with `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all.
   The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base branch, so it never cancels the push runs of a long-lived branch.
@@ -271,7 +271,8 @@ The review does not change files.
   For ordinary pull requests the gate `ci after review 1` verifies the review comment against the current head through the API, runs no pull request code and dispatches only missing light checks for that head (ADR-902, section 1).
   `platform-pr-check` checks the JSON and Markdown files and runs the fast consistency tests of `tests/platform/light-consistency.json` (section "Heavy test suites").
   `platform-pr-check` also runs the release build checks of the web client when the change touches what that build reads (section "Heavy test suites"), so a pull request that crosses the first-load budget cannot be merged.
-  On feature PRs `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier and tsc, ruff and mypy of the harness), so a formatting or type error of `web/` or `e2e/platform` cannot be merged.
+  On feature PRs that change what they read, `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier and tsc, ruff and mypy of the harness), so a formatting or type error of `web/` or `e2e/platform` cannot be merged.
+  On every other feature PR it runs only ruff and mypy of the harness (section "Heavy test suites").
   A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets.
   A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
   `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads the facts of the pull request fresh from GitHub and checks out nothing;
@@ -313,8 +314,7 @@ The review does not change files.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   A heavy suite that did not run is no missing check: it runs only by hand.
-  The newest staging head is no exception any more: the release gate requires every heavy suite except `platform-hub-volume` there and starts none ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
-  Since [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
+  A release needs no heavy run on its head either: both release pull requests need a pass of every heavy test within the last 72 hours in `docs/platform/test-results.csv` instead ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
   The light checks are the ones the trusted `.github/pr-guard.json` of the default branch names in `lifecycle`: here `check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges, and each needs a run that passed on the head ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
   The gate `ci after review 1` dispatches both for every pull request, whatever it changes.
@@ -324,13 +324,12 @@ The review does not change files.
   For `github.merge` the hub's merge executor refuses every other head with its reason `checks` (`agent_hub.mergepolicy.assess`; since WP-29c of [ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) the runner's pre-check judges no light checks).
   The device's auto-merge attempt until #1938 (WP-29a), and the pre-check of a runner of version 6 or of version 7 before WP-29c, still refuse it with `rights_denied` and `checks_rule=<code>`: `light_failed`, `light_pending`, `light_missing` or `light_unreadable`.
   A release pull request's light checks are the push runs of its head commit (ADR-957), and they count as such.
-  The release pull request `staging` -> `main` needs more before its merge: every heavy suite, started by a person through the release suites, green on its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md)).
-  Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, which `main` requires; a suite not started or still running and a review not recorded yet are `pending`, never `failure`.
-  That status links its run, whose job summary lists every light check, heavy suite and record with its state, progress and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
+  The release pull request `develop` -> `staging` also needs the commit status `heavy results check`, which only a run a person starts by hand posts ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+  The release pull request `staging` -> `main` needs more before its merge: fresh results of the heavy tests at its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md), [ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+  Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, which `main` requires; a light check not started or still running and a review not recorded yet are `pending`, never `failure`.
+  That status links its run, whose job summary lists every light check, the results of the heavy tests and every record with its state, detail and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
   The release automation opens the release pull request with the workflow token, whose events start no workflow, so a person first closes and reopens it; the required runs then end green and the status `release gate` holds the merge.
-  The gate starts no suite: a person starts the heavy suites on the newest staging head, and the gate stays pending until each passed on exactly that head ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8 as amended 2026-12-19 for the default CI budget).
-  A person starts them as the called workflows of one run of `release suites` (`gh workflow run platform-release-suites.yml --ref staging`); no push and no gate run dispatches it ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
-  The suites show on the release pull request as commit statuses `... (workflow_dispatch)`, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run with every job's log, since GitHub lists no check run of a dispatched run there ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
+  The gate starts no suite and needs no run of one: it reads the result file at exactly the head by itself, and four times an hour it judges again, so a green status turns to `failure` before the 72 hours are over.
   The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
   No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
 - **No required checks on `develop`** (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
@@ -544,8 +543,8 @@ For these tests:
 
 ### The coverage floor
 
-CI measures line and branch coverage of `src/agent_cli` with `coverage` on every manual run of `.github/workflows/test.yml` (ADR-863: the suite runs only on an explicit manual start, also on the newest staging head, ADR-1065 section 11; settings under `[tool.coverage]` in `pyproject.toml`).
-On the newest staging head a person's start of `release suites` also runs it as a called workflow, with the same coverage gate ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
+CI measures line and branch coverage of `src/agent_cli` with `coverage` on every manual run of `.github/workflows/test.yml` (ADR-863: the suite runs only on an explicit manual start; settings under `[tool.coverage]` in `pyproject.toml`).
+The workflow `heavy-results.yml`, which a person starts, also runs it with the same coverage gate, and both releases need its result ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 A pull request that changes a file of the legacy side has the suite run by hand before it is merged when it can change the coverage; a pull request that changes only platform areas of ADR-001 leaves the legacy code and its coverage as they are.
 Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal.
 `fail_under` holds that floor value.
@@ -596,7 +595,7 @@ Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-befor
 whose run of the head's commit is the bot-opened release pull request's ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)).
 `platform-pr-check` and `platform-static` also name the event of the merge queue of `develop` ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md), [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), which is not applied (the correction of ADR-1921), so no such run starts.
 Both light jobs, `check` and `static`, are required before every merge the platform makes into `develop`, as the release gate requires them before the merge into `main` ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)); no ruleset of `develop` requires them, so GitHub does not block a person's merge by hand on them.
-By ADR-1921 only the light checks are mandatory before `develop`; the heavy suites run by hand and are judged on `staging` by the release gate, and they are no check of a pull request into `develop`.
+By ADR-1921 only the light checks are mandatory before `develop`; the heavy suites run only on a person's order, and they are no check of a pull request into `develop`.
 **No automatic CI on staging that is not automatic on develop** (ADR-1921): no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
 `tests/platform/test_staging_ci_parity.py` compares the triggers of every workflow event by event and fails on an automatic event that starts a workflow for `staging` but not for `develop`.
 Only `platform-release-source.yml`, which runs no test and fails a pull request into `staging` that the release bot did not open, is allowed by name, and the test asserts that it still needs the entry.
@@ -610,35 +609,40 @@ Before any test runs, the script ends with exit 2 and names the remedy when a te
 `tests/platform/light-consistency-inventory.md` names the consistency tests that the scans of the test files kept heavy although they pass without PostgreSQL, each with the point of the rule it misses, and the counts of those scans, which cover most but not every test file.
 A test of that kind that is on neither file is added to the list by the change that finds it.
 The release build checks of the web client (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget) are light: the required job `check` of `platform-pr-check` runs them on a dispatch whose change touches `web/`, `src/agent_platform/guide.md`, the `Makefile` or that workflow against the tip of develop, and when that comparison fails.
-A push runs them no more ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)): the release head gets the same `npm ci` and `npm run build:check` in the job `web` of `platform-web` in the release suites, which the release gate requires before `main`.
+A push runs them no more ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)): the job `web` of `platform-web` runs the same `npm ci` and `npm run build:check`, and both releases need its fresh result ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 Every release build runs `web/scripts/build-check.mjs` itself and refuses a build that fails it, so no environment deploys such a build.
 A dispatch on develop or main always runs them, since on develop that comparison would compare the tip with itself.
 A dispatch on staging runs none of them, like the push run of staging (the amendment of 2026-12-24 to ADR-1998, below).
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
 No such run starts while no merge queue of develop is applied (the correction of ADR-1921).
 The light target `make platform-static-web` runs the ESLint and Prettier commands of `npm run lint` separately alongside `npm run typecheck` for `web/` and checks `e2e/platform` with ESLint, Prettier, tsc, Ruff and mypy.
-On feature PRs and merge groups `check` runs them unconditionally, with the web consistency and UI tests.
+On merge groups `check` always runs them, with the web consistency and UI tests.
+On a feature PR it runs them only when the branch itself changes, since its merge base with develop, something they read ([ADR-2546](docs/platform/adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
+That is `web/`, `e2e/platform/`, `contracts/`, `src/agent_platform/guide.md`, `docs/platform/calm-pages-work-packages.md`, `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml`.
+Otherwise the part says so in one line and runs only the Python checks of `e2e/platform`; a comparison that fails runs everything.
 Only light checks run automatically ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), so that the 10 minutes of the default CI budget suffice.
 So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event, and `check` skips both web steps on a push and sets up no Node there; its push run keeps the JSON, Markdown and platform consistency checks.
-On the release head they run in `platform-web` of the manual `release suites` on `staging`: its job `web` runs ESLint, Prettier and tsc of `web/`, its job `vitest` every Vitest file including the web consistency and UI tests, and its job `e2e static` the static checks of `e2e/platform`.
-The release gate requires all three jobs on exactly the release head before the merge into `main`.
+They also run in `platform-web`: its job `web` runs ESLint, Prettier and tsc of `web/`, its job `vitest` every Vitest file including the web consistency and UI tests, and its job `e2e static` the static checks of `e2e/platform`.
+Each of the three jobs has a row in the result file, so both releases need its pass within the last 72 hours ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 The check of the launcher (`make launcher-check`: format, vet, its Go tests and its darwin build) follows the same rule since the amendment of 2026-12-24 to ADR-1998.
-On merge groups `check` always runs it, as a part beside the platform tests and after the web checks; no push run of develop, staging or main runs it, and on the release head it runs in the job `e2e static` of `platform-web`.
+On merge groups `check` always runs it, as a part beside the platform tests and after the web checks; no push run of develop, staging or main runs it, and the job `e2e static` of `platform-web` runs it as well.
 On a feature PR `check` runs it only when the head differs from develop in what the check reads: `launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml`.
 Otherwise the part says in one line that no launcher check is needed; a comparison that fails runs the check.
 A manual run of `check` on staging runs what the push run of staging runs: the JSON, Markdown and platform consistency checks, without the web parts, the release build checks and the check of the launcher.
-A person starts it for a staging head whose push run did not end green, the release gate counts it as that head's `check`, and the gate requires the jobs of `platform-web` that run the parts left out on exactly the same head.
-A manual run of `check` on develop or main still runs every part, since no gate requires the release suites on such a head.
+A person starts it for a staging head whose push run did not end green, and the release gate counts it as that head's `check`; the parts left out are covered by the required results of the jobs of `platform-web`.
+A manual run of `check` on develop or main still runs every part.
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
-On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
-Staging is no exception: the release gate requires every heavy suite except `platform-hub-volume` on the newest staging head and starts none, and a person's run there replaces a run of an older staging head in the suite's group ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
-There a person starts them as the called workflows of `release suites` ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9), which does not call `platform-hub-volume`.
-These suites show on the release pull request as commit statuses `... (workflow_dispatch)`, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run, since GitHub lists no check run of a dispatched run there ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
+Such a run of one suite enters no result; only `heavy-results.yml` (below) does.
+On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on.
+Staging is no exception: no push and no release gate starts a heavy suite there, and no release needs a heavy run on its head ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+A person's run on a newer staging head replaces a run of an older staging head in the suite's group.
+Each run posts its commit statuses `... (workflow_dispatch)` on the commit it tests, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)); `platform-hub-volume` posts none.
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 The platform checks of `.agent/ci.json` follow the same rule: `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order.
-The one exception is the head of the release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`: there the controller starts every heavy check by itself, once per head ([ADR-1929](docs/platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
+In a repository whose controller entry names `release=staging>main` the controller starts every heavy check on the head of the release pull request `staging` -> `main` by itself ([ADR-1929](docs/platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
+The entry of this repository never names it ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 The command:
 
 ```text
@@ -659,7 +663,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root, and the other tests marked `linux` (the terminal over a real sshd and tmux, the installation block for a new user) in the job `linux-root`; also part of `platform-runner`.
   - Start by hand: `gh workflow run platform-guest-linux.yml --ref <branch>` (Actions -> platform-guest-linux -> Run workflow)
 - Suite: `platform-web`
-  - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy), and the static checks of the E2E harness with the check of the launcher (job `e2e static`); on the release head it holds the checks the push runs no longer run (ADR-1998).
+  - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy), and the static checks of the E2E harness with the check of the launcher (job `e2e static`); it holds the checks the push runs no longer run (ADR-1998).
   - Start by hand: `gh workflow run platform-web.yml --ref <branch>` (Actions -> platform-web -> Run workflow)
 - Suite: `platform-web-e2e`
   - What it is: The Playwright suite of the web client against the real hub in parallel shard jobs (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
@@ -667,22 +671,41 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
 - Suite: `platform-hub-volume`
   - What it is: The measurement of the hub's calls and statements on a data set as large as production's (`tests/platform/hub/volume`).
   - Start by hand: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow)
-  - What sets it apart today: The release gate does not require it, `release suites` does not start it, and it posts no commit status.
-  - So where these rules say that the release gate requires every heavy suite, this one is not meant.
+  - What sets it apart: It posts no commit status; its results are required like those of every other suite.
 
 [`tests/platform/heavy-suites.json`](tests/platform/heavy-suites.json) is the one definition of these suites.
 It says which rows of `docs/platform/test-results.csv` belong to which suite, how the tests are found in the source, and which tests no suite can run, each with its reason.
 It also names the jobs whose result no test holds, such as the web build and the coverage gates; each has a row `job::<suite>/<job>` of its own.
 `tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json` or another test names other suites.
 `python3 -I scripts/heavy_results_check.py` reads the result file and says whether every heavy test passed within the last 72 hours, which ones did not and what to do.
-It starts no test, and no workflow requires it yet.
+It starts no test.
 
-The workflow `heavy-results.yml` runs all of them and `platform-hub-volume.yml` on one commit of develop and enters their results in `docs/platform/test-results.csv`.
-A person starts it by hand: `gh workflow run heavy-results.yml` (Actions -> heavy-results -> Run workflow).
-It tests the newest commit of develop at its start, or the one given with `-f commit=<full SHA>`, whatever branch it was started on, and refuses a commit that is not on develop.
-A failed suite stops no other one: a failed test is entered as failed, and a test without a report, for example because its job ran into its limit, is entered without a result and never keeps an older pass.
-It opens one draft pull request into develop that changes only that file, names the commit and the run, and closes an older open one of its kind; a person merges it.
-Only one run goes at a time, and a second one waits.
+#### From the order to the release
+
+Both release pull requests need every heavy test to have passed within the last 72 hours ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+Without an order nothing runs, and the releases are locked once the results are 72 hours old.
+The order of the steps:
+
+1. A person starts all heavy suites on the newest commit of develop: `gh workflow run heavy-results.yml` (Actions -> heavy-results -> Run workflow), or asks an agent task to do it.
+   With `-f commit=<full SHA>` it tests that commit; it refuses a commit that is not on develop.
+2. The run opens one draft pull request into develop that changes only `docs/platform/test-results.csv` and names the commit and the run, and it closes an older open one of its kind.
+   A failed test is entered as failed; a test without a report, for example because its job ran into its limit, is entered without a result and never keeps an older pass.
+   A failed suite stops no other one, only one run goes at a time, and a second one waits.
+3. A person merges that pull request.
+   When a test is not entered as passed, the releases stay locked until it is fixed and a new run entered its pass.
+4. For `develop` -> `staging` a person starts the check: `gh workflow run platform-heavy-results-check.yml` (Actions -> heavy results check -> Run workflow, branch develop).
+   It posts the commit status `heavy results check` on the head of that release pull request; a new head needs a new start.
+5. For `staging` -> `main` the release gate makes the same check by itself, as its item `heavy results`.
+
+The 72 hours count at the merge: the check treats a result as too old one hour earlier, and the release gate ends a green status of either release pull request then.
+
+#### What the author of a feature pull request does
+
+Nothing.
+A feature pull request that adds, renames or removes a heavy test does not touch `docs/platform/test-results.csv` and never edits a result value.
+A new or renamed heavy test has no row until the next ordered run enters it, and it locks both releases until then.
+The row of a removed test is dropped by the next run; until then it locks the releases as well.
+A test that no suite can run is listed under `skipped` in `tests/platform/heavy-suites.json` with its reason, and the report of every check names it.
 
 ### Default CI budget
 
@@ -698,9 +721,9 @@ Required checks remain required even when run manually.
 The following allocations are upper bounds in runner-minutes, including the update of an existing release pull request.
 
 - Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static`, both on every feature PR.
-- Push to `develop` — 5 for `check`, 3 for `static`, 1 for opening release PRs and 1 for checking the release source.
-- Push to `staging` — 4 for `check`, 3 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
-- Push to `main` — 5 for `check` and 3 for `static`.
+- Push to `develop` — 6 for `check`, 2 for `static`, 1 for opening release PRs and 1 for checking the release source.
+- Push to `staging` — 5 for `check`, 2 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
+- Push to `main` — 6 for `check` and 2 for `static`.
 - Merge queue of `develop` — 7 for `check` and 2 for `static` on the merge result.
 
 `tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.
@@ -708,7 +731,7 @@ The review gate requests the same `check` for a documentation-only change as for
 The coordinator can start the same light jobs before Review 1 (ADR-1478).
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
-The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; on the release head the job `vitest` of `platform-web` runs them.
+The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; the job `vitest` of `platform-web` runs them as well.
 On `develop` a burst of merges can replace waiting light runs without interrupting the running ones or serializing merges.
 The release PR takes both results from its current head.
 
@@ -716,9 +739,10 @@ If a light job needs longer, start just its workflow in Actions with the branch,
 The extended limits of 8 minutes for `check` and 9 for `static` require an explicit dispatch.
 No automatic trigger requests them.
 A timeout must be investigated and leaves the check unsatisfied.
-The manual `release suites` workflow on `staging` remains the entry point for the heavy suites including E2E.
+The manual workflow `heavy-results.yml` is the entry point for the heavy suites including E2E; neither it nor the heavy results check runs automatically.
 
 The repository owner can require these results on direct merges into `staging` and `main` with the additive branch rules for [staging](docs/platform/runbooks/ci-rules/staging.json) and [main](docs/platform/runbooks/ci-rules/main.json).
+The file of `staging` also requires the status `heavy results check`, that of `main` the status `release gate`.
 After the workflows reach each target, verify the contexts and the GitHub Actions app ID on a current head, then apply the matching file once as a separate repository ruleset.
 Retain existing approval rules and check that a missing result blocks a merge.
 Neither file requires a base update (strict is false), and neither enables a merge queue.
@@ -821,8 +845,7 @@ Ready for review requires all of:
    The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` and `platform-static` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`, ADR-1921).
    The release pull requests (drafts of `auto-release-pr.yaml`) take their light checks from the push run of their head's commit ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)), without a label and without Review 1.
    The heavy suites run only by hand and are no check of the pull request.
-   On the newest staging head a person starts them by hand (the release gate starts none); they count for the release gate of `staging` -> `main` only ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8).
-   Since [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
+   Both releases need their results of the last 72 hours in `docs/platform/test-results.csv` and no run on the release head ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
    The local-CI comment schema for **private** product repositories is defined in [docs/local-ci-v1.md](docs/local-ci-v1.md) and verified by `agent local-ci verify`.
 7. Stay draft until both review runs are valid for this head and CI above is green on this head.
