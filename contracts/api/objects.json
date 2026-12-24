@@ -12881,6 +12881,10 @@
             }
           ]
         },
+        "renewable": {
+          "description": "whether an ordered request takes one more approval of the same text because its merge request was refused for nothing but its checks or GitHub's word on the merge (ADR-1821 section 12); absent means false",
+          "type": "boolean"
+        },
         "merge_request": {
           "anyOf": [
             {

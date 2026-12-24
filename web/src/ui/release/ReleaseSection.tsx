@@ -15,11 +15,12 @@
 // - One button: the gesture of one registered approval key that has not approved this request, over
 //   exactly the shown text; the signature goes to the device's mailbox and to the hub, which verifies it again. The
 //   valid approval is the merge order: the card then says that the hub merges now, with the
-//   merge request's state. There is no second round for a request, the page never signs by itself, and a sign-in is
-//   never an approval. Before the click the section shows what the release brings, and a locked button names the one
-//   reason that holds it (`ReleaseOverview.tsx`, `core/release/overview.ts`, ADR-1821 section 12). A key is
-//   "registered", never "ready", since nobody here confirms that it is allowlisted; a key the hub refused as not
-//   allowlisted gives way to the person's next registered key.
+//   merge request's state. There is no second round for a request, except when its merge was refused because of its
+//   checks (section 12): then the same request takes one more approval, with an admin's exception or once the checks
+//   passed. The page never signs by itself, and a sign-in is never an approval. Before the click the section shows what
+//   the release brings, and a locked button names the one reason that holds it (`ReleaseOverview.tsx`,
+//   `core/release/overview.ts`, ADR-1821 section 12). A key is "registered", never "ready", since nobody here confirms
+//   that it is allowlisted; a key the hub refused as not allowlisted gives way to the person's next registered key.
 // - An ordered request stays approved, whatever its key's state or the count is later: its sentence follows the merge
 //   request (merging, merged, ended without a merge).
 // - Once a request is ordered, the steps of its rollout as the target reports them (`RolloutSteps`, section 11).
@@ -606,26 +607,30 @@ function Ready({
   const count = approval?.count ?? 0;
   const merge = approval?.mergeRequest ?? null;
   const ended = state === 'ordered' && merge !== null && !isLive(merge);
+  // the hub takes one more approval of this request: its merge was refused because of its checks
+  const renews = approval?.renewable ?? false;
   // an ordered request was approved, whatever happened to its key since: its sentence follows the merge request, and
   // once that ended only the merge request's own reason is shown, not that a key no longer counts
-  const told = !ended ? state : merge.state === 'merged' ? 'merged' : 'unmerged';
+  const told = !ended ? state : merge.state === 'merged' ? 'merged' : renews ? 'renewable' : 'unmerged';
   const named = approval?.reason ?? null;
   const reason = ended && named !== merge.reason ? null : named;
-  // the one reason that locks an open request (`lockOf`): what the page sees itself - a closed pull request, a request
-  // past its not-after, another head -, then the hub's own; it never relabels the hub's state or count
+  // the one reason that locks a request that takes an approval (`lockOf`): what the page sees itself - a closed pull
+  // request, a request past its not-after, another head -, then the hub's own; it never relabels the hub's state or
+  // count
   const { overview } = read;
   const { head, base } = request;
-  const lock = state !== 'open' ? null : lockOf({ open, expired: proposal.expired, head, base, overview, exception });
+  const asked = state === 'open' || renews;
+  const lock = !asked ? null : lockOf({ open, expired: proposal.expired, head, base, overview, exception });
   // open with enough counting approvals but no merge order (a withdrawn key allowlisted again): the hub orders only
   // with a new approval, so nothing more is asked of anyone here - only a fresh proposal of the device can be released
   const stalled = state === 'open' && count >= REQUIRED_KEYS;
-  const wanted = state === 'open' && !stalled;
+  const wanted = asked && !stalled;
   const offered = wanted && lock === null;
   // the box only for a person who may tick it, while nothing but the open checks holds the release (or it is ticked)
   const exceptable = wanted && overview?.exception?.reason === null && (lock === null || CHECK_LOCKS.includes(lock));
   // the key to approve with: one not passed over yet, else the one passed over longest ago (an operator may have
-  // allowlisted a refused one since)
-  const usable = [...unusedKeys(keys, approval)].sort(
+  // allowlisted a refused one since); a request approved again takes a key that approved it before as well
+  const usable = [...(renews ? keys : unusedKeys(keys, approval))].sort(
     (a, b) => passed.indexOf(a.credentialId) - passed.indexOf(b.credentialId),
   );
   const next = usable[0];
@@ -726,7 +731,7 @@ function Ready({
           data-testid="release.approve.give"
           data-credential={next.credentialId}
         >
-          {busy ? t('release.approve.working') : t('release.approve.give')}
+          {busy ? t('release.approve.working') : t(renews ? 'release.approve.again' : 'release.approve.give')}
         </button>
       )}
       {kept === null && offered && next !== undefined && usable.length > 1 && (

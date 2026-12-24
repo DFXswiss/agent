@@ -183,6 +183,9 @@ export interface ApprovalRequest {
   /** Why the hub counts fewer approvals than it stored, or why the request is void (for example a key withdrawn
    *  from the target's allowlist after its approval); null when the hub names none. */
   readonly reason: string | null;
+  /** Whether the ordered request takes one more approval, because its merge was refused for its checks (ADR-1821
+   *  section 12); the hub decides it. */
+  readonly renewable: boolean;
 }
 
 /** The strict form of one request; `unavailable` for any other form. */
@@ -191,6 +194,8 @@ export function approvalOf(value: unknown): ApprovalRequest {
   const { request_id: id, pull, approvals, count, state } = value;
   const merge = value.merge_request ?? null;
   const reason = value.reason ?? null;
+  const renewable = value.renewable ?? false;
+  if (typeof renewable !== 'boolean') return invalid();
   if (!(reason === null || (typeof reason === 'string' && /^[a-z_]{1,40}$/.test(reason)))) return invalid();
   if (typeof id !== 'string' || !REQUEST_ID.test(id) || !Number.isSafeInteger(pull) || (pull as number) < 1) {
     return invalid();
@@ -223,6 +228,7 @@ export function approvalOf(value: unknown): ApprovalRequest {
     state: state as ApprovalState,
     mergeRequest: merge as MergeRequest | null,
     reason: reason as string | null,
+    renewable,
   };
 }
 
@@ -347,8 +353,10 @@ export async function send(context: Context, signed: Signed): Promise<ApprovalRe
   }
 }
 
-/** Whether the hub counted the key of a kept approval for its request (then nothing needs to be sent again). */
+/** Whether the hub counted the key of a kept approval for its request (then nothing needs to be sent again). A request
+ *  that may be approved again holds the key of its first approval, so there it did not take this one yet. */
 export const counted = (signed: Signed, request: ApprovalRequest | null): boolean =>
   request !== null &&
   request.requestId === signed.proposal.request.requestId &&
+  !request.renewable &&
   request.approvals.some((item) => item.fingerprint === signed.key.fingerprint);
