@@ -523,9 +523,11 @@ The details this concept left open, decided in its sense when the list was built
   The bound of 20 keeps the creation within 100 ms by construction: one more statement each for the task's organization, its count and the to-dos, besides the events of their texts; a task gets more to-dos afterwards through the routes of a person.
   A to-do ID that exists already refuses the whole creation (`todo_exists`).
   A repetition of the creation names the same list with the same event IDs in the same order, the events the creation stored; another event of the same to-do is `id_conflict`, and an event without a UUIDv7 as its ID is `request_invalid` with its pointer before any lookup.
-  A text of an order is read like a person's: the event `task.todo` whose `ref` is the to-do, by the author `created_by`, the earliest of them.
-  That is the event `text_event_id` names, because no event of a task is stored before the task (check 7 of the event store), so a later event of the same writer never replaces it.
+  A text of an order is the event `text_event_id` names, and only that event: it must open, and its `ref` must be the to-do and its author `created_by`.
+  Every answer of a to-do carries `text_event_id`, a column of the row the answer already reads, null for every other origin (no further statement).
+  An event that does not open, or a hub that does not send the field, gives no text; a later event of the same writer never replaces it.
 - Built: the hub part of the to-dos of an order, behind `task_todos` (pull request #2402; its statements in the inventory entry of the call, [V7](hub-call-inventory/V7.md)); the new-task form of the web client and `agent-platform task create` follow in their own pull requests.
+- Built: `agent-platform task create --todo` and `task capture --todo` (pull request #2412, `agent_platform.ordertodos`), only while the hub reports `task_todos` on, and `text_event_id` in every answer of a to-do (a column of `TODO_COLUMNS`, contract `task_todo`); `todo list` reads a to-do of an order only from the event `text_event_id` names.
 
 ### What a review does with the list
 
@@ -574,6 +576,7 @@ The details this concept left open, decided in its sense when the list was built
 - The queue is `hub.release_todos_due`, one row per repository, written while the switch `task_todos` is on and as the last write of the transaction that changes what a count depends on.
   Those are a change of a task's count of open to-dos, a stage row that is new or whose state changed, a new task link of a merged pull request, and a release pull request that is new or whose state, base or head changed.
   The job `records.contained` counts every open release pull request of a queued repository in one statement, the oldest request first, and marks the row counted only when no newer request came during its count.
+  Every request raises a counter of the row, and the mark compares that counter, not the request time, so a second request with the same time during a count stays open as well.
   A release pull request that is no longer open keeps its last count; the count holds nothing, and nothing reads it for a merge or a release.
   While the switch is off, nothing writes or reads the queue and no statement of any path changes.
 - A repository's own release gate keeps reading the release records people write by hand (section "What stays on GitHub").
@@ -677,7 +680,7 @@ What the web client decides for the page and for the list of a task (behind `pul
 - The text of a to-do is read as "How the to-do list is built" names it: a person's to-do the event `task.todo` of the task's workgroup whose `ref` is the to-do, a session's the `operation.params` of its `task.todo_add`.
   Only the writer that created the to-do counts: the author of the `task.todo` is the to-do's `created_by`, the `task.todo_add` is one of the to-do's session; of that writer's events the earliest counts, and when they carry different words the to-do has no text.
   A session's to-do is named by the operation ID of its `task.todo_add`, so the event found is its text; a person's to-do names no event, so its text opens only after the walk read the task's events to their start.
-  A to-do of an order is read like a person's: the author that counts is its `created_by`, the signing author of the creation (also the person's own agent), and the earliest event is the one its creation stored (`text_event_id`); the web reader takes the origin `order` into this rule with the web part of the to-dos of an order.
+  A to-do of an order is read only from the event its creation stored, which the answer names (`text_event_id`): its `ref` the to-do, its author the to-do's `created_by` (the signing author of the creation, also the person's own agent); when that event does not open, or the answer has no `text_event_id`, the to-do has no text, never the text of another event.
 - A person who adds one in the web client seals the text, stores it through the event routes and then adds the to-do under the same ID.
 - The list shows the hub's count of open to-dos of the task, never a count of the rows it loaded.
 - The task's list is the canonical view: its card shows the first ten, and its full list is the sub-page `/o/:org/t/:task/todos`; the page of a pull request shows the same compact list of each linked task with the to-dos that pull request left marked.

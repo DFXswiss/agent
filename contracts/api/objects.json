@@ -6238,6 +6238,37 @@
       ],
       "additionalProperties": false
     },
+    "written_subscription_address": {
+      "type": "object",
+      "description": "ADR-1892 section 6c, an item of PUT /v1/subscriptions/{id}/addresses: the address of the opened record version sealed for the members of org_id under the current epoch of its scope key, or sealed null when that version names no address (the stored one ends with a cleared row)",
+      "properties": {
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "sealed": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 496,
+              "maxLength": 496,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "org_id",
+        "epoch",
+        "sealed"
+      ],
+      "additionalProperties": false
+    },
     "subscription_address": {
       "type": "object",
       "description": "ADR-1892 section 6c: the address of a row a member sees - sealed for one of the reader's organizations, or null and missing names why: admins (an organization's record no admin stored an address of yet), owner (a person's record its owner stored none of yet in the row's organization), admins_login and owner_login (a login with a new account cleared it, Limit 1), outside (a record of the operator's pool whose owner is no member of the reader's organization, Limit 2)",
@@ -6278,7 +6309,7 @@
     },
     "own_subscription_address": {
       "type": "object",
-      "description": "ADR-1892 section 6c: a record the caller writes the addresses of (its own records in GET /v1/me/subscriptions, the organization's in GET /v1/orgs/{org}/subscriptions?records=sealed) - its kind, its current addresses sealed per organization, which the writer's client opens and compares with the record, and the organizations whose address is missing, cleared by a login or sealed under an older epoch (due)",
+      "description": "ADR-1892 section 6c: a record the caller writes the addresses of (its own records in GET /v1/me/subscriptions, the organization's in GET /v1/orgs/{org}/subscriptions?records=sealed) - its kind, the version the hub observed when it read the row (for information only: the records of the same answer are read in another statement and may be older, so a writer's PUT /v1/subscriptions/{id}/addresses names the version in the signed header of the record it opened and that record's sig, never this one), its current addresses sealed per organization, which the writer's client opens and compares with the record, and the organizations whose address is missing, cleared or sealed under an older epoch (due)",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -6289,6 +6320,12 @@
             "claude_subscription",
             "openai_subscription"
           ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "the version the hub observed, for information only; a write names the version of the signed header it opened"
         },
         "sealed": {
           "type": "array",
@@ -6308,6 +6345,7 @@
       "required": [
         "id",
         "kind",
+        "version",
         "sealed",
         "due"
       ],

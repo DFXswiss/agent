@@ -1836,11 +1836,12 @@ audit row.
   - Keys: UNIQUE (`repo_id`, `number`, `by_number`), index (`repo_id`, `by_number`)
   - Notes: a merged core pull request and the merged pull request whose title is GitHub's revert title of it (`Revert "<title>"`), merged after it into the same base; append-only (`hub.refuse_change()`, E-66).
 - Table: `release_todos_due` **(new, [pull request records](../pull-request-records.md), section "Releases")**
-  - Columns: `repo_id` PK → `core_repo`, `org_id`, `requested_at`, `counted_at` NULL; writer grants SELECT, INSERT, UPDATE (no DELETE)
+  - Columns: `repo_id` PK → `core_repo`, `org_id`, `requested_at`, `counted_at` NULL, `requests` bigint DEFAULT 0 (migration `20261224090001_release_todos_due_requests`); writer grants SELECT, INSERT, UPDATE (no DELETE)
   - Keys: index (`requested_at`) WHERE `counted_at` IS NULL (`release_todos_due_open`)
   - Notes: since migration `20261224090000_release_todos_due`: the open request of the count of the open to-dos a repository's release pull requests contain (`core_pull.contained_open_todos`), one row per repository, written only while the switch `task_todos` is on.
-    A writer queues its repository with one upsert after its last write of a task, a pull request or a link (a new request time, `counted_at` NULL): a change of a task's count of open to-dos, a stage row that is new or whose state changed, a new task link of a merged pull request, and a release pull request that is new or whose state, base or head changed.
-    The job `records.contained` reads the open rows, the oldest first, counts each repository in a short transaction of its own under a transaction-level advisory lock of the repository, and sets `counted_at` only while `requested_at` is still the one it read.
+    A writer queues its repository with one upsert after its last write of a task, a pull request or a link (a new request time, `requests` one higher, `counted_at` NULL): a change of a task's count of open to-dos, a stage row that is new or whose state changed, a new task link of a merged pull request, and a release pull request that is new or whose state, base or head changed.
+    The job `records.contained` reads the open rows with their `requests`, the oldest `requested_at` first, counts each repository in a short transaction of its own under a transaction-level advisory lock of the repository, and sets `counted_at` only while `requests` is still the one it read.
+    So a request during the count stays open, also one with the same request time as the one read; `requested_at` only orders the open rows, and an existing row keeps its state without a backfill.
     Never deleted; overwritten by every request, the count itself is in `core_pull`, whose changes `hub.keep_row()` keeps (E-66 class 3c); exported with its organization.
 - Table: `merge_obligation` [AO] **(new, ADR-1153)**
   - Columns: `id` PK, `org_id`, `wg_id`, `task_id`, `epoch` NULL and `tag` NULL (the link of `pr_link`, both or neither), `repo_id` NULL → `core_repo` and `number` NULL (the core pull request, both or neither; at least one of link and core pull request), `opened_at`
