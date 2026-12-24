@@ -692,7 +692,8 @@ def test_two_release_pairs_on_one_repository_are_each_matched_exactly(tmp_path: 
     assert [audit["detail"]["reason"] for audit in accepted] == ["release_rule", "release_rule"]
     refused = [audit for audit in link.audits if audit["detail"]["stage"] == "refused"]
     assert [audit["detail"]["reason"] for audit in refused] == ["pull_request_not_from_agent"] * 2
-    assert link.ops("review") == []
+    # the gate reads the Review 1 of a pull request outside the rule; a release pull request asks nothing
+    assert sorted(body["number"] for body in link.ops("review")) == [22, 23]
     assert sum("rule=release_rule" in line for line in logs) == 2
 
 

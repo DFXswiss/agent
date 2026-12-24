@@ -139,13 +139,13 @@ realhub/tasks and tickets,0,0,,
 realhub/work logs and workflows,0,0,,
 repository/attacks,0,0,,
 repository/basics,2026-12-24T17:43:56Z,118.686,1,pass
-repository/ci rules,2026-12-24T18:29:03Z,246.090,4,fail
+repository/ci rules,2026-12-24T21:40:03Z,305.840,4,fail
 repository/contracts,0,0,,
 repository/images and migrations,0,0,,
 runner/assignments and catch-up,0,0,,
 runner/basics,0,0,,
 runner/central,0,0,,
-runner/ci,0,0,,
+runner/ci,2026-12-24T21:50:06Z,80.644,4,pass
 runner/contexts,0,0,,
 runner/credentials,0,0,,
 runner/crypto,0,0,,
@@ -185,7 +185,7 @@ runner/workvm,0,0,,
 runner/workvm: browser,0,0,,
 runner/workvm: manager and remote shell,0,0,,
 "runner/workvm: slots, sizing and start",0,0,,
-runner/workvm: test runs and results,0,0,,
+runner/workvm: test runs and results,2026-12-24T21:44:54Z,66.979,4,pass
 tool/agents and models,0,0,,
 tool/attention and boards,0,0,,
 tool/basics,0,0,,
