@@ -7,7 +7,10 @@ limit that holds and a reading, so every read of the choice finds rows for every
 Two more scenes: an admin's private organization that is served for the organization, at the most candidates the
 volume bound lets through (`shared.ADMIN_PRIVATE_LIMIT`) and above it, and `DEVICES` devices assigned to `WORKGROUPS`
 workgroups of the organization each, of which none - every deployment before the runner's part - or every one opens
-further records (`shared.TAKES_FURTHER`).
+further records (`shared.TAKES_FURTHER`) - or of which every one opens them but works for other organizations alone.
+
+The next attempt of a refused reviewer judges the 201 records again (`agent_hub.sessions.child_retry`): in the device's
+report of the refusal, and in the sweep for each of `WAITING` waiting attempts.
 
 The volume behind them is the one of `test_review_child_timing` (`estate`: sessions of many owners, a long log of
 decisions, limits and observations). Both devices announce `model.program_records` and hold the organization's key.
@@ -17,6 +20,7 @@ Marked `timing`: CI runs it without coverage tracing."""
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -28,13 +32,16 @@ from agent_hub.agents.review2_fallback import Fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS, SUBAGENT_RETRY
 from agent_hub.http import timing
 from agent_hub.models import access, limits
+from agent_hub.scheduler import load, reschedule
+from agent_hub.sessions import child_retry
 from agent_hub.subscriptions import shared
 from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current
 from tests.platform.hub.models.test_admin_private_access import _program_offered, _scene
@@ -90,7 +97,8 @@ WITH d AS (
   SELECT gen_random_uuid(), 'device', %(now)s FROM generate_series(1, %(devices)s) RETURNING id
 ), g AS (
   INSERT INTO hub.wg (id, org_id, is_default, created_seq)
-  SELECT gen_random_uuid(), %(org)s, false, 0 FROM generate_series(1, %(workgroups)s) RETURNING id
+  SELECT gen_random_uuid(), CASE WHEN %(elsewhere)s THEN gen_random_uuid() ELSE %(org)s END, false, 0
+  FROM generate_series(1, %(workgroups)s) RETURNING id
 ), v AS (
   INSERT INTO hub.device SELECT (jsonb_populate_record(NULL::hub.device, to_jsonb(t) || jsonb_build_object('id', d.id,
     'state', 'active', 'features', array_remove(t.features, %(feature)s)))).*
@@ -101,6 +109,22 @@ WITH d AS (
 )
 INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) SELECT g.id, d.id, 0 FROM g, d
 """
+"""`elsewhere`: each of the workgroups belongs to another organization of its own, and the devices are still members of
+`org`."""
+_FLEET_TABLES = ("hub.wg_device", "hub.wg", "hub.device", "hub.org_member", "hub.principal")
+WAITING = 100
+"""The reviewer attempts that wait without a device while the sweep is measured."""
+_WAITING = """
+WITH made AS (
+  INSERT INTO hub.session SELECT (jsonb_populate_record(s, jsonb_build_object('id', overlay(gen_random_uuid()::text
+    placing '7' from 15 for 1), 'device_id', NULL, 'placed_at', NULL, 'state', 'requested', 'agent_path', NULL))).*
+  FROM hub.session s, generate_series(1, %(count)s) WHERE s.id = %(attempt)s RETURNING id)
+INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id, created_at)
+SELECT m.id, c.agent_program, c.provider_family, c.access_kind, c.model_id, c.created_at
+FROM made m, hub.session_combination c WHERE c.session_id = %(attempt)s
+"""
+"""Copies of a placed attempt of a reviewer that wait without a device: the hub itself leaves one waiting only when its
+model is no base's preferred one any more (`child_retry._fallback`)."""
 
 
 def _load(keys: Keys, statement: str, **values: Any) -> None:
@@ -165,11 +189,31 @@ def assigned_devices(keys: Keys, alone: str, migrated_db: HubDatabase) -> None:
     """`DEVICES` devices assigned to each of `WORKGROUPS` workgroups of the organization, none of which announced the
     feature."""
     with statement_budget.fixture_setup("assigned_devices"):
-        _load(
-            keys, _FLEET, org=_desk(keys).org, now=keys.hub.clock(), devices=DEVICES, workgroups=WORKGROUPS,
-            device=keys.device.id, feature=PROGRAM_RECORDS,
-        )  # fmt: skip
-        quiet(migrated_db, "hub.wg_device", "hub.wg", "hub.device", "hub.org_member", "hub.principal")
+        _fleet(keys, elsewhere=False)
+        quiet(migrated_db, *_FLEET_TABLES)
+
+
+def _fleet(keys: Keys, *, elsewhere: bool) -> None:
+    _load(
+        keys, _FLEET, org=_desk(keys).org, now=keys.hub.clock(), devices=DEVICES, workgroups=WORKGROUPS,
+        device=keys.device.id, feature=PROGRAM_RECORDS, elsewhere=elsewhere,
+    )  # fmt: skip
+
+
+@pytest.fixture
+def devices_elsewhere(keys: Keys, alone: str, migrated_db: HubDatabase) -> list[str]:
+    """`DEVICES` devices of the organization that all announced the feature, none assigned to a workgroup of it, each to
+    `WORKGROUPS` workgroups of other organizations; their IDs."""
+    with statement_budget.fixture_setup("devices_elsewhere"):
+        _fleet(keys, elsewhere=True)
+        with migrated_db.admin() as admin:
+            made = admin.execute(
+                "UPDATE hub.device SET features = array_append(features, %s) WHERE id <> ALL(%s::uuid[]) AND id IN"
+                " (SELECT principal_id FROM hub.org_member WHERE org_id = %s) RETURNING id::text",
+                (PROGRAM_RECORDS, [keys.device.id, keys.issuer.id], _desk(keys).org),
+            ).fetchall()
+        quiet(migrated_db, *_FLEET_TABLES)
+        return [str(row[0]) for row in made]
 
 
 def _own_used_up(keys: Keys) -> None:
@@ -347,6 +391,179 @@ def test_the_question_whether_a_device_opens_further_records_answers_within_100_
     figures["takes_further (60,000 assignments, every device)"] = _slowest(ask)
     assert asked == [True] * TRIES
     _report(figures)
+
+
+def test_the_question_answers_within_100_ms_while_every_device_that_opens_them_works_elsewhere(
+    keys: Keys, devices_elsewhere: list[str], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The costly case of `shared.TAKES_FURTHER`: every device of the organization announced the feature, so the
+    statement probes each of them to the end - its 200 assignments, all in other organizations, then its certificate as
+    a central executor, which runs no session. Nothing lets it stop early; with it a reviewer's request."""
+    _accepted(monkeypatch, accepted=True)
+    assert len(devices_elsewhere) >= DEVICES
+    desk = _desk(keys)
+    _pooled(keys)
+    _obeying(keys, CAPACITY_MOVE, RUNTIME)
+    task, session = desk.started()
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    keys.bill.scene.sessions[session] = (task, desk.wg)
+    _other_device(keys, MODEL_ACCESS_ORDER)
+    asked: list[bool] = []
+    ops, review = keys.bill.meter.ops, {"child_model": ASTRA, "child_profile": "review"}
+
+    def ask() -> None:
+        with keys.hub.pool.connection() as connection:
+            asked.append(shared.takes_further(connection, desk.org))
+
+    def register() -> None:
+        response = ops.register({**ops.request(session, "subagent.request"), **review})
+        assert response.status_code == 200, response.text
+
+    figures = {
+        "takes_further (300 devices with the feature, 60,000 assignments elsewhere)": _slowest(ask),
+        "POST /v1/device/operations subagent.request (every device with the feature elsewhere)": _slowest(register),
+    }
+    assert keys.rows("SELECT DISTINCT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("credential",)]
+    with migrated_db.admin() as admin:
+        admin.execute(
+            "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at)"
+            " SELECT unnest(%s::uuid[]), 1, %s, %s",
+            (devices_elsewhere, bytes(64), keys.hub.clock()),
+        )
+    quiet(migrated_db, "hub.central_certificate")
+    figures["takes_further (300 central executors, 60,000 assignments elsewhere)"] = _slowest(ask)
+    assert asked == [False] * 2 * TRIES
+    _report(figures)
+
+
+def _refusals(keys: Keys, children: list[str]) -> list[float]:
+    """The parent's device refuses each of the reviewers for lack of capacity, one report per request
+    (`POST /v1/device/outbox`); the duration of each."""
+    found = []
+    for child in children:
+        body = {
+            "session_id": child,
+            "state": "failed",
+            "reason": "capacity_exhausted",
+            "at": format_time(keys.hub.clock() - timedelta(seconds=0.04)),
+        }
+        with contracts_after():
+            started = time.perf_counter()
+            result = keys.status("session_transition", body, keys.device)
+            found.append(time.perf_counter() - started)
+        assert result == ("ok", None), result
+    return found
+
+
+def _attempts(keys: Keys, children: list[str]) -> list[tuple[str, str | None, str | None]]:
+    """The next attempts of the reviewers: `(session, its own program, its device)`."""
+    return [
+        (str(row[0]), row[1], None if row[2] is None else str(row[2]))
+        for row in keys.rows(
+            "SELECT s.id, c.agent_program, s.device_id FROM hub.session s"
+            " LEFT JOIN hub.session_combination c ON c.session_id = s.id WHERE s.retry_of = ANY(%s::uuid[])",
+            children,
+        )
+    ]
+
+
+def test_the_next_attempts_of_refused_reviewers_over_201_program_records_answer_within_100_ms(
+    keys: Keys, free: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The device's report that it refused a reviewer (`child_retry.planned` judges the 201 records again): its attempt
+    goes on on the one free record, and falls back with `quota` once that is used up. Then the sweep over `WAITING`
+    waiting attempts that each need the feature no device but their parent's has, with the switch `child_anywhere` on
+    (`waiting_candidates`) and off (`candidates`): the reads of one child, and every statement of whole passes, which
+    no request runs (`tests/platform/hub/statement_budget.py` holds each of them to the bound as well)."""
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
+    _accepted(monkeypatch, accepted=True)
+    desk = _desk(keys)
+    _pooled(keys)
+    _obeying(keys, SUBAGENT_RETRY, CAPACITY_MOVE, RUNTIME, PROGRAM_RECORDS)
+    task, session = desk.started()
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    keys.bill.scene.sessions[session] = (task, desk.wg)
+    _other_device(keys, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, PROGRAM_RECORDS)
+    ops, review = keys.bill.meter.ops, {"child_model": ASTRA, "child_profile": "review"}
+    children: list[str] = []
+    for _ in range(2 * TRIES):
+        response = ops.register({**ops.request(session, "subagent.request"), **review})
+        assert response.status_code == 200, response.text
+        child = str(response.json()["child_session_id"])
+        # on its parent's device, so the other one, which refuses nothing, takes the attempt
+        keys.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", keys.device.id, child)
+        keys.bill.scene.sessions[child] = (task, desk.wg)
+        desk.walk(child, "vm_assigning")
+        children.append(child)
+    caplog.clear()
+    statements = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", statements)
+    figures = {"POST /v1/device/outbox refusal (201 records)": _refusals(keys, children[:TRIES])}
+    attempts = _attempts(keys, children[:TRIES])
+    assert [item[1:] for item in attempts] == [("codex-app-server", keys.issuer.id)] * TRIES
+    keys.execute("UPDATE hub.access_limit SET ended_at = NULL WHERE access_key = %s", free)
+    _own_used_up(keys)
+    figures["POST /v1/device/outbox refusal (201 records, fallback)"] = _refusals(keys, children[TRIES:])
+    assert [item[1] for item in _attempts(keys, children[TRIES:])] == [None] * TRIES
+    assert keys.rows("SELECT reason, count(*) FROM hub.review2_fallback WHERE task_id = %s GROUP BY 1", task) == [
+        ("quota", TRIES)
+    ]
+    hub = _at_hub(caplog).get("POST /v1/device/outbox", [])
+    print(f"\nE-87 hub POST /v1/device/outbox: every call (ms, statements, db ms) {hub}")
+    owned = [item for item in statements.snapshot().statements if "device/outbox" in item.owner]
+    for item in sorted(owned, key=lambda kept: -kept.largest)[:6]:
+        print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:150]}")
+    _swept(keys, attempts[0][0], free, figures=figures, monkeypatch=monkeypatch)
+    _report(figures)
+    assert len(hub) == 2 * TRIES
+    assert all(call[0] < BOUND * 1000 for call in hub), hub
+    assert owned
+    assert all(item.largest < BOUND for item in owned)
+
+
+def _swept(
+    keys: Keys, attempt: str, free: str, *, figures: dict[str, list[float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep's part of the test above."""
+    _load(keys, _WAITING, count=WAITING, attempt=attempt)
+    keys.execute("UPDATE hub.access_limit SET ended_at = at WHERE access_key = %s", free)
+    keys.execute(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", PROGRAM_RECORDS, keys.issuer.id
+    )
+    waiting = "SELECT id FROM hub.session WHERE device_id IS NULL AND state = 'requested' AND retry_of IS NOT NULL"
+    ids = [row[0] for row in keys.rows(waiting)]
+    assert len(ids) == WAITING
+    wg, now = UUID(_desk(keys).wg), keys.hub.clock()
+    with keys.hub.pool.connection() as connection:
+        found = load.candidates(connection, wg, now, keys.hub.config.device_online_seconds)
+        assert {keys.device.id, keys.issuer.id} <= {item.device_id for item in found}
+        child = child_retry.waiting(connection, ids[0])
+        assert child is not None
+        assert child_retry.needed(connection, child.reviewer, now) == PROGRAM_RECORDS
+
+        def on() -> None:
+            read = child_retry.waiting(connection, ids[0])
+            assert read is not None
+            assert child_retry.waiting_candidates(connection, read, found, now) == []
+
+        figures["child_retry.waiting + waiting_candidates (201 records)"] = _slowest(on)
+        figures["child_retry.candidates (201 records, switch off)"] = _slowest(
+            lambda: child_retry.candidates(connection, ids[0], found, now)
+        )
+    for anywhere in (True, False):
+        monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
+        passes, statements = [], timing.Timings()
+        monkeypatch.setattr(timing, "TIMINGS", statements)
+        for _ in range(3):
+            started = time.perf_counter()
+            assert reschedule.reschedule(keys.hub.app.state.hub, [wg]) == 0
+            passes.append(round((time.perf_counter() - started) * 1000, 1))
+        read = statements.snapshot().statements
+        name = f"the sweep's statements ({WAITING} waiting reviewers, switch {'on' if anywhere else 'off'})"
+        figures[name] = [max(item.largest for item in read)]
+        count = sum(item.count for item in read)
+        print(f"\nE-87 whole passes, no request: ms {passes}; {count} statements in {len(passes)} passes; {name}")
+    assert len(keys.rows(waiting)) == WAITING
 
 
 def test_the_requests_of_a_review_2_over_201_program_records_answer_within_100_ms(

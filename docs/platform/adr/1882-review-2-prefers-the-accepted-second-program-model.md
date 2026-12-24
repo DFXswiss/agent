@@ -153,7 +153,8 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    - a record the reviewer's session cannot open when it starts (the organization's without a relay that serves it) is the access decision's to judge: a reviewer that gets no access before it works fails (`model_quota_exhausted`), and the parent's next request falls back with `start_failed`;
    - `start_failed`: a reviewer of the program for the task failed before it worked, within the hub's existing window of sessions that failed before they worked (`agent_hub.scheduler.health.START_WINDOW_SECONDS`, 30 minutes, reused);
    - `no_device`: no device takes the reviewer now (`agent_hub.operations.placement.device_for` finds none that announces the program's runtime and `capacity.move` with room), decided before the registration's checks judge the request;
-   - `no_device` as well for the next attempt of a reviewer a device refused for lack of capacity, when no device of the program takes that attempt at its creation, also one held by the limit of refusals in a row (`agent_hub.sessions.child_retry.start`): the attempt is an ordinary child of the task on the base's model instead of one that waits for a device of the program.
+   - `no_device` as well for the next attempt of a reviewer a device refused for lack of capacity, when no device of the program takes that attempt at its creation, also one held by the limit of refusals in a row (`agent_hub.sessions.child_retry.start`): the attempt is an ordinary child of the task on the base's model instead of one that waits for a device of the program;
+   - since the amendment of 2026-12-24 below that attempt falls back with `quota` or `credential` when its access is not usable any more at that moment.
 3. **The hub decides, the device carries it out** ([ADR-820](820-a-device-decides-nothing.md)).
    On a fallback the registration starts the reviewer on the base's `review2_model` under the task's own pin, as an ordinary child of the task (`agent_hub.operations.register`, `_review_fallback` and `_child_placement`); its answer names that model (`child_model`), which the parent's runner starts the child with.
    The answer's model wins over the request's `model_id` at the start, at a resume, when a stalled start is set up again and when the child's gateway takes a new order; a child placed on another device takes the required model its entry lists ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 5, amendment of 2026-12-23).
@@ -464,7 +465,11 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    That holds for the reviewer's request, the live read of a task that cannot start the preferred model and the model picker, so what the hub names before a reviewer is asked for is what the request then decides.
    A list of the organization's subscriptions shows every record the database holds, and one no device opens as not usable (point 5).
    On every other device the decision judges the primary record alone by the functions it used before, so an organization with one record gets exactly the orders it got.
-   Only one read is added there: the session's facts read whether the device announced the feature (one more column of `access.SESSION`); the devices of an organization are asked only once it holds a further record or, for a reviewer, when it is an admin's private organization.
+   A session's decision adds only one read there: the session's facts read whether the device announced the feature (one more column of `access.SESSION`).
+   The devices of an organization are asked only once it holds a further record.
+   In an admin's private organization the reviewer and the model picker (`choice._further_record`) ask them as well.
+   A reviewer's request always reads whether the organization holds a further record (`shared.org_further`).
+   The next attempt of a refused reviewer repeats the reads of its request, also for an organization with one record: the records, their limits and readings, and in an admin's private organization those of the organizations it is served for.
 2. **The choice** (`access.org_program_steps`, `_ranked_steps`).
    A lone primary record is judged as before (`_record_step`).
    An organization that holds a further record has each of them judged by its own limits, its own newest reading and its own need of a login; the marks under the organization's family key count for the primary one alone.
@@ -478,7 +483,11 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 4. **The fallback of Review 2** (`review_child._access`, `review2_fallback.judged`).
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
    When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); without one the reason is `no_device`.
-   The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment and goes by the same rule, at its creation and while it waits (`child_retry.needed`).
+   The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment by the same rule (`child_retry.usable`), for an organization with one record too.
+   When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no device that opens it takes the attempt, with `no_device`.
+   So a used-up primary record beside a free further one that no device of the organization opens gives `quota`, as at the request.
+   When every subscription is used up and the owner holds an API key of the family, the attempt runs on that key.
+   An attempt whose model no base prefers any more has no model to fall back to; it keeps its combination, and the sweep asks only which feature it needs (`child_retry.needed`).
 5. **The views.**
    "My subscriptions", its summary and its usage list every record of the organization for its members.
    A further record no device opens is shown with its reading and as not usable without a release, as a refused subscription is (`quotas.unopened`), and it counts as not usable in every figure.
