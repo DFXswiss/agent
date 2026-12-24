@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from agent_runner.workvm.manager import WORKSPACE as CI_WORKSPACE
@@ -45,6 +45,12 @@ WEB_PLUGIN = REPO_ROOT / "web" / "build" / "guide.ts"
 VITE_CONFIG = REPO_ROOT / "web" / "vite.config.ts"
 
 
+FORMER_NAME = r"agents\.md"
+"""The literal every alternative of `FORMER_PATH_RE` ends with: a text without it holds no former path, so
+`former_path_readers` splits only the texts that hold it into lines (`test_every_former_path_ends_with_the_name`)."""
+FORMER_NAME_RE = re.compile(FORMER_NAME, FORMER_PATH_RE.flags)
+
+
 def tree_files(root: Path) -> Iterator[Path]:
     """Every file below `root` outside `SKIPPED_DIRS` and `BUILD_OUTPUT`, sorted."""
     for path in sorted(root.rglob("*")):
@@ -53,17 +59,20 @@ def tree_files(root: Path) -> Iterator[Path]:
             yield path
 
 
-def former_path_readers(root: Path, own: Path | None = None) -> list[str]:
+def former_path_readers(root: Path, own: Path | None = None, files: Iterable[Path] | None = None) -> list[str]:
     """`<file>:<line>` of every file (except `own`) that names a former copy as a path: code, tests, scripts and
     configuration of every kind, that is every file but Markdown (prose may name a former copy as history; its links
-    are checked by `former_links`) and binary files (they do not decode as UTF-8)."""
+    are checked by `former_links`) and binary files (they do not decode as UTF-8). `files`: the `tree_files` of
+    `root` when the caller walked the tree already."""
     found = []
-    for path in tree_files(root):
+    for path in tree_files(root) if files is None else files:
         if path == own or path.suffix == ".md":
             continue
         try:
             text = path.read_text("utf-8")
         except UnicodeDecodeError:
+            continue
+        if FORMER_NAME_RE.search(text) is None:
             continue
         for number, line in enumerate(text.splitlines(), 1):
             if FORMER_PATH_RE.search(line):
@@ -71,11 +80,12 @@ def former_path_readers(root: Path, own: Path | None = None) -> list[str]:
     return found
 
 
-def former_links(root: Path) -> list[str]:
-    """`<file>: <target>` of every Markdown link in the tree whose target is a former copy (present or not)."""
+def former_links(root: Path, files: Iterable[Path] | None = None) -> list[str]:
+    """`<file>: <target>` of every Markdown link in the tree whose target is a former copy (present or not); `files`
+    as for `former_path_readers`."""
     found = []
     former = {(root / name).resolve() for name in FORMER}
-    for path in tree_files(root):
+    for path in tree_files(root) if files is None else files:
         if path.suffix != ".md":
             continue
         for target in links(path.read_text("utf-8")):
@@ -139,8 +149,21 @@ def test_a_machine_path_is_found_only_as_a_whole_path() -> None:
 
 
 def test_nothing_reads_a_former_copy() -> None:
-    assert former_path_readers(REPO_ROOT, own=Path(__file__).resolve()) == []
-    assert former_links(REPO_ROOT) == []
+    files = tuple(tree_files(REPO_ROOT))  # one walk of the tree for both scans
+    assert former_path_readers(REPO_ROOT, own=Path(__file__).resolve(), files=files) == []
+    assert former_links(REPO_ROOT, files=files) == []
+
+
+def test_every_former_path_ends_with_the_name() -> None:
+    """The shortcut of `former_path_readers` hides nothing: each alternative of `FORMER_PATH_RE` ends with the literal
+    `FORMER_NAME_RE` looks for, under the same flags, and a text is read line by line as soon as it holds it."""
+    assert all(part.endswith(FORMER_NAME) for part in FORMER_PATH_RE.pattern.split("|"))
+    assert FORMER_NAME_RE.flags == FORMER_PATH_RE.flags
+    samples = ('"docs" / "platform" / "agents.md"', "join(WEB_DIR, 'public', 'AGENTS.MD')", "docs/platform\\Agents.md")
+    for sample in samples:
+        assert FORMER_PATH_RE.search(sample)
+        assert FORMER_NAME_RE.search(sample)
+    assert FORMER_NAME_RE.search("agents-md") is None
 
 
 def test_readers_and_links_are_found_whether_or_not_the_copy_exists(tmp_path: Path) -> None:

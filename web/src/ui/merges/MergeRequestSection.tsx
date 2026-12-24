@@ -87,9 +87,8 @@ type Load<T> =
   | { readonly kind: 'ready'; readonly value: T }
   | { readonly kind: 'failed'; readonly code: string };
 
-/** A reason in words, its code on request (calm pages C8); also the words of a blocker of the stored decision on the
- *  same page (`records/PullRecords.tsx`). */
-export function Reason({ code, testId }: { readonly code: string; readonly testId: string }) {
+/** A reason in words, its code on request (calm pages C8). */
+function Reason({ code, testId }: { readonly code: string; readonly testId: string }) {
   const { t } = useI18n();
   return (
     <span className="flex min-w-0 flex-col" data-testid={testId} data-reason={code}>

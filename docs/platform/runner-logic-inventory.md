@@ -3172,8 +3172,8 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: policy-check, admit, local-state
-  - Where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._page` (175)
-  - Decides: Whether an event of the hub is accepted, rejected (audited, cursor advances), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`).
+  - Where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._page` (175), `Inbox._note`
+  - Decides: Whether an event of the hub is accepted, rejected (audited, cursor advances), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`), and whether the wraps are asked for again for a missing key (local state `Inbox.missing`, `generation`, `asked`).
   - Package: -
 - ID: MI-20
   - Risk: medium
@@ -4105,9 +4105,9 @@ covers that.
 - ID: AR-01
   - Risk: low
   - Verdict: stays
-  - Kind: schedule
-  - Where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (373), `PERIOD_S` (57)
-  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint or a reconnect asks for, and that a failed pull is tried again only after that period.
+  - Kind: schedule, retry-policy
+  - Where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (858), `PERIOD_S` (125), `RETRY_FIRST_S` (126), `Inbox._wait_after` (849), `Inbox._settle` (359)
+  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint (also `reconcile` after lost hints), a reconnect, a stored key (`key_arrived`), a new scope or a pull cut at its round limit asks for, and that a failed pull or one that left a scope blocked by a failing consumer or begin, whoever started it, is tried again after 1 s, doubling up to that period (ADR-1191).
   - Package: -
 - ID: CR-35
   - Risk: low
@@ -5069,6 +5069,8 @@ covers that.
   - Items: none - reads the usage of a Responses answer for the journal; decides nothing
 - Module: `src/agent_guest/routing.py`
   - Items: GU-14
+- Module: `src/agent_guest/run_timeout.py`
+  - Items: none - holds the hub's most a test run may ask for (`run_lifetime.TIMEOUT_MAX_SECONDS`, ADR-1849) and its refusal sentence, kept equal to it by a test; decides nothing
 - Module: `src/agent_guest/sandbox/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_guest/sandbox/landlock.py`
@@ -6236,11 +6238,11 @@ covers that.
 - Module: `src/agent_runner/reconcile/__init__.py`
   - Items: none - empty
 - Module: `src/agent_runner/reconcile/connect.py`
-  - Items: none - connect hook wiring
+  - Items: none - connect hook wiring; lets the inbox ask for the wraps again
 - Module: `src/agent_runner/reconcile/engine.py`
   - Items: SE-63
 - Module: `src/agent_runner/reconcile/hints.py`
-  - Items: none - wakes engine only
+  - Items: none - wakes the engine and the inbox's pull and lets the inbox ask for the wraps again
 - Module: `src/agent_runner/reconcile/logs.py`
   - Items: SE-62
 - Module: `src/agent_runner/reconcile/reconcile.py`

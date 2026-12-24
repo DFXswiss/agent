@@ -175,7 +175,8 @@ class TableRule:
     where: str
     append_only: bool = False
     seeded: bool = False
-    """The migration inserts a row (an empty database holds it; restore replaces it by the exported row)."""
+    """The migration inserts a row (an empty database holds it), or a trigger of a table restored before it does while
+    the restore inserts that table's rows; the restore replaces them by the exported rows."""
     columns: Mapping[str, str] = field(default_factory=dict)
     """SQL expressions that replace stored columns in the export (a value that must not leave the hub as it is);
     `%(now)s` is the export time."""
@@ -273,6 +274,11 @@ RULES: tuple[TableRule, ...] = (
     # own type refers to them
     TableRule("issue_type", ORG_ROWS),
     TableRule("topic_type", ORG_ROWS),
+    # the version of each list (migration 20261223132236_topic_type_list_version), after the lists: the trigger of
+    # topic_type counts each restored list at 1, and those rows give way to the exported versions (`seeded`), so a
+    # restored list keeps the version a caller read before and none is handed out again for another list; `xact`, the
+    # source's transaction that counted last, is exported as 0, which no transaction has, so the next write counts
+    TableRule("topic_type_list", ORG_ROWS, seeded=True, columns={"xact": "0::bigint"}),
     # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
     # to the workflow's status; before the task rows, because a task's sprint refers to a sprint of a board
     TableRule("board", ORG_ROWS),
@@ -504,8 +510,13 @@ RULES: tuple[TableRule, ...] = (
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
-    # the binding of a login request to its record (migration 20261224005232_request_binding), with its request
-    TableRule("request_binding", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
+    # the binding of a login request to its record (migration 20261224005232_request_binding), with its request;
+    # append-only: the writer may select and insert, never update or delete
+    TableRule(
+        "request_binding",
+        "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))",
+        append_only=True,
+    ),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     # the orders of the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03, migration
@@ -844,6 +855,12 @@ EXCLUDED: Mapping[str, str] = {
         "the sessions that spent a read of their own of the platform's GitHub budget per window (neither background"
         " work nor writes count), for the fair share: no org's export, and a past window counts for nothing"
     ),
+    "subscription_step_fill": (
+        "the hub-wide cursor of the one-time backfill of the step tables (migration"
+        " 20261224093006_subscription_step_fill): no org's data; the migration seeds its row (`EXCLUDED_SEEDED`), so a"
+        " restore target holds it at the start and the hub fills again, which writes the step rows the restore holds"
+        " already"
+    ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
         " with the IDs of other orgs it could not fill yet: no org's data; the job's first pass writes its row (no row:"
@@ -931,12 +948,13 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position", "subscription_step_fill"})
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
-`20261222201947_github_mirror`: the positions of the mirror's projector and comparison): a
+`20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
+`20261224093006_subscription_step_fill`: the backfill's cursor at its start): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
-table."""
+table, and a restored hub's backfill runs again."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 

@@ -354,6 +354,20 @@ describe('the actions of a person', () => {
     expect(screen.getByTestId('todos.summary')).toHaveAttribute('data-open', '0');
   });
 
+  it('offers no confirmation for an address that names no pull request and sends nothing', async () => {
+    const t = await taskWorld();
+    serve(t, [todoRow(TODO1, 1)]);
+    feature(t, true);
+    show(t);
+    fireEvent.click(await screen.findByTestId('todos.actions.more'));
+    fireEvent.click(screen.getByTestId('todos.done'));
+    fireEvent.change(screen.getByTestId('todos.done.pull'), { target: { value: 'no address' } });
+    expect(screen.getByTestId('todos.done.dialog.confirm')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('todos.done.dialog.confirm'));
+    expect(screen.queryByTestId('todos.done.dialog.error')).toBeNull();
+    expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`)).toHaveLength(0);
+  });
+
   it('opens a done or dropped to-do again after the confirmation and says a refusal in words', async () => {
     const t = await taskWorld();
     serve(t, [todoRow(TODO1, 1, { state: 'dropped', dropped_by: t.me.id }), todoRow(TODO2, 2)]);

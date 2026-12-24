@@ -8,7 +8,10 @@ transaction (except the files outside a transaction, below). It prints exactly o
 or the text of a database error (the connection strings are secrets). A migration file that breaks a rule adds the
 rule and every file that breaks it, for example
 `failed files: duplicate: 0106_central_executor.sql 0106_production_logs.sql`: file names are no secret, and the
-operator must see which files to fix. The files are numbered `0001`... or carry an ID (ADR-504,
+operator must see which files to fix. A migration that refuses the data it finds raises SQLSTATE `REFUSED` with a
+message of its own that names only tables and counts, never a value of a row; the run adds that message
+(`failed migrate: <message>`), so the operator sees what to settle before the migration can run. The files are
+numbered `0001`... or carry an ID (ADR-504,
 `agent_hub.db.migration_files`); the applied versions are a set, and `hub.schema_version.version` is widened to
 `bigint` by the run itself. `agent-hub migrate --plan` (`run_plan`) only reads: the applied and the pending
 migrations, late ones marked (ADR-504 section 9). A migration of `RECORDED_ONLY` is stored as applied without running
@@ -55,6 +58,7 @@ from agent_hub.db.migration_files import MigrationFile, MigrationFileError, load
 
 __all__ = [
     "RECORDED_ONLY",
+    "REFUSED",
     "Migration",
     "MigrationChecksumMismatch",
     "MigrationFileError",
@@ -105,6 +109,11 @@ STEP_MIGRATE = "migrate"
 """A statement of a pending migration failed, the writer role is missing, or the connection broke."""
 
 ERROR_CHECKSUM_MISMATCH = "migration_checksum_mismatch"
+
+REFUSED = "HM001"
+"""The SQLSTATE of a migration's own refusal (`RAISE EXCEPTION ... USING ERRCODE = 'HM001'`): its message names only
+tables and counts, and the run prints it after `failed migrate: ` (at most `REFUSED_CHARS` characters, one line)."""
+REFUSED_CHARS = 400
 
 # The first statements of every run (see agent_core.record.migrate.SESSION_STATEMENTS): act as the login role
 # and resolve names only in pg_catalog, with pg_temp last.
@@ -367,6 +376,10 @@ def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock
         # Never the exception itself: a database message can carry a value.
         if isinstance(error, psycopg.errors.LockNotAvailable):
             return _failed(STEP_LOCK)
+        if isinstance(error, psycopg.Error) and error.sqlstate == REFUSED:
+            # the migration's own message (`REFUSED`), which it writes without a value of a row
+            message = " ".join(str(error.diag.message_primary or "").split())
+            return _failed(step, message[:REFUSED_CHARS])
         return _failed(step)
 
 

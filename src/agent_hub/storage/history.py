@@ -1134,6 +1134,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
             " starts without a row and the hub's first start fills again",
         ),
+        "subscription_step_fill": (
+            "cursor",
+            "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"
+            " each step (subscriptions.fill_steps, 20261224093006_subscription_step_fill); not exported, so a restore"
+            " keeps the seeded row and the hub fills again",
+        ),
         "audit_verify": (
             "cursor",
             "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
@@ -1145,6 +1151,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_stream": ("cursor", "a device's outbox position"),
         "task_counter": ("cursor", "the next task number of an org"),
         "topic_key_counter": ("cursor", "the next key number of a topic and the start of its keys (ADR-906 section 2)"),
+        "topic_type_list": ("cursor", "the version of a topic's list of types, counted up (ADR-906 section 2)"),
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
         "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),

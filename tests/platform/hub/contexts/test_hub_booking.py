@@ -1,7 +1,8 @@
 """U-HUB-contexts (ADR-1316 work package P8, second slice): while the switch `pr_outcomes_book` is on, the comparison's
 pass books the hub's own outcome of a covered link (`agent_hub.tasks.hub_booking`), and the device's report of a link
-the hub booked is counted per day as agreeing or differing instead of written (`agent_hub.tasks.completion.report`).
-While it is off, the device's report books as before.
+the hub booked is counted per day as agreeing or differing instead of written (`agent_hub.tasks.completion.report`)
+while the link stays covered, and taken again once it left coverage, except over a merge the hub booked. While it is
+off, the device's report books as before.
 
 Red on the first slice: the hub booked nothing from its own state - every outcome of a session's link came from the
 device's report or the watch's booking of a merge at its own time of the read - and a device's report always overwrote
@@ -247,6 +248,61 @@ def test_a_link_the_hub_has_not_booked_takes_the_report_as_before(checkpoints: C
     assert link_of(checkpoints)[:2] == ("closed", CLOSED_AT)
     assert (reports_counted(checkpoints), booking_of(checkpoints)) == ({}, [])
     assert outcome_audits(checkpoints) == [("device", TAG, {"epoch": 1, "outcome": "closed"})]
+
+
+def throttled(checkpoints: Checkpoints) -> None:
+    """The reader of the core repository throttles: the watch no longer serves the reader's state of its links."""
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = now()"
+    )
+
+
+@without_auto_fix
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_booked_link_that_left_coverage_takes_the_report_again(
+    checkpoints: Checkpoints, core_org: CoreOrg, lost: bool
+) -> None:
+    """The hub booked a reopen; then (`lost`) its reader stops serving the state, the pass writes that the link left
+    coverage and books nothing for it any more: the device's merge is taken and audited as the device's, or the task
+    would wait for good. Still covered: the same report is only counted, the hub books the merge itself."""
+    bound(checkpoints, core_org)
+    _task, session = task_of(checkpoints)
+    context = context_of(checkpoints)
+    booked(checkpoints, "closed", CLOSED_AT)
+    done = hub_outcomes.sweep(context)
+    assert done is not None
+    assert (done.booked, link_of(checkpoints)[0], len(booking_of(checkpoints))) == (1, None, 1)
+    if lost:
+        throttled(checkpoints)
+        left = hub_outcomes.sweep(context)
+        assert left is not None
+        assert (left.left, left.booked) == (1, 0)
+    device_report(checkpoints, session, "merged", MERGED_AT)
+    if lost:
+        assert (link_of(checkpoints)[:2], reports_counted(checkpoints)) == (("merged", MERGED_AT), {})
+        assert outcome_audits(checkpoints)[-1] == ("device", TAG, {"epoch": 1, "outcome": "merged"})
+    else:
+        assert (link_of(checkpoints)[:2], reports_counted(checkpoints)) == ((None, None), {"differs": 1})
+        assert [audit[0] for audit in outcome_audits(checkpoints)] == ["hub"]
+
+
+@without_auto_fix
+def test_a_merge_the_hub_booked_is_kept_after_the_link_left_coverage(
+    checkpoints: Checkpoints, core_org: CoreOrg
+) -> None:
+    """A merge is final: after the link left coverage the device's close is still only counted, never written."""
+    bound(checkpoints, core_org)
+    _task, session = task_of(checkpoints)
+    context = context_of(checkpoints)
+    github(checkpoints, "merged", MERGED_AT)
+    assert hub_outcomes.sweep(context) is not None
+    throttled(checkpoints)
+    left = hub_outcomes.sweep(context)
+    assert left is not None
+    assert left.left == 1
+    device_report(checkpoints, session, "closed", CLOSED_AT)
+    assert (link_of(checkpoints)[:2], reports_counted(checkpoints)) == (("merged", MERGED_AT), {"differs": 1})
+    assert [audit[0] for audit in outcome_audits(checkpoints)] == ["hub"]
 
 
 class _Reads:

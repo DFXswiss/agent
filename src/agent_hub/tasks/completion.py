@@ -329,13 +329,19 @@ never holds a higher key of a pull request while such a writer holds a lower one
 KeptOutcomes = dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]]
 """The kept outcome of each link `(wg, epoch, tag)`: `(outcome, outcome_at, outcome_seen_at)` (`_OUTCOMES`)."""
 _HELD = (
-    "SELECT l.wg_id, l.epoch, l.tag, l.outcome, l.outcome_at, l.outcome_seen_at, b.tag IS NOT NULL FROM hub.pr_link l"
+    "SELECT l.wg_id, l.epoch, l.tag, l.outcome, l.outcome_at, l.outcome_seen_at,"
+    " b.tag IS NOT NULL AND (c.covered IS NOT FALSE OR l.outcome = 'merged') FROM hub.pr_link l"
     " JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
     " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
     " LEFT JOIN hub.pr_link_outcome_booking b ON b.wg_id = l.wg_id AND b.epoch = l.epoch AND b.tag = l.tag"
+    " LEFT JOIN hub.pr_link_outcome_compare c ON c.wg_id = l.wg_id AND c.epoch = l.epoch AND c.tag = l.tag"
 )
-"""`_OUTCOMES` with whether the hub has booked the link from its own state (`agent_hub.tasks.hub_booking`), in the same
-statement, so the switch adds no wait: the booking's primary key per link."""
+"""`_OUTCOMES` with whether the hub holds the link's outcome from its own state (`agent_hub.tasks.hub_booking`), in the
+same statement, so the switch adds no wait: the primary keys of the booking and of the link's comparison per link. The
+hub holds a link it has booked while the comparison's pass, which books, has not written that the link left coverage
+(`hub.pr_link_outcome_compare.covered` false, `agent_hub.tasks.hub_outcomes`, "Leaving coverage"), and always a merge
+it booked (a merge is final). A booked link that left coverage takes the device's report again, as before the
+booking: the hub books nothing for it any more, so its end would otherwise never be booked."""
 _REPORT_DAY = (
     "INSERT INTO hub.pr_link_outcome_report_day (day, kind, items)"
     " SELECT %s::date, k.kind, k.items FROM unnest(%b::text[], %b::bigint[]) AS k(kind, items)"
@@ -350,9 +356,9 @@ def _outcomes_sent(
     connection: Connection, found: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]], *, booking: bool = False
 ) -> Callable[[], tuple[KeptOutcomes, set[tuple[UUID, int, str]]]]:
     """The kept outcomes of the links of `found` (`_OUTCOMES`) and, while the hub books outcomes (`booking`, the switch
-    `pr_outcomes_book`), the links it has booked (`_HELD`, the same read with one more column; none without it), its
-    statement sent now and read by the returned function: in the pipeline of a report it goes out with the lock of the
-    tasks and the other reads under it, one wait for all of them (`_report`, ADR-1191)."""
+    `pr_outcomes_book`), the links whose outcome it holds (`_HELD`, the same read with one more column; none without
+    it), its statement sent now and read by the returned function: in the pipeline of a report it goes out with the
+    lock of the tasks and the other reads under it, one wait for all of them (`_report`, ADR-1191)."""
     keys = [(scope[1], item.epoch, item.tag) for item, scope in found]
     arrays = ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys])
     sent = connection.execute(_HELD if booking else _OUTCOMES, arrays)
@@ -395,9 +401,10 @@ def _record(
     The same final outcome at another time - the hub booked it from the watch at its own time of the read
     (`settle_watched`) - takes GitHub's time of the item, unaudited (the outcome did not change) and keeping the time
     the hub first saw it (`outcome_seen_at`).
-    A link the hub has booked from its own state (`booked`, `agent_hub.tasks.hub_booking`) keeps the hub's outcome:
-    the item is not written but counted for the day as `agrees` or `differs` (`_REPORT_DAY`, one statement), so a
-    device that disagrees is counted, never silently taken."""
+    A link whose outcome the hub holds from its own state (`booked`, `_HELD`, `agent_hub.tasks.hub_booking`) keeps the
+    hub's outcome: the item is not written but counted for the day as `agrees` or `differs` (`_REPORT_DAY`, one
+    statement), so a device that disagrees is counted, never silently taken. A booked link that left the hub's coverage
+    takes the item as before, except over a booked merge."""
     keys = [(scope[1], item.epoch, item.tag) for item, scope in found]
     current = dict(current)
     written: KeptOutcomes = {}
@@ -801,7 +808,7 @@ def report(
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-outcomes` in one transaction (module docstring); `root_key` lets a central executor report
     for sessions on platform devices (none: only the device's own sessions); `booking` (the switch `pr_outcomes_book`)
-    leaves the links the hub has booked from its own state alone and counts their items (`_record`,
+    leaves the links whose outcome the hub holds from its own state alone and counts their items (`_record`, `_HELD`,
     `agent_hub.tasks.hub_booking`). The statements go out in pipeline mode: a statement whose answer the request does
     not read (a kept row, an audit row, a notice) costs no wait of its own (ADR-1191: a page of `MAX_ITEMS` items
     within 100 ms)."""
@@ -835,8 +842,8 @@ def _report(
     outcomes = _outcomes_sent(connection, ordered, booking=booking)
     locked = locking()
     kept = knowing()
-    current, booked = outcomes()
-    changed = _record(connection, device, ordered, now, current, booked=booked)
+    stored, booked = outcomes()
+    changed = _record(connection, device, ordered, now, stored, booked=booked)
     moved = {cast(UUID, row.task_id) for row in changed}
     for item, scope in ordered:
         if _oblige(connection, item, scope, now, kept=kept, repos=repos):
