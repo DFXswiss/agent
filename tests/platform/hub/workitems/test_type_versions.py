@@ -3,7 +3,8 @@ a topic's types names its version (`hub.topic_type_list`), a write names the ver
 the convention of the workflows and boards), another stored version is `409 version_conflict` with the stored one and
 writes nothing; a write without it keeps the behaviour of before; the trigger counts every transaction that changed
 the list once, also one of a writer that knows no version; of two writes of one version at once exactly one is
-written; and migration `20261223132236_topic_type_list_version` counts the lists stored before it once."""
+written; the topics of two organizations with the same ref hold two versions; and migration
+`20261223132236_topic_type_list_version` counts the lists stored before it once, each organization's on its own row."""
 
 from __future__ import annotations
 
@@ -255,8 +256,8 @@ def test_two_writes_of_one_version_at_once(desk: Desk, monkeypatch: pytest.Monke
         )
         return bool(found[0][0])
 
-    def version(connection: Any, held: UUID) -> int:
-        found = original(connection, held)
+    def version(connection: Any, owner: UUID, held: UUID) -> int:
+        found = original(connection, owner, held)
         if threading.current_thread().name == "first" and not entered.is_set():
             entered.set()
             deadline = time.monotonic() + 20

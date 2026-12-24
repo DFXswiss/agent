@@ -442,6 +442,8 @@ the contract changes `contracts/changes/WM-03.md`).
   `hub.topic_type`, a full list written whole; a type is hidden, never removed.
   Its version (`hub.topic_type_list`, counted by a trigger once per transaction that changed the list) is named by a
   write that read it (`expected_version`), and another stored one is `409 version_conflict` (hub follow-up of WM-03).
+  The version is kept per organization and topic (key `org_id`, `topic_id`), as a ref is unique only within its
+  organization: a write in one organization never counts or compares another organization's version of the same ref.
   The version ends at 2147483647 (the table's check): a write that would change a list there is `409 conflict`
   `version_exhausted`, nothing audited or written, and the trigger keeps a write of the previous hub code at it.
   A type a task does not hold yet must be

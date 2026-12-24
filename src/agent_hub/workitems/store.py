@@ -387,31 +387,36 @@ def offered(connection: Connection, topic: UUID | None, org: UUID) -> set[tuple[
     return listed or {(code, None) for code in BUILT_IN} | {(CUSTOM, type_id) for type_id in live}
 
 
-def _list_version(connection: Connection, topic: UUID) -> int:
-    """The version of the topic's list (`hub.topic_type_list`, counted by its trigger once per transaction that changed
-    the list): 0 for a topic without a list."""
-    found = connection.execute("SELECT version FROM hub.topic_type_list WHERE topic_id = %s", (topic,)).fetchone()
+def _list_version(connection: Connection, org: UUID, topic: UUID) -> int:
+    """The version of the list of the topic of the organization (`hub.topic_type_list`, counted by its trigger once per
+    transaction that changed the list; a topic ref is unique only within its organization, ADR-906 section 1): 0 for a
+    topic without a list."""
+    found = connection.execute(
+        "SELECT version FROM hub.topic_type_list WHERE org_id = %s AND topic_id = %s", (org, topic)
+    ).fetchone()
     return 0 if found is None else int(found[0])
 
 
-def _topic_list(connection: Connection, topic: UUID) -> tuple[list[tuple[Any, ...]], int]:
-    """The rows of the topic's list in their order and its version, read in ONE statement and so from one snapshot
-    also outside a transaction: a write committed meanwhile is wholly in the answer or wholly out of it, never its rows
-    with the version of another list (`get_topic_types`). Without a list: no rows and 0."""
+def _topic_list(connection: Connection, org: UUID, topic: UUID) -> tuple[list[tuple[Any, ...]], int]:
+    """The rows of the list of the topic of the organization in their order and its version, read in ONE statement and
+    so from one snapshot also outside a transaction: a write committed meanwhile is wholly in the answer or wholly out
+    of it, never its rows with the version of another list (`get_topic_types`). Both by organization and topic, so a
+    version is never paired with the rows of another organization's topic of the same ref. Without a list: no rows and
+    0."""
     found = connection.execute(
-        "SELECT COALESCE((SELECT version FROM hub.topic_type_list WHERE topic_id = %s), 0),"
+        "SELECT COALESCE((SELECT version FROM hub.topic_type_list WHERE org_id = %s AND topic_id = %s), 0),"
         " t.id, t.issue_type, t.type_id, t.position, t.hidden_at FROM (SELECT 1) AS one LEFT JOIN LATERAL"
-        " (SELECT id, issue_type, type_id, position, hidden_at FROM hub.topic_type WHERE topic_id = %s"
+        " (SELECT id, issue_type, type_id, position, hidden_at FROM hub.topic_type WHERE org_id = %s AND topic_id = %s"
         " ORDER BY position, id LIMIT %s) AS t ON true ORDER BY t.position, t.id",
-        (topic, topic, TOPIC_TYPES_MAX),
+        (org, topic, org, topic, TOPIC_TYPES_MAX),
     ).fetchall()
     return [tuple(row[1:]) for row in found if row[1] is not None], int(found[0][0])
 
 
-def _checked_version(connection: Connection, topic: UUID, expected: int | None) -> int:
-    """The stored version of the topic's list, read under the writer's locks; another one than `expected` (when named)
-    is `409 version_conflict` with the stored one (`put_topic_types`)."""
-    version = _list_version(connection, topic)
+def _checked_version(connection: Connection, org: UUID, topic: UUID, expected: int | None) -> int:
+    """The stored version of the list of the topic of the organization, read under the writer's locks; another one than
+    `expected` (when named) is `409 version_conflict` with the stored one (`put_topic_types`)."""
+    version = _list_version(connection, org, topic)
     if expected is not None and expected != version:
         raise HubError("version_conflict", detail={"expected": version})
     return version
@@ -447,7 +452,7 @@ def get_topic_types(connection: Connection, user: UUID, org: UUID, topic: UUID) 
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    rows, version = _topic_list(connection, topic)
+    rows, version = _topic_list(connection, org, topic)
     return {"topic": _topic_types_json(topic, rows, version)}
 
 
@@ -505,7 +510,7 @@ def put_topic_types(
         raise HubError("not_found")
     _lock_config(connection, org)
     rows = _topic_rows(connection, topic, " FOR UPDATE")
-    version = _checked_version(connection, topic, expected_version)
+    version = _checked_version(connection, org, topic, expected_version)
     stored = {
         (issue_type, type_id): (row_id, position, hidden_at)
         for row_id, issue_type, type_id, position, hidden_at in rows
@@ -536,7 +541,7 @@ def put_topic_types(
                 "UPDATE hub.topic_type SET position = %s, hidden_at = %s WHERE id = %s", (index, hidden_at, held[0])
             )
     # the trigger of `hub.topic_type` counted the version once for this transaction's writes
-    answer = _topic_types_json(topic, *_topic_list(connection, topic))
+    answer = _topic_types_json(topic, *_topic_list(connection, org, topic))
     _audit(
         connection,
         user,

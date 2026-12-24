@@ -387,8 +387,8 @@ def _create_and_move_last(scene: Any, target_hub: HubHarness, *, ahead: bool) ->
     assert [str(row[0]) for row in last] == [oldest[1], oldest[0]]
 
 
-LIST_VERSIONS = "SELECT topic_id::text, version FROM hub.topic_type_list ORDER BY 1"
-LIST_ROWS = "SELECT topic_id, org_id, version, xact FROM hub.topic_type_list ORDER BY 1"
+LIST_VERSIONS = "SELECT org_id::text, topic_id::text, version FROM hub.topic_type_list ORDER BY 1, 2"
+LIST_ROWS = "SELECT topic_id, org_id, version, xact FROM hub.topic_type_list ORDER BY org_id, topic_id"
 
 
 @pytest.fixture
@@ -418,21 +418,23 @@ def test_a_restored_list_keeps_its_version_and_refuses_a_stale_write(
     the version of the restored list is never handed out again for another list, and the list's next write counts on
     from it."""
     source = versioned.rows(LIST_VERSIONS)
-    assert len({version for _topic, version in source}) >= 2, source
+    assert len({version for _org, _topic, version in source}) >= 2, source
     with target_hub.pool.connection() as connection:
         assert connection.execute(LIST_VERSIONS).fetchall() == source
         restored_rows = connection.execute(LIST_ROWS).fetchall()
     assert restored_rows == [(*row[:3], 0) for row in versioned.rows(LIST_ROWS)]
-    for listed, version in source:
+    for org, listed, version in source:
         with target_hub.pool.connection() as connection, connection.transaction():
             with pytest.raises(HubError) as refused:
-                workitems_store._checked_version(connection, UUID(listed), version - 1)
+                workitems_store._checked_version(connection, UUID(org), UUID(listed), version - 1)
             assert (refused.value.code, refused.value.detail) == ("version_conflict", {"expected": version})
-            assert workitems_store._checked_version(connection, UUID(listed), version) == version
-            connection.execute("UPDATE hub.topic_type SET hidden_at = now() WHERE topic_id = %s", (listed,))
+            assert workitems_store._checked_version(connection, UUID(org), UUID(listed), version) == version
+            connection.execute(
+                "UPDATE hub.topic_type SET hidden_at = now() WHERE org_id = %s AND topic_id = %s", (org, listed)
+            )
         with target_hub.pool.connection() as connection:
             assert connection.execute(
-                "SELECT version FROM hub.topic_type_list WHERE topic_id = %s", (listed,)
+                "SELECT version FROM hub.topic_type_list WHERE org_id = %s AND topic_id = %s", (org, listed)
             ).fetchone() == (version + 1,)
 
 
