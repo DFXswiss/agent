@@ -276,11 +276,14 @@ def test_the_assessment_of_a_ready_names_the_hold(checkpoints: Checkpoints, hold
 
 def assessed(checkpoints: Checkpoints) -> Any:
     repo, number = pull_of(checkpoints)
-    # the assessor takes facts that are fresh by the database's own time
-    checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET built_at = now(), source_read_at = now()")
+    # the assessor takes facts that are fresh by the database's own time and read after the reader's newest change
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull_facts f SET built_at = now(), source_read_at = GREATEST(now(), (SELECT p.changed_at"
+        " FROM hub.core_pull p WHERE p.repo_id = f.repo_id AND p.number = f.number))"
+    )
     with checkpoints.outbox.desk.hub.pool.connection() as connection:
         pull = pull_store.read_pull(connection, UUID(str(repo)), number)
         assert pull is not None
-        found = prflow_facts.FactsAssessor().assess(connection, pull)
+        found = prflow_facts.FactsAssessor(records=False).assess(connection, pull)
     assert found is not None
     return found

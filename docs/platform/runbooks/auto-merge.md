@@ -323,7 +323,7 @@ every pull request a person set `off`.
   - Remedy: the person the label names gives what it waits for and removes the label; the hold ends with the reader's next read
 - Shown: `earlier_open`
   - Meaning: the line `Merge order` of the text names an earlier pull request (`#N first`, `after #N`) that is still open
-  - Remedy: nothing to do; the hold ends once that pull request is merged or closed. A wrong line, also of two pull requests that name each other, is corrected in the text
+  - Remedy: nothing to do; the hold ends once that pull request is merged or closed; a wrong line, also of two pull requests that name each other, is corrected in the text
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")
