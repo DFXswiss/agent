@@ -1,0 +1,62 @@
+# ADR-2431: Routes that place a number of sessions place them after the answer
+
+Status: Proposed (2026-12-24).
+It applies [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4 ("accept and return") to the routes that placed a number of new sessions inside one request.
+It amends [ADR-079](079-no-approval-as-precondition.md) section 4 (the attempts after a stored model credential), [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (the sessions a conflict report starts) and [ADR-075](075-resource-choice.md) section 6 (the re-scheduling after a task's placement change) only in when the placement happens.
+
+- [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-05](../KONZEPT.md#e-05)
+- Deviates from DESIGN.md: no
+- Summary: A request that would place a number of sessions creates them waiting, or leaves the waiting ones as they are, and the scheduler's worker places every waiting session of the workgroup right after the answer, by the rule of the re-scheduling; until then the task is `scheduling` without a reason.
+  A conflict report starts at most five tasks, and a credential write creates at most five attempts itself and leaves the others to the worker.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- Every placement is a whole decision of the scheduler (`load.decide` or `load.choose_reaching`: the candidates, the occupancy after the placement lock, the reach of the owner's subscriptions), about 7 to 15 ms each at the volume of the placement timing tests.
+- Three routes made one such decision per session inside the request, with no bound but the report's items:
+  - `PUT /v1/tasks/{task}/placement` re-placed every waiting session of the task's workgroup after its commit (`scheduler.reschedule`).
+  - `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` with a model credential created and placed the attempt of every task of the owner that failed for want of model access (`sessions.model_retry.after_credential`, `retry.start`).
+  - `POST /v1/device/pr-watch` created and placed a new main session for each conflict notice of a task whose session ended (`contexts.watch._wake`, `_start`), up to `ITEMS_MAX` (100).
+- #2397 measured them over 100 ms from about four sessions per request on, on `develop` as well.
+  20 waiting sessions per `PUT /v1/tasks/{task}/placement` took about 270 to 290 ms, 20 failed tasks per credential write about 250 ms, 100 items per report about 1.4 s.
+  The inventory records them in [V17](../hub-call-inventory/V17.md), [V48](../hub-call-inventory/V48.md) and [V-PR2431](../hub-call-inventory/V-PR2431.md).
+- The hub already has the parts of the repair: a waiting session (`requested` without a device) is what the platform's automatic attempt of HOT-51 creates and leaves to the scheduler (`sessions.recovery.start`, [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
+  The scheduler's worker (`agent_hub.scheduler.signals`, one background thread) re-places the waiting sessions of a workgroup when a signal names it, and the job `scheduler.reschedule` does it every 15 s for every workgroup.
+
+## Decision
+
+1. No request places a number of sessions itself.
+   The three routes above create their new sessions waiting with the decision `scheduler.core.AFTER_ANSWER`, or leave the waiting sessions as they are, and record the internal signal `sessions.waiting {wg_id}` of their workgroup once per request (`scheduler.core.after_answer`).
+2. After the request's commit the signal goes out with its other effects; its subscriber (`scheduler.signals.on_waiting`) queues the re-scheduling of that workgroup on the scheduler's worker, which places the waiting sessions right after the answer.
+   The routes bind the hub context of the worker, as the tasks routes do; when none is bound in a process the job `scheduler.reschedule` places them within 15 s.
+3. The worker places them by the rule of every waiting session (`scheduler.reschedule.reschedule`): one short transaction per session under the lock order of the tasks area, the occupancy after the placement lock, the owner's devices, the task's program and model, the task's chosen device and the reach of the owner's subscriptions.
+   Since this decision it also judges the key epochs of an active monitor (`load.with_monitor_keys`), as `load.decide` judges a new main session.
+   So a session ends up where the request would have placed it, and one that cannot be placed waits with the scheduler's reason, as before.
+4. Between the answer and the worker's placement a new session waits without a device and without a reason: its task is `scheduling` with `state_reason` null (`lifecycle.place` stores the empty reason as null), which the situation view shows as `working/queued`; the worker then places it (task `starting`) or gives it the scheduler's reason.
+   No new reason or state enters the contract.
+5. The request writes what it wrote before: the session and its first transition, the audit row `session.requested` with its reason, the routing of the prompts and the answer's items (`wake: started` of a report).
+   The worker writes what the placement wrote before: the device, `placed_at`, the hint `session.start`, the placement log line, the decision of the model access and the `session` and `task` frames.
+   The task's history gains one transition, `scheduling` without a reason, before `starting`.
+6. The answer of `PUT /v1/tasks/{task}/placement` is the task as the request committed it, read in its transaction; the placement follows as frames.
+   The web client keeps the newer of a row and a frame (`staleTask`), and the agent tool reads nothing of the answer's sessions.
+7. A report of `POST /v1/device/pr-watch` starts at most `contexts.watch.STARTS_PER_REPORT` (5) tasks, the first in the order of its items.
+   With every placement after the answer, the creation of a start alone (the session, its first transition, its audit and the routing of its prompts) took about 6 ms on a 1-core work VM, so 100 starts still took about 600 ms.
+   The notice of a further task is kept and answered `waits`, as for a task whose session ended after the report's locks; the device names the untold conflict again in its next report, which starts it.
+   This follows the bound of the report's hand-overs (`automerge.store.HAND_OVERS_PER_REPORT`).
+   Creating the starts on the worker instead would answer `started` before the start's own decision under the task's lock; the start stays in the request, bounded.
+8. A credential write creates at most `sessions.model_retry.IN_REQUEST` (5) attempts itself, oldest failure first; each took about 5.5 ms to create, so 20 took about 120 ms.
+   For a further task it records the internal signal `sessions.model_retry {owner_id}`, and the scheduler's worker creates the others right after the answer by the same rules (`model_retry.continue_later`: one task per transaction under the owner's lock), then places them.
+   The common case, an owner with one to five such tasks, keeps ADR-079's attempt in the transaction that stores the credential; a failure the owner's lock orders after the write still gets its attempt in its own transaction (`model_retry.planned`).
+   If the process ends between the answer and the worker, the further tasks stay `failed` with "Retry", as before a credential write.
+9. One rule for every request: a request that creates exactly one session of its own and names it in its answer (`POST /v1/tasks`, a follow-up prompt, a device's report of one transition) still places it, since one placement holds the bound; a route whose sessions are counted by its input or by the stored data places none.
+   A job keeps its own placements (`autofix.wake`, `openpulls.start_main`, the coordinator's wake), since it answers no request.
+
+## Consequences
+
+- The routes answer within the bound: the request's cost per session is the creation of a waiting session, and the placements run on the worker, each statement in a short transaction of its own and within the bound.
+- The figures of the timing tests are in the inventory entries [V-PR2431](../hub-call-inventory/V-PR2431.md), [V48](../hub-call-inventory/V48.md) and [V17](../hub-call-inventory/V17.md).
+- A session waits a little longer before its device knows of it: the time of the worker's queue, usually a few milliseconds after the answer.
+- A report that names more than five conflicts of tasks whose session ended starts the rest with the device's next reports: a round of the watch every 120 s, or 15 s after a `push` or `pull_request` event of GitHub, so 100 such conflicts are started within 20 rounds instead of one.
+- The re-scheduling also judges the monitor key epochs for every waiting main session, one more statement per session on the worker.
+- A device's batch of transitions that ends several sessions at once (`POST /v1/device/outbox`, `sessions.prompts.carry_over`, `retry.start` after a refusal) still places each successor in its request; it is no route of this decision, since its sessions are bounded by the batch and each one is a transition of its own, and it is named as further work in #2431.

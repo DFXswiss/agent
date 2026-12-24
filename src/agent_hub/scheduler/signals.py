@@ -8,7 +8,12 @@ the device, `agent_hub.platform.retire`, ADR-1006) first runs one pass of the de
 (`agent_hub.failover.sweep.sweep`: the sessions of a retired device move or end at once) and then the same
 re-scheduling, both on the one background thread. `log.appended` (`org_id`, `seq`) from the orgs area does it
 for the org's workgroups (a `device_assign` makes a device a candidate), and so does `credit.changed` (`org_id`) from
-the billing area (credit used up or added, KOR-31, ADR-062). Signals carry
+the billing area (credit used up or added, KOR-31, ADR-062). `sessions.waiting` (`wg_id`) is the signal of a request
+that left the placement of waiting sessions of that workgroup for right after its answer (`core.after_answer`,
+ADR-2431): `PUT /v1/tasks/{task}/placement`, the attempts after a stored model credential and the starts of `POST
+/v1/device/pr-watch`; those routes bind the context themselves, as the tasks routes do. `sessions.model_retry`
+(`owner_id`) is the signal of a credential write that left attempts of the owner's tasks beyond the ones it created
+itself (`sessions.model_retry.IN_REQUEST`): the worker creates them (`continue_later`), then places them. Signals carry
 identifiers only and no app context: like the reconcile hints of the device area, the subscribers read with the pool
 of a bound hub context (bound by the tasks routes and by the job `scheduler.reschedule`, `agent_hub.scheduler.jobs`)
 and send nothing before one is bound - the job's sweep places those sessions at its next run. A subscriber only queues
@@ -22,12 +27,14 @@ import logging
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
+from uuid import UUID
 
 from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.failover.sweep import sweep as failover_sweep
 from agent_hub.http import timing
-from agent_hub.scheduler.reschedule import BY_DEVICE, BY_ORG, reschedule, waiting_wgs
+from agent_hub.scheduler.core import RETRY_SIGNAL, WAITING_SIGNAL
+from agent_hub.scheduler.reschedule import BY_DEVICE, BY_ORG, BY_WG, reschedule, waiting_wgs
 
 LOG = logging.getLogger("agent_hub.scheduler")
 _context: dict[str, Any] = {}
@@ -91,6 +98,34 @@ def on_log(_name: str, ids: Mapping[str, Any]) -> None:
     _queue(BY_ORG, (ids["org_id"],))
 
 
+def on_waiting(_name: str, ids: Mapping[str, Any]) -> None:
+    """`sessions.waiting` (`core.after_answer`, ADR-2431): a request left waiting sessions of the workgroup for this
+    worker, which places them right after its answer."""
+    _queue(BY_WG, (ids["wg_id"],))
+
+
+def model_retry(owner: UUID) -> None:
+    """The attempts a credential write left for after its answer (`sessions.model_retry.continue_later`), logged on
+    failure; their placements follow on this thread (their `sessions.waiting`)."""
+    from agent_hub.sessions import model_retry as retry  # noqa: PLC0415 - the sessions area imports the scheduler
+
+    context = _context.get("hub")
+    if context is None or context.pool.closed:
+        return
+    try:
+        retry.continue_later(context, owner)
+    except Exception:
+        LOG.error("the attempts after a model credential could not be created", exc_info=True)
+
+
+def on_model_retry(_name: str, ids: Mapping[str, Any]) -> None:
+    """`sessions.model_retry` (`core.RETRY_SIGNAL`, ADR-2431): a credential write left attempts of the owner's tasks
+    for this worker, which creates them right after its answer."""
+    if _context.get("hub") is not None:
+        _pending[:] = [future for future in _pending if not future.done()]
+        _pending.append(_worker.submit(timing.owned("signal", "scheduler", model_retry), UUID(str(ids["owner_id"]))))
+
+
 def wait() -> None:
     """Wait until every queued re-scheduling has run."""
     while _pending:
@@ -105,4 +140,6 @@ SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     "device.retired": [on_retired],
     "log.appended": [on_log],
     "credit.changed": [on_log],
+    WAITING_SIGNAL: [on_waiting],
+    RETRY_SIGNAL: [on_model_retry],
 }

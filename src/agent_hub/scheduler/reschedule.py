@@ -18,6 +18,13 @@ device, room for a child, the subagent setting, and for a review child of its ow
 runtime); without one it waits on and its task is left as it is. Each session
 is handled in its own short transaction under the lock order of the tasks area (task row, then session row); a session
 that got a device or ended meanwhile is skipped. The effects go out after each commit.
+
+No request runs it (ADR-2431): a request that would place a number of sessions - `PUT /v1/tasks/{task}/placement`, the
+attempts after a stored model credential (`agent_hub.sessions.model_retry`), the starts of `POST /v1/device/pr-watch`
+(`agent_hub.contexts.watch`) - creates them waiting (`core.AFTER_ANSWER`) or leaves the waiting ones as they are and
+records the signal `core.WAITING_SIGNAL` of their workgroup (`core.after_answer`); after its commit the subscriber
+queues this function for that workgroup on the scheduler's worker (`agent_hub.scheduler.signals`), which places them
+right after the answer, and the job `scheduler.reschedule` places them within 15 s when no context was bound.
 """
 
 from __future__ import annotations
@@ -45,6 +52,8 @@ BY_DEVICE = " AND s.wg_id IN (SELECT a.wg_id FROM hub.wg_device a WHERE a.device
 """Restriction of `waiting_wgs` to the workgroups of a device."""
 BY_ORG = " AND s.org_id = %s"
 """Restriction of `waiting_wgs` to the workgroups of an org."""
+BY_WG = " AND s.wg_id = %s"
+"""Restriction of `waiting_wgs` to one workgroup (a request that left its sessions for the worker, ADR-2431)."""
 
 
 def waiting_wgs(connection: Any, now: datetime, where: str = "", params: tuple[Any, ...] = ()) -> list[UUID]:
@@ -109,7 +118,10 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                     child_retry.place(connection, task, session_id, UUID(decision.device_id), now=now, effects=effects)
                     placed += 1
             else:
-                pick, preferred = load.pinned(running, load.task_pin(connection, task_id))
+                # ADR-940 section 5: a monitor's session only where its check's key epochs are held, as `load.decide`
+                # judges a new main session (ADR-2431: the sessions a request leaves for this worker keep its rule)
+                keyed = load.with_monitor_keys(connection, running, wg, task_id)
+                pick, preferred = load.pinned(keyed, load.task_pin(connection, task_id))
                 # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device
                 # it failed on (rule E-78 point 6, `health.avoided`)
                 avoid = health.avoided(connection, session_id)

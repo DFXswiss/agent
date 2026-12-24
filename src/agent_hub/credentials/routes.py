@@ -45,7 +45,8 @@ and clears that notice, so the owner leaves `credentials_changed` like after any
 
 A stored model credential (`claude_subscription`, `anthropic_api_key`), by the owner or by a device answering the
 owner's request, lets the owner's tasks that failed for want of model access continue (`agent_hub.sessions.model_retry`,
-ADR-079; the attempts are created in the same transaction and announced after the commit). A stored or removed record
+ADR-079; the attempts are created waiting in the same transaction, and the scheduler's worker places them right after
+the answer, ADR-2431). A stored or removed record
 of a model access keeps, in its transaction, the open decision of the owner's live sessions, which the hub makes right
 after the answer (`agent_hub.models.pending`, ADR-818 section 6, ADR-1191 section 4).
 
@@ -113,6 +114,8 @@ from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, bind_record
+from agent_hub.scheduler import settings as scheduler_settings
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
@@ -239,12 +242,20 @@ async def get_credential(context: Context, principal: CurrentPrincipal, kind: st
     return {"record": record}
 
 
+def _bind_scheduler(context: HubContext) -> None:
+    """Bind the hub context of the scheduler's worker, which places the attempts of a stored model credential right
+    after the answer (`model_retry.after_credential`, ADR-2431), as `PUT /v1/tasks/{task}/placement` binds it."""
+    scheduler_signals.bind(context)
+    scheduler_settings.bind(context.config)
+
+
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
     user, found_kind = user_id(principal), _kind(context, kind)
     subscription = found_kind == records.SUBSCRIPTION
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
+    _bind_scheduler(context)
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
@@ -406,6 +417,7 @@ async def put_device_credential(
         raise HubError("forbidden")
     if (body.request_id is None) == (body.renewal is None):
         raise HubError("request_invalid", detail={"pointers": ["/renewal"]})
+    _bind_scheduler(context)
 
     def allowed(connection: Any, owner_kind: str) -> bool:
         if body.request_id is not None:

@@ -4,8 +4,10 @@
 the workgroup's session VM, which only an admin of its organization changes, `agent_hub.workgroups.session_vm`) and
 `PUT /v1/tasks/{task}/placement` (`task:write`).
 
-A changed task choice re-runs the scheduler for the task's workgroup after the commit, so a waiting session follows
-it at once ("Choose automatically" of a task that still waits with a reason given before rule E-78), and sends the
+A changed task choice re-runs the scheduler for the task's workgroup right after the answer, on the scheduler's worker
+(`agent_hub.scheduler.core.after_answer`, ADR-2431), so a waiting session follows it at once ("Choose automatically" of
+a task that still waits with a reason given before rule E-78) while the answer shows the task as it was committed, and
+the live frames of the placements follow; it sends the
 task's attention record again with a later `updated_at` (`agent_hub.attention.store.announce`; nothing of the record
 depends on the choice any more).
 """
@@ -25,8 +27,9 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.placement import service
-from agent_hub.scheduler import reschedule, settings
+from agent_hub.scheduler import settings
 from agent_hub.scheduler import signals as scheduler_signals
+from agent_hub.scheduler.core import after_answer
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks.routes import VM_ID, body_id
@@ -109,11 +112,12 @@ def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | Non
         service.set_task(connection, user, (task.id, task.org_id, task.wg_id), device=device, vm=vm, now=now)
         # the record goes out again with the changed task (`attention.store.announce`)
         attention.announce(connection, task.id, now, effects)
-        wg = task.wg_id
+        # ADR-2431: the waiting sessions of the workgroup are placed by the scheduler's worker right after the answer
+        # (each placement a whole decision: 20 of them took about 270 ms inside the request), not here
+        after_answer(effects, task.wg_id)
+        answer: dict[str, Any] = {"task": rows.task_json(connection, task_id)}
     effects.flush()
-    reschedule.reschedule(context, [wg])
-    with context.pool.connection() as connection:
-        return {"task": rows.task_json(connection, task_id)}
+    return answer
 
 
 @router.get("/v1/workgroups/{wg}/placement", auth="browser", right="wg:read", read_resource="workgroup.placement")

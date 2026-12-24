@@ -127,12 +127,16 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.vm_size import SIZES, SOLD, disk_gib
+
+if TYPE_CHECKING:
+    from agent_hub.sessions.effects import Effects
 
 ESTIMATE_RUNNING_MS = 2500
 ESTIMATE_STOPPED_MS = 6500
@@ -780,6 +784,29 @@ class NoPlacement:
 
 
 Decision = Placement | NoPlacement
+
+AFTER_ANSWER = NoPlacement("")
+"""The decision of a new session that a request creates and leaves for the scheduler's worker right after its answer
+(ADR-2431): the session waits without a device, its task `scheduling` without a reason (`state_reason` null, the
+situation view's `queued`), until the worker places it by the rule of every waiting session
+(`agent_hub.scheduler.reschedule`) or gives it the scheduler's reason. The empty reason is stored as null
+(`agent_hub.sessions.lifecycle.place`); `after_answer` records the worker's signal."""
+WAITING_SIGNAL = "sessions.waiting"
+"""The internal signal `{wg_id}` of a request that left waiting sessions of the workgroup for the scheduler's worker
+(`after_answer`; its subscriber is `agent_hub.scheduler.signals.on_waiting`)."""
+RETRY_SIGNAL = "sessions.model_retry"
+"""The internal signal `{owner_id}` of a credential write that left attempts of the owner's tasks for the scheduler's
+worker (`agent_hub.sessions.model_retry.after_credential` beyond its `IN_REQUEST`; its subscriber is
+`agent_hub.scheduler.signals.on_model_retry`, ADR-2431)."""
+
+
+def after_answer(effects: Effects, wg_id: Any) -> None:
+    """Leave the placement of the workgroup's waiting sessions for the scheduler's worker right after the answer
+    (ADR-2431): the signal `WAITING_SIGNAL` goes out with the request's other effects after its commit, once per
+    workgroup and request, and its subscriber queues the re-scheduling of the workgroup on the worker."""
+    ids: dict[str, UUID | int | str] = {"wg_id": UUID(str(wg_id))}
+    if (WAITING_SIGNAL, ids) not in effects.signals:
+        effects.signal(WAITING_SIGNAL, **ids)
 
 
 @dataclass(frozen=True)

@@ -41,7 +41,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   lock of such a task before any other lock, then a key share of the reported links' rows, then the audit lock, before
   any other row, and never waits for a task row (`_lock`, `_task_free`), so a person's follow-up written at the same
   moment is received after the new session, and starts sessions only for the tasks it locked so (a session that ended
-  later, or a task row another writer holds, waits for the next report); the device it is placed on
+  later, or a task row another writer holds, waits for the next report); the report creates the session waiting and
+  the scheduler's worker places it right after the answer (ADR-2431, `_start` with `later`); the device it is placed on
   delivers the notice as a prompt of the platform (`notices`), which names the person the turn acts for inside its
   sealed body. A notice that cannot be delivered now - a person stopped
   the session, no device is free - waits and goes to the next main session of the task. The answer per item says what
@@ -207,6 +208,7 @@ from agent_hub.device.access import DeviceView
 from agent_hub.features import ROUNDS_FROM_HUB, Switches
 from agent_hub.pulls.device_pull import FRESH_S
 from agent_hub.scheduler import load
+from agent_hub.scheduler.core import AFTER_ANSWER, Decision, after_answer
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.derive import ENDING, STOPPING
 from agent_hub.sessions.effects import Effects
@@ -227,6 +229,12 @@ NOTICES_MAX = 50
 """The waiting notices one read hands out at most (of links read with their last report first, then the oldest)."""
 ITEMS_MAX = 100
 """The items of one report."""
+STARTS_PER_REPORT = 5
+"""The most tasks one report starts a main session for (`_lock`, ADR-2431): each start creates a session, its first
+transition, its audit and the routing of its prompts, about 6 ms on a 1-core work VM, so a report of `ITEMS_MAX` starts
+took about 600 ms even with every placement after the answer; the notice of a task beyond the bound is kept, answered
+`waits` and started by one of the device's next reports, which name the conflict again while it is untold (as
+`automerge.store.HAND_OVERS_PER_REPORT` bounds the hand-overs of a report)."""
 STATES = ("clean", "conflict", "checking", "merged", "closed")
 ENDED_STATES = ("merged", "closed")
 """A pull request that ended (a closed one the watch reported may be reopened and stays assigned; a merged one is never
@@ -1003,7 +1011,7 @@ def _wake(
     return (
         "waits"
         if stopped or newest[1] == STOPPING or not _may_restart(connection, task, session)
-        else _start(connection, task, now=now, online_seconds=online_seconds, effects=effects)
+        else _start(connection, task, now=now, online_seconds=online_seconds, effects=effects, later=True)
     )
 
 
@@ -1051,29 +1059,37 @@ def _start(
     effects: Effects,
     reason: str = WAKE_REASON,
     placed: Callable[[], None] | None = None,
+    later: bool = False,
 ) -> str:
     """A new main session of the task for the notice (or, `reason` `platform_conflict_fix`, for an order of auto-fix,
     ADR-1088 section 6a), created at least one tick after the task's newest main session
     (as `agent_hub.tasks.service._prompt_time`: the order of the sessions never depends on a clock read before the
     locks were taken). `placed` runs after the placement is decided and before the session is created and audited: the
     sweep of auto-fix takes the audit lock there (`autofix.wake`), so the placement's reads run without it; it may
-    raise to give the start up."""
+    raise to give the start up. `later` (a report, `_wake`): the session is created waiting and placed by the
+    scheduler's worker right after the answer (`scheduler.core.after_answer`, ADR-2431), since one report may start a
+    session for each of its `ITEMS_MAX` items (100 placements took about 1.4 s inside the request)."""
     from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
 
     newest = connection.execute(
         "SELECT max(created_at) FROM hub.session WHERE task_id = %s AND depth = 0", (task.id,)
     ).fetchone()
     at = now if newest is None or newest[0] is None else max(now, cast(datetime, newest[0]) + TICK)
-    decision = load.decide(
-        connection,
-        task.wg_id,
-        at,
-        online_seconds,
-        pin=load.task_pin(connection, task.id),
-        owner=task.owner_id,
-        task=task.id,
-        model=load.task_model(connection, task.id),
-    )
+    decision: Decision
+    if later:
+        decision = AFTER_ANSWER
+        after_answer(effects, task.wg_id)
+    else:
+        decision = load.decide(
+            connection,
+            task.wg_id,
+            at,
+            online_seconds,
+            pin=load.task_pin(connection, task.id),
+            owner=task.owner_id,
+            task=task.id,
+            model=load.task_model(connection, task.id),
+        )
     if placed is not None:
         placed()
     created = UUID(uuid7(int(at.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
@@ -1544,8 +1560,10 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
     _prompt_time` takes the prompt lock, then the audit lock, then rows):
 
     - the prompt lock of every task the report may start a main session for (an item with a notice of a task whose
-      newest main session ended), in the order of the task IDs, so a person's follow-up of that task waits for the start
-      and is received after the new session (never before it); these tasks are returned - no other task gets a start;
+      newest main session ended), at most the first `STARTS_PER_REPORT` such tasks in the order of the items, locked in
+      the order of the task IDs, so a person's follow-up of that task waits for the start and is received after the new
+      session (never before it); these tasks are returned - no other task gets a start: the notice of a task beyond
+      the bound is kept and waits for the device's next report (ADR-2431);
     - a key share of every reported link's row (`hub.pr_link`, in the order of the links), in every report: the lock
       the report's inserts take for their foreign key, taken before any watch row - `contexts.store.link_pr` and
       `pr unlink` lock the link's row, then audit, then touch its watch row, so the report never holds a watch row
@@ -1559,13 +1577,14 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
     `POST /v1/device/pr-outcomes` lock the task row first and audit afterwards."""
     from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415 - the tasks area imports this one
 
-    tasks = frozenset(
+    startable = dict.fromkeys(
         scope.task_id
         for item in items
         if item.notice is not None
         and (scope := _watched(connection, view, device, item)) is not None
         and scope.session_state in ENDING
     )
+    tasks = frozenset(list(startable)[:STARTS_PER_REPORT])
     for task_id in sorted(tasks, key=str):
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
     # one statement for every link (a report holds at least one item, `WatchRequest`), locked in the order of the keys

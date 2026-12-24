@@ -216,6 +216,8 @@ def test_registrations_are_discovered() -> None:
         "device.retired",
         "log.appended",
         "credit.changed",
+        "sessions.waiting",  # ADR-2431: a request that left waiting sessions of its workgroup for the worker
+        "sessions.model_retry",  # ADR-2431: a credential write that left attempts of the owner's tasks for the worker
     }
     names = [job.name for job in check_jobs(concat_sequences(JOBS))]
     assert "scheduler.reschedule" in names

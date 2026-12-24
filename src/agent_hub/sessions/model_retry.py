@@ -11,7 +11,12 @@ whose rules decide: newest main session of an open task, not stopped by the user
 by itself; nobody repeats the instruction.
 
 - `after_credential(connection, owner, now, effects)` runs in the transaction that stores the credential (the
-  credential row is no lock of the tasks area; the tasks are locked one by one, oldest failure first).
+  credential row is no lock of the tasks area; the tasks are locked one by one, oldest failure first). It creates each
+  attempt waiting, its task `scheduling` without a reason, and leaves its placement to the scheduler's worker right
+  after the answer (`agent_hub.scheduler.core.after_answer`, ADR-2431): the worker places it by the rule of every
+  waiting session (`agent_hub.scheduler.reschedule`), so the request makes no placement however many tasks it
+  continues. It creates at most `IN_REQUEST` attempts; for a further task it signals `core.RETRY_SIGNAL`, and the
+  worker creates the rest right after the answer (`continue_later`, one task per transaction, the same rules).
 - Both take the advisory lock of the owner (`lock_owner`) before any task lock, so a credential written in the same
   moment as the failure is seen by one of them.
 - `planned(connection, task, session_id, now)` runs in the transaction that stores the failure: a model credential
@@ -28,6 +33,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.db.pool import transaction
+from agent_hub.scheduler.core import RETRY_SIGNAL
 from agent_hub.sessions import prompts, retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
@@ -78,17 +85,55 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     return retry.planned(connection, task, session_id, now)
 
 
-def after_credential(connection: Connection, owner: UUID, kind: str, now: datetime, effects: Effects) -> int:
-    """Create the attempts of the owner's tasks waiting for model access after it stored `kind`; their number."""
-    if kind not in MODEL_KINDS:
-        return 0
+IN_REQUEST = 5
+"""The most attempts the credential write itself creates (`after_credential`, ADR-2431): each one, its session, first
+transition, audit and the routing of its prompts, took about 5.5 ms on a 1-core work VM, so 20 took about 120 ms even
+with every placement after the answer; the write signals the rest (`core.RETRY_SIGNAL`) and the scheduler's worker
+creates them right after the answer (`continue_later`)."""
+
+
+def _continue(connection: Connection, owner: UUID, now: datetime, effects: Effects, bound: int) -> tuple[int, bool]:
+    """Create at most `bound` attempts of the owner's tasks waiting for model access, oldest failure first; their
+    number and whether a further task waits for one."""
     lock_owner(connection, owner)
     started = 0
     for task_id, session_id in connection.execute(_FAILED, (owner, REASON)).fetchall():
+        if started >= bound:
+            return started, True
         task = cast(TaskRow, lock_task(connection, task_id))
         due = retry.planned(connection, task, session_id, now)
         if due is None:
             continue
-        retry.start(connection, task, due, effects, REASON)
+        # ADR-2431: created waiting and placed by the scheduler's worker right after the answer, so a write that
+        # continues many tasks makes no placement inside its request (20 attempts took about 250 ms there)
+        retry.start(connection, task, due, effects, REASON, later=True)
         started += 1
+    return started, False
+
+
+def after_credential(connection: Connection, owner: UUID, kind: str, now: datetime, effects: Effects) -> int:
+    """Create the attempts of the owner's tasks waiting for model access after it stored `kind`, at most `IN_REQUEST`
+    of them; the rest by the scheduler's worker right after the answer (`core.RETRY_SIGNAL`, `continue_later`). The
+    number created here."""
+    if kind not in MODEL_KINDS:
+        return 0
+    started, more = _continue(connection, owner, now, effects, IN_REQUEST)
+    if more:
+        effects.signal(RETRY_SIGNAL, owner_id=owner)
     return started
+
+
+def continue_later(context: Any, owner: UUID) -> int:
+    """The attempts a credential write left for the scheduler's worker (`after_credential`), one task per transaction
+    under the owner's lock, so no transaction holds the tasks of many attempts; each commit's effects go out at once
+    (its `core.WAITING_SIGNAL` queues the placement behind this work). Their number."""
+    created = 0
+    more = True
+    while more:
+        effects = Effects()
+        with transaction(context.pool) as connection:
+            started, more = _continue(connection, owner, context.clock(), effects, 1)
+        effects.flush()
+        created += started
+        more = more and started > 0
+    return created
