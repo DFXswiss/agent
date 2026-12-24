@@ -351,8 +351,8 @@ def test_prflow_live_running_first_leaves_the_marked_starts_to_this_job(
 def test_a_start_without_any_light_workflows_is_held_not_spent(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
-    """Review 2 of #2441, hint 4: a repository that `light.LIGHT` does not name and whose kept facts of exactly the
-    head name no `light_workflows` yet (facts built before this change, or of another head) is held without a record,
+    """Review 2 of #2441, hint 4: a repository that `light.LIGHT` does not name and whose kept facts name no
+    `light_workflows` yet (none built, or built before this change) is held without a record,
     so the start is not spent on `refused:no_light_workflows`; once the facts name them it is carried out."""
     repo = _seed(owner, name="invented-org/listed-in-its-file")
     started = _start(owner, repo, clock())
@@ -409,9 +409,10 @@ def _kept(owner: psycopg.Connection[Any], repo: UUID, head: str, light: Any) -> 
     )
 
 
-def test_a_start_takes_the_light_workflows_kept_with_the_facts_of_exactly_its_head(
+def test_a_start_takes_the_light_workflows_kept_with_the_facts_of_its_pull_request(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
+    """Also with the facts of an earlier head: the trusted file is the default branch's, not the head's."""
     repo = _seed(owner)
     row = (ORG, repo, 7, HEAD)
     assert dispatch.trusted_of(hub_pool, row) == (REPO, ())  # no facts yet
@@ -419,8 +420,8 @@ def test_a_start_takes_the_light_workflows_kept_with_the_facts_of_exactly_its_he
     assert dispatch.trusted_of(hub_pool, row) == (REPO, ("ci.yml", "notice.yaml"))
     _kept(owner, repo, HEAD, None)  # a trusted file without the key
     assert dispatch.trusted_of(hub_pool, row) == (REPO, ())
-    _kept(owner, repo, "b" * 40, [".github/workflows/ci.yml"])  # the facts of another head say nothing of this one
-    assert dispatch.trusted_of(hub_pool, row) == (REPO, ())
+    _kept(owner, repo, "b" * 40, [".github/workflows/ci.yml"])  # the facts of the head before
+    assert dispatch.trusted_of(hub_pool, row) == (REPO, ("ci.yml",))
     _kept(owner, repo, HEAD, [".github/workflows/ci.yml"])
     _start(owner, repo, clock())
     dispatcher = Dispatching()
@@ -622,7 +623,7 @@ def test_nothing_runs_with_a_switch_off_and_live_writer_stays_untouched(
     started = _start(owner, repo, clock())
     dispatcher = Dispatching()
     monkeypatch.setattr(dispatch, "DISPATCHER", [dispatcher])
-    monkeypatch.setattr(dispatch, "FactsAssessor", lambda records: Assessing())
+    monkeypatch.setattr(dispatch, "StartAssessor", Assessing)
     for names in (
         frozenset(),
         frozenset({features.HUB_PR_ORCHESTRATION}),
