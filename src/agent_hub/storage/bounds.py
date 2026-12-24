@@ -349,6 +349,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the sealed addresses of a subscription per organization, appended by a writer only where one is missing"
             " or another and by a person's login with a new account, append-only (ADR-1892 section 6c)",
         ),
+        "subscription_address_head": (
+            "latest",
+            "the current row of subscription_address per record and organization, kept by its insert trigger"
+            " (ADR-1892 section 6c, 20261224090137_subscription_address_head)",
+        ),
         "hosted_orchestrator": (
             "latest",
             "one row per user: the task of the user's hosted orchestrator, for the previous hub code (ADR-320)",
@@ -443,6 +448,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),
         "device_response": ("entity", "the responses of a request"),
+        "request_binding": ("entity", "at most one per login request whose write was stored: the record it named"),
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
         "org_member": ("entity", "one per member of an org"),

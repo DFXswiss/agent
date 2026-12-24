@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner refuses the field automerge_class in the parameter record of review.verdict and names no auto-merge class in the field review_record of its registration"}

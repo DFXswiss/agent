@@ -665,7 +665,6 @@ class GitHubClient:
             budget.limit, budget.remaining = limit, remaining
             budget.reset = None if reset is None else float(reset)
             budget.seen = self.wall()
-            budget.opened(budget.reset)
         if remaining != 0:
             return None
         until = float(reset) if reset is not None else self.wall() + DEFAULT_RETRY_AFTER_S
@@ -1035,8 +1034,8 @@ class GitHubClient:
             response = await self._client.send(request, stream=True)
             try:
                 self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                exhausted = self._note_limit(response.headers)  # first: the request counts in the window it names
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
-                exhausted = self._note_limit(response.headers)
                 self._owned(quota.owner_of(self._relative(str(request.url)), b""))
                 if response.status_code in REDIRECTS:
                     location = response.headers.get("location", "")
@@ -1075,8 +1074,8 @@ class GitHubClient:
             response = await self._client.send(request, stream=True)
             try:
                 self.count("core", self._endpoint("GET", self.api_url + path), "counted")
+                exhausted = self._note_limit(response.headers)  # first: the request counts in the window it names
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
-                exhausted = self._note_limit(response.headers)
                 self._owned(quota.owner_of(self._relative(str(request.url)), b""))  # by the owner's hook (ADR-2032 S0)
                 if response.status_code in REDIRECTS:
                     location = response.headers.get("location", "")

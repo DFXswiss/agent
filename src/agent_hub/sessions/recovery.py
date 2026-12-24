@@ -71,6 +71,7 @@ decides; `start(...)` creates the attempt after the failure is stored:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -187,12 +188,24 @@ def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str
     the session's stop and of what it takes)."""
     if task.state == "closed" or not _eligible(connection, session_id):
         return False
-    if cause in health.ACCESS_CAUSES and health.device_access(connection, session_id):
+    return applies_on(
+        cause,
+        device=lambda: health.device_access(connection, session_id),
+        credential=lambda: _model_credential(connection, task.owner_id),
+    )
+
+
+def applies_on(cause: str | None, *, device: Callable[[], bool], credential: Callable[[], bool]) -> bool:
+    """`_applies` of an eligible session of an open task on its facts, each read only when the rule needs it: whether
+    its start got no model access because of its device (`health.device_access`) and whether the owner holds a model
+    credential (`_model_credential`). The pr-watch decides it on facts it read for a whole report at once
+    (`agent_hub.contexts.watch._startable`), by this same rule."""
+    if cause in health.ACCESS_CAUSES and device():
         # no access because of the device (task 01a29cae): the attempt goes to another device (`health.avoided`)
         return True
     if cause not in CAUSES:
         return False
-    return cause != MODEL_ACCESS or _model_credential(connection, task.owner_id)
+    return cause != MODEL_ACCESS or credential()
 
 
 BROKEN_OFF = frozenset({"resuming", "suspended"})

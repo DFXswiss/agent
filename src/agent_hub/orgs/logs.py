@@ -298,14 +298,16 @@ def entries(connection: Connection, org_id: UUID, after: int = -1, limit: int | 
 
 
 def verified_log(connection: Connection, org: OrgRow, platform: PlatformState | None) -> VerifiedLog:
-    """The stored log of `org`, verified (cached per org at its head, `OrgLogs`)."""
+    """The stored log of `org`, verified (cached per org at its head, `OrgLogs`). Only the entries up to the row's head
+    are read (`seq` counts from 0): a row read without a lock may be older than an append that commits before the
+    entries are read, and its log is the one at that head."""
     cached = ORG_LOGS.get(org.id, org.head_seq, org.head_hash)
     if cached is not None:
         return cached
     founder = identity_keys(connection, org.created_by)
     if founder is None:
         raise StoredLogInvalid("the founder of a stored log has no registered identity")
-    stored = entries(connection, org.id)
+    stored = entries(connection, org.id, limit=org.head_seq + 1)
     try:
         log = verify_log(stored, founder[1], platform=platform)
     except CryptoError:

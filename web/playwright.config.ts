@@ -55,6 +55,8 @@ const MOBILE_SPECS = [
   'hub-table.spec.ts',
   // the settings of a topic (ADR-906 section 10, WM-19b): its view, its dialogs and the full list of its types on a phone
   'topic-settings.spec.ts',
+  // the automation rules (ADR-906 section 8, WM-15a): their pages, the rule's page and its dialogs on a phone
+  'automation.spec.ts',
 ].map((name) => `**/e2e/${name}`);
 /** Device specs that also run on the phones (the waiting card of KOR-25 and the platform browser must work on a phone). */
 const MOBILE_DEVICE_SPECS = [

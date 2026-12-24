@@ -16,6 +16,9 @@
   "unique": [
     "org_id, repo, number"
   ],
+  "indexes": [
+    "(org_id, repo, head_sha)"
+  ],
   "defaults": [
     ["open_blockers", "0"],
     ["todos_left", "0"]

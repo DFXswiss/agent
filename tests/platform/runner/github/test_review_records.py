@@ -375,6 +375,25 @@ def test_with_the_switch_on_the_record_names_review_1(
     assert found.registration() == {"requested": True, "present": False, "review1": review1}
 
 
+@pytest.mark.parametrize("switch", [True, False], ids=["records", "comments"])
+def test_a_present_ci_keeps_the_hubs_decision_whether_the_records_decide(
+    monkeypatch: pytest.MonkeyPatch, switch: bool
+) -> None:
+    """Review 2 of #2440: while `ci` is already present the label may stay, whatever a Review 1 says, but the hub is
+    still asked whether the records decide (`label_ci._present`), so an update whose own read no longer finds `ci`
+    sends no gate start while they do (`pull_update.records_decided`); no comment is read either way."""
+    hub, github = use(monkeypatch, {HEAD: NO_RECORD}, switch=switch), GitHub()
+    reviews = functools.partial(review_records.read, CONTEXT)
+    present = {"labels": [{"name": " CI "}], "head": {"sha": HEAD}}
+    client: Any = github
+    reading = label_ci.read_facts(client, REPO, 1, "github.update_pull_request", pull=present, reviews=reviews)
+    found = asyncio.run(reading)
+    assert found.registration() == {"requested": True, "present": True, "review1": None}
+    assert (found.records, found.unread, github.paths) == (switch, None, [])
+    assert found.detail().get("records") is (True if switch else None)
+    assert hub.calls == ([f"GET /v1/device/core-reviews/{REPO}/{HEAD}?number=1"] if switch else [])
+
+
 def test_a_record_of_an_earlier_head_names_no_review_1_of_the_current_head(monkeypatch: pytest.MonkeyPatch) -> None:
     earlier = {**NO_RECORD, "head_sha": EARLIER, "review1": CLEAN}
     use(monkeypatch, {HEAD: NO_RECORD, EARLIER: earlier}, switch=True)

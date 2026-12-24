@@ -16,6 +16,7 @@ runs each statement `EXECUTIONS` times on one connection with the hub's defaults
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -75,10 +76,22 @@ def _timed(connection: psycopg.Connection[Any], sql: str, params: tuple[Any, ...
     return took, rows
 
 
-def _generic_plan(connection: psycopg.Connection[Any], sql: str) -> str:
-    """`EXPLAIN (GENERIC_PLAN)` of `sql` with its placeholders numbered."""
-    first, *rest = sql.split("%s")
-    numbered = first + "".join(f"${index}{part}" for index, part in enumerate(rest, start=1))
+def _generic_plan(connection: psycopg.Connection[Any], sql: str, casts: dict[str, str] | None = None) -> str:
+    """`EXPLAIN (GENERIC_PLAN)` of `sql` with its placeholders numbered: positional ones in their order, named ones by
+    their first use, each named one with its cast of `casts` where the statement leaves its type open."""
+    if "%(" in sql:
+        names: dict[str, int] = {}
+
+        def number(match: re.Match[str]) -> str:
+            name = match.group(1)
+            index = names.setdefault(name, len(names) + 1)
+            cast = (casts or {}).get(name)
+            return f"${index}" + (f"::{cast}" if cast else "")
+
+        numbered = re.sub(r"%\((\w+)\)s", number, sql)
+    else:
+        first, *rest = sql.split("%s")
+        numbered = first + "".join(f"${index}{part}" for index, part in enumerate(rest, start=1))
     explained = connection.execute(f"EXPLAIN (GENERIC_PLAN) {numbered}").fetchall()
     return "\n".join(row[0] for row in explained)
 
@@ -104,13 +117,15 @@ def test_the_rare_audit_reads_stay_within_the_bound_in_their_generic_plans(migra
                 restart_plan = _generic_plan(connection, hub_watch._RESTART_FACTS)
                 # the same facts of every candidate of a pr-watch report at once (`watch._startable`, ADR-2431), with
                 # a person's stop of each session through the partial index of `failover.HELD_SQL`
-                start_plan = _generic_plan(connection, hub_watch._START_FACTS)
+                start_plan = _generic_plan(connection, hub_watch._START_FACTS, {"refused_for": "interval"})
     print(switch_plan, restart_plan, start_plan, sep="\n")
     assert "audit_task_rare" in switch_plan, switch_plan
     assert "audit_task_rare" in restart_plan, restart_plan
     assert "audit_task_rare" in start_plan, start_plan
     # the stop by each session, not one hashed read of every `session.control` row of the index
     assert "Index Cond: ((session_id = s.id) AND (action = 'session.control'::text))" in start_plan, start_plan
+    # the owner's model credential by the owner, not one hashed read of every model credential
+    assert "(owner_id = t.owner_id)" in start_plan, start_plan
     assert over == [], f"executions at or over {BOUND_MS} ms: {over}"
 
 

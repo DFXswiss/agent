@@ -43,7 +43,10 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - The local CI records are read by the registration's duplicate check (`operations/local_ci_records.py`) and the
       device read (`records/device_local_ci.py`), each only while `pull_records` and `pull_records_local_ci` are on
       (`tests/platform/hub/operations/test_local_ci_records.py`,
-      `tests/platform/hub/contexts/test_core_local_ci_read.py`)."""
+      `tests/platform/hub/contexts/test_core_local_ci_read.py`).
+    - The coordinator's carry-over and scoped Review 1 read the review records (`coordinator/carry.py`,
+      `RECORD_CANDIDATES`, `RECORD_DUE`; `coordinator/scope.py`, `RECORD_FINDINGS`) only while `records_decide` is on
+      (`tests/platform/hub/coordinator/test_carry.py`, `tests/platform/hub/coordinator/test_scope.py`)."""
     root = Path(agent_hub.__file__).parent
     found = sorted(
         str(path.relative_to(root))
@@ -52,6 +55,8 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     )
     assert found == [
         "automerge/review_columns.py",
+        "coordinator/carry.py",
+        "coordinator/scope.py",
         "mergepolicy/assess.py",
         "mergepolicy/engine.py",
         "operations/local_ci_records.py",

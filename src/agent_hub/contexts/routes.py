@@ -905,7 +905,8 @@ async def get_core_pull(
 async def get_core_reviews(
     context: Context, principal: ActiveDevice, owner: str, name: str, head: str, *, number: str | None = None
 ) -> dict[str, Any]:
-    """The review facts of the head `head` of a pull request of a core repository as the hub counts them, the one read
+    """The review facts of the head `head` of a pull request of a core repository as the hub counts them - while
+    `pull_records_all_repositories` is on also of one outside the core list the hub keeps a row of -, the one read
     of every place of a device that waits for Review 1 or Review 2 (`pulls.device_reviews`, switch `records_decide`):
     a malformed owner, name or head names nothing (`404 not_found`), as for the device's pull route; a malformed
     `number` is `400 request_invalid`; without `number` the pull request whose current head is `head`."""

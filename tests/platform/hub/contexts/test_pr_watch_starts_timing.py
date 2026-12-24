@@ -48,11 +48,11 @@ WATCH_HEAVY = watch.ITEMS_MAX
 """The report's own bound (`watch.ITEMS_MAX`), the only bound of the route."""
 REFUSED = WATCH_HEAVY - watch.STARTS_PER_REPORT
 """The tasks of a heavy report the conditions of a start refuse, ahead of the startable ones. Each is the refusal that
-reads the most (`watch._restarts`): its session failed for want of model access, a failure HOT-51 answers while the
-owner holds a model credential (which the scene's owner does), so HOT-51's own decision is read in full - the session
-is the newest (`recovery._eligible`), the device's access decision (`health.device_access`), the owner's credential
-(`recovery._model_credential`) and the count of attempts (`recovery.attempt_number`) - and refuses it, since HOT-51 gave
-up on the task (its own attempt `recovery.MAX_ATTEMPTS` failed)."""
+reads the most (`watch._startable`): its session failed for want of model access, a failure HOT-51 answers while the
+owner holds a model credential (which the scene's owner does), so HOT-51's own decision is taken in full - the facts of
+`recovery._applies` from the report's one statement (`watch._START_FACTS`), then HOT-51's count of attempts
+(`recovery.attempt_number`, one statement per such task) - and refuses it, since HOT-51 gave up on the task (its own
+attempt `recovery.MAX_ATTEMPTS` failed)."""
 
 
 @pytest.fixture

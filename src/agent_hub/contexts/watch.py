@@ -209,6 +209,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.features import ROUNDS_FROM_HUB, Switches
+from agent_hub.models.limits import RUNNER_REFUSED_TIME
 from agent_hub.pulls.device_pull import FRESH_S
 from agent_hub.scheduler import health, load
 from agent_hub.scheduler.core import AFTER_ANSWER, Decision, after_answer
@@ -344,12 +345,19 @@ hub's reader does not keep the repository of the link's covered pull request cur
 from the hub's reader"), named with its cause (`read`, `_reader`); `untied`: the link names a pull request of a covered
 repository that the hub's records do not tie to the watching task, which no device reads."""
 _PENDING = automerge.OUTCOME_PENDING.format(link="l")
-_WATCHER = (
-    " LEFT JOIN LATERAL (SELECT i.task_id, i.sealed, i.session_id, i.user_id FROM hub.pr_involvement i"
-    " JOIN hub.task it ON it.id = i.task_id WHERE t.state = 'closed' AND l.outcome IS NULL"
-    f" AND NOT {_PENDING} AND i.wg_id = l.wg_id AND i.epoch = l.epoch AND i.tag = l.tag AND it.state <> 'closed'"
-    " AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1) i ON true"
-).format(roles=", ".join(f"'{role}'" for role in WORKING_ROLES))
+
+
+def _watcher(pending: str) -> str:
+    """`_WATCHER` with `pending` as the condition of a pending auto-merge outcome of the link `l`."""
+    return (
+        " LEFT JOIN LATERAL (SELECT i.task_id, i.sealed, i.session_id, i.user_id FROM hub.pr_involvement i"
+        " JOIN hub.task it ON it.id = i.task_id WHERE t.state = 'closed' AND l.outcome IS NULL"
+        f" AND NOT {pending} AND i.wg_id = l.wg_id AND i.epoch = l.epoch AND i.tag = l.tag AND it.state <> 'closed'"
+        " AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1) i ON true"
+    ).format(roles=", ".join(f"'{role}'" for role in WORKING_ROLES))
+
+
+_WATCHER = _watcher(_PENDING)
 """The open task a link of a closed task is watched for (`i`, none for a link of an open task or with a pending
 auto-merge outcome): with `hub.pr_link l` and its `hub.task t`; the watching task is `_TASK`."""
 
@@ -422,28 +430,65 @@ END_COLUMNS = "cp.merged_at, GREATEST(cp.read_at, cr.reconciled_at)"
 the repository's last complete reconciliation, ADR-1490, as `pulls.device_pull` takes it)."""
 
 
+_SCOPE = "l.wg_id = ANY(%(wgs)s) AND l.sealed IS NOT NULL"
+_CANDIDATE_COLUMNS = "l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, l.linked_by, l.sealed, l.outcome, l.created_at"
+_SETTLED = (
+    " CROSS JOIN LATERAL (SELECT bool_or(r.role = 'resolved_conflicts') AS resolved,"
+    " bool_or(r.role IN ('created', 'adopted')) AS made FROM hub.pr_involvement r WHERE r.wg_id = l.wg_id"
+    " AND r.epoch = l.epoch AND r.tag = l.tag AND r.session_id = l.session_id"
+    " AND r.role IN ('resolved_conflicts', 'created', 'adopted')) h"
+)
+"""`HUB_OUTCOME` of a link `l` as one read of its rows of `hub.pr_involvement` (`pr_involvement_pull`): the link's
+session resolved its conflicts (`h.resolved`) and neither created nor adopted it (`h.made`); a link without a session
+or without such rows reads null, which `_CANDIDATES` takes as false."""
+_CANDIDATES = (
+    f"(SELECT {_CANDIDATE_COLUMNS}, false AS settled FROM hub.pr_link l WHERE {_SCOPE} AND l.outcome IS NULL"
+    f" UNION ALL SELECT {_CANDIDATE_COLUMNS}, COALESCE(h.resolved AND NOT h.made, false) FROM hub.pr_link l{_SETTLED}"
+    f" WHERE {_SCOPE} AND l.outcome = 'closed'"
+    f" UNION ALL SELECT {_CANDIDATE_COLUMNS}, false FROM hub.pr_link l JOIN hub.auto_merge_state a"
+    " ON a.wg_id = l.wg_id AND a.epoch = l.epoch AND a.tag = l.tag AND a.state = 'merging'"
+    f" WHERE {_SCOPE} AND l.outcome = 'merged') l"
+)
+"""The links of the read's workgroups with a sealed body that the assignment can take, as `l` (ADR-1191): those
+without an outcome, those `closed` with `settled` (`HUB_OUTCOME`, `_SETTLED`, read only for them), and those `merged`
+whose auto-merge outcome is pending (`automerge.OUTCOME_PENDING`). The three parts split the links by their outcome, so
+no link comes twice, and the planner estimates the links the per-link reads below run for by their outcome. Read as one
+condition over every link of the workgroups (before #2450), the plan was estimated for all of them (a cost of about
+217,000 in production, above `jit_above_cost`, so PostgreSQL compiled it: about 48 ms) and read `HUB_OUTCOME` as two
+scans of `hub.pr_involvement`."""
+_MERGING = (
+    " LEFT JOIN hub.auto_merge_state a ON a.wg_id = l.wg_id AND a.epoch = l.epoch AND a.tag = l.tag"
+    " AND a.state = 'merging'"
+)
+"""The link's pending auto-merge outcome (`automerge.OUTCOME_PENDING`) as a join of its row (`a`, at most one: the
+primary key), read once per candidate instead of once per condition."""
+
+
 def _assignment(columns: str) -> str:
-    """The assignment's one statement with the `pull` columns `columns` (module docstring, "Assignment")."""
+    """The assignment's one statement with the `pull` columns `columns` (module docstring, "Assignment"), over the
+    candidate links (`_CANDIDATES`) with the parameters `wgs`, `device` and `max`. It answers exactly what one condition
+    over every link of the workgroups answered: a link without an outcome, or `closed` with `HUB_OUTCOME`, of an open
+    task (or adopted by one) whose watch is not `merged`, or any link whose auto-merge outcome is pending."""
     return (
         f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
         " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"
         " CASE WHEN i.task_id IS NULL THEN l.linked_by ELSE i.user_id END, n.id, n.state,"
         f" w.state, {_TOLD}, w.checked_at, w.conflict_key, {_CONFLICT_AT}, {_OPEN},"
         " EXISTS (SELECT 1 FROM hub.pr_link_notice p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
-        f" AND p.task_id = {_TASK}), {columns} FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
+        f" AND p.task_id = {_TASK}), {columns} FROM {_CANDIDATES} JOIN hub.task t ON t.id = l.task_id{_MERGING}"
+        f"{_watcher('a.wg_id IS NOT NULL')}"
         f" JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
         " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
         f" LEFT JOIN hub.session ts ON ts.id = w.told_session_id{_PULL_STATE}"
-        " WHERE l.wg_id = ANY(%s) AND l.sealed IS NOT NULL"
-        f" AND (({_OPEN} AND (l.outcome IS NULL OR (l.outcome = 'closed' AND {HUB_OUTCOME}))"
-        f" AND w.state IS DISTINCT FROM 'merged') OR {_PENDING})"
-        " AND n.device_id = %s ORDER BY w.polled_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
-        ' l.tag COLLATE "C" DESC LIMIT %s'
+        f" WHERE (({_OPEN} AND (l.outcome IS NULL OR l.settled) AND w.state IS DISTINCT FROM 'merged')"
+        " OR a.wg_id IS NOT NULL)"
+        " AND n.device_id = %(device)s ORDER BY w.polled_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
+        ' l.tag COLLATE "C" DESC LIMIT %(max)s'
     )
 
 
 _ASSIGNED = _assignment(PULL_COLUMNS)
-"""The assignment while the switch `rounds_from_hub` is off: the statement of before ADR-2032, unchanged."""
+"""The assignment while the switch `rounds_from_hub` is off: the columns of before ADR-2032."""
 _ASSIGNED_ENDS = _assignment(f"{PULL_COLUMNS}, {END_COLUMNS}")
 """The assignment while the switch `rounds_from_hub` is on: `END_COLUMNS` after `PULL_COLUMNS`, nothing else."""
 _NOTICES = (
@@ -599,7 +644,8 @@ def assigned(
     wgs = [UUID(wg) for _org, wg in pairs]
     core_wgs = {str(wg) for org, wg in pairs if core_org is not None and str(org) == core_org}
     rounds = switches is not None and switches.enabled(ROUNDS_FROM_HUB)
-    rows = connection.execute(_ASSIGNED_ENDS if rounds else _ASSIGNED, (wgs, device, ASSIGNED_MAX)).fetchall()
+    parameters = {"wgs": wgs, "device": device, "max": ASSIGNED_MAX}
+    rows = connection.execute(_ASSIGNED_ENDS if rounds else _ASSIGNED, parameters).fetchall()
     candidates = automerge.assignments(connection, ((str(row[0]), row[1], row[2]) for row in rows))
     items = [
         {
@@ -1037,26 +1083,45 @@ _START_FACTS = (
     " (SELECT r.reason FROM hub.session_transition r WHERE r.session_id = s.id AND r.seq = 1),"
     " EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = s.task_id AND a.action = 'task.close'"
     " AND a.at >= s.created_at), (SELECT 1 FROM hub.audit a WHERE a.session_id = s.id"
-    " AND a.action = 'session.control' AND a.detail->>'action' = 'stop' LIMIT 1) IS NOT NULL"
-    " FROM unnest(%s::uuid[]) k(id) JOIN hub.session s ON s.id = k.id JOIN hub.task t ON t.id = s.task_id"
+    " AND a.action = 'session.control' AND a.detail->>'action' = 'stop' LIMIT 1) IS NOT NULL,"
+    " s.depth = 0 AND s.id = (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1),"
+    " CASE WHEN s.state = 'failed' AND s.state_reason = ANY(%(access_causes)s) AND s.device_id IS NOT NULL THEN "
+    + health.DEVICE_ACCESS.format(session="s")
+    + " ELSE false END,"
+    " CASE WHEN s.state = 'failed' AND s.state_reason = %(model_access)s THEN (SELECT 1 FROM hub.credential c"
+    " WHERE c.owner_id = t.owner_id AND c.kind = ANY(%(model_kinds)s) LIMIT 1) IS NOT NULL ELSE false END"
+    " FROM unnest(%(sessions)s::uuid[]) k(id) JOIN hub.session s ON s.id = k.id JOIN hub.task t ON t.id = s.task_id"
 )
-"""The facts `_startable` decides on, of every candidate session of a report in one statement: its task (the columns of
-`taskstate.TaskRow`), the session's state and reason, `_RESTART_FACTS` (the first transition's reason, and the
-task's closing after the session started through `audit_task_rare`) and a person's stop of the session
-(`failover.HELD_SQL`'s first fact, through `audit_session_action` by the session); each session by its primary key. The
-stop is a scalar subquery with `LIMIT 1`, never `EXISTS`: the planner may turn an `EXISTS` correlated by equality alone
-into a hashed subplan that reads every `session.control` row of the index once per statement (its generic plan did)."""
+"""The facts `_startable` decides on, of every candidate session of a report in one statement, each session by its
+primary key: its task (the columns of `taskstate.TaskRow`), the session's state and reason, `_RESTART_FACTS` (the first
+transition's reason, and the task's closing after the session started through `audit_task_rare`), a person's stop of
+the session (`failover.HELD_SQL`'s first fact, through `audit_session_action` by the session), and the facts of HOT-51's
+own decision (`recovery._applies`) that it reads per session: whether the session is the newest main session of its
+task (`recovery._eligible`), whether its start got no model access because of its device (`health.DEVICE_ACCESS`, as
+`health.device_access` reads it) and whether the owner holds a model credential (`recovery._model_credential`) - the
+last two only for a failure whose reason needs them (`CASE`). The stop and the credential are scalar subqueries with
+`LIMIT 1`, never `EXISTS`: the planner may turn an `EXISTS` correlated by equality alone into a hashed subplan that
+reads every `session.control` row of the index, or every model credential, once per statement (their generic plans
+did)."""
 
 
 RestartFacts = tuple[str, str | None, str | None, bool]
 """`(state, state_reason, first reason, closed)` of a session, the facts of `_RESTART_FACTS`."""
 
 
-def _restarts(connection: Connection, task: TaskRow, session: UUID, facts: RestartFacts) -> bool:
-    """`_may_restart` on the facts of `_RESTART_FACTS` of the session (`state, state_reason, first reason, closed`): a
-    failure reads no more than HOT-51 reads for it, and one whose reason HOT-51 never answers reads nothing
-    (`recovery._applies` refuses a reason outside `recovery.CAUSES` and `health.ACCESS_CAUSES` before any of its own
-    reads decides anything)."""
+def _restarts(
+    connection: Connection,
+    task: TaskRow,
+    session: UUID,
+    facts: RestartFacts,
+    applies: Callable[[str | None], bool] | None = None,
+) -> bool:
+    """`_may_restart` on the facts of `_RESTART_FACTS` of the session (`state, state_reason, first reason, closed`):
+    whether HOT-51 answers a failure is `recovery._applies`, or `applies` on facts the caller read already
+    (`_startable`); a reason HOT-51 never answers reads nothing more (`recovery._applies` refuses a reason outside
+    `recovery.CAUSES` and `health.ACCESS_CAUSES` whatever its own reads find), and only a failure HOT-51 answers reads
+    HOT-51's count of attempts (`recovery.attempt_number`)."""
     from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
 
     state, cause, first, closed = facts
@@ -1067,8 +1132,8 @@ def _restarts(connection: Connection, task: TaskRow, session: UUID, facts: Resta
         return True
     if cause not in recovery.CAUSES and cause not in health.ACCESS_CAUSES:
         return False
-    applies = recovery._applies(connection, task, session, cause)
-    return applies and recovery.attempt_number(connection, task.id) <= recovery.MAX_ATTEMPTS
+    found = recovery._applies(connection, task, session, cause) if applies is None else applies(cause)
+    return found and recovery.attempt_number(connection, task.id) <= recovery.MAX_ATTEMPTS
 
 
 def _startable(connection: Connection, candidates: dict[UUID, UUID]) -> list[UUID]:
@@ -1076,22 +1141,38 @@ def _startable(connection: Connection, candidates: dict[UUID, UUID]) -> list[UUI
     items) the report may start, at most `STARTS_PER_REPORT`, the first in that order: the conditions of `_wake` that do
     not need the task's lock - an open task, a session not `stopping`, no person's stop of it (`failover.held`) and
     `_may_restart` - decided before any lock of the report, so a task they refuse never takes a place of the bound
-    (ADR-2431 decision 7). One statement for every candidate (`_START_FACTS`); only a failure HOT-51 itself would answer
-    reads more, the statements of HOT-51's own decision (`recovery._applies`, `recovery.attempt_number`), so the reads
-    stay bounded by the report's items (`ITEMS_MAX`). Read without a lock, as `_watched` reads the scope: `_wake`
-    decides every condition again under the task's lock, and a task whose facts changed in between waits for the next
-    report."""
+    (ADR-2431 decision 7). One statement for every candidate (`_START_FACTS`, with the facts of HOT-51's decision,
+    `recovery.applies_on`); only a failure HOT-51 itself answers reads one more statement, HOT-51's count of attempts
+    (`recovery.attempt_number`), so the reads stay bounded by the report's items (`ITEMS_MAX`). Read without a lock, as
+    `_watched` reads the scope: `_wake` decides every condition again under the task's lock, and a task whose facts
+    changed in between waits for the next report."""
+    from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
+
     if not candidates:
         return []
-    rows = connection.execute(_START_FACTS, (list(candidates.values()),)).fetchall()
-    facts = {cast(UUID, row[0]): row for row in rows}
+    params = {
+        "sessions": list(candidates.values()),
+        "access_causes": list(health.ACCESS_CAUSES),
+        "device_refusals": list(health.DEVICE_REFUSALS),
+        "refused_for": RUNNER_REFUSED_TIME,
+        "model_access": recovery.MODEL_ACCESS,
+        "model_kinds": list(recovery.MODEL_KINDS),
+    }
+    facts = {cast(UUID, row[0]): row for row in connection.execute(_START_FACTS, params).fetchall()}
     chosen: list[UUID] = []
     for task_id, session in candidates.items():
         row = facts.get(session)
         if row is None or row[5] == "closed" or row[7] == STOPPING or row[11]:
             continue
         task = TaskRow(row[1], row[2], row[3], row[4], row[5], row[6])
-        if _restarts(connection, task, session, (row[7], row[8], row[9], bool(row[10]))):
+
+        def applies(cause: str | None, row: tuple[Any, ...] = row) -> bool:
+            # `recovery._applies` on the facts read above: the task is open (checked), the session the newest
+            return bool(row[12]) and recovery.applies_on(
+                cause, device=lambda: bool(row[13]), credential=lambda: bool(row[14])
+            )
+
+        if _restarts(connection, task, session, (row[7], row[8], row[9], bool(row[10])), applies):
             chosen.append(task_id)
             if len(chosen) == STARTS_PER_REPORT:
                 break

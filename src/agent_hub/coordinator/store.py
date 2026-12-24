@@ -86,6 +86,7 @@ from agent_hub.features import (
     Switches,
 )
 from agent_hub.modes import store as modes
+from agent_hub.pulls import review_source
 from agent_hub.records import hub_records, kinds
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
@@ -241,11 +242,15 @@ def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs,
     return machine.runs_of(judged.get("rerun")), int(judged.get("stale") or 0)
 
 
-_REVIEWS = (
-    "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review WHERE repo_id = %s AND number = %s"
-    " AND head_sha = %s ORDER BY run, at DESC, comment_id DESC"
-)
-"""Every A38 review comment of the head, the newest of each run first (`reviews_of`, `review2_unread`)."""
+_REVIEWS = {
+    records: "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review v WHERE repo_id = %s"
+    f" AND number = %s AND head_sha = %s AND {review_source.row(records)}"
+    " ORDER BY run, at DESC, comment_id DESC, id DESC"
+    for records in (False, True)
+}
+"""The review rows of the head, the newest of each run first (`reviews_of`, `review2_unread`), by the switch
+`records_decide` (`review_source.row`): of the review records while on, of the A38 review comments while off; the rows
+of the other source stay as history and count for nothing."""
 
 
 def review2_fallback_of(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
@@ -438,7 +443,11 @@ def _facts_of(
     ci = checks_of(kept, triage)
     rerun, stale = triage_of(kept, triage)
     light_workflows = light_of(built, repo, switches)
-    rows = connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
+    # the record decides and the comments end (docs/platform/pull-request-records.md, "When the comments end"): the
+    # jobs ask for records, the hub writes no label `ci` and no review comment, and the candidates and the head's own
+    # reviews are records (`review_source.row`); after the way back only the comments count
+    records = switches is not None and switches.enabled(RECORDS_DECIDE)
+    rows = connection.execute(_REVIEWS[records], (repo_id, number, head)).fetchall()
     # the policy is read only for a head with a Review 2 comment: most decisions have none yet
     model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
     # ADR-1882 amendment of 2026-12-23: the base's model counts as well for a pull request whose task fell back, read
@@ -458,7 +467,7 @@ def _facts_of(
     if reads and ((carry_on and not private) or scope_on):
         from . import carry  # noqa: PLC0415 - the carry-over reads this module
 
-        found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author))
+        found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author, records=records))
     # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
     carriable = found_runs if carry_on and not private else frozenset()
     newest = newest_main(connection, task_id)
@@ -495,9 +504,7 @@ def _facts_of(
         branch=str(pull[22]),
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
-        # the record decides and the comments end (docs/platform/pull-request-records.md, "When the comments end"):
-        # the jobs ask for records, and the hub writes no label `ci` and no review comment
-        records=switches is not None and switches.enabled(RECORDS_DECIDE),
+        records=records,
         # the closing record alone counts (owner decision of 2026-12-23, `agent_hub.records.hub_records`)
         records_decide=kinds.decides(switches, "closing"),
         review2_unread=unread,

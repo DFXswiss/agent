@@ -51,8 +51,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # `task_todo` of `task.complete` (10); PR-2279: `pull_page` in a registration of a pull request write (11);
         # pull request records: `review_record` in a registration of `review.verdict` (12); `local_ci_record` in a
         # registration of a local CI report, `notice_record` in a registration of `github.update_issue` and
-        # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13)
-        "api": 13,
+        # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13); the
+        # auto-merge class a review confirms in `review_record` (14)
+        "api": 14,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -69,6 +70,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "local_ci_record": True,  # pull request records: the flags of the kind (`agent_hub.records.kinds`)
         "local_ci_decides": True,
         "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
+        "pull_records_all_repositories": True,  # the records outside the core repositories (every feature on)
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -168,7 +170,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 13,
+        "api": 14,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -183,6 +185,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "local_ci_record": True,
         "local_ci_decides": True,
         "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
+        "pull_records_all_repositories": True,
     }
 
 

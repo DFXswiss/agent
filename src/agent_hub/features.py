@@ -521,7 +521,8 @@ CI_START_ACTION = "ci_start_action"
 local agent and of the hosted orchestrator), and the CI controller takes each start once through
 `GET /v1/device/ci-starts` and `POST /v1/device/ci-starts/{start}`. Off, the routes do not exist (`404`), the CLI
 refuses with `ci_start_action_off`, the web shows no control, and the comment `/agent-ci run <head sha> [<check> ...]`
-is the only way, as before; the comment command works the same in both states."""
+is the only way, as before. On, the CI controller ends the comment command: the device's read of the starts tells it
+that the hub offers them (`action`), and a new command is handled and starts nothing (`Controller.comments_end`)."""
 GUEST_HUB_LINK = "guest_hub_link"
 """The guest of a work VM speaks to the hub itself (ML-06 of docs/platform/runner-host-inventory.md, first part;
 ADR-2020 D-2020-7 and D-2020-9, contracts/changes/ML-06.md, `agent_hub.guestlink`): the routes
