@@ -53,7 +53,7 @@ from agent_runner.sync.runtime import runtime
 TAG_PREFIX = b"agent-runner/read-refetch\x00"
 PAGE_LIMIT = 200
 PAGES_MAX = 1000
-"""Pages one read asks for at most (a mark spans the task's lifetime; the hub answers at most 4 MiB a page); a longer
+"""Pages one read asks for at most (a mark spans the task's lifetime; the hub answers at most 1 MiB a page); a longer
 range refuses the read `unavailable` (`device_api.HUB_UNAVAILABLE`)."""
 TITLE, AGENT_NAME = "task.meta", profiles.AGENT_NAME
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")

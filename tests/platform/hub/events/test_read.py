@@ -257,11 +257,11 @@ class Explaining:
 
 
 def test_every_page_is_read_in_index_order(scene: Scene) -> None:
-    """Pages in both directions come from an index in the order of the page (no scan of the table, no sort), with
-    each filter (ADR-086 section 2; `event_session_seq` of migration 0030 for a session's events)."""
+    """Pages in both directions come from indexes, with each filter (ADR-086 section 2), never from a scan of the table;
+    which index and how many of its entries: `test_read_segments.py`."""
     filled = _fill(scene)
     with scene.world.hub.pool.connection() as connection, connection.transaction():
-        for setting in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
+        for setting in ("enable_seqscan", "enable_bitmapscan"):
             connection.execute(f"SET LOCAL {setting} = off")
         explaining = Explaining(connection)
         wg = UUID(scene.wg)
@@ -278,10 +278,7 @@ def test_every_page_is_read_in_index_order(scene: Scene) -> None:
     assert len(explaining.plans) == 12
     for plan in explaining.plans:
         assert "Index" in plan, plan
-        assert "Sort" not in plan, plan
         assert "Seq Scan" not in plan, plan
-    session_plans = [explaining.plans[2], explaining.plans[8]]
-    assert all("event_session_seq" in plan for plan in session_plans), session_plans
 
 
 class ExplainingProbes(Explaining):
@@ -305,11 +302,11 @@ OLD_EVENTS = (
 
 def test_the_first_page_of_a_held_epoch_is_read_in_index_order(scene: Scene, owner: psycopg.Connection[Any]) -> None:
     """The device pull (`agent_hub.device.pull`): `first_seq` probes `event_scope_epoch` (migration
-    0063_device_pull_epochs) per epoch, and the page with `min_epoch` stays on the primary key in page order. With
-    these statistics a range of the new index looks cheap to the planner, which then reads every later event of the
-    held epochs and sorts them (the measurement of the pull request); `epoch + 0` keeps the page on the primary key."""
+    0063_device_pull_epochs) per epoch, and the page with `min_epoch` reads a window of
+    positions by the primary key. With these statistics a range of `event_scope_epoch` looks cheap to the planner, which
+    then reads every later event of the held epochs and sorts them; `epoch + 0` keeps the page off that index."""
     owner.execute(OLD_EVENTS, {"scope": new_id(), "org": new_id()})
-    owner.execute("ANALYZE hub.event")
+    owner.execute("VACUUM (ANALYZE) hub.event")
     _fill(scene)
     scene.draft.add("rotate", scene.admin, scope="wg", scope_id=scene.wg, epoch=2)
     readers = [scene.admin, scene.writer, scene.reader, scene.device, scene.other_device]
@@ -330,12 +327,13 @@ def test_the_first_page_of_a_held_epoch_is_read_in_index_order(scene: Scene, own
     probe, scan = explaining.plans
     assert "event_scope_epoch" in probe, probe
     assert "event_pkey" in scan, scan
-    assert "Sort" not in scan, scan
     assert "event_scope_epoch" not in scan, scan
 
 
 def test_event_pages_serialise_their_direction() -> None:
     ascending = read.EventPage([], 4, 9)
     newest = read.EventPage([], None, 9, next_before=3, backwards=True)
+    short = read.EventPage([], 4, 9, short=True)
+    assert short.to_json() == {"events": [], "next_after": 4, "head": 9, "short": True}
     assert ascending.to_json() == {"events": [], "next_after": 4, "head": 9}
     assert newest.to_json() == {"events": [], "next_after": None, "head": 9, "next_before": 3}

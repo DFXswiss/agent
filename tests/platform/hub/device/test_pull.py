@@ -194,6 +194,31 @@ def test_a_pull_is_bounded_in_bytes_over_its_scopes(
     assert pulled({"cursor": [f"{scene.wg}:1", f"{scene.org}:0"]}) == ([(scene.wg, 2), (scene.org, 1)], True)
 
 
+def test_a_pull_ends_when_its_time_is_over(world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191: one time over the reads of every scope. Once it is over the pull answers what it holds with `more`, a
+    pull that holds nothing yet still reads on, and the cursors behind each answer bring every event once."""
+    scene = org_device_scene(world)
+    fill(scene)
+    client = fleet.client(scene.device)
+    heads = {scene.wg: 0, scene.org: 0}
+
+    def pulled() -> tuple[list[tuple[str, int]], bool]:
+        params = {"cursor": [f"{scope}:{seq}" for scope, seq in heads.items()]}
+        answer = client.get("/v1/device/pull", params=params).json()
+        return [(item["scope_id"], item["scope_seq"]) for item in answer["events"]], answer["more"]
+
+    whole, more = pulled()
+    assert ({scope for scope, _ in whole}, more) == ({scene.wg, scene.org}, False)
+    monkeypatch.setattr(pull, "PAGE_SECONDS", -1.0)
+    answers = []
+    while more or not answers:
+        found, more = pulled()
+        answers.append(found)
+        heads.update(dict(found))
+    assert [{scope for scope, _ in found} for found in answers] == [{scene.wg}, {scene.org}]
+    assert [item for found in answers for item in found] == whole
+
+
 def test_pull_a_kind_with_an_underscore(world: World, fleet: Fleet) -> None:
     """KOR-52: the `kinds` filter takes the kind of a main agent's name (`task.agent_name`)."""
     scene = org_device_scene(world)
