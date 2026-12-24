@@ -15,6 +15,7 @@
 // (`switchRule`).
 import { useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { formatNumber } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
 import { selectTitle } from '../../../core/tasks/directory';
 import {
@@ -23,6 +24,7 @@ import {
   type Rule,
   RULE_KIND,
   RUNS_SHOWN,
+  RUNS_TOTAL_MAX,
   type Run,
   switchRule,
 } from '../../../core/work/automation';
@@ -267,7 +269,7 @@ function RunsSection({
   readonly rule: string;
   readonly readable: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const reason = useReason();
   const chosen = useChosenWorkgroup(org);
   // only a reader of the organization's scope reads runs (invariant 16): another reader reads nothing
@@ -275,6 +277,22 @@ function RunsSection({
   const { wgs, choose } = chosen;
   const runs = useRuns(org, rule, wg, RUNS_SHOWN);
   const items = useMemo(() => runs.runs.map((run) => ({ ...run, org })), [runs.runs, org]);
+  // the way to the full list (C3): "Show all {n}" with the hub's total of the runs, "more than" its bound when the hub
+  // counted past it, and the link without a number from a hub of before the total (#2407) - never a count of the page's
+  const to = wg === null ? '' : runsPath(org, rule, wg);
+  const wayOn =
+    runs.total === null
+      ? runs.hasMore
+        ? { remainder: { label: t('automation.runs.all'), to } }
+        : {}
+      : runs.total > RUNS_TOTAL_MAX
+        ? {
+            remainder: {
+              label: t('automation.runs.all-more', { count: formatNumber(RUNS_TOTAL_MAX, locale) }),
+              to,
+            },
+          }
+        : { total: runs.total, allTo: to };
   return (
     <section className={SECTION} aria-labelledby="automation-runs" data-testid="automation.runs">
       <h2 id="automation-runs" className={SECTION_TITLE}>
@@ -309,10 +327,7 @@ function RunsSection({
               </button>
             </div>
           ) : (
-            <Overview
-              {...(runs.hasMore && { remainder: { label: t('automation.runs.all'), to: runsPath(org, rule, wg) } })}
-              testId="automation.runs.overview"
-            >
+            <Overview {...wayOn} testId="automation.runs.overview">
               {items.length === 0 ? (
                 <p className="text-sm text-theme-text-body" data-testid="automation.runs.empty">
                   {t('automation.runs.empty')}

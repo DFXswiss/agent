@@ -266,7 +266,7 @@ describe('the answers of the rules', () => {
     expect(parseRuns({ runs: ['no'], next_before: null })).toBeNull();
   });
 
-  it('reads the hub\'s bounded total of the runs, null from a hub of before it, and refuses one out of its range', () => {
+  it("reads the hub's bounded total of the runs, null from a hub of before it, and refuses one out of its range", () => {
     // the contract's bound: the hub counts up to `RUNS_TOTAL_MAX` runs and one more, which means "more than"
     expect([RUNS_TOTAL_MAX, RUNS_TOTAL_BOUND]).toEqual([10_000, 10_001]);
     expect(parseRuns({ runs: [run(C)], next_before: null })?.total).toBeNull();

@@ -132,6 +132,7 @@
   "runs.empty": "The rule has not run on a task of this workgroup yet.",
   "runs.no-workgroup": "You read no workgroup of this organization, so no run is shown.",
   "runs.all": "Show all runs on the tasks of this workgroup",
+  "runs.all-more": "Show all, more than {count}",
   "runs.all-title": "Runs of the rule",
   "runs.all-of": "Runs of {name}",
   "runs.back": "Back to the rule",

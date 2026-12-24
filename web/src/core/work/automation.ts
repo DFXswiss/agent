@@ -36,6 +36,12 @@ export const RULE_FIGURE_MAX = 2001;
 /** The most runs the landing part of a rule shows (calm pages: at most ten per list). */
 export const RUNS_SHOWN = 10;
 
+/** The hub's total of a rule's runs in one workgroup (`contracts/api/org-rule-runs.response.json`, #2407): counted
+ *  exactly up to `RUNS_TOTAL_MAX` (the hub's `RUNS_TOTAL_MAX`), `RUNS_TOTAL_BOUND` - the contract's `maximum` - means
+ *  more than that; a page never shows a total the contract excludes. */
+export const RUNS_TOTAL_MAX = 10_000;
+export const RUNS_TOTAL_BOUND = RUNS_TOTAL_MAX + 1;
+
 export const TRIGGERS = [
   'task_created',
   'status_changed',
@@ -166,6 +172,13 @@ export interface RuleFigures {
  *  archiving one frees a place) or all it stores, the archived ones included (`stored`; archiving frees none). */
 export type FullReason = 'live' | 'stored';
 export const FULL_REASONS: readonly FullReason[] = ['live', 'stored'];
+
+/** A page of the runs of a rule with the hub's total of them in the workgroup, the same on every page and counted in the
+ *  statement of the rows (`total`, up to `RUNS_TOTAL_BOUND`: more than `RUNS_TOTAL_MAX`); null from a hub of before it.
+ *  The page names it and never counts the runs it holds (ADR-906 invariant 7). */
+export interface RunsPage extends Paged<Run> {
+  readonly total: number | null;
+}
 
 /** A page of rules with what the hub says of the whole scope: its figures, whether the organization holds as many
  *  rules as it may (`full`) and which bound it reached (`fullReason`); each null from a hub that names none (a hub of
@@ -328,8 +341,18 @@ export function parseRules(body: unknown): RulesPage | null {
     ...told,
   };
 }
-/** The answer of `GET …/rules/{rule}/runs`; out of form: null. */
-export const parseRuns = (body: unknown): Paged<Run> | null => parsePage(body, 'runs', parseRun);
+/** A total of runs: a whole number from 0 to `RUNS_TOTAL_BOUND`. */
+const isRunsTotal = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= RUNS_TOTAL_BOUND;
+
+/** The answer of `GET …/rules/{rule}/runs` with the hub's total of the runs (null from a hub of before it, #2407); a
+ *  total out of the contract's range is an answer out of form: null. */
+export function parseRuns(body: unknown): RunsPage | null {
+  const page = parsePage(body, 'runs', parseRun);
+  if (page === null || !isRecord(body)) return null;
+  if (body.total === undefined) return { ...page, total: null };
+  return isRunsTotal(body.total) ? { ...page, total: body.total } : null;
+}
 
 /** The ready rules of the catalog's answer (`GET …/rule-catalog`); out of form: null. */
 export function parseTemplates(body: unknown): Template[] | null {
@@ -402,7 +425,7 @@ export async function readRuns(
   wg: string,
   limit: number,
   before?: string,
-): Promise<Paged<Run>> {
+): Promise<RunsPage> {
   const params = new URLSearchParams({ workgroup: wg, limit: String(limit) });
   if (before !== undefined) params.set('before', before);
   const body = await context.client.request('GET', `/v1/orgs/${seg(org)}/rules/${seg(rule)}/runs?${params.toString()}`);

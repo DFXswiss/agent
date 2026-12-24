@@ -23,7 +23,7 @@ import {
   RULE_KIND,
   type RuleProfile,
   ruleProfiles,
-  type Run,
+  type RunsPage,
 } from '../../../core/work/automation';
 import { loadResolutionNames, loadWorkNames } from '../../../core/work/names';
 import { useStore } from '../../hooks/useStore';
@@ -117,12 +117,13 @@ export function useReadableWorkgroups(org: string): readonly string[] {
 /** The read of the first page of runs. */
 export type RunsRead =
   | { readonly status: 'loading' }
-  | { readonly status: 'ready'; readonly page: Paged<Run> }
+  | { readonly status: 'ready'; readonly page: RunsPage }
   | { readonly status: 'error'; readonly code: string };
 
 /**
- * The runs of `rule` on the tasks of `wg`, newest first: the first `limit`, and the next pages on request (`loadMore`).
- * `wg` null reads nothing (the reader reads no workgroup). Every answer is checked against the request it answers.
+ * The runs of `rule` on the tasks of `wg`, newest first: the first `limit`, and the next pages on request (`loadMore`),
+ * with the hub's total of the first page (`total`, null from a hub of before it). `wg` null reads nothing (the reader
+ * reads no workgroup). Every answer is checked against the request it answers.
  */
 export function useRuns(org: string, rule: string, wg: string | null, limit: number) {
   const { app } = useAppEnv();
@@ -152,6 +153,7 @@ export function useRuns(org: string, rule: string, wg: string | null, limit: num
   return {
     read,
     runs,
+    total: page?.total ?? null,
     hasMore: more.hasMore,
     loading: more.loading,
     moreFailed: more.failed,

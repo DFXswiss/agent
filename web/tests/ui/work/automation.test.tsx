@@ -1539,7 +1539,7 @@ describe('the runs of a rule', () => {
     expect(screen.queryByTestId('automation.runs.overview.remainder')).toBeNull();
   });
 
-  it('says a total out of the contract\'s range as a failed read, never as a number', async () => {
+  it("says a total out of the contract's range as a failed read, never as a number", async () => {
     const t = await world({ member: true });
     hub(t, { runs: [run(1)], runsTotal: 10_002 });
     mount(t, rulePage(t));

@@ -132,6 +132,7 @@
   "runs.empty": "Die Regel lief noch an keinem Task dieser Arbeitsgruppe.",
   "runs.no-workgroup": "Du liest keine Arbeitsgruppe dieser Organisation, darum wird kein Lauf gezeigt.",
   "runs.all": "Alle Läufe an den Tasks dieser Arbeitsgruppe zeigen",
+  "runs.all-more": "Alle anzeigen, mehr als {count}",
   "runs.all-title": "Läufe der Regel",
   "runs.all-of": "Läufe von {name}",
   "runs.back": "Zurück zur Regel",
