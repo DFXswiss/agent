@@ -58,6 +58,11 @@ Writes
   `add_todo` takes the to-do's ID from its caller when it names one (`todo_id`: the operation of a session's
   `task.todo_add`, or the ID a person's client chose for the sealed text); an ID that exists already is `conflict`
   (reason `todo_exists`) and nothing is written.
+- The count of a release pull request (switch `task_todos`, `agent_hub.records.contained`): every write that changes a
+  task's count of open to-dos - `insert_record` when its findings open or reopen to-dos, `add_todo`, `finish_todo`,
+  `drop_todo` and `reopen_todo` - queues the repositories the task has a link in as its last statement
+  (`contained.TASK`), after the task's row and the pull request's row, when its caller passes `count_contained` (the
+  switch on); without it, not one statement more.
 
 Reads (`PAGE` rows a page, keyset pagination)
 - `record` by its ID; `records_of_pull` newest first; `head_records` the review record of each run and the newest
@@ -99,7 +104,7 @@ from uuid import UUID
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.records import lists
+from agent_hub.records import contained, lists
 
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model number of a lane, as `hub.core_review.model`."""
@@ -657,8 +662,11 @@ def _reopen_done(connection: Any, org: UUID, task: UUID, todos: list[UUID], now:
         raise _refuse("conflict", "todo_state")
 
 
-def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = None) -> Stored:
-    """Store a record with its findings and the to-dos they open (module docstring)."""
+def insert_record(
+    connection: Any, new: NewRecord, *, todo_task: UUID | None = None, count_contained: bool = False
+) -> Stored:
+    """Store a record with its findings and the to-dos they open (module docstring); with `count_contained` (switch
+    `task_todos`) a record whose findings open or reopen to-dos queues the count of the release pull requests last."""
     _check(new)
     counts = {name: sum(1 for finding in new.findings if finding.cls == name) for name in lists.FINDING_CLASSES}
     review = new.kind == "review"
@@ -751,6 +759,8 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
                 OUTSIDE_COUNTS if new.outside else PULL_COUNTS,
                 {"head": new.head, "opened": len(opening), "repo": new.repo, "number": new.number, "now": new.at},
             )
+        if count_contained and todo_task is not None and todo_findings:
+            contained.queue_task(connection, todo_task, new.at)  # last: after the task's and the pull request's rows
     record = Record(
         id=record_id,
         org=new.org,
@@ -781,11 +791,13 @@ def add_todo(
     session: UUID | None = None,
     by: UUID | None = None,
     todo_id: UUID | None = None,
+    count_contained: bool = False,
 ) -> Todo:
     """A new open to-do at the end of the list of the task of the organization (`order`, `person` with `by`, `session`
     with `session`; a `review` to-do comes only from `insert_record`); a task of another organization is
     `not_found`. `todo_id` is the to-do's ID when the caller names one (module docstring), an ID that exists already is
-    `conflict` (reason `todo_exists`)."""
+    `conflict` (reason `todo_exists`). `count_contained` (switch `task_todos`): the count of the release pull requests
+    is queued last (module docstring)."""
     if origin not in lists.TODO_ORIGINS or origin == "review":
         raise _refuse("params_invalid", "origin")
     if (origin == "person" and by is None) or (origin == "session" and session is None):
@@ -809,6 +821,8 @@ def add_todo(
         ).fetchone()
         if row is None:
             raise _refuse("conflict", "todo_exists")
+        if count_contained:
+            contained.queue_task(connection, task, now)
     return _todo(row)
 
 
@@ -829,9 +843,11 @@ def _close(
     params: dict[str, Any],
     repo: UUID | None = None,
     pull: UUID | None = None,
+    count_contained: bool = False,
 ) -> Todo:
     """An open to-do done or dropped and the task's count, the task's row first; a done to-do names a repository of
-    the organization, or a row of `hub.pull_record_pull` of the organization (`pull`)."""
+    the organization, or a row of `hub.pull_record_pull` of the organization (`pull`). `count_contained` (switch
+    `task_todos`): the count of the release pull requests is queued last (module docstring)."""
     with connection.transaction():
         _todo_of(connection, org, task, todo)
         if repo is not None:
@@ -843,6 +859,8 @@ def _close(
         row = connection.execute(statement, {**params, "todo": todo}).fetchone()
         if row is None:
             raise _refuse("conflict", "todo_state")
+        if count_contained:
+            contained.queue_task(connection, task, params["now"])
     return _todo(row)
 
 
@@ -859,6 +877,7 @@ def finish_todo(
     session: UUID | None = None,
     by: UUID | None = None,
     pull: UUID | None = None,
+    count_contained: bool = False,
 ) -> Todo:
     """An open to-do done by the pull request `number` of `repo` at `head` - or, outside the core repositories, by the
     pull request of the row `pull` of `hub.pull_record_pull` (`repo` None) -, marked by a session or a person."""
@@ -866,15 +885,30 @@ def finish_todo(
     if (session is None and by is None) or number <= 0 or SHA_RE.fullmatch(head) is None or not named:
         raise _refuse("params_invalid", "done")
     params = {"now": now, "repo": repo, "pull": pull, "number": number, "head": head, "session": session, "by": by}
-    return _close(connection, org, task, todo, statement=FINISH, params=params, repo=repo, pull=pull)
+    return _close(
+        connection,
+        org,
+        task,
+        todo,
+        statement=FINISH,
+        params=params,
+        repo=repo,
+        pull=pull,
+        count_contained=count_contained,
+    )
 
 
-def drop_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, by: UUID, now: datetime) -> Todo:
+def drop_todo(
+    connection: Any, org: UUID, task: UUID, todo: UUID, *, by: UUID, now: datetime, count_contained: bool = False
+) -> Todo:
     """An open to-do dropped by the person `by`."""
-    return _close(connection, org, task, todo, statement=DROP, params={"now": now, "by": by})
+    params = {"now": now, "by": by}
+    return _close(connection, org, task, todo, statement=DROP, params=params, count_contained=count_contained)
 
 
-def reopen_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, now: datetime) -> Todo:
+def reopen_todo(
+    connection: Any, org: UUID, task: UUID, todo: UUID, *, now: datetime, count_contained: bool = False
+) -> Todo:
     """A done or dropped to-do open again, within the task's limit of open to-dos."""
     with connection.transaction():
         _todo_of(connection, org, task, todo)
@@ -882,6 +916,8 @@ def reopen_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, now: date
         row = connection.execute(REOPEN, {"now": now, "todo": todo}).fetchone()
         if row is None:
             raise _refuse("conflict", "todo_state")
+        if count_contained:
+            contained.queue_task(connection, task, now)
     return _todo(row)
 
 

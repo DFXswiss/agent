@@ -64,7 +64,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import core_repos, device_pull, device_reviews, tasks
 from agent_hub.pulls import routes as pull_routes
-from agent_hub.records import outside
+from agent_hub.records import contained, outside
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 from agent_hub.workgroups.routes import path_id
@@ -776,6 +776,7 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
         raise HubError("request_invalid", detail={"pointers": ["/pull/head_sha"]})
     if head is not None and not outside.on(context.config.features):
         pull = head = None  # switched off since the device read `all_repositories`: the row stays opaque, as before
+    counted = contained.on(context.config.features)
     replayed = await _device_work(
         context,
         principal,
@@ -795,6 +796,7 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             core_org=core_org,
             aliases=aliases,
             head=head,
+            count_contained=counted,
         ),
     )
     effects.flush()  # the frames of a link the row made (`store.new_link`)
