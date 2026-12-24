@@ -12,6 +12,7 @@ from agent_runner.crypto.log import vectors as v
 from agent_runner.inbox import connect, hints, pull, tasks
 from agent_runner.inbox.dispatch import Consumer, VerifiedEvent
 from agent_runner.inbox.pull import PERIOD_S, Inbox, inbox_for, parse_page
+from agent_runner.orgs.book import book_for
 from agent_runner.reconcile import hints as reconcile_hints
 from agent_runner.reconcile import wire
 from agent_runner.reconcile import wraps as reconcile_wraps
@@ -603,6 +604,23 @@ def asked(env: Env) -> int:
     return len(env.hub.targets(WRAPS))
 
 
+def generations(inbox: Inbox) -> dict[tuple[str, str, int], int]:
+    """The generation each kept slot was asked at (without the log state it was judged against)."""
+    return {slot: generation for slot, (generation, _judged) in inbox.missing.items()}
+
+
+def logs_unavailable(env: Env) -> list[str]:
+    """`GET /v1/device/logs` answers 503 while the returned list holds an item (as in `test_wraps_ahead.py`)."""
+    down = ["down"]
+    serve = env.hub.logs
+
+    def logs(query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
+        return (503, {"error": "unavailable"}) if down else serve(query)
+
+    env.hub.logs = logs  # type: ignore[method-assign]
+    return down
+
+
 def held_world() -> tuple[World, OrgSpec]:
     """A workgroup whose epoch 2 the verified log gives this device (it is assigned) while the hub has no wrap of it
     for the device: the scope waits for its key (ADR-1191, the production case of 2026-12-24)."""
@@ -629,7 +647,7 @@ def test_a_held_slot_asks_for_the_wraps_once_until_the_hub_signals(rig: Rig) -> 
                 assert await inbox.pull_all() == 0
             assert asked(env) - before == 1, f"wraps requests in 101 pulls: {asked(env) - before}"
             assert (await cursors(env))[wg] == 0
-            assert inbox.missing == {("wg", wg, 2): 0}
+            assert generations(inbox) == {("wg", wg, 2): 0}
             await wraps_hint(env)
             assert env.context.reconcile_engine.trigger.is_set()  # the engine still fetches it itself
             assert await inbox.pull_all() == 0
@@ -799,9 +817,46 @@ def test_a_slot_whose_wrap_the_refresh_left_for_later_is_not_kept(rig: Rig, monk
             monkeypatch.setattr(reconcile_wraps, "sync_wraps", original)
             await inbox.pull_all()
             assert asked(env) - before == 2
-            assert inbox.missing == {("wg", wg, 2): 0}
+            assert generations(inbox) == {("wg", wg, 2): 0}
             await inbox.pull_all()
             assert asked(env) - before == 2
+
+    asyncio.run(body())
+
+
+def test_a_kept_slot_is_asked_for_again_once_the_logs_its_wrap_was_judged_against_advanced(rig: Rig) -> None:
+    """Review 1 of #2462 at d2cb3c7: a wrap refused against the verified copy (the logs could not be refreshed for
+    `REFRESH_TRIES` reconcile runs) is checked again by `sync_wraps` once the logs advanced. A slot the inbox keeps
+    after such a refusal is asked for again when the inbox's own L10 refresh brings the copy up, without a hint or a
+    reconcile run, and the held event is handed over in that pull."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            recorder = Recorder()
+            inbox = await ready(env, recorder)
+            copy = len(spec.log.entries) - 1  # the device's verified head
+            world.offered[spec.org] = world.head(spec.log.entries)  # step 2 fetches nothing
+            spec.log.add("rotate", "alice", scope="wg", scope_id=wg, epoch=2)
+            world.wraps.append(wrap_for("alice", "wg", wg, 2))
+            down = logs_unavailable(env)
+            engine = env.context.reconcile_engine
+            for _ in range(reconcile_wraps.REFRESH_TRIES):
+                await engine.run_once()
+            assert (f"wg:{wg}:2", "wrap_unauthorized") in await rejections(env)  # judged against the copy
+            world.add_event(wg, 1, prompt(spec, label="old", epoch=2, lh=copy))  # within the copy
+            await inbox.pull_all()
+            assert generations(inbox) == {("wg", wg, 2): 0}  # refused at the copy's state: kept
+            down.clear()
+            world.add_event(wg, 2, prompt(spec, label="new", epoch=2))  # written at the rotation, beyond the copy
+            runs = engine.runs
+            before = asked(env)
+            await inbox.pull_all()
+            assert engine.runs == runs  # no reconcile run, no hint
+            assert asked(env) - before == 1  # the L10 refresh advanced the org's head: asked again
+            assert [e.event_id for e in recorder.seen] == [pid("event/a/new")]
+            assert inbox.missing == {}
 
     asyncio.run(body())
 
@@ -810,18 +865,20 @@ def test_the_missing_slots_are_bounded_and_signals_need_an_inbox(rig: Rig, monke
     async def body() -> None:
         async with rig.env() as env:
             inbox = Inbox(env.context, [])
+            book = book_for(env.context)
             monkeypatch.setattr(pull, "MAX_SEEN", 1)
-            inbox._note(("wg", "a", 1), found=False, refreshed=False)  # no refresh in this pull: nothing known
-            inbox._note(("wg", "a", 1), found=False, refreshed=True)  # the refresh did not return (`asked` None)
+            inbox._note(book, ("wg", "a", 1), found=False, refreshed=False)  # no refresh in this pull: nothing known
+            inbox._note(book, ("wg", "a", 1), found=False, refreshed=True)  # the refresh did not return (`asked` None)
             assert inbox.missing == {}
-            inbox.asked = 0
-            inbox._note(("wg", "a", 1), found=False, refreshed=True)
-            inbox._note(("wg", "a", 1), found=False, refreshed=True)  # the same slot again: no clearing
-            assert inbox.missing == {("wg", "a", 1): 0}
-            inbox._note(("wg", "b", 1), found=False, refreshed=True)
-            assert inbox.missing == {("wg", "b", 1): 0}
-            inbox._note(("wg", "b", 1), found=True, refreshed=False)
+            inbox.asked = (0, pull.heads(book))
+            inbox._note(book, ("wg", "a", 1), found=False, refreshed=True)
+            inbox._note(book, ("wg", "a", 1), found=False, refreshed=True)  # the same slot again: no clearing
+            assert inbox.missing == {("wg", "a", 1): (0, (None, None, None))}  # no org, no logs verified
+            inbox._note(book, ("wg", "b", 1), found=False, refreshed=True)
+            assert generations(inbox) == {("wg", "b", 1): 0}
+            inbox._note(book, ("wg", "b", 1), found=True, refreshed=False)
             assert inbox.missing == {}
+            assert pull.judged(book, ("org", "o", 1), (7, {"o": 3})) == ("o", 3, 7)
             pull.wraps_hinted(object())  # a daemon without an inbox: nothing waits
             pull.keys_stored(object())
             env.context.inbox = inbox
