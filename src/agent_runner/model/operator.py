@@ -201,6 +201,10 @@ class Pool:
     """`sub-<record ID>` whose record was opened and verified by the last `refresh_shared` but whose token expired
     (`_expired`): no entry - its token is offered to nobody -, but its verified sealed use stays in `uses`, so an ended
     release it shows is still known (`ended`; Review 2 of #2371 at 24fb8e53, finding 2)."""
+    superseded: dict[str, int] = field(default_factory=dict)
+    """`sub-<record ID>` -> the highest record version a renewal of this device superseded (`renewed`): the provider
+    replaced its token, so that version is never published again - its verified use stays (`lapsed`) - until the hub
+    has the newer version (Review 2 of #2371 at 3ef3e7ad)."""
     refreshing: asyncio.Lock = field(default_factory=asyncio.Lock)
     """Held by `refresh_shared` for its whole run: two refreshes never overlap, so neither discards the other's
     verified release decisions (`uses`, `lapsed`) nor removes an entry the other has just verified (Review 2 of #2371
@@ -716,8 +720,13 @@ def _published(pool: Pool, name: str, entry: Entry, use: Use, expiry: float | No
     """The opened and verified record `name` with its sealed use and the end of its token: the use is kept, and the
     token enters the pool only when it has not expired - decided before it is published, so an expired token is never
     in the pool, not even for the rest of the refresh, while the verified use of its record stays (`Pool.lapsed`;
-    Review 2 of #2371 at 2fa4fcf3, finding 3)."""
+    Review 2 of #2371 at 2fa4fcf3, finding 3). A version a renewal of this device superseded (`Pool.superseded`) is
+    never published again: its token was replaced at the provider, and the end the renewal brought stays."""
     pool.uses[name] = use
+    assert entry.identity is not None  # an entry of an opened record or of a renewal
+    if entry.identity[2] <= pool.superseded.get(name, -1):
+        pool.lapsed.add(name)
+        return False
     if expiry is None:
         pool.expires.pop(name, None)
     else:
@@ -733,9 +742,16 @@ def renewed(pool: Pool, name: str, entry: Entry, expires_at: str | None) -> bool
     (`_published`): it enters the pool with its end (`expires_at` of the renewal) only when it has not expired, and the
     verified sealed use of its record stays whatever the token is - so a renewed token that expires within
     `EXPIRY_MARGIN_S` is never handed out (`Pool.current`; Review 2 of #2371 at 016dd173, finding 1). False without a
-    verified use of the record."""
+    verified use of the record. Whatever the new token is, the versions before it are superseded (`Pool.superseded`)
+    and the former entry leaves the pool, so no later refresh publishes the replaced token of the device's copy again
+    until the hub has a newer version (Review 2 of #2371 at 3ef3e7ad)."""
+    assert entry.identity is not None  # the identity of the version that will hold the token
+    pool.superseded[name] = max(pool.superseded.get(name, -1), entry.identity[2] - 1)
     use = pool.uses.get(name)
-    return use is not None and _published(pool, name, entry, use, _expiry(expires_at))
+    if use is not None and _published(pool, name, entry, use, _expiry(expires_at)):
+        return True
+    pool.shared.pop(name, None)
+    return False
 
 
 def _expired(pool: Pool, name: str) -> bool:

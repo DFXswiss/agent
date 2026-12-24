@@ -1270,7 +1270,10 @@ def test_a_token_a_renewal_hands_over_within_the_margin_is_never_handed_out(
     renewal of this device hands over a token whose `expires_in` was 30 seconds, inside `operator.EXPIRY_MARGIN_S`
     (`gateways.hand_over` with its `expires_at`), and the hub has no newer version yet. Neither the hand-over nor the
     refresh after it hands out a token (`Pool.current` None), and the verified use of `A` stays, so its release is not
-    ended. Red before: the hand-over dropped the expiry and published the token, which the refresh then kept."""
+    ended. Red before: the hand-over dropped the expiry and published the token, which the refresh then kept. Review 2
+    at 3ef3e7ad: the later refreshes, which find the same cached version 1 (the fetch for the stale token is
+    throttled), never publish its token again - the provider replaced it with the renewal (`Pool.superseded`) - until
+    the hub's version 2 arrives, which is published as usual."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         context = env.context
@@ -1291,9 +1294,16 @@ def test_a_token_a_renewal_hands_over_within_the_margin_is_never_handed_out(
         await gateways.hand_over(context, record, 2, token(8), time_text(now + 30))
         assert pool.current(name) is None
         assert pool.uses[name].version == 1
+        for _refresh in range(3):
+            await operator.refresh_shared(context, pool)
+            assert pool.current(name) is None
+            assert (pool.uses[name].version, name in pool.lapsed, pool.ended(name, ORG)) == (1, True, False)
+        renewed = {**full, "token": token(9), "expires_at": time_text(now + 7200)}
+        hub.add(renewed, owner=ALICE, version=2, record_id=record)
+        await subscriptions.sync_owner(context, ALICE)  # the `credentials` hint of the hub's version 2
         await operator.refresh_shared(context, pool)
-        assert pool.current(name) is None
-        assert (name in pool.uses, name in pool.lapsed, pool.ended(name, ORG)) == (True, True, False)
+        assert pool.current(name) == (token(9), (0, 0, 2, 0))
+        assert (pool.uses[name].version, name in pool.lapsed) == (2, False)
 
     run(store_dsn, body)
 
