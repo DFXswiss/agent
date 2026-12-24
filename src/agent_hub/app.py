@@ -56,6 +56,7 @@ from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy as merging_policy
+from agent_hub.prflow import ready_writer
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.orgs import logs as org_logs
@@ -276,6 +277,9 @@ def create_app(
         await read_log.start()
         await stream.start()
         installed = _merging_started(context, config, run_jobs=run_jobs)
+        # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
+        # (switch `pull_records_outside_hub`); off, no writer is registered, as before
+        ready_writer.register(config)
         if run_jobs:
             runner.start()
         if freeze_heap:
@@ -287,6 +291,7 @@ def create_app(
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
             await runner.stop()
             _merging_stopped(installed=installed)
+            ready_writer.unregister()
             await read_log.stop()
             if own_pool:
                 await asyncio.to_thread(active.close)

@@ -164,9 +164,14 @@ ENQUEUE = (
 )
 DEQUEUE = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { id } } }"
 """The queue mutations of the merge writer (ADR-1471); the enqueue only with `head` the authorized head."""
-READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }"
+READY = (
+    "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id})"
+    " { pullRequest { headRefOid isDraft } } }"
+)
 DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
-"""The lifecycle mutations of the hub's pull request orchestration (ADR-1661, `prflow.live`)."""
+"""The lifecycle mutations of the hub's pull request orchestration (ADR-1661, `prflow.live`), exactly as its writer
+sends them (`prflow.live._READY`, `_DRAFT`): the Ready asks GitHub for the head it marked ready (ADR-1939 section 2),
+a selection of the answer, no further write."""
 MUTATIONS: Mapping[str, frozenset[str]] = {
     "merge": frozenset({" ".join(ENQUEUE.split()), " ".join(DEQUEUE.split())}),
     "merge.workflows": frozenset({" ".join(ENQUEUE.split()), " ".join(DEQUEUE.split())}),

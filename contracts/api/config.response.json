@@ -455,6 +455,10 @@
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, \"Order of the work\", last step: with pull_records on as well, a device names a pull request it creates, pushes to or rebases with its head also outside the core repositories, the hub keeps it as a row of hub.pull_record_pull, stores its review records against that row and serves its row, records and to-dos; off, such a pull request behaves as before and its review stays a comment; absent from a hub older than the feature, which a client reads as off"
         },
+        "pull_records_outside_hub": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, \"The hub acts outside the core repositories\": with pull_records and pull_records_all_repositories on as well, the hub reads the open pull requests outside the core repositories in the repositories its installation reaches, decides a Ready of such a pull request from that read and its review records and marks it ready itself; off, such a Ready is refused not_coordinated as before; absent from a hub older than the feature, which a client reads as off"
+        },
         "work_through": {
           "type": "boolean",
           "description": "ADR-2194, the owner's order of 2026-12-23: sessions work their task through to the end - the device state names the question rule question_rule, so human.question, human.approval and person.request of a main session need a reason a person alone can give (sign_in, missing_access, reserved_approval, order_conflict) and AskUserQuestion is refused with the same text, and the hub continues an early stop of a main session - the route GET /v1/device/early-stop-rule, the device-state fields question_rule and early_stop_rule_version, the job earlystop.decide and the notice kind early_stop are behind it; absent from a hub older than the feature, which a client reads as off"
