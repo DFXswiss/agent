@@ -1047,9 +1047,13 @@ def test_the_hand_back_names_the_hub_s_own_ready_and_merge_only_while_it_acts_ou
         "after hub_writer_unavailable ask with human.question and the reason missing_access",
         "Request no github.merge there: the hub may ask its merge executor for the merge itself, but only while that"
         " executor runs",
-        "never into a release base such as staging or main",
+        "develop where it lists none or the repository has no such file",
+        "never into a release base - a base main, master or staging always stays with a person -",
         "only for a head the auto-merge rules let it merge without a person",
         "a repository with a trusted .github/pr-guard.json waits for its guard's status",
+        "In a repository without that file the review records stand in for the guard, so the hub merges there into"
+        " develop",
+        "a file that exists but cannot be read or judged holds the head for a person",
         "Unless the hub merges by itself (hub_self_merge) it holds every head in no class for a person",
         "a head is in a class without a person only where a tests or markdown class of the default branch's"
         " .github/auto-merge.json takes every changed path",
