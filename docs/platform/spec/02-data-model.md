@@ -1516,8 +1516,8 @@ audit row.
     its metadata stays in `row_history` (E-66, §2.10) and `ct` is never kept, except for a `personal_rules` record (the user's own text, kept sealed); nothing reads the kept row, so the record stays unusable
   - Index `credential_owner_kinds` (`owner_id`, `kind`) (rule E-87, hub migration `20261217172331_quota_push_indexes`): an owner's subscription records by kind, which the election of the polling device joins (`agent_hub.usage.polling._ELIGIBLE_OWNERS`), not every stored record.
 - Table: `model_retry_due` **(new, [ADR-2431](../adr/2431-multi-session-routes-place-after-the-answer.md))**
-  - Columns: `owner_id` PK (a user, or an organization whose subscription was written), `written_at`, `done_at` NULL, `writes` bigint DEFAULT 0, `after_at` DEFAULT 1970-01-01 UTC (older than every task; a finite time the backup export and restore carry), `after_id` DEFAULT the zero UUID, `raised_ids` uuid[] DEFAULT empty, `failures` integer DEFAULT 0, `due_at` NULL;
-    writer grants SELECT, INSERT, UPDATE (no DELETE).
+  - Columns: `owner_id` PK (a user, or an organization whose subscription was written), `written_at`, `done_at` NULL, `writes` bigint DEFAULT 0, `after_at` DEFAULT 1970-01-01 UTC (older than every task; a finite time the backup export and restore carry), `after_id` DEFAULT the zero UUID,
+    `raised_ids` uuid[] DEFAULT empty, `failures` integer DEFAULT 0, `due_at` NULL; writer grants SELECT, INSERT, UPDATE (no DELETE).
     `after_at` and `after_id` are the `(state_at, id)` of the last task a pass of the row handled, the cursor of its next pass, moved only forward; `raised_ids` the tasks whose attempt raised in a pass of the row (at most 20 before the walk stops), `due_at` the end of its back-off (60 s, doubled with every retry) and `failures` the retries of those tasks that raised again.
   - Keys: index (`owner_id`) WHERE `done_at` IS NULL (`model_retry_due_open`)
   - Notes: since hub migration `20261224160512_model_retry_due`: the open mark of a model credential write that left tasks of its owner that failed `model_access_unavailable` for after its answer (ADR-079 §4 as amended by ADR-2431), one row per owner.
