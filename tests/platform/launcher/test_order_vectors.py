@@ -686,14 +686,14 @@ def test_the_launchers_calls_of_the_hub_are_the_hubs() -> None:
         api = json.loads((ROOT / "contracts/api" / f"{schema}.json").read_text(encoding="utf-8"))
         assert field in api["properties"], (schema, field)
     sent = re.findall(r'request\.Header\.Set\("(Agent-[\w-]+)"', client)
-    read = re.findall(r'header\.Values\("(Agent-[\w-]+)"\)', client)
+    read_headers = re.findall(r'header\.Values\("(Agent-[\w-]+)"\)', client)
     assert [name.lower() for name in sent] == [
         signing.HEADER_KEY,
         signing.HEADER_TIME,
         signing.HEADER_NONCE,
         signing.HEADER_SIGNATURE,
     ]
-    assert [name.lower() for name in read] == [
+    assert [name.lower() for name in read_headers] == [
         signing.HEADER_HUB_KEY,
         signing.HEADER_HUB_TIME,
         signing.HEADER_HUB_SIGNATURE,
