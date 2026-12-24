@@ -28,6 +28,9 @@ applies its answer (KONZEPT E-76):
   without a pull request, a time outside its ranges) or that answers another head or another pull request than the
   asked one - read without a number, a pull request whose current head is another (`BROKEN`): never `COMMENTS`, never
   an exception.
+- `follows(repo, base)`: whether Review 2 of such a pull request follows the hub's merge (`limits.review2_after`, named
+  by the hub only while its switch `hub_self_merge` is on; ADR-1153, amendment of 2026-12-24): the approval gate then
+  holds no merge on that Review 2 (`approval_gate.record_reasons`).
 - `Reviews.review1_at()`: the time of the clean, counting Review 1 record of the head (`at` of `review1`), '' without
   one; the approval gate gives it the guard for the order of the local CI report to Review 1 while the records decide
   (`approval_gate.read_facts`), in the place of the first defect-free Review 1 comment's time.
@@ -72,16 +75,42 @@ first device state since its start: then the place asks the hub (module docstrin
 the comments decide as before."""
 
 
+AFTER: list[frozenset[tuple[str, str]]] = [frozenset()]
+"""The repositories (in lower case) and bases whose Review 2 follows the hub's merge, as the hub's last device state
+named them (`limits.review2_after`, only while its switch `hub_self_merge` is on; `publish`); empty before the first
+device state and from an older hub."""
+
+
+def _pairs(value: object) -> frozenset[tuple[str, str]]:
+    """The pairs of `limits.review2_after` (`contracts/api/device-state.response.json`); an entry outside the contract
+    is left out, and anything but a list names none."""
+    if not isinstance(value, list):
+        return frozenset()
+    return frozenset(
+        (item["repo"].lower(), item["base"])
+        for item in value
+        if isinstance(item, Mapping) and isinstance(item.get("repo"), str) and isinstance(item.get("base"), str)
+    )
+
+
 def publish(desired: Mapping[str, Any] | None) -> None:
     """Take the hub's switch from its device state (`limits.records_decide`): true only when the hub names it true; an
-    older hub names none, and its absence is off."""
+    older hub names none, and its absence is off. The pairs whose Review 2 follows the merge come with it
+    (`limits.review2_after`, `follows`)."""
     found = None if desired is None else desired.get("limits")
     PUBLISHED[0] = isinstance(found, Mapping) and found.get("records_decide") is True
+    AFTER[0] = _pairs(found.get("review2_after")) if isinstance(found, Mapping) else frozenset()
 
 
 def published() -> bool | None:
     """The hub's switch `records_decide` as it was last published (`publish`); None before the first device state."""
     return PUBLISHED[0]
+
+
+def follows(repo: str, base: str) -> bool:
+    """Whether Review 2 of a pull request of `repo` into `base` follows the hub's merge (`AFTER`): the approval gate
+    then holds no merge on that Review 2 (`approval_gate.record_reasons`)."""
+    return (repo.lower(), base) in AFTER[0]
 
 
 @dataclass(frozen=True)

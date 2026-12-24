@@ -211,6 +211,7 @@ NEVER: dict[str, str] = {
     "no_change_yet": "a head without change waits for the session's own push (ADR-1417 addendum of #2149)",
     "merge_unknown": "a wait of a pull request the machine drives for GitHub's merge state (addendum of 2026-12-23)",
     "review_running": "a wait of a pull request the machine drives for a review that runs already (test (a))",
+    **dict.fromkeys(machine.NAMED, "a wait of a pull request the hub leads (addendum of 2026-12-24)"),
     "undelivered": "the reason of a job's own audit row",
     "session_ended": "the reason of a job's own audit row",
 }

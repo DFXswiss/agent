@@ -813,6 +813,20 @@ def _approval(value: object) -> dict[str, Any]:
     }
 
 
+def release_approvals(account: Account, wg: str, pull: int) -> tuple[list[dict[str, Any]], str | None]:
+    """The hub's release requests of `pull` in `wg`, newest first, and the ID of the production target an operator
+    bound there (`GET .../release-approvals`), None when the hub names none (an older hub names none either)."""
+    query = urlencode({"repo": RELEASE_REPOSITORY, "number": str(pull)}, quote_via=quote)
+    answer = account.call("GET", f"/v1/workgroups/{segment(wg)}/release-approvals?{query}")
+    requests, target = answer.get("requests"), answer.get("target")
+    if not {"requests"} <= set(answer) <= {"requests", "target"} or not isinstance(requests, list):
+        raise unverified("response_invalid")
+    if target is not None and not is_uuid7(target):
+        raise unverified("response_invalid")
+    found = [(item, _approval(item)) for item in requests]
+    return [shown for item, shown in found if item["pull"] == pull], target
+
+
 def release_request(account: Account, wg: str, pull: int, now: datetime | None = None) -> dict[str, Any]:
     """`release request`: the release target of the workgroup, its newest proposal for `pull` and the hub's state of
     that request (module docstring). Approving is the person's gesture with an approval key and is not offered."""
@@ -833,12 +847,7 @@ def release_request(account: Account, wg: str, pull: int, now: datetime | None =
         proposal = {**proposal, "cut": True}
     approval = None
     if proposal["kind"] == "found":
-        query = urlencode({"repo": RELEASE_REPOSITORY, "number": str(pull)}, quote_via=quote)
-        answer = account.call("GET", f"/v1/workgroups/{segment(wg)}/release-approvals?{query}")
-        requests = answer.get("requests")
-        if set(answer) != {"requests"} or not isinstance(requests, list):
-            raise unverified("response_invalid")
-        listed = [_approval(item) for item in requests]
+        listed, _bound = release_approvals(account, wg, pull)
         approval = next((item for item in listed if item["request_id"] == proposal["request_id"]), None)
     return {"target": target.shown["id"], "proposal": proposal, "approval": approval, "device": device}
 

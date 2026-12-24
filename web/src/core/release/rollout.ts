@@ -1,21 +1,29 @@
 // The rollout of a release as the receiving device reports it (ADR-1821 section 11): one JSON line per step inside the
-// device's signed status text (`dfx-deploy-status-v1`, ADR-849), so the device's one signature covers the records.
+// device's signed status text (`dfx-deploy-status-v1`, ADR-849), so the device's one signature covers the records. The
+// agent tool's twin is `agent_platform.release_rollout`; both read the shared cases of
+// `contracts/release/rollout-status.json` alike.
 //
 // - `parseRollout`: the records of one release request in a status text. A record is a line after the five head lines
 //   that starts with `{`; every other line is the gate's own (`parseStatus`), which in turn ignores the records. A
 //   later line with the same `n` replaces the earlier one. A record of another request is ignored. A record that is not
-//   exactly of version 1 is kept as not readable, never guessed: under its `n` where that is known, else counted.
-// - `flowOf`: what the records together say, in one word for the page.
-// - `readRollout`: the newest release request of the pull request the hub ordered, the workgroup's release target, and
-//   the device's newest status whose signature verifies. Through the Agent API only; a repeated read follows the
-//   mailbox from where the last one stopped.
+//   exactly of version 1 is kept as not readable, never guessed or skipped: under its `n` where that is known, else
+//   counted - so are the device's lines `{"cut":n}` and `{"unreadable":true}`.
+// - `flowOf`: what the records together say, in one word for the page. `reportOf`: what a whole status text says of the
+//   release, also by its head and its result lines when it holds no record of it, and whether it is too old to tell.
+// - `readRollout`: the newest release request of the pull request the hub ordered, the one production target an operator
+//   bound (the hub names it; no other target is read), and the device's newest status whose signature verifies. Through
+//   the Agent API only; a repeated read follows the mailbox from where the last one stopped.
 import { type StatusView, newestStatus } from '../deploy/approval';
 import { readEntries } from '../deploy/mailbox';
-import { type DeployTarget, listTargets } from '../deploy/targets';
+import { parseStatus } from '../deploy/request';
+import { type DeployTarget, isRelease, loadTarget } from '../deploy/targets';
 import { utf8 } from '../encoding/bytes';
+import { isUuid7 } from '../encoding/ids';
 import { isPlainObject, isWellFormed, parseJson } from '../encoding/json';
+import { HubError } from '../net/signedFetch';
 import type { TasksContext } from '../tasks/pull';
-import { listApprovals, releaseTarget } from './releaseApproval';
+import { type ApprovalRequest, approvalOf } from './releaseApproval';
+import { RELEASE_REPOSITORY } from './releaseText';
 
 export const STEPS = ['pause', 'backup', 'hub', 'canary', 'device', 'executor', 'reopen', 'done'] as const;
 export type StepName = (typeof STEPS)[number];
@@ -36,6 +44,11 @@ const DEVICE = /^runner-[1-9]\d{0,2}$/;
 const CAUSES = { 'State unknown: ': 'failed', 'Not available: ': 'not_permitted' } as const;
 /** The begin of the cause of a step `done` that is `not_permitted`: the rollout ended and is not whole. */
 const INCOMPLETE = 'Incomplete: ';
+/** The end of the gate's reason for a request it ran once and does not run again. */
+const USED = 'nonce already used';
+/** A flow that still goes on in a report older than this is `stale`: a gate at work reports again at the latest after
+ *  four hours without a new step. */
+export const STALE_MS = 5 * 3_600_000;
 
 /** One step of the rollout as the device recorded it. */
 export interface Step {
@@ -62,9 +75,9 @@ export interface Records {
   readonly lost: number;
 }
 
-/** A time of the record's form that names a real moment, else null. */
+/** A time of the record's form that names a real moment (from the year 1 on, as the agent tool reads it), else null. */
 function timeOf(value: unknown): number | null {
-  if (typeof value !== 'string' || !TIME.test(value)) return null;
+  if (typeof value !== 'string' || !TIME.test(value) || value.startsWith('0000')) return null;
   const at = Date.parse(value);
   return Number.isFinite(at) && new Date(at).toISOString() === value ? at : null;
 }
@@ -99,7 +112,7 @@ function stepOf(value: Record<string, unknown>): Step | null {
   if (!isDevice(device) || !isCause(cause, state)) return null;
   // the end is written once it is known, and a reopen without a device says that none was paused
   if (step === 'done' && (state === 'running' || state === 'skipped')) return null;
-  if (step === 'reopen' && device === null && state !== 'skipped') return null;
+  if (step === 'reopen' && device === null && state !== 'running' && state !== 'skipped') return null;
   const started = timeOf(value.started);
   const ended = timeOf(value.ended);
   if (started === null || (ended === null && value.ended !== null) || (ended !== null && ended < started)) return null;
@@ -118,11 +131,14 @@ function objectOf(line: string): Record<string, unknown> | null {
   }
 }
 
+/** The lines of a status text after its head. */
+const tailOf = (text: string): string[] => text.split('\n').slice(HEAD_LINES);
+
 /** The records of `requestId` in a status text (module comment). */
 export function parseRollout(text: string, requestId: string): Records {
   const rows = new Map<number, Step | null>();
   let lost = 0;
-  for (const line of text.split('\n').slice(HEAD_LINES)) {
+  for (const line of tailOf(text)) {
     if (!line.startsWith('{')) continue;
     const value = objectOf(line);
     const request = value?.request;
@@ -137,20 +153,33 @@ export function parseRollout(text: string, requestId: string): Records {
   };
 }
 
-/** What the records together say. The step `done` alone ends the flow; while it is missing the rollout is running.
- *  - `unreported`: no record of this release;
+/** What the target says of the release. The step `done` alone ends the flow; while it is missing the rollout is running.
+ *  From the records of the release:
  *  - `refused`: the only record is a failed `done`: the request was refused before the start (`at`);
  *  - `stopped`: `done` failed or was not permitted (`at`: the last other step that failed or was not permitted, else
  *    `done`);
  *  - `incomplete`: `done` was not permitted and its cause begins with `Incomplete: ` (`at`), never a success;
- *  - `unclear`: a record is not readable or missing, or the records contradict each other, so nothing more is said;
+ *  - `unclear`: a record is not readable or missing, or the records contradict each other - also a done `done` beside a
+ *    step that still runs or without a done `hub` -, so nothing more is said;
  *  - `ended_faulty`: `done` is done although a step failed or was not permitted (`at`);
- *  - `finished`: `done` is done;
+ *  - `finished`: `done` is done, every earlier step has ended and the step `hub` is done;
  *  - `running_faulty`: the flow goes on after a step that failed or was not permitted (`at`);
  *  - `running`: a step runs (`at`);
- *  - `between`: the last reported step ended and no next one is reported. */
+ *  - `between`: the last reported step ended and no next one is reported.
+ *
+ *  From a report without a record of the release:
+ *  - `deployed`: its head names the release as the one deployed last;
+ *  - `failed`: the last run failed (`why`);
+ *  - `begun`: the target took the release and no step is reported yet (`why`: what keeps the steps from being read);
+ *  - `used`: the target ran the release once and does not repeat it; how that ended is not said;
+ *  - `rejected`: the last run refused the release (`why`), which may still change;
+ *  - `other_release`: it holds the steps of another release only;
+ *  - `unnamed`: it does not name the release at all.
+ *
+ *  - `stale`: the flow still went on in a report older than `STALE_MS`, so how it stands now is not known.
+ *  - `unreported`: no report of the target was read; `unbound`: the hub names no bound target; `unopened`: the bound
+ *    target's record does not open here or is not the release's. */
 export type FlowKind =
-  | 'unreported'
   | 'refused'
   | 'stopped'
   | 'incomplete'
@@ -159,15 +188,56 @@ export type FlowKind =
   | 'finished'
   | 'running_faulty'
   | 'running'
-  | 'between';
+  | 'between'
+  | 'deployed'
+  | 'failed'
+  | 'begun'
+  | 'used'
+  | 'rejected'
+  | 'other_release'
+  | 'unnamed'
+  | 'stale'
+  | 'unreported'
+  | 'unbound'
+  | 'unopened';
 export interface FlowState {
   readonly kind: FlowKind;
   readonly at: Step | null;
+  /** The target's own reason from its result line. */
+  readonly why: string | null;
 }
+
+/** The flows a newer report may still turn into another one while they are read again, and that end as `stale`. */
+const GOING_ON: readonly FlowKind[] = ['running', 'running_faulty', 'between', 'begun'];
+/** The flows that say the release's last word: nothing newer is awaited. */
+const OVER: readonly FlowKind[] = [
+  'refused',
+  'stopped',
+  'incomplete',
+  'ended_faulty',
+  'finished',
+  'deployed',
+  'failed',
+  'used',
+];
+
+const says = (kind: FlowKind, at: Step | null = null, why: string | null = null): FlowState => ({ kind, at, why });
 
 /** Whether a step is the end of a rollout that is not whole. */
 export const isIncomplete = (step: Step): boolean =>
   step.step === 'done' && step.state === 'not_permitted' && step.cause!.startsWith(INCOMPLETE);
+
+/** What the known begin of a step's cause means and the text after it, else null: a text the page shows as it is. */
+export function knownCause(
+  step: Step,
+): { readonly kind: 'unknown' | 'unavailable' | 'incomplete'; readonly rest: string } | null {
+  const { cause } = step;
+  if (cause === null) return null;
+  if (cause.startsWith('State unknown: ')) return { kind: 'unknown', rest: cause.slice('State unknown: '.length) };
+  if (cause.startsWith('Not available: ')) return { kind: 'unavailable', rest: cause.slice('Not available: '.length) };
+  // the words mean that only at the end
+  return isIncomplete(step) ? { kind: 'incomplete', rest: cause.slice(INCOMPLETE.length) } : null;
+}
 
 /** Whether every record is there and readable: the numbers count from 1 without a gap, `done` is the last one, and no
  *  step stands twice for a device (the first device is the `canary` and never a `device` again). */
@@ -186,29 +256,65 @@ function isWhole({ rows, lost }: Records): boolean {
   );
 }
 
+/** What the records together say (at least one, `FlowKind`). */
 export function flowOf(records: Records): FlowState {
   const { rows, lost } = records;
-  if (rows.length === 0 && lost === 0) return { kind: 'unreported', at: null };
   const steps = rows.flatMap((row) => (row.record === null ? [] : [row.record]));
   const last = (test: (step: Step) => boolean): Step | null => steps.filter(test).at(-1) ?? null;
   const end = last((step) => step.step === 'done');
   const fault = last((step) => step.step !== 'done' && (step.state === 'failed' || step.state === 'not_permitted'));
   if (end !== null && end.state !== 'done') {
-    if (isIncomplete(end)) return { kind: 'incomplete', at: end };
-    if (end.state === 'failed' && end.n === 1 && rows.length === 1 && lost === 0) return { kind: 'refused', at: end };
-    return { kind: 'stopped', at: fault ?? end };
+    if (isIncomplete(end)) return says('incomplete', end);
+    if (end.state === 'failed' && end.n === 1 && rows.length === 1 && lost === 0) return says('refused', end);
+    return says('stopped', fault ?? end);
   }
-  if (!isWhole(records)) return { kind: 'unclear', at: null };
-  if (end !== null) return fault === null ? { kind: 'finished', at: null } : { kind: 'ended_faulty', at: fault };
-  if (fault !== null) return { kind: 'running_faulty', at: fault };
+  if (!isWhole(records)) return says('unclear');
   const running = last((step) => step.state === 'running');
-  return running === null ? { kind: 'between', at: steps.at(-1)! } : { kind: 'running', at: running };
+  if (end !== null) {
+    if (running !== null) return says('unclear');
+    if (fault !== null) return says('ended_faulty', fault);
+    return says(steps.some((step) => step.step === 'hub' && step.state === 'done') ? 'finished' : 'unclear');
+  }
+  if (fault !== null) return says('running_faulty', fault);
+  return running === null ? says('between', steps.at(-1)!) : says('running', running);
+}
+
+/** What a status text without a record of `requestId` says of it, by its head and its result lines (`FlowKind`). */
+function resultOf(text: string, requestId: string): FlowState {
+  const lines = tailOf(text);
+  /** The rest of the first result line of that kind, null without the line. */
+  const result = (kind: string): string | null => {
+    const begin = `${kind} ${requestId}`;
+    const line = lines.find((item) => item === begin || item.startsWith(`${begin} `));
+    return line === undefined ? null : line.slice(begin.length + 1);
+  };
+  if (text.split('\n')[HEAD_LINES - 1] === `request ${requestId}`) return says('deployed');
+  const failed = result('failed');
+  if (failed !== null) return says('failed', null, failed || null);
+  const running = result('running');
+  if (running !== null || result('approved') !== null) return says('begun', null, running || null);
+  const rejected = result('rejected');
+  if (rejected !== null) return rejected.endsWith(USED) ? says('used') : says('rejected', null, rejected || null);
+  return says(lines.some((line) => line.startsWith('{')) ? 'other_release' : 'unnamed');
+}
+
+/** What a status text of the release target says of the release `requestId` at `now`. */
+export function reportOf(
+  text: string,
+  requestId: string,
+  now: number,
+): { readonly records: Records; readonly flow: FlowState } {
+  const records = parseRollout(text, requestId);
+  const flow = records.rows.length === 0 && records.lost === 0 ? resultOf(text, requestId) : flowOf(records);
+  const old = now - parseStatus(text).time > STALE_MS;
+  return { records, flow: old && GOING_ON.includes(flow.kind) ? { ...flow, kind: 'stale' } : flow };
 }
 
 /** The rollout of the pull request's ordered release as last read. */
 export interface Rollout {
   readonly requestId: string;
-  readonly target: DeployTarget;
+  /** The bound target, null while the hub names none or its record does not open here. */
+  readonly target: DeployTarget | null;
   /** The highest mailbox `seq` read. */
   readonly seq: number;
   /** More entries exist than the reads followed: a newer status may be among them. */
@@ -219,9 +325,32 @@ export interface Rollout {
   readonly flow: FlowState;
 }
 
-/** The rollout of the newest ordered release request of pull request `number` in `wg`, or null while none is ordered
- *  or the workgroup has no release target that opens. `before` is the last read, continued when it is of the same
- *  request. */
+/** Whether the target said its last word on the release, so the page need not read again. */
+export const isOver = (rollout: Rollout): boolean => OVER.includes(rollout.flow.kind) && !rollout.cut;
+
+/** The newest ordered request of the pull request and the ID of the target an operator bound, null when the hub names
+ *  none (an older hub names none either). */
+async function orderedOf(
+  context: TasksContext,
+  wg: string,
+  number: number,
+): Promise<{ readonly ordered: ApprovalRequest | undefined; readonly bound: string | null }> {
+  const query = new URLSearchParams({ repo: RELEASE_REPOSITORY, number: String(number) });
+  const answer = await context.client.request(
+    'GET',
+    `/v1/workgroups/${encodeURIComponent(wg)}/release-approvals?${query.toString()}`,
+  );
+  const bound = isPlainObject(answer) ? (answer.target ?? null) : null;
+  if (!isPlainObject(answer) || !Array.isArray(answer.requests) || !(bound === null || isUuid7(bound))) {
+    throw new HubError('unavailable', 200);
+  }
+  // the hub answers the newest request first
+  const own = answer.requests.map(approvalOf).filter((item) => item.pull === number);
+  return { ordered: own.find((item) => item.state === 'ordered'), bound };
+}
+
+/** The rollout of the newest ordered release request of pull request `number` in `wg`, or null while none is ordered.
+ *  `before` is the last read, continued when it is of the same request and target. */
 export async function readRollout(
   context: TasksContext,
   org: string,
@@ -229,23 +358,21 @@ export async function readRollout(
   number: number,
   before: Rollout | null,
 ): Promise<Rollout | null> {
-  // the hub answers the newest request first
-  const ordered = (await listApprovals(context, wg, number)).find((item) => item.state === 'ordered');
+  const { ordered, bound } = await orderedOf(context, wg, number);
   if (ordered === undefined) return null;
   const { requestId } = ordered;
-  const known = before?.requestId === requestId ? before : null;
-  const target = known?.target ?? releaseTarget(await listTargets(context, org, wg));
-  if (target === null) return null;
+  const nothing = { requestId, target: null, seq: 0, cut: false, status: null, records: { rows: [], lost: 0 } };
+  if (bound === null) return { ...nothing, flow: says('unbound') };
+  const known = before?.requestId === requestId && before.target?.id === bound ? before : null;
+  const target = known?.target ?? (await loadTarget(context, org, wg, bound));
+  if (target.secret === null || !isRelease(target.secret.repository, target.secret.target)) {
+    return { ...nothing, flow: says('unopened') };
+  }
   const { entries, cut } = await readEntries(context, target.id, known?.seq ?? 0);
   const status = (await newestStatus(target, entries)) ?? known?.status ?? null;
-  const records = status === null ? { rows: [], lost: 0 } : parseRollout(status.text, requestId);
-  return {
-    requestId,
-    target,
-    seq: entries.at(-1)?.seq ?? known?.seq ?? 0,
-    cut,
-    status,
-    records,
-    flow: flowOf(records),
-  };
+  const report =
+    status === null
+      ? { records: nothing.records, flow: says('unreported') }
+      : reportOf(status.text, requestId, context.now());
+  return { requestId, target, seq: entries.at(-1)?.seq ?? known?.seq ?? 0, cut, status, ...report };
 }

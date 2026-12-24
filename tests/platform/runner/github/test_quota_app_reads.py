@@ -28,7 +28,10 @@ import pytest
 from agent_doubles.github.repos import CheckRun, CommitStatus
 from agent_runner.github import app, merge, ops, pull_update, pullbatch, pullquery, pulls, quota
 from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError, RateGate
+from agent_runner.operations.extensions import OperationContext
+from agent_runner.operations.records import Operation
 
+from ..workvm.kit import session
 from .conftest import PUBLIC, REPO, TOKEN, GitHub
 from .test_adr809_quota import app_world, context_of, hello, run, the_app
 
@@ -456,10 +459,28 @@ def test_an_error_at_a_part_leaves_the_checks_to_rest() -> None:
     run(main)
 
 
+def operation_context(params: dict[str, Any]) -> OperationContext:
+    """What the pipeline hands an executor, of the real classes (`OperationContext`, `Operation`, `LocalSession`): a
+    field an executor starts to read is here as soon as its class has it, and the type check names a new field of the
+    context or the session. The daemon context has no hub (`sync.runtime` None): the brief read goes to GitHub, as
+    these figures measure."""
+    row: dict[str, Any] = {field.name: None for field in dataclasses.fields(Operation)}
+    local = session()
+    row.update(id="0193000e-0000-7000-8000-000000000001", session_id=local.id, task_id=local.task_id)
+    row.update(type="github.get_pull_request", params=params)
+    return OperationContext(
+        context=SimpleNamespace(identity=None),
+        operation=Operation(**row),
+        session=local,
+        params=params,
+        data={},
+        attempt=1,
+        env=None,
+    )
+
+
 def brief_of(client: GitHubClient, number: int) -> Awaitable[dict[str, Any]]:
-    # a daemon context without a hub (`sync.runtime` None): the brief read goes to GitHub, as these figures measure
-    ctx = SimpleNamespace(params={"repo": REPO, "number": number}, context=SimpleNamespace(identity=None))
-    return pulls.get_pull_request(ctx, client)  # type: ignore[arg-type]
+    return pulls.get_pull_request(operation_context({"repo": REPO, "number": number}), client)
 
 
 @pytest.mark.parametrize("checks", ["pass", "fail", "pending", "none"])

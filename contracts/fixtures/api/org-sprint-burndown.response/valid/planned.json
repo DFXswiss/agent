@@ -1,0 +1,19 @@
+{
+  "report": {
+    "sprint_id": "0193a000-0000-7000-8000-000000000071",
+    "state": "planned",
+    "unit": "tasks",
+    "days": [],
+    "figures": {
+      "committed": null,
+      "completed": 0,
+      "remaining": 0
+    },
+    "from": null,
+    "to": null,
+    "next_from": null,
+    "projected_at": null,
+    "current": false,
+    "rebuilding": false
+  }
+}

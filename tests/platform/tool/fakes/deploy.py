@@ -13,7 +13,8 @@ installed by `HubFake.start`:
 - `GET /v1/deploy-targets/{id}/entries?after=&limit=`: the entries of `entries[target]` as `{entries, more, next}`;
 - `POST /v1/deploy-targets/{id}/signatures`: an entry the hub's own check takes (`agent_hub.deploy.mailbox.check_entry`,
   `400 header_invalid` otherwise) appended to `entries[target]`, answering `201 {"seq"}`;
-- `GET /v1/workgroups/{wg}/release-approvals?repo=&number=`: the requests of `approvals[(wg, number)]`.
+- `GET /v1/workgroups/{wg}/release-approvals?repo=&number=`: the requests of `approvals[(wg, number)]` and
+  `target`, the ID of the target an operator bound: `bound`, by default the newest target of the workgroup in use.
 
 `answers` replaces the answer of a route by its name (`create`, `list`, `get`, `ask`, `retire`, `entries`, `signatures`,
 `approvals`)
@@ -42,6 +43,7 @@ class Deploy:
     targets: dict[str, Json] = field(default_factory=dict)
     entries: dict[str, list[Json]] = field(default_factory=dict)
     approvals: dict[tuple[str, int], list[Json]] = field(default_factory=dict)
+    bound: str | None = "newest"
     answers: dict[str, tuple[int, Any]] = field(default_factory=dict)
     bodies: list[tuple[str, Json]] = field(default_factory=list)
     queries: list[tuple[str, dict[str, str]]] = field(default_factory=list)
@@ -196,7 +198,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return answer
         if not readable(request, wg):
             return 403, {"error": "forbidden"}
-        return 200, {"requests": found.approvals.get((wg, int(request.query["number"])), [])}
+        own = [ident for ident, row in found.targets.items() if (row["wg"], row["retired_at"]) == (wg, None)]
+        bound = found.bound if found.bound != "newest" else next(reversed(own), None)
+        return 200, {"requests": found.approvals.get((wg, int(request.query["number"])), []), "target": bound}
 
     hub.add_route("POST", rf"/v1/workgroups/(?P<wg>{UUID})/deploy-targets", create)
     hub.add_route("GET", rf"/v1/workgroups/(?P<wg>{UUID})/deploy-targets", listing)

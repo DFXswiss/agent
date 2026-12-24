@@ -11,6 +11,7 @@
   "way.web": "im Web",
   "way.tool": "mit dem Agentenwerkzeug",
   "way.sentence": "aus der Anweisung",
+  "way.hub": "automatisch durch den Hub, für die Pull Requests des Tasks",
   "way.inherited": "weitergegeben von Task #{number}",
   "way.inherited.unknown": "weitergegeben von einer anderen Task",
   "way.inherited.key": "weitergegeben von Task {key}",

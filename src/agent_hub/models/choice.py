@@ -487,11 +487,12 @@ def _family_access(
 def _further_record(connection: Connection, org: UUID, admin: Sequence[str], kind: str) -> bool:
     """The organization `org`, or for an admin's private organization one of `admin` it is served for, holds a further
     record of `kind` that a device of `org` can run a session on (`shared_rule.takes_further`, ADR-1882); asked only
-    when `org` holds no primary one."""
-    if not shared_rule.takes_further(connection, org):
-        return False
-    return bool(shared_rule.org_further(connection, org, kind)) or bool(
-        shared_rule.admin_further(connection, org, admin, kind)
+    when `org` holds no primary one. The devices are read only once a further record was found or `admin` names an
+    organization that may hold one."""
+    if shared_rule.org_further(connection, org, kind):
+        return shared_rule.takes_further(connection, org)
+    return bool(
+        admin and shared_rule.takes_further(connection, org) and shared_rule.admin_further(connection, org, admin, kind)
     )
 
 

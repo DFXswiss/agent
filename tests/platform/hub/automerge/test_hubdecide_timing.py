@@ -8,7 +8,9 @@ an involvement and a link for every task link.
 
 Each of `CALLS` calls - every finished pull request, the pull requests of one build, and then with only 50 and with no
 finished pull request among the 50,000 open ones (the usual state, served by the partial index `core_pull_finished`,
-migration `20261222215219_core_pull_finished`) - is timed around the hub's own
+migration `20261222215219_core_pull_finished`), and with the switch `hub_self_merge` the same for the finished drafts
+(`hubdecide._FINISHED_DRAFTS`, `core_pull_finished_draft`) and the pull requests whose Review 2 follows the merge
+(`hubdecide._REVIEWED_ONCE`, `core_pull_review1_clean`) - is timed around the hub's own
 call (`hubdecide._candidates`, both statements) and asserted below 100 ms, and every hub statement of the test, the
 first cold one included, is held to 100 ms by `tests/platform/hub/statement_budget.py`; the maximum, 99th percentile and
 median
@@ -18,13 +20,13 @@ whose statements the report route's timing tests measure (`test_merge_orders_tim
 from __future__ import annotations
 
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts
+from agent_hub.automerge import hubdecide, hubfacts, selfmerge
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, SEEDED_PULLS, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -64,9 +66,36 @@ def timed(call: Any) -> list[float]:
     return durations
 
 
+def reviewed_once(
+    owner: psycopg.Connection[Any],
+    hub: Any,
+    now: datetime,
+    org: str,
+    *,
+    measured: dict[str, list[float]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 follows the merge: 12,500 pull requests with a clean Review 1 are read as well (`_REVIEWED_ONCE`)."""
+    rows = owner.execute("SELECT full_name FROM hub.core_repo WHERE org_id = %s", (org,)).fetchall()
+    named = ", ".join(f"('{name.lower()}', 'develop')" for (name,) in rows)
+    once = hubdecide._REVIEWED_ONCE.replace("('dfxswiss/agent', 'develop')", named)
+    monkeypatch.setattr(hubdecide, "_REVIEWED_ONCE", once)
+    with hub.pool.connection() as connection:
+        assert hubdecide._candidates(connection, now, None)
+        measured["every clean Review 1"] = timed(lambda: hubdecide._candidates(connection, now, None))
+    plan = owner.execute(
+        "EXPLAIN " + once.replace("{pulls}", ""),
+        {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT},
+    ).fetchall()
+    assert "core_pull_review1_clean" in "\n".join(row[0] for row in plan)
+
+
 @pytest.mark.timing
 def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     values = {"org": str(scene_.org), "wg": str(scene_.wg), "user": scene_.reader.id, "now": hub.clock()}
@@ -111,6 +140,33 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
         {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT},
     ).fetchall()
     assert "core_pull_finished" in "\n".join(row[0] for row in plan)  # the partial index, not a scan of every row
+    # the switch `hub_self_merge`: the finished drafts are read as well, 12,500 of them, then one per repository
+    monkeypatch.setattr(selfmerge, "_BOUND", [True])
+    owner.execute(
+        "UPDATE hub.core_pull SET draft = true, review2_result = 'no_defect' WHERE org_id = %s AND number %% 4 = 0",
+        (str(scene_.org),),
+    )
+    quiet(migrated_db, "hub.core_pull")
+    with hub.pool.connection() as connection:
+        hubdecide._candidates(connection, now, None)
+        measured["every finished draft"] = timed(lambda: hubdecide._candidates(connection, now, None))
+        measured["the drafts of one build"] = timed(lambda: hubdecide._candidates(connection, now, pulls))
+        for repo, number in pulls:
+            selfmerge.worked_on(connection, repo, number)
+        measured["who works on a draft"] = timed(lambda: selfmerge.worked_on(connection, *pulls[0]))
+    owner.execute(
+        "UPDATE hub.core_pull SET review2_result = 'defects' WHERE org_id = %s AND number %% 4 = 0 AND number <> 4",
+        (str(scene_.org),),
+    )
+    quiet(migrated_db, "hub.core_pull")
+    with hub.pool.connection() as connection:
+        measured["few finished drafts (50)"] = timed(lambda: hubdecide._candidates(connection, now, None))
+    plan = owner.execute(
+        "EXPLAIN " + hubdecide._FINISHED_DRAFTS.replace("{pulls}", ""),
+        {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT},
+    ).fetchall()
+    assert "core_pull_finished_draft" in "\n".join(row[0] for row in plan)
+    reviewed_once(owner, hub, now, str(scene_.org), measured=measured, monkeypatch=monkeypatch)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {

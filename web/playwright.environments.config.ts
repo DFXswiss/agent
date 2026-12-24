@@ -41,12 +41,12 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 15_000 },
   reporter: [['./e2e/fixtures/environment-reporter.ts']],
-  // as in the suite: a failed test keeps a trace of DOM snapshots and sources, never screenshots or a video
+  // text only as in the suite, and no trace: it would keep every address, header and page unredacted on the machine
   use: {
     ...devices['Desktop Chrome'],
     baseURL: run.origin,
     serviceWorkers: 'block',
-    trace: { mode: 'retain-on-failure', screenshots: false, snapshots: true, sources: true },
+    trace: 'off',
     video: 'off',
   },
   projects: [{ name: run.name }],
