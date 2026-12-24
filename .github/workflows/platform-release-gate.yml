@@ -823,15 +823,25 @@ jobs:
               repo, event = os.environ["REPO"], os.environ.get("EVENT")
               if event == "workflow_dispatch" and os.environ.get("REF") != DISPATCH_REF:
                   stop(f"a dispatch runs only on {DISPATCH_REF}, not {os.environ.get('REF')}; nothing posted")
+              broken = []
               try:
-                  judge_all(repo)
-                  expire(repo)
+                  # each step runs also after the other one broke, so a green status of neither release outlives its time
+                  for step in (judge_all, expire):
+                      try:
+                          step(repo)
+                      except Superseded:
+                          raise
+                      except Exception as error:
+                          print(f"release gate: {step.__name__} broke: {type(error).__name__}")
+                          broken.append(error)
               except Superseded as newer:
                   # a newer run judges the same state later; this run ends green, never cancelled, so no cancelled
                   # check run stays on the newest commit
                   print(f"release gate: superseded; run {newer.args[0]} judges")
                   summarize(f"Superseded: the newer run {newer.args[0]} of the release gate judges; this run posted nothing more.")
                   return
+              if broken:
+                  raise broken[0]
               # every event ends green here, the required run included (owner's choice "c" of 2026-12-16): the merge
               # into main is held by the status `release gate`, never by this run's check
               print("release gate: judged; the status release gate holds the merge")

@@ -9,10 +9,9 @@
 # job the static steps took 1.5 to 2.5 minutes before Vitest, which leaves less than the runners' spread in speed:
 # run 50208265573 on staging (2026-12-18) was about 35 % slower in every step and was cancelled at 9 minutes after
 # all 9343 tests had passed in 406 s. The Playwright suite against the real hub with the merged browser
-# coverage gate is platform-web-e2e.yml, also only by hand. On the newest staging head a person starts both through the
-# release suites (platform-release-suites.yml, ADR-1065 section 11).
-# Since the owner decision of 2026-12-22 (ADR-1998) it is also where the release head gets the web and E2E static
-# checks, the web consistency and UI tests and the release build checks that no automatic push run of platform-static
+# coverage gate is platform-web-e2e.yml, also only by hand. The results a release needs come from an ordered run of all
+# heavy suites on develop, which calls both (heavy-results.yml, ADR-2559).
+# Since the owner decision of 2026-12-22 (ADR-1998) it is also where develop gets the web and E2E static checks, the web consistency and UI tests and the release build checks that no automatic push run of platform-static
 # or platform-pr-check runs any more: `web` runs `npm ci` and `npm run build:check` (the commands of
 # `make platform-web-check`), ESLint and Prettier (`npm run lint`) and tsc (`npm run typecheck`), `vitest` every Vitest
 # file of both projects, and the third job `e2e static` the static checks of the E2E harness. That job also runs the
@@ -22,7 +21,7 @@ name: platform-web
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
+  # heavy-results.yml calls it when a person orders a run of the heavy suites (ADR-2559)
   workflow_call:
     inputs:
       commit:
@@ -37,7 +36,7 @@ permissions:
 # one run per branch: a newer manual start on the same branch cancels the older one
 concurrency:
   # the name is written out: in a called run `github.workflow` is the caller's name, which would put every suite
-  # of the release suites into the caller's group
+  # of heavy-results.yml into the caller's group
   group: platform-web-${{ github.ref }}
   cancel-in-progress: true
 
@@ -237,8 +236,8 @@ jobs:
     # The static checks of the E2E harness (e2e/platform: ESLint, Prettier, tsc, Ruff, mypy --strict), the part of
     # `make platform-static-web` that the jobs `web` and `vitest` do not cover. Only light checks run automatically
     # (owner decision of 2026-12-22, ADR-1998): a feature pull request gets them in the job `check` of
-    # platform-pr-check.yml, the release head on staging here, through the release suites, and the release gate requires
-    # this job before main (REQUIRED_JOBS of platform-release-gate.yml).
+    # platform-pr-check.yml, develop here, in an ordered run of the heavy suites, and both releases require a fresh
+    # pass of this job (its row in docs/platform/test-results.csv, ADR-2559).
     name: e2e static
     runs-on: ubuntu-latest
     permissions:

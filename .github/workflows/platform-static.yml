@@ -1,8 +1,8 @@
 # Only light checks run automatically (owner decision of 2026-12-22, ADR-1998): every run of this job, a push to
 # develop, staging or main as well as a dispatch, runs the same Python lint and types with two mypy workers and nothing
 # else. The web and E2E static checks and the web consistency and UI tests left the push run: a feature pull request
-# gets them in the job `check` of platform-pr-check.yml, the release head on staging in platform-web.yml of the release
-# suites, which the release gate requires before main (jobs `web`, `vitest` and `e2e static`).
+# gets them in the job `check` of platform-pr-check.yml, develop in platform-web.yml (jobs `web`, `vitest` and
+# `e2e static`) of an ordered run of the heavy suites, of which both releases require a fresh pass (ADR-2559).
 # Platform static gate of every push to develop, staging and main (develop and staging are the heads of the release
 # pull requests) and of every pull request whose Review 1 comment names its head:
 # ruff (lint and format) and mypy over the platform paths and the migration series without a database
@@ -22,8 +22,8 @@
 # The release pull request develop -> staging or staging -> main has no run of its own (ADR-957): its head is the tip of
 # develop or staging, whose push run checks exactly that commit, and its check run `static` lands on the commit the
 # pull request shows. A newer commit on a branch cancels a dispatched run at once (the job `platform-static` of
-# ci-cancel.yml, the same group). No label starts it; the heavy suites run only on an explicit manual start, also on
-# the newest staging head, where a person starts them through the release suites (ADR-1065 section 11). staging
+# ci-cancel.yml, the same group). No label starts it; the heavy suites run only on an explicit manual start, and no
+# release needs one on its head (ADR-2559). staging
 # and main are the branches of the STG and production environments (ADR-758).
 #
 # The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that adds
