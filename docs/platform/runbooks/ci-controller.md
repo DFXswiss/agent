@@ -654,7 +654,7 @@ Its GitHub workflows no longer hand anything over: since ADR-863 their heavy sui
 no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
 release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
 exists).
-No release needs them on its head: a person orders all suites on a commit of `develop` with `heavy-results.yml`, and the releases need fresh results ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+No release needs them on its head ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 No push, no gate and no pull request event starts them.
 The platform CI of the repository is built switched off; switching it on would run the suites on every pull request head again, which ADR-863
 leaves to an explicit start, and narrows KONZEPT E-54 for the repository: both are the owner's decision (ADR-817
