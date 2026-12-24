@@ -68,8 +68,8 @@ offers it again):
 
 - **kept** (ADR-706 section 4, amendment of 2026-12-24): a message the orchestrator cannot take is never dropped for
   it. Its offset stays unconfirmed, so Telegram holds the message and this device only its row; the chat is told once
-  that it is kept and why (`_park`, `_tell`: `texts.NOT_RUNNING`, `NOT_CONNECTED`, `NOT_APPROVED`, `FIRST_MESSAGE` with
-  the page's link, `RECONNECTING`, or `KEPT` after `MAX_HOLDS` silent passes), it is offered again every
+  that it is kept and why (`_park`, `_tell`: `texts.NOT_RUNNING`, `NOT_CONNECTED`, `NOT_APPROVED`, `FIRST_MESSAGE` or
+  `NO_CREDIT` with the page's link, `RECONNECTING`, or `KEPT` after `MAX_HOLDS` silent passes), it is offered again every
   `bridge.IDLE_S` and handed over as soon as the orchestrator can take it - also a new session of it, with the same
   event ID, so once. Messages behind it are kept in order (`_keep_behind`, `texts.KEPT`); what the bridge answers itself
   is answered meanwhile. The bounds: the message's age (`KEPT_MAX_S`, then `texts.NOT_KEPT`), `client.UPDATE_LIMIT`
@@ -403,6 +403,7 @@ OUTCOMES = {
     texts.NOT_CONNECTED: "not_connected",
     texts.NOT_APPROVED: "not_approved",
     texts.FIRST_MESSAGE: "first_message",
+    texts.NO_CREDIT: "no_credit",
     texts.RECONNECTING: "reconnecting",
     texts.KEPT: "kept",
     texts.KEPT_LAST: "kept_last",
@@ -920,8 +921,8 @@ async def send_fixed(
     (a `429`, or the pause of one, which raises before any request) - nothing was delivered, and the caller keeps the
     text for a later pass; `DROPPED` for any other failure, which is not tried again (a timeout or a server error may
     have delivered it; a `403` counts a blocked chat). Every failure is logged; a `401` raises `Revoked`. With
-    `reply_to` the text replies to that message of the chat (`client.send_message`). A text that sends the owner to the
-    page "Orchestrator" goes with its link at the address of the hub this device is enrolled at (`texts.with_page`)."""
+    `reply_to` the text replies to that message of the chat (`client.send_message`). A text that sends the owner to a
+    page goes with its link at the address of the hub this device is enrolled at (`texts.with_page`)."""
     sync = runtime(context)
     address = None if sync is None else sync.client.origin.base_url
     try:
@@ -1158,7 +1159,8 @@ async def _not_ready(
     pairing whose handover comes), or whose answer did not come, is kept with that reason in the log (a paused one is
     resumed); a pairing the hub names `active` for the row goes on to the hand-over. A revoked one
     (`runner.orchestrator` ended) gets `texts.NOT_CONNECTED`, also while the session is paused. A paused session
-    (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept meanwhile."""
+    (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept meanwhile. One
+    whose organization has no credit left gets `texts.NO_CREDIT` at once and is not resumed (`pause.no_credit`)."""
     if current.state == TERMINAL and pairing is None:
         return await _first_prompt(item, current)
     if (pairing is None or pairing.state == REGISTERED) and current.state in RESUMABLE | RUNNING:
@@ -1168,10 +1170,12 @@ async def _not_ready(
     revoked = pairing is not None and pairing.state not in orchestrator_store.RELAYING
     if revoked and current.state in RESUMABLE | RUNNING:  # only its owner connects it again; no session is woken for it
         return await _unconnected(item, texts.NOT_CONNECTED, "pairing_revoked")
-    if current.state in RESUMABLE:
+    paused = current.state in RESUMABLE
+    if paused and pause.no_credit(deliverer.env, current):  # waiting alone does not end it: the chat gets the reason
+        return await _unconnected(item, texts.NO_CREDIT, pause.REASON)
+    if paused:
         await _resume(item, deliverer)
-        return await _hold(item, reason=f"session_{current.state}")
-    if current.state not in RUNNING or pairing is None:  # starting (a running one without a row was asked above)
+    if paused or current.state not in RUNNING or pairing is None:  # or starting (one without a row was asked above)
         return await _hold(item, reason=f"session_{current.state}")
     return None
 

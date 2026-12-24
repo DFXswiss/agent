@@ -6893,7 +6893,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      (`texts.VISIT`, `texts.with_page`), `texts.RECONNECTING`, or `texts.KEPT`; logged `kept ... reason=` once per
      reason.
      The messages behind it are kept as well (`bridge._behind_kept`, `inbound._keep_behind`); what the bridge answers
-     itself is answered at once.
+     itself is answered at the next pass, within `bridge.IDLE_S`.
      Bounds: the message's age (`inbound.KEPT_MAX_S`, 23 h, by its Telegram `date`; then `texts.NOT_KEPT`, or "may not
      have arrived" after an unknown outcome) and `client.UPDATE_LIMIT` (20) messages told at a time (the last one
      `texts.KEPT_LAST`).
@@ -6911,6 +6911,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `retry` runs (`Deliverer.backoff`, as a prompt delivery backs off), and never while `billing.pause.deferred` holds
      it - its organization's credit used up or a model pause, as a prompt delivery and a wake, §10.7: it stays paused)
      and the update `held`.
+     Credit used up is told at once (`texts.NO_CREDIT`, reason `credit_exhausted`, `billing.pause.no_credit`).
      The resume carries the reason `telegram_wake` (`records.TELEGRAM_WAKE`, kept as the
      session's `resume_reason`): no prompt of the runner's queue follows it, so - as for a session woken for a
      terminal (`terminal_wake`) - the journal makes the session `idle` once its guest reports the resumed agent ready
@@ -7153,8 +7154,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
 German, in one message, without personal data.
-Only the texts that ask for a visit carry an address: they end with the link of the page "Orchestrator" at the hub's
-address (`VISIT`, `with_page`).
+Only the texts that name a page carry an address: they end with the link of that page at the hub's address (`LINKS`,
+`with_page`), the page "Orchestrator" (`VISIT`) unless named otherwise.
 What reaches the orchestrator: only text and voice messages, pictures and files the user sends, and the text of messages
 the user forwards (edited ones do not; `TEXT_ONLY`).
 Of a picture or a file (ADR-908): too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not
@@ -7163,6 +7164,7 @@ Of a message the orchestrator cannot take now (item 3): each says that it is kep
 itself, none asks to send it again.
 With the link: the orchestrator is not running (`NOT_RUNNING`), is not connected (`NOT_CONNECTED`), its connection waits
 for the owner's approval (`NOT_APPROVED`), or it waits for its first message in the web client (`FIRST_MESSAGE`).
+With the link of the page "Billing" (`/settings#billing`, no organization's ID): it is paused because the organization's credit is used up (`NO_CREDIT`).
 Without a link: it reconnects after a change of its machine (`RECONNECTING`), it cannot take the message right now
 (`KEPT`), or the same and that later messages are kept without an answer (`KEPT_LAST`).
 After 23 hours: the message was not passed on, with the link (`NOT_KEPT`).

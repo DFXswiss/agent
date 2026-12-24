@@ -420,9 +420,10 @@ The legacy
   - *What the chat is told:* once per message and reason, that it is kept and what happens next.
     Where only a visit helps (not running, not connected, approval, first message) the text names the reason and ends
     with the link of the page "Orchestrator" at the hub's address (`texts.with_page`).
+    A pause because the organization's credit is used up is told at once too (`texts.NO_CREDIT`), with the link of the page "Billing" in its form without an organization's ID.
     A short hold stays silent for `MAX_HOLDS` passes (about five minutes) and is then told "kept" (`texts.KEPT`).
     The messages behind a kept one are told "kept" once each and never overtake it; what the bridge answers itself
-    (`/status`, `/help`, a `/start`, a sticker) is answered at once.
+    (`/status`, `/help`, a `/start`, a sticker) is answered at the next pass, within 30 seconds.
     The chat of another linked account gets the reason itself with the first of its messages behind a kept one.
     A paused session whose orchestrator the user revoked is not woken for a message.
   - *The bounds:* age - 23 hours after the message's date (`inbound.KEPT_MAX_S`; Telegram drops an unconfirmed update

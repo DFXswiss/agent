@@ -1,7 +1,7 @@
 """The fixed texts of the Telegram bridge (`telegram/`): the only texts the platform itself sends to a Telegram chat.
 
 Each is English, then German, in one message; none carries personal data. The constants name the web client by its page;
-the texts that send the owner there (`VISIT`) are sent with that page's link at the hub's address (`with_page`), the
+the texts that send the owner to a page (`LINKS`) are sent with that page's link at the hub's address (`with_page`), the
 only address a text carries.
 """
 
@@ -107,6 +107,16 @@ FIRST_MESSAGE = (
 """The orchestrator's main session started without a prompt and waits in its terminal (`prompt_delivering` without a
 prompt on its way, KONZEPT E-56): its orchestrator cannot be connected before it runs, and only a prompt of the web
 client makes it run (`inbound._first_prompt`)."""
+NO_CREDIT = (
+    "Your orchestrator is paused: your organization's credit is used up. What you write here is kept for up to 23 hours"
+    ' and passed on by itself once there is credit again. The page "Billing" shows the credit.'
+    "\n\n"
+    "Dein Orchestrator ist pausiert: Das Guthaben deiner Organisation ist aufgebraucht. Was du hier schreibst, wird bis"
+    " zu 23 Stunden aufbewahrt und von selbst weitergegeben, sobald wieder Guthaben da ist. Die Seite"
+    ' "Abrechnung" zeigt das Guthaben.'
+)
+"""The orchestrator's session is paused and may not be resumed, because the credit of its organization is used up
+(`billing.pause.no_credit`): only new credit helps, so it goes with the link of the page "Billing" (`BILLING`)."""
 RECONNECTING = (
     "Your orchestrator is reconnecting after a change of its machine. Your message is kept and passed on by itself in a"
     " moment."
@@ -225,6 +235,7 @@ ALL = (
     NOT_CONNECTED,
     NOT_APPROVED,
     FIRST_MESSAGE,
+    NO_CREDIT,
     RECONNECTING,
     KEPT,
     KEPT_LAST,
@@ -248,12 +259,17 @@ VISIT = frozenset({NOT_RUNNING, NOT_CONNECTED, NOT_APPROVED, FIRST_MESSAGE, NOT_
 """The texts that send the owner to the page "Orchestrator": they go with its link on a last line of its own."""
 PAGE = "/orchestrator"
 """The path of that page at the hub's address."""
+BILLING = "/settings#billing"
+"""The address of the page "Billing" without the ID of an organization, which leads to it (`web/src/ui/settings/pages.ts`
+`formerTarget`): no ID goes to Telegram."""
+LINKS = {**dict.fromkeys(VISIT, PAGE), NO_CREDIT: BILLING}
+"""The page whose link each text carries."""
 
 
 def with_page(text: str, address: str | None) -> str:
-    """`text` as it is sent: a text of `VISIT` with the link of the page at the hub's `address` on its last line (the
+    """`text` as it is sent: a text of `LINKS` with the link of its page at the hub's `address` on its last line (the
     text alone while the device knows no address)."""
-    return f"{text}\n\n{address}{PAGE}" if text in VISIT and address is not None else text
+    return f"{text}\n\n{address}{LINKS[text]}" if text in LINKS and address is not None else text
 
 
 def fixed(text: object) -> bool:
@@ -261,4 +277,4 @@ def fixed(text: object) -> bool:
     if not isinstance(text, str):
         return False
     alone, _, link = text.rpartition("\n\n")
-    return text in ALL or (alone in VISIT and link.endswith(PAGE))
+    return text in ALL or (alone in LINKS and link.endswith(LINKS[alone]))

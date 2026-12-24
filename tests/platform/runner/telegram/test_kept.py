@@ -24,6 +24,7 @@ from .support import (
     LINKED_AT,
     MAIN,
     NEWER,
+    ORG,
     USER,
     Rig,
     age,
@@ -217,6 +218,37 @@ def test_a_paused_session_is_not_woken_for_a_revoked_orchestrator(
             assert await poll(rig) == bridge.IDLE_S
         assert (delivery.resumed, delivery.env.handed) == ([], [])
         assert rig.bot.sent == [(CHAT, page(texts.NOT_CONNECTED))]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_pause_for_missing_credit_is_told_with_its_reason_and_link(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The organization's credit is used up: the reason at once, once, with the link of the page "Billing"; the session
+    is not resumed, and the kept message wakes it once there is credit again."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        delivery.env.device_kind = "platform"
+        credit = {"exhausted": True}
+        delivery.env.desired = {"billing": {"api": 1, "active": True, "orgs": {ORG: credit}}}
+        await rig.state(MAIN, "suspended")
+        rig.bot.updates = [message(1, "still there?")]
+        for _ in range(3):
+            assert await poll(rig) == bridge.IDLE_S
+        assert (delivery.resumed, delivery.env.handed) == ([], [])
+        told = [(CHAT, page(texts.NO_CREDIT))]
+        assert rig.bot.sent == told
+        assert "reason=credit_exhausted" in rig.env.log()
+        credit["exhausted"] = False
+        await poll(rig)
+        assert delivery.resumed == [MAIN]
+        await rig.state(MAIN, "idle")
+        await poll(rig)
+        assert delivery.env.handed == [(MAIN, "still there?")]
+        assert rig.bot.sent == told
 
     run(store_dsn, monkeypatch, body)
 
