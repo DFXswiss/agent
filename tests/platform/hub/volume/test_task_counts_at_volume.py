@@ -31,6 +31,11 @@ marked, asserted the same way. No cell reads every task: the present read (a que
 the statement budget of the suite counts in every test (`tests/platform/hub/statement_budget.py`); their figures are
 in inventories M-PR2196 and V67.
 
+**Many workgroups** (Review 2 of #2239 at 7204770, finding 3): the second test spreads the seeded tasks of even number
+over new workgroups until the reader reads `kept.WORKGROUPS_MAX` (`_spread`), counts them all, then lets the scene's
+workgroup count again while its tasks are written before every step, until rounds of its catch-up ended without
+`ready` (`_catching`), and asserts the status route of the reader and of the writer through the served hub.
+
 Marked `volume`: it runs alone, by hand (`-m volume`, CONTRIBUTING "Heavy test suites"); `AGENT_HUB_COUNTS_TASKS` and
 `AGENT_HUB_COUNTS_WARM` change the scene and the cells for a shorter local run.
 """
@@ -46,11 +51,15 @@ from uuid import UUID
 import httpx
 import psycopg
 import pytest
+from psycopg import sql
 
+from agent_hub.attention.read import READABLE
+from agent_hub.db.pool import transaction
 from agent_hub.http import limits, timing
 from agent_hub.tasks import kept
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import query_cost_scene as large
 from tests.platform.hub.tasks.conftest import desk, fresh_state, published, world
 from tests.platform.hub.tasks.support import Desk
@@ -374,25 +383,33 @@ def _pinned(desk: Desk, database: HubDatabase, client: httpx.Client, monkeypatch
     return cell
 
 
-def test_the_kept_counters_answer_within_100_ms(
-    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
+def _scene(desk: Desk, database: HubDatabase, *, spread: bool = False) -> None:
+    """The scene of the module docstring; with `spread` its seeded tasks of even number moved into `_spread`'s
+    workgroups before the analyze."""
     response = desk.create(desk.scene.writer)
     assert response.status_code == 200, response.text
     source = response.json()["task"]["task_id"]
     began = time.perf_counter()
-    with psycopg.connect(migrated_db.writer_url, autocommit=True) as connection:
+    with psycopg.connect(database.writer_url, autocommit=True) as connection:
         large.seed(cast(Desk, _Seed(connection)), source, TASKS)
-    _side_tables(migrated_db, source)
-    _people(migrated_db, desk)
+    _side_tables(database, source)
+    _people(database, desk)
     print(
         f"\nscene: {TASKS} tasks of {PEOPLE} people with sessions, links and keys, {time.perf_counter() - began:.0f} s"
     )
-    quiet_whole(migrated_db)
-    with psycopg.connect(migrated_db.writer_url) as connection:
+    if spread:
+        _spread(database, desk)
+    quiet_whole(database)
+    with psycopg.connect(database.writer_url) as connection:
         version = connection.execute("SHOW server_version").fetchone()
     print(f"PostgreSQL {version[0] if version else '?'}; {os.cpu_count()} CPUs")
+
+
+def test_the_kept_counters_answer_within_100_ms(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
+    _scene(desk, migrated_db)
     steps = _timed_steps(monkeypatch)
     waits = _Waits(migrated_db).start()
     try:
@@ -434,3 +451,147 @@ def test_the_kept_counters_answer_within_100_ms(
     broken = [cell.line() for cell in found if cell.broken]
     assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)
     assert not slow_steps, f"steps of the job over {STEP_MS:.0f} ms: {slow_steps}"
+
+
+def _spread(database: HubDatabase, desk: Desk) -> list[str]:
+    """New workgroups of the organization until the reader reads `kept.WORKGROUPS_MAX` (the most the status route
+    answers), and the seeded tasks of even number moved into them, every row that names a task's workgroup with them;
+    written as the superuser with the triggers off, before the job's first pass (nothing is counted or marked yet).
+    The new workgroups."""
+    reader = desk.scene.reader.id
+    with database.admin() as admin:
+        readable = len(admin.execute(READABLE, (desk.org, reader)).fetchall())
+        made = [str(new_id()) for _ in range(kept.WORKGROUPS_MAX - readable)]
+        admin.execute("SET session_replication_role = replica")
+        with admin.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)",
+                [(wg, desk.org) for wg in made],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'read', 0)",
+                [(wg, reader) for wg in made],
+            )
+        admin.execute(
+            "UPDATE hub.task SET wg_id = (%s::uuid[])[1 + (number / 2) %% %s] WHERE number > %s AND number %% 2 = 0",
+            (made, len(made), large.FIRST_NUMBER),
+        )
+        tables = admin.execute(
+            "SELECT c.table_name FROM information_schema.columns c JOIN information_schema.columns k"
+            " ON k.table_schema = c.table_schema AND k.table_name = c.table_name AND k.column_name = 'task_id'"
+            " JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name"
+            " AND t.table_type = 'BASE TABLE' WHERE c.table_schema = 'hub' AND c.column_name = 'wg_id'"
+            " ORDER BY c.table_name"
+        ).fetchall()
+        for (table,) in tables:
+            admin.execute(
+                sql.SQL(
+                    "UPDATE hub.{} x SET wg_id = t.wg_id FROM hub.task t WHERE t.id = x.task_id"
+                    " AND x.wg_id IS DISTINCT FROM t.wg_id"
+                ).format(sql.Identifier(table))
+            )
+        admin.execute("SET session_replication_role = origin")
+        tasks = admin.execute("SELECT count(*) FROM hub.task WHERE wg_id = %s", (desk.wg,)).fetchone()
+    print(f"spread: {len(made)} new workgroups, the reader reads {readable + len(made)}; the scene's workgroup keeps")
+    print(f"  {tasks[0] if tasks else '?'} tasks; rows of {len(tables)} tables follow their tasks", flush=True)
+    return made
+
+
+CATCH_WINDOW = 2000
+"""The tasks of the scene's workgroup that `_catching` writes, in turns (its seeded tasks of odd number, the first)."""
+CATCH_WRITES = 200
+"""The tasks of that window written before every step of the job while the workgroup counts again (`_catching`)."""
+CATCH_ROUNDS = 3
+"""The catch-up rounds that ended without `ready` before the status route is measured (`_catching`)."""
+CATCH_MARKED = 2000
+"""The tasks of the scene's workgroup written once more right before the status route is measured: more marks than
+the route counts (`READ_PENDING_MAX + 1`), so its statement reads to its bound."""
+
+
+def _catching(desk: Desk, database: HubDatabase, steps: list[float], monkeypatch: Any) -> None:
+    """The scene's workgroup starts again under its next generation, as after a drift (`kept.check`), while every other
+    workgroup stays `ready`; `CATCH_WRITES` of its tasks are written before every step of the job, so its backfill
+    and catch-up go on beside a fold that always has work (the turns of `kept.step`), until `CATCH_ROUNDS` rounds of
+    its catch-up ended without `ready` (`catch_rounds`); then `CATCH_MARKED` more of its tasks are written."""
+    context = desk.hub.app.state.hub
+    with transaction(context.pool) as connection:
+        connection.execute(kept.WRITER_SQL)
+        connection.execute(
+            f"UPDATE hub.task_count_wg SET {kept._NEW_GENERATION} WHERE wg_id = %s",
+            (kept.BUILDING, context.clock(), desk.wg),
+        )
+    timed = kept.step
+    turns = iter(range(10**9))
+    first = large.FIRST_NUMBER + 1
+    window = "WHERE wg_id = %s AND number >= %s AND number < %s AND number %% 2 = 1"
+    flip = "UPDATE hub.task SET urgency = CASE urgency WHEN 'urgent' THEN 'low' ELSE 'urgent' END "
+    with psycopg.connect(database.writer_url, autocommit=True) as writer:
+
+        def step(connection: Any, now: Any, **options: Any) -> Any:
+            start = first + (next(turns) * 2 * CATCH_WRITES) % (2 * CATCH_WINDOW)
+            writer.execute(flip + window, (desk.wg, start, start + 2 * CATCH_WRITES))
+            return timed(connection, now, **options)
+
+        monkeypatch.setattr(kept, "step", step)
+        steps.clear()
+        state: list[tuple[Any, ...]] = []
+        try:
+            for _ in range(1000):
+                kept.run(context)
+                state = desk.rows("SELECT state, catch_rounds FROM hub.task_count_wg WHERE wg_id = %s", desk.wg)
+                if state[0][0] == kept.READY or state[0][1] >= CATCH_ROUNDS:
+                    break
+        finally:
+            monkeypatch.setattr(kept, "step", timed)
+        assert state, "the workgroup has no row of its counts"
+        assert state[0][0] == kept.BUILDING, f"the workgroup is no longer building: {state}"
+        assert state[0][1] >= CATCH_ROUNDS, f"fewer than {CATCH_ROUNDS} rounds of its catch-up: {state}"
+        writer.execute(flip + window, (desk.wg, first, first + 2 * CATCH_MARKED))
+    print(_steps_line(f"counting again, {CATCH_WRITES} tasks written before every step", steps), flush=True)
+
+
+def test_the_status_route_answers_within_100_ms_over_many_workgroups(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2239 at 7204770, finding 3: the status route as part 2 answers it - each workgroup's
+    `catch_rounds` among its columns - measured through the served hub for a reader of `kept.WORKGROUPS_MAX`
+    workgroups (`_spread`), while the scene's workgroup counts again and has ended `CATCH_ROUNDS` rounds of its
+    catch-up without `ready` and more of its tasks are marked than the route counts (`_catching`); and for the writer
+    of the scene's workgroups. Every request and statement within 100 ms, asserted, and the answer is that state."""
+    monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
+    _scene(desk, migrated_db, spread=True)
+    steps = _timed_steps(monkeypatch)
+    context = desk.hub.app.state.hub
+    began = time.perf_counter()
+    for _ in range(10_000):
+        kept.run(context)
+        rows = desk.rows("SELECT count(*) FILTER (WHERE state = 'ready'), count(*) FROM hub.task_count_wg")
+        if rows[0][0] == rows[0][1] >= kept.WORKGROUPS_MAX:
+            break
+    else:
+        raise AssertionError(f"the job did not count the workgroups: {rows}")
+    print(f"counted: {rows[0][1]} workgroups in {time.perf_counter() - began:.0f} s", flush=True)
+    print(_steps_line("backfill of every workgroup", steps), flush=True)
+    _catching(desk, migrated_db, steps, monkeypatch)
+    path = STATUS.replace("{org}", desk.org)
+    found: list[Cell] = []
+    with served(desk.hub, migrated_db) as origin:
+        for name, user, answered in (
+            ("status, reader of every workgroup", desk.scene.reader, kept.WORKGROUPS_MAX),
+            ("status, writer of the scene's workgroups", desk.scene.writer, None),
+        ):
+            with httpx.Client(base_url=origin, auth=user.browser.auth, timeout=60) as client:
+                answer = client.get(path).json()
+                mine = [row for row in answer["workgroups"] if row["wg_id"] == desk.wg]
+                print(f"{name}: {len(answer['workgroups'])} workgroups, marked {answer['job']['marked']}, {mine}")
+                if answered is not None:
+                    assert len(answer["workgroups"]) == answered
+                assert answer["job"]["marked"] == kept.READ_PENDING_MAX + 1
+                assert len(mine) == 1
+                assert mine[0]["state"] == kept.BUILDING
+                assert mine[0]["catch_rounds"] >= CATCH_ROUNDS
+                cell = _measure(client, path, STATUS, warm=WARM, monkeypatch=monkeypatch, name=name)
+            print(cell.line(), flush=True)
+            found.append(cell)
+    broken = [cell.line() for cell in found if cell.broken]
+    assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)
