@@ -2141,8 +2141,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, threshold
-  - Where: `src/agent_runner/github/push.py` `check`, `_workflows`, `workflows_between`, `app_widens`, `app_widens_new_ref`, `execute` (56-111, 256-262)
-  - Decides: whether a ref move by a company App asks for `workflows: write`; no base, an unanswerable compare or 300 listed files count as "yes".
+  - Where: `src/agent_runner/github/push.py` `check`, `_workflows`, `workflows_between`, `_beyond_default`, `_workflow_files`, `app_widens`, `app_widens_new_ref`, `execute` (61-179, 355-361)
+  - Decides: whether a ref move by a company App asks for `workflows: write` (a changed workflow, or one that differs from the default branch's); no base, an unanswerable compare or 300 listed files count as "yes".
   - Package: WP-27
 - ID: GB-27
   - Risk: medium
