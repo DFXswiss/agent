@@ -23,12 +23,11 @@ registration runs in one transaction:
    holds the audit lock already, and a session's transition locks the task first and audits afterwards, so waiting for
    the row closed a cycle (`_held`); a row another writer holds answers `503 unavailable` with `Retry-After: 1`
    (`agent_hub.errors.busy`), nothing is stored, and the runner sends the registration again. While the task moves
-   off a device short of room (ADR-631, no gate since ADR-1284: a release mark of one of its sessions is open, or its main session is
-   `stopping` with `device_short` and no person asked to stop it, `session.control` `stop`), the registration is
-   refused with
-   `503 unavailable` (`detail.reason` `device_short`, `Retry-After`) and nothing is stored: the runner registers it
-   again (`agent_hub.capacity.marks.refuse_operation`). After a person's stop operations are accepted. Then the checks
-   run in the order of 03-api.md section 8.3; the first that fails decides:
+   off a device short of room (ADR-631, no gate since ADR-1284: a release mark of one of its sessions is open, or its
+   main session is `stopping` with `device_short` and no person asked to stop it, `session.control` `stop`), the
+   registration is refused with `503 unavailable` (`detail.reason` `device_short`, `Retry-After`) and nothing is
+   stored: the runner registers it again (`agent_hub.capacity.marks.refuse_operation`). After a person's stop
+   operations are accepted. Then the checks run in the order of 03-api.md section 8.3; the first that fails decides:
    - H1 the session has not ended (`stopped`/`failed`) and its task is not closed - else `denied` (`rights_denied`);
    - `local_check: "rejected"` - `rejected` with the runner's error code, without H2-H6;
    - H2 the task owner (the actor) has `wg:write` on the workgroup now - else `denied` (`rights_denied`);
