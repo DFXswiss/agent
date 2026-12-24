@@ -313,6 +313,24 @@ def test_a_partial_shallow_clone_fetches_a_bounded_number_of_times(
     assert git(clone, "rev-parse", "--is-shallow-repository") == "false"
 
 
+def test_a_partial_clone_reads_a_blob_of_a_commit_it_has(repo: Path, tmp_path: Path) -> None:
+    """The clone has the commit and its tree, not the blob: a server with a bitmap index takes every file of a commit
+    the fetch names for present and leaves the blob out. A blob the server does not have stays missing history
+    (exit 2)."""
+    git(repo, "repack", "-adbq")
+    assert list((repo / ".git/objects/pack").glob("*.bitmap"))
+    clone = tmp_path / "clone"
+    subprocess.run(
+        ["git", "clone", "-q", "--filter=blob:none", "--no-checkout", "--branch=change", f"file://{repo}", str(clone)],
+        check=True,
+    )
+    wanted = git(clone, "rev-parse", f"HEAD:{GUARD.HUB_FILE}")
+    assert f"?{wanted}" in git(clone, "rev-list", "--objects", "--missing=print", "HEAD").split()
+    assert GUARD.read_blobs(clone, [wanted]) == {wanted: source(OLD)}
+    with pytest.raises(GUARD.Missing, match="not our ref"):
+        GUARD.read_blobs(clone, ["1" * 40])
+
+
 def test_a_full_clone_without_a_freeze_reads_no_raise_file(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

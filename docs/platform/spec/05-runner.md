@@ -3210,7 +3210,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   `task_modes`, `agent_hub.coordinator.turns`, ADR-1417 addendum of 2026-12-21): the end of an operation the hub names
   in `quiet_operations`, and with `wake_on_stopped_child` false the end of a child the session stopped itself; such a
   pending answer names no `wake` either.
-  A task whose hand-back no job of the hub continues gets no turn rules (ADR-1417 addendum "The hand-back").
+  A task for which the machine drives no open pull request with a change gets no turn rules (ADR-1417 addenda "The hand-back" and "An early stop no job continues").
   A session so waits for a subagent or a pending
   operation by ending its turn instead of asking again; `get_operation` and `get_subagent_result` wait 30 s when the
   call gives no `wait_seconds`.
