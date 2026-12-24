@@ -5255,7 +5255,7 @@ Pipeline for every `request_operation`:
     A hub out of reach, `429` or `5xx` fails the read `hub_unreachable` (retried); another refusal or an answer outside the contract fails it `upstream_error`.
 - Type: `github.create_branch`
   - Steps: `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`;
-    with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2)
+    with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch or holds a file there that differs from the default branch's (`push.app_widens_new_ref`, ADR-681 §2)
 - Type: `github.commit`
   - Steps: uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent}?recursive=1`;
     blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`;
@@ -5266,7 +5266,7 @@ Pipeline for every `request_operation`:
   - The parent's tree is the one the entries of that listing make: asked with a commit, GitHub's trees API lists its root tree and names the commit in the answer's `sha` (ADR-2032).
 - Type: `github.push`
   - Steps: check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48);
-    with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2)
+    with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` or the commit holds a file there that differs from the default branch's (`push.workflows_between`, ADR-681 §2)
 - Type: `github.merge_base` (KOR-48, ADR-084 §4)
   - Steps: pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository or on the task's own branch of its identity's fork, whose writes go to that fork) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest;
     `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/trees/{commit}?recursive=1` each, ADR-2032) → `merge3.merge_entries` → contents from the base's, then the head's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest,

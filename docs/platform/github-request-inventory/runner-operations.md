@@ -634,7 +634,7 @@ Every write of this part, with the reads it does before and after itself:
 - R-076, create a branch: before R-075, [R-077, R-078]; after R-089 only on a retry that finds the branch.
 - R-086, R-087, R-088, the blobs, the tree and the commit: before R-083, R-085; after none that is counted (note 12).
 - R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit that R-090 did not list (none after a move of up to 250 commits).
-- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-103, R-104, [R-096], R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
+- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-103, R-104, [R-096], R-089, [R-077, R-078]; after [R-089 to settle] and R-092 per commit.
   - Before them also [R-086] and R-087 per commit, and for an App the recovery's R-089 before [R-096].
 - R-105, a hidden blob: before R-099 to R-104; after none.
 - R-124, re-run: before R-011, R-118, R-123, R-118; after none.

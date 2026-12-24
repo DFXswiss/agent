@@ -360,8 +360,8 @@ def may_write(granted: Mapping[str, Any]) -> bool:
 @dataclass(frozen=True)
 class Scope:
     """What the running operation needs of an App client: its type, its repository (`owner/name`), the permissions a
-    ref move that brings a change below `.github/workflows/` widens it by (`workflows`, `widened`) and what its
-    parameters and the running block add to read (`reads_of`, `READING`)."""
+    ref move that brings a change below `.github/workflows/`, or differs there from the default branch, widens it by
+    (`workflows`, `widened`) and what its parameters and the running block add to read (`reads_of`, `READING`)."""
 
     type: str | None
     repo: str | None
@@ -443,7 +443,7 @@ def reading(*names: str) -> Iterator[None]:
 @contextmanager
 def widened(*names: str) -> Iterator[None]:
     """Widen the scope of the clients opened in the block by `write` permissions (`workflows` for a ref move that
-    brings a change below `.github/workflows/`, module docstring)."""
+    brings a change below `.github/workflows/` or differs there from the default branch, module docstring)."""
     token = EXTRA.set(EXTRA.get() | frozenset(names))
     try:
         yield

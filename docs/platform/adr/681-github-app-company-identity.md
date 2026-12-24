@@ -292,6 +292,6 @@ GitHub names the rule in its description of `POST /repos/{owner}/{repo}/releases
 
 `push.workflows_between` therefore also compares the two lists of `.github/workflows` (`GET /repos/{repo}/contents/.github/workflows` at the new tip and at the default branch) when the move itself brings no change there.
 It holds for `github.push`, `github.create_branch` and the forced move of `github.rebase`.
-A file only the default branch holds asks for nothing, as in GitHub's rule.
+A file only the default branch holds asks for nothing, as GitHub's description says; that case was not tried against GitHub.
 Every other ref move keeps its token without `workflows`.
 The App and its installation do not change: the installation grants `workflows` already.
