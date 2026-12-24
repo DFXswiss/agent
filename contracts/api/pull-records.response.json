@@ -37,26 +37,28 @@
   },
   "anyOf": [
     {
+      "type": "object",
+      "description": "pull and head_records together; each field is checked by the properties above",
+      "properties": {
+        "records": {},
+        "next": {},
+        "pull": {},
+        "head_records": {}
+      },
       "required": [
         "pull",
         "head_records"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
-      "not": {
-        "anyOf": [
-          {
-            "required": [
-              "pull"
-            ]
-          },
-          {
-            "required": [
-              "head_records"
-            ]
-          }
-        ]
-      }
+      "type": "object",
+      "description": "neither pull nor head_records",
+      "properties": {
+        "records": {},
+        "next": {}
+      },
+      "additionalProperties": false
     }
   ],
   "required": [

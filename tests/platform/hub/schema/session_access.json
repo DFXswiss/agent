@@ -12,7 +12,7 @@
     ["placed_at", "timestamp with time zone"]
   ],
   "indexes": [
-    "(key) WHERE ((key IS NOT NULL) AND applied)",
+    "(key, COALESCE(placed_at, decided_at)) WHERE ((key IS NOT NULL) AND applied)",
     "(session_id) WHERE (kind IS NULL)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
@@ -24,7 +24,8 @@
     ],
     "indexes": [
       "ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an",
-      "organization by time"
+      "organization by time; the placements by subscription and time since migration",
+      "20261224094832_session_access_placed (ADR-1191: a decision counts those since a reading)"
     ]
   }
 }
