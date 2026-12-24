@@ -413,10 +413,12 @@ FINDINGS: LiteralString = (
     " LIMIT %s"
 )
 TODOS_OF_TASK: LiteralString = (
-    "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE task_id = %s AND org_id = %s AND position > %s"
-    " ORDER BY position LIMIT %s"
+    "SELECT " + TODO_COLUMNS + ", (SELECT r.run FROM hub.pull_record r WHERE r.id = t.record_id)"
+    " FROM hub.task_todo_item t WHERE t.task_id = %s AND t.org_id = %s AND t.position > %s"
+    " ORDER BY t.position LIMIT %s"
 )
-"""A page of a task's to-dos by position (`task_todo_item_position`)."""
+"""A page of a task's to-dos by position (`task_todo_item_position`), each with the run of the review record it came
+from (`Todo.run`): one probe of the primary key `pull_record_pkey` per to-do with a record, null without one."""
 TODOS_OF_PULL: LiteralString = (
     "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE repo_id = %(repo)s AND number = %(number)s"
     " AND org_id = %(org)s ORDER BY id DESC LIMIT %(limit)s"
@@ -716,6 +718,9 @@ class Todo:
     text_event: UUID | None = None
     """The event `task.todo` the creation stored as the text of a to-do of origin `order` (`text_event_id`), else
     None."""
+    run: int | None = None
+    """The run of the review record the to-do came from, read only by a page of the task (`TODOS_OF_TASK`), else None;
+    not part of `api`: the route of the task's list names it by record (`operations.listed`, `review_runs`)."""
 
     def api(self) -> dict[str, Any]:
         """The to-do in an answer of the Agent API; the route names `repo` and `done.repo` by `owner/name` (the pull
@@ -1667,8 +1672,9 @@ def review_recorded_outside(connection: Any, pull: UUID, head: str, run: int) ->
 
 
 def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0) -> Page:
-    """A page of the to-dos of a task of the organization by position; `after` is the `next` of the page before (a
-    position). A task of another organization is an empty page, read by its key alone."""
+    """A page of the to-dos of a task of the organization by position, each with the run of its review record
+    (`Todo.run`); `after` is the `next` of the page before (a position). A task of another organization is an empty
+    page, read by its key alone."""
     if not _owns(connection, TASK_ORG, task, org):
         return Page([])
     rows = connection.execute(TODOS_OF_TASK, (task, org, after, lists.PAGE + 1)).fetchall()
