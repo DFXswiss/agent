@@ -5995,7 +5995,7 @@ JSON bodies except tar streams.
   - Request → Response: `{upstream_base_url,auth_header,auth_value,extra_headers:{…},provider_allowlist?:[…],wire?}` → `{}`; memory only, replaced on refresh; a model request that finds no credential is held until the next provisioning (`05-runner.md` §10.2).
     `wire` (`openai-responses`) names the program wire of the second agent program's direct form, which only that program's route forwards (`05-runner.md` §10.2b)
 - Endpoint: `POST /v1/sessions/{id}/prompts`
-  - Request → Response: `{prompt_id,text,speaker?,first?,turn?,again?}` → `{state:"registered"}`; `speaker`: the sender line (ADR-083 §1), returned with the acceptance as hook context; delivery result via journal (`session.state` with `prompt_accepted`/`prompt_refused`).
+  - Request → Response: `{prompt_id,text,speaker?,first?,turn?,again?,attempt?}` → `{state:"registered"}`; `speaker`: the sender line (ADR-083 §1), returned with the acceptance as hook context; delivery result via journal (`session.state` with `prompt_accepted`/`prompt_refused`).
     `first` true (ADR-1088 §6, guest change `ADR-1088-first`): queued behind the prompt in delivery and ahead of the other waiting ones; an older guest answers `400 request_invalid`
     `turn` (ADR-2194, guest change `WORK-THROUGH-HANDOVER`): the number of the turn the continuation answers.
     The guest registers it only while its count of the session's accepted prompts equals it, else `409 state_conflict`; the count starts at the start's `accepted_turns`.
@@ -6005,8 +6005,10 @@ JSON bodies except tar streams.
     Until then, also after a resume on another VM, it sends the registration again without `again`, which the guest takes as at the hand-over (Review 2 of #2335 at 4872965, finding 2).
     Such a registration without `again` creates the continuation anew in two cases only, the first when the guest refused it at the same turn and the runner has not read that refusal yet.
     The second is when it goes to the guest of another VM than the one whose guest took it, whether the runner stored that guest's answer or not.
-    If the runner then settles that refusal `held` before the guest accepts the prompt created anew, the hub is told `held` for a continuation that ran at its turn: never one after a newer turn, never one that runs twice.
-    After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there.
+    `attempt` (the same change, a UUID, only with `turn`, else `400 request_invalid`): the runner's identity of this registration; the row keeps the one of the newest registration it took and names it as `attempt` in its `prompt_accepted` and `prompt_refused`.
+    The runner sends a new one with every registration that may create the row and the bound one with `again`, and a refusal settles the continuation `held` only when it names the bound one or none (Review 2 of #2335 at 25f020d, finding 3).
+    So the refusal of an earlier registration that the runner reads after the row was created anew settles nothing.
+    After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there; its effects outside the VM can then happen twice (no at-most-once guarantee, ADR-2194).
 - Endpoint: `POST /v1/sessions/{id}/control`
   - Request → Response: `{action:"interrupt"|"stop"|"suspend"|"end_turn"|"purge",task_id?}` → `{}`; `end_turn` (CHECKPOINT-CAUSE): a `working` session whose Stop hook never came ends its turn (journal `idle`, no key into the pane) only when it waits for input - its conversation ends with a final answer and was quiet for a minute, the pane shows an input box and no running turn -,
     else `409 state_conflict`; an older guest answers `400 request_invalid` (the runner asks only a guest that has it).
@@ -6111,7 +6113,7 @@ JSON bodies except tar streams.
 ### 7.2 Journal record bodies (`kind` → `body`)
 
 - Kind: `session.state`
-  - Body: `{state,reason?,claude_session_id?,at}` incl. `prompt_accepted {prompt_id}`, `prompt_refused {prompt_id,reason}`, `sandbox_ready {question_rule?}` of a main session (the question rule of the start it accepts, null for none; #2310, guest change `WORK-THROUGH-ACCEPTED`) and `question_attempt` (the runner's attempt of that start; #2335, guest change `WORK-THROUGH-HANDOVER`)
+  - Body: `{state,reason?,claude_session_id?,at}` incl. `prompt_accepted {prompt_id,attempt?}`, `prompt_refused {prompt_id,reason,attempt?}` (`attempt`: the runner's attempt of the newest registration with `turn` the row took; #2335, guest change `WORK-THROUGH-HANDOVER`), `sandbox_ready {question_rule?}` of a main session (the question rule of the start it accepts, null for none; #2310, guest change `WORK-THROUGH-ACCEPTED`) and `question_attempt` (the runner's attempt of that start; #2335, guest change `WORK-THROUGH-HANDOVER`)
 - Kind: `session.output`
   - Body: `{message_id,role:"assistant",text,turn,stop_reason?}` (from the transcript)
 - Kind: `session.tool`

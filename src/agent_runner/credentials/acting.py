@@ -272,17 +272,23 @@ async def prompt_accepted(
     )
 
 
-async def prompt_refused(conn: AsyncConnection[Any], session_id: str, prompt_id: str) -> None:
+async def prompt_refused(
+    conn: AsyncConnection[Any], session_id: str, prompt_id: str, attempt: str | None = None
+) -> None:
     """The guest refused a prompt of the session (`session.state prompt_refused`, any reason): a prompt the runner wrote
     for it and not accepted is marked refused (`runner.platform_prompt.refused_at`, migration
     `20261223213040_platform_prompt_refused`), so the hand-over of an early stop's continuation is settled `held`
-    (`agent_runner.notices.delivery.settled`, #2335). An ID that is no UUID names no such prompt."""
-    if not _UUID_RE.fullmatch(prompt_id):
+    (`agent_runner.notices.delivery.settled`, #2335). `attempt`: the identity of the registration the guest refused
+    (guest change `WORK-THROUGH-HANDOVER`); while the continuation is bound with another one
+    (`platform_prompt.notice_attempt`), the refusal is of an earlier attempt and marks nothing, so it never settles a
+    registration the guest created anew after it (Review 2 of #2335 at 25f020d, finding 3). A refusal that names none,
+    and one of a prompt bound with none, marks it as before. An ID that is no UUID names no such prompt or attempt."""
+    if not _UUID_RE.fullmatch(prompt_id) or (attempt is not None and not _UUID_RE.fullmatch(attempt)):
         return
     await conn.execute(
         "UPDATE runner.platform_prompt SET refused_at = now() WHERE prompt_id = %s AND session_id = %s"
-        " AND accepted_at IS NULL",
-        (prompt_id, session_id),
+        " AND accepted_at IS NULL AND (%s::uuid IS NULL OR notice_attempt IS NULL OR notice_attempt = %s::uuid)",
+        (prompt_id, session_id, attempt, attempt),
     )
 
 

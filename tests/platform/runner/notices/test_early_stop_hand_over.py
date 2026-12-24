@@ -301,7 +301,8 @@ class Counting(Env):
     of accepted prompts - here the runner's journal, `records.turn_of` - is that turn (`agent_guest.prompts`).
     `before` runs inside the registration call, before the guest decides: the journal advanced after `still()`.
     `counted` False: the session holds no count (an older runner started it), so every registration with `turn` is
-    refused. `agains` records the mark of each registration (`again`)."""
+    refused. `agains` records the mark of each registration (`again`), `attempts` the identity of its attempt
+    (`attempt`, Review 2 of #2335 at 25f020d, finding 3)."""
 
     def __init__(
         self,
@@ -315,6 +316,7 @@ class Counting(Env):
         self.counted = counted
         self.turns: list[int | None] = []
         self.agains: list[bool] = []
+        self.attempts: list[str | None] = []
 
     async def client(self, _row: Any) -> Any:
         env = self
@@ -335,11 +337,13 @@ class Counting(Env):
                 *,
                 turn: int | None = None,
                 again: bool = False,
+                attempt: str | None = None,
             ) -> None:
                 if env.before is not None:
                     await env.before()
                 env.turns.append(turn)
                 env.agains.append(again)
+                env.attempts.append(attempt)
                 async with env.pool.connection() as conn:
                     counted = await records.turn_of(conn, session_id)
                 if turn is not None and (not env.counted or counted != turn):
@@ -409,13 +413,16 @@ def test_a_continuation_registered_with_its_turn_is_settled_by_the_acceptance(
     _run(store_dsn, body)
 
 
-async def _refused(pool: AsyncConnectionPool[Any], prompt_id: str, reason: str) -> None:
+async def _refused(pool: AsyncConnectionPool[Any], prompt_id: str, reason: str, attempt: str | None = None) -> None:
     """The guest refused `prompt_id`: the journal hands its `prompt_refused` to the state observers, among them the
-    one of the credentials area (`credentials.session_state`), in the page's transaction."""
+    one of the credentials area (`credentials.session_state`), in the page's transaction; `attempt` the registration
+    it names (a guest of `WORK-THROUGH-HANDOVER`)."""
     async with pool.connection() as conn, conn.transaction():
         found = await records.get(conn, MAIN)
         assert found is not None
         body = {"state": "prompt_refused", "prompt_id": prompt_id, "reason": reason, "at": AT}
+        if attempt is not None:
+            body["attempt"] = attempt
         await credentials_state.observe(None, conn, found, body)
 
 
@@ -545,6 +552,8 @@ def test_again_registers_an_undecided_continuation_with_its_turn(store_dsn: str,
         await delivery.again(_context(), NOTICE)
         assert (env.turns, env.prompts) == ([TURN, TURN], [(MAIN, PROMPT, TEXT)] * 2)
         assert env.agains == [False, True]
+        # marked `again` it creates nothing, so it carries the attempt the hand-over bound (Review 2 at 25f020d)
+        assert env.attempts[0] is not None and env.attempts == [env.attempts[0]] * 2
 
     _run(store_dsn, body)
 
@@ -1329,17 +1338,120 @@ def test_a_refused_continuation_the_hub_lists_again_is_handed_over_anew_and_take
     _run(store_dsn, body)
 
 
+class LostOnce(Counting):
+    """The guest takes every registration, but its answer to the first one is lost: the runner sees it unreachable that
+    once."""
+
+    async def client(self, row: Any) -> Any:
+        guest = await super().client(row)
+        taken = guest.register_prompt
+        env = self
+
+        async def register_prompt(*args: Any, **kwargs: Any) -> None:
+            await taken(*args, **kwargs)
+            if len(env.turns) == 1:
+                raise GuestUnreachable("prompts")
+
+        guest.register_prompt = register_prompt
+        return guest
+
+
+async def _attempt(pool: AsyncConnectionPool[Any]) -> str | None:
+    """The identity of the attempt bound with the continuation (`notice_attempt`), None while none is."""
+    async with pool.connection() as conn:
+        query = "SELECT notice_attempt::text FROM runner.platform_prompt WHERE prompt_id = %s"
+        row = await (await conn.execute(query, (PROMPT,))).fetchone()
+    assert row is not None
+    return None if row[0] is None else str(row[0])
+
+
+async def _accepted_record(pool: AsyncConnectionPool[Any], prompt_id: str, attempt: str) -> None:
+    """The guest accepted `prompt_id` and its record names the attempt it took: the journal hands its
+    `prompt_accepted` to the state observers (`credentials.session_state`) and counts the turn, in the page's
+    transaction (`sessions.journal`)."""
+    async with pool.connection() as conn, conn.transaction():
+        found = await records.get(conn, MAIN)
+        assert found is not None
+        body = {"state": "prompt_accepted", "prompt_id": prompt_id, "attempt": attempt, "at": AT}
+        await credentials_state.observe(None, conn, found, body)
+        await records.turn_began(conn, MAIN)
+        await records.update(conn, MAIN, state="working")
+
+
+@pytest.mark.usefixtures("newer")
+def test_the_refusal_of_an_earlier_attempt_never_settles_the_registration_the_guest_created_anew(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """Review 2 of #2335 at 25f020d, finding 3, through `run_once` and the state observer: the first registration
+    reaches the guest and its answer is lost. The guest refuses the delivery at the same turn and removes the row;
+    before the runner reads that refusal, the next fetch registers the continuation once more without the mark and
+    with a new attempt, and the guest creates it anew. The refusal the runner reads then names the first attempt and
+    settles nothing; the registration after it is marked `again` with the bound attempt, and the acceptance of the row
+    created anew is reported `delivered`, never `held`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = LostOnce(pool)
+        rig(Locking(env))
+        found = hub([[LISTED]] * 4, [{"state": "delivered"}])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1  # the hand-over: taken by the guest, its answer lost
+        first = env.attempts[0]
+        assert (env.agains, await _confirmed(pool), await _attempt(pool)) == ([False], None, first)
+        assert await delivery.run_once(ctx) == 1  # once more, unmarked: the guest creates the row anew
+        second = env.attempts[1]
+        assert first is not None and second is not None and first != second
+        assert (env.agains, await _confirmed(pool), await _attempt(pool)) == ([False, False], VM, second)
+        await _refused(pool, PROMPT, "delivery_failed", first)  # the guest's first refusal, read only now
+        assert (await _refused_at(pool), await delivery.settled(ctx, NOTICE)) == (False, None)
+        assert await delivery.run_once(ctx) == 1  # still undecided: registered again, marked, with the bound attempt
+        assert (env.agains, env.attempts[2], found.reports) == ([False, False, True], second, [])
+        await _accepted_record(pool, PROMPT, second)
+        assert await delivery.run_once(ctx) == 1
+        assert (found.reports, await delivery.bound(ctx)) == ([REPORT], {})
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("named", ["bound", "none", "earlier"])
+@pytest.mark.usefixtures("newer")
+def test_only_a_refusal_that_names_the_bound_attempt_or_none_settles_it_held(
+    store_dsn: str, rig: Any, named: str
+) -> None:
+    """Review 2 of #2335 at 25f020d, finding 3 (`acting.prompt_refused`): the hand-over binds the identity of its
+    attempt and sends it with the registration. A refusal that names it, or names none (a guest before the change),
+    settles the continuation `held`; one that names another attempt marks nothing and leaves it undecided."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
+        bound = env.attempts[0]
+        assert bound is not None and await _attempt(pool) == bound
+        attempt = {"bound": bound, "none": None, "earlier": BOUND_ATTEMPT}[named]
+        await _refused(pool, PROMPT, "delivery_failed", attempt)
+        expected = None if named == "earlier" else delivery.HELD
+        settled = await delivery.settled(_context(), NOTICE)
+        assert (await _refused_at(pool), settled) == (expected is not None, expected)
+
+    _run(store_dsn, body)
+
+
 KEY2 = "0193000c-0000-7000-8000-0000000000e4"
 PROMPT2 = "0193000c-0000-7000-8000-0000000000e5"
 """A second continuation of the same session, its platform prompt stored after `PROMPT`'s."""
+BOUND_ATTEMPT = "0193000c-0000-7000-8000-0000000000e6"
+"""The identity of the attempt `_bind` binds with a continuation (`delivery._BIND`)."""
 
 
 async def _bind(pool: AsyncConnectionPool[Any], notice_id: str, prompt_id: str, turn: int) -> None:
-    """A continuation handed with its turn and bound to its notice in the runner's store (`delivery.hand`, `_BIND`)."""
+    """A continuation handed with its turn and bound to its notice in the runner's store (`delivery.hand`, `_BIND`),
+    with the identity of its attempt (`BOUND_ATTEMPT`)."""
     async with pool.connection() as conn:
         cause = delivery.CAUSES["early_stop"]
         await acting.continuation(conn, session_id=MAIN, prompt_id=prompt_id, actor_id=None, cause=cause)
-        await conn.execute(delivery._BIND, (notice_id, [notice_id], turn, prompt_id, MAIN))
+        await conn.execute(delivery._BIND, (notice_id, [notice_id], turn, BOUND_ATTEMPT, prompt_id, MAIN))
 
 
 def _report(notice_id: str, outcome: str) -> dict[str, Any]:

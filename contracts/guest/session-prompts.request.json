@@ -26,6 +26,10 @@
     "again": {
       "description": "#2335 (contracts/changes/WORK-THROUGH-HANDOVER.md): true marks the runner's registration again of a continuation it already handed, only with turn (else 400 request_invalid); it creates nothing and queues the delivery again only while the unused row of exactly this prompt_id still holds that turn at the guest's count, else 409 state_conflict (refused, withdrawn, accepted or passed); absent or false: a registration as before. The runner marks it only once the guest of the session's current VM answered an earlier registration of the continuation with 2xx; until then, also after a resume on another VM, it registers it again unmarked, with its turn",
       "type": "boolean"
+    },
+    "attempt": {
+      "description": "#2335 (contracts/changes/WORK-THROUGH-HANDOVER.md, Review 2 of #2335 at 25f020d finding 3): the runner's identity of this registration of a continuation, only with turn (else 400 request_invalid); the guest keeps the one of the newest registration the row took and names it as attempt in the prompt_accepted and prompt_refused records of that row. The runner sends a new one with every registration that may create the row and the bound one with again; it lets a refusal settle the continuation only when it names the bound one",
+      "$ref": "../common.json#/$defs/uuid"
     }
   },
   "required": [

@@ -102,7 +102,7 @@ from agent_guest import sessions, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.journal import JournalError
-from agent_guest.prompts import holds_turn, prompt_digest, withdraw, withdraw_stale
+from agent_guest.prompts import attempt_of, holds_turn, prompt_digest, prompt_record, withdraw, withdraw_stale
 from agent_guest.state import Session
 
 TYPED_MAX = 200
@@ -539,8 +539,9 @@ class Delivery:
         at = iso_ms(self.context.journal.clock.now())
         with self.context.journal.transaction() as db:
             held = holds_turn(db, session_id, prompt_id)
+            attempt = attempt_of(db, session_id, prompt_id)  # named in its refusal (`prompts`, #2335)
             if withdraw(db, session_id, prompt_id) and held:
-                body = {"state": "prompt_refused", "prompt_id": prompt_id, "reason": "delivery_failed", "at": at}
+                body = prompt_record("prompt_refused", prompt_id, at, attempt, "delivery_failed")
                 self.context.journal.insert(db, "session.state", body, session_id)
 
     def _settle(self, session_id: str) -> bool:
@@ -704,11 +705,12 @@ class Delivery:
                 "SELECT sha256 FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
                 (session_id, prompt_id),
             ).fetchone()
+            attempt = attempt_of(db, session_id, prompt_id)  # named in its refusal (`prompts`, #2335)
             if row is None or not withdraw(db, session_id, prompt_id):
                 return
             with self._lock:
                 self._withdrawn[(session_id, str(row[0]))] = now + WITHDRAWN_SECONDS
-            body = {"state": "prompt_refused", "prompt_id": prompt_id, "reason": "delivery_failed", "at": at}
+            body = prompt_record("prompt_refused", prompt_id, at, attempt, "delivery_failed")
             self.context.journal.insert(db, "session.state", body, session_id)
 
     # -- interrupt ----------------------------------------------------------------------------------------------

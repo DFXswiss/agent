@@ -364,15 +364,19 @@ async def register(
     line: str | None,
     turn: int | None = None,
     again: bool = False,
+    attempt: str | None = None,
 ) -> None:
     """`POST /v1/sessions/{id}/prompts` with the sender line (a platform line with `IMITATION` when the text holds a
     look-alike, `platform_line`); once more without it for an older guest. `turn` (#2335) only for a guest that knows
-    it (`guest_features.CONTINUATION_TURN`), which knows the sender line as well; `again` only with `turn`."""
+    it (`guest_features.CONTINUATION_TURN`), which knows the sender line as well; `again` and `attempt` only with
+    `turn`."""
     if line is not None and line.startswith(PLATFORM):
         line = platform_line(line, text)
     bound: dict[str, Any] = {} if turn is None else {"turn": turn}
     if again:
         bound["again"] = True
+    if turn is not None and attempt is not None:
+        bound["attempt"] = attempt
     try:
         await guest.register_prompt(session_id, prompt_id, text, line, **bound)
     except GuestRefused as refused:

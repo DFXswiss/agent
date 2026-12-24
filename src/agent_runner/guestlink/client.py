@@ -311,11 +311,13 @@ class GuestClient:
         first: bool = False,
         turn: int | None = None,
         again: bool = False,
+        attempt: str | None = None,
     ) -> dict[str, Any]:
         """`first`: the hub's priority-1 order (ADR-1088 section 6), queued ahead of the waiting prompts; a guest
         without it refuses the field (`400 request_invalid`). `turn`: the turn the hub's continuation of an early stop
         answers (#2335), only for a guest of `guest_features.CONTINUATION_TURN`. `again`: the registration again of
-        that continuation, with `turn`, only for a guest of `guest_features.CONTINUATION_AGAIN`."""
+        that continuation, with `turn`, only for a guest of `guest_features.CONTINUATION_AGAIN`. `attempt`: the
+        identity of this registration of that continuation, with `turn` (Review 2 of #2335 at 25f020d, finding 3)."""
         path = f"/v1/sessions/{_segment(session_id, 'prompts')}/prompts"
         body: dict[str, Any] = {"prompt_id": prompt_id, "text": text}
         if speaker is not None:
@@ -326,6 +328,8 @@ class GuestClient:
             body["turn"] = turn
         if again:
             body["again"] = True
+        if attempt is not None:
+            body["attempt"] = attempt
         return await self._json("prompts", "POST", path, json=body)
 
     async def control(self, session_id: str, action: str, *, task_id: str | None = None) -> None:

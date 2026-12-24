@@ -21,7 +21,12 @@
 -- binding): only a registration the guest of the session's current VM confirmed is registered again marked `again`;
 -- an unconfirmed one, or one a guest of another VM confirmed before the session moved (a resume on another VM,
 -- `prompts.resume`), again as at the hand-over, so a registration that never reached the current guest is not lost
--- (Review 2 of #2335 at 4872965, finding 2; Review 1 of #2335 at 50aa2f6, finding 1). The partial index
+-- (Review 2 of #2335 at 4872965, finding 2; Review 1 of #2335 at 50aa2f6, finding 1). `notice_attempt`: the runner's
+-- identity of the newest registration it sends of the bound continuation, written before it is sent - a new one by
+-- the hand-over and by a registration once more without the mark, the same one by a registration marked `again` -
+-- and named by the guest in its refusal; only a refusal that names it, or names none, marks `refused_at`, so the
+-- refusal of an earlier registration never settles one the guest created anew (Review 2 of #2335 at 25f020d,
+-- finding 3); cleared with the binding. The partial index
 -- `platform_prompt_notice` holds only bound rows, so the daemon's read of them (`agent_runner.notices.delivery.bound`,
 -- the oldest first, bounded) stays small. The columns hold IDs, a count and a time, no content; the task wipe removes
 -- the row with the session. Additive: older code ignores them.
@@ -31,4 +36,5 @@ ALTER TABLE runner.platform_prompt ADD COLUMN notice_covers uuid[];
 ALTER TABLE runner.platform_prompt ADD COLUMN notice_turn integer;
 ALTER TABLE runner.platform_prompt ADD COLUMN notice_not_before timestamptz;
 ALTER TABLE runner.platform_prompt ADD COLUMN notice_registered_vm text;
+ALTER TABLE runner.platform_prompt ADD COLUMN notice_attempt uuid;
 CREATE INDEX platform_prompt_notice ON runner.platform_prompt (created_at, prompt_id) WHERE notice_id IS NOT NULL;

@@ -373,13 +373,14 @@ TABLES = {
         "hold_until",
         # 20261223213040_platform_prompt_refused (#2335): the guest refused the prompt; the notice an early stop's
         # continuation answers, bound until the hub took its outcome, the hub's time of a refused report, and the
-        # guest's confirmation of the registration
+        # guest's confirmation of the registration and the identity of its newest attempt (Review 2 at 25f020d)
         "refused_at",
         "notice_id",
         "notice_covers",
         "notice_turn",
         "notice_not_before",
         "notice_registered_vm",
+        "notice_attempt",
     ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [

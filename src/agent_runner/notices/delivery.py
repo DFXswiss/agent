@@ -8,6 +8,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_runner.crypto.ids import uuid7
 from agent_runner.github import events
 from agent_runner.modes import drivers
 from agent_runner.prompts import speaker
@@ -252,7 +253,9 @@ async def hand(context: Any, notice: Notice) -> str:
     A guest of `guest_features.CONTINUATION_TURN` gets the turn with the registration (#2335, Review 2 of #2310 finding
     1): it takes the registration only while its count of accepted prompts is that turn and accepts the prompt only
     while it still is, else withdraws it; the hand-over is then `REGISTERED` and its outcome `settled` by the
-    acceptance. Before the registration is sent the notice is bound to the continuation's platform prompt (`_BIND`), so
+    acceptance. The registration also carries a new identity of this attempt (`attempt`), bound with it and named by
+    the guest in its refusal (`credentials.acting.prompt_refused`). Before the registration is sent the notice is bound
+    to the continuation's platform prompt (`_BIND`), so
     an answer of the guest that is lost counts as `REGISTERED` too, and the binding survives a restart of the daemon
     (`bound`); a refusal of the guest removes it again (`unbind`) and is `held`. A `2xx` answer of the guest is kept
     with the binding with the VM that gave it (`_REGISTERED`, `notice_registered_vm`), which decides how `again`
@@ -269,20 +272,21 @@ async def hand(context: Any, notice: Notice) -> str:
         answered: int = notice.turn
         if not await at_turn(context, notice.session_id, answered):
             return HELD
+        attempt = str(uuid7())  # this registration's identity, bound before it is sent (`_BIND`, `again`)
 
         async def still() -> bool:
             return await at_turn(context, notice.session_id, answered)
 
         async def bind(conn: Any, _vm_id: str) -> bool:
             covers = list(notice.covers)
-            await conn.execute(_BIND, (notice.id, covers, answered, notice.prompt_id, notice.session_id))
+            await conn.execute(_BIND, (notice.id, covers, answered, attempt, notice.prompt_id, notice.session_id))
             carried.append(True)
             return True
 
         async def registered(conn: Any, vm_id: str) -> None:
             await conn.execute(_REGISTERED, (vm_id, notice.prompt_id, notice.id))
 
-        extra.update(still=still, turn=answered, bind=bind, registered=registered)
+        extra.update(still=still, turn=answered, attempt=attempt, bind=bind, registered=registered)
     elif notice.kind in TURN_BOUND and not await rests(context, notice.session_id):
         return HELD
     line = speaker.check(speaker.PLATFORM + notice.line)
@@ -323,11 +327,15 @@ async def again(context: Any, notice: Notice) -> None:
     in two cases only: a refusal of the guest at the same turn (`delivery_failed`) the runner has not read yet - a
     new hand-over after such a refusal creates it as well, and the guest still accepts it only at its turn -, and
     when it goes to the guest of another VM than the one whose guest took it, whether the runner stored that
-    guest's answer or not. If the runner then settles that refusal `held` before the guest accepts the prompt
-    created anew, the hub is told `held` for a continuation that ran at its turn: never one after a newer turn,
-    never one that runs twice. After a lost VM, a continuation the old guest accepted but whose acceptance the
-    runner had not read is created again on the new VM and can run a second time, as an instruction is handed
-    again there."""
+    guest's answer or not. Each retry therefore carries a new identity of its attempt, bound in that transaction
+    before it is sent (`_UNDECIDED`); a registration marked `again` carries the bound one, as it creates nothing. The
+    guest keeps the identity of the newest registration it took with its row and names it in its refusal, and only a
+    refusal that names the bound identity settles the continuation `held` (`credentials.acting.prompt_refused`): the
+    refusal of an earlier attempt the runner reads after the retry no longer settles one the guest created anew, and
+    the outcome is that row's acceptance, refusal or a newer turn (Review 2 of #2335 at 25f020d, finding 3). After a
+    lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on
+    the new VM and can run a second time, as an instruction is handed again there; what that first run did outside
+    the VM can then happen twice (no at-most-once guarantee, a limit the owner accepted on 2026-12-24, ADR-2194)."""
     if notice.turn is None:
         return
     answered: int = notice.turn
@@ -339,12 +347,14 @@ async def again(context: Any, notice: Notice) -> None:
     if row is None:
         return  # unbound meanwhile: nothing to register again
     confirmed = bool(row[0])
+    # marked `again` the guest creates nothing, so the bound identity stays; a retry may create the row: a new one
+    attempt = (None if row[1] is None else str(row[1])) if confirmed else str(uuid7())
 
     async def still() -> bool:
         return await at_turn(context, notice.session_id, answered)
 
     async def undecided(conn: Any, vm_id: str) -> bool:
-        found = await conn.execute(_UNDECIDED, (notice.prompt_id, notice.id, vm_id, confirmed))
+        found = await conn.execute(_UNDECIDED, (attempt, notice.prompt_id, notice.id, vm_id, confirmed))
         return await found.fetchone() is not None
 
     async def registered(conn: Any, vm_id: str) -> None:
@@ -360,6 +370,7 @@ async def again(context: Any, notice: Notice) -> None:
         cause=CAUSES[notice.kind],
         still=still,
         turn=answered,
+        attempt=attempt,
         bind=undecided,
         again=confirmed,
         retry=True,
@@ -369,31 +380,34 @@ async def again(context: Any, notice: Notice) -> None:
 
 _BIND = (
     "UPDATE runner.platform_prompt SET notice_id = %s, notice_covers = %s::uuid[], notice_turn = %s,"
-    " notice_not_before = NULL, notice_registered_vm = NULL WHERE prompt_id = %s AND session_id = %s"
+    " notice_attempt = %s::uuid, notice_not_before = NULL, notice_registered_vm = NULL"
+    " WHERE prompt_id = %s AND session_id = %s"
 )
-"""The notice a continuation registered with its turn answers, kept with its platform prompt, not confirmed by the
-guest yet (`hand`; the primary key)."""
+"""The notice a continuation registered with its turn answers, kept with its platform prompt and the identity of the
+registration's attempt, not confirmed by the guest yet (`hand`; the primary key)."""
 _UNBIND = (
     "UPDATE runner.platform_prompt SET notice_id = NULL, notice_covers = NULL, notice_turn = NULL,"
-    " notice_not_before = NULL, notice_registered_vm = NULL WHERE prompt_id = %s AND notice_id = %s"
+    " notice_attempt = NULL, notice_not_before = NULL, notice_registered_vm = NULL"
+    " WHERE prompt_id = %s AND notice_id = %s"
 )
 """The binding goes once the hub took the outcome or answered `404`, or the guest refused the registration (`unbind`;
-the primary key), with the hub's time of a refused report and the guest's confirmation."""
+the primary key), with its attempt, the hub's time of a refused report and the guest's confirmation."""
 _REGISTERED = "UPDATE runner.platform_prompt SET notice_registered_vm = %s WHERE prompt_id = %s AND notice_id = %s"
 """The guest of that VM answered the registration of the bound continuation with `2xx` (`hand`, `again`; the primary
 key)."""
 _CONFIRMED = (
-    "SELECT COALESCE(p.notice_registered_vm = s.vm_id, false) FROM runner.platform_prompt p"
+    "SELECT COALESCE(p.notice_registered_vm = s.vm_id, false), p.notice_attempt::text FROM runner.platform_prompt p"
     " LEFT JOIN runner.session s ON s.id = p.session_id WHERE p.prompt_id = %s AND p.notice_id = %s"
 )
-"""Whether the guest of the session's current VM confirmed the registration of the bound continuation; no row once it
-is unbound (`again`; the primary keys of both tables)."""
+"""Whether the guest of the session's current VM confirmed the registration of the bound continuation, and the
+identity of the attempt bound with it; no row once it is unbound (`again`; the primary keys of both tables)."""
 _UNDECIDED = (
-    "SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND notice_id = %s AND accepted_at IS NULL"
-    " AND refused_at IS NULL AND COALESCE(notice_registered_vm = %s, false) = %s"
+    "UPDATE runner.platform_prompt SET notice_attempt = %s::uuid WHERE prompt_id = %s AND notice_id = %s"
+    " AND accepted_at IS NULL AND refused_at IS NULL AND COALESCE(notice_registered_vm = %s, false) = %s RETURNING 1"
 )
 """The continuation is still bound to the notice, neither accepted nor refused, and confirmed by the guest of the VM
-the registration goes to exactly as `again` read it (`again`; the primary key)."""
+the registration goes to exactly as `again` read it; then the identity of the attempt about to be sent is bound, in the
+same statement (`again`; the primary key)."""
 _WAIT = (
     "UPDATE runner.platform_prompt SET notice_not_before = now() + make_interval(secs => %s)"
     " WHERE prompt_id = %s AND notice_id = %s"
@@ -475,9 +489,10 @@ async def _waits(context: Any, notice: Notice, seconds: float) -> None:
 
 async def settled(context: Any, notice: Notice) -> str | None:
     """The outcome of a continuation registered with its turn (`REGISTERED`): `delivered` once the guest accepted it
-    (`credentials.acting.prompt_accepted` marks its platform prompt); `held` once the guest refused it for any reason
-    (`credentials.acting.prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew it; Review 1 of #2335,
-    finding 4), or once a newer turn began without it - the guest accepts it only at its turn, so it withdrew it or
+    (`credentials.acting.prompt_accepted` marks its platform prompt, whatever attempt it took); `held` once the guest
+    refused it for any reason (`credentials.acting.prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew
+    it; Review 1 of #2335, finding 4) in a refusal that names the attempt bound with it or none (Review 2 of #2335 at
+    25f020d, finding 3), or once a newer turn began without it - the guest accepts it only at its turn, so it withdrew it or
     will (`agent_guest.prompts`); None while none of these. One statement reads all three (`_DECIDED`). None without a
     deliverer."""
     deliverer = deliverer_for(context)

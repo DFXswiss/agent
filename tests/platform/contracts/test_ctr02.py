@@ -84,9 +84,9 @@ SPEC_GUEST = {
         " wire",
         "grant boot_key",
     ),
-    # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json); turn and again:
-    # src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335)
-    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn again", "state"),
+    # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json); turn, again and
+    # attempt: src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335)
+    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn again attempt", "state"),
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
@@ -243,9 +243,10 @@ SPEC_JOURNAL = {
 JOURNAL_ADDITIONS = {
     # contracts/changes/FIX-02.md (a turn a model error ended), AGENT-END-FACTS.md (how an agent ended);
     # moved_target: contracts/changes/ADR-1316-P9b.md; early_stop: contracts/changes/EARLY-STOP.md;
-    # question_rule: contracts/changes/QUESTION-RULE.md (guest change WORK-THROUGH-ACCEPTED, #2310); question_attempt:
-    # contracts/changes/WORK-THROUGH-HANDOVER.md (guest change WORK-THROUGH-HANDOVER, #2335)
-    "session.state": "harness_version stop_error details moved_target early_stop question_rule question_attempt",
+    # question_rule: contracts/changes/QUESTION-RULE.md (guest change WORK-THROUGH-ACCEPTED, #2310); question_attempt
+    # and attempt: contracts/changes/WORK-THROUGH-HANDOVER.md (guest change WORK-THROUGH-HANDOVER, #2335)
+    "session.state": "harness_version stop_error details moved_target early_stop question_rule question_attempt"
+    " attempt",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",

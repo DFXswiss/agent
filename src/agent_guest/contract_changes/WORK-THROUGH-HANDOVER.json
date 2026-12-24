@@ -1,5 +1,5 @@
 {
-  "summary": "The guest counts a main session's accepted prompts from the runner's accepted_turns of its start, registers a prompt with turn only while its count is that turn - with again only while the unused row of that prompt still holds that turn, creating nothing - and accepts it only while it still is, else withdraws it and journals prompt_refused unregistered with its own prompt_id; and it names the runner's question_attempt of the start it accepted in the session.state sandbox_ready record (pull request #2335).",
+  "summary": "The guest counts a main session's accepted prompts from the runner's accepted_turns of its start, registers a prompt with turn only while its count is that turn - with again only while the unused row of that prompt still holds that turn, creating nothing - and accepts it only while it still is, else withdraws it and journals prompt_refused unregistered with its own prompt_id; it keeps the runner's attempt of the newest registration with turn a row took and names it in that row's prompt_accepted and prompt_refused; and it names the runner's question_attempt of the start it accepted in the session.state sandbox_ready record (pull request #2335).",
   "parts": [
     "contracts/guest/sessions-create.request.json",
     "contracts/guest/session-prompts.request.json",

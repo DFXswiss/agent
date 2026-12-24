@@ -240,6 +240,7 @@ async def deliver(
     cause: str = CAUSE,
     still: Callable[[], Awaitable[bool]] | None = None,
     turn: int | None = None,
+    attempt: str | None = None,
     bind: Callable[[AsyncConnection[Any], str], Awaitable[bool]] | None = None,
     again: bool = False,
     retry: bool = False,
@@ -253,7 +254,8 @@ async def deliver(
     end: it never goes after an instruction of a person - a waiting one is not handed first, the prompt waits instead -
     it is stored and handed only while `still()` answers True under the session's lock, and a session that is not
     running is never resumed for it. With `turn` as well, a guest of `guest_features.CONTINUATION_TURN` gets the turn
-    with the registration and accepts the prompt only while that turn is still the session's newest (#2335). `bind`
+    with the registration and accepts the prompt only while that turn is still the session's newest (#2335), and the
+    identity of this attempt (`attempt`) the caller bound, which the guest names in its refusal. `bind`
     runs when the turn goes with it, in the transaction that checked the guest and before the registration is sent, so
     the caller keeps what it needs to learn the outcome from the acceptance, not from the registration (#2335,
     Review 2 of #2335 finding 4), or checks that what it keeps is still undecided; when it answers False nothing is
@@ -296,6 +298,7 @@ async def deliver(
                     line=line,
                     turn=turn,
                     again=again,
+                    attempt=None if turn is None else attempt,
                 )
         except (GuestError, RunnerError) as failed:
             # unknown unless refused: the guest may hold the registration, its acceptance decides (`notices.delivery`)

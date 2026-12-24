@@ -694,7 +694,10 @@ CONTINUATION_TURN = HANDOVER
 prompts its guest accepted (`sessions-create.request.json#/properties/accepted_turns`), the registration of the hub's
 continuation of an early stop names the turn it answers (`session-prompts.request.json#/properties/turn`), and the
 guest registers and accepts it only while its own count is that turn; a continuation a newer turn overtook is
-withdrawn and journaled `prompt_refused unregistered` with its own prompt ID, so the runner reports it `held`."""
+withdrawn and journaled `prompt_refused unregistered` with its own prompt ID, so the runner reports it `held`. The
+registration with the turn also names the identity of its attempt (`session-prompts.request.json#/properties/attempt`),
+which the guest names in its `prompt_refused` and `prompt_accepted` of that row (Review 2 of #2335 at 25f020d, finding
+3); it goes only with the turn, so this gate covers it and no guest with the turn lacks it."""
 CONTINUATION_AGAIN = HANDOVER
 """The gate of the registration again of a bound continuation (`agent_runner.notices.delivery.again`): it carries
 `again` (`session-prompts.request.json#/properties/again`), which the guest takes only while the unused row of exactly

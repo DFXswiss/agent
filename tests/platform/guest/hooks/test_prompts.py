@@ -418,6 +418,44 @@ def test_a_registration_once_more_without_the_mark_never_brings_back_an_accepted
     assert prompts.decide(session_id(), "Later.") == (True, None)
 
 
+ATTEMPT = "01a1ee56-6000-7003-8f1b-340691d99f16"
+ATTEMPT_2 = "01a1ee56-6000-7003-8f1b-340691d99f17"
+"""The runner's identities of two registrations of a continuation (`attempt`, Review 2 of #2335 at 25f020d)."""
+
+
+def test_the_records_of_a_continuation_name_the_attempt_of_the_newest_registration_its_row_took(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """Review 2 of #2335 at 25f020d, finding 3: a row registered with `turn` keeps the runner's attempt of the newest
+    registration it took - once more without the mark the new one, marked `again` the bound one - and names it in its
+    `prompt_accepted` and in its `prompt_refused` (here the acceptance of a newer turn withdrawing it), so the runner
+    tells the refusal of an earlier registration from one of the row it created anew. A row registered without an
+    attempt, and text typed into the pane, name none; an attempt without `turn` is `request_invalid`; no attempt
+    outlives its row."""
+    with pytest.raises(StateError) as error:
+        prompts.register(session_id(), PROMPT_ID, "Go on.", attempt=ATTEMPT)
+    assert error.value.code == "request_invalid"
+    _start(context, 3)
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, attempt=ATTEMPT)
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, attempt=ATTEMPT_2)  # once more: the newest is kept
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, again=True, attempt=ATTEMPT_2)
+    prompts.register(session_id(), PROMPT_ID_2, "Again.", None, 3, attempt=ATTEMPT)
+    assert prompts.decide(session_id(), "Go on.") == (True, None)  # turn 4 begins: the other row is withdrawn
+    named = [(body["state"], body["prompt_id"], body.get("attempt")) for body in bodies(context, "session.state")]
+    assert named == [("prompt_accepted", PROMPT_ID, ATTEMPT_2), ("prompt_refused", PROMPT_ID_2, ATTEMPT)]
+    later = "01a1ee56-6000-7003-8f1b-340691d99f15"
+    prompts.register(session_id(), later, "Later.", None, 4)
+    _start(context, 5)  # a later start raised the count: the row is stale
+    assert prompts_module.withdraw_stale(context.journal, session_id(), later) is True
+    assert prompts.decide(session_id(), "typed into the pane") == (True, None)
+    stale, typed = bodies(context, "session.state")[-2:]
+    assert (stale["prompt_id"], "attempt" in stale) == (later, False)
+    assert (typed["state"], "attempt" in typed) == ("prompt_accepted", False)
+    with context.journal.transaction() as db:
+        kept = db.execute("SELECT count(*) FROM guest_meta WHERE key LIKE 'turn_attempt:%'").fetchone()
+    assert kept == (0,)
+
+
 def session_id() -> str:
     return make_session().id
 
@@ -504,6 +542,24 @@ def test_register_route_passes_the_mark_of_a_registration_again(
     reply = control_client.request("POST", target, again)
     assert (reply.status, reply.json()) == (200, {"state": "registered"})
     reply = control_client.request("POST", target, {"prompt_id": PROMPT_ID, "text": "Go on.", "again": True})
+    assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
+
+
+def test_register_route_keeps_the_attempt_of_a_registration_with_a_turn(
+    control_client: ControlClient, session: Session, context: ControlContext, schemas: SchemaSet
+) -> None:
+    """Review 2 of #2335 at 25f020d, finding 3: the route passes `attempt` to the registry - kept with the row of a
+    registration with `turn`, and `400 request_invalid` without `turn`."""
+    with context.journal.transaction() as db:
+        prompts_module.started(db, session.id, 3)
+    target = f"/v1/sessions/{session.id}/prompts"
+    request = {"prompt_id": PROMPT_ID, "text": "Go on.", "turn": 3, "attempt": ATTEMPT}
+    assert schemas.errors("guest/session-prompts.request.json", request) == []
+    reply = control_client.request("POST", target, request)
+    assert (reply.status, reply.json()) == (200, {"state": "registered"})
+    with context.journal.transaction() as db:
+        assert prompts_module.attempt_of(db, session.id, PROMPT_ID) == ATTEMPT
+    reply = control_client.request("POST", target, {"prompt_id": PROMPT_ID_2, "text": "Again.", "attempt": ATTEMPT})
     assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
 
 

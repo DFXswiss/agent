@@ -234,8 +234,10 @@ Pull request #2335 fixes the findings of the first and the second review of #231
    A continuation the guest refused for any reason (`prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew it) is settled `held` as well: the runner marks its platform prompt refused (`runner.platform_prompt.refused_at`, runner migration `20261223213040_platform_prompt_refused`, Review 1 of #2335 finding 4).
    A registration the guest of the session's current VM never confirmed is registered once more as at the hand-over (point 15), so it creates the continuation anew in two cases only, the first after a refusal at the same turn the runner has not read yet.
    The second is when it goes to the guest of another VM than the one whose guest took it, whether the runner stored that guest's answer or not.
-   If the runner then settles that refusal `held` before the guest accepts the prompt created anew, the hub is told `held` for a continuation that ran at its turn: never one after a newer turn, never one that runs twice.
+   Each such registration carries a new identity of its attempt, and only a refusal that names the bound one settles the continuation `held`, so the refusal of an earlier registration never settles the one the guest created anew (point 16).
    After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there.
+   What that first run did outside the VM, for example a push, a comment or an operation, can then happen twice: this is no at-most-once guarantee.
+   The owner accepted this limit for this change on 2026-12-24, and it is an open point of the activation #2198.
    An older guest keeps the behaviour of #2310: its registration is the outcome.
    A session an older runner started on a guest of the change holds no count, so the guest refuses every continuation with its turn (`state_conflict`) and the runner reports it `held` until the session's next start: never a wrong continuation, only a missed one (the limit of a session started before the runner's upgrade).
 6. **The runner keeps the rule of each start.**
@@ -290,13 +292,20 @@ Pull request #2335 fixes the findings of the first and the second review of #231
     Such a registration creates the continuation anew in two cases only, the first after a refusal at the same turn the runner has not read yet, as a new hand-over after that refusal does.
     The second is when it goes to the guest of another VM than the one whose guest took it, whether the runner stored that guest's answer or not.
     On the VM whose guest counted an acceptance or a newer turn, the guest's turn guard refuses it.
-    If the runner then settles that refusal `held` before the guest accepts the prompt created anew, the hub is told `held` for a continuation that ran at its turn: never one after a newer turn, never one that runs twice.
-    After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there.
+    A refusal of the earlier registration that the runner reads only then names an earlier attempt and settles nothing (point 16).
+    After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there; its effects outside the VM can then happen twice, the limit point 5 names.
     A continuation whose acceptance on a lost VM the runner never read is registered on the new VM, because the restored conversation normally comes from a checkpoint taken before that acceptance, and holding it back would leave the early stop uncontinued on the mere possibility of an acceptance nobody can read any more.
     An instruction is handled the same way: after `SessionService.vm_lost` (`src/agent_runner/sessions/service.py`) suspended its session, `Deliverer._head` (`src/agent_runner/prompts/deliver.py`) sets its `typed` row back to `registered` and `Deliverer._resume_then_send` hands it again to the guest of the resumed VM.
     The hub's `Retry-After` of a refused report of a bound continuation is kept with the binding, because the daemon's memory is lost with a restart.
     A bound continuation is never given up by a count of the device: it stays until the hub took the outcome or answered `404`, the guest refused it, or the task's wipe, because the device decides nothing the hub has not decided (rule E-76).
     A notice bound to nothing keeps the in-memory give-up of develop after `UNREPORTED_TRIES` fetches, because the hub counts such an answer after its own hold.
+16. **Review 2 of #2335 at 25f020d.**
+    Every registration of a bound continuation carries the runner's identity of its attempt (`attempt`, `runner.platform_prompt.notice_attempt`).
+    The hand-over and a registration once more without the mark send a new one, bound before the request goes out; a registration marked `again` sends the bound one, because it creates nothing.
+    The guest keeps the identity of the newest registration a row took and names it in that row's `prompt_accepted` and `prompt_refused`.
+    The runner lets a refusal mark the platform prompt only when it names the bound identity or none, because a refusal of an earlier registration read after the guest created the row anew would tell the hub `held` for a continuation that runs.
+    An acceptance counts whatever attempt it names, because the guest accepts a row only at its turn.
+    The limit after a lost VM stays as point 5 names it, with its consequence stated.
 
 ## Alternatives
 

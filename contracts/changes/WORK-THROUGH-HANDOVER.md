@@ -14,6 +14,10 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
 - `POST /v1/sessions/{id}/prompts` takes `again` (optional, boolean, only with `turn`, else `400 request_invalid`): the runner's registration again of a continuation it already handed.
   The guest creates nothing for it: it queues the delivery again only while the unused row of exactly that prompt still holds that turn at its count, else `409 state_conflict`, so a registration again that crossed a refusal, a withdrawal or the acceptance never brings the continuation back.
   A registration without `again` behaves as before, so a new hand-over of the same prompt after a refusal is registered anew; no state outlives the row (Review 1 of #2335 at 820195a, finding 2).
+- `POST /v1/sessions/{id}/prompts` takes `attempt` (optional, a UUID, only with `turn`, else `400 request_invalid`): the runner's identity of this registration.
+  The row keeps the one of the newest registration it took (`guest_meta` key `turn_attempt:<session>:<prompt>`, removed with the row's hold).
+  The guest names it as `attempt` in that row's `session.state prompt_accepted` and in every `prompt_refused` of it (`guest/journal/record.json`, Review 2 of #2335 at 25f020d, finding 3).
+  A row registered without one names none.
 - A continuation the delivery withdraws for a resume is refused `delivery_failed` like one it could not type, because a resume hands only instructions again (`agent_guest.delivery.Delivery._drop`).
 - The acceptance of every prompt of the session withdraws, in its own transaction, each unused row whose held turn is no longer the count, and journals `session.state prompt_refused` with the reason `unregistered` and that row's own `prompt_id` (`agent_guest.prompts._superseded`, Review 2 of #2335 finding 2).
   A held turn whose row the delivery already refused (`delivery_failed`) or withdrew for a resume is dropped without a refusal, so no prompt is refused twice (Review 1 of #2335 at 69f0b7e, finding 2).
@@ -41,6 +45,9 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
   A fetch reads the bindings of the listed notices by their platform prompts and the next page of the others after the page before, from the oldest again once a page is not full (`BOUND_LIMIT`, Review 1 of #2335 at 69f0b7e, finding 1).
   So a listed notice is never handed again, and every binding is read again within one fetch more than there are full pages.
   A continuation the guest refused for any reason (`prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew it) is settled `held` as well: the runner marks its platform prompt refused (`runner.platform_prompt.refused_at`, runner migration `20261223213040_platform_prompt_refused`, Review 1 of #2335 finding 4).
+  Every registration with `turn` carries `attempt`, bound before it is sent (`runner.platform_prompt.notice_attempt`, the same migration): a new one with the hand-over and with a registration once more without the mark, the bound one with a registration marked `again`.
+  A refusal marks the platform prompt only when it names the bound attempt or none (`agent_runner.credentials.acting.prompt_refused`, Review 2 of #2335 at 25f020d, finding 3).
+  So the refusal of an earlier registration that the runner reads after the guest created the row anew settles nothing; an acceptance counts whatever attempt it names.
 - Every start of a main session is an attempt of its own (`runner.session_question_attempt`, runner migration `20261223203015_session_question_attempt`): a new UUID stored with the reasons that start hands, null for none, and the form of acknowledgement its guest gives (`ack_form`).
   The form is `attempt` for a guest of this change, `rule` for a guest of `WORK-THROUGH-ACCEPTED` without it, and `none` for an older guest.
   The record of what the guest holds (`runner.session_question_rule.reasons`) becomes the reasons the runner stored with the attempt the guest acknowledged, only for an attempt of the form the acknowledgement has.
@@ -56,8 +63,9 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
 - With a guest of this change a continuation of an early stop runs only at the turn it answers.
 - A registration once more without the mark creates the continuation anew in two cases only, the first when the guest refused it at the same turn (`delivery_failed`) and the runner has not read that refusal yet, as a new hand-over after that refusal does.
   The second is when it goes to the guest of another VM than the one whose guest took it, whether the runner stored that guest's answer or not.
-  If the runner then settles the refusal `held` before the guest accepts the prompt created anew, the hub is told `held` for a continuation that ran at its turn: never one after a newer turn, never one that runs twice.
+  That refusal names an earlier attempt than the one bound, so it settles nothing, and the outcome is the acceptance, the refusal or the newer turn of the row created anew.
   After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there.
+  What that first run did outside the VM, for example a push, a comment or an operation, can then happen twice: this is no at-most-once guarantee, a limit the owner accepted for this change on 2026-12-24 and an open point of the activation #2198.
 - The guest and the pre-check agree about every start the runner recorded an attempt for and the guest acknowledged in the form that attempt expects.
   An acknowledgement that matches no outstanding attempt in that form - also one that names neither field while no attempt of a guest that names neither is the newest outstanding one - changes nothing and is logged.
   The one remaining exception is a guest with `WORK-THROUGH` alone after a retried start that changed the rule, until the next start.
@@ -71,5 +79,5 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
 - Old runner, new guest: it sends neither field; the guest takes no registration with `turn`, has no count and names no attempt, so it behaves as before.
 - New runner, old guest: the runner sends the fields only to a guest of the change (above).
 - A session an older runner started on a guest of the change holds no count, so the guest refuses every continuation with its turn (`state_conflict`) and the runner reports it `held` until the session's next start: never a wrong continuation, only a missed one (the limit of a session started before the runner's upgrade).
-- Hub: unchanged by this record; the runner's journal reports `prompt_refused unregistered` as before, and the hub audits it as `session.prompt_refused`.
+- Hub: unchanged by this record; the runner's journal reports `prompt_refused unregistered` as before, and the hub audits it as `session.prompt_refused` without the attempt.
 - Switch off: no rule is handed to a session started from then on, so no `accepted_turns` either; the attempts are written for every start of a main session, hold no content and are wiped with the task.
