@@ -249,6 +249,8 @@ The review does not change files.
   A run a person starts on a newer staging head still replaces a run of an older staging head in the suite's group (the exception to (5)).
   A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending one, and `cancel-in-progress: false` protects only the run in progress.
   So in the groups with `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all.
+  The jobs of the heavy suites and of `heavy-results` share one more group per branch, `heavy-runner-<branch>` with `queue: max`, where up to 100 jobs wait in order and none replaces another: so one branch, and with it one pull request, never takes more than one hosted runner for heavy suites.
+  Only the job `cancelled` of a suite is outside it: it tests nothing and posts the status of a cancelled run at once.
   The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base branch, so it never cancels the push runs of a long-lived branch.
   A newer commit or the close of a pull request cancels nothing in five cases, each stated below: the close of a pull request that GitHub reports as conflicting, a newer commit of a release pull request (the `pull_request` runs of `release source branch` and the release gate have no concurrency group and are never cancelled; with a merge conflict no newer run starts at all),
   a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, or a forced push to a commit with the same tree).
@@ -606,6 +608,7 @@ It builds millions of rows and needs the machine alone, so it is heavy and runs 
 The workflow `platform-hub-volume.yml` runs `make platform-volume` by hand on GitHub's hosted runner: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow), or called by `heavy-results.yml`, which a person starts, never on a pull request, a push or a schedule.
 It starts PostgreSQL 16 as `platform-web-e2e.yml` does and keeps the JSON reports (`AGENT_HUB_VOLUME_REPORT` and `AGENT_HUB_V39_REPORT`) as the artifact `hub-volume-report`, also when a test fails.
 A second dispatch from the same branch cancels a run of it that is still going (its concurrency group is the workflow and the branch, as the start rule demands).
+Give the branch as `ref`: its job then waits in the queue of that branch's heavy jobs, while a commit gets a queue of its own.
 The job runs at most 360 minutes, the limit of GitHub's hosted runner, which may end a full run before every test file of `tests/platform/hub/volume` finished.
 What it is not: a hosted runner is shared with other work, so a red run of it names the code or the machine, and it is not the dedicated runner ADR-1191 section 7 asks for.
 A person runs the test, with `make platform-volume` or this workflow, before a merge that changes a call of its table.
@@ -707,7 +710,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy), and the static checks of the E2E harness with the check of the launcher (job `e2e static`); it holds the checks the push runs no longer run (ADR-1998).
   - Start by hand: `gh workflow run platform-web.yml --ref <branch>` (Actions -> platform-web -> Run workflow)
 - Suite: `platform-web-e2e`
-  - What it is: The Playwright suite of the web client against the real hub in parallel shard jobs (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
+  - What it is: The Playwright suite of the web client against the real hub in shard jobs, one after the other (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
   - Start by hand: `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow)
 - Suite: `platform-hub-volume`
   - What it is: The measurement of the hub's calls and statements on a data set as large as production's (`tests/platform/hub/volume`).
