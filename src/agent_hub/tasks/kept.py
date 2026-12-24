@@ -287,14 +287,57 @@ _MAIN_GROUP = "GROUP BY c.state, c.status, c.urgency, c.category, c.reason"
 _CLOSED_GROUP = "GROUP BY c.state, c.status, c.urgency{slots}"
 _MINE_SET = (
     "s(v) AS (SELECT %(user)s::text UNION SELECT g.id::text FROM hub.agent g WHERE g.user_id = %(user)s::uuid),"
-    " m(dim, v) AS (SELECT 'owner', v FROM s UNION ALL SELECT 'assignee', v FROM s"
-    " UNION ALL SELECT 'pair', a.v || '/' || b.v FROM s a CROSS JOIN s b)"
+    " m(dim, v) AS (SELECT 'owner', v FROM s UNION ALL SELECT 'assignee', v FROM s)"
 )
 """The caller and the caller's agents (`agent_hub.tasks.read.MINE_SQL`), as values of a dimension (`s`), and the
-rows of `mine=1` they name (`m`): the owner in the set, the person in the set, and the pairs with both in it."""
-_MINE_ROWS = "(c.dim, c.value) IN (SELECT dim, v FROM m)"
-"""The rows of `mine=1`, as pairs of dimension and value: the key of the table is read per pair (an `OR` over the
-dimensions read every row of the counted workgroups, 20.9 ms at 100,000 tasks, inventory V67)."""
+rows of `mine=1` they name by value (`m`): the owner in the set and the person in the set - two per member of the set.
+"""
+_PAIR_LOW, _PAIR_HIGH = "00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"
+
+
+def _mine_rows(table: str, more: str) -> str:
+    """The rows of `table` that `mine=1` reads, as the source `c` of a part: the rows of the owners and persons in the
+    set (`m`), read per pair of dimension and value along the table's key (an `OR` over the dimensions read every row
+    of the counted workgroups, 20.9 ms at 100,000 tasks, inventory V67), and the stored pairs with both in the set.
+
+    The pairs are read per owner in the set, as the range of the key from its first to its last possible pair (a pair
+    is `<owner>/<person>`, two IDs in lower-case text), and kept where the person is in the set as well: the pairs the
+    tasks of the workgroups actually store, never every pair of two members of the set - a caller with 1,000 agents
+    named about a million of them, and one such statement took 20,271.8 ms (Review 2 of #2239 at b4948d6, finding 3).
+    So the read is linear in the set and the rows it finds, as the rows of the owners and persons are."""
+    return (
+        f"FROM (SELECT c.* FROM hub.{table} c WHERE c.wg_id = ANY(%(wgs)s) AND (c.dim, c.value) IN"
+        f" (SELECT dim, v FROM m){more} AND c.tasks > 0 UNION ALL SELECT c.* FROM s o JOIN hub.{table} c"
+        f" ON c.wg_id = ANY(%(wgs)s) AND c.dim = 'pair' AND c.value BETWEEN o.v || '/{_PAIR_LOW}'"
+        f" AND o.v || '/{_PAIR_HIGH}' WHERE split_part(c.value, '/', 1) = o.v"
+        f" AND split_part(c.value, '/', 2) IN (SELECT v FROM s){more} AND c.tasks > 0) c"
+    )
+
+
+def _mine_scan(table: str, more: str) -> str:
+    """The same rows of `table` as `_mine_rows`, read the other way: every row of the owners, persons and pairs of the
+    counted workgroups (three ranges of the table's key per workgroup), kept where the owner, the person or both members
+    of the pair are in the set (a hash of the set). Its cost follows the rows the workgroups keep, not the set:
+    `_mine_rows` reads three ranges of the key per member of the set and workgroup, which took 100.6 to 106.8 ms for
+    1,001 members (Review 2 of #2239 at b4948d6, finding 3). `MINE_PROBES_MAX` chooses between them."""
+    return (
+        f"FROM hub.{table} c WHERE c.wg_id = ANY(%(wgs)s) AND c.dim = ANY(ARRAY['owner', 'assignee', 'pair']){more}"
+        " AND c.tasks > 0 AND CASE WHEN c.dim = 'pair' THEN split_part(c.value, '/', 1) IN (SELECT v FROM s)"
+        " AND split_part(c.value, '/', 2) IN (SELECT v FROM s) ELSE c.value IN (SELECT v FROM s) END"
+    )
+
+
+MINE_PROBES_MAX = 600
+"""The ranges of the key the read of `mine=1` reads by the members of the caller's set at most, three per member and
+counted workgroup (`_mine_rows`); a set and workgroups with more read every row of the owners, persons and pairs of the
+workgroups instead (`_mine_scan`). Measured on 100,000 tasks of 1,000 people (Review 2 of #2239 at b4948d6, finding 3):
+by the members 7.1 ms for 1,001 members in one workgroup and 12.3 ms in 400, by the rows 4.2 and 8.2 ms; but by the
+members a generic plan of the prepared statement over tables without statistics took 385.7 ms for 1,001 members in
+one workgroup, by the rows 2.3 ms. A set of up to three members in up to 66 workgroups - the reader of one workgroup
+with two agents of inventory V67, 2.3 ms - keeps the read by the members."""
+_MEMBERS_SQL = "SELECT 1 + count(*) FROM hub.agent WHERE user_id = %s"
+"""The caller and its agents (the set `s` of `_MINE_SET`), counted along the index `agent_user`."""
+
 _MINE_SUM = "sum(CASE WHEN c.dim = 'pair' THEN -c.tasks ELSE c.tasks END)::bigint"
 """A task whose owner and person are both in the set counts once: once as owner, once as person, minus its pair."""
 
@@ -312,13 +355,19 @@ _SOURCES = {
         "sum(c.tasks)::bigint",
     ),
     "mine": (
-        f"FROM hub.task_count_by c WHERE c.wg_id = ANY(%(wgs)s) AND {_MINE_ROWS} AND c.tasks > 0",
-        f"FROM hub.task_count_by_closed c WHERE c.wg_id = ANY(%(wgs)s) AND {_MINE_ROWS} AND c.slot >= %(since)s"
-        " AND c.tasks > 0",
+        _mine_rows("task_count_by", ""),
+        _mine_rows("task_count_by_closed", " AND c.slot >= %(since)s"),
+        _MINE_SUM,
+    ),
+    "mine_scan": (
+        _mine_scan("task_count_by", ""),
+        _mine_scan("task_count_by_closed", " AND c.slot >= %(since)s"),
         _MINE_SUM,
     ),
 }
-"""Where parts 1 and 2 read for each selection (`By`): every task, one value of a dimension, or `mine=1`."""
+"""Where parts 1 and 2 read for each selection (`By`): every task, one value of a dimension, or `mine=1` (by the
+members of the caller's set, or by the rows of the workgroups: `MINE_PROBES_MAX`)."""
+_MINE_SOURCES = ("mine", "mine_scan")
 
 
 def _read_sql(source: str | None, *, slots: bool) -> str:
@@ -353,7 +402,7 @@ def _read_sql(source: str | None, *, slots: bool) -> str:
         pending,
     ]
     ctes = ["p AS (" + MARKED_SQL.format(w="%(w)s") + ")"]
-    if source == "mine":
+    if source in _MINE_SOURCES:
         ctes.append(_MINE_SET)
         parts.append(_part(4, "FROM s", aux="s.v"))
     return "WITH " + ", ".join(ctes) + " " + " UNION ALL ".join(parts)
@@ -433,6 +482,9 @@ def read_kept(
         return None
     params: dict[str, Any] = {"w": watermark, "wgs": wanted, "since": since, "pending": READ_PENDING_MAX + 1}
     source = None if by is None else ("mine" if by.kind == "mine" else "value")
+    if source == "mine":
+        members = int(cast(tuple[int], connection.execute(_MEMBERS_SQL, (cast(By, by).user,)).fetchone())[0])
+        source = "mine" if 3 * members * len(wanted) <= MINE_PROBES_MAX else "mine_scan"
     if by is not None:
         params.update(dim=by.kind, value=by.value, user=None if by.user is None else str(by.user))
     found = connection.execute(_READ_SLOTS_SQL if slots else _READ_SQL[source], params).fetchall()
