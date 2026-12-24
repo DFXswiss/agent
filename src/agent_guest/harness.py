@@ -138,12 +138,14 @@ RULE_SWITCHES = frozenset(
         "records_decide",
         "pull_records_all_repositories",
         "hub_self_merge",
+        "pull_records_outside_hub",
     }
 )
 """The hub's switches the rules file states sentences by (``switched``; docs/platform/pull-request-records.md): the
 runner names those that are on in ``harness.rule_switches`` - ``pull_records_all_repositories`` only to a guest with the
 change RECORDS-ALL-RULES, ``hub_self_merge`` (the hub merges by itself, docs/pull-request-lifecycle.md) only to a guest
-with the change SELF-MERGE-RULES (``agent_runner.rules.switches``)."""
+with the change SELF-MERGE-RULES, ``pull_records_outside_hub`` (the hub's own light checks, Ready and merge outside the
+core repositories) only to a guest with the change OUTSIDE-HUB-RULES (``agent_runner.rules.switches``)."""
 SWITCH_LINE = re.compile(r"<!-- switch: (!?[a-z_]+(?: !?[a-z_]+)*) -->")
 """The line that opens a block of the rules file: its lines hold while every named switch is on and every ``!name`` is
 off."""

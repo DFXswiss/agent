@@ -39,6 +39,10 @@ authorization code typed during `claude.login`). Rules:
   that device otherwise, a central executor included); with a `slot` it logs in the subscription of that ID, one of the
   organization's of the second program or a new further one (`_program_slot`, ADR-1882 amendment of 2026-12-24), without
   one the owner's primary one;
+- a `github.release_review` (the GitHub approval of a release, ADR-1821 section 7) comes only with the release
+  approval that orders the merge (`APPROVAL_ONLY`, `agent_hub.release.review`), never through
+  `POST /v1/device-requests`, and goes only to a valid central executor (`CENTRAL_ONLY`: `403 device_not_assigned` for
+  every other device, `409 conflict` `central_unavailable` without one) that announced `github.release_review`;
 - a follow-up is accepted only while its root (same user - senders compared through the user they act for, ADR-082
   section 9.12 -, device and kind, itself no follow-up) is `pending` or
   `delivered` and not past its expiry; anything else is `400 params_invalid` (pointer `/envelope/header/follows`;
@@ -77,6 +81,7 @@ transcribes it offline; the transcript becomes the prompt.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -108,6 +113,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import runner_version
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import PROGRAM_RECORDS, TELEGRAM, outdated_devices
+from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.orgs import rights
@@ -128,10 +134,18 @@ that serves it where one exists, else a runner device that serves it), stored on
 owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the
 request, `CREDENTIAL_KINDS`) - or, for an admin's request naming the organization (`ORG_SUBSCRIPTION_KINDS`, ADR-1882
 as amended on 2026-12-21), as the organization's record under its credential key."""
-CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN})
+RELEASE_REVIEW = "github.release_review"
+"""The GitHub approval of a release of DFXswiss/agent through the approving person's own connected account (ADR-1821
+section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review` (`409
+peer_outdated` otherwise)."""
+APPROVAL_ONLY = frozenset({RELEASE_REVIEW})
+"""The kinds `POST /v1/device-requests` never takes (`400 header_invalid`, as an unknown kind): only the release
+approval that orders a merge stores one, in its own transaction (`agent_hub.release.review.release`)."""
+CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN, RELEASE_REVIEW})
 """The kinds the hub offers only to a valid central executor (ADR-1027 section 3, ADR-538 section 2: "The hub offers
 these device requests only to a central executor"): the check and the subscription login of the model-access records
-that never go through a runner device (`agent_hub.model_credentials.store`). Since the second program's login is
+that never go through a runner device (`agent_hub.model_credentials.store`), and the GitHub approval of a release
+(`RELEASE_REVIEW`, ADR-1821 section 7), which no runner device submits. Since the second program's login is
 `PROGRAM_LOGIN`, a `model.login` is the login of the held family only (`google_subscription`): it is refused at its
 creation with `409 combination_unavailable` and the reason `owner_decision_open` until the owner decides ADR-1027
 section 12 b and c (`_central_only`), whatever kind its sealed body names - nothing is stored, nothing is sent."""
@@ -642,17 +656,22 @@ def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UU
 def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UUID, slot: UUID | None) -> UUID | None:
     """The rule of a kind bound to what its device runs, and the slot the request keeps: a `telegram.link` takes the
     user (`_telegram_slot`), a `program.login` needs `login.program` (`_program_login_device`); every other kind keeps
-    `slot`."""
+    `slot`. A `github.release_review` needs `github.release_review` announced, also by a central executor (ADR-1821
+    section 7)."""
     if kind == TELEGRAM_LINK:
         return _telegram_slot(connection, user_id, device_id)
+    if kind == RELEASE_REVIEW:
+        outdated = outdated_devices(connection, [str(device_id)], RELEASE_REVIEW_FEATURE)
+        if outdated:
+            raise HubError("peer_outdated", detail={"devices": outdated})
     if kind == PROGRAM_LOGIN:
         _program_login_device(connection, device_id)
     return slot
 
 
 def require_central(connection: Connection, device_id: UUID, root_key: bytes) -> None:
-    """A request of a kind of `CENTRAL_ONLY` goes to a valid central executor only (ADR-1027, ADR-538 section 2):
-    `409 conflict` with reason `central_unavailable` while no valid central executor exists, `403
+    """A request of a kind of `CENTRAL_ONLY` goes to a valid central executor only (ADR-1027, ADR-538 section 2,
+    ADR-1821 section 7): `409 conflict` with reason `central_unavailable` while no valid central executor exists, `403
     device_not_assigned` for any other device - every runner device."""
     if central.is_executor(connection, device_id, root_key):
         return
@@ -664,7 +683,7 @@ def require_central(connection: Connection, device_id: UUID, root_key: bytes) ->
 def _central_only(connection: Connection, header: dict[str, object], root_key: bytes) -> None:
     """A request of a kind of `CENTRAL_ONLY`: a `model.login` waits for the owner (the subscription login of the held
     family, ADR-1027 section 12 b and c: `409 combination_unavailable`, reason `owner_decision_open`); a `model.check`
-    goes to a valid central executor only (`require_central`)."""
+    and a `github.release_review` go to a valid central executor only (`require_central`)."""
     if header["kind"] == MODEL_LOGIN:
         raise combinations.unavailable(combinations.OWNER_DECISION_OPEN)
     require_central(connection, UUID(cast(str, header["device"])), root_key)
@@ -934,6 +953,17 @@ def post_picture(
     return stored is not None
 
 
+def asked_review(
+    connection: Connection, device_id: UUID, request_id: UUID, now: datetime, *, root_key: bytes = b""
+) -> RequestRow:
+    """The active `github.release_review` the central executor asks about, locked, so no answer of the request and no
+    second question runs beside it (`agent_hub.release.review.ask`)."""
+    row = _addressed(connection, device_id, request_id, root_key)
+    if row.kind != RELEASE_REVIEW or not row.active(now):
+        raise HubError("forbidden")
+    return row
+
+
 def add_response(
     connection: Connection,
     device_id: UUID,
@@ -942,8 +972,10 @@ def add_response(
     now: datetime,
     *,
     root_key: bytes = b"",
+    settle: Callable[[RequestRow, bool], None] | None = None,
 ) -> Responded:
-    """`POST /v1/device/requests/{id}/responses` (module docstring)."""
+    """`POST /v1/device/requests/{id}/responses` (module docstring). `settle` is called with the request and whether the
+    response is final once a new response is admitted, before it is stored and before any audit row."""
     row = _addressed(connection, device_id, request_id, root_key)
     header = _response_header(connection, row, device_id, envelope)
     seq = cast(int, header["seq"])
@@ -960,6 +992,8 @@ def add_response(
         raise HubError("seq_conflict", detail={"expected_seq": expected})
     if seq > MAX_RESPONSES:
         raise HubError("size_exceeded")
+    if settle is not None:
+        settle(row, bool(header["final"]))
     connection.execute(
         "INSERT INTO hub.device_response (request_id, seq, envelope, created_at) VALUES (%s, %s, %s, %s)",
         (row.id, seq, text, now),

@@ -1222,7 +1222,7 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-59](KONZEPT.md#e-59)
-  - Bearing on the key model: The full test suite of a pull request runs only after the defect-free Review 1 comment of its head ([ADR-655](adr/655-full-suite-after-review-1.md), [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md)): the hold reads comments and checks of the pull request; no key.
+  - Bearing on the key model: A full suite counts and the checks of a head start only after the defect-free Review 1 of that head ([ADR-655](adr/655-full-suite-after-review-1.md), [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md)): the hold reads comments and checks of the pull request; no key.
   - Status: none
   - Section: –
 - Concept: [E-60](KONZEPT.md#e-60)
