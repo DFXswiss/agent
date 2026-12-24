@@ -16,6 +16,7 @@ import {
   checkedSprintName,
   completeSprint,
   createSprint,
+  followsParent,
   healthOf,
   isSprintId,
   loadBacklog,
@@ -286,11 +287,26 @@ describe('the acts on a sprint', () => {
     expect(sprintRefusal(quota('sprint'))).toBe('capacity');
     // the bound of a board's sprints is no full sprint
     expect(sprintRefusal(quota('board'))).toBeNull();
-    expect(sprintRefusal(new HubError('request_invalid', 400, { pointers: ['/sprint_id'] }))).toBe('parent');
+    // the same answer for a sub-task that follows its parent and for a sprint that no longer takes tasks
+    const sprintInvalid = new HubError('request_invalid', 400, { pointers: ['/sprint_id'] });
+    expect(sprintRefusal(sprintInvalid, true)).toBe('parent');
+    expect(sprintRefusal(sprintInvalid, false)).toBe('closed');
+    expect(sprintRefusal(sprintInvalid)).toBe('closed');
     expect(sprintRefusal(new HubError('conflict', 409, { reason: 'sprint_active' }))).toBe('active');
     expect(sprintRefusal(new HubError('conflict', 409, { reason: 'state' }))).toBe('state');
     expect(sprintRefusal(new HubError('request_invalid', 400, { pointers: ['/points'] }))).toBeNull();
     expect(sprintRefusal(new Error('offline'))).toBeNull();
+  });
+
+  it('tell a task that follows its parent into its sprint: a sub-task with a parent, as the hub judges it', () => {
+    const row = (fields: Record<string, unknown>) => ({ task_id: A, ...fields }) as never;
+    const PARENT = '0190f000-0000-7000-8000-00000000a0f1';
+    expect(followsParent(row({ issue_type: 'subtask', parent_id: PARENT }), null)).toBe(true);
+    expect(followsParent(row({ issue_type: 'subtask', parent_id: null }), null)).toBe(false);
+    expect(followsParent(row({ issue_type: 'story', parent_id: PARENT }), null)).toBe(false);
+    expect(
+      followsParent(row({ issue_type: 'custom', type_id: 'own', parent_id: PARENT }), { level: 'subtask' } as never),
+    ).toBe(true);
   });
 
   it('take days the hub takes: both, the end not before the start, at most 366 days', () => {
