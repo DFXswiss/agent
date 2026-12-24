@@ -195,8 +195,21 @@ def test_the_light_workflows_run_on_staging_and_on_develop() -> None:
         assert "push" in starts_for(files[name], "develop"), name
 
 
-@pytest.mark.parametrize("name", ["test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "heavy-results.yml",
+        "platform-guest-linux.yml",
+        "platform-heavy-results-check.yml",
+        "platform-hub-volume.yml",
+        "platform-runner.yml",
+        "platform-web-e2e.yml",
+        "platform-web.yml",
+        "test.yml",
+    ],
+)
 def test_the_heavy_suites_start_by_hand_only(name: str) -> None:
+    """Nor does an event start their common run or the check of their results for staging (ADR-2559)."""
     assert set(triggers(workflows()[name])) <= MANUAL
 
 
