@@ -11,6 +11,7 @@ The primary record of the second program is not counted, and a person's limit is
 - `subscription_transfer_item.further_kind` (hub migration `20261224162500_transfer_item_program`) is no part of an answer.
 
 Roll-out: the hub first, then the agent tool and the web client; the switch `org_program_subscriptions` goes on in `stg` and `prd` only after both.
+It also waits until a rotation of 422 records and the list of 400 further subscriptions keep to 100 ms for every single request (ADR-1882, "Built: a limit per program" point 5).
 
 - An older agent tool or web client checks a body against its own contract.
   While an organization holds more than 200 further subscriptions of both programs together, its rotation of the organization's key (more than 222 records) and its read of the addresses (more than 201) fail there; below that nothing changes for it.

@@ -136,8 +136,15 @@ SEEDED = ("hub.credential", "hub.subscription_use", "hub.subscription_quota", "h
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 HUB_LINE = re.compile(r"hub\.request method=POST route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+)")
 """The hub's line of one request (`agent_hub.http.timing.RequestClock`)."""
-ROOM = {**CAPACITY, "vm_memory_budget_mib": 1_048_576, "vm_slots_total": 512, "vm_slots_free": 512}
-"""Room for every session the series place on the scene's device."""
+ROOM = {
+    **CAPACITY,
+    "vm_memory_budget_mib": 1_048_576,
+    "vm_slots_total": 512,
+    "vm_slots_free": 512,
+    "memory_free_mib": 1_048_576,
+}
+"""Room for every session the series place on the scene's device; without free RAM for its VM a child waits, with the hub
+switch `child_anywhere` on, and its request decides no access."""
 KEPT: tuple[dict[Any, Any], ...] = (review_child._PREFERRED, review2._DECIDED, pipeline._QUERY_NAMES)
 """Further results the hub keeps per process and a restart starts without (`_restart`)."""
 

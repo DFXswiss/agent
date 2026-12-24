@@ -579,7 +579,10 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    A rotation checks the signature of every record in the request (ADR-1191: every request within 100 ms).
    It decodes each record once (`records.verified_record`) and not up to three times, and the write keeps the check it made, so no worker makes it a second time beside the request (`subscriptions.verdict.keep`).
    It hands the arrays of its one statement over in the binary form.
-   The figures with both programs full are in [M73](../hub-call-inventory/M73.md).
+   With one program full every measured rotation stayed within the bound, where the code before went over it now and then.
+   With both programs full single rotations of 422 records still took more than 100 ms, and so did one list of the subscriptions right after a restart ([M73](../hub-call-inventory/M73.md)).
+   The signature checks and the statement leave too little room within one request, so the records have to be checked outside the request that switches the key.
+   Until that is in `develop`, `org_program_subscriptions` goes on in neither `stg` nor `prd`: without it nobody creates the further records that make this volume.
 
 ### Decisions of the orchestrator
 
