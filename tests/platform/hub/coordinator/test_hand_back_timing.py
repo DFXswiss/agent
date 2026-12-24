@@ -20,9 +20,10 @@ from agent_hub.db.pool import transaction
 from agent_hub.modes import device_state
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.coordinator.test_coordinator import _now, _on, _session
-from tests.platform.hub.coordinator.test_coordinator_timing import LINKS, _timed
+from tests.platform.hub.coordinator.test_coordinator_timing import BOUND_S, CALLS, LINKS, _timed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 
 INVOLVEMENT = 200_000
 """Involvement rows of another task (`hub.pr_involvement`), each its own place."""
@@ -152,7 +153,7 @@ every second one has an open pull request the machine drives."""
 
 @pytest.mark.timing
 def test_the_turn_rules_of_the_device_state_stay_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Round 5 of #2144: the statement of the section `task_modes` of `GET /v1/device/state` (`device_state.MODES`),
     which now reads for each task in the mode whether it gets the turn rules of a task without the mode
@@ -198,4 +199,19 @@ def test_the_turn_rules_of_the_device_state_stay_below_100_ms(
     def kept() -> None:
         return None
 
-    _timed((("device_state.MODES (turn rules)", statement, kept), ("GET /v1/device/state", route, kept)))
+    _timed((("device_state.MODES (turn rules)", statement, kept),))
+    # the route at the hub (ADR-1191 section 2, `HubTime`): from the request handed to the application to the last byte
+    # of its answer, every one of `CALLS` calls, the first, cold one included; the test client's check of the answer
+    # against its contract runs after the hub sent it, on the first call as before, outside the measure (release
+    # suites run 51277376431: measured in the client, the first call took 190.0 ms, about 70 ms of it that check)
+    stack = ops.hub.app.middleware_stack
+    assert stack is not None  # built by the requests of the scene
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", hub_time)
+    for _ in range(CALLS):
+        route()
+    spent = sorted(hub_time.seconds)
+    assert len(spent) == CALLS
+    print(f"\nGET /v1/device/state at the hub: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms,"
+          f" cold {hub_time.seconds[0] * 1000:.1f} ms over {CALLS} calls")  # fmt: skip
+    assert spent[-1] < BOUND_S, f"GET /v1/device/state took {spent[-1] * 1000:.1f} ms at the hub"
