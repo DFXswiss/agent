@@ -18,10 +18,11 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   the rules of a build read the pull request, its files and the checks of its head several times, and the builds of a
   repository its branch rules and the files of its base (incident of 2026-12-22); only the last read of the pull
   request, which finds a head that moved, always asks (`AppRead.fresh`), and a git blob is never kept there either.
-  The code-bearing answers fixed by their SHAs - a commit, a comparison of two commits, and the files of a pull
-  request at one head and base branch - stay across passes without any patch (`SETTLED`): before, every rebuild of
-  facts that merely aged read them again as counted reads of the REST budget, about two to four per rebuild, since
-  none of them has an ETag (follow-up of #2576, 2026-12-24); now a head that did not move costs none of them.
+  The code-bearing answers fixed by their own SHAs - a commit and a comparison of two commits - stay across passes
+  without any patch (`SETTLED`): before, every rebuild of facts that merely aged read them again as counted reads of
+  the REST budget, since none of them has an ETag (follow-up of #2576, 2026-12-24); now a head that did not move
+  costs none of them. The files of a pull request are read from GitHub by every build, one counted read per rebuild:
+  no path names the head GitHub lists them at, and a kept list could serve another head (three reviews of #2617).
 - **Build** (`build`): the facts of the pull request's current head in the words of the facts contract, step by step
   as `read_facts` read them, with the same failing value of each fact that does not read; a failure of the codes of
   `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the hub's merge executor checks
@@ -225,46 +226,21 @@ SETTLED_MAX = 4096
 SETTLED_MAX_BYTES = 16 * 1024 * 1024
 """The answers and the characters of their compact JSON `SETTLED` keeps at most, the least recently used dropped first
 (`KeptAnswers`); the memory of the parsed answers is a few times the characters (hint of Review 2 of #2617)."""
-FILES_SETTLED_S = 3600
-"""How long the files of a pull request at one head and base branch stay settled (`SETTLED`): GitHub lists them
-against the merge base, which moves with the head - a new head is a new key -, when the base branch is rewritten, and
-when the base branch merges commits of the head (a stacked lower pull request merged with a merge commit), which this
-bound catches within the hour; a list kept meanwhile holds more files, never fewer, so the protected paths err on the
-safe side (hint of Review 1 of #2617). Kept only once the build confirmed the head (`AppRead.confirm`)."""
 _SETTLED_RE = re.compile(
     r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(?:commits/[0-9a-f]{40}|compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40})"
 )
 """The code-bearing answers fixed by the SHAs in their path (`SETTLED`): one commit, or a comparison of two commits."""
-_FILES_RE = re.compile(r"/repos/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pulls/([0-9]+)/files")
-"""The files of a pull request (H-16, H-33, H-46): settled per head and base branch once the build pinned them
-(`AppRead.pin`)."""
 SETTLED = KeptAnswers()
-"""The code-bearing answers the builds read again and again for a head that did not move - the files of its pull
-request, its commit and the comparisons of two commits (H-16, H-33, H-35, H-38, H-46, H-48, H-51) -, kept across the
-passes of the process without any patch (`_without_code`), so no code stays beyond its caller (E-67) and a rebuild of
-facts that merely aged reads none of them again. Each of them is a counted read of the REST budget, also when nothing
-changed (`github_app.carries_code`: no ETag), about two to four per rebuild (2026-12-24, the follow-up of #2576). The
-first slot of an entry is the time it was kept (ISO); a reader of another thread takes `_SETTLED_LOCK`. The files of
-a pull request are kept only once the build's last fresh read confirmed the head and base they were pinned to
-(`AppRead.confirm`, Review 2 of #2617)."""
+"""The code-bearing answers fixed by their own SHAs that the builds read again and again for a head that did not move -
+its commit and the comparisons of two commits (H-35, H-37, H-38, H-41, H-48, H-51, H-54) -, kept across the passes of
+the process without any patch (`_without_code`), so no code stays beyond its caller (E-67) and a rebuild of facts that
+merely aged reads none of them again. Each of them is a counted read of the REST budget, also when nothing changed
+(`github_app.carries_code`: no ETag). The files of a pull request (H-16, H-33, H-46) are never kept here: GitHub lists
+them at whatever head it holds when asked, which no path names, and three reviews of #2617 found three ways a kept
+list of one head served another (a push during the build, a push away and back within it, a file named after the
+head's SHA); every build asks GitHub for them, one counted read per rebuild. The first slot of an entry is the time it
+was kept (ISO); a reader of another thread takes `_SETTLED_LOCK`."""
 _SETTLED_LOCK = threading.Lock()
-
-
-_FILE_URLS = ("blob_url", "raw_url", "contents_url")
-"""The links of an entry of GitHub's files of a pull request, each naming the head commit GitHub listed it at."""
-
-
-def _listed_at(files: Any, head: str) -> bool:
-    """Whether GitHub listed `files` (the files of a pull request) at the commit `head`: a non-empty list whose every
-    entry names `head` in one of its links (`_FILE_URLS`). A list of another head - also one read while the branch went
-    to another head and back within one build, which the build's first and last read cannot see - is never settled
-    under `head`, and neither is an empty list, which names no commit (hint of the member on #2617)."""
-    if not isinstance(files, list) or not files:
-        return False
-    return all(
-        isinstance(entry, dict) and any(head in str(entry.get(name, "")).lower() for name in _FILE_URLS)
-        for entry in files
-    )
 
 
 def _without_code(value: Any) -> Any:
@@ -302,80 +278,28 @@ class AppRead:
         self.flying: dict[tuple[str, str, tuple[tuple[str, str], ...]], asyncio.Future[Any]] = {}
         """The reads in flight by the key of `memo`: a build that asks the same while another's read is on its way
         waits for that answer instead of sending its own (hint of Review 2 of #2576)."""
-        self.pins: dict[tuple[str, int], tuple[str, str]] = {}
-        """The head and base branch each build read of its pull request (`pin`), the key of its settled files."""
-        self.staged: dict[tuple[str, int], list[tuple[Any, tuple[str, Any, str], int]]] = {}
-        """The files of a pull request read during its build, by pull request: `SETTLED` keeps them only once the
-        build's last fresh read confirmed the pinned head and base (`confirm`); GitHub answers the files of whatever
-        head it holds at that moment, so a push during the build must never leave another head's files under the
-        pinned one (Review 2 of #2617, a merge blocker: the protected paths of a head pushed back within the hour)."""
-
-    def pin(self, repo: str, number: int, head: str, base_ref: str) -> None:
-        """The build of `repo#number` read its head `head` on the base branch `base_ref`: the files of the pull request
-        are settled under these (`SETTLED`) once the build confirms them (`confirm`); what an earlier pin staged is
-        dropped."""
-        key = (repo.lower(), number)
-        self.pins[key] = (head.lower(), base_ref)
-        self.staged.pop(key, None)
-
-    def confirm(self, repo: str, number: int, head: str, base_ref: str) -> None:
-        """The build's last fresh read of `repo#number` found `head` on `base_ref`: the files staged during the build
-        are kept in `SETTLED` when that is the pinned head and base, else dropped (a push during the build, `Moved`)."""
-        key = (repo.lower(), number)
-        staged = self.staged.pop(key, [])
-        cache = self.settled_cache
-        if cache is None or not staged or self.pins.get(key) != (head.lower(), base_ref):
-            return
-        head = head.lower()
-        with _SETTLED_LOCK:
-            for settled_key, value, size in staged:
-                if _listed_at(value[1], head):
-                    cache.keep(settled_key, value, size, SETTLED_MAX, SETTLED_MAX_BYTES)
-
-    def _settled_key(
-        self, kind: str, path: str, query: tuple[tuple[str, str], ...]
-    ) -> tuple[Any, float | None, tuple[str, int] | None] | None:
-        """The key of `SETTLED` for a read, how long its answer stays there (None: as long as it is used) and the pull
-        request whose build must confirm it first (`confirm`; None: kept at once, its path is fixed by SHAs); None for
-        a read that is not settled (module docstring, "Read")."""
-        if _SETTLED_RE.fullmatch(path) is not None:
-            return (f"{kind}:{path}", query), None, None
-        files = _FILES_RE.fullmatch(path)
-        if files is not None:
-            pull = (files.group(1).lower(), int(files.group(2)))
-            pinned = self.pins.get(pull)
-            if pinned is not None:
-                return (f"{kind}:{path}", (*query, ("head", pinned[0]), ("base", pinned[1]))), FILES_SETTLED_S, pull
-        return None
 
     async def _settled(self, kind: str, path: str, query: tuple[tuple[str, str], ...], ask: Callable[[], Any]) -> Any:
-        """`ask`'s answer through `SETTLED` where the read is settled (`_settled_key`): the kept answer without a
-        request while it holds, else `ask`'s, kept there without its patches - the files of a pull request only once
-        its build confirmed the head (`staged`, `confirm`); any other read is `ask`'s."""
+        """`ask`'s answer through `SETTLED` where its path is fixed by its own SHAs (`_SETTLED_RE`): the kept answer
+        without a request, else `ask`'s, kept there without its patches; any other read is `ask`'s."""
         cache = self.settled_cache
-        found = None if cache is None else self._settled_key(kind, path, query)
-        if cache is None or found is None:
+        if cache is None or _SETTLED_RE.fullmatch(path) is None:
             return await ask()
-        key, lasts, pull = found
+        key = (f"{kind}:{path}", query)
         now = self.clock()
         with _SETTLED_LOCK:
             kept = cache.get(key)
             if kept is not None:
                 cache.move_to_end(key)
         if kept is not None:
-            at = datetime.fromisoformat(kept[0])
-            if lasts is None or (now - at).total_seconds() < lasts:
-                self.settled += 1
-                answer = copy.deepcopy(kept[1])
-                return answer if kind == "list" else RestAnswer(answer, kept[2], cached=True)
+            self.settled += 1
+            answer = copy.deepcopy(kept[1])
+            return answer if kind == "list" else RestAnswer(answer, kept[2], cached=True)
         answer = await ask()
         data = answer if kind == "list" else answer.data
         link = "" if kind == "list" else answer.link
         bare = _without_code(data)
         size = len(json.dumps(bare, separators=(",", ":"), default=str))
-        if pull is not None:  # kept only once the build's last fresh read confirms the pinned head (`confirm`)
-            self.staged.setdefault(pull, []).append((key, (now.isoformat(), bare, link), size))
-            return answer
         with _SETTLED_LOCK:
             cache.keep(key, (now.isoformat(), bare, link), size, SETTLED_MAX, SETTLED_MAX_BYTES)
         return answer
@@ -972,24 +896,6 @@ def _named(**flags: bool) -> dict[str, Any]:
     return {name: True for name, on in flags.items() if on}
 
 
-def _pin(read: Any, repo: str, number: int, head: str, base_ref: str) -> None:
-    """Settle the files of `repo#number` under the head and base its build read (`AppRead.pin`, `SETTLED`); nothing
-    with a read that settles nothing (a test's stand-in, the device's read)."""
-    if callable(getattr(read, "pin", None)):
-        read.pin(repo, number, head, base_ref)
-
-
-def _confirm(read: Any, repo: str, number: int, head: str, again: Mapping[str, Any]) -> None:
-    """The build's last fresh read of the pull request (`again`): `Moved` when its head is no longer `head`, so the
-    files staged under the pinned head are never kept (`AppRead.staged`); else keep them when its head and base are
-    the pinned ones (`AppRead.confirm`), nothing with a read that settles nothing."""
-    if _obj(again.get("head")).get("sha") != head:
-        raise Moved
-    base_ref = _obj(again.get("base")).get("ref")
-    if callable(getattr(read, "confirm", None)):
-        read.confirm(repo, number, head, base_ref if isinstance(base_ref, str) else "")
-
-
 async def build(
     read: Any,
     repo: str,
@@ -1020,7 +926,6 @@ async def build(
         raise Unbuilt("pull_invalid")
     if not isinstance(default, str) or not default:
         raise Unbuilt("pull_invalid")
-    _pin(read, repo, number, head, base_ref)
     files = await changed_files(read, repo, number, pull.get("changed_files"))
     changed = paths_of(files)
     try:
@@ -1091,7 +996,8 @@ async def build(
     )
     # asked of GitHub whatever the build read before (`AppRead.fresh`): the head may have moved during the build
     again = _obj(await getattr(read, "fresh", read.get)(f"/repos/{repo}/pulls/{number}"))
-    _confirm(read, repo, number, head, again)
+    if _obj(again.get("head")).get("sha") != head:
+        raise Moved
     return Built(head.lower(), base_ref, facts, checked)
 
 

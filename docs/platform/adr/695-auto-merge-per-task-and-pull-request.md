@@ -431,7 +431,8 @@ Amended on 2026-12-24 (the follow-up of #2576): a build that failed with nothing
 A pull request without any build waits from the later of its change and the time the hub process first found it due, so one that only now became due is not measured late for an old change.
 The measure runs also while the guard holds the reader, and the alert rule `agent-hub-pull-facts-late` fires as soon as the oldest wait passes two minutes.
 One call of the builds starts new ones for at most 30 seconds (`hubfacts.PASS_S`), one at a time with the client of the one App of DFX Agent, whose requests are synchronous.
-A rebuild of a head that did not move reads none of the code-bearing answers again: they stay without their patches across passes (`hubfacts.SETTLED`).
+A rebuild of a head that did not move reads no commit or comparison of two SHAs again: they stay without their patches across passes (`hubfacts.SETTLED`).
+The files of a pull request are read from GitHub by every build and never kept across passes, because no path names the head GitHub lists them at.
 Such a change is one of the pull request, of a check run or status of its head or of an A38 review comment, by any writer (`hub.core_pull.changed_at`); a reconciliation that changes nothing is none.
 The decision takes the kept facts only while they are fresh: built for exactly the current head without a failure since, at most ten minutes ago, after the reader's newest change of the pull request, and while the reader reads the repository (not throttled, no read error, no failed read but GitHub's rate limit).
 A review that requests changes, a red check or a red guard written after the build therefore gives no order until the next build, and an old build under a held reader none either: the link waits with the reader's state or `not_read_yet`.
