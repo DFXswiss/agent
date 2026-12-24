@@ -2706,6 +2706,12 @@
    "CLOCK_SKEW_LIMIT": "time",
    "LIMIT": "page"
   },
+  "src/agent_hub/records/outside_read.py": {
+   "EVENTS_MAX": "answer"
+  },
+  "src/agent_hub/records/outside_write.py": {
+   "LIMIT": "page"
+  },
   "src/agent_hub/prflow/store.py": {
    "KEYS_LIMIT": "page"
   },
@@ -2871,6 +2877,12 @@
   },
   "src/agent_hub/prflow/ready.py": {
    "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
+  },
+  "src/agent_hub/prflow/ready_writer.py": {
+   "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
+  },
+  "src/agent_hub/records/outside_write.py": {
+   "f'refused:revert_{refused.code}'[:64]": "size"
   },
   "src/agent_runner/ci/central_build.py": {
    "hashlib.sha256(str(order['build_id']).encode()).hexdigest()[:24]": "integer"
