@@ -152,9 +152,11 @@ A record has two halves.
   The device maps the pushed branch to the open pull request that the operations of the same task name with that branch, as it resolves the pull request of a push for its registration today (`agent_runner.contexts.involvement`), and names that number in the registration.
   A push to a branch without an open pull request fills no row.
 - A pull request outside the core repositories without such a registration, one a person opened on GitHub or one created before the switch, has no row.
-  Its review record is refused with its reason, and its review stays a comment, until a session of a task pushes to it through the platform, which fills the row.
+  Its verdict is accepted without a record (`not_core`), and its review stays a comment, until a session of a task pushes to it through the platform, which fills the row.
 - The hub checks the clear facts: the head is the head it keeps for the pull request, the session may review this pull request, and no other review record of the same run exists for the head.
   For a pull request outside the core repositories, from the last step on, the head checked is the head of its row in `hub.pull_record_pull`, and the right to review follows from the task of that row and the task of the session.
+  The right to give a record stays with the row's task: a verdict of a session of another task is accepted without a record (`not_core`), and its review stays a comment.
+  Another head than the row's stays refused (`stale_head`), since the hub cannot tell which head is newer; the session gives it once more after a few minutes, at most twice in all, and then, as for a head pushed outside the platform, its review stays a comment.
 - In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`; the last two only while `records_decide` is on, which is turned on in the one activation, so a review is never counted from a record and from a comment.
   The rows are those the reader writes today from a parsed comment, with the record as their source instead of a comment ID.
   Everything that reads them today, the merge assessment, the plan of the pull request flow, the coordinator and the Pull Requests page, reads the same columns and does not change.
@@ -496,7 +498,11 @@ The registration holds its row where it holds the row of the session's task, bot
 The held row of the pull request names the responsible task again, only while both switches are on and a finding could open a to-do.
 When it is no longer the task read and held, the registration answers `503 unavailable` with `Retry-After`, stores nothing, and the runner sends it again with its backoff for a `5xx`.
 H3f refuses before anything is written what the storage would refuse: a to-do to open again without a responsible task, of another task or not done (`finding`), and a list that would pass 200 open to-dos (`open_todos_limit`).
-A pull request without a responsible task, and a pull request outside the core repositories, keeps its `task_todo` findings in the record and gets no to-do.
+A pull request without a responsible task keeps its `task_todo` findings in the record and gets no to-do.
+Outside the core repositories, while `pull_records_all_repositories` is on, the task responsible is the task of the pull request's row in `hub.pull_record_pull`, and its to-dos are opened and opened again by the same path and lock order.
+With the switch off, check H3f sends exactly the statements it sent before, in the same order.
+With it on, check H3f reads the repository's listing in the place of the statements that read the repository before (`agent_hub.records.review.RESPONSIBLE_LISTED` for `RESPONSIBLE_OF`, `agent_hub.operations.review_records.REPO_LISTED` for `REPO`), so a listed repository sends as many statements in the same order.
+Only for a repository the organization does not list at all it reads that task by the row's key without a lock (`agent_hub.records.review.RESPONSIBLE_OUTSIDE`), the registration holds it with the session's task, and the held row names it again; another task there is `503 unavailable` as above.
 The reviewer cannot forget it, and the finding and the to-do cannot differ.
 
 ### How the to-do list is built
@@ -777,7 +783,7 @@ Every switch stays off until the one activation turns them on together; no step 
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
   That row holds its head and its task as the device names them in clear when a session of that task creates the pull request, pushes to it or rebases it (the registrations of `github.create_pull_request`, `github.push` and `github.rebase`), never as a review names them, and the counts of open merge blockers and to-dos left.
   It records them like those of the core repositories.
-  Their light checks start on the Review 1 record and their Ready follows the record (section "The rules that change").
+  Their workflows run on their own triggers, and a person marks such a pull request ready and merges it, until the owner decides the hub's access to those repositories (section "Light checks, Ready and the prompts outside the core repositories").
   In a repository whose workflows still read review comments, the light checks start on the comment, as today, until the hub decides CI there.
   This step switches hard as well, with its one switch `pull_records_all_repositories`, and nothing compares a comment with a record.
   It ends the comments only of a repository whose workflows read no review comment; a repository whose workflows still read one stays wholly on comments, with no record stored, until the hub decides CI there.
@@ -788,7 +794,8 @@ Every switch stays off until the one activation turns them on together; no step 
   This step lands in two pull requests: the first builds the rows, the records, their routes and the to-dos, and the second (#2399) builds the prompts of the sessions; the light checks on the record and Ready from the record wait for the hub's own access to those repositories (section "Light checks, Ready and the prompts outside the core repositories").
   The switch `pull_records_all_repositories` stays off until #2399 is merged and the owner has decided the hub's access to those repositories or that the step goes without it.
   Until then a review of such a pull request stays a comment; only where the switch is on before then, on a test hub, a review is also stored as a record beside its comment.
-  With the switch on a review of such a pull request is stored as a record; without a row it is accepted as today, at another head it is refused as `stale_head`, from a session of another task as `not_reviewer`, and a second one of the same run as `review_recorded`.
+  With the switch on a review of such a pull request is stored as a record; without a row, and from a session of another task than the row's, it is accepted without a record as `not_core` and stays a comment, at another head it is refused as `stale_head`, and a second one of the same run as `review_recorded`.
+  A `task_todo` finding of such a record opens a to-do of the row's task while `finding_classes` and `task_todos` are on (section "What a review does with the list").
   A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row.
   The first page of the records of the pull request names the row with its head and counts and the records of that head, wherever they lie in the history, and its findings and to-dos come through the same calls as those of a core repository.
   With the switch off a pull request outside the core repositories behaves as before, and its routes answer as for an unknown pull request.
@@ -807,6 +814,7 @@ Everything below acts only while `pull_records_all_repositories` is on, for a pu
   Today the hub keeps no facts of such a repository beyond the row, and its App writes to none of them.
   No device stands in for that access: the start of gate workflows and Ready are coordination and run on the hub ([KONZEPT E-88](KONZEPT.md#e-88)), and no device calls the GitHub API itself, since only the central synchronizer reads GitHub ([KONZEPT E-93](KONZEPT.md#e-93)).
   Until the owner decides that access, the workflows of such a repository run on their own triggers, and `draft` false of such a pull request stays refused with `not_coordinated`, so a person marks it ready, as before.
+  Its merge is a person's as well: the hub's merge refuses such a pull request, so the session rules and the hand-back ask for no `github.merge` and no Ready there, and for a review comment only where the platform stored no record.
   The comments end only in a repository whose workflows read no review comment, so no check there waits for a comment.
   A repository whose own workflows still read review comments is listed for the overview only and stays wholly on comments, as above.
 - The full suite and the label `ci` follow the Review 1 record (#2433, a person's decision): the device's read of the review facts of a head (`GET /v1/device/core-reviews/{owner}/{name}/{head}`, `agent_hub.pulls.device_reviews`) answers such a pull request from its row while `records_decide` is on as well, as it answers a pull request of a core repository.

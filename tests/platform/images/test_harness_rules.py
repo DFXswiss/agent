@@ -942,6 +942,18 @@ DEFECTS_OF_A_COMMENT = (
 )
 """The reading of a review comment while `finding_classes` is on: comments stay in cases (b) and (c) of
 `records_decide`, so it holds whatever `records_decide` says (Review 1 of #2364, D1)."""
+OUTSIDE_RECORDS = (
+    "Only the task whose session created, pushed to or rebased the pull request last gives its records:",
+    "it keeps no row of that pull request, or your session's task is not the task of its row - and that review stays a"
+    " comment, posted as these rules say for review comments.",
+    "wait a few minutes, check that your review is of the pull request's current head, and give it once more; give it"
+    " at most twice in all, and after the second refusal, as for a head pushed outside the platform, that review stays"
+    " a comment.",
+    "Its merge is a person's as well: `github.merge` is refused there, so request none",
+)
+"""The decisions of #2434 outside the core repositories: a verdict without a row or of another task than the row's is
+`not_core` and its review stays a comment (D1, D2), `stale_head` is given once more and at most twice in all (D3), and
+the merge is a person's."""
 SWITCHED = {
     "pull_records": [
         "## Review records",
@@ -1003,6 +1015,7 @@ SWITCHED = {
         "The repository's workflows run on their own triggers, as before: no review comment and no record starts them.",
         "Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`",
         "A repository its organization lists for the overview only keeps its review comments",
+        *OUTSIDE_RECORDS,
     ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
@@ -1287,3 +1300,13 @@ def test_the_records_outside_the_core_repositories_need_both_switches(switches: 
     asked = "ask a person with `human.question` and the reason `reserved_approval` once both records of the head exist"
     assert (asked in flat) is on
     assert "reserved_approval" in REASONS
+
+
+def test_outside_the_core_repositories_no_verdict_waits_for_a_row() -> None:
+    """#2434, D1 and D2: outside the core repositories the platform answers `not_core` for a pull request without a row
+    and for a session of another task, so the block names no `not_kept` and no `not_reviewer` there."""
+    block = next(
+        body for condition, body in blocks_of(raw()) if condition == "pull_records pull_records_all_repositories"
+    )
+    assert "not_kept" not in block
+    assert "not_reviewer" not in block

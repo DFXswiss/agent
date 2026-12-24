@@ -999,13 +999,20 @@ head it reviewed (section "Every other action is an operation").
   of its task created, pushed to or rebased through the platform: its reviews are records only, and no review comment
   is asked for, posted or needed for it; this holds before every sentence of these rules that keeps the review
   comments of pull requests outside the core repositories.
-  Give each review as `review.verdict` with `record` at exactly the head the platform keeps for it; a verdict it
-  answers with `review_record` `not_kept` (no such pull request kept yet) stored no record, so give it again with its
-  record once a session of the task pushed to the pull request.
+  Give each review as `review.verdict` with `record` at exactly the head the platform keeps for it.
+  Only the task whose session created, pushed to or rebased the pull request last gives its records: a verdict the
+  platform answers with `review_record` `not_core` stored no record - it keeps no row of that pull request, or your
+  session's task is not the task of its row - and that review stays a comment, posted as these rules say for review
+  comments.
+  A verdict refused with `review_record=stale_head` names another head than the one the platform keeps: wait a few
+  minutes, check that your review is of the pull request's current head, and give it once more; give it at most twice
+  in all, and after the second refusal, as for a head pushed outside the platform, that review stays a comment.
   The repository's workflows run on their own triggers, as before: no review comment and no record starts them.
   Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`, so ask
   a person with `human.question` and the reason `reserved_approval` once both records of the head exist without a
   merge blocker.
+  Its merge is a person's as well: `github.merge` is refused there, so request none and name the merge as an open
+  point for a person.
 - A repository its organization lists for the overview only keeps its review comments: the platform answers
   `review_record` `not_core` there, and the review of that pull request stays a comment.
 <!-- switch end -->
