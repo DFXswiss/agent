@@ -145,6 +145,7 @@ def rows(writer: psycopg.Connection[Any], table: str) -> int:
         ("pull_record_code_list", lists.RECORD_CODES),
         ("pull_finding_class_check", lists.FINDING_CLASSES),
         ("pull_finding_harm_check", lists.HARMS),
+        ("pull_record_automerge_class_check", lists.AUTOMERGE_CLASSES),
         ("task_todo_item_origin_check", lists.TODO_ORIGINS),
         ("task_todo_item_state_check", get_args(lists.TodoState)),
     ],
@@ -220,6 +221,7 @@ def test_a_review_record_stores_its_findings_and_opens_its_todos(writer: psycopg
         "passes": 1,
         "models": ["model-one", "model-two"],
         "counts": {"merge_blocker": 1, "task_todo": 2, "hint": 1},
+        "automerge_class": None,  # it confirms none
     }
     assert found[0].api() == {
         "record_id": str(record.id),
@@ -327,6 +329,35 @@ def test_the_review_facts_belong_to_a_review_and_a_hub_record_has_no_session(
     hub_with_session = [uuid7(), scene.org, scene.wg, scene.repo, NUMBER, "closing", HEAD, scene.session, scene.task]
     with pytest.raises(psycopg.errors.CheckViolation), writer.transaction():
         writer.execute(statement, [*hub_with_session, NOW, None, None, None, None, None, None])
+
+
+def test_the_auto_merge_class_is_one_of_the_list_and_belongs_to_a_review(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """DFXswiss/agent#2425: a review record keeps the class it confirms, or none; the database refuses a class outside
+    the closed list and a class on a record of another kind."""
+    confirmed = store.insert_record(writer, NewRecord(**{**review(scene).__dict__, "automerge_class": "bugfix"}))
+    assert confirmed.record.automerge_class == "bugfix"
+    plain = store.insert_record(writer, review(scene, run=2)).record
+    assert plain.automerge_class is None
+    read = store.records_of_pull(writer, scene.org, scene.repo, NUMBER).rows
+    assert {(record.run, record.automerge_class) for record in read} == {(1, "bugfix"), (2, None)}
+    statement = (
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+        " passes, models, blockers, todos, hints, automerge_class) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " %s, %s, %s, %s, %s, %s)"
+    )
+    base = [uuid7(), scene.org, scene.wg, scene.repo, NUMBER]
+    review_facts = [scene.session, scene.task, NOW, 1, 1, ["m"], 0, 0, 0]
+    none = [None] * 6
+    for given, constraint in (
+        (["review", HEAD, *review_facts, "refactor"], "pull_record_automerge_class_check"),
+        (["notice", HEAD, scene.session, scene.task, NOW, *none, "bugfix"], "pull_record_automerge_class_review"),
+        (["closing", HEAD, None, None, NOW, *none, "tests"], "pull_record_automerge_class_review"),
+    ):
+        with pytest.raises(psycopg.errors.CheckViolation) as refused, writer.transaction():
+            writer.execute(statement, [*base, *given])
+        assert refused.value.diag.constraint_name == constraint
 
 
 def test_a_review_on_a_pull_request_the_hub_does_not_keep_is_not_found(

@@ -87,15 +87,18 @@ RECORD_PART = (
     " Post nothing on GitHub: your review is the record of review.verdict for exactly this head, given with its"
     ' parameter "record" - run {run}, the number of complete passes, the model number of each of both pass lanes in'
     " lane order and the findings in their order, each with its class and, for a merge blocker, the harm a merge would"
-    " do. If you find any defect, give review.verdict rejected with that record and answer with the numbered list of"
-    " the defects, each with its file and line, the rule or the failing behaviour and the fix you expect. Only after a"
-    " complete pass of both lanes without any defect, give review.verdict passed for exactly this head with that"
-    " record, which then names no merge blocker; its to-dos and hints stay in it."
+    " do, and automerge_class only when the pull request's text declares an auto-merge class and you confirm that"
+    " class for this head, else no automerge_class. If you find any defect, give review.verdict rejected with that"
+    " record and answer with the numbered list of the defects, each with its file and line, the rule or the failing"
+    " behaviour and the fix you expect. Only after a complete pass of both lanes without any defect, give"
+    " review.verdict passed for exactly this head with that record, which then names no merge blocker; its to-dos and"
+    " hints stay in it."
 )
 """The replacement of the comment's part of `REVIEW_PROMPT` while the record decides (`Order.records`, switch
 `records_decide`, docs/platform/pull-request-records.md, "When the comments end"): no comment is asked for, the
 record of `review.verdict` (`agent_runner.operations.review_record`) carries the result. A passed record keeps its
-to-dos and hints (three classes: only a merge blocker holds the review, `CLASSES_RECORD`)."""
+to-dos and hints (three classes: only a merge blocker holds the review, `CLASSES_RECORD`), and its `automerge_class`
+is the class auto-merge takes while the record decides (`agent_hub.automerge.review_columns`)."""
 REVIEW2_PROFILE = "review"
 """The rights profile of the Review 2 subagent (ADR-1882, `agent_hub.agents.review_child.PROFILE`): it reads, reviews
 and runs, writes nothing, and only with it does the preferred model of an accepted program get its own combination,
@@ -193,12 +196,25 @@ HAND_BACK_END = (
 """The job `hand_back` (ADR-1417, the addendum "The hand-back"): the one job of a pull request the task takes part in
 that the hub's machine does not drive; the session's brief says the same (images/harness/RULES.md, "Working mode:
 coordinator")."""
+HAND_BACK_STEP_OUTSIDE = (
+    "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
+    " the documents it names), Review 1 until it finds no defect, the light checks and Review 2; where its repository"
+    " is a listed one, also the comment of Review 1, Ready and the merge only where your task's instructions ask"
+    " for it; where the organization does not list its repository at all, step 2a holds instead, without a review"
+    " comment, Ready or merge of yours."
+)
+"""Step 2 of a hand-back while the hub keeps pull requests outside the core repositories (`HAND_BACK_OUTSIDE`): it asks
+for no review comment, no Ready and no merge of a pull request outside them."""
 HAND_BACK_OUTSIDE = (
     "2a. Where its repository is one the organization does not list at all, its reviews are records only: give Review 1"
     " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
-    " workflows run on their own triggers, and a person marks it ready (ask with human.question and the reason"
-    " reserved_approval once both records of the head exist without a merge blocker)."
-    " Where the platform answers review_record not_core, the review stays a comment."
+    " workflows run on their own triggers, a person marks it ready (ask with human.question and the reason"
+    " reserved_approval once both records of the head exist without a merge blocker) and a person merges it"
+    " (github.merge is refused there, so request none)."
+    " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
+    " task of its row -, the review stays a comment."
+    " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
+    " all; after the second refusal, as for a head pushed outside the platform, the review stays a comment."
 )
 """The step a hand-back adds while the hub keeps pull requests outside the core repositories
 (`agent_hub.records.outside.on`, docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside
@@ -221,7 +237,7 @@ def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bo
     reason = cast(str, order.reason)
     first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
     head = HAND_BACK_HEAD.format(what=what, id=order.id)
-    steps = (HAND_BACK_STEPS[1], HAND_BACK_OUTSIDE, *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
+    steps = (HAND_BACK_STEP_OUTSIDE, HAND_BACK_OUTSIDE, *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
     return "\n".join((head, first, *steps, HAND_BACK_END))
 
 
