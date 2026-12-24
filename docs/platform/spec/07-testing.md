@@ -894,6 +894,32 @@ Store wipe: the runner's store is deleted (identity kept); the first new outbox 
 - GitHub: dedicated test account and private test repository configured via `AGENT_LIVE_GITHUB_*`; cleanup at the
   end and on failure (close PR, delete branch).
 
+### 6.1 Shared browser tests on the running systems
+
+The specs of `web/e2e/shared/` are written once and run in `ci` (the suite of `web/playwright.config.ts`) and against `dev`, `stg` and `prd`.
+A test belongs there when it only reads, needs no sign-in, passkey, double or test data, and the running system shows the same.
+Every other spec runs in `ci` only.
+
+- **Where a spec runs**: `web/test-environments.json` has one line per shared spec with the places `ci`, `dev`, `stg` and `prd`.
+  A new line has `ci` true and the others false; switching a running system on is a reviewed change of one value.
+  A run takes a shared spec without its line as `ci` only, and the light check fails.
+- **The run**: `E2E_RUN_ENVIRONMENT=dev npx playwright test -c playwright.environments.config.ts` in `web/`, after `npm ci` and `npx playwright install chromium`.
+  The environment has no default; the run uses no hub of its own, no database, no double and no credential.
+  Exit code 0: every test passed; 1: a test or the log failed; 3: nothing is switched on, so nothing was checked.
+- **What it may send**: the reads (GET, HEAD) of `web/allowed-requests.json`, to the origin of the environment only.
+  The request guard (`web/e2e/fixtures/environment-guard.ts`) checks every request, also each hop of a redirect, before it leaves.
+  Another host, a write, an unlisted path, a WebSocket, an event stream or a connection of the test code is blocked, logged and fails the test.
+- **The log**: JSON lines on stdout with the types `run`, `test`, `step`, `request`, `console` and `error`.
+  Each request has its waiting time (`wait_ms`); values that may be secret are removed.
+  The run crosses the internet, so it logs the times and asserts no limit; the limit of 100 ms is measured at the hub (ADR-1191).
+- **Topics**: every shared test names its area, its group and a label with `topic(...)`; `web/live-topics.json` is the ordered catalogue of areas and groups.
+  The label says to an operator what works, in English and in plain words, with at most 60 characters.
+  An area has at most 10 groups and a group at most 10 tests.
+  The `test` record carries `topic` with `area`, `group`, `label` and `order` (position of the area × 1000000 + of the group × 1000 + of the test, each counted from 1).
+- **A new shared test**: import `test` and `topic` from `../fixtures/environment.ts`, name its topic, add the line of a new file and the paths it reads.
+  The lint rules of `web/eslint.config.js` name the modules a shared spec may import.
+  `web/tests/build/live-check.test.ts` checks the lists and the topics without a browser, `web/e2e/environment-run.spec.ts` proves the run against local servers.
+
 ## 7. Execution on the work devices
 
 - Command: `make platform-ci` (each repo)

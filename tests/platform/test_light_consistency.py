@@ -171,6 +171,7 @@ LISTED = {
     "web": [
         "tests/build/agents-guide.test.ts",
         "tests/build/eslint-i18n.test.ts",
+        "tests/build/live-check.test.ts",
         "tests/build/pwa.test.ts",
         "tests/build/theme-tokens.test.ts",
         "tests/core/config.test.ts",

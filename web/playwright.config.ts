@@ -20,7 +20,8 @@ const PHONES: [string, (typeof devices)[string]][] = [
 ];
 /** Specs that also run on the phones (outside `e2e/devices/`). */
 const MOBILE_SPECS = [
-  'notfound.spec.ts',
+  // what a visitor sees without sign-in, also run against the running systems (playwright.environments.config.ts)
+  'shared/*.spec.ts',
   'landing.spec.ts',
   // the public page of the offers and prices (KONZEPT E-84 point 8): its table becomes cards on a phone
   'offers.spec.ts',
