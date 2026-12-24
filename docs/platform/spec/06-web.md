@@ -5719,11 +5719,14 @@ Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads 
   Not offered, and said in the section: the archive and restore of a board and the change of a Scrum board to Kanban, which settles its planned sprints inside the request (hub-call inventory `V31`, `V40`); they stay the agent tool's (`agent-platform boards`).
   The change of a Kanban board to Scrum is offered.
 - **The writes.**
-  The hub's row first (`PUT /v1/orgs/{org}/boards/{board}`, the whole configuration with every stored column), then the sealed `board.profile` (`{name, columns, quick_filters}`) over the newest profile read first, as the agent tool's `board save` writes them.
-  A change sends the version the section read (`expected_version`); the hub refuses it with `409 version_conflict` when the board changed since, and the dialog says calmly that nothing was saved, with "Reload", which closes it and reads the section again; nothing is overwritten.
+  A new board is named first: its sealed `board.profile` (`{name, columns, quick_filters}`) goes before its row (`PUT /v1/orgs/{org}/boards/{board}` with `expected_version` 0), so no reader ever sees the stored board without its name; a reader sees nothing of the board until its row is stored, and a name whose row never comes names no board anyone is shown.
+  A repeat after a lost answer sends the same board under the same ID; the hub's `409 version_conflict` then means the first `PUT` arrived (no other writer knows the ID), and the name is not sealed twice.
+  Every other write is the hub's row first (the whole configuration with every stored column), then the sealed profile over the newest profile read first, as the agent tool's `board save` writes them.
+  A change sends the version the section read (`expected_version`); the hub raises a board's version with every change of its row, its columns, their limits and its map (also by another writer, by a status that goes and by the board's archive), and refuses a stale one with `409 version_conflict`, and a write at an archived board's own version with `409 conflict` (`archived`), said in words of its own; the dialog says calmly that nothing was saved, with "Reload", which closes it and reads the section again; nothing is overwritten.
+  A change repeated after its first `PUT` got no answer is refused for its version as well; the dialog then says that the earlier save may have arrived or the board was changed meanwhile, with "Reload", never that nothing was saved.
   When the row is stored and the names fail, the line says that the columns are saved and their names are not.
 - **The reads.**
-  The topic's boards (`GET /v1/orgs/{org}/topics/{topic}/boards`) and every `board.profile` of the organization read to the start, at every visit and after every write, apart from the view's own read: a failed read is said in the section with "Reload" and the rest of the view stays.
+  The topic's boards (`GET /v1/orgs/{org}/topics/{topic}/boards`, one request) and every `board.profile` of the organization read to the start, at every visit once the view's own read answered and after every write, with a read of their own: a failed read is said in the section with "Reload" and the rest of the view stays; nothing is read after the view is left.
 - **The switch** (invariants 10 and 11).
   The section is part of the view of §12.1e: with `work_management` off (`src/agent_hub/features.json`) it is not offered and nothing of it is read; a reader without the organization's scope reads nothing (invariant 16).
 
