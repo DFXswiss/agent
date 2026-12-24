@@ -132,7 +132,7 @@ def test_the_job_that_runs_the_tested_commit_cannot_write_and_the_one_that_write
     [download, script] = jobs["open"]["steps"]
     assert download["uses"].startswith("actions/download-artifact@")
     assert download["with"] == {"name": "${{ needs.enter.outputs.artifact }}", "path": "entered"}
-    assert not re.search(r"python|npm|npx|pip|\bgit (clone|fetch|checkout)|scripts/", script["run"])
+    assert not re.search(r"\b(python3?|npm|npx|pip|git)\b(?!/)|scripts/", script["run"])
     [upload] = [one for one in jobs["enter"]["steps"] if str(one.get("uses")).startswith("actions/upload-artifact@")]
     assert upload["with"]["name"] == jobs["enter"]["outputs"]["artifact"]
     # nothing of an expression stands in a script: each value reaches it through the environment

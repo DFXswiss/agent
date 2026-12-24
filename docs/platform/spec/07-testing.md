@@ -967,8 +967,8 @@ tests of every test file on one shard, except that the job `runner` of `platform
 `tests/platform/shard_seconds/` (one file per test file), the longest first to the shard with the fewest seconds, and with
 `PYTEST_SHARD_REPORT` the measured seconds per test file in the job summary and in the git-ignored run artifact
 `shard-times.json`).
-A newer run of the same pull request (a newer head) or of the same branch normally cancels the older run in the same workflow.
 The suites `heavy-results.yml` calls have groups of their own (`<suite>-heavy-results`), so no other start cancels them.
+Elsewhere a newer run of the same pull request (a newer head) or of the same branch normally cancels the older run in the same workflow.
 For light checks on `develop` the running job finishes and the newest push replaces the waiting run (ADR-957).
 Only the current commit counts for release.
 The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md).
