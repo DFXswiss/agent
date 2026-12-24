@@ -191,6 +191,38 @@ def test_every_change_comes_before_every_rebuild_of_facts_that_merely_aged(repla
     assert replay.most == {"urgent": min(len(changed), hubfacts.CONCURRENT), "after": hubfacts.CONCURRENT}
 
 
+def test_a_moved_head_never_waits_behind_a_push_to_the_base(replay: Replay) -> None:
+    """A push to `develop` changes every open pull request at once (GitHub computes their mergeability anew): the head
+    without current facts is built first, though its last build is the newest."""
+    _row(replay.scene, moved := support.NUMBER + FINISHED_OPEN + 1, head_sha="e" * 40)
+    pushed = replay.scene.desk.hub.clock()
+    for number in range(support.NUMBER, support.NUMBER + FINISHED_OPEN):
+        _row(replay.scene, number, review2_on_head=False, review2_result=None)
+        replay.change(number, pushed)
+    replay.run()
+    first = replay.started["urgent"][: hubfacts.CONCURRENT]
+    assert {moved, support.NUMBER + FINISHED_OPEN} <= set(first), first
+
+
+def test_the_facts_of_a_pull_request_that_cannot_be_merged_age_later(replay: Replay) -> None:
+    """A red pull request whose build is seven minutes old is not due (`REBUILD_UNMERGEABLE_S`), one of nine is; a
+    finished one is due after `REBUILD_S`."""
+    red = support.NUMBER + 1
+    now = replay.scene.desk.hub.clock()
+    _row(replay.scene, red, ci="failure")
+    for minutes, expected in ((7, False), (9, True)):
+        replay.scene.desk.execute(
+            "UPDATE hub.core_pull_facts f SET source_read_at = p.changed_at, built_at = %s FROM hub.core_pull p"
+            " WHERE p.repo_id = f.repo_id AND p.number = f.number AND f.number = %s",
+            now - timedelta(minutes=minutes),
+            red,
+        )
+        with replay.scene.desk.hub.pool.connection() as connection:
+            due = {pull.number for pull in hubfacts.due(connection, now, 100)}
+        assert (red in due) is expected, minutes
+        assert support.NUMBER in due
+
+
 def test_a_late_head_is_measured_and_named_as_an_error(replay: Replay, caplog: pytest.LogCaptureFixture) -> None:
     """A head whose change waits longer than `LATE_S` (here: three minutes, the reader held meanwhile) is named in an
     error of the reader's measurement (`look`), the gauges show how many wait and how long the oldest, and its build

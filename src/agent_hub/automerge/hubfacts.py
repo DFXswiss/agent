@@ -76,9 +76,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
   every pass; a pull request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go
   by `_RANK`, the least recently built first within a rank: a live merge request, then a pull request that may be
-  finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, any
-  other change (no build yet, a moved head, a change since the build), and only then the rebuilds of facts that merely
-  aged, a finished pull request's first. At the start of each pass the reader builds the changes, up to
+  finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
+  without facts (no build yet, a moved head), any other change since the build, and only then the rebuilds of facts that
+  merely aged, a finished pull request's first. At the start of each pass the reader builds the changes, up to
   `URGENT_PER_PASS` (`urgent`), then, after its own reads, up to `PER_PASS` of all; `CONCURRENT` builds read at once,
   and each takes the next due pull request when it starts, so a change written meanwhile is the next build (incident of
   2026-12-22: least recently built first alone, about two builds a minute for 360 open pull requests that nearly all
@@ -1001,21 +1001,24 @@ _UNMERGEABLE = (
 )
 """The pull request cannot be merged as it is by the reader's own rows: a draft without clean reviews, a conflict of
 its current state, or a failed check."""
+_MOVED = "(f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha)"
+"""The pull request has no kept facts of its current head at all, so nothing can be decided on it."""
 _RANK = (
-    f"(CASE WHEN {_FAILED} THEN 5 WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
-    f" WHEN {_CHANGED} THEN 2 WHEN {_FINISHED} THEN 3 WHEN {_UNMERGEABLE} THEN 5 ELSE 4 END)"
+    f"(CASE WHEN {_FAILED} THEN 6 WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
+    f" WHEN {_MOVED} THEN 2 WHEN {_CHANGED} THEN 3 WHEN {_FINISHED} THEN 4 WHEN {_UNMERGEABLE} THEN 6 ELSE 5 END)"
 )
 """The order of the builds (module docstring, "Due"): 0 a live merge request; 1 a pull request that may be finished
-(`_FINISHED`) or was taken out of draft (`_READIED`) whose kept facts are not current; 2 any other change - no build
-yet, a moved head, a change of the row, its checks or its review comments since the build (`_CHANGED`); 3 one that
-may be finished whose facts merely aged; 4 facts that merely aged; 5 the aged facts of a pull request that cannot be
-merged anyway (`_UNMERGEABLE`) and a build that failed since the last change (`_FAILED`). Every change comes before
-every rebuild of facts that merely aged (incident of 2026-12-24: with ranks 2 and 3 the other way round, the five-minute
-rebuilds of the finished pull requests filled every pass and the heads that changed waited behind them for an hour or
-had no facts at all - backend#7173 and #7174, front-api#108 and #109, agent#2550, #2561, #2567, #2569). Ranks up to
-`URGENT_RANK` are the changes: they are built first in every pass of the reader, before its queued reads (`build_due`
-with `urgent`)."""
-URGENT_RANK = 2
+(`_FINISHED`) or was taken out of draft (`_READIED`) whose kept facts are not current; 2 a head without facts - no build
+yet or a moved head (`_MOVED`); 3 any other change of the row, its checks or its review comments since the build
+(`_CHANGED`): a push to the base changes every open pull request at once, and a new head never waits behind those; 4 one
+that may be finished whose facts merely aged; 5 facts that merely aged; 6 the aged facts of a pull request that cannot
+be merged anyway (`_UNMERGEABLE`) and a build that failed since the last change (`_FAILED`). Every change comes before
+every rebuild of facts that merely aged (incident of 2026-12-24: with the finished ones' rebuilds before the other
+changes, the five-minute rebuilds of the finished pull requests filled every pass and the heads that changed waited
+behind them for an hour or had no facts at all - backend#7173 and #7174, front-api#108 and #109, agent#2550, #2561,
+#2567, #2569). Ranks up to `URGENT_RANK` are the changes: they are built first in every pass of the reader, before its
+queued reads (`build_due` with `urgent`)."""
+URGENT_RANK = 3
 URGENT_PER_PASS = 24
 """The most builds of a change (ranks up to `URGENT_RANK`) at the start of each reader pass (`agent_hub.pulls.reader`):
 more than the changes of a pass, so none waits for the next (module docstring, "Due")."""
