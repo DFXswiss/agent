@@ -609,3 +609,39 @@ def test_a_workflow_change_needs_the_workflows_permission(gh: Any, start_github:
     ref = {"ref": "refs/heads/orphan", "sha": orphan}
     # no common history with main: every file of the commit counts, and none is a workflow
     assert allowed.api("POST", f"/repos/{REPO}/git/refs", ref, token=plain_token).status == 201
+
+
+def test_a_ref_behind_a_workflow_change_of_the_default_branch_needs_the_workflows_permission(
+    start_github: Callable[..., Any], seed: Any
+) -> None:
+    """GitHub compares the new commit's workflow files with the default branch's: once `main` changed one, a ref at a
+    commit from before is refused without `workflows` (`403 Resource not accessible by integration`), also when the move
+    itself changes no workflow. A file only `main` holds refuses nothing."""
+    data = app_seed(seed())
+    granted = {"id": 41, "account": "octo-org", "app_id": APP_ID, "repositories": [REPO], "permissions": WORKFLOWS}
+    gh = start_github({**data, "installations": [*seed()["installations"], granted]})
+    narrow = token_of(gh, {"permissions": {"contents": "write"}})
+    wide = token_of(gh, {"permissions": {"contents": "write", "workflows": "write"}})
+
+    def ref(method: str, name: str, sha: str, token: str) -> Any:
+        if method == "PATCH":
+            return gh.api("PATCH", f"/repos/{REPO}/git/refs/heads/{name}", {"sha": sha}, token=token)
+        return gh.api("POST", f"/repos/{REPO}/git/refs", {"ref": f"refs/heads/{name}", "sha": sha}, token=token)
+
+    first = gh.get(f"/repos/{REPO}/git/ref/heads/main", token=wide)["object"]["sha"]
+    old = _workflow_commit(gh, wide, first, ".github/workflows/ci.yml")
+    assert ref("POST", "before", first, narrow).status == 201
+    assert ref("PATCH", "main", old, wide).status == 200
+    assert ref("POST", "none", first, narrow).status == 201  # only `main` holds the workflow
+    assert ref("POST", "work", old, narrow).status == 201  # the same workflow files as `main`
+    tree = [{"path": ".github/workflows/ci.yml", "mode": "100644", "type": "blob", "content": "on: pull_request\n"}]
+    base = gh.get(f"/repos/{REPO}/git/commits/{old}", token=wide)["tree"]["sha"]
+    made = gh.api("POST", f"/repos/{REPO}/git/trees", {"base_tree": base, "tree": tree}, token=wide).json()["sha"]
+    commit = {"message": "CI.", "tree": made, "parents": [old]}
+    changed = gh.api("POST", f"/repos/{REPO}/git/commits", commit, token=wide).json()["sha"]
+    assert ref("PATCH", "main", changed, wide).status == 200
+    plain = _workflow_commit(gh, narrow, old, "docs/ci.yml")
+    for refused in (ref("PATCH", "work", plain, narrow), ref("POST", "old", old, narrow)):
+        assert (refused.status, refused.json()["message"]) == (403, "Resource not accessible by integration")
+    assert ref("PATCH", "work", plain, wide).status == 200
+    assert ref("POST", "old", old, wide).status == 201

@@ -1079,7 +1079,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     The one guard of `tests/platform/launcher` that reads its build is skipped in the platform tests (`LAUNCHER_CHECK=skipped`, `tests/platform/launcher/source.py`), since no light job builds the launcher.
     A dispatch on `staging` runs what the push run of `staging` runs, the platform consistency tests alone: the release gate counts it as the `check` of that head and requires the fresh results of the jobs of `platform-web.yml`.
     A dispatch on `develop` or `main` runs every part.
-    Each part says its time last and warns when it took more than 7 minutes, and `check` warns when the jobs of its run took more than the run's share of the budget (420 s for a dispatch, 360 s for a push); the part `web` prints the output of each of its two checks in a group of its own and fails unless both passed.
+    Each part says its time last and warns when it took more than 7 minutes, and `check` warns when the jobs of its run took more than the run's share of the budget (360 s for a dispatch, 360 s for a push); the part `web` prints the output of each of its two checks in a group of its own and fails unless both passed.
 - Workflow: `platform-static.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
