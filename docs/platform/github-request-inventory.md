@@ -655,6 +655,7 @@ No package has a comparison phase or a comparison week: a package replaces a rea
 The lines "Compared" of the packages below, every removal "after its comparison" and every "after seven clean days" bind no package any more.
 What ends with the comments is no longer optimized: no package adds a mirror, a comparison, a cache or batching for reading or writing A38 review comments, local CI reports, visual reviews, closing comments and notices (ADR section 9, amendment of 2026-12-24).
 In S7 to S12 the review facts come only from the records and the review columns of the hub, never from a mirrored comment; hand-written comments, review threads, ordinary GitHub reviews, the release evidence and the owner's Review 2 waiver stay GitHub facts.
+Every read that serves the head, the base, a rule file, the visual baseline carry or anything else that is not a review comment stays as well, also where it sits beside a read of review comments.
 A row of the parts whose request ends with the records carries the note "ends with the records" in the part's section "Rows that end with the records", and no package plans work for it.
 The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; the batched read of the merge state (#2385) replaces S6a; S3b-2 (#2258) is finished as it is and not extended.
 
@@ -947,7 +948,9 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; th
 - Amended on 2026-12-24 (#2403): the order above is replaced by the order below (ADR section 9, amendment of 2026-12-24).
 
   0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub` (`src/agent_runner/contexts/outcomes.py:228` to `:236`).
-     This step needs no new change; only its review facts end with the records, B-033 and B-035 wholly and B-034 in part ([runner-background.md](github-request-inventory/runner-background.md)).
+     This step needs no new change; only the review facts of the obligations end with the records, B-035 and R-061 (`src/agent_runner/github/review_rule.py:415` to `:417`).
+     The read of the merged head and base B-033 (`src/agent_runner/contexts/obligations.py:176`) and of the rule that applies to the base B-034, R-059 and R-060 (`src/agent_runner/github/review_rule.py:397`) stay.
+     The obligation reads them before it chooses between the comments and the records ([runner-background.md](github-request-inventory/runner-background.md), [runner-operations.md](github-request-inventory/runner-operations.md)).
   1. The first read of `github.update_pull_request` is already answered from the hub's facts through the existing switch `hub_pull_facts`, for the first attempt of an update that sets no draft state and writes its labels, if any, as one replacement (`src/agent_runner/github/pull_update.py:106`, `:142` to `:148`; `src/agent_runner/github/hubpull.py:31`).
      This step needs no new change in itself.
      It needs first the correction of the hub's hand-off after a push to a base branch, which marks the rows of the pull requests on that base as read without reading them, so the facts it serves are not proven fresh until then; that correction is a pull request of its own.
@@ -966,7 +969,7 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; th
     The runner's own record holds only path and blob per session (`src/agent_runner/contexts/gittree.py:68` to `:69`, `:84` to `:95`, `:130` to `:145`), so it cannot serve the listing exactly.
   - `github.commit`, `github.push` and `github.merge_base` keep their reads, because they prepare a write.
   - Of S7, only the part that would read A38 review comments from the mirror is dropped; the pull reader that stops reading after a delivery stays as planned.
-  - The review-fact parts of S10 and S11 are dropped, because their rows end with the records; in S10 these are the moves of B-060 to B-065 and B-067 to B-070, in S11 those of B-028, B-033 and B-035 ([runner-background.md](github-request-inventory/runner-background.md), "Rows per package").
+  - The review-fact parts of S10 and S11 are dropped, because their rows end with the records; in S10 these are the moves of B-060 to B-065 and B-067 to B-070, in S11 those of B-028 and B-035, while B-033 stays in S11 ([runner-background.md](github-request-inventory/runner-background.md), "Rows per package").
   - S12 has no row of the parts: its read routes keep taking the review rows and review columns the records write, and no route takes a review from a mirrored comment.
   - A package that is only a comparison is not built.
   - The concept adds one `PATCH` of the link line per created pull request (`src/agent_runner/github/pulls.py:523` to `:539`) and none on an update of the text (`src/agent_runner/github/pull_update.py:112` to `:115`).

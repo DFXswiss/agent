@@ -854,12 +854,13 @@ Amended on 2026-12-24 (#2403): the rows below end with the switch `records_decid
 A row that ends gets no new work in any package (ADR-2032 section 9, amendment of 2026-12-24): no mirror, comparison, cache or batching; its verdict and package above stay as the record of what held.
 
 - R-040, R-041: end with the records; the duplicate rule of a review comment, replaced by the uniqueness of the record (`review_once`).
-- R-042 to R-047: end with the records; the guard's check of a review or report comment before `github.comment` posts it.
+- R-042 to R-047: end with the records; the guard's check of a review or report comment before `github.comment` posts it, with the posting account it reads first (`a38.check`, `a38_report.check`), both reached only for a review or report body that no record replaced (`comments.comment`).
 - R-048: ends with the records; the review and report comments of a head, for the report gate and the review facts of a merged pull request.
 - R-049: ends with the records; the job set a local CI report comment is verified against, replaced by the record `local_ci`.
 - R-050 to R-052: end with the records; the label `ci` set right before a Review 1 comment and taken back after a failed comment, replaced by nothing.
 - R-055, R-056: end with the records; the defect-free Review 1 comment and its poster's permission before the label `ci`, replaced by the Review 1 record.
-- R-059 to R-061: end with the records; the review rule and the review comments of a merged pull request, replaced by the review records read from the hub.
+- R-058: ends with the records; the default branch for the start of the CI gate the hub orders (B-028), its only caller (`automerge.dispatch`), which ends with the CI gate workflow.
+- R-061: ends with the records; the review comments of a merged pull request, replaced by the review records read from the hub (`review_rule.facts`, which takes the hub's records before any comment read).
 - R-067: ends with the records; the start of `ci-after-review-1.yml`, which ends with the CI gate workflow.
 
 Rows where only a part ends, so they carry no note:
@@ -870,6 +871,7 @@ Rows that touch comments and carry no note:
 
 - R-029, R-070: nothing of them ends; they keep giving a session every comment.
 - R-054: nothing of it ends; the labels and the head stay for the rule of the label `ci`, also its refusal on an issue, and only the comment read of R-055 behind it ends.
+- R-059, R-060: nothing of them ends; the repository and its override of the approval policy decide whether the base asks A38 reviews (`review_rule.requirement`), read before the records are chosen, so they serve a rule file, not a review comment.
 
 ### Counts
 

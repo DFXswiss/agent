@@ -623,13 +623,17 @@ A row that ends gets no new work in any package (ADR-2032 section 9, amendment o
 - H-33: ends with the records; the files feed only the Markdown-only and carry rules of the review comments; the read of H-16 stays.
 - H-35: ends with the records; the committer time tells whether a review comment is newer than its head.
 - H-36, H-37: end with the records; `REVIEW.md` at the base decides only how the review comments count.
-- H-38: ends with the records; the comparison tells whether a review comment of an older head still covers the head.
-- H-39 to H-42: end with the records; the carry of a visual review comment over a baseline-only commit, replaced by the record `visual_review`.
+- H-40: ends with the records; the permission of the poster of a visual review comment, which the record `visual_review` replaces, since the carry by records reads no poster (`automerge/rules/visual_copy.py`, `cover_recorded`).
 - H-59: ends with the records; the text of the older Review 2 comment of a carry, replaced by the review record of the older head.
 
 Rows where only a part ends, so they carry no note:
 
 - H-11: the comment bodies stay for what people write; only the review rows the reader parses from new comments end, because the record writes them.
+- H-38: the two comparisons per declared head of a review comment (`guard_reviews.py`, `covering_review_heads`) end; the two comparisons per reviewed head of the visual baseline carry by records (`guard_reviews.py`, `visual_carried`) stay, because the carry proves ancestry at both ends.
+
+Rows that stay, although they serve a carry of reviews:
+
+- H-39, H-41, H-42: the visual baseline carry by records reads the head's commit, the trees of the baseline directory at both ends and every changed PNG blob (`visual_copy.py`, `_begin` and `_evidence`); the record replaces only the approving comment and its poster's permission, not the evidence that the changed files qualify for the carry.
 
 Rows that touch reviews and carry no note:
 

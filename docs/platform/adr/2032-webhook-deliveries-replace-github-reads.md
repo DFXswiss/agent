@@ -262,6 +262,7 @@ Among those places are `review_once`, `label_ci`, `review_rule`, `approval_gate`
 Other pull requests (#2345, #2347) convert those places as the concept says; no package changes their files.
 In every package from S7 to S12 the review facts come only from the records and the review columns of the hub, never from a mirrored comment.
 These stay GitHub facts: the comments people write by hand, review threads, ordinary GitHub reviews, the release evidence and the owner's Review 2 waiver.
+Every read that serves the head, the base, a rule file, the visual baseline carry or anything else that is not a review comment stays as well, also where it sits beside a read of review comments.
 The rows of the plan whose requests end with the records carry the note "ends with the records" in the plan's parts ([hub.md](../github-request-inventory/hub.md), [runner-operations.md](../github-request-inventory/runner-operations.md) and [runner-background.md](../github-request-inventory/runner-background.md), each in its section "Rows that end with the records").
 No package has a comparison phase (section 3.7, amendment of 2026-12-24).
 The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are.
@@ -272,7 +273,8 @@ Amended on 2026-12-24 (#2403), the order of the packages: the order of the plan'
 
 The plan's section 8 names the code of each step.
 
-0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub`; no new change, only its review facts end with the records (B-033 and B-035, B-034 in part).
+0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub`; no new change, only the review facts of the obligations end with the records (B-035 and R-061).
+   The obligation's read of the merged head and base (B-033) and of the rule that applies to the base (B-034, R-059 and R-060) stay, because it reads them before it chooses between the comments and the records.
 1. The first read of `github.update_pull_request` is already answered from the hub's facts through the existing switch `hub_pull_facts`, for the first attempt of an update that sets no draft state and writes its labels, if any, as one replacement; no new change.
    It needs first the correction of the hub's hand-off after a push to a base branch, which marks the rows of the pull requests on that base as read without reading them, so the facts it serves are not proven fresh until then.
 2. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
@@ -290,7 +292,7 @@ How many updates name neither `draft` nor `labels` cannot be counted, because th
 `github.commit`, `github.push` and `github.merge_base` keep their reads, because they prepare a write.
 
 Of S7, only the part that would read A38 review comments from the mirror is dropped; the pull reader that stops reading after a delivery stays as planned.
-The review-fact parts of S10 and S11 are dropped, because their rows end with the records; in S10 these are the moves of B-060 to B-065 and B-067 to B-070, in S11 those of B-028, B-033 and B-035.
+The review-fact parts of S10 and S11 are dropped, because their rows end with the records; in S10 these are the moves of B-060 to B-065 and B-067 to B-070, in S11 those of B-028 and B-035; B-033 stays in S11.
 S12 has no row of the plan's parts: its read routes keep taking the review rows and review columns the records write, and no route takes a review from a mirrored comment.
 A package that is only a comparison is not built.
 
