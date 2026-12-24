@@ -247,11 +247,16 @@ def test_a_probe_starts_above_the_cursor_and_a_status_live_again_forgets_it(
     assert _held(desk, tasks) == [a1] * 3
 
 
+BY_STATUS = ("task_topic_status", "task_org_topic_status")
+"""The indexes of a topic's tasks by organization, topic and status: this pull request's, and the board's of pull
+request 2332, which serves a probe as well."""
+
+
 def _index_conditions(plan: Any) -> list[str]:
-    """The index conditions of every scan of `task_topic_status` in an `EXPLAIN (FORMAT JSON)` plan."""
+    """The index conditions of every scan of an index of `BY_STATUS` in an `EXPLAIN (FORMAT JSON)` plan."""
     found: list[str] = []
     if isinstance(plan, dict):
-        if plan.get("Index Name") == "task_topic_status":
+        if plan.get("Index Name") in BY_STATUS:
             found.append(str(plan.get("Index Cond")))
         for value in plan.values():
             found += _index_conditions(value)
@@ -264,8 +269,9 @@ def _index_conditions(plan: Any) -> list[str]:
 def test_the_index_of_a_topics_tasks_by_status_and_its_probe_name_the_organization(desk: Desk) -> None:
     """A topic ref is unique only within its organization (ADR-906 section 1, "A topic's identity"): the index
     `task_topic_status` leads with the organization, and the probes of the statuses a topic's tasks hold (`moves.held`,
-    `moves.held_of`, the reconciliation's `RECONCILE_SQL`) read only its organization's entries - every probe of the
-    index names the organization, so another organization's tasks of the same ref are never stepped through."""
+    `moves.held_of`, the reconciliation's `RECONCILE_SQL`) read only its organization's entries - every probe of such
+    an index (`BY_STATUS`) names the organization, so another organization's tasks of the same ref are never stepped
+    through."""
     subject = _changed(desk, count=1)[0]
     (definition,) = desk.rows("SELECT pg_get_indexdef('hub.task_topic_status'::regclass)")[0]
     assert "(org_id, topic_id, status_id, id)" in definition, definition

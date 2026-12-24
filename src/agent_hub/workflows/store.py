@@ -882,9 +882,9 @@ def _ref_held(connection: Connection, org: UUID, topic: UUID) -> bool:
 
 
 def _in_use() -> HubError:
-    """The one refusal of the first stage of a topic's identity (`REF_KEY`): `409 conflict`, `in_use` - it tells only
-    that a ref the caller's organization uses has a workflow row of another organization's topic, the exception
-    ADR-906 section 1 records until the later stage."""
+    """The one refusal of the first stage of a topic's identity (`REF_KEY`): `409 conflict`, `in_use` - it tells the
+    caller that another organization's topic with the same ref holds the ref's row, the one exception to \"the hub does
+    not refuse a ref because another organization uses it\" that ADR-906 section 1 records until the later stage."""
     return HubError("conflict", detail={"reason": "in_use"})
 
 
@@ -964,9 +964,9 @@ def put_topic_workflow(
     stored_map: dict[UUID, UUID | None] = {}
     for status in sorted(finals):
         before_move = finals[status]
-        target = None if before_move is None else targets.get(before_move)
-        if status in moved_by or target is not None:
-            stored_map[status] = target
+        mapped = None if before_move is None else targets.get(before_move)
+        if status in moved_by or mapped is not None:
+            stored_map[status] = mapped
     try:
         connection.execute(
             "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, mapping, updated_by, updated_at)"

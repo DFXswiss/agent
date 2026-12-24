@@ -148,7 +148,7 @@ def test_the_reconciliation_reads_a_topic_one_status_at_a_time(desk: Desk, monke
     them took 130.3 ms with a cold cache (inventory M-PR2190). It probes each status of the organization that is no live
     one of the topic's workflow, one statement per status (`moves.PROBE_SQL`), and records what it found."""
     flow, (a1, a2) = _flow(desk)
-    _other, (b1, b2) = _flow(desk)
+    _flow(desk)  # another workflow of the organization: its two statuses are candidates as well
     subject = topic(desk)
     assert assign(desk, subject, flow.id).status_code == 200
     _tasks(desk, subject, a1, 2)
@@ -158,7 +158,7 @@ def test_the_reconciliation_reads_a_topic_one_status_at_a_time(desk: Desk, monke
     monkeypatch.undo()
     assert not [query for query in sent if "WITH RECURSIVE" in query]
     probes = [query for query in sent if query == moves.PROBE_SQL]
-    # one each for the archived a1 and the other workflow's b1 and b2, at least
+    # one each for the archived a1 and the other workflow's two statuses, at least
     assert len(probes) >= 3, sent
     assert _moves(desk) == [(subject, "running", [a1])]
     _drain(desk)
@@ -363,14 +363,19 @@ def test_going_back_to_a_workflow_whose_status_no_move_names_is_held_is_taken(de
     assert _moves(desk) == []
 
 
-def test_the_read_tells_whether_a_round_has_looked_at_the_topic_since_its_move(desk: Desk) -> None:
+def test_the_read_tells_whether_a_round_has_looked_at_the_topic_since_its_move(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The move's read names `reconciled`: whether a round of the reconciliation that began after the move's statuses
     were last added has gone over every topic - before that a task of the topic may still hold a status no move names
-    (a write of the previous code). Not while the move runs nor right after it ended; after a round; not again after a
-    later change of the topic, until the next round."""
+    (a write of the previous code). Not while the move runs nor right after its steps ended it (each pass of the job
+    starts with a pass of the reconciliation, left out here, so the steps alone end the move); after a round; not again
+    after a later change of the topic, until the next round."""
     subject, _tasks_moved, _new, own = _changed(desk, count=2)
     assert _read(desk, subject)["move"]["reconciled"] is False
+    monkeypatch.setattr(moves, "reconcile", lambda _context: 0)
     _drain(desk)
+    monkeypatch.undo()
     found = _read(desk, subject)["move"]
     assert (found["state"], found["reconciled"]) == ("done", False)
     _round(desk)

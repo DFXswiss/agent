@@ -2,11 +2,13 @@
 6; inventory V-PR2190-b): the handover from the previous trigger `hub.task_workflow_status`, which took no lock of the
 workflow's row, to the one of 20261223205700, which holds it `FOR SHARE` for a task that enters a status.
 
-A transaction that wrote a task under the previous trigger and had not committed when 20261223205700 recorded the
-moves (its backfill) is not seen by that backfill: a status archived meanwhile, which a task of it holds, is named by
-no move. The job `workflows.moves` goes round every topic for good and records the move of every status a topic's
-tasks hold that is no live status of its workflow and that no move names (`moves.reconcile`): its first round after
-the migration names the task's status, and a later round finds nothing more."""
+A transaction that wrote a task under the previous trigger holds a lock on `hub.workflow_status` (the trigger read the
+task's status) until it ends, and 20261223205700 adds a column to that table (`archive_noted_at`) before its backfill:
+so the migration waits for the transaction, and its backfill sees the task and names the status archived meanwhile,
+which the task holds. A write the backfill could still miss is the job's: `workflows.moves` goes round every topic for
+good and records the move of every status a topic's tasks hold that is no live status of its workflow and that no
+move names (`moves.reconcile`; the previous code's writes in `test_topic_move_reconcile.py`) - here it finds nothing
+more."""
 
 from __future__ import annotations
 
@@ -77,7 +79,7 @@ def _waiting_for_a_lock(hub_db: HubDatabase) -> bool:
     return found is not None and int(found[0]) > 0
 
 
-def test_a_task_written_under_the_previous_trigger_and_committed_after_the_backfill_is_named_by_a_move(
+def test_a_task_written_under_the_previous_trigger_while_the_migration_runs_is_named_by_a_move(
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
     _previous(hub_db, tmp_path)
@@ -108,19 +110,25 @@ def test_a_task_written_under_the_previous_trigger_and_committed_after_the_backf
         incoming.commit()
     worker.join(timeout=60.0)
     assert answers == [(f"applied {len(load_migrations())}", 0)]
+
+    def recorded() -> list[tuple[Any, ...]]:
+        with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+            return writer.execute(
+                "SELECT statuses, state, org_id FROM hub.topic_move WHERE topic_id = %s", (TOPIC,)
+            ).fetchall()
+
+    # the backfill, which ran after the task's transaction ended, names the archived status the task holds
+    assert recorded() == [([GOING], "running", ORG)]
     pool = open_pool(parse_connection_string(hub_db.writer_url), min_size=1, max_size=2)
     try:
         context = SimpleNamespace(pool=pool, clock=lambda: AT)
-        # the job's first pass after the migration finds the task's status; the next one, a round later, nothing
-        assert moves.reconcile(context) == 1
+        # the job's rounds after the migration find nothing more to record
+        assert moves.reconcile(context) == 0
         assert moves.reconcile(context) == 0
     finally:
         pool.close()
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         held = writer.execute("SELECT status_id FROM hub.task WHERE id = %s", (task,)).fetchone()
-        recorded = writer.execute(
-            "SELECT statuses, state, org_id FROM hub.topic_move WHERE topic_id = %s", (TOPIC,)
-        ).fetchall()
     # the task holds the archived status, and a running move of its topic names it: the job moves it
     assert held == (GOING,)
-    assert recorded == [([GOING], "running", ORG)]
+    assert recorded() == [([GOING], "running", ORG)]
