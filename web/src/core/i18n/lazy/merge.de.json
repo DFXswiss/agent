@@ -33,6 +33,7 @@
   "origin.merge_order": "automatisch durch einen Merge-Auftrag entschieden",
   "origin.coordinator": "automatisch durch den Koordinator entschieden",
   "origin.release": "durch zwei Release-Freigaben beauftragt",
+  "origin.records_outside": "automatisch durch den Hub ausserhalb der Kern-Repositories entschieden",
   "progress.live": "Wird laufend aktualisiert, solange die Anfrage wartet oder läuft.",
   "history": "Entscheidungsverlauf",
   "history.col.state": "Stand",

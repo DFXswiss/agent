@@ -33,6 +33,7 @@
   "origin.merge_order": "decided automatically by a merge order",
   "origin.coordinator": "decided automatically by the coordinator",
   "origin.release": "ordered by two release approvals",
+  "origin.records_outside": "decided automatically by the hub outside the core repositories",
   "progress.live": "Updated live while the request waits or runs.",
   "history": "Decision history",
   "history.col.state": "State",
