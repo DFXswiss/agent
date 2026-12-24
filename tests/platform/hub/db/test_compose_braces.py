@@ -111,6 +111,8 @@ OTHER_BRACES = {
     # its organization (ADR-418)
     "20261223132236_topic_type_list_version": "`PUT /v1/orgs/{org}/topics/{topic}/types`",
     "20261224120548_org_kas": "`POST /v1/orgs/{org}/kas/move`",
+    # the list of a person's open deploy requests named in a comment (ADR-849 section 7, #2212)
+    "20261221150000_deploy_attention": "`GET /v1/orgs/{org}/deploy-attention`",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

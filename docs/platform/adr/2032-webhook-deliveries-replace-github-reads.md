@@ -290,6 +290,10 @@ Proposal, not built: the hub's answer names the merged head, the base and the ru
 
 Of S10 the moves of B-060 to B-065 and B-067 to B-070 are dropped, and B-056 and B-057 stay in S10; of S11 the move of B-035 is dropped; S12 has no row of the plan's parts.
 
+Amended (#2326), a hardening of step 1 (#2442): a covered link whose title and text the hub asks for is named to the round's `BackgroundPulls` query only once its identity is picked, for that identity's key alone, and a link whose identity is ruled out names nothing.
+The query's answer is taken for that judgement only when GitHub had settled the merge state, the answer holds the title, the text and the changed file count, and the author is a user or a bot; every other answer is read with REST as before (note 16 of [runner-background.md](../github-request-inventory/runner-background.md)).
+It replaces no read by the mirror, so section 3.7 does not apply to it.
+
 ## 10. Open decisions of the owner
 
 Amended on 2026-12-23: O-2 and O-3 are decided, both as recommended.

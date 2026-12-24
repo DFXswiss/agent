@@ -67,6 +67,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/deploy-targets": "paged",
     "/v1/deploy-targets/{id}": ONE,
     "/v1/deploy-targets/{id}/entries": "paged",
+    # ADR-849 section 7: the caller's open deploy requests of an organization, `before` and `limit` (1 to 100)
+    "/v1/orgs/{org}/deploy-attention": "paged",
     "/v1/vault/items": "paged",  # ADR-904 S1a: always paged, no cap (KONZEPT A5)
     "/v1/vault/items/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
