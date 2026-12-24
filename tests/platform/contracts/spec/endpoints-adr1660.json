@@ -113,6 +113,14 @@
         "wg:write"
       ],
       "section": "4.5"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
     }
   ]
 }

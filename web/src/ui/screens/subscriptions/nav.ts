@@ -44,6 +44,8 @@ export const nav: NavEntry[] = [
     id: 'subscriptions-access',
     order: 20,
     to: '/subscriptions/access',
+    // also on the full list of the organizations' KAS logins (`/subscriptions/access/kas`)
+    nested: true,
     labelKey: 'shell.tab.access',
     category: 'ai',
     hidden: signedOut,

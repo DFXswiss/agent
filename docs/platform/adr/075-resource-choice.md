@@ -4,6 +4,7 @@ Status: Accepted (2026-11-24)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): a runner device of the platform no longer receives organization and workgroup keys (§4a, P7); devices of an organization keep their own (§4a, D-538-1).
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed; a new subagent of a closed or strained parent device always goes to a device with room (ADR-631 §7).
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the size of a session VM the slots are counted from (`VM_CPUS`, `VM_MEMORY_MIB`) is the hub's `vm_size`, sent in the device state's `decisions`.
+Amended by [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) (2026-12-24, ADR-1191): §6: a change of a task's placement (`PUT /v1/tasks/{task}/placement`) stores the choice and answers; the scheduler's worker re-places the waiting sessions of the workgroup right after the answer, by the same rule, and the job `scheduler.reschedule` within 15 s when the worker did not.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no
@@ -478,6 +479,43 @@ counts as "no limit" (the behaviour before this ADR).
 >   scheduler rule beside the offline rule (it would need its own waiting reason, texts and tests and could diverge
 >   from the offline behaviour the owner asked for); a store on the device like addendum 10 (the hub decides placement
 >   and must know it without asking the device).
+
+> **Addendum 12 (2026-12-24): a production rollout closes and reopens devices, and proves the release they run.**
+> A rollout that runs without a person has to close each runner device before it changes it, open it again afterwards and know that the device really runs the new release.
+> Addendum 11 has only a person's switch, and the hub knew only the version number of a runner, which many releases share.
+>
+> - **Who.**
+>   The operator command `agent-hub release` on the hub's host, with the hub's environment and database, like every other operator command there: `pause <device> <commit> <request>`, `reopen <device> <commit> <request>`, `runs <device> <commit>` and `devices`.
+>   There is no route for it, so no session, agent or browser can close a device in the platform's name.
+> - **State at the hub.**
+>   `hub.device.placement_paused_release` holds the ID of the release request the platform closed the device for.
+>   A closed device names either an operator (`placement_paused_by`) or a release request, never both (migration `20261224111851_device_release_pause`); everything addendum 11 says about the effect of a closed device holds unchanged.
+>   The device row is the only state, so a restart of the hub between closing and reopening changes nothing.
+>   The history keeps every request and every release commit a change overwrites (rule E-66; the two history triggers of `hub.device`).
+> - **Only the platform's own devices.**
+>   A rollout of the platform never closes a device that belongs to an organization (kind `org`): such a device installs its releases by itself, and its owner decides about it.
+>   `pause`, `reopen` and `runs` refuse it with exit code 1 and a sentence of its own, and `devices` does not list it.
+>   The host of a central executor is no device of a rollout either.
+> - **Only its own pause.**
+>   `pause` leaves a device a person closed as it is and is done.
+>   `reopen` opens a device only while its row names exactly this request; a device a person closed or another request holds stays closed, and the command is done as well.
+>   An operator who closes a device during a rollout takes the pause over: the time stays, the operator and the reason replace the request, and the rollout does not open the device any more.
+>   An operator may open a device a release closed, as every closed device.
+> - **A newer request takes over an older one.**
+>   `pause` of a newer release request takes the pause of an older one over, never that of a person: the time stays, the request and the reason become its own.
+>   From then on the older request's `reopen` leaves the device closed and the newer one's opens it, so a rollout that ended early leaves no device closed behind the next one, and it cannot open a device in the middle of the next one.
+>   Newer is the request whose text was issued later, where the hub holds both (`hub.release_request`); else the one that calls `pause` last.
+> - **Audit.**
+>   Each change writes `device.pause {release, commit}` or `device.resume {since, release, commit}` with the actor `hub`, never a person.
+> - **The release a device runs.**
+>   The runner names the commit of its release directory in the header `Agent-Runner-Commit` of every live-channel connection, read once when the daemon starts; the hub stores it in `hub.device.runner_commit`.
+>   `runs` is done only for a device that is connected now and whose stored commit is exactly the one asked for; the platform overview shows `runner_commit` per device.
+>   It is a statement of the runner about itself, like its version: the hub decides nothing by it, and it changes no placement.
+> - **Waiting sessions.**
+>   The command runs beside the hub's process and wakes no scheduler; the periodic rescheduling places the waiting sessions after a reopening.
+> - Open: a canary job of the platform on one named device (a signed commit GitHub verifies) is not built.
+>   The hub can neither seal a prompt nor sign a commit (ADR-003, ADR-538), and a closed device takes no job, so it needs a decision on the account, the repository and the right it would run with.
+> - Not chosen: a route with a machine credential (a new right for something only the hub's host does); a list of closed devices kept by the rollout (it would not see a person who closes a device meanwhile); the runner's version number as the proof (it names no release).
 
 ### 2. Capacity report (runner → hub, additive)
 The `capacity` object of the heartbeat gains optional counters: `cpus`, `memory_total_mib`, `disk_free_mib`,

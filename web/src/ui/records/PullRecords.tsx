@@ -424,6 +424,8 @@ function Review({ org, row }: { readonly org: string; readonly row: RecordRow })
   const total = FINDING_CLASSES.reduce((sum, name) => sum + review.counts[name], 0);
   return (
     <div
+      // the tree of merge conditions brings the reader here
+      tabIndex={-1}
       className="flex min-w-0 flex-col gap-1 border-t border-gray-200 pt-3"
       data-testid="records.review"
       data-run={review.run}

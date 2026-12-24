@@ -4,8 +4,9 @@
 write), the comparison value of the usage counters with its bases and `context_share`, the share of its context window
 the current main session's last request filled (the newest session of depth 0, as the task row's `main_session_id`),
 null without its counter or a known window. It serves the summary of `GET /v1/tasks/{task}/consumption`
-(`agent_hub.consumption.read`), `usage` of `GET /v1/tasks/{task}` and `task_usage` of the `session` frame after each
-`usage` item (`agent_hub.usage.outbox`) and of the frame of a newly created main session
+(`agent_hub.consumption.read`), `usage` of `GET /v1/tasks/{task}` and `task_usage` of the `session` frames of an
+outbox push with `usage` items (one per session and push, after its commit, through `usage_totals_of`,
+`agent_hub.usage.outbox.publish_frames`) and of the frame of a newly created main session
 (`agent_hub.sessions.lifecycle`), so every client shows the same numbers.
 
 A module of its own that reads only `hub.session` and `hub.usage_counter`: the usage outbox imports it, and the reader

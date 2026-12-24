@@ -38,7 +38,7 @@ JOBS = {
     "platform-static.yml": ["static"],
     "test.yml": ["shard", "timing", "pytest", "cancelled"],
     "platform-runner.yml": ["plan", "runner", "realhub", "timing", "guest-linux", "combine", "cancelled"],
-    "platform-guest-linux.yml": ["guest-linux"],
+    "platform-guest-linux.yml": ["guest-linux", "linux-root"],
     "platform-web.yml": ["web", "vitest", "e2e-static"],
     "platform-web-e2e.yml": ["vitest", "shard", "merge", "cancelled"],
     SUITES: [
@@ -398,15 +398,20 @@ fi
 printf 'read %s\\n' "$2" >> "$FAKE_LOG"
 if [ -n "$FAKE_READ_FAIL" ]; then exit 1; fi
 case "$2" in
-  */jobs) case "$4" in *started_at*) echo "$FAKE_START 77" ;; *) echo "$FAKE_PART" ;; esac ;;
+  */jobs)
+    case "$4" in
+      *started_at*) echo "$FAKE_START ${FAKE_JOB:-77}" ;;
+      *) if [ "$JOB_ID" = 77 ]; then echo "$FAKE_PART"; fi ;;
+    esac ;;
   */check-runs/77/annotations) echo "$FAKE_LIMIT" ;;
   */runs\\?*) echo "$FAKE_USUAL" ;;
   */git/ref/*) echo "$FAKE_TIP" ;;
 esac
 """
 """The reads answer with the value the step's `--jq` filter would give: the job's start (epoch seconds) and ID, the
-first failed step, the count of the job's time limit annotations, the usual minutes and the branch's tip; the jq filters
-themselves run on GitHub's runner, shown on #2526."""
+first failed step of the job whose ID the step hands over in `JOB_ID` (none for another job), the count of the job's
+time limit annotations, the usual minutes and the branch's tip; the jq filters themselves run on GitHub's runner, shown
+on #2526."""
 
 
 def run_light(tmp_path: Path, env: dict[str, str]) -> tuple[int, list[str], str]:
@@ -492,13 +497,25 @@ def test_a_failed_read_only_shortens_the_light_text(tmp_path: Path, result: str)
     code, calls, _output = run_light(tmp_path, {"RESULT": result, "FAKE_READ_FAIL": "1"})
     assert code == 0
     (post,) = _posted(calls)
-    short = {
-        "pending": "running since ",
-        "success": "passed in 0:0",
-        "failure": "failed -f",
-        "cancelled": "cancelled -f",
-    }
-    assert f"-f description={short[result]}" in post
+    # never a time it could not read (#2526, Review 2): no `running since <now>`, no `passed in 0:00`
+    short = {"pending": "running", "success": "passed", "failure": "failed", "cancelled": "cancelled"}
+    assert f"-f description={short[result]} -f target_url=" in post
+
+
+def test_a_branch_name_with_an_at_sign_keeps_the_usual_duration(tmp_path: Path) -> None:
+    ref = "DFXswiss/agent/.github/workflows/platform-static.yml@refs/heads/fix@2"
+    code, calls, _output = run_light(tmp_path, {"RESULT": "pending", "GITHUB_WORKFLOW_REF": ref, "FAKE_USUAL": "4"})
+    assert code == 0
+    assert ", usually about 4 min -f" in _posted(calls)[0]
+    assert "read repos/DFXswiss/agent/actions/workflows/platform-static.yml/runs?" in "\n".join(calls)
+
+
+def test_a_failed_step_is_named_only_from_the_own_job(tmp_path: Path) -> None:
+    """The step hands its own job's ID to the filter; the fake has a failed step only in job 77, and this job is 78."""
+    assert "select((.id | tostring) == $ENV.JOB_ID)" in ds.LIGHT_RUN
+    code, calls, _output = run_light(tmp_path, {"RESULT": "failure", "FAKE_PART": "Lint", "FAKE_JOB": "78"})
+    assert code == 0
+    assert "-f description=failed -f target_url=" in _posted(calls)[0]
 
 
 def test_a_light_text_from_the_reads_is_cut_to_what_github_keeps(tmp_path: Path) -> None:

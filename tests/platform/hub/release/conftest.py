@@ -33,6 +33,13 @@ def no_trust() -> Iterator[None]:
     trust.install(None)
 
 
+@pytest.fixture
+def two_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gate with a threshold of two distinct keys: how a request collects several approvals. The live threshold is
+    one (`test_release_one_approval.py`); two are to return by a later decision (ADR-758)."""
+    monkeypatch.setattr(gate, "REQUIRED", 2)
+
+
 __all__ = [
     "checkpoints",
     "desk",
@@ -45,5 +52,6 @@ __all__ = [
     "outbox",
     "published",
     "task_signals",
+    "two_keys",
     "world",
 ]

@@ -11,8 +11,8 @@ from the hub's own state - fails the whole push, which the runner retries. Effec
 commit are recorded, never sent directly: frames, hints and signals in `item.effects`
 (`agent_hub.sessions.effects.Effects`), other calls in `item.after`, the notification rows it wrote in `item.notices`
 (published after the commit with their recipients' unread counts, `agent_hub.notifications.rules.publish_rows`),
-writes that need a transaction of their own in `item.later`. A refused item's recorded effects are dropped with its
-savepoint.
+work that needs a connection of its own after the commit - a write, or reads kept out of the push's locks - in
+`item.later`. A refused item's recorded effects are dropped with its savepoint.
 
 Lock order inside the push (`agent_hub.events.store`, `agent_hub.sessions.taskstate`): the events of the push are
 stored first (org rows, scope heads, audit lock), then the handlers run in `origin_seq` order; a handler locks task
@@ -22,7 +22,9 @@ and then takes the lock of the audit chain again - a decision of the model acces
 events, an earlier item), and every other writer of a session takes the task row first. It keeps an open row of
 `hub.access_pending` instead, which the notification worker decides right after the answer
 (`agent_hub.models.pending`). `item.later`, which the route runs after the commit
-(`agent_hub.outbox.process.Outcome.follow`), still carries the log counts of `agent_hub.outbox.handlers_audit`.
+(`agent_hub.outbox.process.Outcome.follow`), carries the log counts of `agent_hub.outbox.handlers_audit` and the
+`session` frames of a push's `usage` items, read once per push for all its sessions
+(`agent_hub.usage.outbox.frame_later`).
 """
 
 from __future__ import annotations
@@ -115,9 +117,10 @@ class ItemContext:
     notices: list[Any] = field(default_factory=list)
     """Notification rows (`agent_hub.notifications.rules.Notification`) the item wrote."""
     later: list[Callable[[Any], None]] = field(default_factory=list)
-    """Work the item leaves for after the commit of its push that writes again, in a transaction of its own: each
-    call gets the hub context of the route (its pool and configuration). For a write that must lock task rows after
-    the push took the lock of the audit chain (module docstring) - it cannot be made inside the push."""
+    """Work the item leaves for after the commit of its push, on a connection of its own: each call gets the hub
+    context of the route (its pool and configuration). For a write that must lock task rows after the push took the
+    lock of the audit chain (module docstring) - it cannot be made inside the push - and for reads that must not run
+    under the push's locks (the `session` frames of `usage` items, `agent_hub.usage.outbox.frame_later`)."""
     measuring: list[UUID] | None = None
     """The central executors that take the measurement (`agent_hub.central.store.measuring`), read once per item by
     the first handler of its chain that needs them (`agent_hub.usage.binding.measuring`); None until then. The usage
