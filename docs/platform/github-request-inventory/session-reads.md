@@ -14,11 +14,22 @@ Status: no route of section 2 is built yet, and nothing is answered from the mir
   With `kept` false and a `reason` the operation reads GitHub as it does today.
 - A hub without the route answers `404`, and the device reads GitHub as before.
   Any other refusal or an answer outside the contract fails the operation visibly, as `hubpull` does.
-- Every answer carries `as_of` (GitHub's time of the newest fact in it) and, when it is not answered (`kept` false), a `reason`.
+- Every answer carries `kept`; an answer with `kept` false carries a `reason`, no `as_of` and no fact.
+  An answer with `kept` true carries `projected_at`, the arrival time of the newest stored delivery the projector had projected when the route answered (signal 2 of plan section 5.1).
+  It carries `as_of` only when it returns an object or a page that is not empty: GitHub's time of that object's own row, or of the newest item of the page, which each route of section 2 names.
+  A null object and an empty page carry no `as_of`.
+  The facts a route joins to the object from other rows (`mergeable`, `ci`, the repository) are current by the rule below and are not dated by `as_of`.
 - No route reads GitHub inside its request; every route reads by key or by a partial index, has its row in [hub-call-inventory.md](../hub-call-inventory.md) and its measurement at production-like volume before it is used, and every statement behind it stays within 100 ms (E-87).
-- A route answers only for a session placed on the asking device (`session`), only for a repository whose GitHub owner is mapped to the organization of the session's workgroup (`hub.gh_owner_map`, plan section 4.5) and only from the rows bound to that owner (S3b, plan section 4.1).
-  It answers only under an App installation that holds the repository (plan section 4.5) and only for a repository in the anchor's scope (plan section 5.4).
-  The facts of one organization never reach a session of another.
+- A route answers an operation only when the hub itself holds all four proofs below, per operation, and none of them is taken from the device's word.
+  The session: `session` is placed on the asking device, and `operation` is an operation of that session's task whose type the route serves and that writes nothing on GitHub.
+  The identity: the operation runs under an App installation, never under a person's account (`account`, O-6), and that installation is one GitHub's own installation facts name (`gh_installation`, from S5), not a binding an admin chose.
+  The repository: the path's `{owner}/{name}` resolves to exactly one repository ID in `gh_repo`, and that ID's current owner is mapped to the organization of the session's workgroup (`hub.gh_owner_map`, plan section 4.5).
+  The installation holds that repository ID now (`gh_installation_repo`, from S5, plan section 4.5), the repository is in the anchor's scope (plan section 5.4), and every row answered is bound to that owner and that ID (S3b, plan section 4.1).
+  The rights: the installation holds the permission GitHub asks for the direct read the route replaces, as GitHub's own installation facts name it (from S5).
+  A proof that is missing, not current or contradicted answers `kept` false with `reason` `access`, or with the narrower reason of the table below, and returns no fact, so a stored row never shows a repository or a field the direct read would refuse.
+  That holds after a revoked or suspended installation, a repository removed from it, a transfer, a rename, a change of visibility and a missing binding, and the slice that builds a route tests each of these cases on the real route.
+- S5 is a prerequisite of every read route: no route of section 2 serves a fact before S5's installation facts are on `develop` and complete, whatever the order in which the slices are built (section 4).
+- The facts of one organization never reach a session of another.
 - A fact that is missing, not current or in a table that is not complete for the repository is never answered: the route answers `kept` false with its reason, and the operation reads GitHub.
   Missing or outdated data never counts as a pass of any check.
 - Only an operation that writes nothing on GitHub uses a route; a writing operation keeps every read of its pre-check and its execution at GitHub.
@@ -28,13 +39,14 @@ Status: no route of section 2 is built yet, and nothing is answered from the mir
   A route whose switch is off is not built into the hub (`feature=`, `agent_hub.http.routing.served_routes`), so it answers `404 not_found` like any unknown path, and the device reads GitHub as before; no answer of the route names a switch.
 
 The common query of every read route: `session` (the device's session whose operation reads, required) and `operation` (the operation's ID, for the own-write rule of section 3).
-The common answer: `{kept, reason?, as_of?, ...}`, where `reason` is one of the closed list below and the rest is the route's object.
+The common answer: `{kept, reason?, projected_at?, as_of?, ...}`, where `reason` is one of the closed list below and the rest is the route's object.
 
 | `reason` | Meaning | Ends when |
 |---|---|---|
 | `session` | the session is not placed on the asking device | never for this call |
 | `owner_unbound` | the repository's owner is not mapped to the session's organization, or no row of that owner holds it | a mapping is confirmed (S3b) |
 | `account` | the operation reads under a person's account (O-6) | the owner decides O-6 |
+| `access` | a proof of section 1 is missing: the operation, its installation, the repository or the permission | GitHub's installation facts show it (S5) |
 | `scope` | the repository is outside the anchor's scope (plan section 5.4) | the anchor is widened |
 | `not_current` | the owner is not healthy, or the object has an open reason (plan section 5.1) | the signals hold again |
 | `incomplete` | the table is not complete for the repository (`gh_table_scope`, S3c) | S3c's import ended |
@@ -45,7 +57,7 @@ A miss in a complete table is an answer, not a reason: `kept` true with the obje
 
 ## 2. The read routes (planned; each built by the slice its package allows)
 
-Each route answers `{kept, reason?, as_of?, <object>}` (section 1); the fields name their source, `table.column` of the hub's database, and the package that builds the table where it is not on `develop` ("from S6").
+Each route answers `{kept, reason?, projected_at?, as_of?, <object>}` (section 1); the fields name their source, `table.column` of the hub's database, and the package that builds the table where it is not on `develop` ("from S6").
 The operations each route serves are those of [runner-operations.md](runner-operations.md) assigned to S9, by row, that write nothing on GitHub; the rows of writing operations are named under each route as reads that stay at GitHub.
 
 ### 2.1 A pull request: `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}`
@@ -86,7 +98,7 @@ Query `page` (100 per page).
 | `comments[].author` `{id, login}` | `gh_comment.author_id`, `author_login` (S3a) |
 | `comments[].text_digest`, `updated_at` | `gh_comment.text_digest`, `as_of` (S3a) |
 | `complete` | `gh_table_scope` of `gh_comment` for the repository (from S3c) |
-| `as_of` | the newest `gh_comment.as_of` of the page |
+| `as_of` | the newest `gh_comment.as_of` of the page; none for an empty page |
 
 The route serves no review state: no field of it reads `hub.gh_a38_review`.
 For a repository where the switch `records_decide` holds, the review state of a pull request comes only from its records (`agent_hub.pulls.store.recorded_runs`, `src/agent_hub/pulls/store.py:393`).
@@ -131,7 +143,10 @@ R-118 and R-120 are served only once the plan settles what gates the use of S4's
 Stay reads at GitHub: the merge pre-check's statuses and check runs (R-109, R-110) and the runs of `github.rerun` (R-118).
 `github.get_checks` and its wait are S10's, not this route's.
 
-The comparisons, files and commits of a pull request (R-061, R-090, R-102) are read only by writing operations; they stay reads at GitHub, and no route is planned for them.
+The comparisons of a pull request and the guard's file and commit facts at the call sites R-061, R-090 and R-102 are read only by writing operations; they stay reads at GitHub, and no route is planned for them.
+The files and patches of the full `github.get_pull_request` (R-028) are a content read without a package and stay a read at GitHub.
+The commit list of `github.list_commits` (R-093) is a fact read of a reading operation that this page defers: it stays a read at GitHub until an amendment of this page plans its route and switch on the list S6 keeps per head and base.
+The route of section 2.6 serves one commit, not that list.
 
 ## 3. Read your own write
 
@@ -141,16 +156,17 @@ The rule for every route of section 2:
 - A read route answers an object the session's task wrote only once the mirror holds at least the version that write's answer named (`updated_at`, the head, the comment's ID); until then `kept` false with `reason` `written`.
 - After 60 seconds without that version the object gets a reason in `gh_sync_reason` and the synchronizer reads it once (plan section 5.1).
 - A write whose version the hub does not know falls back to the rule of `agent_hub.pulls.device_pull`: any write of the task running or finished after `as_of` less 5 seconds answers `written`.
+  For an answer without `as_of` (a null object or an empty page) that rule takes `projected_at` less 60 seconds, the lag bound of signal 3 (plan section 5.1), in its place.
 
 ## 4. The slices and what each waits for
 
 | Slice | Builds | Switches, one per route | Waits for |
 |---|---|---|---|
 | S9a | this page | none | nothing |
-| S9b | the routes of sections 2.1 to 2.3 with the own-write rule | `github_mirror_read_pull`, `github_mirror_read_comments`, `github_mirror_read_pulls` | S3c (complete tables, the import) and S6 (`mergeable`) |
-| S9c | the routes of sections 2.4 and 2.5 | `github_mirror_read_issue`, `github_mirror_read_issues`, `github_mirror_read_reviews` | S3b-2 (issues and reviews bound to their owner) and S3c |
+| S9b | the routes of sections 2.1 to 2.3 with the own-write rule | `github_mirror_read_pull`, `github_mirror_read_comments`, `github_mirror_read_pulls` | S5 (section 1), S3c (complete tables, the import) and S6 (`mergeable`) |
+| S9c | the routes of sections 2.4 and 2.5 | `github_mirror_read_issue`, `github_mirror_read_issues`, `github_mirror_read_reviews` | S5 (section 1), S3b-2 (issues and reviews bound to their owner) and S3c |
 | S9d | the route of section 2.6 | `github_mirror_read_commit` | S5 |
-| S9e | the routes of section 2.7 | `github_mirror_read_run`, `github_mirror_read_runs` | what gates the use of S4's answers (plan section 8, S4) |
+| S9e | the routes of section 2.7 | `github_mirror_read_run`, `github_mirror_read_runs` | S5 (section 1) and what gates the use of S4's answers (plan section 8, S4) |
 
 A slice bundles its routes for building only; each route keeps its own switch, and no switch serves two routes.
 Each slice changes the device once, to ask its routes instead of GitHub, as `hubpull.brief` does, and none raises the hub's minimum runner version (ADR-1932): a runner that still reads GitHub stays correct.
