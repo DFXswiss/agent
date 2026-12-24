@@ -1,5 +1,5 @@
 test,last_run,duration_seconds,cpu_cores,result
-doubles/github and mail,2026-12-24T21:05:39Z,44.570,4,pass
+doubles/github and mail,2026-12-24T22:34:10Z,45.028,2,pass
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass
 guest/basics,2026-12-24T13:34:43Z,201.349,4,fail
 guest/gateway and capture,2026-12-24T20:45:06Z,54.417,1,pass
@@ -152,9 +152,9 @@ runner/crypto,0,0,,
 runner/doctor and enroll,2026-12-24T13:55:44Z,64.210,4,pass
 runner/github,2026-12-24T13:45:13Z,169.318,4,pass
 runner/github: a38 and approvals,2026-12-24T13:46:35Z,48.354,4,fail
-runner/github: app and connection,2026-12-24T13:55:44Z,211.828,4,pass
-runner/github: commits and checkouts,2026-12-24T13:49:48Z,154.924,4,pass
-runner/github: merges,2026-12-24T13:50:17Z,195.877,4,pass
+runner/github: app and connection,2026-12-24T22:47:28Z,117.014,2,pass
+runner/github: commits and checkouts,2026-12-24T22:35:59Z,85.156,2,pass
+runner/github: merges,2026-12-24T22:48:41Z,113.372,2,pass
 runner/github: pull requests and reviews,2026-12-24T14:01:21Z,153.616,4,fail
 runner/github: quota and budgets,2026-12-24T13:40:12Z,151.402,4,fail
 runner/github: watch,2026-12-24T14:14:27Z,97.433,4,fail
