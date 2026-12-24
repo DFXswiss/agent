@@ -43,7 +43,7 @@ NOT_FETCHED = (
 )
 """Telegram will not give the voice message's file: a `400` (other than "file is too big") or a `404` of `getFile` or
 of the download - an unknown or expired `file_id`, a path it no longer serves (`inbound._audio`). Not `NOT_DELIVERED`,
-which says the orchestrator could not take it in time; the person can only send it again."""
+which says the orchestrator cannot process it; the person can only send it again."""
 ATTACHMENT_TOO_LARGE = (
     "Your file is too large: Telegram lets the bot download at most 20 MB. Please send a smaller file."
     "\n\n"

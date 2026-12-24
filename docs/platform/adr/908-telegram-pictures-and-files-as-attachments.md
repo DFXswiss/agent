@@ -97,8 +97,8 @@ is the way from Telegram to such a prompt, and from the orchestrator's prompt to
     the runner tells a guest that attaches files from an older one that answers them with ADR-835's text.
   - The fixed texts `ATTACHMENT_TOO_LARGE` and `ATTACHMENT_NOT_FETCHED` next to `FILE_TOO_LARGE` and `NOT_FETCHED`:
     those name "your voice message" and would tell the person something wrong about a picture or a document.
-    `ATTACHMENT_REFUSED` next to `NOT_DELIVERED`: that one says the orchestrator could not take the message in time
-    and to send it again later, wrong for a file the hub or the tool refused for good (the quota, a size, the right),
+    `ATTACHMENT_REFUSED` next to `NOT_DELIVERED`: that one says the orchestrator cannot process the message in this
+    form and to write it as a text (until 2026-12-24: to send it again later), wrong for a file the hub or the tool refused for good (the quota, a size, the right),
     whose repeat fails the same way; it points to the upload in the web client instead.
   - `agent_guest.orchestrator.FILE_TOOL_TIMEOUT_SECONDS` (600 s) next to `TOOL_TIMEOUT_SECONDS` (120 s): the tool's run
     for a file uploads up to 20 chunks and the commit through the relay, each relayed request waiting up to 40 s, which

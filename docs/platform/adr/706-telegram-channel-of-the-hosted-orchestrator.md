@@ -423,6 +423,8 @@ The legacy
     A short hold stays silent for `MAX_HOLDS` passes (about five minutes) and is then told "kept" (`texts.KEPT`).
     The messages behind a kept one are told "kept" once each and never overtake it; what the bridge answers itself
     (`/status`, `/help`, a `/start`, a sticker) is answered at once.
+    The chat of another linked account gets the reason itself with the first of its messages behind a kept one.
+    A paused session whose orchestrator the user revoked is not woken for a message.
   - *The bounds:* age - 23 hours after the message's date (`inbound.KEPT_MAX_S`; Telegram drops an unconfirmed update
     after 24), then the chat gets `texts.NOT_KEPT` with the link, or "may not have arrived" after an unknown outcome.
     Number: Telegram returns 20 updates at a time (`client.UPDATE_LIMIT`); the last message kept among them is told that later ones
@@ -430,8 +432,8 @@ The legacy
     passes 24 hours before that is dropped by Telegram without a word.
     Size: a message's own bounds as before (§1, ADR-835, ADR-908).
   - *What still ends a message:* the guest's `request_invalid` (this message can never be handed over), a voice message
-    or file too long, too large or not given by Telegram, five failed transcriptions in a row, and a daemon that stops
-    at each of 81 tries.
+    or file too long, too large or not given by Telegram, five failed transcriptions in a row, a file for a guest too
+    old to take files (`texts.FILES_NOT_YET`), and a daemon that stops at each of 81 tries.
   - *Which device tells it:* `agents.hosted.channel` names the newest main session *that has a device*: while a new
     session waits for its device, or fails before it gets one, the device of the one before keeps polling and tells the
     chat (before, no device served the bot then, and nobody answered).

@@ -19,9 +19,27 @@ from agent_runner.telegram import bridge, inbound, store, texts
 from agent_runner.telegram.client import UPDATE_LIMIT
 
 from ..credentials.kit import ALICE
-from .support import CHAT, MAIN, NEWER, Rig, age, connection, guest, message, page, pairing_of, refusal, run
+from .support import (
+    CHAT,
+    LINKED_AT,
+    MAIN,
+    NEWER,
+    USER,
+    Rig,
+    age,
+    bot_body,
+    connection,
+    guest,
+    message,
+    page,
+    pairing_of,
+    refusal,
+    run,
+)
 
 LATER = datetime(2026, 11, 26, tzinfo=UTC)
+SECOND = 6001
+"""A second linked account (its chat has the same ID)."""
 TAKEN = GuestRefused("orchestrator", 409, "id_conflict", cause="prompt_taken")
 
 
@@ -150,6 +168,55 @@ def test_the_last_message_of_a_full_answer_says_that_later_ones_get_no_word(
         assert await poll(rig) == 0.0
         assert delivery.env.handed == [(MAIN, f"text {n}") for n in range(1, count + 1)]
         assert rig.bot.sent == expected
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_every_linked_chat_gets_the_reason_with_its_link(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A message of a second linked account behind a kept one of the first: its chat gets each reason itself, once, and
+    "kept" for its next message; a message that comes first later is not told the same reason again."""
+
+    async def body(rig: Rig) -> None:
+        accounts = [{"user_id": who, "chat_id": who, "linked_at": LINKED_AT} for who in (USER, SECOND)]
+        await rig.record(bot_body(accounts=accounts))
+        await rig.session()
+        assert await bridge.targets(rig.context) == [ALICE]
+        delivery = guest(rig, monkeypatch)
+        await rig.state(MAIN, "stopped")
+        rig.bot.updates = [message(1, "first", user=USER, chat=USER)]
+        rig.bot.updates += [message(n, f"second {n}", user=SECOND, chat=SECOND) for n in (2, 3)]
+        for _ in range(2):
+            assert await poll(rig) == bridge.IDLE_S
+        expected = [(USER, page(texts.NOT_RUNNING)), (SECOND, page(texts.NOT_RUNNING)), (SECOND, texts.KEPT)]
+        assert rig.bot.sent == expected
+        await rig.state(MAIN, "idle")
+        await rig.rows("UPDATE runner.orchestrator SET state = 'ended' WHERE session_id = %s RETURNING state", MAIN)
+        for _ in range(2):
+            assert await poll(rig) == bridge.IDLE_S
+        expected += [(chat, page(texts.NOT_CONNECTED)) for chat in (USER, SECOND)]
+        assert rig.bot.sent == expected
+        await rig.rows("DELETE FROM runner.telegram_update WHERE update_id = 1 RETURNING 1")
+        rig.bot.updates = rig.bot.updates[1:]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == expected
+        assert delivery.env.handed == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_paused_session_is_not_woken_for_a_revoked_orchestrator(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        await rig.state(MAIN, "suspended")
+        await rig.rows("UPDATE runner.orchestrator SET state = 'ended' WHERE session_id = %s RETURNING state", MAIN)
+        rig.bot.updates = [message(1, "still there?")]
+        for _ in range(3):
+            assert await poll(rig) == bridge.IDLE_S
+        assert (delivery.resumed, delivery.env.handed) == ([], [])
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_CONNECTED))]
 
     run(store_dsn, monkeypatch, body)
 

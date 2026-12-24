@@ -6782,7 +6782,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed; nothing was sent, nothing
      judged) keeps the update without an unknown outcome, for a later hand-over, until `inbound.MAX_UNAVAILABLE_HOLDS`
      (5) such answers in a row (a failed download between them keeps the count) settle it with "not delivered" ("may not have arrived" after an unknown outcome) - the
-     owner's later texts wait behind it -, or `MAX_HOLDS` passes in all after a restart forgot the count; this hold, a refusal
+     owner's later texts wait behind it - (a restart forgets the count); this hold, a refusal
      that keeps the update and an outcome nobody can tell of a voice message are neither downloaded nor handed over
      again before `inbound.VOICE_HOLD_S` (30 s; the poller waits that long for that update; a kept one ever more
      rarely, `inbound._space`); after `MAX_HOLDS` passes it is kept with a word to its chat;
