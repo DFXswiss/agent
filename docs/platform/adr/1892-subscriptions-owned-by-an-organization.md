@@ -45,7 +45,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - The check `credential_org_check` of `hub.credential` admits `claude_subscription` next to `github` for an organization's record.
   *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"): the migration `20261221215857_org_program_subscription` widens it further to at most one primary `openai_subscription` record of the organization; the rule "never primary" below holds for its `claude_subscription` records.*
   *Amended 2026-12-24 by ADR-1882 (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): the migration `20261224093007_org_program_subscriptions` admits further `openai_subscription` records of the organization, never primary like its `claude_subscription` records; no route creates one.*
-  *Amended 2026-12-23 (owner decision on the KAS login, below): the migration `20261223083109_org_kas` admits one primary `kas` record of the organization as well.*
+  *Amended 2026-12-23 (owner decision on the KAS login, below): the migration `20261224120548_org_kas` admits one primary `kas` record of the organization as well.*
 - An organization's subscription is never primary and has the same body, the same API objects and the same mirrors (`hub.subscription_use`, `hub.subscription_quota`, the usage and history rows keyed by the record ID) as a user's further subscription.
 - The record keeps its ID when it moves to the organization, so every reading, limit, usage row and history entry of it stays attached.
 - `hub.subscription_transfer` keeps a transfer job: the organization, the starting admin, the direction (`to_org` or `to_user`), its filter as text, its state and times.
@@ -322,7 +322,7 @@ The owner decided on 2026-12-23:
 
 What follows (the details in [ADR-418](418-subscription-mailboxes-from-kas.md), section "Amendment of 2026-12-23"):
 
-- An organization owns at most one `kas` record, its primary record of the kind, sealed under `OCK` with the readers, the right `org:admin` and the `404` rule of this ADR; the migration `20261223083109_org_kas` widens `credential_org_check` for it.
+- An organization owns at most one `kas` record, its primary record of the kind, sealed under `OCK` with the readers, the right `org:admin` and the `404` rule of this ADR; the migration `20261224120548_org_kas` widens `credential_org_check` for it.
   The hub keeps no stored verdict for it (section 2's verdict places sessions on subscriptions, and no session uses the `kas` record); the clients, the tool and the web, verify its author with the rule of a former reader of ADR-418.
   No device reads it: the device routes serve an organization only its records of `records.ORG_PRIMARY_KINDS`.
 - Every active admin stores, replaces, reads and removes it (`/v1/orgs/{org}/kas`); the password is shown only to the person's own identity, and each reveal is audited without the value (`credential.reveal`).

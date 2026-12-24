@@ -147,7 +147,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 
 ### The record
 
-- An organization owns at most one `kas` record, its primary record of the kind (migration `20261223083109_org_kas` widens `credential_org_check`; the unique index `credential_owner_primary` keeps it to one).
+- An organization owns at most one `kas` record, its primary record of the kind (migration `20261224120548_org_kas` widens `credential_org_check`; the unique index `credential_owner_primary` keeps it to one).
   More than one KAS account per organization is not supported.
 - It is sealed under the organization's credential key `OCK` (ADR-1892 section 2): its readers are the active admins and their agents that are not revoked (and the organization's devices that hold `OCK`, which never open it: the device routes serve an organization only its records of `records.ORG_PRIMARY_KINDS`, so no device reads it and no change of it is noticed to a device).
   It shares the readers of `OCK`, the right `org:admin` and the `404` rule of ADR-1892: a member that is no admin, a former admin and an admin of another organization get `404 not_found`.

@@ -3,7 +3,7 @@
 The owner decision of 2026-12-23: the KAS login of the mail provider is a login of the company, not of a person, and
 an active admin of an organization has access to everything of the organization without a grant per person. So an
 organization owns at most one `kas` record (`owner_kind = org`, its primary record of the kind; migration
-`20261223083109_org_kas`), sealed under the organization's credential key, whose readers are the organization's
+`20261224120548_org_kas`), sealed under the organization's credential key, whose readers are the organization's
 devices, its active admins and their agents (ADR-1892, KM-35 as amended). Every active admin has the owner's rights on
 it and no admin more than another; a member that is no admin, a former admin, an admin of another organization and an
 unknown or malformed organization get `404 not_found`, the rule of ADR-1892 (`rights.require` with `rights.ORG_ADMIN`).
