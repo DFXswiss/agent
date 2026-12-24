@@ -283,7 +283,7 @@ def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
 
 @pytest.fixture
 def busy() -> Iterator[Callable[[bool], None]]:
-    """A thread that holds the interpreter `BUSY_SHARE` of the time while switched on (pure Python work, short sleeps)."""
+    """A thread that holds the interpreter `BUSY_SHARE` of the time while on (pure Python work, short sleeps)."""
     on, stop = threading.Event(), threading.Event()
 
     def run() -> None:
@@ -340,24 +340,24 @@ class Device:
         ]
 
 
+def _push(device: Device, items: list[Json], barrier: threading.Barrier, errors: list[BaseException]) -> None:
+    """One push of `device` once every device of the round is ready; a failure goes to `errors`."""
+    try:
+        barrier.wait()
+        answer = device.outbox.fleet.client(device.actor).post("/v1/device/outbox", json={"items": items})
+        assert answer.status_code == 200, answer.text
+        device.statuses |= {result["status"] for result in answer.json()["results"]}
+    except BaseException as error:  # reported by the round
+        errors.append(error)
+
+
 def _rounds(outbox: Outbox, devices: list[Device], rounds: int) -> None:
     """`rounds` rounds in which every device pushes its mix at once (one thread per device)."""
     for _ in range(rounds):
         outbox.hub.clock.advance(0.3)  # the pacer's refill for one push of each device
-        pushes = [device.mix() for device in devices]
         barrier = threading.Barrier(len(devices), timeout=30)
         errors: list[BaseException] = []
-
-        def push(device: Device, items: list[Json]) -> None:
-            try:
-                barrier.wait()
-                answer = device.outbox.fleet.client(device.actor).post("/v1/device/outbox", json={"items": items})
-                assert answer.status_code == 200, answer.text
-                device.statuses |= {result["status"] for result in answer.json()["results"]}
-            except BaseException as error:  # reported below
-                errors.append(error)
-
-        threads = [threading.Thread(target=push, args=pair) for pair in zip(devices, pushes, strict=True)]
+        threads = [threading.Thread(target=_push, args=(device, device.mix(), barrier, errors)) for device in devices]
         for thread in threads:
             thread.start()
         for thread in threads:

@@ -546,17 +546,32 @@ def early_then_events(
     if not early:
         return {}, store_events(push, new, parsed)
     events = [entry.origin_seq for entry in new if entry.item.item_kind == "event"]
-    after_event = bool(events) and early[-1].origin_seq > events[0]
-    with push.connection.transaction() if after_event else nullcontext() as attempt:
-        ran: Ran = {}
-        for entry in early:
-            item = ItemContext(push=push, origin_seq=entry.origin_seq, item_kind=entry.item.item_kind)
-            ran[entry.origin_seq] = (item, run_item(item, entry.item, parsed[entry.origin_seq]))
-        phase = store_events(push, new, parsed)
-        if phase.reseal is None or early[-1].origin_seq < phase.reseal:
-            return ran, phase
-        raise psycopg.Rollback(attempt)  # only with `after_event`: a reseal needs an event before the early item
+    if not events or early[-1].origin_seq < events[0]:  # no reseal can come before an early item
+        ran = _run_early(push, parsed, early)
+        return ran, store_events(push, new, parsed)
+    try:
+        with push.connection.transaction():
+            ran = _run_early(push, parsed, early)
+            phase = store_events(push, new, parsed)
+            if phase.reseal is None or early[-1].origin_seq < phase.reseal:
+                return ran, phase
+            raise _ResealedBefore
+    except _ResealedBefore:
+        pass  # the savepoint rolled the early items and the event phase back
     return {}, store_events(push, new, parsed)
+
+
+class _ResealedBefore(Exception):
+    """The event phase stopped at a reseal before an early item: ends the attempt's savepoint with ROLLBACK."""
+
+
+def _run_early(push: PushContext, parsed: dict[int, object], early: Sequence[Planned]) -> Ran:
+    """The early items' handler chains, each as in rule 3 (`run_item`), in request order."""
+    ran: Ran = {}
+    for entry in early:
+        item = ItemContext(push=push, origin_seq=entry.origin_seq, item_kind=entry.item.item_kind)
+        ran[entry.origin_seq] = (item, run_item(item, entry.item, parsed[entry.origin_seq]))
+    return ran
 
 
 RECEIPTS = (
