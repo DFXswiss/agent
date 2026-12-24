@@ -42,11 +42,22 @@ export const REASONS = [
   'pull_unknown',
   'lease_expired',
   'facts_pending',
+  // the GitHub approval of a release (ADR-1821 section 7)
+  'github_approval_pending',
+  'review_not_connected',
+  'review_no_access',
+  'review_refused',
+  'review_stale',
+  'review_invalid',
+  'review_unreachable',
+  'review_facts_missing',
+  'review_unanswered',
   'enqueued',
   'writer_unavailable',
   'read_failed',
   'unclear',
   'github_refused',
+  'not_found',
   'attempts_exhausted',
   'cancelled',
   // ADR-1821: the release of DFXswiss/agent into main
@@ -283,11 +294,20 @@ export const RULES = [
   'decision_contradictory',
 ] as const;
 
+/** The prefix of a reason that names a protection rule the hub does not know (`agent_hub.automerge.release_hold`). */
+const RULE = 'rule_';
+
 /** The words key of a reason: its own, or "another reason" for a code the client has no words for. */
 export const reasonKey = (code: string): string =>
   (REASONS as readonly string[]).includes(code) || (RULES as readonly string[]).includes(code)
     ? `merge.reason.${code}`
-    : 'merge.reason.other';
+    : code.startsWith(RULE)
+      ? 'merge.reason.unknown_rule'
+      : 'merge.reason.other';
+
+/** The values of those words: the type of the unknown protection rule. */
+export const reasonValues = (code: string): Record<string, string> =>
+  code.startsWith(RULE) ? { rule: code.slice(RULE.length) } : {};
 
 /** A release base, compared in lower case as the hub compares it (`agent_hub.merging.is_release`). */
 export const isReleaseBase = (base: string): boolean => RELEASE_BASES.includes(base.toLowerCase());

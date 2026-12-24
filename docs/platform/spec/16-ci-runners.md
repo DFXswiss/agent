@@ -2245,6 +2245,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order.
    The one exception ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), 2026-12-21): the head of the pull request of the release rule `staging` -> `main` queues every heavy check of the base's definition by itself, once per head (`RELEASE_HEAVY`); a restart restores their ends.
+   The entry of `DFXswiss/agent` never names that rule ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that

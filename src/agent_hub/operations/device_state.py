@@ -22,6 +22,12 @@ extension point `<area>/device_state.py:SECTION`).
   (`agent_runner.operations.record_kinds`), so with a switch off a device sends what it sent before. A runner that gets
   no section (an older hub) does no local pre-check and shows the limits as unknown.
   `pull_records_all_repositories` is the hub's switch of that name, which states the session rules as well.
+  `hub_self_merge` is the hub's switch of that name (the hub merges by itself, docs/pull-request-lifecycle.md), which
+  states the session rules as well; `review2_after` names, only while it is on, the repositories and bases whose
+  Review 2 follows the merge (`agent_hub.automerge.selfmerge.REVIEW2_AFTER`; empty while it is off), so the device's
+  approval gate holds no merge there on Review 2 (`agent_runner.github.review_records.follows`).
+  `pull_records_outside_hub` is the hub's switch of that name (the hub's own light checks, Ready and merge outside the
+  core repositories, `agent_hub.records.outside_read.acting`), which states the session rules as well.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed
@@ -38,13 +44,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_hub.automerge import selfmerge
 from agent_hub.device.features import SUBAGENT_RETRY
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.features import (
     FINDING_CLASSES,
+    HUB_SELF_MERGE,
     PULL_PAGE_LINK,
     PULL_RECORDS,
     PULL_RECORDS_ALL_REPOSITORIES,
+    PULL_RECORDS_OUTSIDE_HUB,
     RECORDS_DECIDE,
     TASK_TODOS,
 )
@@ -89,6 +98,12 @@ on, answers `decides` and refuses the visual review comment (docs/platform/pull-
 review confirms, and stores it with the review record (docs/platform/pull-request-records.md, "Shapes")."""
 
 
+def _self_merge(on: bool) -> dict[str, Any]:
+    """`hub_self_merge` and `review2_after` of `limits` (module docstring): the pairs only while the switch is on."""
+    pairs = sorted(selfmerge.REVIEW2_AFTER) if on else []
+    return {"hub_self_merge": on, "review2_after": [{"repo": repo, "base": base} for repo, base in pairs]}
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     follows = request.announced(SUBAGENT_RETRY)
     return {
@@ -113,6 +128,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "release_record": kinds.stored(request.config.features, "release"),
             # the records of the pull requests outside the core repositories (`agent_hub.records.outside`)
             "pull_records_all_repositories": request.config.features.enabled(PULL_RECORDS_ALL_REPOSITORIES),
+            # the hub merges by itself (`agent_hub.automerge.selfmerge`): the rules' switch and where Review 2 follows
+            **_self_merge(request.config.features.enabled(HUB_SELF_MERGE)),
+            # the hub's own light checks, Ready and merge outside the core repositories (`records.outside_read`)
+            "pull_records_outside_hub": request.config.features.enabled(PULL_RECORDS_OUTSIDE_HUB),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
         "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,

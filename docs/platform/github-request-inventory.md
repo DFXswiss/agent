@@ -9,7 +9,7 @@ The parts with one line per call site:
 - [hub.md](github-request-inventory/hub.md): the hub, the platform's CLI and the legacy hub (rows H-01 to H-96).
 - [runner-operations.md](github-request-inventory/runner-operations.md): the runner's client and the session operations `github.*` (rows R-001 to R-139).
 - [runner-background.md](github-request-inventory/runner-background.md): the runner's background rounds, the CI controller and the central builds (rows B-001 to B-096).
-- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-248).
+- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-249).
 - [webhook-facts.md](github-request-inventory/webhook-facts.md): which delivery carries which fact, checked against GitHub's documentation and schemas, with every cap and omission.
 
 ## 0. The baseline
@@ -822,6 +822,13 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   S3c: the import of section 4.6 with the timeline of every open pull request and `gh_table_scope`, paced in the background lane and counted by S0's counter.
   Amended on 2026-12-23 (#2243): S3b is built in two pull requests; the binding is the precondition of every later reader.
   S3b (#2243): the binding of section 4.1 and the owner mapping of section 4.5 with its routes, behind the switch `github_owner_map`; S3b-2: the tables of reviews, review comments, review threads and issues, each written bound to its owner like every other row.
+  Amended on 2026-12-24 (#2258): S3b-2 keeps only what a reader of the hub reads of today, behind `github_mirror`: `gh_review`, an ordinary review with its author, state, commit and submission time, and `gh_review_thread`, a review thread by the ID of its first comment with its resolution.
+  A review comment is kept only as the thread it names; its text, its line and issues are left out until a package names a reader of them.
+  A review's facts follow the order rules of S3a by the submission time, and a dismissal is final, as a deletion is.
+  A thread payload carries no time of its resolution, so a thread's facts are merged in one statement that ends in the same row in every order: no resolution while no thread event named one, the one state every thread event named, `conflict` once two named different states.
+  Only `resolved` tells a resolved thread; no row, no resolution, `unresolved` and `conflict` block, and a thread's reason is never closed by a later fact.
+  The hooks the hub creates do not subscribe `pull_request_review_thread` (`agent_hub.webhooks.deliveries.EVENTS`); until a package adds it, the threads hold a resolution only from the deliveries of a hook that sends it.
+  While the switch `records_decide` is on, the comparison skips the review records of a listed and coordinated repository, whose reviews come from the records; an old result of such a row and its share of the running totals stay as they were.
 - Amended on 2026-12-22 (S3a, #2110): the anchor's query does not exist before S7, so S3a compares with the rows the pull reader of today writes from its reconciliation and its reads after deliveries; their `written_by` says which.
   The causes of S3a are `repository_unknown`, `not_projected` (no delivery of the object since the hook; the import of S3c brings them), `mirror_behind`, `core_behind`, `projection` and, for a review record, `ended`.
   Amended on 2026-12-23 (#2110): a difference of a row whose object has an open reason `tie` has the cause `tie` of its own, so a known tie is not counted as a defect of a projection.
@@ -941,6 +948,7 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
 - Status of 2026-12-24 (#2495, switch `pr_outcomes_book`): a link the hub covers - its assignment names `covered` - is never read for B-032, a close and a link that left the assignment included; with nothing current the device logs `hub_not_current` and reads nothing; a link still assigned whose reader's state is no longer served is read again, unless the hub named its merge.
   The review facts of a covered merge (B-035) take its head and base from the hub, with no read of the pull request, and the head, base and rule of the base are read once per merged head for every link; Review 1 and Review 2 of the comments are read again only while the hub asks, and while the review records decide not at all.
   An uncovered link (a repository outside the coordinated core list, a link watched on another device than the one that opened it) is read as before.
+- Status since #2610: a covered link the assignment no longer names is read again for B-032 (at most one read per `RECHECK`), unless the hub named its merge, and the device logs `pr_outcome_uncovered` once; a merge that left the assignment stays unread.
 - Tests: the allow-lists of `tests/platform/runner_coordination/` shrink; a conflict and a moved base reach their sessions within seconds in the end-to-end suite.
 - Measurement after the release: the background lanes of section 0, expected at F1 for `core` and 0 for `graphql`.
 - Removes: the reads of every row the parts assign to S11 (B-001 to B-048 and R-032) except the content of a real merge; the reads for repositories outside the anchor's scope stay.

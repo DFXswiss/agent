@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 89 | 205 |
 | total | 424 | 69 | 107 | 600 |
 
-600 items in 991 modules; 490 modules decide nothing (their line in the module table names why).
+600 items in 995 modules; 494 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -101,6 +101,7 @@ They were counted again on 2026-12-23 by #2265, which removed GA-10 and WV-38 wi
 On 2026-12-24 #2347 (pull request records) added eight module lines: the two legacy modules the runner now calls (`a38_visual`, `local_ci_gate`) and six modules of `src/agent_runner/operations/` (`local_ci_record`, `notice_record`, `release_record`, `record_fields`, `record_kinds`, `review_record`), of which seven name no item.
 It adds no item: while the hub's local CI records decide, `local_ci_gate` writes them as the report comments their runs would have posted, and the guard's own selection and report gate (EB-01) judge them.
 They were counted again on 2026-12-24 by #2399 from the summary and the module table at its head, which no count above included in full: 600 items, 991 module lines, of which 490 name no item.
+On 2026-12-24 the GitHub approval of a release (ADR-1821 section 7) added four module lines (`release_review.py` and `release_text.py` of `github/`, `__init__.py` and `sshsig.py` of `crypto/deploysig/`), none of which names an item: 600 items, 995 module lines, of which 494 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -469,6 +470,7 @@ covers that.
   - Decides: which pull requests are read at GitHub and when (every 5 min, each at most every 15 min, 20 per round, oldest check first, never while a session of the task works here), with whose identity and whether that person may still act, and when a task's reports end.
     Since 2026-12-23 (#2262) a due pull request whose state the hub served with `served_until` is not read until that time; the hub decides it (`served_outcome`).
     Since 2026-12-24 (#2495) a pull request whose link the hub covers (switch `pr_outcomes_book`) is never read at GitHub; the hub decides its outcome (`covered_outcome`).
+    Since #2610 a covered link the hub's newest assignment no longer names is read at GitHub again unless the hub named its merge; the hub's assignment decides it (`_keep_covered`).
   - Package: WP-28
 - ID: CT-38
   - Risk: high
@@ -541,6 +543,7 @@ covers that.
   - Where: `src/agent_runner/ci/definition.py` `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1711), `Controller._grow_runs` (1734)
   - Decides: that a check without `kind` is heavy, that a head queues its light checks by itself and a heavy check only on a command, that a check with a run is not queued again, and that a heavy check posts its own status in every setting.
   - Widened by ADR-1929 (same item, no new one): the head of a release pull request `staging` -> `main` that is no draft or carries the label `ci` queues every heavy check by itself, once per head (`controller.py` `RELEASE_HEAVY`, `Head.release_heavy`, `Controller._accept`, `Controller._grow_runs`).
+  - ADR-2559: the entry of `DFXswiss/agent` never names that release rule, so it acts only for other repositories.
   - Package: WP-20
 - ID: EE-03
   - Risk: high
@@ -637,7 +640,9 @@ covers that.
   - Verdict: moves
   - Kind: choose, rank, fallback, local-state
   - Where: `src/agent_runner/github/identity.py` `resolve` (685), `_explicit` (418), `_default` (439), `primary` (460), `resolved` (761)
-  - Decides: which identity acts: parameter, session choice, task choice, workgroup default, organization default, signing-first preference, own primary, operator's account; and which failures hold the operation versus fail it.
+  - Decides: which identity acts: parameter, for a merge commit and its push the identity of the prepared merge, session choice, task choice, workgroup default, organization default, signing-first preference, own primary, operator's account; and which failures hold the operation versus fail it.
+    For a `github.merge_base` whose head is in the repository itself, an own or operator's identity that may only read the repository is replaced by the signing one that writes it.
+    The same holds for the merge commit of such a head and for its `github.push`.
   - Package: WP-26
 - ID: GA-31
   - Risk: high
@@ -1184,8 +1189,8 @@ covers that.
   - Verdict: moves
   - Kind: retry-policy, threshold, fallback, local-state
   - Where: `src/agent_runner/telegram/inbound.py` `_prompt` (401), `_not_ready` (420), `_hand_over` (464), `_refused` (483), `_hold` (497); `src/agent_runner/telegram/bridge.py` `_settle_updates` (245); `src/agent_runner/telegram/store.py` `mark` (285)
-  - Decides: that a text waits while the session is paused, starting or on an older guest, that it is offered again every 5 s and at most 60 times, which refusals keep it and which end it, that an unknown outcome is handed over again, and that one waiting update stops the batch behind it;
-    since 2026-12-11 also which state of the orchestrator's connection ends a text at once with a fixed text instead of waiting (`_judge`: the hub's view names nothing on its way, an `open` pairing, or a live pairing that is not the row's; `_first_prompt`: a session in `prompt_delivering` without a prompt on its way).
+  - Decides: that a text waits while the session is paused, starting or on an older guest, that it is offered again every 5 s, after 60 times every 30 s with a word to its chat, until it is 23 hours old (`KEPT_MAX_S`, since 2026-12-24), which refusals keep it and which end it, that an unknown outcome is handed over again, and that one waiting update stops the batch behind it;
+    since 2026-12-11 also which state of the orchestrator's connection gets a fixed text at once instead of a silent wait (`_judge`: the hub's view names nothing on its way, an `open` pairing, or a live pairing that is not the row's; `_first_prompt`: a session in `prompt_delivering` without a prompt on its way).
   - Package: WP-34
 - ID: TG-11
   - Risk: high
@@ -1864,7 +1869,7 @@ covers that.
   - Kind: retry-policy, schedule, threshold, fallback, local-state
   - Where: `src/agent_runner/telegram/inbound.py` `VOICE_HOLD_S` (206), `VOICE_HOLD_MAX_S` (212), `MAX_VOICE_HOLDS` (219), `MAX_UNAVAILABLE_HOLDS` (225), `_VoiceWait` (276), `voice_wait` (340), `_voice_audio` (737), `_audio` (756), `_voice_busy` (784), `_hold_voice` (824), `_unavailable` (893), `_count_pass` (929), `_voice_prompt` (1001);
     `src/agent_runner/telegram/bridge.py` `_settle_updates` (287, 326); `src/agent_runner/telegram/store.py` `count_pass` (331)
-  - Decides: that a voice message is downloaded and handed over again at most every 30 s; that while the guest still transcribes it or another one it is kept for up to `VOICE_TIMEOUT_S` + 30 s, outside the 60 passes of TG-07; that five `transcriber_unavailable` answers in a row end it with "not delivered";
+  - Decides: that a voice message is downloaded and handed over again at most every 30 s; that while the guest still transcribes it or another one it waits without a word for up to `VOICE_TIMEOUT_S` + 30 s, outside the 60 passes of TG-07, and is then kept as TG-07 says; that five `transcriber_unavailable` answers in a row end it with "not delivered";
     that 81 stored passes end it whatever the memory says, a pass being counted before the download; that a `400`, a `404` or a missing `file_path` is "could not be fetched" or "too large", an unreachable Telegram kept and spaced; and that a fixed text held back for the bot's pause is owed and sent alone at the next pass.
   - Package: WP-34
 - ID: EE-04
@@ -2419,7 +2424,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, schedule, local-state
   - Where: `src/agent_runner/orchestrator/work.py` `TAKEOVER_SECONDS` (74), `sweep` (314); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249); line numbers of `develop` fdbfe1d (#1993, 3f5d9044d, added the name; the inventory had missed it)
-  - Decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (24 hours): `work.sweep` keeps them that long and then ends the guest's orchestrator and forgets the row, and `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
+  - Decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (30 days): `work.sweep` keeps them that long and then ends the guest's orchestrator and forgets the row, and `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
     It is a copy of the hub's `TAKEOVER_BOUND_SECONDS` (`agent_hub.agents.orchestrator`: `_parked_of`, `expire_restores`, the job `agents.restore_bound`), a policy threshold and a schedule, not a physical necessity (ADR-820 section 3).
   - Why: the sweep's schedule and the takeover bound move to the hub, which orders the takeover and the forgetting; `_adoptable`'s copy of the bound is removed once the hub's order is authoritative.
   - Allow-list: `tests/platform/runner_decisions/WP-13.json`, entry `agent_runner.orchestrator.work:TAKEOVER_SECONDS`, `ceiling` 4 (a decision the inventory had missed, so a new item may add it)
@@ -3582,6 +3587,7 @@ covers that.
   - Where: `src/agent_runner/github/pulls.py` `read_pull` (144-159); `src/agent_runner/github/pullquery.py` `brief`, `checks_state` (ADR-1052 section 2); `src/agent_runner/github/pullbatch.py` `pull`, `Batch.settle` (ADR-1052 section 3)
   - Decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on - with REST or with the background round's query, the delays always `pulls.REREAD_DELAYS` - and that a query that cannot answer, or whose `graphql` budget is used up (no wait, no wait left in the step's note), leaves the read to REST.
     Since ADR-2032 `github.get_pull_request` asks GitHub once, with the brief GraphQL query or with REST, and passes a null `mergeable` on without a second read; only the conflict watch still reads again.
+    Since ADR-2032 (#2326) a read of the title and text (`text`) is also left to REST when GitHub had not settled `mergeable`, the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
     Since the ADR-1417 addendum of 2026-12-21 a brief read first asks the hub (`src/agent_runner/github/hubpull.py` `brief`), which decides whether its state stands in for GitHub's (`kept`, `agent_hub.pulls.device_pull`).
     For `kept` false, and for `404` of a hub of before the route, the device reads GitHub as before (the E-93 gap of KONZEPT part D); a hub out of reach fails the read `hub_unreachable` (retried), a refusal or an answer outside the contract `upstream_error`.
   - Package: WP-27
@@ -3833,7 +3839,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, retry-policy, policy-check
   - Where: `src/agent_runner/telegram/inbound.py` `send_fixed` (252), `_fixed` (285), `_final` (305), `_uncertain` (311), `_start` (328), `_linked` (381), `_status`; `src/agent_runner/telegram/texts.py` `ALL` (52)
-  - Decides: which of the fixed texts (23 since the amendments of ADR-706 §4 of 2026-12-11, with `/help` and the four `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever gets "may not have arrived", that a failed fixed text is never sent again except after a rate limit,
+  - Decides: which of the fixed texts (`texts.ALL`, with `/help` and the `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever ends with "may not have arrived", that a kept message is told each reason once, that a failed fixed text is never sent again except after a rate limit,
     that the end-to-end notice goes once per account, and the wording.
   - Package: WP-34
 - ID: TG-10
@@ -5249,6 +5255,8 @@ covers that.
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
   - Items: MQ-17
+- Module: `src/agent_runner/ci/starts.py`
+  - Items: none - relays the hub's starts of heavy checks to the CI controller and their ends back; the hub decides who may start and which head (`agent_hub.cistart`)
 - Module: `src/agent_runner/ci/tail.py`
   - Items: none - masks the known forms of a secret and cuts the last 8 KiB of a red check's output for its sealed event (format; owner decision of 2026-12-16, ADR-080)
 - Module: `src/agent_runner/ci/tasks.py`
@@ -5354,6 +5362,10 @@ covers that.
   - Items: none - format (`KINDS` list)
 - Module: `src/agent_runner/crypto/dedupe.py`
   - Items: CR-58
+- Module: `src/agent_runner/crypto/deploysig/__init__.py`
+  - Items: none - empty
+- Module: `src/agent_runner/crypto/deploysig/sshsig.py`
+  - Items: none - copy of the hub's SSHSIG format and WebAuthn check of a deployment approval (crypto, format)
 - Module: `src/agent_runner/crypto/directmessage.py`
   - Items: none - copy of the hub's direct message format (crypto, format)
 - Module: `src/agent_runner/crypto/directmessages/__init__.py`
@@ -5436,6 +5448,8 @@ covers that.
   - Items: none - sealed object shape
 - Module: `src/agent_runner/crypto/storage.py`
   - Items: none - local sealing only
+- Module: `src/agent_runner/crypto/subaddress.py`
+  - Items: none - sealed format of a subscription's address for the members of an organization (copy of the hub's module; crypto, ADR-1892)
 - Module: `src/agent_runner/crypto/text.py`
   - Items: none - copy of the hub's text rule of a message body (crypto, format)
 - Module: `src/agent_runner/crypto/vault.py`
@@ -5626,6 +5640,8 @@ covers that.
   - Items: GB-23
 - Module: `src/agent_runner/github/pull_list.py`
   - Items: GB-17
+- Module: `src/agent_runner/github/pull_page.py`
+  - Items: none - writes the page address the hub answered as the first line of a pull request's text; the hub decides whether and which (`agent_hub.operations.pullpage`)
 - Module: `src/agent_runner/github/pull_text.py`
   - Items: GB-41
 - Module: `src/agent_runner/github/pull_update.py`
@@ -5654,6 +5670,10 @@ covers that.
   - Items: GB-34, GB-35
 - Module: `src/agent_runner/github/repos.py`
   - Items: GB-17, GB-36
+- Module: `src/agent_runner/github/release_review.py`
+  - Items: none - carries out, on the central executor only, the GitHub approval of a release the hub released (ADR-1821 section 7); its checks of the sender, the release text and the passkey signature protect the person's account from a dishonest hub, and the outcomes are facts for the hub, which decides the merge
+- Module: `src/agent_runner/github/release_text.py`
+  - Items: none - copy of the hub's strict parser of the release text (format)
 - Module: `src/agent_runner/github/requests.py`
   - Items: none - handler registry only
 - Module: `src/agent_runner/github/review2_decision.py`
@@ -6324,6 +6344,8 @@ covers that.
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/rules/session_state.py`
   - Items: none - registers the observer that makes the question rule of a start effective once the guest accepted the start (ADR-2194)
+- Module: `src/agent_runner/rules/switches.py`
+  - Items: none - carries the hub's switches of the review records from the device state to the guests that know them
 - Module: `src/agent_runner/runplace/__init__.py`
   - Items: none - the package of placed test runs (ADR-1776)
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).

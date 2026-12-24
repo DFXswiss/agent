@@ -74,6 +74,9 @@ class Subscriptions:
     reads no figure of the summary; a test that sets one pairs it with the list (`summary_stubs.beside`,
     `assert_hub_order`)."""
     summary_queries: list[dict[str, str]] = field(default_factory=list)
+    summary_pages: dict[str, Json] = field(default_factory=dict)
+    """`cursor` -> the answer of that page of the course (SUB-COURSE-PAGED), sent as it is; a query without a cursor
+    the fake names gets `summary`."""
     shared: list[Json] | None = None
     """`shared` of `GET /v1/me/subscriptions` (ADR-703), sent as it is; None leaves it out (an older hub)."""
     hours: Any = None
@@ -257,6 +260,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         query = dict(request.query)
         found.summary_queries.append(query)
         empty = {"at": now_ms_text(), "general": empty_variant(query), "fable": empty_variant(query)}
+        if query.get("cursor") in found.summary_pages:
+            return 200, found.summary_pages[query["cursor"]]
         return 200, found.summary if found.summary is not None else empty
 
     def hours(request: Request, body: Any) -> tuple[int, Any]:

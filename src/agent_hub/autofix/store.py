@@ -24,6 +24,10 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
     task: audited once per pull request and head, and nobody is told;
   - a fork whose owner has not installed the platform's App (`pulls.APP_SLUG`, I-6): `blocked/fork_unwritable` before
     any order, with the install link as its step (`blocked.step`);
+  - while the hub leads every pull request (`hub_leads_pulls`), one whose conflict its coordinator orders for the
+    responsible task: no order here, since the coordinator orders the base merge at once (`_led`); one the coordinator
+    drives but gives no conflict job (its label `waits-for:<login>`, a head without a change, or a question to the
+    person that a conflict does not end) is ordered here as before;
   - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
     whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
   - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`)
@@ -526,6 +530,30 @@ def hold(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool = Fa
     return held
 
 
+_REPAIRING = (
+    "SELECT EXISTS (SELECT 1 FROM hub.pr_fix WHERE pull_id = %s AND head_sha = %s AND state = ANY(%s)"
+    " AND cleared_at IS NULL)"
+)
+"""An order of the pull request's head stands: ordered, handed or taken, and no clean read cleared it (`repairing`)."""
+
+
+def repairing(connection: Connection, pull_id: UUID, head: str, *, conflict: bool) -> bool:
+    """Whether an order of auto-fix for the head stands, which the coordinator that leads the pull request waits for
+    instead of ordering the same conflict again (`agent_hub.coordinator.machine.Facts.fix_open`). For a `conflict` the
+    pull request's advisory lock (`PULL_LOCK`) is tried first and kept until the coordinator's decision is committed: so
+    auto-fix, which reads that decision under the same lock (`hold`, `_led`), never orders beside it; a lock another
+    transaction holds counts as an order that stands, and the next pass reads again."""
+    if conflict:
+        tried = connection.execute(
+            "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (PULL_LOCK, str(pull_id))
+        ).fetchone()
+        if not cast(tuple[bool], tried)[0]:
+            return True
+    # a statement of its own after the lock, so it reads what the holder before committed
+    row = connection.execute(_REPAIRING, (pull_id, head, [*OPEN, TAKEN])).fetchone()
+    return bool(cast(tuple[bool], row)[0])
+
+
 def _row(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool) -> bool:
     """Create the decision row when missing and take it; with `wait`, the pull request's advisory lock is taken first,
     in the same statement (the subquery is evaluated before the row is inserted)."""
@@ -580,6 +608,14 @@ def decide(
     _conflict(decision, pull, tasks, found, installed)
 
 
+def _led(decision: Decision, task_id: UUID, pull: port.Pull) -> bool:
+    """The hub's coordinator drives the pull request for its responsible task and orders the conflict at once (the
+    switch `hub_leads_pulls`, `agent_hub.coordinator.store.leading`)."""
+    from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
+
+    return coordinator.leads(decision.switches) and coordinator.leading(decision.connection, task_id, pull.id)
+
+
 def _conflict(
     decision: Decision, pull: port.Pull, tasks: Sequence[port.PullTask], found: list[Order], installed: bool | None
 ) -> None:
@@ -597,6 +633,10 @@ def _conflict(
     # cleared: its task no longer fetches it, and it must neither block the responsible task's order nor hold its key
     moved = {o.id for o in found if o.state in OPEN and o.task_id != task_id and o.id not in stale}
     reason = NO_TASK if task_id is None else FORK_UNWRITABLE if pull.head_is_fork and installed is False else None
+    if reason is None and _led(decision, cast(UUID, task_id), pull):
+        # the coordinator orders the base merge itself (ADR-1417 addendum of 2026-12-24): never a second order here
+        end(decision, found, (ORDERED,), OUTDATED)
+        return
     if reason is not None:
         end(decision, [o for o in found if o.id in stale], OPEN, OUTDATED)
         end(decision, [o for o in found if o.id in moved], OPEN, OUTDATED, clear=True)

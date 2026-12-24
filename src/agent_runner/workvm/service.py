@@ -373,14 +373,15 @@ class HubLink:
         answer: Mapping[str, Any] = await self._env().hub.request("POST", target, dict(body))
         return answer
 
-    async def start_request(self, body: Mapping[str, Any]) -> str:
+    async def start_request(self, body: Mapping[str, Any]) -> str | Mapping[str, Any]:
         """Only a verified answer from the hub can grant a work VM start. A hub that does not answer now (transport,
         429, 5xx) gives `NO_ANSWER`: the caller polls the same ticket again until its deadline. Any other refusal ends
         the start, retryable (an older hub without the route answers 404). The hub's final answer `impossible`
         (contracts/changes/WORK-DISK.md) ends the start at once with the hub's message: for good with the reason `disk`
         (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
         this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
-        ready agent pool's disk to the start."""
+        ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16) is handed
+        on as it is, state and `held_back` alone (`manager._hub_held` keeps them); every other answer as its state."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -405,6 +406,9 @@ class HubLink:
                 retry_after=ASK_AGAIN_S if waited else None,
                 message=str(result.get("message") or IMPOSSIBLE_TEXT)[:400],
             )
+        held = result.get("held_back")
+        if isinstance(held, Mapping):
+            return {"state": state, "held_back": held}
         return state
 
     async def guest_link(self, vm: WorkVm) -> GuestGrant | None:

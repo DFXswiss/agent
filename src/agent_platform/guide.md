@@ -814,6 +814,19 @@ agent-platform sprint archive --org <org_id> --sprint <sprint_id>      # a plann
 agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>
 # refused with hub_refused/conflict reason sprint_active: the board has an active sprint; complete it first
 # board archive / board save --mode kanban refused with reason sprint_tasks: archive some planned sprints first
+agent-platform report burndown --org <org_id> --sprint <sprint_id>    # per day what is left, and the ideal line
+agent-platform report burnup --org <org_id> --sprint <sprint_id>      # per day the scope and what is done
+agent-platform report velocity --org <org_id> --board <board_id>      # the closed sprints: committed and completed
+agent-platform report flow --org <org_id> --topic <topic_id> --from 2026-11-01 --to 2026-11-30   # tasks per status
+agent-platform report created --org <org_id> --topic <topic_id>       # created against resolved, the last 30 days
+# the tool joins the hub's pages (at most 20): a topic's figures and running sums cover every day read, as one page would
+# a report of more pages answers "complete": false with "continue": the command that reads on from the first day missing
+# each page is its own request and snapshot: a change the hub projects between two pages shows from the later page on,
+# within the lag every page names ("projected_at", "current"); the joined answer names those of the last page
+# "rebuilding": true: the hub's projection is being built (first start, or after agent-hub reports-reset) - no figures,
+#   "complete": false and "continue" the same command to run again later; no figures of earlier pages are joined to it
+# "rebuilding": true that lasts: an operator's agent-hub reports-reset may have stopped half way;
+#   the job then projects nothing and only logs a warning each pass until the operator runs agent-hub reports-reset again
 ```
 
 A sprint holds a bounded number of tasks, so every act on a sprint answers quickly; a refusal names the bound
@@ -1222,7 +1235,8 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 (ADR-552).
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
 While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
-The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a head) runs only after Review 1 of that head without a merge blocker; the platform holds it until then, and before it a session runs only targeted tests of the changed files (ADR-655).
+What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
 In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
@@ -1316,6 +1330,8 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 ```
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
+While the hub has the switch `hub_self_merge` on, it merges every finished pull request into `develop` by itself and at once, and takes a finished draft nobody works on out of draft first: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
+The commands below then serve what the hub does not merge by itself, and show what it does.
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
@@ -2475,7 +2491,7 @@ agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
-agent-platform credentials show-kas   # with org_kas: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
+agent-platform credentials show-kas   # with org_kas and org_subscriptions on: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
 agent-platform credentials reveal-kas   # its password, for your user's own identity only (audited; never a session)
 agent-platform credentials move-kas   # your user's own KAS login from before moves to the organization (no password typed)
 agent-platform credentials delete-kas   # removes the organization's KAS login (never a session)
@@ -2557,8 +2573,9 @@ before your user relies on the target, and give the device the reader line for i
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
 You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
 user registers, in the card "Production release" of the pull requests page (ADR-1821).
-The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` of
-ADR-849 are not built yet; say so instead of looking for them.
+`deploy pending` and `deploy sign` of ADR-849 are not built yet; say so instead of looking for them.
+The approval page of a deploy request (`/deploy/<target>/<request ID>`) and the notification `deploy.attention`, which
+tells each person asked once per open request and opens that page, are built.
 The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
 label, repository or a text.
 
@@ -2982,14 +2999,14 @@ names the `devices` of the hosted orchestrator whose runner has no Telegram brid
 update, and until then the state stays `unchecked` (no device checks the bot).
 A Telegram text reaches the
 orchestrator only while it is running, connecting or paused; a paused one is resumed for it, except while the
-organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept like the one of
-a starting orchestrator below.
-A text sent while it is `starting` or `waiting` is kept by
-the device that serves its session for about five minutes and handed over once it runs, after that the chat is told it
-was not delivered; while no device serves the session (for example before its main session is placed on one), nothing
+organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept as below.
+A text it cannot take now - it is `starting`, `waiting`, paused as above, not running or not connected - is kept for up
+to 23 hours and handed over by itself, once and in order, as soon as it can take it.
+The chat is told once that the text is kept and what helps, so nobody sends it again; after 23 hours the chat is told
+that it was not passed on.
+While no device serves the session (for example before its main session is placed on one), nothing
 reads the bot and Telegram itself keeps the text (up to 24 hours) until a device serves it again.
-Otherwise the chat
-gets a fixed text that it is not running, and nothing restarts it: the hub itself refuses a Telegram prompt that would
+Nothing restarts an orchestrator that is not running for a kept text: the hub itself refuses a Telegram prompt that would
 start a new main session or reopen the closed task, also when the orchestrator ended just before the text came.
 The commands (the token on stdin: through the connector as the `stdin` of `run`, on a command line from a variable,
 never as an argument):
@@ -3199,14 +3216,18 @@ Two main agents may have the same name; the handle tells them apart.
 **Who started whom.**
 One read gives the start tree of every session you may read in an organization: who created each
 task (a person, an agent, or the orchestrator session itself), the task's main session, and every subagent below the
-session that started it, each with its short ID, model, start time and how many it started; also the number of
-sessions per model.
+session that started it, each with its short ID, model, start time and `started`, the rows directly below it (its
+subagents and the main sessions of tasks it created); also the number of sessions per model.
+A creator at the top names the hub's figures of its card: `started` is the number of its distinct tasks (no longer the
+number of rows below it) and `groups` its tasks per group, both null when the hub cut the read or sends no figures.
 No content of a session is part of it.
-A pin puts a task first, for you on every device.
+Pinned tasks come first, the newest pin first (pinning again keeps the time): a pinned task stands first among its
+creator's tasks, and the node at the top that holds it comes first - its creator, or, for a creator inside another
+task's tree, that tree; for you on every device.
 
 ```sh
 agent-platform session starts --org <org_id> [--task <task_id>]      # the tree of the organization, or of one task
-agent-platform task pin --task <task_id>                             # first in your tree, in every browser too
+agent-platform task pin --task <task_id>                             # first among its creator's tasks, newest pin first
 agent-platform task unpin --task <task_id>
 ```
 

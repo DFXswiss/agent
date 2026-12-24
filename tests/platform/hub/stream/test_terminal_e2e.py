@@ -22,6 +22,7 @@ runner and the VM is left out: the runner's `spawn` runs the guest helper on thi
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import io
 import json
@@ -39,8 +40,8 @@ import sys
 import termios
 import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -54,8 +55,9 @@ from agent_platform.wsclient import connect as tool_connect
 from agent_runner.crypto import attachment as runner_attachment
 from agent_runner.prompts import attachments as prompt_attachments
 from agent_runner.prompts.attachments import AttachmentFetcher, workspace_name
-from agent_runner.requests.service import FollowUp, Incoming
+from agent_runner.requests.service import Flow, FollowUp, Incoming, RequestService
 from agent_runner.sync.ws import websocket_connect
+from agent_runner.terminal import attached
 from agent_runner.terminal import requests as device_end
 from agent_runner.vnc.tunnel import new_key
 from tests.platform.hub.conftest import HubHarness, SigningKey
@@ -245,6 +247,16 @@ class Driver:
         _, status = os.waitpid(self.pid, 0)
         self.status = os.waitstatus_to_exitcode(status)
 
+    def close(self) -> None:
+        """`ssh` and the thread ended, also after a connection that failed (`_connect`)."""
+        if self.thread is None:
+            return
+        if self.thread.is_alive():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(self.pid, signal.SIGKILL)
+        self.thread.join(30)
+        os.close(self.fd)
+
 
 class Signer:
     def __init__(self, key: SigningKey, live: LiveHub) -> None:
@@ -254,41 +266,41 @@ class Signer:
         return SimpleNamespace(headers=signed_headers(self.key, self.live.clock, path, method))
 
 
-def _flow(desk: Desk, live: LiveHub, request_id: str) -> Any:
-    """The device's flow of the request; its follow-ups are handed over in `follow_ups` (by the request service in a
-    device) and their answers kept in `answers` as `(follow-up ID, body, final)`."""
-    client = SimpleNamespace(
-        signer=Signer(_key(desk.scene.device, desk), live),
-        origin=SimpleNamespace(ws_base_url=f"ws://127.0.0.1:{live.port}"),
-    )
+class DeviceRequests(RequestService):
+    """The device's request service with the one flow of a connection. `Flow`, `Incoming` and the service are the real
+    classes, so what the terminal reads of its flow is what a device has. Stood in for: the daemon's context, the
+    signed client of the hub, and the sealing and sending of an answer (it needs the device's database), whose
+    answers to follow-ups are kept in `answers` as `(follow-up ID, body, final)`."""
 
-    async def sleep(seconds: float) -> None:
-        await asyncio.sleep(seconds)
+    def __init__(self, desk: Desk, live: LiveHub, person: Actor, request_id: str, body: dict[str, Any]) -> None:
+        host = SimpleNamespace(clock=time.monotonic, sleep=asyncio.sleep)
+        client = SimpleNamespace(
+            signer=Signer(_key(desk.scene.device, desk), live),
+            origin=SimpleNamespace(ws_base_url=f"ws://127.0.0.1:{live.port}"),
+        )
+        sync: Any = SimpleNamespace(client=client)
+        super().__init__(SimpleNamespace(log=io.StringIO(), host=host), sync, {})
+        root = Incoming(request_id, person.id, device_end.KIND, "", 0.0, body, b"", person.id, person=True)
+        self.flow = Flow(service=self, request=root, deadline=self.clock() + 600)
+        self.answers: list[tuple[str, dict[str, object], bool]] = []
+        self.event_loop: asyncio.AbstractEventLoop | None = None
+        """The loop the connection runs in (`_connect`)."""
 
-    follow_ups: list[FollowUp] = []
-    answers: list[tuple[str, dict[str, Any], bool]] = []
+    async def respond(
+        self, request: Incoming, body: Mapping[str, object], *, final: bool, outcome: str | None = None
+    ) -> None:
+        assert request is not self.flow.request  # `serve` answers only the follow-ups; the handler answers the root
+        self.answers.append((request.id, dict(body), final))
 
-    async def wait_follow_up(seconds: float) -> FollowUp | None:
-        end = time.monotonic() + seconds
-        while not follow_ups and time.monotonic() < end:
-            await asyncio.sleep(0.02)
-        return follow_ups.pop(0) if follow_ups else None
+    def hand_over(self, request: Incoming) -> None:
+        """A follow-up for the flow, from another thread than the connection's (`RequestService.follow_up`)."""
+        assert self.event_loop is not None
+        self.event_loop.call_soon_threadsafe(self.flow.follow_ups.put_nowait, FollowUp(request))
 
-    async def respond(body: dict[str, Any], *, final: bool = False, to: FollowUp | None = None) -> None:
-        assert to is not None  # `serve` answers only the follow-ups; the handler answers the root
-        answers.append((to.request.id, dict(body), final))
-
-    return SimpleNamespace(
-        id=request_id,
-        service=SimpleNamespace(sync=SimpleNamespace(client=client)),
-        remaining=lambda: 600.0,
-        context=SimpleNamespace(log=io.StringIO()),
-        sleep=sleep,
-        follow_ups=follow_ups,
-        answers=answers,
-        wait_follow_up=wait_follow_up,
-        respond=respond,
-    )
+    @property
+    def over(self) -> bool:
+        """The connection ended: nothing answers any more."""
+        return self.event_loop is not None and self.event_loop.is_closed()
 
 
 def _options(guest: Guest, **changes: Any) -> device_end.TerminalOptions:
@@ -313,11 +325,12 @@ def _connect(
     driver: Any,
     directory: Path,
     opts: device_end.TerminalOptions | None = None,
-    flows: list[Any] | None = None,
+    devices: list[DeviceRequests] | None = None,
 ) -> tuple[terminal.Joined, str, str]:
     """One connection: the request of `person`, the host key and the files of the tool, then the device end and the
     tool's bridge side by side, until both ended; `(the tool's end, the device's reason, request ID)`. The device's
-    flow goes into `flows` when given (a test hands follow-ups to it)."""
+    request service goes into `devices` when given (a test hands follow-ups to it). `driver.close` ends the person's
+    `ssh` and every thread of the driver, also when the connection failed."""
     private, public = terminal.new_key()
     window = str(uuid7())
     request_id = _request(desk, person, guest.session, window, public)
@@ -330,14 +343,17 @@ def _connect(
     path = f"/v1/sessions/{guest.session}/terminal/{request_id}"
     headers = signed_headers(_key(person), live.clock, path)
 
-    flow = _flow(desk, live, request_id)
-    if flows is not None:
-        flows.append(flow)
+    body = {"session": guest.session, "window": window, "public_key": public}
+    requests = DeviceRequests(desk, live, person, request_id, body)
+    if devices is not None:
+        devices.append(requests)
 
     async def both() -> tuple[terminal.Joined, str]:
-        device = asyncio.ensure_future(
-            device_end.serve(flow, guest.session, "vm", public_key=public, key=key, opts=opts or _options(guest))
+        requests.event_loop = asyncio.get_running_loop()
+        served = device_end.serve(
+            requests.flow, guest.session, "vm", public_key=public, key=key, opts=opts or _options(guest)
         )
+        device = asyncio.ensure_future(served)
         await asyncio.sleep(0.2)
         joined = await terminal.bridge(
             f"ws://127.0.0.1:{live.port}{path}",
@@ -348,11 +364,17 @@ def _connect(
             connect=tool_connect,
             pair_seconds=20,
         )
+        await asyncio.wait({device}, timeout=5)  # the device ends with the connection
+        if device.done():
+            device.result()  # a device end that failed fails the test at once
         if driver.thread is not None:
             await asyncio.to_thread(driver.thread.join, 30)
         return joined, await asyncio.wait_for(device, 30)
 
-    joined, reason = asyncio.run(both())
+    try:
+        joined, reason = asyncio.run(both())
+    finally:
+        driver.close()
     return joined, reason, request_id
 
 
@@ -371,6 +393,7 @@ def test_the_window_is_a_real_tmux_attach_over_ssh(
     assert joined == terminal.Joined("local_closed", "write")
     assert reason == "closed"
     assert first.status == 0  # detached
+    assert attached.writer(guest.session) == writer.id  # the person the audit names for a typed turn (ADR-636)
     shown = plain(first.screen)
     assert "TUI size=" in shown  # the screen arrived (tmux sends only what changes afterwards)
     assert "[detached (from session" in shown
@@ -457,9 +480,12 @@ class Dragger:
     thread: threading.Thread | None = None
     relay: ptyrelay.Relay | None = None
     far: int = -1
+    near: int = -1
+    stopped: threading.Event = field(default_factory=threading.Event)
 
     def start(self, argv: list[str]) -> None:
-        self.far, near = pty.openpty()
+        self.far, self.near = pty.openpty()
+        near = self.near
         fcntl.ioctl(near, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
         keys = windowfiles.Filter(self.place)
 
@@ -479,7 +505,7 @@ class Dragger:
 
     def _read(self, seconds: float, until: Callable[[], bool]) -> None:
         end = time.monotonic() + seconds
-        while time.monotonic() < end and not until():
+        while time.monotonic() < end and not until() and not self.stopped.is_set():
             ready, _, _ = select.select([self.far], [], [], 0.02)
             if ready:
                 try:
@@ -496,6 +522,24 @@ class Dragger:
         self._read(1.5, lambda: False)  # the path reaches the program in the pane
         os.write(self.far, b"\x02d")
         self._read(10, lambda: "[detached" in plain(self.screen))
+
+    def close(self) -> None:
+        """`ssh`, the relay and every thread ended, also after a connection that failed (`_connect`); the window does
+        the same in a `finally` (`agent_platform.terminal`)."""
+        if self.relay is not None:
+            try:
+                self.relay.wait(5)
+            except subprocess.TimeoutExpired:
+                self.relay.process.kill()
+                self.relay.wait()
+        self.stopped.set()
+        if self.thread is not None:
+            self.thread.join(30)
+        for thread in self.relay.threads if self.relay is not None else ():
+            thread.join(30)  # `Relay.close` waits only briefly for a file that is still on its way
+        for fd in (self.far, self.near):
+            if fd >= 0:
+                os.close(fd)
 
 
 class Browser:
@@ -535,7 +579,7 @@ class Files:
 
     desk: Desk
     guest: Guest
-    flows: list[Any] = field(default_factory=list)
+    devices: list[DeviceRequests] = field(default_factory=list)
 
     @property
     def workspace(self) -> Path:
@@ -558,21 +602,21 @@ class Files:
         """The upload, the follow-up of the connection's own request, and the device's answer (the request service
         of a device hands the follow-up to the flow of its root)."""
         writer, device = self.desk.scene.writer, self.desk.scene.device
-        (flow,) = self.flows
+        (requests,) = self.devices
+        root = requests.flow.id
         body = {"session": self.guest.session, "files": [self.upload(path) for path in paths]}
-        envelope = self.desk.request(writer, device, "terminal.attach", follows=flow.id, body=body)
+        envelope = self.desk.request(writer, device, "terminal.attach", follows=root, body=body)
         assert self.desk.send(writer, envelope).status_code == 200  # the hub takes it while the connection lasts
         request_id = str(envelope["header"]["id"])
-        flow.follow_ups.append(
-            FollowUp(Incoming(request_id, writer.id, "terminal.attach", flow.id, 0.0, body, b"", writer.id))
-        )
+        requests.hand_over(Incoming(request_id, writer.id, "terminal.attach", root, 0.0, body, b"", writer.id))
         end = time.monotonic() + 20
-        while not flow.answers and time.monotonic() < end:
+        while not requests.answers and not requests.over and time.monotonic() < end:
             time.sleep(0.05)
-        ((_id, answer, final),) = flow.answers
+        ((_id, answer, final),) = requests.answers
         assert not final
         assert answer["step"] == "files", answer
-        return list(answer["paths"])
+        placed: Any = answer["paths"]
+        return list(placed)
 
     async def device_place(self, _context: Any, session: str, directory: str, refs: Any) -> list[str]:
         """`Deliverer.place_files` without its database: fetched from the hub as the device, checked and opened with
@@ -606,15 +650,15 @@ def test_a_dragged_png_reaches_the_pane_as_a_path_in_the_vm(
     dragger = Dragger(shot, files.window_place)
     joined, reason, request_id = _connect(
         desk, live, guest, person=desk.scene.writer, driver=dragger, directory=tmp_path / "keys",
-        opts=_options(guest, place=files.device_place), flows=files.flows,
+        opts=_options(guest, place=files.device_place), devices=files.devices,
     )  # fmt: skip
-    flows = files.flows
+    (requests,) = files.devices
     assert dragger.relay is not None
     assert dragger.relay.wait(10) == 0  # detached
     assert (joined.access, reason) == ("write", "closed")
     vm_path = (
         files.workspace
-        / f"attachments/window-{flows[0].answers[0][0]}"
+        / f"attachments/window-{requests.answers[0][0]}"
         / ("1-Bildschirmfoto_2026-12-04_um_10.15.00.png")
     )
     assert vm_path.read_bytes() == PNG  # byte-identical in the session's workspace
@@ -622,10 +666,37 @@ def test_a_dragged_png_reaches_the_pane_as_a_path_in_the_vm(
     assert typed == f"{vm_path} "  # the program in the pane got the VM path, not the Mac path
     assert str(shot) not in typed
     assert dragger.said[-1] == f"Put {shot.name} into the session."
-    assert "files_placed count=1" in flows[0].context.log.getvalue()
+    assert "files_placed count=1" in requests.context.log.getvalue()
     committed = desk.world.rows("SELECT count(*) FROM hub.attachment_object WHERE state = 'complete'")
     assert committed[0][0] == 1
     assert desk.state(request_id) in ("pending", "delivered")  # the follow-up's answer ended nothing at the hub
+
+
+def test_a_connection_whose_device_end_fails_leaves_no_ssh_and_no_thread(
+    hub: HubHarness, live: LiveHub, desk: Desk, guest: Guest, tmp_path: Path
+) -> None:
+    """The error of the device end reaches the test, and the person's end is cleaned up all the same: the window's
+    `ssh`, its relay's threads and the thread of the person."""
+    _task, session = desk.scene.start_session(desk.scene.device)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.session SET id = %s WHERE id = %s", (guest.session, session))
+
+    async def broken(_context: Any, _vm: str, _argv: Any) -> Any:
+        raise RuntimeError("no sshd in this VM")
+
+    files = Files(desk, guest)
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(PNG)
+    dragger = Dragger(shot, files.window_place)
+    with pytest.raises(RuntimeError, match="no sshd in this VM"):
+        _connect(
+            desk, live, guest, person=desk.scene.writer, driver=dragger, directory=tmp_path / "keys",
+            opts=replace(_options(guest), spawn=broken), devices=files.devices,
+        )  # fmt: skip
+    assert dragger.relay is not None
+    assert dragger.thread is not None
+    assert dragger.relay.process.poll() is not None
+    assert not any(thread.is_alive() for thread in (dragger.thread, *dragger.relay.threads))
 
 
 ESCAPES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][0-9A-Za-z]|\x1b[=>78]")

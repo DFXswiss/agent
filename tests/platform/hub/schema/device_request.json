@@ -13,7 +13,7 @@
     ["credential_id", "uuid"]
   ],
   "closed": [
-    ["kind", ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open", "mac.restore", "process.profile", "terminal.attach", "telegram.link", "model.check", "model.login", "program.login"]],
+    ["kind", ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open", "mac.restore", "process.profile", "terminal.attach", "telegram.link", "model.check", "model.login", "program.login", "github.release_review"]],
     ["state", ["pending", "delivered", "answered", "failed", "expired"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
@@ -37,7 +37,8 @@
     "closed": [
       "migration 0099_telegram_bot (ADR-706)",
       "20261212104023_central_credential (ADR-1027): central executors only",
-      "20261214065326_second_program_credentials: the second program's login"
+      "20261214065326_second_program_credentials: the second program's login",
+      "20261224102037_release_review (ADR-1821 section 7): the GitHub approval of a release"
     ]
   }
 }

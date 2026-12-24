@@ -18,9 +18,11 @@ on, one live image build per device and 200,000 ended ones, and one `occupancy.I
   owner's task failed for want of model access, so the stored login starts its next attempt
   (`agent_hub.sessions.model_retry`, `load.decide`), over the estate of those entries' own measurements (their
   fixtures `volume` and `first`; the owner's upload names an account, as V48's own test sends it).
-- `tests/platform/hub/contexts/test_occupancy_pr_watch_timing.py`: `POST /v1/device/pr-watch` (V17), a conflict of a
-  pull request whose task's main session failed, so the watch starts a new main session (`agent_hub.contexts.watch`,
-  `load.decide`), over the volume of V17's own measurements (`tests/platform/hub/automerge/reasons_timing.py`).
+- `tests/platform/hub/contexts/occupancy_pr_watch.py`, run by `test_occupancy_pr_watch_timing.py` and
+  `test_occupancy_pr_watch_on_timing.py` there (the switch off and on in files of their own, since each run builds the
+  whole estate): `POST /v1/device/pr-watch` (V17), a conflict of a pull request whose task's main session failed, so
+  the watch starts a new main session (`agent_hub.contexts.watch`, `load.decide`), over the volume of V17's own
+  measurements (`tests/platform/hub/automerge/reasons_timing.py`).
 
 Every scene has the scheduler's candidate population of `tests/platform/hub/scheduler/test_runner_version_timing.py`
 (`candidates`, the population of its `_estate`: 300 online devices of the scene's workgroup, 100,000 tasks, 500,000

@@ -32,13 +32,13 @@ import {
   type MergeRequest,
   REASONS,
   reasonKey,
+  reasonValues,
   RULES,
 } from '../../../src/core/merges/model';
 import { changedPlaces, statesOf, treeOf, withParents } from '../../../src/core/merges/tree';
 import de from '../../../src/core/i18n/lazy/merge.de.json';
 import en from '../../../src/core/i18n/lazy/merge.en.json';
 import { HubError } from '../../../src/core/net/signedFetch';
-import type { Decision } from '../../../src/core/records/model';
 import { FakeClient } from '../tasks/world';
 import {
   blockedReview,
@@ -186,20 +186,17 @@ describe('forms', () => {
   it('has words for every reason of ADR-1660 and "another reason" for any other code', () => {
     for (const code of [...REASONS, ...RULES]) expect(reasonKey(code)).toBe(`merge.reason.${code}`);
     expect(reasonKey('later_reason')).toBe('merge.reason.other');
+    expect(reasonKey('rule_required_signatures')).toBe('merge.reason.unknown_rule');
+    expect(reasonValues('rule_required_signatures')).toEqual({ rule: 'required_signatures' });
+    expect(reasonValues('later_reason')).toEqual({});
+    for (const catalog of [de, en])
+      expect((catalog as Record<string, string>)['reason.unknown_rule']).toContain('{rule}');
     for (const catalog of [de, en])
       for (const code of [...REASONS, ...RULES]) expect(catalog, code).toHaveProperty([`reason.${code}`]);
   });
 });
 
 describe('the line of state', () => {
-  const decision = (changes: Partial<Decision> = {}): Decision => ({
-    verdict: 'wait',
-    blockers: [],
-    head_sha: HEAD,
-    assessed_at: TIME,
-    on_head: true,
-    ...changes,
-  });
   const target = (changes: Partial<MergeTarget> = {}): MergeTarget => ({
     org: ORG,
     wg: WG,
@@ -212,7 +209,6 @@ describe('the line of state', () => {
     readAt: TIME,
     release: false,
     mergedAt: null,
-    decision: decision(),
     ...changes,
   });
   const merge = (changes: Record<string, unknown> = {}) => request(changes) as MergeRequest;
@@ -376,20 +372,15 @@ describe('calls', () => {
     }
   });
 
-  it('takes the stored decision of exactly the head, and the time of the merge', async () => {
+  it('takes the time of the merge', async () => {
     const client = new FakeClient();
     const path = `GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`;
-    const decision = { verdict: 'wait', blockers: ['checks'], head_sha: HEAD, assessed_at: TIME, on_head: true };
     const read = (changes: Record<string, unknown>) => {
       client.on(path, () => row(changes));
       return loadTarget(context(client), ORG, WG, 'DFXswiss/agent', 42);
     };
-    expect(await read({})).toMatchObject({ decision: null, mergedAt: null });
-    expect((await read({ decision })).decision).toEqual(decision);
-    expect((await read({ decision: { ...decision, on_head: false } })).decision).toBeNull();
-    expect((await read({ decision: { ...decision, head_sha: 'b'.repeat(40) } })).decision).toBeNull();
+    expect((await read({})).mergedAt).toBeNull();
     expect((await read({ state: 'merged', merged_at: TIME })).mergedAt).toBe(TIME);
-    await expect(read({ decision: { verdict: 'yes' } })).rejects.toThrow('unavailable');
     await expect(read({ merged_at: 7 })).rejects.toThrow('unavailable');
   });
 

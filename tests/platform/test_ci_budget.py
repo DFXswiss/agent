@@ -121,7 +121,7 @@ def test_light_limits_per_event(files: dict[str, Any], target: str, check: int) 
 
 def test_the_automatic_static_run_is_light_only(files: dict[str, Any]) -> None:
     """The push run of `static` runs the Python checks alone, with no condition by branch: no `npm ci`, no web or E2E
-    static check, no web consistency or UI test (ADR-1998; they run in platform-web.yml of the release suites)."""
+    static check, no web consistency or UI test (ADR-1998; an ordered run of the heavy suites runs them, ADR-2559)."""
     steps = files[STATIC]["jobs"]["static"]["steps"]
     # the last step posts a dispatched run's result as its commit status and checks nothing (ADR-2111)
     assert steps[-1] == dispatch_status.light_final(STATIC, "static")
@@ -144,7 +144,9 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
     }
     assert automatic == {CHECK, STATIC, REVIEW, OPEN, SOURCE, GATE}
     assert not ci_workflows.PLATFORM_CI
-    assert set(ci_workflows.triggers(files["platform-release-suites.yml"])) == {"workflow_dispatch"}
+    # neither the run of every heavy suite nor the check of its results costs an event a minute (ADR-2559)
+    for name in ("heavy-results.yml", "platform-heavy-results-check.yml"):
+        assert set(ci_workflows.triggers(files[name])) == {"workflow_dispatch"}, name
     assert files[GATE]["permissions"]["actions"] == "read"
     assert "workflow_run.run_attempt == 1" in files[GATE]["jobs"]["gate"]["if"]
     assert "extended" not in (WORKFLOWS / REVIEW).read_text("utf-8")

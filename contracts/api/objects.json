@@ -502,7 +502,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/ATTENTION-STATE.md: the task's attention record (null while the hub has none); only in the rows of GET /v1/workgroups/{wg}/tasks"
+          "description": "contracts/changes/ATTENTION-STATE.md: the task's attention record (null while the hub has none); optional on the task row: a route whose answer carries it says so in its own response schema (GET /v1/workgroups/{wg}/tasks, GET /v1/orgs/{org}/boards/{board}/view, GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards, GET /v1/orgs/{org}/boards/{board}/backlog, GET /v1/orgs/{org}/boards/{board}/backlog/tasks, GET /v1/orgs/{org}/topics/{topic}/timeline, GET /v1/orgs/{org}/session-starts)"
         },
         "pr_links": {
           "type": "integer",
@@ -2698,11 +2698,17 @@
         "task.due",
         "sprint.state",
         "task.agent_offer",
-        "automation.notice"
+        "automation.notice",
+        "deploy.attention"
       ]
     },
     "notification_ref": {
       "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^deploy:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{64}$",
+          "description": "deploy.attention (ADR-849 section 7): deploy:<target>:<request ID>, an open deploy request that waits for the recipient's approval"
+        },
         {
           "$ref": "../common.json#/$defs/uuid"
         },
@@ -2790,6 +2796,24 @@
     "notification_detail": {
       "description": "the hub's split of ref per kind (03-api.md section 4.9, agent_hub.notifications.view); null for a ref of another form",
       "anyOf": [
+        {
+          "type": "object",
+          "description": "deploy.attention (ADR-849 section 7): the target and the request ID of an open deploy request",
+          "properties": {
+            "target": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "request": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "target",
+            "request"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "description": "task.idle, task.failed, rotation.required: no reference",
@@ -3410,7 +3434,8 @@
             "workgroup_settings",
             "org_skills",
             "messages",
-            "milestone"
+            "milestone",
+            "deploy"
           ]
         },
         "org": {
@@ -3440,6 +3465,15 @@
         "with": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "messages (ADR-1050 C5): the other person of the conversation"
+        },
+        "deploy_target": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "kind deploy (ADR-849 section 7): the target of the approval page /deploy/<deploy_target>/<request>"
+        },
+        "request": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "kind deploy (ADR-849 section 7): the request ID of the approval page"
         }
       },
       "required": [
@@ -5630,7 +5664,7 @@
         "updated_at"
       ],
       "additionalProperties": false,
-      "description": "metadata of a Claude subscription (a claude_subscription credential record, ADR-090); never the token, address, name or note"
+      "description": "metadata of a subscription record (claude_subscription, ADR-090, or openai_subscription, ADR-1882); never the token, address, name or note"
     },
     "operator_subscription": {
       "type": "object",
@@ -6559,10 +6593,26 @@
     },
     "start_task": {
       "type": "object",
-      "description": "one task of the start tree (ADR-715): its row, the caller's pin (null without one) and its creator (null when the hub knows none)",
+      "description": "one task of the start tree (ADR-715): its row with its attention record (`task.attention`, null without a record), the caller's pin (null without one), its creator (null when the hub knows none) and its group on the page (`group`, from the record's `work_state`: merge and waiting `waiting`, working `running`, noagent `noagent`, done `finished`; null without a record or state); `attention` and `group` are absent from an older hub",
       "properties": {
         "task": {
           "$ref": "#/$defs/task_row"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "waiting",
+                "running",
+                "noagent",
+                "finished"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "pinned_at": {
           "anyOf": [
@@ -6589,6 +6639,67 @@
         "task",
         "pinned_at",
         "creator"
+      ],
+      "additionalProperties": false
+    },
+    "start_count": {
+      "type": "object",
+      "description": "the figures of one creator's card in the start tree (ADR-715 addendum of 2026-12-23), counted by the hub over the listed tasks: `tasks` the distinct tasks of the creator (never main sessions), `groups` its tasks per group (null while a task of the creator has no group); the creator as in `start_task`, its card's key is its session where named, else its kind and ID, else unknown",
+      "properties": {
+        "creator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/start_creator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tasks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "groups": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "waiting": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "running": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "noagent": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "finished": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "waiting",
+                "running",
+                "noagent",
+                "finished"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "creator",
+        "tasks",
+        "groups"
       ],
       "additionalProperties": false
     },
@@ -12876,6 +12987,54 @@
             {
               "type": "string",
               "pattern": "^[a-z_]{1,40}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "github_approval": {
+          "description": "the GitHub approval that the approval which ordered the present merge request released (ADR-1821 section 7), null or absent when it released none: waiting until the central executor answered; given with the time of its answer, once the hub's facts or GitHub's answer named the review; refused with the reason - an outcome of release_review_outcome, or review_unanswered once its request ended without one (at is null)",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "waiting",
+                    "given",
+                    "refused"
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-z_]{1,40}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "at": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "reason",
+                "at"
+              ],
+              "additionalProperties": false
             },
             {
               "type": "null"

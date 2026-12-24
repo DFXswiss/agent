@@ -214,7 +214,7 @@ def test_the_guard_of_open_pull_requests_and_the_pull_request_rows_count_it(monk
 
 
 NOW = datetime(2026, 12, 23, tzinfo=UTC)
-WINDOW = {"window": "five_hour", "used_percent": 100, "resets_at": "2026-12-23T05:00:00Z"}
+WINDOW = {"window": "five_hour", "used_percent": 100, "resets_at": "2026-12-23T05:00:00.000Z"}
 
 
 def test_a_subscription_used_up_by_its_newest_reading_is_too_little_quota(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -258,7 +258,9 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     access walk would take (`access._program_order`: the organization's, then the owner's own) is free and the owner
     holds no API key of it; a free own subscription keeps the preferred model."""
     from agent_hub.models import access, limits  # noqa: PLC0415
+    from agent_hub.subscriptions import shared  # noqa: PLC0415
 
+    monkeypatch.setattr(shared, "org_further", lambda *_: ())
     org, owner, record = UUID(int=11), UUID(int=12), UUID(int=13)
     seen: list[Any] = []
 
@@ -278,6 +280,9 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
         assert seen[0] == (org, [str(record), limits.own_key(org, "openai")])
     without_now, _reason = review_child._access(object(), CODEX, owner=owner, org=org, model=ASTRA, now=None)  # type: ignore[arg-type]
     assert without_now is None or without_now.kind in ("subscription", "api_key")
+
+
+ORG, OTHER_ORG = str(UUID(int=8)), str(UUID(int=9))
 
 
 class _Rows:
@@ -351,12 +356,35 @@ def test_no_task_no_pull_request_and_no_preferred_model_in_effect_read_nothing(m
 def test_the_live_read_names_the_base_model_for_a_task_and_a_pull_request_without_access() -> None:
     task = UUID(int=5)
     kinds = {"org_kind": "openai_subscription", "owner_kinds": ["openai_subscription", "openai_api_key"]}
-    rows = _Rows((str(task),))
+    rows = _Rows((str(task), ORG, False))
     assert review2_fallback.task_models(rows, [task, task]) == {str(task): {ASTRA: FABLE}}  # type: ignore[arg-type]
     assert rows.asked == [(review2_fallback.NO_ACCESS_OF_TASKS, {"tasks": [str(task)], **kinds})]
-    pulls = _Rows((str(REPO_ID), 7))
+    pulls = _Rows((str(REPO_ID), 7, ORG, False))
     assert review2_fallback.unstartable_pulls(pulls, [(REPO_ID, 7)]) == {(REPO_ID, 7): FABLE}  # type: ignore[arg-type]
     assert pulls.asked == [(review2_fallback.NO_ACCESS_OF_PULLS, {"repos": [REPO_ID], "numbers": [7], **kinds})]
+
+
+def test_a_further_record_alone_serves_only_while_a_device_of_the_organization_opens_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-1882, several subscriptions per organization: a task whose organization holds further records alone cannot
+    start the preferred model while none of its devices opens one, as `review_child._access` decides; the devices are
+    asked once for all such organizations, and never without one."""
+    from agent_hub.subscriptions import shared  # noqa: PLC0415
+
+    asked: list[set[str]] = []
+    opening: set[str] = set()
+
+    def taking(_connection: Any, orgs: Any) -> set[str]:
+        asked.append(set(orgs))
+        return opening & set(orgs)
+
+    monkeypatch.setattr(shared, "taking_further", taking)
+    rows: Any = [("a", ORG, True), ("b", ORG, True), ("c", OTHER_ORG, True), ("d", OTHER_ORG, False)]
+    assert review2_fallback._unstartable(None, rows) == ["a", "b", "c", "d"]  # type: ignore[arg-type]
+    opening.add(ORG)
+    assert review2_fallback._unstartable(None, rows) == ["c", "d"]  # type: ignore[arg-type]
+    assert asked == [{ORG, OTHER_ORG}] * 2
 
 
 def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement(
@@ -370,14 +398,19 @@ def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement
 
     class _Both(_Rows):
         def fetchall(self) -> list[Any]:
-            return [(str(task), None, None, None, None, True), (str(other), "quota", FABLE, ASTRA, at, False)]
+            return [
+                (str(task), None, None, None, None, ORG, False),
+                (str(other), "quota", FABLE, ASTRA, at, ORG, None),
+            ]
 
     rows = _Both(None)
     found = review2_fallback.of_tasks_and_models(rows, [other, task, task])  # type: ignore[arg-type]
     fallback = {"reason": "quota", "model": FABLE, "preferred": ASTRA, "at": at.isoformat()}
     assert found == ({str(other): fallback}, {str(task): {ASTRA: FABLE}})
     [(statement, params)] = rows.asked
-    assert statement.startswith("SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, (co0.found IS NULL")
+    assert statement.startswith(
+        "SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, t.org_id::text, CASE WHEN co0.found IS NULL"
+    )
     assert "%(org_kind_0)s" in statement
     assert "%(owner_kinds_0)s" in statement
     assert params == {"tasks": sorted([str(task), str(other)]), **kinds}

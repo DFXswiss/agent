@@ -1496,7 +1496,8 @@ def test_the_wiring() -> None:
 
 
 def test_the_fixed_texts() -> None:
-    """English, then German, in one message; within one Telegram message; no address, no host."""
+    """English, then German, in one message; within one Telegram message; no address, no host - but the link of a page,
+    on a last line of its own, once a text that sends the owner there is sent (`with_page`)."""
     for text in texts.ALL:
         english, german = text.split("\n\n")
         assert english
@@ -1506,7 +1507,25 @@ def test_the_fixed_texts() -> None:
         assert "://" not in text
         assert "@" not in text
         assert ".swiss" not in text
-    assert "Orchestrator" in texts.NOT_RUNNING
+    for text in texts.VISIT:
+        assert '"Orchestrator"' in text
+        sent = texts.with_page(text, "https://hub.example")
+        assert sent == f"{text}\n\nhttps://hub.example/orchestrator"
+        assert texts.fixed(sent)
+        assert texts.with_page(text, None) == text
+    assert set(texts.ALL) >= set(texts.LINKS) == {*texts.VISIT, texts.NO_CREDIT}
+    credit = texts.with_page(texts.NO_CREDIT, "https://hub.example")
+    assert credit == f"{texts.NO_CREDIT}\n\nhttps://hub.example/settings#billing"
+    assert texts.fixed(credit)
+    assert texts.with_page(texts.KEPT, "https://hub.example") == texts.KEPT
+    assert not texts.fixed(None)
+    assert not texts.fixed("a text of the orchestrator\n\nhttps://hub.example/orchestrator")
+    # a kept message is never asked for again, and each text names the bound it is kept for
+    for text in (*texts.LINKS, texts.KEPT, texts.KEPT_LAST):
+        assert "it again" not in text
+        assert "noch einmal" not in text
+        assert text.count("23 ") == 2
+    assert inbound.KEPT_MAX_S == 23 * 3600
     assert "end-to-end" in texts.NOTICE
     assert BOT_ID
     assert USER

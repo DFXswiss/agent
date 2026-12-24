@@ -55,7 +55,7 @@ from agent_hub.auth.keys import (
     ed25519_verifier,
     session_verifier,
 )
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import review_columns, selfmerge
 from agent_hub.automerge.rules import policy
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
@@ -67,6 +67,7 @@ from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
+from agent_hub.scheduler import occupancy as scheduler_occupancy
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures, statement_budget
@@ -579,6 +580,21 @@ def records_switch_unbound() -> Iterator[None]:
     review_columns._BOUND[0] = before
 
 
+_LIVE_IMAGES: list[bool] = []
+"""The binding of `central_images` of each test hub `start_hub` built and that still runs, innermost last."""
+
+
+@pytest.fixture(autouse=True)
+def images_switch_unbound() -> Iterator[None]:
+    """The process switch `central_images` (`agent_hub.scheduler.occupancy.bind`), handled as `records_switch_unbound`
+    handles its own: a test without an app counts as a hub with the switch off, whatever hub an earlier test of the
+    same worker built (the statements of `diskroom.reservations` and `occupancy.counts` depend on it)."""
+    before = scheduler_occupancy._bound["central_images"]
+    scheduler_occupancy._bound["central_images"] = _LIVE_IMAGES[-1] if _LIVE_IMAGES else False
+    yield
+    scheduler_occupancy._bound["central_images"] = before
+
+
 @pytest.fixture
 def switches() -> Switches | None:
     """The feature switches of the test hub. None: those of the test feature file for the test hub's environment
@@ -972,13 +988,18 @@ def start_hub(
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
     app = create_app(config, pool=pool, clock=clock, **options)
+    # the process switch `hub_self_merge` is off in every test hub: the suites state the rules of a link one by one, the
+    # class among them; a test of the switch pins it on itself (`tests/platform/hub/automerge/test_selfmerge.py`)
+    selfmerge._BOUND[0] = False
     _LIVE_BINDINGS.append(review_columns.records())
+    _LIVE_IMAGES.append(scheduler_occupancy.counting_images())
     try:
         with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
             base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
             yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
     finally:
         _LIVE_BINDINGS.pop()
+        _LIVE_IMAGES.pop()
 
 
 class _Inline:

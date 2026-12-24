@@ -696,6 +696,15 @@ RECORDS_ALL_RULES = Change("RECORDS-ALL-RULES")
 of the pull requests outside the core repositories, docs/platform/pull-request-records.md, "Light checks, Ready and the
 prompts outside the core repositories"): a guest with `RECORDS_RULES` alone refuses that value (its enum is closed), so
 it is sent only to a guest with this change (`agent_runner.rules.switches`)."""
+SELF_MERGE_RULES = Change("SELF-MERGE-RULES")
+"""The guest change that also takes the switch `hub_self_merge` in `harness.rule_switches` (the hub merges by itself,
+docs/pull-request-lifecycle.md, "The hub merges by itself"): an older guest refuses that value (its enum is closed), so
+it is sent only to a guest with this change (`agent_runner.rules.switches`)."""
+OUTSIDE_HUB_RULES = Change("OUTSIDE-HUB-RULES")
+"""The guest change that also takes the switch `pull_records_outside_hub` in `harness.rule_switches` (the hub's own
+light checks, Ready and merge outside the core repositories, docs/platform/pull-request-records.md, "The hub acts
+outside the core repositories"): an older guest refuses that value (its enum is closed), so it is sent only to a guest
+with this change (`agent_runner.rules.switches`)."""
 WORK_THROUGH = Change("WORK-THROUGH")
 """The one guest change of ADR-2194 (the switch `work_through`, one guest version step): the guest takes the hub's
 question rule and early-stop rule with the start of a main session. An older guest refuses both fields (its contract is

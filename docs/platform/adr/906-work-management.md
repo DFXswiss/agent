@@ -666,8 +666,9 @@ the contract changes `contracts/changes/WM-03.md`).
   are strictly ordered, a tree has at most three levels and no cycle.
   The trigger `task_tree` guards the same for every
   writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
-  moved task's own row names its `key_number` too (the hook `TASK_DETAIL` of the fields route), so every stored change
-  a request makes is in an audit row that names it (invariant 5).
+  moved task's own row names its `key_number` too (the hook `TASK_DETAIL` of the fields route) and the own `status_id`
+  the move kept, with `status_kept` (no status change of a rule, section 8), so every stored change a request makes is in an audit row that names it (invariant 5) and the audit
+  alone tells the status after a move (the reports' projection, section 7).
   The sub-tasks of a task moved to another topic follow it after the request (inventory V39, owner decision of
   2026-12-22: every request stays within 100 ms, longer work moves out of the request path and its status is exposed
   through the Agent API).
@@ -677,7 +678,8 @@ the contract changes `contracts/changes/WM-03.md`).
   The job `workitems.follow` (`agent_hub.workitems.follow`) then gives them the parent's topic in steps of at most 10,
   each in the lock order below, and audits each as the route did before (`task.fields`, `cause` `parent_moved`, with
   every value the move changed on it: the topic, `status`, `status_id` and `resolution_id` of the new topic's
-  workflow, `key_number`, `sprint_id`) and sends its frame.
+  workflow, `key_number`, `sprint_id`; and an own `status_id` the move kept, unchanged, with `status_kept`) and sends
+  its frame.
   Until a sub-task's step ran, readers see it in its old topic; `GET /v1/tasks/{task}/follow` says `running`, `done`
   or `failed` with the counts of the parent's sub-tasks, which are tasks of the parent's workgroup (invariant 2).
   A transient failure of a step is taken again after a pause, at most five times in a row (a step that moves
@@ -2303,6 +2305,95 @@ Settled by the packages WM-12 (projections and reports; their pages by WM-13) an
 pull requests: routes and their fields, rights per route, audit and read actions, contracts, database tables and
 indexes, bounds, pages and their routes, commands and options, tests.
 
+**Built by WM-12** (amendment of this section; the contract is 03-api.md §4.6.16, the tables 02-data-model.md §2.4.13,
+the contract changes `contracts/changes/WM-12.md`).
+
+- **The projections** (`agent_hub.reports.projection`): the job `reports.project` reads the audit rows `task.create`,
+  `task.close`, `task.fields`, `task.worklog`, `task.worklog_void`, `sprint.start` and `sprint.complete` in the order
+  of `seq` from its cursor and keeps per task what they said last (`hub.report_task`), per topic, workgroup and quarter
+  hour the tasks that entered it, those resolved in it and its tasks per status (`hub.report_topic`), per sprint,
+  workgroup and quarter hour its tasks and done tasks in the three units of a board and the work logged on them
+  (`hub.report_sprint_series`), per sprint and workgroup what it held at its start and its done tasks at its
+  completion (`hub.report_sprint`), and per work log booked on a sprint that sprint (`hub.report_worklog`).
+  It starts at `seq` 0, so the past is projected as far back as the audit rows reach.
+  A void or an edit of a work log takes its seconds back from the sprint the log was booked on, at the time of the void,
+  so a sprint's logged work is always the hub's sum of its unvoided logs (also after its completion).
+  A move to another topic that keeps the task's own status names it in the move's audit row (`task.fields`, written by
+  `agent_hub.tasks.fields.update` and for the sub-tasks by `agent_hub.workitems.task_fields`), so the audit alone
+  decides the status and a rebuild keeps it.
+  `agent-hub reports-reset` rebuilds them anew, one run at a time: one short durable transaction puts the cursor back
+  to `seq` 0 and sets the marker `reset_at` of `hub.report_cursor`, steps of at most 5,000 rows each (`RESET_ROWS`)
+  delete the derived rows, and a last durable transaction clears the marker; while it is set the job does not step,
+  whatever the tables hold, so no delete step removes a row the job projected, and it logs each pass that a reset has
+  begun and not ended, while the answers say `current` false (a reset stopped before its end is ended by the next run
+  of the command); then the job projects the audit again in its steps beside the running hub (over the dead rows the
+  reset left, until a vacuum clears them, a step and a read of `_write_series` can take over 100 ms - the figures of
+  the steps after a reset are in inventory entry V-PR1834); `agent-hub rebuild-projections` leaves these tables alone, since computing them
+  inside its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows (tests compare the
+  job's tables with one computed anew, byte for byte).
+  KONZEPT part D names the reset's deletion of these derived rows as an open deviation from E-66 that waits for the
+  owner (proposed: E-66 (d)); no request and no job deletes there.
+- **A job, not the writing transaction** - a deviation from point 3 of section 2 of 02-data-model.md, which writes a
+  projection in its source row's transaction: the audit row is appended last, under the global audit lock (place 4 of
+  `LOCK_ORDER`) that every audited write of the hub waits for, so a projection written there would lengthen every
+  writer's hold of that lock.
+  The job adds nothing to a request: no write path calls it, it takes no lock of `LOCK_ORDER`, only its own advisory
+  lock, which it only tries; `seq` is given under the audit lock held to the commit, so a cursor on `seq` misses no
+  committed row.
+  The price is a lag of seconds; every answer names `projected_at` (the time of the job's last step) and `current`
+  (false while the oldest audit row the job has not applied is over a minute old), the same for every reader and
+  independent of the activity of any workgroup.
+  It is no snapshot of the kind rejected above: it keeps the whole history at a quarter hour and fills the past.
+  While the feature is off the job does nothing and goes on from its cursor once it is on.
+- **No read while the projection is being built**: before the job first stood at the head of the audit chain, and from
+  the first transaction of `agent-hub reports-reset` until it stands there again (`reached_at` null, which the reset's
+  first transaction clears together with setting the marker), every report reads none of the six tables and answers at
+  once `rebuilding` true, `projected_at` null, `current` false and no figures (`agent_hub.reports.view`,
+  "Rebuilding").
+  Two reasons: the rows a reset deletes stay in the indexes until a vacuum, and the probe of the newest row before an
+  instant (`states_at`, `ORDER BY bucket DESC LIMIT 1`) steps backwards over every dead entry between that instant and
+  the nearest live row - with the tables emptied, 148.0 and 158.4 ms for a page of 92 days of a reader of 4 workgroups
+  in the first review's measurement of the statement at 630,720 rows of `report_topic`, so a call over 100 ms; and the
+  job re-projects in the order of the audit, so until it stands at the head the days of a page may be partly projected.
+  Once it stands there every probed row has been written again, so the nearest index entry of a probe is a live row
+  and the dead entry of the same key the only one it steps over; inventory entry V-PR1834 holds the figures through the
+  served hub over the whole window.
+  The rebuild answer depends on the cursor alone, the same for every reader of the scope (invariant 2), and presents no
+  figure of a projection that is being built; the alternative of a generation in the key of every row (a reset starts
+  the next generation, readers and the job use the current one, the old one is deleted later) was not chosen: it
+  changes every key, statement and index of the projection for figures nobody may see until the job reached the head
+  anyway.
+- **Days in every time zone**: a stored row is the state at the end of its quarter hour (UTC), and every offset of a
+  zone in use since 1979 is a multiple of a quarter hour, so a reader's day ends at a row's bound in every zone; the
+  state at a day's end is one probe of the newest row before it, whatever the length of the history and the number of
+  tasks.
+- **Who counts** (invariant 2): every figure counts the tasks of the workgroups the reader reads, as sprint health does;
+  each series row exists per workgroup and once for all workgroups, and a report reads the latter only when the reader
+  reads every workgroup of the scope - the same figures with fewer probes; the workgroups of the scope and the rows
+  come from one snapshot (`REPEATABLE READ`), so a step of the job is in both or in neither.
+  A page probes at most 4,000 rows (its days and one more instant, times the readable workgroups of the scope); a
+  reader of more than 2,000 workgroups of a scope is answered `413 quota_exceeded`; a velocity page holds at most
+  4,000 divided by the reader's workgroups of sprints, and a reader of more than 4,000 workgroups is refused alike.
+- **The five reports** (`agent_hub.reports.view`), each a route of `org:member` behind the switch:
+  burndown and burnup of a sprint (`GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown|burnup?tz&from`, pages of at
+  most 92 days of the sprint with `next_from`), velocity of a board (`GET …/boards/{board}/reports/velocity?before&limit`,
+  the closed sprints newest first, 1 to 20 per page, default 7), cumulative flow and created against resolved of a topic
+  (`GET …/topics/{topic}/reports/cumulative-flow|created-resolved?tz&from&to`, at most 92 days, by default the
+  reader's 30 last days).
+  The figures are in the board's unit as sprint health counts it (`UNIT_SQL`: points, the remaining else the original
+  estimate, tasks); the burndown's ideal line falls from what the sprint held at its start to nothing at its last day;
+  `committed` is what a sprint held at its start, `completed` its done tasks at its completion.
+  A task "created" in a topic is one that entered it, by its creation in it or a move into it, and "resolved" one that
+  reached the category `completed` in it or entered it completed: an event count, so a task that leaves a topic stays
+  counted on its day there.
+- **Commands of the agent tool:** `report burndown|burnup --org --sprint --from`, `report velocity --org --board
+  --limit --before`, `report flow|created --org --topic --from --to` (`agent_platform.reports`), with the time zone of
+  the machine.
+- **Read actions:** `read.org.sprint.burndown`, `read.org.sprint.burnup`, `read.org.board.velocity`,
+  `read.org.topic.cumulative_flow`, `read.org.topic.created_resolved`.
+- **Not built here, with the package that owns it:** the report pages (WM-13), the report gadgets of dashboards
+  (WM-24).
+
 ### 8. Automation rules
 
 **Decision.**
@@ -2456,6 +2547,10 @@ What it settled beyond the decision above:
   on no run twice.
   An event is its audit row (`seq`), so no two changes are one event; a close by the fields route writes
   `task.close` and `task.fields` in one request, and its `task.close` is no event.
+  A `task.fields` row that names a `status_id` with `status_kept` - the own status a move to another topic kept,
+  unchanged (WM-12, section 7) - is no status change: it gives neither `status_changed` nor `field_changed` of
+  `status_id`, while the move's `topic_id` is an event as always; a move whose new workflow sets another status
+  names it without `status_kept` and is a status change.
   Every run's transaction takes the cursor's row first (before the locks of `LOCK_ORDER`, which no request takes), so
   two hub processes run rules one at a time and the loop protection reads every earlier run.
 - **One run never holds up the others:** a transient error of the database (a deadlock, a serialization failure, a
@@ -3564,13 +3659,22 @@ of work management").
      A new board takes an ID the client chose once, so a save repeated after a lost answer is the same board: the hub's `409 version_conflict` for its version 0 then means the first `PUT` arrived (no other writer knows the ID), and the name is not sealed twice.
      When a repeat names other settings than an unanswered `PUT` sent, the hub may hold the board with the earlier ones, which version 0 cannot change: the dialog says that the board is stored and may not hold the settings chosen now, with "Reload", never that it is added.
      A change of a stored board writes its row first and then its name, as the agent tool does; the board keeps its earlier name in between.
-     When the row is stored and the name or the column names fail, the dialog says that the settings or the columns are saved and the names are not, and closes; the section is read again, so no later save sends the version read before or drops a change, and the names follow with the next save.
+     When the row is stored and the column names fail, the dialog says that the columns are saved and the names are not, and closes; the section is read again, so no later save sends the version read before or drops a change.
+     When the row of "Name and mode" is stored and the name fails, the dialog says that the settings are saved and the name is not, and stays with the typed name (pull request #2615): it keeps the board as the hub answered it, so saving again writes only the name and a later change of the settings is sent at the version the hub answered.
+     Closed then, the dialog reads the section again, so the list and the next dialog hold the board and its version as the hub answered them; a name refused there as not readable in this browser is said with the settings saved as well.
+     A save that sends nothing while an earlier change of the dialog got no answer says that the earlier save may have arrived, with "Reload", never that the board is saved: the hub may hold other settings than the dialog shows.
+     A name or quick filters whose answer was lost are not sealed again: the write reads the newest profile first and seals nothing when it already holds them, so the repeat finds the first one when it arrived (pull request #2615).
   2. **A change sends the version the section read.**
      The hub's `PUT` takes `expected_version` and refuses a board that changed since with `409 version_conflict` - a board archived since as well, because its archive raises its version -; a write at an archived board's own version is refused with `409 conflict` (`archived`), which the dialog says in words of its own.
      Either way the dialog says that nothing was saved and reads the section again on "Reload", and nothing is overwritten.
      The body names every stored column (the hub refuses one that leaves a stored column out, `400` at `/columns`), and the hub raises the version with every change of a board's row, its columns, their limits and its map, so a column or a limit another writer added since the read refuses the change instead of being lost.
      A change repeated after its first `PUT` got no answer is refused for its version as well; the dialog cannot tell its own first change from another writer's, so it says that the earlier save may have arrived, never that nothing was saved.
      The sealed profile is written over its newest event read first (`changeOrgEvent`), and one this browser cannot open is never replaced.
+     A sealed event carries no version the hub could check, so the client merges as far as it can (pull request #2615): the dialog keeps the profile as it opened it, and a save writes only the column names and quick filters changed in the dialog over the newest profile read at the save; every other name and filter, another writer's since the dialog opened among them, stays.
+     Two writers who change the same column name or filter at once still leave the later one; quick filters of both that would pass the bound of ten are refused as a board changed meanwhile, with "Reload".
+     A save of the columns that changed no column name neither reads nor seals the profile, so a failed read of it cannot be said as names not saved.
+     "Name and mode" and the quick filters close without a notice when there is nothing to write; the columns' dialog sends its `PUT` with every save and says the columns saved.
+     The column names and quick filters a dialog offers follow the profile as it opened, the same its save writes over; a name is counted in characters (code points) as its contract counts them.
   3. **The statuses come from the hub's answers.**
      A new board starts with one column per status the topic's boards show - the computed default board's columns, or a live stored board's columns and its unmapped statuses -, the first ten; the section reads no workflow for them and orders nothing of its own.
   4. **No write over 100 ms is offered.**
@@ -3776,11 +3880,18 @@ of work management").
   1. **The newest offer alone.**
      An open offer is always the newest (a rule makes an offer only while none is open on the task), so the section reads one offer (`limit=1`) and shows an answered or lapsed one as one line; the earlier offers stay the agent tool's.
   2. **"Taken" only after an agent was started** (the coordinator's decision 3 above).
-     "Start an agent" opens the start form of the task page's "Start agent" (`startPrompt`, `startAgent`), starts the agent, and answers `taken` only after that; a failed start leaves the offer open, and a failed answer after the start offers "Answer as taken again", never a second start.
-     Where the hub does not offer `start_agent` (an agent works on the task, or none can be started there now), only "Dismiss" is offered, with a sentence that no agent can be started on the task now; the page does not guess which of the hub's reasons holds.
+     "Start an agent" opens the start form of the task page's "Start agent" (`startPrompt`, `startAgent`), starts the agent, and answers `taken` only after that; a start the hub refused leaves the offer open, and a failed answer after the start offers "Answer as taken again", never a second start.
+     The offer and the task are read again when the start is chosen and once more after the device step, right before the prompt goes (`onPosting` of `startAgent`; follow-up #2628 of the reviews of #2577).
+     An offer no longer open or no longer the reader's, or a task on which the hub no longer offers `start_agent`, sends nothing and closes the form, which also closes once a read of the section says so.
+     The hub offers `start_agent` only while the task has no main session (`agent_hub.sessions.rows.task_actions`), so an agent started before that last read gets no prompt from the form; `startAgent` is `POST /v1/tasks/{task}/prompts`, a follow-up prompt once a main session exists.
+     A window of that one read remains between the last read and the request: the prompts route has no condition that refuses a first prompt once a main session exists (its `running_only` is the reverse), and this package adds no hub change, so a start inside it reaches the new agent as a follow-up prompt.
+     A start whose answer was lost (`answerInDoubt` of `web/src/core/tasks/send.ts`, as the capture form judges a lost `POST /v1/tasks`) is never said as failed and never sent again from the form: the section says that the agent may have been started and reads the task and itself again.
+     Where the task's main session was created after the offer (`main_session_id` and that session's `created_at`, as the hub names them), "Answer as taken" is offered, also after a reload that lost the page's own memory of the start.
+     Where the hub does not offer `start_agent` otherwise (an agent works on the task, or none can be started there now), only "Dismiss" is offered, with a sentence that no agent can be started on the task now; the page does not guess which of the hub's reasons holds.
   3. **"Dismiss" asks nothing first.**
      It changes nothing on the task, only the state of the offer, so it is no destructive action of C13 and gets no confirmation.
   4. **The person the offer was made to answers it**: an offer made to nobody is answered by whoever may write the task, and every other reader reads it; the hub judges each answer again and a refusal is said in words with a read of the section.
+     An answer refused because the offer was answered or lapsed meanwhile reads the offer again first and says what it now shows (follow-up #2628).
   5. **No number on the way to all runs** (invariant 7).
      The hub names no total of a task's runs, so "Show all runs on this task" carries none and is offered when the hub names a further page.
   6. **The rule of a change in the history.**
@@ -3788,6 +3899,11 @@ of work management").
   7. **The names of the rules are read to the start** once a rule is shown (`readRuleNames`), as the rule pages of WM-15a read them, only by a member of the organization (invariant 16); a failed read is said once and the rules read "Rule without a name".
   8. **The version follow-up of #2277 is not part of this package.**
      The open to-do of #2277 names the writes of a topic's list of types (`web/src/core/work/topic-settings.ts`), which are WM-19b's page, and the whole writes of a rule, which the switch and the editor of WM-15c take up (the coordinator's decision 1 above); this package writes no rule, no topic setting and no versioned object, only the answer of an offer, which the hub takes once.
+  9. **The section stays as the hub holds it** (follow-up #2628).
+     An offer or a run changes no field of the task's row (the hub only announces them, `agent_hub.automation.engine`), and a rule acts after the change that triggered it, so the row's live frame alone does not bring them.
+     The section reads again on every notification of the reader about the task's automation (`task.agent_offer`, `automation.notice`, a live `notification` frame), after every reconnect or resync of the live channel, when the page is visible again and every minute while it is visible; no hub route is added.
+     It uses the glance's hook and interval (`useFreshReload`, `GLANCE_REFRESH_MS`) with `focus`, which the glance does not pass, so it also reads when the window gets the focus again while the page is visible.
+     The person an offer or a notice is made to sees it at once (while that person keeps the preference on), every other reader within a minute or on coming back; at most one read runs per task, and what changes meanwhile asks for one more, as the tab "History" reads.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the section is not shown, the full list's address is the not-found page, nothing is read and the history reads as before; only the people of the task's workgroup read the section (invariant 16).
   No shared component changes: `parsePage` of `web/src/core/work/automation.ts` is exported for the task's pages, unchanged.
@@ -3797,6 +3913,9 @@ of work management").
   The three routes it calls hold under the measurement of WM-14 (hub-call inventory `M-PR1837`: the runs of a task, the offers and the answer at 500,000 runs and 20,000 offers, at the default page), and the names read to the start under `M-PR2241`.
   The pages of 5 and 1 the section asks for and the pages of 200 of the full list were not measured themselves in this package: not measured.
   The page `index.html` of the new route is `not measured` like the other routes of the web client after the snapshot (hub-call inventory C4).
+  The check before a start (follow-up #2628) also calls `GET /v1/tasks/{task}` and the newest offer, twice per start (when it is chosen and right before the prompt goes).
+  `GET /v1/tasks/{task}` is the open violation [V60](../hub-call-inventory/V60.md) (repaired by #1851, a violation until a run of CI measures it within the bound), which the task page already calls when it opens and `startAgent` after every start; it is no new route and no raised limit, and V60 stays open.
+  The reads of the section every minute while the page is visible, after every reconnect or resync of the live channel and when the window gets the focus again add the two calls above per open task page and occasion, one read at a time.
 - *Design acceptance.* [design-acceptance/WM-15b](../design-acceptance/WM-15b/README.md).
 - *Reused and added:* section 13, "Reused and added by WM-15b".
 - *Exceptions to the invariants:* none.
@@ -4218,6 +4337,35 @@ reused element of the web client a file of the package imports it and uses it be
   - Existing element: the searchable picker (`web/src/ui/lists/Picker.tsx`, `Picker`)
   - Its different job: `Picker` is a dialog's list of choices, its search shown only beyond its bound and every row a control of its own; the mention picker completes at the caret of the prompt - a combobox whose search field keeps the focus while the arrow keys move the active option and Enter inserts it; it is bounded the same way (eight people and the picker's note of how many match)
 
+**Reused and added by WM-12** (amendment of this section; the reports of §7).
+
+- Reused: the audit chain, its `seq` given under the audit lock to the commit (`src/agent_hub/audit/chain.py:50`, `AUDIT_LOCK`): the cursor of the job reads committed rows only
+- Reused: the cursor job of the audit verification, its steps under a tried advisory lock and its passes with a pause (`src/agent_hub/audit/verification.py:244` `verify_step`, `:264` `verify_pass`): the shape of `step` and `project_pass` of `agent_hub.reports.projection`
+- Reused: the commit without a wait for the disk's flush of the request nonce (`src/agent_hub/http/nonces.py:46` `INSERT`, `set_config('synchronous_commit', 'off', true)` in the same statement): the statement that tries the lock of a step of `agent_hub.reports.projection` (`_TRY_LOCK`)
+- Reused: hub jobs and their discovery (`src/agent_hub/jobs/runner.py:75` `Job`, `src/agent_hub/registry.py:36` `JOBS`): the job `reports.project`
+- Reused: the CLI extension point (`src/agent_hub/registry.py:37` `CLI`): `agent-hub reports-reset`
+- Reused: the routes with their feature and read action (`src/agent_hub/http/routing.py:174` `HubRouter`, `:115` `make_spec`): the five routes and their read rows
+- Reused: the workgroups a member reads (`src/agent_hub/attention/read.py:81` `readable_workgroups`) and the right of a member (`src/agent_hub/orgs/rights.py:168` `require`): who counts (invariant 2)
+- Reused: the days of a request (`src/agent_hub/tasks/days.py:56` `zone_of`, `:93` `parse_day`, `:105` `day_start`): the reader's days (invariant 15)
+- Reused: a sprint, its board and its unit (`src/agent_hub/workplan/store.py:231` `of_org`, `:239` `board_row`, `:109` `UNIT_SQL`) and sprint health's count over the readable workgroups (`src/agent_hub/workplan/health.py:40` `health_of`): the figures in the board's unit
+- Reused: a topic of the organization (`src/agent_hub/tasks/fields.py:244` `topic_known`), a board's path (`src/agent_hub/boards/store.py:157` `parse_board`), a path's ID (`src/agent_hub/workgroups/routes.py:47` `path_id`) and a query's count (`src/agent_hub/events/routes.py:107` `parse_count`)
+- Reused: the storage classes, bounds and backup rules (`src/agent_hub/storage/history.py:892` `CLASSES`, `src/agent_hub/storage/bounds.py:73` `BOUNDS`, `src/agent_hub/backup/tables.py:765` `EXCLUDED` (the derived tables not exported), `src/agent_hub/backup/rebuild.py:81` `NOT_PROJECTED`): the seven new tables
+- Reused: the agent tool's switch check and machine zone (`src/agent_platform/work.py:51` `command`, `src/agent_platform/querydays.py:103` `machine_zone`) and the command shape of the sprints (`src/agent_platform/sprints.py:352` `_command`): `agent_platform.reports`
+- Reused: one snapshot per request as the cost monitoring reads its overview (`src/agent_hub/costs/routes.py:71`, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`): `agent_hub.reports.routes._read`, the scope's workgroups and their rows from one snapshot (invariant 2)
+- Reused: the rule that a move keeps an own status valid in the target workflow (`src/agent_hub/workflows/status.py:94` `Place.keeps`): the projection does not decide it again
+- Reused: the written row of a task (`src/agent_hub/tasks/fields.py:421` `_written`) and of a sub-task, which the job writes since #1957 (`src/agent_hub/workitems/follow.py:241` `step`, `:422` `changed` with `keep_status`): the kept status named in the move's audit row (`agent_hub.tasks.fields._kept_status`)
+- Reused: the quota refusal of the error contract (`contracts/common.json`, `quota.scope` `sprint`, `topic` and `board`): `413 quota_exceeded` of a reader of more workgroups than a page can probe
+- Added: the tables `report_cursor`, `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg`, `report_worklog` (migration `20261219174310_reports`); the job `reports.project`; the five routes and their read actions; the command `agent-hub reports-reset`; the agent tool's `report` group
+- New: the job `reports.project`
+  - Existing element: the job `audit.verify` (`src/agent_hub/audit/verification.py:244`)
+  - Its different job: `audit.verify` checks the hashes of the chain and stores how far it came; `reports.project` applies the rows of seven actions to the report tables, and its cursor is how far they hold the audit
+- New: `agent-hub reports-reset`
+  - Existing element: `agent-hub rebuild-projections` (`src/agent_hub/backup/rebuild.py`)
+  - Its different job: the rebuild computes every projection inside one transaction that locks every table it rebuilds; the reset only deletes the report tables and lets the job compute them again in its short steps, beside the running hub, since that computation takes minutes at production's audit (145 s per 2,000,000 rows)
+- New: `hub.report_task`
+  - Existing element: the task's row `hub.task`
+  - Its different job: the task's row is the state every write and reader uses; `report_task` is what the audit said last of a task, the state the next audit row changes, rebuilt from the audit and read by no report
+
 **Reused and added by WM-18** (pull request #1835; places as on its branch).
 
 - Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:134`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
@@ -4388,10 +4536,11 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `topicViews` (`web/src/ui/screens/topic-settings/topic-views.ts:7`), `routes` (`web/src/ui/screens/topic-settings/routes.tsx:13`), the texts of the area topicconfig, from `title` on (`web/src/core/i18n/lazy/topicconfig.en.json:2`, `web/src/core/i18n/lazy/topicconfig.de.json:2`)
 - Added: `view.settings` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`, `web/src/core/i18n/lazy/worknav.de.json:5`)
 
-**Reused and added by WM-19d** (pull request #2551; places as on its branch).
+**Reused and added by WM-19d** (pull requests #2551 and #2615; places as on the branch of #2615).
 
-- Reused: WM-19a's page parts `useConfigPage`, `readView` (`web/src/ui/screens/work-config/hooks.ts:41`, `:84`), `NoticeLine`, `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE`, `Notice` (`web/src/ui/screens/work-config/parts.tsx:47`, `:13`, `:18`, `:21`, `:24`, `:25`, `:34`) and `checkedName` (`web/src/core/work/config.ts:179`), unchanged
+- Reused: WM-19a's page parts `useConfigPage`, `readView` (`web/src/ui/screens/work-config/hooks.ts:41`, `:84`), `NoticeLine`, `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE`, `Notice` (`web/src/ui/screens/work-config/parts.tsx:47`, `:13`, `:18`, `:21`, `:24`, `:25`, `:34`), unchanged
   - For: the section's read with the names to the start at every visit and after every write, the line that says what a save did, a refused and a locked name in words
+  - The board's name is checked by `checkedBoardName` of its own since #2615, which counts characters as the contract of `board.profile` does; `checkedName` of WM-19a is left as it is for the other names
 - Reused: the sealed events `changeOrgEvent`, `refEntries`, `refLocked` (`web/src/core/tasks/org-events.ts:308`, `:379`, `:273`), `SendError` (`web/src/core/tasks/send.ts:80`), `selectWorkNames` (`web/src/core/work/names.ts:95`), `isCategory` (`web/src/core/work/codes.ts:64`), `uuid7` (`web/src/core/encoding/ids.ts:14`)
   - For: the profile written over its newest event, the names of the statuses, the ID of a new board, column and quick filter
 - Reused: the query parser `parse`, `QueryError` (`web/src/core/query/parse.ts:460`, `:101`) of WM-11, unchanged
@@ -4405,13 +4554,17 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `BoardColumn`, `Board`, `boardOf`, `TopicBoards`, `boardsOf`, `readTopicBoards`, `BoardBody`, `putBoard` (`web/src/core/work/boards.ts:66`, `:73`, `:97`, `:123`, `:129`, `:145`, `:163`, `:174`)
   - For: one form of a board's answer for the settings and the status board of WM-20
 - Added: `liveKeys`, `templateKeys`, `BoardSettings`, `newBoardBody`, `settingsBody` (`web/src/core/work/boards.ts:187`, `:192`, `:198`, `:206`, `:228`)
-- Added: `ColumnsDraft`, `columnsDraft`, `withColumnMoved`, `withPlacement`, `withColumnAdded`, `withColumnArchived`, `checkedWip`, `columnsBody` (`web/src/core/work/boards.ts:250`, `:257`, `:275`, `:285`, `:292`, `:300`, `:312`, `:325`)
+- Added: `ColumnsDraft`, `columnsDraft`, `withColumnMoved`, `withPlacement`, `withColumnAdded`, `withColumnArchived`, `checkedWip`, `columnsBody` (`web/src/core/work/boards.ts:250`, `:257`, `:275`, `:285`, `:292`, `:300`, `:312`, `:336`)
   - For: the columns of a board edited and sent whole, every stored column named, an archived one never restored
-- Added: `QuickFilter`, `BoardProfile`, `parseBoardProfile`, `HeldProfile`, `boardProfile`, `profileBody`, `writeBoardProfile`, `checkedFilter` (`web/src/core/work/boards.ts:360`, `:367`, `:385`, `:407`, `:412`, `:424`, `:438`, `:453`)
+- Added: `characters`, `checkedBoardName` (`web/src/core/work/boards.ts:322`, `:329`)
+  - For: a name and a query counted in characters (code points), as the contract of `board.profile` counts them
+- Added: `QuickFilter`, `BoardProfile`, `parseBoardProfile`, `HeldProfile`, `boardProfile`, `profileBody`, `writeBoardProfile`, `checkedFilter` (`web/src/core/work/boards.ts:371`, `:378`, `:396`, `:418`, `:423`, `:435`, `:454`, `:535`)
   - For: one reader of a board's sealed profile - the newest body in form, one that cannot be opened locked - for the settings and the status board
-- Added: `BoardsSection`, `SettingsDialog`, `ColumnsDialog`, `FiltersDialog`, `Failure` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:178`, `:402`, `:622`, `:852`, `:319`), the texts of the area topicconfig from `boards.title` on (`web/src/core/i18n/lazy/topicconfig.en.json:58`, `web/src/core/i18n/lazy/topicconfig.de.json:58`)
-- Added: `UNSURE`, `ADDED_UNSURE`, `sameSettings`, `saveCode`, `MEANWHILE`, `mayHaveArrived`, `putChange` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:83`, `:87`, `:89`, `:93`, `:101`, `:109`, `:114`)
-  - For: a board changed or archived meanwhile said with "Reload", a change repeated after a lost answer said as maybe saved, and a new board saved again with settings its unanswered `PUT`s did not send said as maybe not holding them
+- Added: `Unchanged`, `changedColumnNames`, `sameFilter`, `changedFilters`, `sameFilters` (`web/src/core/work/boards.ts:448`, `:479`, `:497`, `:504`, `:529`)
+  - For: a profile written over the newest one read at the save with only the names and filters a dialog changed, and nothing sealed when the newest one already is what the write asks
+- Added: `BoardsSection`, `SettingsDialog`, `ColumnsDialog`, `FiltersDialog`, `Failure` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:188`, `:416`, `:641`, `:878`, `:330`), the texts of the area topicconfig from `boards.title` on (`web/src/core/i18n/lazy/topicconfig.en.json:58`, `web/src/core/i18n/lazy/topicconfig.de.json:58`)
+- Added: `UNSURE`, `ADDED_UNSURE`, `NAME_FAILED`, `sameSettings`, `saveCode`, `MEANWHILE`, `mayHaveArrived`, `putChange` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:90`, `:94`, `:97`, `:99`, `:103`, `:111`, `:119`, `:124`)
+  - For: a board changed or archived meanwhile said with "Reload", a change repeated after a lost answer said as maybe saved, a new board saved again with settings its unanswered `PUT`s did not send said as maybe not holding them, and settings stored while the name was not said as saved
 - Added: `HubBoard`, `hubBoards` and the test "the boards of a topic" (`web/e2e/topic-settings.spec.ts:215`, `:225`, `:231`), the design acceptance `docs/platform/design-acceptance/WM-19d/`
   - For: the hub's stored board read back after each write of the flow, and another writer's change of a board
 
@@ -4499,27 +4652,44 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: the list IDs `topic.board.cards`, `topic.board.lanes` (`web/src/core/lists/ids.ts:61`, `:62`)
 - Added: the data of the tests `seedBoard` (`web/e2e/helpers/work.ts:254`) and the spec `web/e2e/board.spec.ts`
 
-**Reused and added by WM-15b** (pull request #2577; places as on its branch).
+**Reused and added by WM-15b** (pull request #2577; places as after its follow-up #2628).
 
 - Reused: `DETAIL_SECTIONS` (`web/src/ui/screens/task/work/DetailColumn.tsx:142`, the entry `automation` added after the dates), `DetailItem`, `useSaid`, `useTaskWords` (`web/src/ui/screens/task/work/parts.tsx:60`, `:26`, `:17`)
   - For: the section in the detail column as the watchers and the time stand there, its announcements and the task's words in the full list's heading
 - Reused: `TaskOfPage`, `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:66`, `:24`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:209`), `TimeLabel` (`web/src/ui/calm/TimeLabel.tsx:43`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`), `useFocusAfter` (`web/src/ui/a11y/focusAfter.ts:9`), `RefusalBox`, `PendingMark` (`web/src/ui/work/DragDrop.tsx:823`, `:738`)
   - For: the full list with its search and "Load more", a failed read said with "Try again", the times, a refusal in words, the mark of an answer on its way and the focus kept off the body
-- Reused: `startAgent`, `startPrompt`, `selectMeta` (`web/src/core/tasks/tickets.ts:454`, `:153`, `:109`), `taskAction` (`web/src/core/tasks/details.ts:15`), `PROMPT_MAX`, `sendErrorCode` (`web/src/core/tasks/send.ts:74`, `:91`)
+- Reused: `startAgent`, `startPrompt`, `selectMeta` (`web/src/core/tasks/tickets.ts:456`, `:153`, `:109`), `taskAction` (`web/src/core/tasks/details.ts:15`), `PROMPT_MAX`, `sendErrorCode` (`web/src/core/tasks/send.ts:74`, `:91`)
   - For: "Start an agent" as the task page's "Start agent" starts one, with the same prompt preset, offered only where the hub offers `start_agent`
 - Reused: `readRuleNames`, `ruleProfile`, `parseRun` (`web/src/core/work/automation.ts:581`, `:550`, `:289`), `ruleLabel`, `outcomeWord` (`web/src/ui/screens/automation/words.ts:57`, `:66`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `personName` (`web/src/ui/names/names.tsx:16`), `WORK_ROUTE` (`web/src/core/work/features.ts:56`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
   - For: a rule by its sealed name and a run's outcome in the words of the rule pages, the person of an offer by name, the new route behind the feature switch `work_management` as a lazy chunk
 - Changed: `parsePage` (`web/src/core/work/automation.ts:306`), now exported, unchanged otherwise
   - For: the pages of a task's runs and offers checked as the pages of a rule's runs are
-- Added: `OFFER_STATES`, `OfferState`, `OfferAnswer`, `TASK_RUNS_SHOWN`, `TASK_RUNS_PAGE`, `Offer`, `parseOffer`, `parseOffers`, `parseTaskRuns` (`web/src/core/work/task-automation.ts:23`, `:24`, `:27`, `:30`, `:33`, `:36`, `:61`, `:80`, `:85`)
-- Added: `readTaskRuns`, `readNewestOffer`, `answerOffer`, `OfferRefusal`, `offerRefusal`, `mayAnswer`, `ruleOfDetail` (`web/src/core/work/task-automation.ts:94`, `:108`, `:116`, `:132`, `:134`, `:144`, `:151`)
+- Added: `OFFER_STATES`, `OfferState`, `OfferAnswer`, `TASK_RUNS_SHOWN`, `TASK_RUNS_PAGE`, `Offer`, `parseOffer`, `parseOffers`, `parseTaskRuns` (`web/src/core/work/task-automation.ts:25`, `:26`, `:29`, `:32`, `:35`, `:38`, `:63`, `:82`, `:87`)
+- Added: `readTaskRuns`, `readNewestOffer`, `answerOffer`, `OfferRefusal`, `offerRefusal`, `mayAnswer`, `ruleOfDetail` (`web/src/core/work/task-automation.ts:96`, `:110`, `:118`, `:134`, `:136`, `:146`, `:153`)
   - For: the runs and the newest offer of a task read and checked against their contracts, an answer counted only as the hub confirms it, a refusal in words, who answers an offer, and the rule of a change of the history
-- Added: `TaskAutomation`, `AutomationRead`, `rulePagePath`, `taskRunsPath`, `useTaskAutomation`, `useRuleNames`, `AutomationSection`, `RunLine` (`web/src/ui/screens/task/work/AutomationField.tsx:57`, `:63`, `:70`, `:74`, `:81`, `:123`, `:143`, `:265`)
+- Added: `TaskAutomation`, `AutomationRead`, `rulePagePath`, `taskRunsPath`, `useTaskAutomation`, `useRuleNames`, `AutomationSection`, `RunLine` (`web/src/ui/screens/task/work/AutomationField.tsx:87`, `:93`, `:100`, `:104`, `:117`, `:177`, `:197`, `:319`)
 - Added: `RuleRunsScreen` (`web/src/ui/screens/task/work/RuleRunsScreen.tsx:136`) and its route (`web/src/ui/screens/task/routes.tsx:26`)
 - Changed: `HistoryEntry` with `rule` (`web/src/core/tasks/history.ts:123`), set from the audit row (`:165`), and the history's actor (`web/src/ui/task-tabs/history/HistoryTab.tsx:84`, `:185`)
   - For: the rule named as the one who made a change while the switch is on, the platform as before while it is off
 - Added: the texts of the task's automation, from `task.label` to `task.names.failed` (`web/src/core/i18n/lazy/automation.en.json:188`, `web/src/core/i18n/lazy/automation.de.json:188`), and `history.rule`, `history.rule.unnamed` of the area ticketing (`web/src/core/i18n/lazy/ticketing.en.json:33`, `web/src/core/i18n/lazy/ticketing.de.json:33`)
-- Added: the list ID `task.rule-runs` (`web/src/core/lists/ids.ts:74`) and the view `/o/:org/t/:task/rule-runs` (`web/src/core/monitoring/views.ts:139`)
+- Added: the list ID `task.rule-runs` (`web/src/core/lists/ids.ts:76`) and the view `/o/:org/t/:task/rule-runs` (`web/src/core/monitoring/views.ts:139`)
+
+**Reused and added by the follow-up of WM-15b** (pull request #2628, the findings of the reviews of #2577).
+
+- Reused: `answerInDoubt`, `loadTask` (`web/src/core/tasks/send.ts:107`, `:589`)
+  - For: a start whose answer was lost judged as the capture form judges a lost `POST /v1/tasks`, and the task read again before a start and after a start in doubt
+- Reused: `useFreshReload` (`web/src/ui/hooks/useFreshReload.ts`), `GLANCE_REFRESH_MS` (`web/src/ui/screens/task/glance/useGlance.ts:22`)
+  - For: the section read again after every reconnect or resync of the live channel, when the page is visible again, every minute while visible (the glance's hook and interval) and, with `focus`, which the glance does not pass, when the window gets the focus again
+- Reused: the single flight of the tab "History" (`web/src/ui/task-tabs/history/HistoryTab.tsx:129`)
+  - For: one read of the section at a time, and one more for what changed meanwhile
+- Changed: `startAgent` with `onPosting`, awaited right before the request, whose throw sends nothing (`web/src/core/tasks/tickets.ts:456`, `:466`)
+  - For: the check right before the prompt goes, after the device step, and the moment the prompt goes out, so a failure before it is a failure and one after it a start in doubt
+- Added: `automationSignal`, `agentStartedAfter` (`web/src/core/work/task-automation.ts:165`, `:184`)
+  - For: the newest notification of the reader about the task's automation as a reason to read the section, and an agent started after the offer from the hub's facts
+- Changed: `useTaskAutomation` (`web/src/ui/screens/task/work/AutomationField.tsx:117`, the signal `:120`, the single flight `:129`, the reads on return, focus and reconnect `:163`) and `OfferPart` (`:342`: the answered offer `:374`, the form closed `:387`, the refusal with the offer now `:401`, the check `:456`, the start checked twice `:467`, "Answer as taken" `:570`)
+- Added: `OfferChanged`, `CheckFailed` (`web/src/ui/screens/task/work/AutomationField.tsx:74`, `:77`)
+  - For: a check before the start that found the offer or the task changed, or could not be read, ends it with nothing sent
+- Added: the texts `task.offer.answer-taken`, `task.offer.started-after`, `task.offer.changed`, `task.offer.check-failed`, `task.offer.start-doubt`, `task.refused.answered-now` (`web/src/core/i18n/lazy/automation.en.json:214`, `:215`, `:216`, `:217`, `:218`, `:220`, `web/src/core/i18n/lazy/automation.de.json:214`)
 
 ## 14. Open decisions of the owner
 

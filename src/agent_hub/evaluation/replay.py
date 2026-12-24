@@ -4,8 +4,9 @@ The job `evaluation.decide` keeps one decision per open pull request (`hub.core_
 replaced stays in `hub.row_history` (E-66). This module puts the versions of the last days together again and asks of
 each one whether the hub merging every finished pull request into the default branch by itself would have merged that
 head: the decision is of exactly the pull request's head, and no rule fails but the ones that rule lifts (`LIFTED`: a
-finished draft leaves draft by itself). A head whose decision only waited for a person's order (`person`) has no failing
-rule, so its class of ADR-1276 holds nothing back here.
+finished draft leaves draft by itself; where Review 2 follows the merge, `selfmerge.REVIEW2_AFTER`, a missing Review 2
+and its merge blockers hold nothing, whatever the switch says now). A head whose decision only waited for a
+person's order (`person`) has no failing rule, so its class of ADR-1276 holds nothing back here.
 
 It compares each such head with what happened and with the review records of that head:
 
@@ -14,7 +15,9 @@ It compares each such head with what happened and with the review records of tha
 - `not_merged`: the pull request was closed, or is still open, at that head;
 - `merged_unfinished`: it was merged at a head the stored decisions never saw finished, with the rules that failed last;
 - `open_blockers`: a review record of a finished head names a merge blocker. This must never happen: the command then
-  exits with 1.
+  exits with 1;
+- `review2_blockers`: the Review 2 of a finished head names a merge blocker where Review 2 follows the merge. The hub
+  would have merged before it: such a finding goes to a follow-up, so it is counted and is no failure.
 
 What the stored decisions do not say, and the report therefore names per head instead of judging it: whether the pull
 request was a draft then (`draft`, on which a session may still have worked) and the freeze and the settings of a link,
@@ -32,6 +35,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from agent_hub.automerge import selfmerge
 from agent_hub.crypto.encoding import format_time
 
 LIFTED = frozenset({"draft"})
@@ -49,7 +53,7 @@ HISTORY = (
 """The replaced versions after a position, the oldest first (`row_history_table`)."""
 DECISIONS = (
     "SELECT d.repo_id, d.number, r.full_name, d.head_sha, d.assessed_sha, d.verdict, d.blockers,"
-    " p.state, p.head_sha, p.merged_at"
+    " p.state, p.head_sha, p.merged_at, p.base"
     " FROM hub.core_pull_decision d JOIN hub.core_repo r ON r.id = d.repo_id"
     " JOIN hub.core_pull p ON p.repo_id = d.repo_id AND p.number = d.number"
     " WHERE (d.repo_id, d.number) > (%(repo)s, %(number)s) AND p.base = r.default_branch"
@@ -79,11 +83,10 @@ class Version:
     verdict: str
     blockers: tuple[str, ...]
 
-    @property
-    def finished(self) -> bool:
-        """The hub would merge this head by itself (module docstring)."""
+    def finished(self, lifted: frozenset[str]) -> bool:
+        """The hub would merge this head by itself (module docstring); `lifted` are the pull request's `Pull.lifted`."""
         decided = self.assessed == self.head and self.verdict not in UNDECIDED
-        return decided and set(self.blockers) <= LIFTED
+        return decided and set(self.blockers) <= lifted
 
 
 @dataclass(frozen=True)
@@ -96,6 +99,18 @@ class Pull:
     state: str
     head: str
     merged_at: datetime | None
+    base: str
+
+    @property
+    def review2_after(self) -> bool:
+        """Review 2 follows the merge of this pull request once the switch is on."""
+        return (self.repo.lower(), self.base) in selfmerge.REVIEW2_AFTER
+
+    @property
+    def lifted(self) -> frozenset[str]:
+        """The failing rules that hold nothing back here (module docstring). Where Review 2 follows the merge, that is
+        also `merge_blockers`, which counts both reviews: a blocker of Review 1 fails `review1` as well."""
+        return LIFTED | {"review2", "merge_blockers"} if self.review2_after else LIFTED
 
 
 @dataclass
@@ -139,11 +154,12 @@ def line_of(
     """The report's line of one pull request (module docstring)."""
     first: dict[str, Version] = {}
     for version in decided:
-        if version.finished:
+        if version.finished(pull.lifted):
             first.setdefault(version.head, version)
     heads = []
     for head, version in first.items():
         reviews = records.get((*pull.key, head), {})
+        later = reviews.get(2, 0) if pull.review2_after else 0
         if head != pull.head:
             outcome = "replaced"
         elif pull.state == "merged":
@@ -157,7 +173,8 @@ def line_of(
                 "draft": "draft" in version.blockers,
                 "outcome": outcome,
                 "review_records": len(reviews),
-                "open_blockers": sum(reviews.values()),
+                "open_blockers": sum(reviews.values()) - later,
+                "review2_blockers": later,
             }
         )
     line: dict[str, Any] = {
@@ -192,7 +209,7 @@ def _pulls(connection: Any, since: datetime, page: int) -> Iterator[Pull]:
         rows = connection.execute(DECISIONS, params).fetchall()
         for row in rows:
             newest = {"head_sha": row[3], "assessed_sha": row[4], "verdict": row[5], "blockers": row[6]}
-            yield Pull((row[0], int(row[1])), str(row[2]), newest, str(row[7]), str(row[8]), row[9])
+            yield Pull((row[0], int(row[1])), str(row[2]), newest, str(row[7]), str(row[8]), row[9], str(row[10]))
         if len(rows) < page:
             return
         repo, number = rows[-1][0], int(rows[-1][1])
@@ -224,7 +241,7 @@ def report(connection: Any, since: datetime, page: int = PAGE) -> Report:
         (pull, versions(pull.newest, replaced.get(pull.key, []), since)) for pull in _pulls(connection, since, page)
     ]
     finished = sorted(
-        {(*pull.key, version.head) for pull, found in decided for version in found if version.finished},
+        {(*pull.key, version.head) for pull, found in decided for version in found if version.finished(pull.lifted)},
         key=lambda head: (str(head[0]), head[1], head[2]),
     )
     records = _records(connection, finished, page)
@@ -234,8 +251,9 @@ def report(connection: Any, since: datetime, page: int = PAGE) -> Report:
         result.count("pulls")
         for head in line["heads"]:
             result.count(str(head["outcome"]))
-            if head["open_blockers"]:
-                result.count("open_blockers")
+            for name in ("open_blockers", "review2_blockers"):
+                if head[name]:
+                    result.count(name)
         if "merged_unfinished" in line:
             result.count("merged_unfinished")
         if line["heads"] or "merged_unfinished" in line:

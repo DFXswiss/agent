@@ -506,10 +506,11 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
 `cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`}; `openai_api_key {key}` and
-`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?}` are the second agent program's API key and subscription login, handled
+`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?}` are the second agent program's API key and subscription login, handled
 exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
 the same readers, every device the owner's `CK` reaches).
-An organization holds at most one primary `openai_subscription` record, its subscription of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers, among devices only the central executors (ADR-1892 §6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95); ADR-1882 as amended on 2026-12-21).
+An organization holds at most one primary `openai_subscription` record and further ones, its subscriptions of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers, among devices every one that holds that key (ADR-1882 as amended on 2026-12-23 and 2026-12-24).
+Its `relogin` `logged_out` is the form of a record an admin logged out: no token, the name and the note kept.
 `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
@@ -523,7 +524,7 @@ into every new session of the user; ADR-344 – no secret, but user content the 
 general record, with `wg` the user's record for that workgroup, whose text may be empty, ADR-478 §3; `quote` and
 `prompt` only together and only with `wg`), `kas {login, password, takeover?}` (the login of the organization's KAS
 account at the mail provider; `takeover {by, run, until}` only in the organization's record, the reservation of one
-running `--from-kas`, no secret; ADR-418 and ADR-1892 as amended on 2026-12-23: with the switch `org_kas` on an organization holds at
+running `--from-kas`, no secret; ADR-418 and ADR-1892 as amended on 2026-12-23: with both switches `org_kas` and `org_subscriptions` on an organization holds at
 most one primary `kas` record sealed under its credential key, read by its active admins and their agents and by no
 device, and a user's record from before stays, sealed under the user's `CK`, until its owner moves it - same ID, the
 same body sealed again under the organization's key; only the agent tool and the web client use it, for `subscriptions
@@ -702,7 +703,7 @@ The reference functions are `agent_hub.deploy.mailbox` and `agent_hub.deploy.ssh
 
 ### 4.5 Device request and response **(new)**
 
-Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code):
+Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code; the GitHub approval of a release `github.release_review` of ADR-1821 section 7, to a central executor only, which verifies the signed body itself):
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
@@ -2431,7 +2432,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext
   - Purpose: delivery to the platform devices, change notices
 - Data: Captured tasks as tickets (ADR-107, ADR-455): a task's status, urgency, person (user ID) and topic ID; links between two tasks of one organization (`hub.task_link`: link ID, the two task IDs, the kind `relates`/`blocks`/`duplicates`, who created it and when) and their audit rows on both tasks;
-  which person pinned which task of an organization to the top of the view "Who started whom", when, and when the pin ended (`hub.task_pin`, ADR-715, kept after an unpin by E-66, with the audit rows `task.pin`/`task.unpin`); that a task came from a bulk import (`imported` in its `task.create` row).
+  which person pinned which task of an organization in the view "Who started whom", when, and when the pin ended (`hub.task_pin`, ADR-715, kept after an unpin by E-66, with the audit rows `task.pin`/`task.unpin`); that a task came from a bulk import (`imported` in its `task.create` row).
   Titles, descriptions, repositories, topic and label names, custom field definitions and values, labels of a task and saved views stay sealed (`task.meta`, `topic.profile`, `topic.fields`, `task.fields`, `label.profile`, `view.profile`).
   The query language (ADR-906 §6): with a request of the task list or the counters the hub part of a query – a tree of field names, operators, IDs, codes, numbers, days and function names – and the reader's time zone (`UTC` or the name of a zone of a region of the zone database); the hub keeps of them what it keeps of the other filters of a request.
   The text of a query, every name in it, the part over sealed values and a saved filter with its name and text stay sealed (`filter.profile`)

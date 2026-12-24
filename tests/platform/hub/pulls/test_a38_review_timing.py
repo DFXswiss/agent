@@ -156,9 +156,10 @@ def test_an_unchanged_comment_is_parsed_once(monkeypatch: pytest.MonkeyPatch) ->
     parsed: list[str] = []
     read = hub.read_comment
 
-    def counted(body: str | None) -> hub.Review | None:
+    def counted(body: str | None, **given: Any) -> hub.Review | None:
+        """`read_comment` itself with whatever `read_comment_once` passes it, counted."""
         parsed.append(str(body))
-        return read(body)
+        return read(body, **given)
 
     monkeypatch.setattr(hub, "read_comment", counted)
     first, second, third = (hostile(shape, 3000) for shape in ("result-pass", "final-passes", "runs"))

@@ -1,0 +1,196 @@
+{
+  "report": {
+    "topic_id": "0193a000-0000-7000-8000-000000000061",
+    "days": [
+      {
+        "day": "2026-11-21",
+        "bands": [
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          },
+          {
+            "category": "todo",
+            "status_id": null,
+            "count": 1
+          }
+        ]
+      }
+    ],
+    "figures": {
+      "open": 35
+    },
+    "from": "2026-11-21",
+    "to": "2026-11-21",
+    "next_from": null,
+    "projected_at": "2026-11-23T12:00:00.123Z",
+    "current": true,
+    "rebuilding": false
+  }
+}

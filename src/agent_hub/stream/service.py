@@ -125,6 +125,8 @@ class StreamService:
         """The sessions watched by local streams per stream parameter (read by the bus and publishing threads)."""
         self._live_sent: dict[UUID, tuple[str, int]] = {}
         self._lease_lock = asyncio.Lock()
+        self._swept = browser.Swept()
+        """Where this process's next sweep of the leases and frames starts (`agent_hub.stream.browser.sweep`)."""
         self._tasks: set[asyncio.Task[None]] = set()
         self._renewer: asyncio.Task[None] | None = None
         self._calls_lock = threading.Lock()
@@ -393,8 +395,17 @@ class StreamService:
             for session in sessions
         }
 
+    def _leases(
+        self, connection: psycopg.Connection[Any], wishes: dict[UUID, int | None], sweep: bool
+    ) -> list[tuple[UUID, UUID]]:
+        now = self.context.clock()
+        hints = browser.write_leases(connection, self.instance, wishes, now)
+        if sweep:  # serialized by `_lease_lock`: one sweep of this process at a time moves its position
+            self._swept = browser.sweep(connection, now, self._swept)
+        return hints
+
     def _write_leases(self, wishes: dict[UUID, int | None], sweep: bool) -> None:
-        hints = self._transaction(browser.write_leases, self.instance, wishes, self.context.clock(), sweep=sweep)
+        hints = self._transaction(self._leases, wishes, sweep)
         for session, device in hints:
             hint(device, browser.HINT, {"session_id": str(session)})
 

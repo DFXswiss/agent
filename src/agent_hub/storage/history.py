@@ -759,9 +759,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "step_confirmation": (Kept(_user(), ("id",)),),
         # the release gate of ADR-1821 (20261219170459_release_approvals): a release request turns ordered or void,
         # never deleted; the facts of a release pull request are overwritten by the job `release.facts`, whose read
-        # time alone keeps nothing (`release_approval` is append-only)
+        # time alone keeps nothing (`release_approval` and `release_approval_again` are append-only)
         "release_request": (Kept(WG, ("id",)),),
         "release_fact": (Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at")),),
+        # the GitHub approval a release approval ordered (20261224102037_release_review): its outcome is set once,
+        # `written_at` with every write the hub lets the central executor make
+        "release_review": (Kept(WG, ("release_id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -1005,6 +1008,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
+        "deploy_attention": (
+            "3c",
+            "derived from a deploy target, its mailbox and the workgroup's access (ADR-849 section 7, job"
+            " deploy.attention)",
+        ),
         "org_access_totals": (
             "3c",
             "the totals of an organization's members, passkeys, agents, sessions and devices, counted from those tables"
@@ -1172,6 +1180,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_check_run": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
         "gh_status": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
         "gh_workflow_run": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
+        "gh_review": ("projection", f"{_MIRROR} (ghmirror/reviewstore.py)"),
+        "gh_review_thread": ("projection", f"{_MIRROR} (ghmirror/reviewstore.py)"),
         "gh_compare": (
             "3c",
             "the comparison's current result per row of core_pull and core_review, recomputed by each pass of"
@@ -1196,6 +1206,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "platform_role": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "platform_policy": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "whiteboard_entry": ("projection", "rebuilt from the whiteboard events (whiteboards/projection.py)"),
+        "report_task": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
+        "report_topic": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
+        "report_sprint_series": (
+            "projection",
+            "rebuilt from audit by the job reports.project (reports/projection.py)",
+        ),
+        "report_sprint": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
+        "report_scope_wg": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
+        "report_worklog": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
+        "report_cursor": (
+            "cursor",
+            "one row, how far the job reports.project read the audit chain (ADR-906 section 7), written by its first"
+            " step and moved by its steps, put back to seq 0 with the marker reset_at by agent-hub reports-reset;"
+            " derived from hub.audit; not exported, so a restored hub projects again",
+        ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
         "org_member_span_fill": (

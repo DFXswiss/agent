@@ -85,7 +85,7 @@ def test_two_distinct_keys_of_one_person_order_exactly_one_merge(checkpoints: Ch
     listed = error(
         checkpoints.scene.reader.browser.get(path(checkpoints), params={"repo": "DFXswiss/agent", "number": NUMBER})
     )
-    assert listed == (200, {"requests": [two]})
+    assert listed == (200, {"requests": [two], "target": str(device.target)})
     events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, approvals.AUDIT)]
     assert events == ["approved", "approved", "ordered"]
     for row in audit_rows(checkpoints.outbox.desk, approvals.AUDIT):  # never the text, a signature or a key
@@ -283,7 +283,7 @@ def test_another_workgroup_sees_and_approves_nothing(checkpoints: Checkpoints) -
     status, refused = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed, wg=other)
     assert (status, refused["detail"]) == (409, {"reason": "target_untrusted"})  # not the bound target there
     listed = error(writer.browser.get(path(checkpoints, other), params={"repo": "DFXswiss/agent", "number": NUMBER}))
-    assert listed == (200, {"requests": []})
+    assert listed == (200, {"requests": [], "target": None})  # the bound target is the other workgroup's
     assert _merge_requests(checkpoints) == []
 
 
@@ -308,6 +308,7 @@ def test_a_session_never_approves_and_the_local_agent_cannot_either(checkpoints:
             approvals.Approval(device.target, 1, release, "x", key.credential_id, "x"),
             now=checkpoints.outbox.hub.clock(),
             rp=gate.relying_of(checkpoints.outbox.hub.config),
+            root_key=checkpoints.outbox.hub.config.platform_root_key,
             session=True,
         )
     assert refused.value.code == "mode_needs_instruction"
@@ -390,7 +391,7 @@ def test_the_list_needs_wg_read_and_names_only_this_repository(checkpoints: Chec
     reader = checkpoints.scene.reader.browser
     assert error(reader.get(path(checkpoints), params={"repo": "DFXswiss/agent", "number": NUMBER})) == (
         200,
-        {"requests": []},
+        {"requests": [], "target": None},
     )
     status, body = error(reader.get(path(checkpoints), params={"repo": "DFXswiss/app", "number": NUMBER}))
     assert (status, body["error"]) == (400, "request_invalid")

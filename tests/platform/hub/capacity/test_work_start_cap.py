@@ -24,7 +24,7 @@ from agent_hub.sessions import work_cap
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_run_placement import operation, run
-from tests.platform.hub.capacity.test_work_start import PATH, request
+from tests.platform.hub.capacity.test_work_start import PATH, request, waits
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import Desk
@@ -162,7 +162,7 @@ def test_a_larger_test_vm_gets_its_grant_and_one_not_free_now_waits(scene: Moves
     operation(scene, session)
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(session, 4)).json() == {"state": "grant"}
-    assert client.post(PATH, json=sized(session, 4, ticket=2)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(session, 4, ticket=2)).json()) == ("waiting", "busy")
     assert tickets(scene, session) == [(4, "work", True, False), (4, "work", False, False)]
 
 

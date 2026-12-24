@@ -1,5 +1,5 @@
 """scripts/review_hold.py and the triggers of the CI workflows (ADR-863, ADR-889, ADR-902): the heavy suites run only on
-an explicit manual start, also as the release suites a person starts on staging (ADR-1065 section 11), the light
+an explicit manual start, alone or as part of `heavy-results.yml` (ADR-2559), the light
 checks start on a pull request only through the gate `ci after review 1` (no label starts them), and every old gate
 copy stays held. The whole rule is enforced by test_ci_start_rule.py."""
 
@@ -24,12 +24,9 @@ sys.modules["review_hold"] = hold
 SPEC.loader.exec_module(hold)
 
 HEAVY = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml")
-"""The heavy suites: only `workflow_dispatch` starts them, or a call of the release suites a person started."""
-RELEASE_SUITES = "platform-release-suites.yml"
+"""The heavy suites: only `workflow_dispatch` starts them, or a call of the run a person ordered."""
 HEAVY_RESULTS = "heavy-results.yml"
-"""The one caller of the heavy suites (ADR-1065 sections 9 and 11): started only by hand, and each call is skipped on
-any branch other than staging."""
-RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
+"""The one caller of the heavy suites, started only by hand (ADR-2559)."""
 FAST = ("platform-static.yml",)
 """The second light check the gate dispatches after Review 1, required like platform-pr-check.yml (ADR-1921)."""
 REQUIRED = "platform-pr-check.yml"
@@ -81,7 +78,12 @@ def test_the_old_gate_copies_find_the_file_and_its_output_option() -> None:
 def test_a_heavy_suite_starts_only_by_hand(name: str) -> None:
     # by hand, or called by a workflow a person starts (test_no_other_workflow_starts_a_heavy_suite)
     assert set(triggers(name)) == {"workflow_dispatch", "workflow_call"}
-    assert triggers(name)["workflow_dispatch"] is None
+    started = triggers(name)["workflow_dispatch"]
+    if name == "platform-runner.yml":  # with one choice, the files of a storage comparison (test_ci_plan.py)
+        assert set(started) == {"inputs"}
+        assert set(started["inputs"]) == {"storage_comparison"}
+    else:
+        assert started is None
     jobs = workflow(name)["jobs"]
     assert not {"scope", "review-1", "docs"} & set(jobs)
     assert "review_hold" not in (WORKFLOWS / name).read_text(encoding="utf-8")
@@ -96,29 +98,24 @@ def test_the_guest_tests_start_only_through_a_manual_run() -> None:
 
 
 def test_no_other_workflow_starts_a_heavy_suite() -> None:
-    """Only platform-runner.yml calls the guest tests, and only the release suites - once each, on staging only - and
-    `heavy-results.yml` (tests/platform/test_results_workflow.py) call a heavy suite, and both start only by hand
-    (ADR-1065 section 11). No other workflow names a heavy suite in `uses`."""
+    """Only platform-runner.yml calls the guest tests, and only `heavy-results.yml` calls a heavy suite, each once, and
+    it starts only by hand (ADR-2559; tests/platform/test_results_workflow.py). No other workflow names one in
+    `uses`."""
     called = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         for job_name, job in (workflow(path.name).get("jobs") or {}).items():
             uses = job.get("uses", "")
             if path.name == "platform-runner.yml" and job_name == "guest-linux":
                 continue
-            if path.name == HEAVY_RESULTS:
-                continue
-            if path.name == RELEASE_SUITES and "uses" in job:
-                assert job["if"] == RELEASE_SUITES_CONDITION, (path.name, job_name)
-                assert "with" not in job, (path.name, job_name)
-                assert "secrets" not in job, (path.name, job_name)
+            if path.name == HEAVY_RESULTS and "uses" in job:
                 called.append(uses)
                 continue
             # by the called file name, without a ref (`owner/repo/.github/workflows/x.yml@v1`): the canceller's links
             # (ci-cancel-<suite>.yml) only hold a suite's group
             called_file = uses.split("@", 1)[0].rsplit("/", 1)[-1]
             assert called_file not in (*HEAVY, "platform-guest-linux.yml"), (path.name, job_name)
-    assert sorted(called) == sorted(f"./.github/workflows/{name}" for name in HEAVY)
-    assert triggers(RELEASE_SUITES) == {"workflow_dispatch": None}
+    suites = (*HEAVY, "platform-hub-volume.yml")
+    assert sorted(called) == sorted(f"./.github/workflows/{name}" for name in suites)
     assert set(triggers(HEAVY_RESULTS)) == {"workflow_dispatch"}
 
 
