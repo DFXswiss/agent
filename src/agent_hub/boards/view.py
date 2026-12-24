@@ -58,7 +58,7 @@ from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.tasks import query as task_query
 from agent_hub.tasks import reader
-from agent_hub.tasks.fields import URGENCIES
+from agent_hub.tasks.fields import STATUSES, URGENCIES
 from agent_hub.workplan import store as sprints
 from agent_hub.workplan.health import health_of
 
@@ -90,20 +90,17 @@ STATUS_KEY = (
     " ELSE hub.board_status_key(t.topic_id, t.status_id, t.status) END"
 )
 """The status a task `t` of the board's topic stands in: `hub.board_status_key(t.topic_id, t.status_id, t.status)`,
-with the function evaluated once per status of the organization (`STATUS_MAP`, joined as `m`) instead of once per task -
+with the function evaluated once per status of the organization (`MAP_CTE`, joined as `m`) instead of once per task -
 the function's sub-selects keep the planner from inlining it, and per task it took 165 to 224 ms per statement over a
 topic of 30,000 tasks (E-87). Without a status ID the function answers the category; a status ID the map does not hold
-is answered by the function itself, so the value is the function's for every task."""
-STATUS_MAP = (
-    " LEFT JOIN (SELECT s.id AS status_id, hub.board_status_key(%s, s.id, NULL) AS key FROM hub.workflow_status s"
-    " WHERE s.org_id = %s) m ON m.status_id = t.status_id"
-)
-"""The statuses of the board's organization with the key each stands in for the board's topic (`STATUS_KEY`)."""
+is answered by the function itself, so the value is the function's for every task. The cards of `_cards` stand where
+this places them, read per status instead (`CARD_STATUSES`)."""
 MAP_CTE = (
     "m AS MATERIALIZED (SELECT s.id AS status_id, hub.board_status_key(%s, s.id, NULL) AS key"
     " FROM hub.workflow_status s WHERE s.org_id = %s)"
 )
-"""`STATUS_MAP`'s statuses as a CTE `m` of a statement that reads them more than once."""
+"""The statuses of the board's organization with the key each stands in for the board's topic (`STATUS_KEY`), as a CTE
+`m` of a statement that reads them more than once."""
 STATUS_KEY_ROW = (
     "CASE WHEN t.status_id IS NULL THEN t.status"
     " WHEN EXISTS (SELECT 1 FROM m WHERE m.status_id = t.status_id)"
@@ -111,7 +108,7 @@ STATUS_KEY_ROW = (
     " ELSE hub.board_status_key(t.topic_id, t.status_id, t.status) END"
 )
 """`STATUS_KEY` for one task `t` at a time, over the CTE `m` (`MAP_CTE`): no join, so a walk of the topic's tasks in the
-order of an index (`task_topic_rank`) keeps that order and stops at its limit."""
+order of an index (`task_org_topic_rank`) keeps that order and stops at its limit."""
 
 
 @dataclass(frozen=True)
@@ -199,38 +196,79 @@ def _keys(board: dict[str, Any]) -> tuple[list[str], list[str]]:
     return columns, keys
 
 
+CARD_STATUSES = (
+    "WITH RECURSIVE present(status_id) AS ("
+    "(SELECT t.status_id FROM hub.task t WHERE t.org_id = %s AND t.topic_id = %s AND t.status_id IS NOT NULL"
+    " ORDER BY t.status_id LIMIT 1)"
+    " UNION ALL SELECT (SELECT t.status_id FROM hub.task t WHERE t.org_id = %s AND t.topic_id = %s"
+    " AND t.status_id > p.status_id ORDER BY t.status_id LIMIT 1) FROM present p WHERE p.status_id IS NOT NULL),"
+    " k(column_id, key) AS MATERIALIZED (SELECT * FROM unnest(%s::text[], %s::text[])),"
+    " hit(status_id, column_id, category) AS MATERIALIZED (SELECT p.status_id, k.column_id,"
+    " CASE WHEN p.key IS NULL THEN k.key END"
+    " FROM (SELECT status_id, hub.board_status_key(%s, status_id, NULL) AS key FROM present"
+    " WHERE status_id IS NOT NULL) p"
+    " JOIN k ON k.key = COALESCE(p.key, k.key) AND (p.key IS NOT NULL OR k.key = ANY(%s::text[])))"
+)
+"""The statuses the tasks of the board's topic in the board's organization hold, each with the live column it stands in
+(`hit`): the topic's distinct status IDs from a skip scan of `task_org_topic_status` (one probe per status, not one row
+per task), each placed by `hub.board_status_key` once - the status of the task's own workflow, of another workflow of
+the organization (its topic's mapping) and, until `workflows.topic_repair` has run, of another organization alike. A
+status the function answers no key for stands where the task's category stands (`category`: the column of each
+category key), as `STATUS_KEY` answers `t.status` then. `k` are the live columns' `(column_id, key)` pairs."""
+
+
 def _cards(board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: Asked) -> tuple[str, list[Any]]:
     """The statement of the board's cards (`id`, `rank`, `column_id`, `lane`, `category` and the values of their
     estimate: `points`, `remaining_seconds`, `estimate_seconds`) under the request's filters, of a Scrum board those of
-    the sprint it shows."""
+    the sprint it shows. The tasks of the board's topic in the board's organization (a topic ref is unique only within
+    it, ADR-906 section 1) are read per column along the index `task_org_topic_status`: those with a status ID by the
+    statuses that stand in a live column (`CARD_STATUSES`), those without one by their category - the column `STATUS_KEY`
+    gives each task, without evaluating it per task, so a column reads its own tasks only (E-87; [V32])."""
     columns, keys = _keys(board)
     lane = LANE_SQL.get(board["swimlane"], "NULL::text")
-    clauses = ["t.org_id = %s", "t.topic_id = %s", "t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
-    params: list[Any] = [
-        board["topic_id"],
-        org,
-        columns,
-        keys,
-        org,
-        board["topic_id"],
-        list(readable),
-        *asked.where[1],
-    ]
+    clauses = ["t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
+    filters: list[Any] = [list(readable), *asked.where[1]]
     if asked.lane == NO_VALUE:
         clauses.append(f"{lane} IS NULL")
     elif asked.lane is not None:
         clauses.append(f"{lane} = %s")
-        params.append(asked.lane)
+        filters.append(asked.lane)
     if asked.scrum:
         clauses.append("t.sprint_id = %s")
-        params.append(asked.sprint)
-    sql = (
-        f"SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category, t.points, t.remaining_seconds,"
-        f" t.estimate_seconds FROM hub.task t{STATUS_MAP}"
-        f" JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key) ON k.key = {STATUS_KEY}"
-        f"{LANE_JOIN.get(board['swimlane'], '')}"
-        f" WHERE {' AND '.join(clauses)}"
+        filters.append(asked.sprint)
+    topic = board["topic_id"]
+    shown = (
+        f"t.id, t.rank, {lane} AS lane, t.status AS category, t.points, t.remaining_seconds, t.estimate_seconds"
+        f" FROM hub.task t{LANE_JOIN.get(board['swimlane'], '')}"
     )
+    where = " AND ".join(clauses)
+    sql = (
+        f"{CARD_STATUSES}"
+        # a task with a status ID stands where its status stands (`hit`), one column's statuses at a time
+        f" SELECT c.id, c.rank, h.column_id, c.lane, c.category, c.points, c.remaining_seconds, c.estimate_seconds"
+        f" FROM hit h CROSS JOIN LATERAL (SELECT {shown} WHERE t.org_id = %s AND t.topic_id = %s"
+        f" AND t.status_id = h.status_id AND (h.category IS NULL OR t.status = h.category) AND {where} OFFSET 0) c"
+        # a task without one stands where its category stands
+        f" UNION ALL SELECT c.id, c.rank, k.column_id, c.lane, c.category, c.points, c.remaining_seconds,"
+        f" c.estimate_seconds FROM k CROSS JOIN LATERAL (SELECT {shown} WHERE t.org_id = %s AND t.topic_id = %s"
+        f" AND t.status_id IS NULL AND t.status = k.key AND {where} OFFSET 0) c"
+    )
+    params: list[Any] = [
+        org,
+        topic,
+        org,
+        topic,
+        columns,
+        keys,
+        topic,
+        list(STATUSES),
+        org,
+        topic,
+        *filters,
+        org,
+        topic,
+        *filters,
+    ]
     return sql, params
 
 
@@ -239,6 +277,14 @@ WORK_MEM = "32MB"
 column, lane and category fit, so neither the view's one read nor the groupings and sorts spill to disk (measured: the
 default of 4 MB wrote the view's 40,000 rows to temporary files twice, as `agent_hub.monitoring.capacity` found for its
 grouping)."""
+
+PREPARED = False
+"""The board's statements over the tasks of its topic are never prepared (`prepare=False`, as
+`agent_hub.pulls.overview._prepare`, `agent_hub.prflow.view.read` and `agent_hub.scheduler.reach`): PostgreSQL plans them
+with the request's organization, topic and columns each time and never switches to a generic plan. psycopg prepares a
+statement at its fifth execution on a connection, and the generic plan guesses one task per topic: over a topic of
+100,000 tasks the view's one read then took 726 ms instead of 45 ms and the count of a column's cards 2,466 ms instead of
+76 ms (M-PR2332 of the hub call inventory)."""
 
 
 def roomy(connection: Connection) -> None:
@@ -269,7 +315,7 @@ def _view_figures(
     over the shown ones only, the lanes in the order of `_lanes`: the figures six statements answered before, from one
     grouped pass over the topic (a group per column, category, lane and `shown`, with its estimate in the board's unit,
     `agent_hub.workplan.store.UNIT_SQL`) instead of six scans, and each column's first cards from a walk of the index
-    `task_topic_rank` that stops after `CARDS` (`STATUS_KEY_ROW`). A board whose live columns show no status has no
+    `task_org_topic_rank` that stops after `CARDS` (`STATUS_KEY_ROW`). A board whose live columns show no status has no
     task on it: every figure is empty, without a statement (its column `CASE` would have no `WHEN`)."""
     columns, keys = _keys(board)
     if not keys:
@@ -306,7 +352,7 @@ def _view_figures(
         " l AS (SELECT lane, sum(n)::bigint AS n FROM g WHERE shown GROUP BY lane)"
         " SELECT (SELECT COALESCE(jsonb_object_agg((%s::text[])[col + 1], n), '{}')"
         " FROM (SELECT col, sum(n)::bigint AS n FROM g WHERE shown GROUP BY col) x),"
-        # each column's first cards along `task_topic_rank`, in the order of the rank, up to `CARDS`: a walk of the
+        # each column's first cards along `task_org_topic_rank`, in the order of the rank, up to `CARDS`: a walk of the
         # index that stops at the limit, for the columns that have a card
         " (SELECT COALESCE(jsonb_agg(jsonb_build_array(f.column_id, f.id) ORDER BY f.column_id, f.rank), '[]')"
         " FROM (SELECT DISTINCT col, (%s::text[])[col + 1] AS column_id FROM g WHERE shown) live CROSS JOIN LATERAL"
@@ -341,6 +387,7 @@ def _view_figures(
             live,
             live,
         ),
+        prepare=PREPARED,
     ).fetchone()
     counts, first, categories, lane_rows, total, wip, estimates = cast(tuple[Any, ...], found)
     if board["swimlane"] == store.NO_LANE:
@@ -489,11 +536,14 @@ def _lanes(
         f"SELECT lane, n, total FROM (SELECT lane, n, count(*) OVER () AS total FROM ({grouped}) g) w{page}"
         " ORDER BY (lane IS NULL), n DESC, lane LIMIT %s",
         (*params, *(after or ()), limit),
+        prepare=PREPARED,
     ).fetchall()
     if found:
         total = int(found[0][2])
     else:  # a page after the last lane names none, so the number comes on its own
-        total = cast(tuple[int], connection.execute(f"SELECT count(*) FROM ({grouped}) g", params).fetchone())[0]
+        total = cast(
+            tuple[int], connection.execute(f"SELECT count(*) FROM ({grouped}) g", params, prepare=PREPARED).fetchone()
+        )[0]
     return [{"key": NO_VALUE if lane is None else lane, "count": count} for lane, count, _total in found], total
 
 
@@ -575,12 +625,15 @@ def column_cards(
         roomy(connection)
         total = cast(
             tuple[int],
-            connection.execute(f"SELECT count(*) FROM ({cards}) c WHERE column_id = %s", (*params, column)).fetchone(),
+            connection.execute(
+                f"SELECT count(*) FROM ({cards}) c WHERE column_id = %s", (*params, column), prepare=PREPARED
+            ).fetchone(),
         )[0]
         page = "" if after is None else " AND rank > %s"
         found = connection.execute(
             f"SELECT id, rank FROM ({cards}) c WHERE column_id = %s{page} ORDER BY rank LIMIT %s",
             (*params, column, *(() if after is None else (after,)), limit + 1),
+            prepare=PREPARED,
         ).fetchall()
     shown = found[:limit]
     tasks, readers = _rows(connection, user, [task for task, _rank in shown], options)
