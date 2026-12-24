@@ -391,7 +391,9 @@ The details this concept left open, decided in its sense when the list was built
   The hub's merge assessment and the stored decision name an open merge blocker as the rule `merge_blockers`, counted over the review records at exactly the head they assess, not read from `hub.core_pull.open_blockers`, which keeps the count of an older head after a push; a head without a review record is an unknown count, which holds the merge and never counts as met.
 - Ready: the same holds for Ready.
   The condition "a clean Review 2 comment" of [no Ready before Review 1 and Review 2](adr/1298-no-ready-before-review-1-and-review-2.md) becomes a Review 2 record without an open merge blocker at the head, and its refusal `review2_defects` counts merge blockers only.
-  The Ready rule is judged by an assessment of its own, not the merge assessment, so it moves onto the records in a change of its own; until then a comment written while the switch `finding_classes` is on already counts only merge blockers in `defects`.
+  The Ready rule is judged by an assessment of its own, not the merge assessment: `agent_hub.operations.readying` decides through `agent_hub.prflow.facts.FactsAssessor`.
+  While the switch `records_decide` is on, that assessor takes Review 1 and Review 2 from the review columns of the pull request, which only review records set then.
+  While it is off, a comment written while the switch `finding_classes` is on already counts only merge blockers in `defects`.
 - Done: a task is finished when none of its pull requests is open and its list has no open to-do.
   Both bookings of a finished task get this second condition: the `task.complete` a session requests, and the booking the hub makes by itself once the task's pull requests are merged or closed (`agent_hub.tasks.completion`, job `contexts.pulls_done`).
 - Self-contained pull requests: the quality rule of [`docs/a38.md`](../a38.md) that a finding is fixed in the pull request holds for merge blockers.
