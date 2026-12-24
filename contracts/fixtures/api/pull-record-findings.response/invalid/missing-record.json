@@ -1,0 +1,18 @@
+{
+  "findings": [
+    {
+      "record_id": "01a2a390-0000-7000-8000-000000000001",
+      "position": 1,
+      "class": "merge_blocker",
+      "harm": "regression",
+      "todo_id": null
+    },
+    {
+      "record_id": "01a2a390-0000-7000-8000-000000000001",
+      "position": 2,
+      "class": "task_todo",
+      "harm": null,
+      "todo_id": null
+    }
+  ]
+}

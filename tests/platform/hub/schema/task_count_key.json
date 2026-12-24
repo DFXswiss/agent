@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["generation", "bigint"],
+    ["state", "text"],
+    ["status", "text"],
+    ["urgency", "text"],
+    ["category", "text"],
+    ["reason", "text"],
+    ["slot", "timestamp with time zone"],
+    ["owner_id", "uuid"],
+    ["assignee_id", "uuid"],
+    ["topic_id", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the key each task was last counted under; derived from hub.task and hub.task_attention, written only by the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)",
+      "owner_id, assignee_id and topic_id: the owner, person and topic the task was last counted under (ADR-108 section 1b part 2, migration 20261223162335_task_counts_by)"
+    ]
+  }
+}

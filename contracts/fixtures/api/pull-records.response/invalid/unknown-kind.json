@@ -1,0 +1,15 @@
+{
+  "records": [
+    {
+      "id": "01a2a390-0000-7000-8000-000000000002",
+      "number": 2293,
+      "kind": "comment",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "session_id": null,
+      "task_id": null,
+      "at": "2026-12-23T20:00:00.000Z",
+      "review": null
+    }
+  ],
+  "next": null
+}

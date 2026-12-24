@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["repository_id", "bigint"],
+    ["number", "integer"],
+    ["run", "smallint"],
+    ["head_sha", "text"],
+    ["outcome", "text"],
+    ["defects", "integer"],
+    ["model", "text"],
+    ["blocks_merge", "boolean"],
+    ["author_login", "text"],
+    ["at", "timestamp with time zone"],
+    ["ended", "boolean"],
+    ["seq", "bigint"],
+    ["as_of", "timestamp with time zone"],
+    ["written_at", "timestamp with time zone"],
+    ["source", "text"],
+    ["owner", "text"]
+  ],
+  "primary_key": ["id", "owner"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "primary_key": ["one row per comment ID and owner (ADR-2032 S3b, migration 20261223224127_github_mirror_owner)"],
+    "columns": [
+      "the A38 record of a comment, read by the hub's parser (ADR-2032 S3a, migration 20261222201947_github_mirror),",
+      "bound to its comment's owner (ADR-2032 S3b, migration 20261223224127_github_mirror_owner)"
+    ],
+    "writer": [
+      "a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which",
+      "replays them from github_delivery_raw (ghmirror/rebuild.py; ADR-2032 S3a, migration",
+      "20261222201947_github_mirror)"
+    ]
+  }
+}

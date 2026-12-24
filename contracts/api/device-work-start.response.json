@@ -209,7 +209,7 @@
     },
     {
       "type": "object",
-      "description": "ADR-2054 (contracts/changes/ADR-2054.md): while the switch work_vm_one_core_all is on, a start of the kind work or run (a placed test run, ADR-1776) above the hub's cap of every work VM ends at once, whatever the device asks; the kind ci never gets it; the ticket is closed.",
+      "description": "ADR-2054 (contracts/changes/ADR-2054.md): while the switch work_vm_one_core_all is on, a start of the kind work above the hub's cap of every work VM ends at once, whatever the device asks, unless the session has a running test.run of the asking device, whose test VM the rule does not cap; the kinds ci and run never get it; the ticket is closed.",
       "properties": {
         "state": {
           "const": "impossible"

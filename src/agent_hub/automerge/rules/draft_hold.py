@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from agent_hub.automerge.rules.guard_copy import _utc
@@ -113,6 +114,31 @@ def hold_state(
     named, held = _utc(first_created_at) if first_created_at else None, _utc(hold.created_at)
     released = bool(first_head) and first_head == head and named is not None and held is not None and named > held
     return "none" if released else "held"
+
+
+def released(held_at: str, named: datetime | None) -> bool:
+    """Whether a Review 1 of the current head given at `named` releases a person's hold set at `held_at`, by the rule of
+    `hold_state` (strictly newer than the hold): the Review 1 record of exactly the head while the switch
+    `records_decide` is on (`agent_hub.automerge.review_columns.released`); never without both times."""
+    held = _utc(held_at)
+    return named is not None and held is not None and named > held
+
+
+def held_since(events: Iterable[Any] | None, *, guard_user_id: int, draft: bool) -> tuple[str, str | None]:
+    """The fact `draft_hold` while the switch `records_decide` is on (`guard.guarded` with `records`): the hold of the
+    timeline classified as `draft_hold` does, but no review comment releases it - there is none; the Review 1 record of
+    exactly the head does at the decision (`released`) - with the time the person set it for a hold that holds, else
+    None. A timeline that does not read, or that the guard's code fails on, is `unavailable`."""
+    if events is None:
+        return "unavailable", None
+    try:
+        status, hold = load_draft_hold(events, guard_user_id=guard_user_id)
+    except RateLimited:
+        raise
+    except Exception:  # fail closed, as `draft_hold` does
+        return "unavailable", None
+    state = hold_state(status, hold, draft=draft, head="", first_head="", first_created_at="")
+    return state, hold.created_at if state == "held" and hold is not None else None
 
 
 READY_KINDS = frozenset({"ready_for_review", "convert_to_draft"})

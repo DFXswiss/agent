@@ -50,16 +50,26 @@ export const LIST_IDS = [
   // the full lists of the watchers and of the work logs of a task (work management, WM-17; ADR-796 C4)
   'task.watchers',
   'task.worklogs',
+  // the full to-do list of a task, paged by the hub (pull-request-records.md, "The to-do list of a task"; ADR-796 C4)
+  'task.todos',
   // every topic of an organization by name (work management, WM-18; ADR-796 C4)
   'topics',
   // every epic on the timeline of a topic, or every child of one epic, by rank (work management, WM-22; ADR-796 C4)
   'topic.timeline',
+  // every card of one column of the status board of a topic, and every lane of its swimlane, in the order of the hub
+  // (work management, WM-20; ADR-796 C4)
+  'topic.board.cards',
+  'topic.board.lanes',
   // every own issue type and every resolution of an organization, the archived ones too (work management, WM-19a;
   // ADR-796 C4)
   'work.types',
   'work.resolutions',
   // every type the list of a topic names, in its order, the hidden ones too (work management, WM-19b; ADR-796 C4)
   'topic.types',
+  // every automation rule of the organization or of a topic, the archived ones too, and the runs of one rule on the
+  // tasks of one workgroup (work management, WM-15a; ADR-796 C4)
+  'work.rules',
+  'work.rule-runs',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',
@@ -72,6 +82,11 @@ export const LIST_IDS = [
   'task.glance.pulls',
   // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK), the sub-page of its overview
   'pulls.deeplink',
+  // every start of checks of one pull request in one workgroup, newest first, 20 a page from the hub (the sub-page of
+  // the section "Heavy checks" of its page; docs/platform/pull-request-records.md, "The comments end")
+  'ci.starts',
+  // every approval key of the person on the sub-page of a production deploy request (ADR-849 section 7, C3 and C4)
+  'deploy.keys',
   // the history of a task (ADR-455 section 1)
   'task.history',
   // the links of a task (ADR-455 section 4, at most 1000)
@@ -107,6 +122,9 @@ export const LIST_IDS = [
   'subscriptions.org-waiting',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // the organizations whose KAS login the user manages (ADR-418 as amended on 2026-12-23; one per organization the
+  // user is an active admin of, `/v1/me` names at most 1000)
+  'settings.kas',
   // the full list of the page "Monitors" (ADR-940 P4, at most 100)
   'monitors',
   // the cost monitoring (ADR-1010): every person of the period, the tasks of one person, every task of the period

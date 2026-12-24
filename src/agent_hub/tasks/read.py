@@ -45,7 +45,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -75,7 +75,7 @@ from agent_hub.models import explain
 from agent_hub.sessions import controls, rows
 from agent_hub.stream import presence
 from agent_hub.subscriptions import sessions as served
-from agent_hub.tasks import query, query_fields
+from agent_hub.tasks import kept, query, query_fields
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
@@ -447,6 +447,23 @@ def _counted(
     return [row[1:6] + row[7:] for row in found if row[0] == 0], [(row[6], row[7]) for row in found if row[0] == 1]
 
 
+def kept_selection(ticket: TicketFilter) -> kept.By | None:
+    """The one selection of the counts per dimension a request with exactly one of a person, a topic and "My tasks"
+    reads (`agent_hub.tasks.kept.By`; ADR-108 section 1b, part 2); None with none or with two of them."""
+    given = [
+        ("assignee", ticket.assignee),
+        ("topic", ticket.topic),
+        ("mine", ticket.mine),
+    ]
+    chosen = [(kind, value) for kind, value in given if value is not None]
+    if len(chosen) != 1:
+        return None
+    kind, value = chosen[0]
+    if kind == "mine":
+        return kept.By("mine", user=cast(UUID, value))
+    return kept.By(kind, "" if value == NONE else str(value))
+
+
 def count_tasks(
     connection: Connection,
     wgs: list[UUID],
@@ -465,7 +482,10 @@ def count_tasks(
     of the design DFX Work (`work_state_of`; the closed tasks under `done`, filter `work_state`) the same tasks,
     `done_today` the part of `done` closed at or after `today` (the start of the reader's day,
     `agent_hub.tasks.days.start_of`; a closed task's `since` is its close), and `total`
-    the tasks that match all of them - so a click on a counter gives that many. `where` is the condition of a query's
+    the tasks that match all of them - so a click on a counter gives that many. A request the kept counts serve but
+    cannot answer exactly yet - a workgroup's counts being built, more tasks marked than a request corrects - over
+    workgroups of more than `kept.PRESENT_MAX` tasks answers `{"counting": {"reason": ...}}` instead of every figure
+    (`kept.counting`). `where` is the condition of a query's
     hub part (`agent_hub.tasks.query`): one more filter of every counter. With `group`, a hub field of the query
     language, the answer also holds `groups`: the tasks `total` counts, per value of that field (`_counted`).
     `joined` is the same condition with its derived sources as joins of the statement
@@ -479,7 +499,18 @@ def count_tasks(
         clauses.append("t.state = %s")
         params.append(state)
     more, values = TicketFilter(assignee=ticket.assignee, topic=ticket.topic, mine=ticket.mine).clauses()
-    found, grouped = _counted(connection, clauses + more, params + values, ticket, group, today=today, joins=joins)
+    # ADR-108 section 1b: without a tree and a grouping, and with at most one of a person, a topic and "My tasks", the
+    # counts the hub keeps answer (`agent_hub.tasks.kept`); else, or while they cannot answer exactly, the present read
+    by = kept_selection(ticket)
+    plain = not clauses_of and not joins and group is None and (not more or by is not None)
+    found = kept.counted_rows(connection, wgs, state=state, today=today, by=by) if plain else None
+    grouped: list[tuple[str | None, int]] = []
+    if found is None and plain and kept.on_slot(today) and not kept.present_fits(connection, wgs):
+        # the kept counts cannot answer exactly yet, and the present read of so many tasks would take longer than a
+        # request may (Review 2 of #2239 at b4948d6, finding 1): no figure, the state instead (`kept.counting`)
+        return {"counting": kept.counting(connection, wgs, by=by is not None)}
+    if found is None:
+        found, grouped = _counted(connection, clauses + more, params + values, ticket, group, today=today, joins=joins)
     by_status = dict.fromkeys(STATUS_KEYS, 0)
     by_urgency = dict.fromkeys(URGENCY_KEYS, 0)
     by_overview = dict.fromkeys(OVERVIEW, 0)
@@ -585,10 +616,12 @@ def get_session(
     *,
     reader: UUID,
     platform: PlatformState | None,
+    admin_on: bool = False,
 ) -> dict[str, Any]:
     """A session with transitions, usage, VM, children and a control that did not arrive (module docstring); the
     caller checked `task:read` for `reader`, who sees the subscriptions of the decision by name only where the pages
-    show them (`agent_hub.models.explain`); `platform`: the verified platform state."""
+    show them (`agent_hub.models.explain`); `platform`: the verified platform state; `admin_on`: the switch
+    `admin_private_accesses` of the request's configuration (ADR-1907, `explain.shown`)."""
     session = rows.session_json(connection, session_id) or {}
     children = connection.execute(
         "SELECT id FROM hub.session WHERE parent_session_id = %s ORDER BY created_at, id LIMIT %s",
@@ -610,6 +643,8 @@ def get_session(
                 connection, session_id, (session.get("model_access"), tokens, session.get("ended_at") is not None)
             ),
             # why it runs on its access: the hub's newest decision (ADR-818 section 8)
-            "decision": explain.decision(connection, session_id, UUID(session["org_id"]), reader, platform),
+            "decision": explain.decision(
+                connection, session_id, UUID(session["org_id"]), reader, platform, admin_on=admin_on
+            ),
         },
     }

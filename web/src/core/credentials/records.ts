@@ -225,7 +225,8 @@ export const isMailboxBody = (value: unknown): value is MailboxBody =>
   signsIn(value) &&
   isEmail(value.email);
 
-const isHeaderTime = (value: unknown): boolean => {
+/** A time in the form of a signed header (`parseTime`), as the contracts' `common.json#/$defs/time` names it. */
+export const isHeaderTime = (value: unknown): boolean => {
   try {
     parseTime(value);
     return true;
@@ -317,22 +318,50 @@ export const isDfxDebugBody = (value: unknown): value is DfxDebugBody =>
   API_URL_RE.test(value.api_url);
 
 /** The login of the user's KAS account at the mail provider (`subscriptions mailbox --from-kas` of the agent tool,
- *  11-agent-access.md section 8.4): written by the agent tool only; the web lists, rotates and deletes it. */
+ *  11-agent-access.md section 8.4): a user's record is written by the agent tool only; the web lists, rotates and
+ *  deletes it. While the hub has `org_kas` on, the login belongs to the organization, whose admins store it in the web
+ *  too (`orgkas.ts`). */
 export interface KasBody {
   readonly login: string;
   readonly password: string;
+  /** Only in an organization's record: the reservation of the login by one running takeover of the agent tool
+   *  (`subscriptions mailbox --from-kas`, ADR-418 as amended); no secret, never shown with the password. */
+  readonly takeover?: KasTakeover;
 }
 
-const KAS_LOGIN_RE = /^[a-z0-9]{1,32}$/;
+export interface KasTakeover {
+  readonly by: string;
+  readonly run: string;
+  readonly until: string;
+}
+
+/** The bounds of `contracts/credentials/kas.json`: the login's characters and the password's (code points). */
+export const KAS_LOGIN_MAX = 32;
+export const KAS_PASSWORD_MAX = 1024;
+const KAS_LOGIN_RE = new RegExp(`^[a-z0-9]{1,${KAS_LOGIN_MAX}}$`);
+
+/** The field `takeover` of `contracts/credentials/kas.json`; its `until` a header time that is a real calendar date
+ *  (`isHeaderTime`, i.e. `parseTime`, as the agent tool's `parse_time` and the contract's pattern of `takeover.until`
+ *  take it: no February 30, February 29 only in a leap year). */
+const isKasTakeover = (value: unknown): value is KasTakeover =>
+  isRecord(value) &&
+  keysAre(value, ['by', 'run', 'until']) &&
+  typeof value.by === 'string' &&
+  UUID7_RE.test(value.by) &&
+  typeof value.run === 'string' &&
+  UUID7_RE.test(value.run) &&
+  typeof value.until === 'string' &&
+  isHeaderTime(value.until);
 
 export const isKasBody = (value: unknown): value is KasBody =>
   isRecord(value) &&
-  keysAre(value, ['login', 'password']) &&
+  (keysAre(value, ['login', 'password']) ||
+    (keysAre(value, ['login', 'password', 'takeover']) && isKasTakeover(value.takeover))) &&
   typeof value.login === 'string' &&
   KAS_LOGIN_RE.test(value.login) &&
   typeof value.password === 'string' &&
   [...value.password].length >= 1 &&
-  [...value.password].length <= 1024;
+  [...value.password].length <= KAS_PASSWORD_MAX;
 
 /** The Cloudflare API token for Pages deployments (ADR-524 section 2): token, account ID, the projects the platform may
  *  deploy to and the release to workgroups. Written by the agent tool only; the web lists, rotates and deletes it and

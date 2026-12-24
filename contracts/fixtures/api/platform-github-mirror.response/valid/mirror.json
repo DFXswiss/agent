@@ -1,0 +1,71 @@
+{
+  "as_of": "2026-12-23T09:00:30.000Z",
+  "newest_delivery_at": "2026-12-23T09:00:12.000Z",
+  "hooks": [],
+  "gaps": [],
+  "truncated": false,
+  "budgets": [
+    {
+      "identity": "app:6080269",
+      "hour": "2026-12-23T09:00:00.000Z",
+      "this_hour": 3,
+      "last_hour": 0
+    }
+  ],
+  "mirror": {
+    "position": 159900,
+    "behind": 100,
+    "lag_seconds": 49.5,
+    "deliveries": [
+      {
+        "outcome": "projected",
+        "name": "pull_request",
+        "count": 1200
+      },
+      {
+        "outcome": "skipped",
+        "name": "check_run",
+        "count": 4000
+      },
+      {
+        "outcome": "skipped",
+        "name": "pull_request.review_requested",
+        "count": 12
+      }
+    ],
+    "deliveries_truncated": false,
+    "ties": [
+      {
+        "table": "gh_pull",
+        "count": 1
+      }
+    ],
+    "reasons": [
+      {
+        "kind": "pull",
+        "cause": "tie",
+        "count": 1
+      }
+    ],
+    "differences": [
+      {
+        "subject": "pull",
+        "cause": "not_projected",
+        "count": 49000
+      },
+      {
+        "subject": "review",
+        "cause": "ended",
+        "count": 2
+      }
+    ],
+    "differences_found": [
+      {
+        "subject": "pull",
+        "cause": "not_projected",
+        "count": 49000
+      }
+    ],
+    "rebuild": "replaying"
+  }
+}

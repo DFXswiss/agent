@@ -19,11 +19,13 @@ Additive contract change (ADR-027 section 3); the web client comes with the hub.
     and older than 24 hours by the hub's clock (`created_at`, the time the link was made: for a pull request a session
     opened, the time it was opened); an ended pull request is never flagged.
     The hub decides the age, so the client's filter, sort and counter draw no line of their own (rule E-58).
-- The first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` over every link the
-  hub keeps as open, not only the page's: `open`, `conflict` (kept watch state `conflict`), `untold` (past the bound of
+- The first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` over the open links,
+  not only the page's (since PR-LINK-SAME.md the counted link of each pull request, below): `open`, `conflict` (kept watch state `conflict`), `untold` (past the bound of
   ADR-608), `waiting` (auto-merge waiting, ADR-695) and `stale`.
   They follow the rules of the rows, computed as aggregates over the open links (`agent_hub.contexts.store.open_counts`,
   ADR-1191 section 6), so a figure and the rows it leads to agree.
+  Since PR-LINK-SAME.md the rows and the figures take only the counted link of each pull request, one per pull request
+  linked under several key epochs.
 - New `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` `{assignee_id}` (`api/workgroup-pr-link-assignee-put.*`;
   right `task:write` in the workgroup, the right a task's person is changed with): stores the person - an active user
   member of the organization, as for a task (`agent_hub.tasks.fields.check_assignee`; anything else is

@@ -21,7 +21,7 @@
 import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { loadQuestion } from '../../../core/attention/load';
-import { type Action, approvalText, CONTINUE, selectQuestion } from '../../../core/attention/view';
+import { type Action, approvalText, CONTINUE, questionReasonKey, selectQuestion } from '../../../core/attention/view';
 import { sendPrompt } from '../../../core/chat/actions';
 import { allowDfxAlways, allowDfxForTask } from '../../../core/credentials/model';
 import type { AttentionRow } from '../../../core/store/slices/attention';
@@ -57,6 +57,11 @@ export function Question({ task, row }: { readonly task: TaskRow; readonly row: 
       data-status={question.status}
     >
       {question.status === 'verified' && <LinkedText text={question.text} />}
+      {question.status === 'verified' && question.reason !== null && (
+        <p className="mt-1 text-xs text-gray-700" data-testid="attention.question.reason">
+          {t(questionReasonKey(question.reason))}
+        </p>
+      )}
       {question.status === 'missing' && <span className="text-gray-600">{t('attention.question.loading')}</span>}
       {question.status === 'unverifiable' && (
         <span className="text-gray-600">{t('attention.question.unverifiable', { code: question.code })}</span>

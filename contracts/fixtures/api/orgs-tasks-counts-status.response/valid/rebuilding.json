@@ -1,0 +1,22 @@
+{
+  "job": {
+    "attempts": 2,
+    "failed_at": "2026-12-23T10:00:00.000Z",
+    "error": "OperationalError",
+    "marked": 3
+  },
+  "workgroups": [
+    {
+      "wg_id": "01a2a244-0000-7000-8000-000000000001",
+      "state": "building",
+      "generation": 2,
+      "built": 4000,
+      "started_at": "2026-12-23T09:58:00.000Z",
+      "ready_at": "2026-12-22T09:58:40.000Z",
+      "checked_at": "2026-12-23T09:59:00.000Z",
+      "drifts": 1,
+      "drift_at": "2026-12-23T09:59:00.000Z",
+      "catch_rounds": 2
+    }
+  ]
+}

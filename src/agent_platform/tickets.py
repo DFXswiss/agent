@@ -3,7 +3,8 @@ edit`, `task start`, `topic list`, `topic create` and the ticket fields and filt
 
 - **Capture** is `POST /v1/tasks` with the sealed `task.meta` alone (`{title, description?, github_org?,
   github_repo?}`, sealed for the workgroup as `task create` seals its title) and the plaintext `urgency`,
-  `assignee_id`, `topic_id`: no agent starts, the task waits as `todo`.
+  `assignee_id`, `topic_id`: no agent starts, the task waits as `todo`. `--todo TEXT` (repeatable) adds the sealed
+  texts of its first to-dos as `todos`, only while the hub has `task_todos` on (`agent_platform.ordertodos`).
 - **Edit** changes status, urgency, person and topic with `PUT /v1/tasks/{task}/fields` (`completed` closes the task,
   `todo`/`inProgress` reopen a closed one without an agent) and title, description, GitHub organisation and
   repository with a new sealed `task.meta` that carries the full current set (readers take each field from the newest
@@ -31,12 +32,12 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import customfields, labels, whiteboards
+from agent_platform import customfields, labels, ordertodos, whiteboards
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
@@ -547,14 +548,28 @@ def captured_meta(ticket: Ticket) -> dict[str, str]:
 
 
 def capture_request(
-    account: Account, place: tuple[str, str, str], meta: Mapping[str, str], plain: Mapping[str, Any], imported: bool
+    account: Account,
+    place: tuple[str, str, str],
+    meta: Mapping[str, str],
+    plain: Mapping[str, Any],
+    imported: bool,
+    *,
+    ordered: Sequence[dict[str, object]] = (),
 ) -> dict[str, Any]:
     """`POST /v1/tasks` of a captured task `place` = (org, wg, task) with its sealed `task.meta` and the plaintext
     fields; `imported` marks a task of `task import` (ADR-455 section 7: an older hub refuses the field,
-    `hub_outdated`). The task row of the answer."""
+    `hub_outdated`); `ordered` the sealed texts of its first to-dos (`ordertodos.sealed`), sent as `todos` (none: the
+    request of before). The task row of the answer."""
     org, wg, task = place
     event = seal(account, org, (WG, wg), "task.meta", dict(meta), wg=wg, task=task)
-    body = {"task_id": task, "wg_id": wg, "events": [event], **plain, **({"imported": True} if imported else {})}
+    body = {
+        "task_id": task,
+        "wg_id": wg,
+        "events": [event],
+        **plain,
+        **({"imported": True} if imported else {}),
+        **ordertodos.field(ordered),
+    }
     try:
         answer = account.call("POST", "/v1/tasks", body)
     except PlatformError as error:
@@ -566,15 +581,22 @@ def capture_request(
 
 
 def task_capture(
-    account: Account, wg: str, ticket: Ticket, task_id: str | None = None, handling: str | None = None
+    account: Account,
+    wg: str,
+    ticket: Ticket,
+    task_id: str | None = None,
+    handling: str | None = None,
+    *,
+    todos: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """`task capture`: a task without an agent (module docstring), with its custom field values and labels; `task_id`
     the ID to use (`--id`, checked before anything is written), else a new one; `handling` (`todo`, ADR-1012, checked
-    by the caller with `handling.chosen`) is sent and named in the answer, None sends none. A failure after which the
-    task may
-    exist all the same (`hub.may_have_taken_effect`) names its `task_id`, so the command is repeated with `--id`, and
-    so does every failure after the task was captured (it exists); a failure after `--new-topic` wrote its topic, or may
-    have, names it (`topic_id`), so the repetition takes `--topic` instead."""
+    by the caller with `handling.chosen`) is sent and named in the answer, None sends none. `todos` (the texts
+    `ordertodos.chosen` checked, with the hub's switch) are sealed once as the task's first to-dos and sent with it, so
+    every send of the body names the same events; the answer names each with its text's event. A failure after which
+    the task may exist all the same (`hub.may_have_taken_effect`) names its `task_id`, so the command is repeated with
+    `--id`, and so does every failure after the task was captured (it exists); a failure after `--new-topic` wrote its
+    topic, or may have, names it (`topic_id`), so the repetition takes `--topic` instead."""
     task = uuid7() if task_id is None else uuid_argument(task_id)
     meta = captured_meta(ticket)
     plain: dict[str, Any] = {}
@@ -593,8 +615,9 @@ def task_capture(
     try:
         custom = custom_changes(account, org, topic, customfields.EMPTY, ticket)
         _check_unique(account, org, topic, task, custom)
+        ordered = ordertodos.sealed(account, (org, wg, task), todos)  # once: every send names the same events
         try:
-            row = capture_request(account, (org, wg, task), meta, plain, False)
+            row = capture_request(account, (org, wg, task), meta, plain, False, ordered=ordered)
         except PlatformError as error:
             if may_have_taken_effect(error):
                 error.fields.setdefault("task_id", task)  # its answer may be lost: `--id` with it creates no second
@@ -612,6 +635,7 @@ def task_capture(
             **row_fields(row, topics(account, org) if topic is not None else {}),
             **(custom_view(account, org, wg, task, topic) if custom is not None else {}),
             **({"handling": handling} if handling is not None else {}),
+            **ordertodos.answer(ordered),
         }
     except PlatformError as error:
         if captured:

@@ -25,9 +25,11 @@ The hub decides which model access a session runs on; this device carries the or
   one is dropped (`forget`), and so is the one of a child whose operation ended without a live session (`drop`).
   Neither is left behind to be opened: `records` names the record of every remembered order. With the order the
   answer names the model the hub decided it for and whether that is a required model (`child_model`: `ChildModel`,
-  `parse_model`, `remembered_model`, `model_pref`) - the request's, else the one of the task owner's setting for
-  subagents (ADR-1032; `ChildModel.from_setting`, `setting_failure`), else the task's, else the owner's default -,
-  kept and dropped with the order: the child starts on that model, as a required one where the hub says so.
+  `parse_model`, `remembered_model`, `model_pref`) - the request's or the one the hub put in its place (ADR-1882
+  amendment of 2026-12-23), else the one of the task owner's setting for subagents (ADR-1032;
+  `ChildModel.from_setting`, `setting_failure`), else the task's, else the owner's default -, kept and dropped with
+  the order: the child starts on that model, as a required one where the hub says so, also when its request named
+  another (`subagents.controller.child_desired`).
 - `Memory.refusals`: the orders of a start or resume the runner's own check refused (`Refusal`: the refused `seq`,
   how many so far, when), so the next try takes the hub's next order without anything waiting for it
   (`model.ordered.attempt`).
@@ -71,7 +73,8 @@ NOT_RELEASED, SEALED_USE, RECORD_INVALID = "not_released", "sealed_use", "record
 TOKEN_EXPIRED, UNREADABLE, ABSENT = "token_expired", "unreadable", "missing"
 ORDER_INVALID, MODEL_NOT_SERVED, LOGS_READ = "order_invalid", "model_not_served", "logs_read"
 """The reasons of `access_refused` (`contracts/outbox/objects.json#/$defs/body_access_refused`); `logs_read`: an order
-of DFX access for a task that has read production logs (ADR-775 section 3, `model.ordered.outside`)."""
+outside the permitted provider families (DFX access, a family without a direct path) for a task that has read
+production logs (ADR-775 section 3 as amended on 2026-12-23, `model.ordered.outside`)."""
 STATUSES = frozenset({401, 403, 429, 402})
 GATEWAY_REFUSAL = "gateway_refusal"
 """The field of a usage record the gateway answered itself (its turn gate, its budget, a missing credential, a model
@@ -192,12 +195,13 @@ def obeys(desired: Mapping[str, Any] | None) -> bool:
 @dataclass(frozen=True)
 class ChildModel:
     """The model the hub decided the access of a child session for (`child_model` of the registration answer of its
-    `subagent.request`, next to `child_access`): `model_id` - the model the request named, else the one of the task
-    owner's setting for subagents (ADR-1032 section 2), else the task's, else the owner's default; None when none of
-    them names one - and whether it is a required model (the request's, the setting's and the task's are, ADR-641
-    section 2). `from_setting`: the hub named the model as the one of the task owner's setting
-    for subagents (`source` `subagent_setting`, ADR-1032 section 3) - a required model like the others, and what the
-    failure of the child's request says when no access serves it (`setting_failure`)."""
+    `subagent.request`, next to `child_access`): `model_id` - the model the request named or the one the hub put in its
+    place (the base's model of Review 2, ADR-1882 amendment of 2026-12-23; the child starts on this one, not on the
+    request's), else the one of the task owner's setting for subagents (ADR-1032 section 2), else the task's, else
+    the owner's default; None when none of them names one - and whether it is a required model (the request's, the
+    setting's and the task's are, ADR-641 section 2). `from_setting`: the hub named the model as the one of the task
+    owner's setting for subagents (`source` `subagent_setting`, ADR-1032 section 3) - a required model like the
+    others, and what the failure of the child's request says when no access serves it (`setting_failure`)."""
 
     model_id: str | None
     required: bool

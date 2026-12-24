@@ -21,7 +21,10 @@ import pytest
 from agent_hub.contexts import jobs
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.encoding import format_time
+from agent_hub.pulls.device_pull import FRESH_S
+from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
+from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import post as device_link
@@ -145,6 +148,8 @@ def test_a_named_core_pull_request_is_kept_and_the_hubs_state_of_it_assigned(
     assert report(checkpoints, item("checking", key=None, reason="pending", pull=named()))[0] == 200
     assert kept(checkpoints) == [(repo_id, NUMBER)]
     (entry,) = watched(checkpoints)["items"]
+    # the test hub's switch `rounds_from_hub` is on: the item of a current row names `ended_at` (none while open) and
+    # `served_until`, the row's time plus `FRESH_S`; `test_rounds_from_hub_off.py` holds the switched-off item
     mark = hub_watch.text_mark(HEAD, "develop", updated, BASE)
     # the hub's own state: GitHub's conflict for exactly the current head and base tip, the tip named for it, and the
     # title and text due (never judged)
@@ -158,6 +163,11 @@ def test_a_named_core_pull_request_is_kept_and_the_hubs_state_of_it_assigned(
         "base_sha": BASE,
         "text_due": True,
         "text_mark": mark,
+        "ended_at": None,
+        "served_until": format_time(updated + timedelta(seconds=FRESH_S)),  # the row was read when it was written
+        # the switch `pr_outcomes_book` is on as well: the hub covers the link's outcome (`test_pr_watch_covered.py`)
+        "covered": True,
+        "covered_ended_at": None,
     }
     # a later report without the name (a runner before P3 that took over the task) keeps it
     assert report(checkpoints, item("clean", key=None))[0] == 200
@@ -207,6 +217,47 @@ def test_the_hub_derives_the_links_state_from_its_readers_row(
     assert (entry["pull"]["state"], entry["pull"]["base_sha"]) == (expected, None)
     # an ended pull request asks for no judgement of its text
     assert entry["pull"]["text_due"] is (expected not in ("merged", "closed"))
+    # switch `rounds_from_hub` on: GitHub's time of a merge as the reader keeps it; null for every other state, a close
+    # included (a pull request may be reopened, so the device reads a close itself)
+    (read_at,) = checkpoints.outbox.desk.rows("SELECT read_at FROM hub.core_pull WHERE repo_id = %s", repo_id)[0]
+    assert entry["pull"]["ended_at"] == (format_time(read_at) if expected == "merged" else None)
+    assert entry["pull"]["served_until"] == format_time(read_at + timedelta(seconds=FRESH_S))
+
+
+def test_a_merge_without_githubs_time_names_none(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    """A merge the reader holds no time of is served with `ended_at` null: the device's outcome round then reads the
+    pull request itself and never takes the end without its time (`agent_runner.github.watch.served_outcome`)."""
+    repo_id, _updated = bound(checkpoints, core_org)
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE repo_id = %s", repo_id)
+    (entry,) = watched(checkpoints)["items"]
+    assert (entry["pull"]["state"], entry["pull"]["ended_at"]) == ("merged", None)
+
+
+@pytest.mark.parametrize("state", ["open", "merged"])
+def test_an_outdated_row_names_no_end(checkpoints: Checkpoints, core_org: CoreOrg, state: str) -> None:
+    """The hub names `ended_at` and `served_until` only from a current row (ADR-1490's `GREATEST(read_at,
+    reconciled_at)`, at most `FRESH_S` old by the hub's clock, `agent_hub.pulls.device_pull`'s own bound), for an open
+    and a merged pull request alike: a reader that stops reconciling while it still counts as `ok` never renews a
+    served state, and the device reads GitHub instead. A repository reconciled lately makes an older read current
+    again, and `served_until` then counts from that reconciliation."""
+    repo_id, _updated = bound(checkpoints, core_org)
+    old = checkpoints.outbox.hub.clock() - timedelta(seconds=FRESH_S + 60)
+    # `merged_at` takes `old` as a parameter of its own: the right side of `SET` sees the row before the update
+    merged_at = old if state == "merged" else None
+    checkpoints.outbox.desk.execute(
+        f"UPDATE hub.core_pull SET state = '{state}', read_at = %s, merged_at = %s WHERE repo_id = %s",
+        old,
+        merged_at,
+        repo_id,
+    )
+    (entry,) = watched(checkpoints)["items"]
+    shown = (entry["pull"]["state"] in ("merged", "conflict"), "ended_at" in entry["pull"])
+    assert (*shown, "served_until" in entry["pull"]) == (True, False, False)
+    reconciled = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s", reconciled, repo_id)
+    (entry,) = watched(checkpoints)["items"]
+    assert entry["pull"]["ended_at"] == (format_time(old) if state == "merged" else None)
+    assert entry["pull"]["served_until"] == format_time(reconciled + timedelta(seconds=FRESH_S))
 
 
 def test_the_hub_decides_when_the_title_and_text_are_judged_again(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
@@ -430,3 +481,132 @@ def test_a_malformed_name_is_refused(checkpoints: Checkpoints) -> None:
         {"repo": REPO, "number": 1, "text_mark": "short"},
     ):
         assert report(checkpoints, item("checking", key=None, pull=pull), extensions=NOT_CONTRACT)[0] == 400
+
+
+def open_list(checkpoints: Checkpoints) -> dict[str, Any]:
+    path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"
+    status, body = error(checkpoints.scene.reader.browser.get(path, params={"state": "open"}))
+    assert status == 200, body
+    return dict(body)
+
+
+def watch_row(checkpoints: Checkpoints) -> dict[str, Any]:
+    """The whole stored watch row of the scene's one link, by column name."""
+    [row] = checkpoints.outbox.desk.rows("SELECT to_jsonb(w) FROM hub.pr_link_watch w")
+    return dict(row[0])
+
+
+def watch_frames(checkpoints: Checkpoints, published: publish.MemoryPublisher) -> list[dict[str, Any]]:
+    """The `pr_watch` frames sent since the last call, each checked against its audience and its contract."""
+    found = [entry for entry in published.items() if entry.frame == hub_watch.FRAME]
+    published.clear()
+    for entry in found:
+        audience = (entry.audience.kind, str(entry.audience.id), str(entry.wg_id))
+        assert audience == ("org", checkpoints.scene.org, str(checkpoints.outbox.desk.wg))
+        contracts_registry().validate("ws/sse/pr_watch.json", entry.data)
+    return [dict(entry.data) for entry in found]
+
+
+def conflict_with_reason(checkpoints: Checkpoints) -> dict[str, Any]:
+    """The scene's link named by a report while its task is open, then a conflict with a reason; the stored row."""
+    assert report(checkpoints, item("checking", key=None, reason="pending", pull=named()))[0] == 200
+    assert report(checkpoints, item(pull=named()))[0] == 200
+    checkpoints.outbox.desk.execute("UPDATE hub.pr_link_watch SET reason = 'waiting'")
+    seeded = watch_row(checkpoints)
+    assert (seeded["state"], seeded["reason"]) == ("conflict", "waiting")
+    assert None not in (seeded["conflict_key"], seeded["conflict_since"], seeded["conflict_at"])
+    return seeded
+
+
+def settled_row(checkpoints: Checkpoints, seeded: dict[str, Any], ended: str, at: datetime) -> dict[str, Any]:
+    """The stored row after the reader settled it: `seeded` with the reader's state, the conflict columns and the
+    reason cleared and `checked_at` and `polled_at` the job's time `at` - nothing else changed."""
+    stored = watch_row(checkpoints)
+    cleared = {"conflict_key": None, "conflict_since": None, "conflict_at": None, "reason": None}
+    times = {"checked_at": stored["checked_at"], "polled_at": stored["polled_at"]}
+    assert stored == {**seeded, "state": ended, **cleared, **times}
+    assert datetime.fromisoformat(stored["checked_at"]) == datetime.fromisoformat(stored["polled_at"]) == at
+    return stored
+
+
+@pytest.mark.parametrize("ended", ["merged", "closed"])
+def test_a_closed_tasks_link_takes_the_end_the_hubs_reader_keeps(
+    checkpoints: Checkpoints, core_org: CoreOrg, published: publish.MemoryPublisher, ended: str
+) -> None:
+    """2026-12-22: a task closed before its pull request ended left the link open for ever - no device watches a closed
+    task's link - so merged and closed pull requests counted as open (and older than 24 h) on the "Pull requests" page.
+    The job `contexts.pr_watch_outcomes` now stores the end the hub's reader keeps of such a link
+    (`watch.reader_ended`), without a device and without a read at GitHub (KONZEPT E-88, E-93): the link leaves the
+    open list and every figure. A link whose pull request the reader does not keep current, or the hub's records do
+    not tie to the task, stays open. The write clears the conflict and the reason and sets `checked_at` and
+    `polled_at` to the job's time, nothing else of the row; each settled link sends exactly one `pr_watch` frame with
+    its new `watch` and `untold` null, a pass that settles nothing sends none (Review 2 of #2047). Red on the old
+    state: nothing ever settled a closed task's link."""
+    core_org(str(checkpoints.scene.org))
+    repo_id = core_repo(checkpoints)
+    core_pull(checkpoints, repo_id)
+    task, _session = scene(checkpoints)
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    # the hub's records do not tie the pull request to the task yet
+    seeded = conflict_with_reason(checkpoints)
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert watched(checkpoints)["items"] == []  # no device watches a closed task's link
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
+    published.clear()
+    jobs.pr_watch_outcomes(context)
+    assert open_list(checkpoints)["counts"]["open"] == 1  # still open at GitHub: nothing changes
+    column = "merged_at" if ended == "merged" else "closed_at"
+    desk.execute(f"UPDATE hub.core_pull SET state = %s, {column} = read_at WHERE repo_id = %s", ended, repo_id)
+    # a pull request the hub's records do not tie to the task is no source: the link stays open
+    jobs.pr_watch_outcomes(context)
+    assert open_list(checkpoints)["counts"]["open"] == 1
+    tied(checkpoints, repo_id, task)
+    # nor is a reader that does not keep the repository current
+    desk.execute("UPDATE hub.core_repo SET read_error = 'not_installed' WHERE id = %s", repo_id)
+    jobs.pr_watch_outcomes(context)
+    assert open_list(checkpoints)["counts"]["open"] == 1
+    assert watch_row(checkpoints) == seeded  # no pass so far changed the row or sent a frame
+    assert watch_frames(checkpoints, published) == []
+    desk.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", repo_id)
+    hub.clock.advance(60)
+    jobs.pr_watch_outcomes(context)
+    found = open_list(checkpoints)
+    assert found["items"] == []
+    assert found["counts"] == {"open": 0, "conflict": 0, "untold": 0, "waiting": 0, "stale": 0}
+    stored = settled_row(checkpoints, seeded, ended, hub.clock())
+    [frame] = watch_frames(checkpoints, published)
+    assert (frame["wg_id"], frame["epoch"], frame["tag"], frame["untold"]) == (str(desk.wg), 1, TAG, None)
+    assert frame["watch"] == links(checkpoints)[0]["watch"]
+    assert (frame["watch"]["state"], frame["watch"]["conflict_since"]) == (ended, None)
+    assert desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]
+    jobs.pr_watch_outcomes(context)  # the settled link is unchanged: no write, no frame
+    assert watch_row(checkpoints) == stored
+    assert watch_frames(checkpoints, published) == []
+    reopened(checkpoints, published, context, repo_id, ended)
+
+
+def reopened(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, context: Any, repo_id: str, ended: str
+) -> None:
+    """Reopened at GitHub after the pass: a stored `closed` becomes open again (one frame), then takes a later merge
+    (one frame); a stored `merged` is final (no write, no frame)."""
+    desk, stored = checkpoints.outbox.desk, watch_row(checkpoints)
+    desk.execute(
+        "UPDATE hub.core_pull SET state = 'open', merged_at = NULL, closed_at = NULL WHERE repo_id = %s", repo_id
+    )
+    jobs.pr_watch_outcomes(context)
+    if ended == "merged":
+        assert open_list(checkpoints)["counts"]["open"] == 0
+        assert watch_row(checkpoints) == stored
+        assert watch_frames(checkpoints, published) == []
+        return
+    assert desk.rows("SELECT state FROM hub.pr_link_watch") == [("checking",)]
+    frames = watch_frames(checkpoints, published)
+    assert [(frame["watch"]["state"], frame["untold"]) for frame in frames] == [("checking", None)]
+    assert open_list(checkpoints)["counts"]["open"] == 1
+    desk.execute("UPDATE hub.core_pull SET state = 'merged', merged_at = read_at WHERE repo_id = %s", repo_id)
+    jobs.pr_watch_outcomes(context)
+    assert desk.rows("SELECT state FROM hub.pr_link_watch") == [("merged",)]
+    assert [frame["watch"]["state"] for frame in watch_frames(checkpoints, published)] == ["merged"]
+    assert open_list(checkpoints)["counts"]["open"] == 0

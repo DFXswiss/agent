@@ -16,6 +16,20 @@
     },
     "first": {
       "type": "boolean"
+    },
+    "turn": {
+      "description": "#2335 (contracts/changes/WORK-THROUGH-HANDOVER.md): the hub's continuation of an early stop answers this turn, the runner's count of the session's accepted prompts; registered only while the guest's count is that turn (else 409 state_conflict), and accepted only while it still is, else withdrawn and journaled prompt_refused unregistered with its own prompt_id",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "again": {
+      "description": "#2335 (contracts/changes/WORK-THROUGH-HANDOVER.md): true marks the runner's registration again of a continuation it already handed, only with turn (else 400 request_invalid); it creates nothing and queues the delivery again only while the unused row of exactly this prompt_id still holds that turn at the guest's count, else 409 state_conflict (refused, withdrawn, accepted or passed); absent or false: a registration as before. The runner marks it only once the guest of the session's current VM answered an earlier registration of the continuation with 2xx; until then, also after a resume on another VM, it registers it again unmarked, with its turn",
+      "type": "boolean"
+    },
+    "attempt": {
+      "description": "#2335 (contracts/changes/WORK-THROUGH-HANDOVER.md, Review 2 of #2335 at 25f020d finding 3): the runner's identity of this registration of a continuation, only with turn (else 400 request_invalid); the guest keeps the one of the newest registration the row took and names it as attempt in the prompt_accepted and prompt_refused records of that row. The runner sends a new one with every registration that may create the row and the bound one with again; it lets a refusal settle the continuation only when it names the bound one. The runner's attempts of one prompt ascend in the time that opens the UUIDv7; the guest keeps the newest it took after the row went, until the session is forgotten, and answers a registration with an older one 409 state_conflict without creating or journalling anything (Review 2 of #2335 at 217e299, point 2)",
+      "$ref": "../common.json#/$defs/uuid"
     }
   },
   "required": [

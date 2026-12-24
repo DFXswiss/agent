@@ -145,9 +145,15 @@ def _state(fleet: Fleet, device: Actor) -> dict[str, Any]:
     return dict(response.json())
 
 
-def test_without_a_second_device_the_attempt_waits_for_capacity(desk: Desk, published: MemoryPublisher) -> None:
+@pytest.mark.parametrize("anywhere", [True, False], ids=["switch_on", "switch_off"])
+def test_without_a_second_device_the_attempt_waits_for_capacity(
+    desk: Desk, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, anywhere: bool
+) -> None:
     """The refusing device counts as full until its next heartbeat (the hub's view of its capacity was behind): the
-    attempt waits with the reason `capacity_exhausted` and starts when the device reports a free slot."""
+    attempt waits with the reason `capacity_exhausted` and starts when the device reports a free slot - an ordinary
+    waiting main session, whether the hub switch `child_anywhere` is on or off (Review 2 of #2046, defect 3: off, the
+    sweep asks `child_retry.candidates`, which finds no child attempt, and places it as a main session)."""
+    monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
     device = desk.scene.device
     desk.offline(desk.scene.other_device)
     task, first = desk.started()

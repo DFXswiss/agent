@@ -5,7 +5,8 @@ The device proposes, writes its status and reads the entries with requests it si
 the hub); a member who reads the workgroup stores a signature and reads the entries. Covered: the sequence numbers,
 idempotent repeats and conflicts, the hub's checks of an entry, every refusal of the device authentication (missing
 headers, forms, unknown and retired targets, clock skew, another target's key or path, another body, a replayed
-nonce), foreign workgroups, the rate limits, the audit without any text, and the exact requests of the shared vectors
+nonce), foreign workgroups, the rate limits, the three audit items of ADR-849 section 8 with exactly their keys and
+without any text, signature, label or repository, and the exact requests of the shared vectors
 (`contracts/vectors/deploy-mailbox.json`), which are what the device's hub client sends.
 """
 
@@ -16,13 +17,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_hub.crypto.encoding import canonical
 from agent_hub.crypto.keys import ed25519_private, x25519_private
 from agent_hub.crypto.vectors import fixed
 from agent_hub.deploy import entries, mailbox, vectors
 from agent_hub.http import limits
-from tests.platform.hub.deploy.support import Bench, Device, second_time
+from tests.platform.hub.deploy.support import BODY_LABEL, Bench, Device, second_time
 
 CASES = vectors.build_deploy_mailbox()
 
@@ -83,6 +85,83 @@ def test_the_device_and_a_member_fill_and_read_the_mailbox(bench: Bench) -> None
         {"target": target, "seq": 3, "kind": "status", "request": "", "by": "device"},
     ]
     assert text not in str(bench.rows("SELECT detail FROM hub.audit"))
+
+
+def _armor_lines(armored: object) -> list[str]:
+    """The base64 lines of an armored SSHSIG, without its two armor lines."""
+    return [line for line in str(armored).split("\n") if line and not line.startswith("-----")]
+
+
+AUDIT_KEYS = {
+    "deploy.target": ({"target", "wg", "action", "by"}, set()),
+    "deploy.entry": ({"target", "seq", "kind", "request", "by"}, {"fingerprint"}),
+    "deploy.auth_refused": ({"target", "reason"}, set()),
+}
+"""The detail keys of the three audit items of ADR-849 section 8: required and optional."""
+
+
+def test_the_audit_items_of_a_target_carry_no_text_signature_label_or_repository(bench: Bench) -> None:
+    """ADR-849 section 8: `deploy.target`, `deploy.entry` and `deploy.auth_refused` over a target's whole life -
+    created, its people changed, a proposal, a signature, a status, the reads, a refused device request, retired -
+    carry exactly their keys, and no column of any audit row holds a request or status text, a signature, a label, a
+    repository or a gate target."""
+    scene = bench.desk.scene
+    target, device = bench.created(scene.writer)
+    path = f"/v1/deploy-targets/{target}/ask"
+    asked = scene.admin.browser.put(path, json={"ask": [scene.writer.id], "expected_version": 1})
+    assert asked.status_code == 200, asked.text
+    proposal, text = bench.proposal(target, device)
+    assert bench.post_entry("proposal", device, target, proposal).status_code == 201
+    signature = bench.signature(target, device, text, Ed25519PrivateKey.generate())
+    signed = scene.reader.browser.post(f"/v1/deploy-targets/{target}/signatures", json=signature)
+    assert signed.status_code == 201, signed.text
+    request = mailbox.request_id(text)
+    status = bench.status(target, device, deployed=request)
+    assert bench.post_entry("status", device, target, status).status_code == 201
+    assert bench.entries(device, target).status_code == 200
+    assert scene.reader.browser.get(f"/v1/deploy-targets/{target}/entries").status_code == 200
+    refused = bench.device("GET", f"/v1/deploy-targets/{target}/entries", Device(), target)
+    assert _error(refused) == (401, "signature_invalid")
+    assert scene.writer.browser.post(f"/v1/deploy-targets/{target}/retire", json={}).status_code == 200
+
+    details = {action: [row[5] for row in bench.desk.audit(action)] for action in AUDIT_KEYS}
+    assert details["deploy.target"] == [
+        {"target": target, "wg": bench.wg, "action": "created", "by": scene.writer.id},
+        {"target": target, "wg": bench.wg, "action": "people_changed", "by": scene.admin.id},
+        {"target": target, "wg": bench.wg, "action": "retired", "by": scene.writer.id},
+    ]
+    fingerprint = signature["header"]["meta"]["fingerprint"]
+    assert details["deploy.entry"] == [
+        {"target": target, "seq": 1, "kind": "proposal", "request": request, "by": "device"},
+        {
+            "target": target,
+            "seq": 2,
+            "kind": "signature",
+            "request": request,
+            "fingerprint": fingerprint,
+            "by": scene.reader.id,
+        },
+        {"target": target, "seq": 3, "kind": "status", "request": request, "by": "device"},
+    ]
+    assert details["deploy.auth_refused"] == [{"target": target, "reason": "signature_invalid"}]
+    for action, (required, optional) in AUDIT_KEYS.items():
+        for detail in details[action]:
+            assert required <= set(detail) <= required | optional, (action, detail)
+
+    _, proposal_body = mailbox.open_entry(proposal, "reader", device.reader)
+    _, signature_body = mailbox.open_entry(signature, "device", device.kem)
+    _, status_body = mailbox.open_entry(status, "reader", device.reader)
+    # the stored rows are searched as their repr, where a line break is `\n`: whole texts are no canaries, their
+    # distinctive lines are
+    canaries = [BODY_LABEL, "example-org/service", "host-a/api/service"]
+    canaries += [line for line in text.splitlines() if line.split(" ")[0] in ("commit", "base", "nonce", "issued")]
+    status_lines = str(status_body["text"]).splitlines()
+    canaries += [line for line in status_lines if line.split(" ")[0] in ("dfx-deploy-status-v1", "time", "deployed")]
+    assert len(canaries) == 3 + 4 + 3
+    for body in (proposal_body, signature_body, status_body):
+        canaries += _armor_lines(body["sig"])
+    stored = str(bench.rows("SELECT * FROM hub.audit"))
+    assert [canary for canary in canaries if canary in stored] == []
 
 
 def test_an_entry_with_a_known_id_and_other_bytes_is_a_conflict(bench: Bench) -> None:

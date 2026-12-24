@@ -191,6 +191,9 @@ class DeviceSocket:
     connected_at: datetime
     buffer: int = HINT_BUFFER
     close_code: int | None = None
+    self_pull: bool = False
+    """The device announced `agent_hub.device.features.SELF_PULL` on this connection, kept in memory so a hint's
+    delivery reads no statement (`UNCONSUMED`, `agent_hub.stream.publish`)."""
     _hints: deque[str] = field(default_factory=deque)
     _data: deque[str] = field(default_factory=deque)
     _wake: asyncio.Event = field(default_factory=asyncio.Event)

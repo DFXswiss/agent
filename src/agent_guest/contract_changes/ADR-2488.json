@@ -1,0 +1,9 @@
+{
+  "summary": "A test.run names result files (files) and earlier runs (files_from) and its result names them.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_test_run",
+    "contracts/ops/objects.json#/$defs/test_run_files",
+    "contracts/ops/objects.json#/$defs/test_run_files_from",
+    "contracts/ops/objects.json#/$defs/test_run_files_reason"
+  ]
+}

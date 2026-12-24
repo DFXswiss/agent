@@ -7,6 +7,8 @@ import copy
 import json
 import re
 from pathlib import Path
+from typing import Any
+from urllib.parse import urljoin
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -17,6 +19,7 @@ from tests.platform.contracts.harness import (
     DRAFT,
     ID_BASE,
     Contracts,
+    StrictValidator,
     fixture_dir,
     is_library,
     keyword_violations,
@@ -156,22 +159,31 @@ def test_mutations_of_valid_fixtures(contracts: Contracts, rel: str, path: Path)
         assert contracts.errors(rel, variant)
 
 
-def _required(contracts: Contracts, rel: str, instance: dict[str, object]) -> set[str]:
+def _required(contracts: Contracts, rel: str, instance: dict[str, Any]) -> set[str]:
     """The required fields along the chain of `$ref` (each resolved against the document that names it, as a part of
-    another file may refer on, `../workflow-dispatch.json#/$defs/params`), of the `oneOf` alternative that fits."""
+    another file may refer on, `../workflow-dispatch.json#/$defs/params`): those of each schema of the chain and of its
+    `oneOf` alternative that fits.
+
+    The alternative that fits is the one `instance` is valid against: an alternative of another state may require a
+    field that is optional in the fitting one, as the result of `github.comment` requires `local_ci_record` only where
+    the record alone counts (contracts/changes/PULL-RECORDS-LOCAL-CI.md). Each alternative is checked through a `$ref`
+    to its absolute address, so its own references resolve in its document as everywhere else in this suite."""
     schema = SCHEMAS[rel]
-    resolver = contracts.registry.resolver(base_uri=ID_BASE + rel)
+    uri = ID_BASE + rel + "#"
     required: set[str] = set()
     while True:
-        alternatives = schema.get("oneOf") or [schema]
-        for alternative in alternatives:
-            if set(alternative.get("required", [])) <= set(instance):
+        required |= set(schema.get("required", []))
+        for number, alternative in enumerate(schema.get("oneOf", [])):
+            check = StrictValidator({"$ref": f"{uri}/oneOf/{number}"}, registry=contracts.registry)
+            if not any(check.iter_errors(instance)):
                 required |= set(alternative.get("required", []))
         if "$ref" not in schema:
             return required
-        resolved = resolver.lookup(schema["$ref"])
+        uri = urljoin(uri, schema["$ref"])
+        uri = uri if "#" in uri else uri + "#"
+        resolved = contracts.registry.resolver().lookup(uri)
         assert isinstance(resolved.contents, dict)
-        schema, resolver = resolved.contents, resolved.resolver
+        schema = resolved.contents
 
 
 @pytest.mark.parametrize(

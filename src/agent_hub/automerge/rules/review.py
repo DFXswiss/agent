@@ -56,9 +56,11 @@ _WRONG_HEAD_REASON = re.compile(
 
 @dataclass(frozen=True)
 class Requirement:
-    """The base asks for A38 reviews; `model` is the model number Review 2 must name (None: any)."""
+    """The base asks for A38 reviews; `model` is the model number Review 2 must name (None: any); `fallback` the model
+    it may name instead for a pull request whose task fell back (ADR-1882 amendment of 2026-12-23)."""
 
     model: str | None = None
+    fallback: str | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,12 @@ def model_named(payload: Mapping[str, Any], model: str) -> bool:
     return bool(passes) and all(lane.get("model_number") == model for lane in passes)
 
 
+def models_named(payload: Mapping[str, Any], model: str, fallback: str | None = None) -> bool:
+    """Whether every pass lane names `model`, or every pass lane names `fallback` (ADR-1882 amendment of 2026-12-23: a
+    pull request whose task fell back); lanes of the two models mixed never count (ADR-1882 decision 1)."""
+    return model_named(payload, model) or (fallback is not None and model_named(payload, fallback))
+
+
 def review2_of(
     status: str,
     second: Mapping[str, Any] | None,
@@ -129,11 +137,14 @@ def review2_of(
     *,
     head: str,
     carried: frozenset[str] = frozenset(),
+    fallback: str | None = None,
 ) -> str:
     """`review2` of the guard's choice of the newest second run for a merge of `head` (no waiver; exactly the merged
-    head, or a head of `carried` whose reviews the visual baseline carry keeps for it, ADR-1525)."""
+    head, or a head of `carried` whose reviews the visual baseline carry keeps for it, ADR-1525); `fallback` the model
+    a Review 2 may name instead of `model` for a pull request whose task fell back (ADR-1882 amendment of 2026-12-23,
+    `policy.fallback_of`)."""
     if status == "clear" and second is not None:
-        return _counted(second, model, head, carried)
+        return _counted(second, model, head, carried, fallback)
     if status == "absent":
         return MISSING
     if status == ANCESTRY_UNAVAILABLE:
@@ -143,14 +154,20 @@ def review2_of(
     return DEFECTS if status == "blocking" else MISSING
 
 
-def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: frozenset[str] = frozenset()) -> str:
-    """`review2` of a second run the guard counts as clear for a merge of `head`: its model, its defects, its head
-    (`head` itself or a head of `carried`)."""
+def _counted(
+    second: Mapping[str, Any],
+    model: str | None,
+    head: str,
+    carried: frozenset[str] = frozenset(),
+    fallback: str | None = None,
+) -> str:
+    """`review2` of a second run the guard counts as clear for a merge of `head`: its model (`model`, or `fallback` for
+    a pull request whose task fell back), its defects, its head (`head` itself or a head of `carried`)."""
     try:
         payload = parse_review_block(str(second.get("body") or ""))
     except ReviewError:
         return MISSING
-    if model is not None and not model_named(payload, model):
+    if model is not None and not models_named(payload, model, fallback):
         return MODEL
     defects, named = payload.get("defects"), payload.get("head")
     if isinstance(defects, bool | float):

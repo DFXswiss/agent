@@ -62,7 +62,12 @@ def _advance(ops: Ops, seconds: float) -> None:
 
 
 def _sweep(ops: Ops, switches: features.Switches | None = None) -> int:
-    config = ops.hub.app.state.hub.config if switches is None else SimpleNamespace(features=switches)
+    """One pass with `switches`, by default the test hub's without `records_decide`: the reviews of these cases are
+    review comments, which count only while it is off (`agent_hub.pulls.review_source`)."""
+    if switches is None:
+        every = ops.hub.app.state.hub.config.features
+        switches = features.Switches(every.environment, every.on - {features.RECORDS_DECIDE})
+    config = SimpleNamespace(features=switches)
     now = _now(ops)
     return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=config))
 
@@ -825,6 +830,66 @@ def test_only_a_newest_review_2_of_the_policy_s_model_finishes_a_head(
     assert read() == ({2184: None, 7026: "no_defect"}, True)  # its model is unknown: the pull request is unread
     ops.desk.execute("UPDATE hub.core_review SET model = 'model-a', model_read = true WHERE run = 2 AND NOT model_read")
     assert read() == ({2184: "no_defect", 7026: "no_defect"}, False)  # the newest of the model counts
+
+
+def _recorded(ops: Ops, repo: str, number: int, run: int, *, head: str) -> None:
+    """A clean review record of the run at `head` with its review row, as `agent_hub.records.store.decide_review` writes
+    it (`record_id`, no comment)."""
+    record = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+        " passes, models, blockers, todos, hints) VALUES (%s, %s, gen_random_uuid(), %s, %s, 'review', %s,"
+        " gen_random_uuid(), gen_random_uuid(), %s, %s, 1, ARRAY['model-one'], 0, 0, 0)",
+        record,
+        ops.desk.org,
+        repo,
+        number,
+        head,
+        _now(ops),
+        run,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'no_defect', 0, 'dev-two', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        number,
+        record,
+        run,
+        head,
+        _now(ops),
+        _now(ops),
+    )
+
+
+def test_the_reviews_of_a_head_are_those_of_the_source_the_switch_counts(ops: Ops) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding": while `records_decide` is on (`facts.read`'s
+    `records`) the clean review comments of a head parsed before the activation are history and finish nothing, its
+    review records finish it; after the way back the records' rows count for nothing and the comments decide again
+    (`review_source.row`), and the sweep reads the switch from its features."""
+    scene = _incident(ops)
+    for run in (1, 2):
+        _review(ops, scene.repos[APP], 2184, run, "no_defect", head=HEAD_APP)  # comments, before the activation
+        _recorded(ops, scene.repos[BACKEND], 7026, run, head=HEAD_BACKEND)  # records, before the way back
+
+    def read(records: bool) -> dict[int, tuple[str | None, str | None]]:
+        with ops.hub.pool.connection() as connection:
+            found = facts.read(connection, UUID(scene.task), _now(ops), records=records)
+        assert found is not None
+        return {pull.number: (pull.review1, pull.review2) for pull in found.pulls}
+
+    clean, none = ("no_defect", "no_defect"), (None, None)
+    assert read(records=True) == {2184: none, 7026: clean}
+    assert read(records=False) == {2184: clean, 7026: none}
+    every = ops.hub.app.state.hub.config.features
+    assert every.enabled(features.RECORDS_DECIDE)
+    _advance(ops, GRACE)
+    assert _sweep(ops, every) == 1  # on: the app's head is not reviewed - a case of one pull request, and its wake
+    assert _rows(ops, scene.task) == [("woken", None, scene.session, 1)]
+    [notice] = _notices(ops)
+    assert f"{APP}#2184 at head {HEAD_APP[:8]}: Review 1 missing, Review 2 missing." in notice["text"]
+    assert f"{BACKEND}#7026" not in notice["text"]
 
 
 def test_a_reconciliation_that_stopped_after_its_first_page_is_no_read_and_the_completed_one_is(ops: Ops) -> None:

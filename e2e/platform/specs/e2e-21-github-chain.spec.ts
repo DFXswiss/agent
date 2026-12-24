@@ -75,10 +75,9 @@ const REST_SEQUENCE = [
   'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'POST /repos/{owner}/{repo}/git/refs',
-  // commit: pre-check (access, parent, parent tree), executor (blob, tree, commit)
+  // commit: pre-check (access, parent, the parent commit's tree in one listing, ADR-2032), executor (blob, tree, commit)
   'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
-  'GET /repos/{owner}/{repo}/git/commits/{sha}',
   'GET /repos/{owner}/{repo}/git/trees/{tree}',
   'POST /repos/{owner}/{repo}/git/blobs',
   'POST /repos/{owner}/{repo}/git/trees',

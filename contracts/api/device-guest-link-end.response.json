@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-guest-link-end.response.json",
+  "title": "POST /v1/device/guest-links/end response",
+  "description": "ML-06, first part: how many live links of the VM ended (0 for a VM without one, also on a repeat); the rows stay",
+  "type": "object",
+  "properties": {
+    "ended": {
+      "$ref": "../common.json#/$defs/count"
+    }
+  },
+  "required": [
+    "ended"
+  ],
+  "additionalProperties": false
+}

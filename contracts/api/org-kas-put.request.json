@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-kas-put.request.json",
+  "title": "PUT /v1/orgs/{org}/kas request",
+  "description": "Store or replace the organization's KAS login (ADR-418 as amended on 2026-12-23), by an active admin: the record of kind kas with the organization as owner, the caller (its identity or its own-identity agent) as author, sealed under the organization's current credential key epoch (else 409 epoch_stale; an organization without a key gets one from POST /v1/orgs/{org}/credentials/rotate with no record first) with version expected_version + 1; expected_version 0 creates it, 409 version_conflict with detail.expected otherwise. A repeat of the stored bytes is answered with the stored version. An admin's agent paired to a platform session (the hosted orchestrator's or a session's agent) gets 403 forbidden with reason human_only after the 404 rule: the KAS login never reaches a session (the owner's order of 2026-12-23).",
+  "type": "object",
+  "properties": {
+    "record": {
+      "$ref": "../common.json#/$defs/credential_record_kas"
+    },
+    "expected_version": {
+      "$ref": "../common.json#/$defs/count"
+    }
+  },
+  "required": [
+    "record",
+    "expected_version"
+  ],
+  "additionalProperties": false
+}

@@ -206,9 +206,11 @@ def test_the_incident_text_comes_whole_in_readable_parts(store_dsn: str) -> None
             text, answers = await read_all(env, "github.get_pull_request", FULL_PULL)
             assert text == LONG_TEXT
             assert all(answer["truncated"] is False for answer in answers)
-            # a continuation reads the pull request once: no files, comments, patches or second read for mergeable
+            # every answer reads the pull request once, also while `mergeable` is null; a continuation reads no files,
+            # comments or patches
             assert all(answer["files"] == [] and answer["comments"] == [] for answer in answers[1:])
-            first = ["GET /repos/o/app/pulls/2171"] * 3 + ["GET /repos/o/app/pulls/2171/files"]
+            assert answers[0]["mergeable"] is None
+            first = ["GET /repos/o/app/pulls/2171", "GET /repos/o/app/pulls/2171/files"]
             first.append("GET /repos/o/app/issues/2171/comments")
             assert budget.paths == [*first, *["GET /repos/o/app/pulls/2171"] * (len(answers) - 1)]
             assert budget.unauthenticated == 0
