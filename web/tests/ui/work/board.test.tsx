@@ -651,6 +651,62 @@ describe('the full list of a column and the list of the lanes', () => {
     await waitFor(() => expect(screen.getAllByTestId('board.lanes.item')).toHaveLength(1));
     expect(screen.getByTestId('board.lanes.page.intro')).toContainElement(screen.getByTestId('board.filters.refused'));
   });
+
+  it('opened directly with quick filters, reads both lists only once the filters are read, and only with them', async () => {
+    const w = await boardWorld();
+    w.swimlane = 'urgency';
+    const tree = JSON.stringify({ where: { field: 'status', op: '=', value: 'todo' } });
+    const filtered = (target: string) => new URLSearchParams(target.split('?')[1]).get('query') === tree;
+    w.t.client.on(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`, (_body, target) => ({
+      tasks: filtered(target) ? [w.rows[A]] : [w.rows[A], w.rows[B]],
+      readers: [],
+      next_cursor: null,
+      total: filtered(target) ? 1 : 2,
+    }));
+    w.t.client.on(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/lanes`, (_body, target) => ({
+      lanes: filtered(target)
+        ? [{ key: 'high', count: 1 }]
+        : [
+            { key: 'high', count: 2 },
+            { key: 'none', count: 1 },
+          ],
+      next_cursor: null,
+      total: filtered(target) ? 1 : 2,
+    }));
+    // the read of the boards' profiles waits until the test answers it; the profile arrives with its answer
+    const profile = sealed(w.t.org, 200, BOARD_KIND, BOARD, {
+      name: 'Delivery',
+      quick_filters: [{ id: F1, name: 'Still to do', query: 'status = todo', pinned: true }],
+    });
+    const open = async (rest: string, list: string) => {
+      const answer = held<unknown>();
+      w.t.client.on(`GET /v1/scopes/${w.t.org}/events`, (_body, target) =>
+        target.includes(BOARD_KIND) ? answer.promise : { events: [], next_before: null, head: 0 },
+      );
+      const router = mountBoard(w.t, rest);
+      await waitFor(() =>
+        expect(w.t.client.of(`GET /v1/orgs/${w.t.org}/topics/${TOPIC}/boards`).length).toBeGreaterThan(0),
+      );
+      await act(async () => {
+        putSealed(w.t.store, w.t.org, [profile]);
+        answer.resolve({ events: [], next_before: null, head: 0 });
+      });
+      await waitFor(() => expect(w.t.client.of(list).length).toBeGreaterThan(0));
+      return router;
+    };
+    const CARDS = `GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`;
+    const first = await open(`/columns/${TODO}?qf=${F1}`, CARDS);
+    await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(1));
+    expect(screen.getAllByTestId('board.page.item').map((item) => item.dataset.task)).toEqual([A]);
+    expect(w.t.client.of(CARDS).every((call) => filtered(call.target))).toBe(true);
+    first.dispose();
+    cleanup();
+    const LANES = `GET /v1/orgs/${w.t.org}/boards/${BOARD}/lanes`;
+    await open(`/lanes?qf=${F1}`, LANES);
+    await waitFor(() => expect(screen.getAllByTestId('board.lanes.item')).toHaveLength(1));
+    expect(screen.getByTestId('board.lanes.count')).toHaveTextContent(/^1 card$/);
+    expect(w.t.client.of(LANES).every((call) => filtered(call.target))).toBe(true);
+  });
 });
 
 describe('with the switch off', () => {
