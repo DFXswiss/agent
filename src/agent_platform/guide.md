@@ -2704,7 +2704,8 @@ user holds, `subscriptions org-rotate` answers `org_key_missing` (before: `epoch
 `transfer --back` name such a subscription `org_key_missing` (before: `epoch_stale` or `author_not_writer`); and the
 `next` of `not_in_session` names the KAS commands a session refuses.
 With the switch off, `credentials set-kas` and `subscriptions mailbox --from-kas` read the switch after checking their
-arguments (`set-kas` checks the login and password first, so an invalid one sends no request, as before), so a failure
+arguments (`set-kas` checks the login and password first, so for an invalid one it sends no switch or credential
+request, as before; the account preparation of every writing command runs as before), so a failure
 of that read is their answer (before: the failure of their next call to the hub); `subscriptions
 org-rotate` names the organization only in `org_key_missing` and `not_in_session`; `credentials list` reads the switch
 only when it lists your user's own KAS login and keeps its answer of before when that read fails; and `subscriptions

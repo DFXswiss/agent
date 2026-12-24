@@ -1336,7 +1336,9 @@ def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_befor
     hub.features = {}
     alice = person(hub, "alice")
     assert _failure(lambda: orgkas.store(cast(Any, alice), _args(login="NOT-A-LOGIN"), SECRET)) == DEV_KAS_ARGUMENT
-    assert hub.calls == []  # an invalid login sends no request, the switch's read included, as before
+    # the handler sends no switch or credential request for an invalid login, as before (the account preparation of a
+    # writing command, `upkeep.around`, runs before the handler in production as it did; this calls the handler)
+    assert hub.calls == []
     assert _failure(lambda: kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))) == DEV_KAS_MISSING
     both = SimpleNamespace(id=uuid7(), all_missing=True, dry_run=False, wait=0, device=None, org=None)
     assert _failure(lambda: kas_mailbox.from_kas(cast(Any, alice), both, cast(Any, None))) == DEV_KAS_TARGET
@@ -1433,8 +1435,8 @@ def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_befor
     listed: list[Json] = [{"kind": "kas", "status": "verified", "login": KAS_LOGIN}]
     orgkas.mark_own(cast(Any, alice), listed)
     assert listed == [{"kind": "kas", "status": "verified", "login": KAS_LOGIN}]
-    # `credentials set-kas`: an invalid login is checked before any call, as before, so the switch is not even read;
-    # a valid one answers the failure of that read (the declared exception of ORG-KAS.md)
+    # `credentials set-kas`: the handler checks an invalid login before its first call, as before, so it reads no
+    # switch; a valid one answers the failure of that read (the declared exception of ORG-KAS.md)
     asked.clear()
     assert _failure(lambda: orgkas.store(cast(Any, alice), _args(login="NOT-A-LOGIN"), SECRET)) == DEV_KAS_ARGUMENT
     assert asked == []
@@ -1442,6 +1444,42 @@ def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_befor
     assert asked == ["/v1/config"]
     # `subscriptions mailbox --from-kas`: its own checks of the arguments still come first
     assert _failure(lambda: kas_mailbox.from_kas(cast(Any, alice), both, cast(Any, None))) == DEV_KAS_TARGET
+
+
+@pytest.mark.parametrize(
+    "config",
+    [{"features": None}, {"features": ["org_kas"]}, {"features": {"org_kas": "true"}}, {"features": {"org_kas": 1}}],
+    ids=["features-null", "features-list", "org_kas-text", "org_kas-number"],
+)
+def test_a_malformed_switch_never_selects_the_users_own_path(
+    hub: Hub, kas_api: KasFake, monkeypatch: pytest.MonkeyPatch, config: Json
+) -> None:
+    """Only an absent `features`, an absent `org_kas` or `false` is off (`contracts/api/config.response.json`); a
+    present malformed value is `response_invalid` before any owner is chosen: `set-kas` writes no credential and
+    `--from-kas` reaches no provider, although the caller still holds a personal KAS login that would open."""
+    alice = person(hub, "alice")
+    _own_record(alice, PASSWORD)
+    own = hub.own[alice.user_id]
+    hub.calls.clear()
+    real = hub.call
+
+    def malformed(caller: Person, method: str, path: str, body: Any = None) -> Json:
+        if path == "/v1/config":
+            hub.calls.append((caller.label, method, path))
+            return dict(config)
+        return real(caller, method, path, body)
+
+    monkeypatch.setattr(hub, "call", malformed)
+    for run in (lambda: store(alice), lambda: kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))):
+        found = _failure(run)
+        assert (found["error"], found["reason"]) == ("hub_refused", "response_invalid")
+    assert hub.calls == [("alice", "GET", "/v1/config")] * 2  # nothing after the switch's read
+    assert (kas_api.calls, hub.own[alice.user_id], hub.org_record) == ([], own, None)
+    # absent and false stay off: the user's own login as before
+    offs: list[Json] = [{}, {"features": {}}, {"features": {"org_kas": False}}]
+    for off in offs:
+        config = off
+        assert orgkas.org_kas_on(cast(Any, alice)) is False
 
 
 def test_a_refusal_of_the_hub_names_its_reason() -> None:

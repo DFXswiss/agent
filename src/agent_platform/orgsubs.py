@@ -66,8 +66,9 @@ The changes of the answers of existing commands whatever the switch `org_kas` sa
    read the switch without a call to the hub in the refusal's path.
 3. With the switch off, `credentials set-kas` and `subscriptions mailbox --from-kas` read the switch (`GET /v1/config`)
    after their own checks of the arguments - `set-kas` checks its login and password first (`orgkas._check_login`), so
-   an invalid one is `invalid_argument` `kas` and sends no request, as before: a failure of that read is answered where
-   before their next call to the hub failed.
+   for an invalid one it answers `invalid_argument` `kas` without a switch or credential request, as before (the
+   account preparation of every writing command, `upkeep.around`, runs as before): a failure of that read is answered
+   where before their next call to the hub failed.
    `credentials list` keeps its answer when it fails (`orgkas.mark_own`), and `subscriptions mailbox --org` without
    `--from-kas` is `invalid_argument` `kas_org_option` (before, the parser refused the unknown option).
 

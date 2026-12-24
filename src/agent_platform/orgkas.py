@@ -2,7 +2,8 @@
 
 The KAS login of the mail provider belongs to the organization, not to a person: an organization holds one `kas`
 record sealed under its credential key, which every active admin reads (and the admins' agents, ADR-1892). While the
-hub's switch `org_kas` is on (`features.org_kas` of `GET /v1/config`; a hub without the field counts as off), the
+hub's switch `org_kas` is on (`features.org_kas` of `GET /v1/config`; a hub without the field counts as off, a
+malformed field is `response_invalid` before any owner is chosen, `org_kas_on`), the
 commands below address that record; while it is off, `credentials set-kas` stores the user's own record exactly as
 before, and the other commands and `set-kas --org` answer `hub_refused` with `org_kas_off`. Whatever the switch says,
 the subscription commands name an organization's record under an epoch above every one the caller holds
@@ -114,9 +115,22 @@ def move_next(org: str | None) -> str:
 
 
 def org_kas_on(account: Account) -> bool:
-    """Whether the hub has the switch `org_kas` on (`features.org_kas` of its signed `GET /v1/config`)."""
-    features = account.call("GET", "/v1/config").get("features")
-    return isinstance(features, dict) and features.get(FEATURE) is True
+    """Whether the hub has the switch `org_kas` on (`features.org_kas` of its signed `GET /v1/config`). Off only as the
+    contract allows it (`contracts/api/config.response.json`): `features` absent (a hub before the switches),
+    `org_kas` absent (a hub before the feature) or `false`. A present `features` that is no object, or an `org_kas`
+    that is no boolean, is `unverified` `response_invalid`: unlike the other switches of the tool (`work.enabled`),
+    this one chooses the owner - the organization or the user's own login - so a malformed answer must never select
+    the user's own path."""
+    answer = account.call("GET", "/v1/config")
+    if "features" not in answer:
+        return False
+    features = answer["features"]
+    if not isinstance(features, dict):
+        raise unverified("response_invalid")
+    value = features.get(FEATURE, False)
+    if not isinstance(value, bool):
+        raise unverified("response_invalid")
+    return value
 
 
 def require_on(account: Account) -> None:
@@ -278,9 +292,10 @@ def _store(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _check_login(args: Any, password: str) -> None:
-    """The login and the password of `store`, checked before any call to the hub, as the command did before the switch
-    (`creds.set_kas`): an invalid one is `invalid_argument` `kas` and sends no request, the switch's read included;
-    with `--org` it names that organization (`for_org`)."""
+    """The login and the password of `store`, checked before the handler's first call to the hub, as the command did
+    before the switch (`creds.set_kas`): an invalid one is `invalid_argument` `kas` without a switch or credential
+    request; the account preparation of every writing command (`commands.with_account`, `upkeep.around`) runs before
+    the handler as before. With `--org` it names that organization (`for_org`)."""
     probe = {"login": args.login.strip(), "password": password.removesuffix("\n")}
     invalid = not valid_kas(probe)
     probe.clear()
