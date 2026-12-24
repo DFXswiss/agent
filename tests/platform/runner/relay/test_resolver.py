@@ -19,6 +19,8 @@ from agent_runner.model import operator, orders
 from agent_runner.relay import book as books
 from agent_runner.relay import families, resolver
 
+from ..credentials.subscription_kit import without_program_records
+
 OWNER = "01a269d0-0000-7000-8000-000000000006"
 ORG = "01a269d0-0000-7000-8000-000000000007"
 RECORD = "01a269d0-0000-7000-8000-00000000000a"
@@ -262,6 +264,7 @@ def org_header(monkeypatch: pytest.MonkeyPatch, outcome: tuple[str, dict[str, An
         yield {"id": record_id}, body
 
     monkeypatch.setattr(cache, "opened_header", fake)
+    without_program_records(monkeypatch)
     return asked
 
 

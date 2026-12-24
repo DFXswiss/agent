@@ -264,8 +264,7 @@ opens each of them (ADR-1882, "One organization holds several subscriptions of t
 keeps one per organization, the primary one, so the hub judges and orders a further record only for a session on a
 device that announced this (`agent_hub.models.access.org_program_steps`), counts one for a view or a reviewer only
 while a device of the organization did (`agent_hub.subscriptions.shared.takes_further`), and places a reviewer that
-needs one only there (`agent_hub.operations.placement.device_for`). No runner announces it yet: the runner's part of
-ADR-1882 does."""
+needs one only there (`agent_hub.operations.placement.device_for`)."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
@@ -330,7 +329,11 @@ names them).
 
 Since `wait.self_pull` (ADR-1191) `agent_runner.sync.ws.FEATURES` holds 37, so the largest valid announcement is 53
 tokens and 56 still leaves room for three; the token sorts last, so a hub of 52 cuts only it and a hub of 48 cuts it and
-the same four as before - neither reads it."""
+the same four as before - neither reads it.
+
+Since `model.program_records` (ADR-1882) `agent_runner.sync.ws.FEATURES` holds 38, so the largest valid announcement is
+54 tokens and 56 still leaves room for two; a hub of 52 cuts the last two sorted tokens and a hub of 48 the last six
+(`test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole` names them)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

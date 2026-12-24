@@ -115,7 +115,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, program_records
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, credential_not_taken
 from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, relay, revocation
@@ -1245,13 +1245,15 @@ async def _holds(env: SessionEnv, session: LocalSession, owner: str) -> bool:
     return found == owner
 
 
-async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
+async def on_purge(context: Any, owner: str, credential_kind: str, record: str | None = None) -> None:
     """Listener of the credential cache: a deleted credential is withdrawn from the sessions of its family whose
     gateway holds it (`_holds` on `holding`: the owner's own record, or an organization's record of a further family -
     a deleted `openai_subscription` from the second program's sessions on `subscription`, never from the first
     program's). A
     member's session on the organization's record keeps it when the member deletes an own login, and a purge of the
-    organization's record withdraws it from the sessions that hold it, whatever their owner.
+    organization's record withdraws it from the sessions that hold it, whatever their owner. `record`: the ID of the
+    purged record; a session whose gateway holds another record of the same owner that this device still caches keeps it
+    (an organization holds several records of the second program, ADR-1882 as amended on 2026-12-24, `_other_held`).
 
     Each session is decided under its own lock (`_purge_one`): a renewal that switches the gateway between the owner's
     own record and the organization's one - or a subagent's access between its kinds - runs to its end first, so a
@@ -1264,8 +1266,8 @@ async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
     and decides it the same way, so no purge is lost and no two renewals wait for each other.
 
     Each session's decision stands alone: one that fails (a store error) is kept as that session's obligation
-    (`Provisions.purges`, bound to no record) and the next session is still decided or left to its task; a list of the
-    sessions that fails is kept for every session (`ANY_SESSION`). The next `refresh_all` decides them under each
+    (`Provisions.purges`, bound to the purged record) and the next session is still decided or left to its task; a list
+    of the sessions that fails is kept for every session (`ANY_SESSION`). The next `refresh_all` decides them under each
     session's lock (Review 2 of #2375 at f77e22bd, finding 1)."""
     found = provision.family_of_kind(credential_kind)
     service = running_service(context)
@@ -1274,13 +1276,13 @@ async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
     try:
         sessions = await live_sessions(service.env, set(service.tasks))
     except Exception as exc:
-        _kept(service.env, ANY_SESSION, (owner, *found, None), exc)
+        _kept(service.env, ANY_SESSION, (owner, *found, record), exc)
         return
     for session in sessions:
         try:
-            await _purge_listed(context, service.env, session, owner, found)
+            await _purge_listed(context, service.env, session, owner, found, record)
         except Exception as exc:
-            _kept(service.env, session.id, (owner, *found, None), exc)
+            _kept(service.env, session.id, (owner, *found, record), exc)
 
 
 ANY_SESSION = "*"
@@ -1296,7 +1298,7 @@ def _kept(env: SessionEnv, session_id: str, purge: tuple[str, str, str, str | No
 
 
 async def _purge_listed(
-    context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str]
+    context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str], record: str | None
 ) -> None:
     """One listed session of `on_purge`: passed by when its gateway cannot hold a credential of `owner` and no renewal
     of it runs, left to a task of its own (`_later`) when the listener holds another session's lock, else decided
@@ -1306,17 +1308,25 @@ async def _purge_listed(
     if not own and not held.lock(session.id).locked() and not await _holds(env, session, owner):
         return
     if inside and not own:
-        _later(context, env, session, owner, found)
+        _later(context, env, session, owner, found, record)
         return
-    await _purge_one(context, env, session, owner, found)
+    await _purge_one(context, env, session, owner, found, record=record)
 
 
-def _later(context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str]) -> None:
+def _later(
+    context: Any,
+    env: SessionEnv,
+    session: LocalSession,
+    owner: str,
+    found: tuple[str, str],
+    purged: str | None = None,
+) -> None:
     """The purge of `session`, left by a listener that holds another session's lock, to a task of its own - started
     in a fresh context, so it does not inherit the listener's held locks (`_HELD`) and takes `session`'s lock itself.
     A task that fails before it decided the session (a store error, for example) leaves the purge as an obligation of
     the session (`Provisions.purges`): the cache deleted the record already and calls no listener for it again, so the
     next `refresh_all` decides it under the session's lock (`retry_purges`, Review 2 of #2266, finding 9). The purge is
+    bound to the purged record (`purged`), whatever is delivered meanwhile. Without its ID it is
     bound to the record the installed stamp names when the listener leaves it (`Stamp.record`), so another record of
     the same owner, family and kind delivered before the decision is kept (Review 2 of #2375, finding 2). While the
     session's lock is held - a renewal, reprovisioning or resume of it may be delivering another record, whose stamp
@@ -1324,7 +1334,9 @@ def _later(context: Any, env: SessionEnv, session: LocalSession, owner: str, fou
     and decided on the holder alone (Review 2 of #2375 at 89988fd5, finding 1)."""
     held = provisions(context)
     stamp = held.stamps.get(session.id)
-    record = None if stamp is None or held.lock(session.id).locked() else stamp.record
+    record = purged
+    if record is None and stamp is not None and not held.lock(session.id).locked():
+        record = stamp.record
     loop = asyncio.get_running_loop()
     decided = _purge_one(context, env, session, owner, found, record=record)
     task = loop.create_task(decided, context=contextvars.Context())
@@ -1366,9 +1378,10 @@ async def _purge_one(
     now: the session's row is read again under the lock (`_current`: a resume that moved it to another VM may have
     ended meanwhile), the holder and the access kinds from the provisioning installed at this moment (`holding`,
     `Stamp.access`; without a stamp the holder and kind the session's row keeps, `_kinds_now`), the family after them,
-    and the withdrawal names the purged kind. A purge bound to a record (`record`, `_later`) keeps a stamp of another
-    record. A binding to the pool (`operator.bound`) never keeps the session: an order writes it before its delivery,
-    so only the installed holder decides - a matching or an unknown one withdraws. The session counts as withdrawn only
+    and the withdrawal names the purged kind. A purge bound to a record (`record`) keeps a session that holds another
+    record this device still caches (`_other_held`). A binding to the pool (`operator.bound`) never keeps the session:
+    an order writes it before its delivery, so only the installed holder decides - a matching or an unknown one
+    withdraws. The session counts as withdrawn only
     once the withdrawal ended: one that fails leaves it to a retry and to the renewal (Review 2 of #2375, finding 1)."""
     family, kind = found
     held = provisions(context)
@@ -1376,13 +1389,29 @@ async def _purge_one(
         current = await _current(env, session)
         if current is None or session.id in held.withdrawn or not await _holds(env, current, owner):
             return
-        stamp = held.stamps.get(session.id)
-        if record is not None and stamp is not None and stamp.record not in (None, record):
-            return  # another record of the same owner was delivered after the purge
+        if record is not None and await _other_held(env, current, owner, found, record):
+            return
         if kind not in await _kinds_now(env, current) or await family_of_session(env, current) != family:
             return
         now = current if current.model_access == kind else replace(current, model_access=kind)
         await _withdraw_marked(env, now, "credential_deleted")
+
+
+async def _other_held(
+    env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str], record: str
+) -> bool:
+    """The gateway of `session` holds another record of `owner` than the purged `record`, by its installed stamp or -
+    after a restart of the daemon - by the holder its row keeps, and this device still caches that one. A holder that
+    names no record counts as the purged one."""
+    stamp = provisions(env.context).stamps.get(session.id)
+    other = stamp.record if stamp is not None else access.record_held(await access.held(env, session.id))
+    return other not in (None, record) and await _cached_record(env, owner, found, str(other))
+
+
+async def _cached_record(env: SessionEnv, owner: str, found: tuple[str, str], record: str) -> bool:
+    """This device caches the record `record` of `owner` and the family and access kind `found`."""
+    async with store_session(env.db) as conn:
+        return await program_records.held(conn, owner, provision.credential_kind(*found), record)
 
 
 async def _kinds_now(env: SessionEnv, session: LocalSession) -> frozenset[str]:
@@ -1406,8 +1435,8 @@ def subscribe(context: Any) -> None:
     if found.subscribed:
         return
 
-    async def listener(owner: str, credential_kind: str) -> None:
-        await on_purge(context, owner, credential_kind)
+    async def listener(owner: str, credential_kind: str, record: str | None) -> None:
+        await on_purge(context, owner, credential_kind, record)
 
     cache.subscribe(context, listener)
     found.subscribed = True

@@ -1283,6 +1283,15 @@ def _purge_world(
     monkeypatch.setattr(gateways, "family_of_session", family)
     monkeypatch.setattr(operator, "bound", binding)
     monkeypatch.setattr(gateways, "_withdraw", withdraw)
+
+    # without a store every record but a purged one counts as cached (`context.gone`: records this device no longer
+    # caches)
+    context.gone = set()
+
+    async def cached_record(_env: Any, _owner: str, _found: tuple[str, str], record: str) -> bool:
+        return record not in context.gone
+
+    monkeypatch.setattr(gateways, "_cached_record", cached_record)
     return context, done
 
 
@@ -1296,6 +1305,35 @@ def test_a_purge_withdraws_the_record_the_gateway_holds_not_the_sessions_owner(m
     asyncio.run(gateways.on_purge(context, OWNER, "openai_subscription"))
     assert done == []
     asyncio.run(gateways.on_purge(context, org, "openai_subscription"))
+    assert done == [("s1", "credential_deleted")]
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_purge_of_one_record_leaves_the_sessions_of_another_alone(
+    monkeypatch: pytest.MonkeyPatch, restarted: bool
+) -> None:
+    """ADR-1882 as amended on 2026-12-24: an organization holds several records of the second program. A purge names the
+    record it deleted, so a session whose gateway holds another one of the organization keeps it - by its stamp, or
+    after a restart of the daemon (`restarted`) by the holder its row keeps -, unless this device caches that one no
+    more; a purge of the held record withdraws exactly the sessions that hold it."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    org = desired().org_id
+    stamp = access.Stamp(access="subscription", owner_id=org, version=5, record="record-a")
+
+    def world() -> tuple[Any, list[tuple[str, str]]]:
+        context, done = _purge_world(monkeypatch, None if restarted else stamp)
+        context.held["s1"], context.held_kind["s1"] = access.holder_of(stamp), "subscription"
+        return context, done
+
+    context, done = world()
+    asyncio.run(gateways.on_purge(context, org, "openai_subscription", "record-b"))
+    assert done == []
+    asyncio.run(gateways.on_purge(context, org, "openai_subscription", "record-a"))
+    assert done == [("s1", "credential_deleted")]
+    context, done = world()
+    context.gone.add("record-a")  # its own purge was missed: the session holds no cached record of the organization
+    asyncio.run(gateways.on_purge(context, org, "openai_subscription", "record-b"))
     assert done == [("s1", "credential_deleted")]
 
 

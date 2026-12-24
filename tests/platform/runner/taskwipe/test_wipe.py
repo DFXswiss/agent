@@ -243,6 +243,7 @@ NOT_PER_TASK = {
     "subscription_renewal": "renewed subscription tokens owed to the hub",
     # 20261214101500_credential_renewal (#1070): keyed by the owner and the record kind, no session or task
     "credential_renewal": "an owner's renewed program login owed to the hub, like subscription_renewal",
+    "program_renewal": "a renewed login of the second program owed to the hub, like subscription_renewal",
     # 20261216230556_central_kept: only a central executor writes them, for sessions of other devices
     "central_kept_copy": "a central executor's sealed copy of a result for a session on another device; gone 30"
     " minutes after the hub ended its operation (`central.operations.KEEP_S`)",
