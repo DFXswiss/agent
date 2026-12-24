@@ -396,6 +396,11 @@ Operation types and parameter examples:
 - `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
   `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request).
+<!-- switch: hub_self_merge -->
+  Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the
+  sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone; run Review 2 for that
+  head all the same.
+<!-- switch end -->
 <!-- switch: records_decide -->
   Where records decide (section "Where records decide", case (a)), the Review 1 record and a Review 2 record without
   an open merge blocker at exactly the current head take the place of the two comments in the next sentence.
@@ -848,10 +853,11 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
   does.
   That holds on the newest head of `staging` as well: no release needs a heavy run on its head (ADR-2559 of
   DFXswiss/agent).
-  Its releases need results of the heavy tests that are at most 72 hours old: a person orders the workflow
+  Its releases need results of the heavy tests that are younger than 72 hours: a person orders the workflow
   `heavy-results.yml`, which runs them on a commit of `develop` and opens the pull request with the results.
-  Never edit a result value in `docs/platform/test-results.csv` yourself, also when your change adds, renames or
-  removes a heavy test.
+  Never write a result value in `docs/platform/test-results.csv` by hand or estimate one, also when your change adds,
+  renames or removes a heavy test; single rows enter it only with `scripts/last_test_results.py` from the reports of
+  a real run.
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
 <!-- switch: records_decide -->
@@ -1435,6 +1441,7 @@ A task may have working modes: ways of working a person chose for it (for exampl
 Orchestrator", "mit Merge-Spur").
 None is on unless a person chose it; without a mode you work as these rules say.
 While the switch `coordinator_default` is on (`src/agent_hub/features.json`), a new task may start with `coordinator` preselected for the person who creates it, who may decline it: what that person sends is that person's choice.
+While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` on for a task with an open pull request in a core repository; a person may switch it off.
 The context
 of this session names the modes that are on ("Working modes of this task: …"); follow the section "Working mode:
 <name>" below for each of them.
@@ -1476,6 +1483,12 @@ A person chose that the platform merges the pull requests of this task by itself
 Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode ("merge by default"; a pull request a person set `off` stays out).
 Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) it merges only a pull request whose head is in a class that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that stays off on staging and production -, whatever the pull request's setting or the mode say; the platform reads the class itself (ADR-1316 P5).
 A pull request a person's merge order covers (ADR-1433) needs no class: the platform merges it on the same conditions.
+<!-- switch: hub_self_merge -->
+Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class: the hub merges every finished one by itself and at once, nothing waits `not_eligible`, and nobody asks it to.
+The hub also takes a finished draft out of draft once both reviews are recorded at its head and no session of a task works on it any more, so end your turn when your work is done; a new commit starts the conditions anew.
+Into `develop` of DFXswiss/agent the hub merges on a clean Review 1 and green checks alone, also while your session still works: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
+When such a pull request must stay open, ask a person with `human.question` and the reason `missing_access` to set its auto-merge to `off` (`agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`, or on the task's page): no operation of a session does it.
+<!-- switch end -->
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
 <!-- switch: !records_decide -->
 The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block, and a wrong class is a review defect; the platform checks only mechanical facts.
@@ -1543,13 +1556,14 @@ finds something new.
 
 ## Working mode: coordinator
 
-A person chose that the platform runs the pull-request process of this task (ADR-1417): the hub decides every step -
+A person, or the hub for a task with an open pull request in a core repository, chose that the platform runs the
+pull-request process of this task (ADR-1417): the hub decides every step -
 the reviews, the CI, the conflicts, the closing comment and Ready - and you write the code.
 
 1. Open the draft pull request as section "A task that changes a repository" says and do the work of the instruction.
    Then end your turn; never start the reviews, wait for checks or decide what comes next yourself.
 2. The platform then gives you one job at a time as a prompt of the platform (not a person) that starts with
-   `Platform job` and names the pull request, the head and the job's steps: start a review run, fix review findings,
+   `Platform job` and names the pull request, the head and the job's steps: run the quick checks, start a review run, fix review findings,
    re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or ask the person (the job
    names the reason).
    The light checks of your head start after a Review 1 without a defect, and you start none yourself (ADR-1478 as

@@ -570,6 +570,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.named",
+      "group": "pr"
+    },
+    {
       "action": "pr.same",
       "group": "pr"
     },
@@ -2370,6 +2374,26 @@
       "group": "read"
     },
     {
+      "action": "read.org.sprint.burndown",
+      "group": "read"
+    },
+    {
+      "action": "read.org.sprint.burnup",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board.velocity",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.cumulative_flow",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.created_resolved",
+      "group": "read"
+    },
+    {
       "action": "rule.put",
       "group": "settings"
     },
@@ -2459,6 +2483,10 @@
     },
     {
       "action": "read.org.pull_todos",
+      "group": "read"
+    },
+    {
+      "action": "read.org.deploy_attention",
       "group": "read"
     }
   ]

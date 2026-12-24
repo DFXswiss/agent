@@ -1103,6 +1103,7 @@ With no defects the only sentence under each title is `No defects.` / `Keine Mä
 `Nothing in this review blocks the merge.` and `Nichts aus diesem Review blockiert den Merge.` are not that text, including inside the details.
 Defects that do not block the merge use one sentence, `There are defects that do not block the merge.` / `Es gibt Mängel, die den Merge nicht blockieren.`, with `blocks_merge` false and `defects` an integer >= 1.
 Where [ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) applies, such defects still keep the pull request from merging: a merge needs a Review 2 of the merged head with `defects` 0; the sentence and `blocks_merge` keep their meaning for Draft and Ready only.
+The exception for `develop` of `DFXswiss/agent` is named in [Review records](a38.md#review-records), "Ready and the merge".
 Defects that must be fixed use one sentence, `There are defects that must be fixed.` / `Es gibt Mängel, die behoben werden müssen.`,
 with `blocks_merge` true and `defects` an integer >= 1.
 `blocks_merge` is a JSON boolean on schema `a38-review/v2` and only on the second run.

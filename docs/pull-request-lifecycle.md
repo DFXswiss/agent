@@ -106,7 +106,8 @@ The one exception is the platform's own Review 1: when it posts a defect-free Re
 So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
 Once the light checks of the head passed, the guard marks the draft ready, and leaving draft starts nothing.
 The hub's Ready step of auto-merge comes earlier ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14): a draft whose head is in a class of auto-merge (ADR-1276) with both reviews clean on its head and no red check is marked ready by the hub so that its light checks can run, and the hub merges it only once they passed.
-A draft whose head is in no class waits `not_eligible`: the authoring session marks it ready itself once both reviews name its head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)), its light checks start as above, and it asks the hub to merge it (`github.merge`) when its instructions ask for the merge.
+While the hub merges every finished pull request by itself, a draft needs no class for that ([The hub merges by itself](#the-hub-merges-by-itself)).
+Otherwise a draft whose head is in no class waits `not_eligible`: the authoring session marks it ready itself once both reviews name its head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)), its light checks start as above, and it asks the hub to merge it (`github.merge`) when its instructions ask for the merge.
 A draft-only, no-merge or Ready-only order asks for no merge.
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
@@ -209,6 +210,7 @@ Do not instruct merging through red statuses.
 
 Stay draft until Ready for review is earned for the current head.
 Checks and the local CI report stay bound to that exact clean signed final head.
+Leaving draft for a merge into `develop` of `DFXswiss/agent` before Review 2 follows the [amendment of 2026-12-24 of ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) instead of the Review 2 condition of this section.
 The review follows item 4:
 
 1. Full applicable tests for that head (repository rules and, when adopted, the complete A38 policy run and local verification), started only after the defect-free Review 1 comment of that head (the first-run comment of item 4; [Full suite after Review 1](a38.md#full-suite-after-review-1)).
@@ -360,6 +362,33 @@ release pull request (`develop` -> `staging`, `staging` -> `main`), every pull r
 request that changes a protected path of ADR-695 §4, this document included.
 The platform's merge is verified like a
 person's: the pull request is completed once GitHub reports it merged.
+
+### The hub merges by itself
+
+While the hub's switch `hub_self_merge` is on, merging a finished pull request into an allowed base (`develop`) is the hub's work alone, and nobody asks it to ([KONZEPT E-60](platform/KONZEPT.md#e-60), supplement of 2026-12-24).
+While it is off, the rules above hold as written.
+
+- **Every finished pull request.**
+  No class of ADR-1276 is needed: the class stays in the facts and in the audit as information, and neither `not_eligible` nor a missing request holds a merge.
+  Every other condition of "Finished" above holds unchanged, on exactly the current head.
+- **At once.**
+  The pass of the hub's reader that sees the last condition fulfilled decides the pull request and hands it to the merge executor; a sweep every few seconds only catches what no such pass brings, for example the end of a freeze.
+- **A draft is finished when nobody works on it any more.**
+  "Draft" alone holds nothing: once Review 1 and Review 2 are recorded at the head without a merge blocker, the hub takes the draft out of draft itself.
+  It waits while a session of a task that works on the pull request is scheduled, starts or works, or while a prompt of such a task is not delivered yet.
+  A task works on a pull request when it created, adopted, pushed, rebased or resolved it, asked for it, or when the title names it; a task that only read or reviewed it does not count.
+  A new commit starts the conditions anew, since both reviews name exactly one head.
+- **Into `develop` of DFXswiss/agent, Review 2 follows the merge** ([ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), amendment of 2026-12-24).
+  Review 1 without a merge blocker and green checks at the head are enough; neither a missing Review 2 nor one with a merge blocker holds the merge.
+  The clean Review 1 says that the work is finished, so a session that still works holds nothing there; the hub takes the draft out of draft once its checks passed.
+  Review 2 stays mandatory for the same head, and its findings are repaired in one follow-up pull request.
+- **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
+  A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.
+- **No merge ends in silence.**
+  A refused or failed merge is told to the pull request's task with its reason, and the hub tries again on the next change that can fulfil the condition.
+
+It lifts nothing for a release pull request, a pull request from a fork or one that changes a protected path of ADR-695 §4.
+A request with `github.merge` or `agent-platform pr merge` stays possible and changes nothing for a pull request the hub merges anyway.
 
 What the release pull request into `main` needs before its merge (its heavy suites or, in this repository, fresh results of the heavy tests, a release review and
 the Cloudflare security review) is the [A38 test and review protocol](a38.md#test-and-review-protocol)

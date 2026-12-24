@@ -12,8 +12,8 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 - Summary: Heavy tests run only when a person orders them, on a commit of `develop`, and their results are entered in `docs/platform/test-results.csv`.
   Both release pull requests need every heavy test in that file to have passed within the last 72 hours; the heavy results check only reads the file and starts no test.
   Into `staging` a person starts the check by hand; into `main` the release gate makes it by itself.
-  A green check needs runs younger than 60 hours, so the 72 hours still hold at the merge.
-  Without an order nothing runs, and after 60 hours no release passes.
+  The limit is exactly 72 hours at the moment of judging, without a reserve; point 14 names the gap that remains until the merge.
+  Without an order nothing runs, and after 72 hours no release passes.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -33,7 +33,7 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
    No release needs one on its head either, so nobody starts one by hand for the merge into `main`.
 2. A person orders a run with `gh workflow run heavy-results.yml`, or asks an agent task to start it.
    The workflow runs every heavy suite on one commit of `develop` and enters the results.
-   Without an order nothing runs, and 60 hours after the last good results no release passes; that is wanted.
+   Without an order nothing runs, and 72 hours after the last good results no release passes; that is wanted.
 
 ### One definition, one row per test
 
@@ -44,25 +44,25 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 6. A test no suite can run is listed in the definition with its reason, and the report of the check shows it every time.
    Every other skipped test counts as not passed.
    A test that no workflow runs is listed there under `outside` with its reason; of its row only a failure counts, and the report names it too.
-7. Results enter the file only through `scripts/heavy_tests.py`, from the reports of a real run.
-   A failed test is entered as failed, and a test without a report without a result, never with an older pass.
-   The result pull request changes only that file and names the tested commit and the run; a person merges it.
-8. A feature pull request never edits a result value.
-   Its author does nothing for a new, renamed or removed heavy test: the next ordered run enters or prunes the row.
-   Until then a new or renamed heavy test locks the release.
+7. Results enter the file only through `scripts/last_test_results.py`, from the reports of a real run; nobody estimates a result or writes one by hand.
+   A failed test is entered as failed.
+   An ordered run writes the rows of every suite anew: a test without a report is entered without a result, never with an older pass.
+   Its result pull request changes only that file and names the tested commit and the run; a person merges it.
+8. Results may also be handed in piece by piece (owner's decision): a pull request into `develop` may enter single rows from the reports of real runs, through the same script, which merges them row by row, the newer run first.
+   What the script takes today: the reports of pytest, Vitest, Playwright and Go, for a test with cases together with the list of its cases.
+   A row `job::` it takes only from the complete list of jobs of one run of `heavy-results`; single job rows need a change of the script, which is later work.
+   The author of a feature pull request has to do nothing for a new, renamed or removed heavy test: the next ordered run enters or prunes the row.
+   Until its row is entered, a new or renamed heavy test locks the release.
 
 ### The heavy results check
 
 9. `scripts/heavy_results_check.py` reads the result file and the source of the tests at the exact head of the release pull request.
    It ends 0 (passed), 1 (not passed) or 2 (not judged), and only 0 is green.
-   It fails on a heavy test that failed, is missing, was skipped, lies in the future, or whose last run is 60 hours old or older: 72 hours less the margin of point 10.
-10. The 72 hours hold at the moment of the merge.
-    The check counts a run as too old 12 hours earlier (`margin_minutes` 720), so a green status needs every heavy test's last run younger than 60 hours; it names the time at which the 72 hours end.
-    So the usable window after an ordered run is 60 hours, not 72.
-    The reason: between two judgements only GitHub's schedule ends a green status, and GitHub starts far fewer runs than the cron line asks for.
-    Review 1 of #2559 measured it: a commit of `develop` was the tip for 479 minutes, about 32 scheduled runs were due and one run of the gate started; [ADR-1065](1065-a38-test-and-review-protocol.md) section 9 saw three runs in a day.
-    With a margin of 60 minutes such a gap lets a merge pass with results up to 79 hours old.
-    12 hours cover the measured gap with a reserve of half of it, and a test compares the margin with that gap and not with the cron line.
+   It fails on a heavy test that failed, is missing, was skipped, lies in the future, or whose last run is 72 hours old or older at the moment of judging.
+10. The limit is exactly 72 hours, for the moment of judging: every heavy test needs a pass whose run is younger than that (owner's decision).
+    There is no reserve before it, neither in the check nor in the gate, and a definition that names one is refused.
+    A green verdict names the time at which its oldest run gets 72 hours old; every judgement from then on is red.
+    What a late judgement leaves open is stated in point 14 and never shortens the limit.
 11. The status belongs to one commit, so a new head has none and needs a new check.
 12. The files of the head are read as data and nothing of the head runs.
     The script comes from the commit of the workflow file that judges, and `tests/platform/test_ci_start_rule.py` pins the scripts a control workflow runs.
@@ -71,9 +71,15 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 
 13. The check is the item `heavy results` of the existing `release gate`, in place of its items per heavy suite.
     The gate judges on the events it already had and on its schedule, so no workflow, no new status and no minute of the CI budget is added.
-14. A green gate turns to `failure` on the first judgement after the margin is reached; the schedule stays as the second line behind the margin.
-    What remains: a gap of the schedule longer than 12 hours, with no other event of the gate in it, would still leave a green status whose results are older than 72 hours.
-    The hub's merge executor does not close it: before a merge it reads the state of `release gate` on the head (kept for at most 10 minutes), and never the result file or the time a status names.
+14. A green gate turns to `failure` on the first judgement after the 72 hours ended.
+    The gate judges when the release pull request `staging` -> `main` is opened, reopened, edited, marked ready or gets a new head, on a comment with a release record, on a run of a light workflow on `staging` (not the first attempt of a push run), on a dispatch on `main` and on its schedule.
+    What remains: between two of these events nothing ends a green status, so it can outlive the 72 hours.
+    GitHub starts far fewer scheduled runs than the cron line asks for.
+    Review 1 of #2559 measured it: a commit of `develop` was the tip for 479 minutes, about 32 scheduled runs were due and one run of the gate started; [ADR-1065](1065-a38-test-and-review-protocol.md) section 9 saw three runs in a day.
+    After a gap as long as the measured one a merge can pass with results about 80 hours old, and after a longer one with older results; no upper bound is known.
+    The same gap holds for a green `heavy results check` of `develop` -> `staging`, which the same runs of the gate end (point 19).
+    The status names the time until which it is valid, so whoever merges compares it with the clock, and a dispatch of the gate on `main` judges at once.
+    The hub's merge executor does not close the gap: before a merge it reads the state of `release gate` on the head (kept for at most 10 minutes), and never the result file or the time a status names.
     It is closed for good when the executor judges the result file at the moment of the merge; that is later work of the hub, not part of this decision.
 15. The status `release gate` holds a merge on GitHub only once the ruleset of `main` requires it, as `docs/platform/runbooks/ci-rules/main.json` says, and today that ruleset does not ([ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md), [runbook](../runbooks/hub-only-merge-github-enforcement.md)).
     Until the owner applies that file, a person can merge `staging` -> `main` on GitHub past a red or pending gate, as happened with #2593, whose head had `release gate` pending.
@@ -88,7 +94,7 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 18. A person starts `gh workflow run platform-heavy-results-check.yml` on `develop`; no event starts it.
     The run posts the commit status `heavy results check` on the head of the release pull request, because GitHub does not evaluate the check run of a dispatched run for a required check ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)).
 19. The ruleset of `staging` requires that status once an administrator applied `docs/platform/runbooks/ci-rules/staging.json`.
-    The scheduled run of the release gate may only end a green one after its time; it never sets one green and never judges a head without one.
+    A judging run of the release gate may only end a green one after its time; it never sets one green and never judges a head without one.
 20. Accepted risk: `heavy results check` can be forged as `release gate` can, by any workflow of a branch with `statuses: write`, whose source is GitHub Actions as well.
     That includes `platform-heavy-results-check.yml` itself, started from a branch whose file lacks its first step.
     The gate ends a green status only by the time in its text, so a forged text that names a time far ahead is never ended.
@@ -97,6 +103,7 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 ### What has no heavy results check
 
 21. A pull request into `develop` has none, and no ruleset of `develop` requires one.
+    A missing, failed or old result turns no light check red either: the light checks test the logic of the check on small repositories of their own, and of the real result file only its form.
 22. This decision covers `DFXswiss/agent` only; the other core repositories keep [ADR-1065](1065-a38-test-and-review-protocol.md) as it is.
 23. For `DFXswiss/agent` the CI controller starts no heavy check, on no pull request and on no release.
     The rule of [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) stays in the controller's code, because it serves other repositories and acts only for one whose controller entry names `release=staging>main`.
@@ -113,7 +120,7 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 
 ## Consequences
 
-- One ordered run serves every release of the next 60 hours, whatever the head (point 10).
+- One ordered run serves every release of the next 72 hours, whatever the head (point 10).
 - What `develop` took in after the tested commit reaches `main` without a heavy run of exactly that state.
   A failure two such changes cause together shows with the next ordered run, at the latest when the results are too old.
   The light checks and both reviews still judge exactly the release head.
@@ -121,7 +128,8 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 - A heavy suite shows its commit status on the tested commit of `develop` and no longer on the release pull request.
   The summary of the release gate lists the tests that hold a release back.
 - A change of the check or of the scripts it uses needs new pins in `tests/platform/test_ci_start_rule.py`, so a person's review sees it.
-- `docs/platform/test-results.csv` has to be complete before this decision is merged; otherwise both releases are locked from that moment on.
+- `docs/platform/test-results.csv` need not be complete when this decision is merged.
+  While a result is missing, failed or too old, the check at both release pull requests is red and nothing else is; the owner wants it so.
 - If the live controller entry named `release=staging>main`, every heavy check of `.agent/ci.json` would start by itself on the `staging` -> `main` head, against point 1; so the owner checks the entry (point 23).
 - An administrator applies both rulesets of `docs/platform/runbooks/ci-rules/`, each status from the source GitHub Actions and without a bypass actor; this decision changes no ruleset itself:
   - `staging` (`staging.json`): `check`, `static`, `release source branch`, `heavy results check`; until then nothing enforces point 19.
@@ -133,5 +141,6 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 - **Start the suites on a schedule**: then nobody decides when they run; the owner wants an order each time.
 - **A second workflow for `staging` -> `main`**: one more required status and one more schedule, although the release gate already has both.
 - **An automatic check on `develop` -> `staging`**: the owner wants that check started by hand only.
-- **A shorter interval instead of a margin**: GitHub delays and drops scheduled runs, so a margin in the check is safer than a faster schedule.
-- **A margin of 60 minutes**: it covers the cron line, not the gaps GitHub's schedule really has (point 10).
+- **A reserve before the 72 hours end**, for example 12 hours: it would cover the measured gap of the schedule (point 14), but it would shorten the owner's limit to 60 hours.
+- **A shorter interval of the schedule**: GitHub delays and drops scheduled runs, so a faster cron line does not close the gap.
+- **Events of `develop` -> `staging` that start the gate**: a new head has no status to end, and the owner wants that check started by hand only.

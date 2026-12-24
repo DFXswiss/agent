@@ -4,7 +4,7 @@
 // code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches). An expired
 // subscription token says why the platform cannot renew it (the section's login then reads "Log in again"). The Telegram
 // bot is named only, with a link to its one place, the section "Telegram" on "Connections", which disconnects it.
-// While the hub has `org_kas` on, the KAS login belongs to the organization (ADR-418 and ADR-1892 as amended on
+// While the hub has `org_kas` and `org_subscriptions` on (`orgKasOn`), the KAS login belongs to the organization (ADR-418 and ADR-1892 as amended on
 // 2026-12-23): a user's record from before says that it must be moved and offers the move (`KasMove`).
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -158,7 +158,8 @@ export function CredentialList({
   readonly now: number;
 }) {
   const { app } = useAppEnv();
-  // the KAS login belongs to the organization while the hub has `org_kas` on: the user's record from before says so
+  // the KAS login belongs to the organization while the hub has both `org_kas` and `org_subscriptions` on (`orgKasOn`):
+  // the user's record from before says so
   const kasOrgOwned = useStore((state) => orgKasOn(state), app.store);
   const { t } = useI18n();
   const reason = useReason();

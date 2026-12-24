@@ -179,10 +179,11 @@ def test_two_facts_of_one_push_lock_no_task_after_the_audit_chain(keys: Keys, wa
     assert (_current(keys, one)[:4], _current(keys, other)[:4]) == ((2, "subscription", SHARED, second),) * 2
     assert [row[1] for row in _log(keys, other)] == ["start", "observation"]
     assert watch.pushed == [True, True]
-    # the observation locked both task rows, the refusal the row of its session again - each time before the lock
-    # of the audit chain
+    # the observation locked both task rows, the refusal the row of its session again - each in a transaction of its
+    # own after the push: its first task lock finds the audit chain's lock free and takes it right before the rows
+    # (`taskstate.lock_tasks_sent`), so the second row of the observation comes after it
     tasks = sorted([_task(keys, one), _task(keys, other)])
-    assert sorted(watch.locked[:2]) == [(tasks[0], False), (tasks[1], False)]
+    assert sorted(watch.locked[:2]) == [(tasks[0], False), (tasks[1], True)]
     assert watch.locked[2:] == [(_task(keys, other), False)]
 
 

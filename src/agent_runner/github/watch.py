@@ -34,7 +34,12 @@ every watching session in every live state itself, and computes nothing of a con
    opened from its identity's fork (`Memory.own_forks`, this device's journal) and then moved into the repository
    (`moved`) is told nothing. Only the title and text (step 10, P7) are read at GitHub, with the task's identity
    (below), while the hub says they are due (`text_due`), and their judgement is reported with the hub's mark
-   (`text_mark`); a skip of that identity, a low quota or no connection ends only that read. A
+   (`text_mark`); a skip of that identity, a low quota or no connection ends only that read. That read is named to
+   the round's GraphQL batch for the identity's key alone once the identity is picked and its client exists
+   (`pullbatch.want`, ADR-809 section 3) and taken from that key's query when the query holds it and what
+   `GET /pulls/{n}` gives the judgement - `mergeable` settled, the title, text and changed file count, an author who
+   is a user or a bot (`pullbatch.pull` with `text`) -, else read with REST as before; the base tip comes from the
+   batch when the query holds it. A
    `pull` that names another pull request than the link opens to, or is out of form, is ignored. A link the reader
    may cover (`_covered`: a link of the core organization of a repository the assignment's `core_repos` lists) whose
    item carries no `pull` - the round before its first report named it, a reader that does not keep the repository
@@ -190,13 +195,15 @@ every watching session in every live state itself, and computes nothing of a con
    (`covered_outcome`): a merge is final, a close and the open state count only until the hub's `served_until` (a
    pull request may be reopened, so an outdated close never counts as ended). Its state, GitHub's time of its merge
    or close (`covered_ended_at`), the hub's `served_until` and the merged head and base are kept per link
-   (`Memory.covered`, `_keep_covered`), also after the link leaves the assignment - the hub books an end only once
-   this watch reported it (`agent_hub.tasks.hub_outcomes.seen_end`), so the end is kept here before the link leaves.
-   A link still assigned without the hub's state (its reader's state is no longer served, so the hub books nothing
-   for it and takes the device's report again) keeps only a merge (final), and a `pull` without `covered` (the
-   switch off) ends the coverage too: the link is read as before. The outcome round drops the links it no longer
-   works on (`keep_covered_of`). The first assignment since the start is signalled (`Memory.assigned`): the outcome
-   round's first pass waits for it, so a start reads no link the hub covers before the hub named it.
+   (`Memory.covered`, `_keep_covered`) while the newest assignment names `covered`. A `pull` without `covered` (the
+   switch off) ends the coverage; a link that assignment names without the hub's state (its reader's state is no
+   longer served, so the hub books nothing for it and takes the device's report again) and a link it no longer names
+   (the hub's watch no longer asks this device for it, and the hub books its end without this watch's report,
+   `agent_hub.tasks.hub_outcomes.unwatched`) end it except for a merge, which is final. The link is then read as
+   before, and the outcome round logs why once (`uncovered`, `Memory.uncovered`). An assignment that cannot be asked
+   ends no coverage. The outcome round drops the links it no longer works on (`keep_covered_of`). The first assignment
+   since the start is signalled (`Memory.assigned`): the outcome round's first pass waits for it, so a start reads no
+   link the hub covers before the hub named it.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -276,6 +283,9 @@ branch keeper's turn, comes only from an older runner)."""
 SKIPPED = frozenset({"owner_gone", "no_owner", "identity", "repo_not_allowed"})
 """The skips of the round's identity (`stand_in.Skip`) the round reports by their own name; any other is
 `REASON_FAILED` (step 5, `_reason_of`)."""
+UNASSIGNED, UNSERVED, UNCOVERED = "hub_not_assigned", "hub_not_serving", "hub_not_covering"
+"""Why the coverage of a link ended (step 12, `_keep_covered`), logged once by the outcome round: the assignment no
+longer names the link, names it without the hub's state, or names it without `covered`."""
 
 
 @dataclass(frozen=True)
@@ -472,8 +482,12 @@ class Memory:
     names `served_until` (step 11, `_keep_served`): what the outcome round takes instead of its own read until then
     (`served_outcome`)."""
     covered: dict[tuple[str, int, str], Covered] = field(default_factory=dict)
-    """Report key -> what the hub named of a link whose outcome it covers (step 12, `_keep_covered`), kept after the
-    link leaves the assignment while the outcome round works on it (`keep_covered_of`)."""
+    """Report key -> what the hub named of a link whose outcome it covers (step 12, `_keep_covered`), kept while the
+    newest assignment names it covered (a merge also after that) and the outcome round works on it
+    (`keep_covered_of`)."""
+    uncovered: dict[tuple[str, int, str], str] = field(default_factory=dict)
+    """Report key -> why the coverage of a link ended (step 12, `UNASSIGNED`, `UNSERVED`, `UNCOVERED`), until the
+    outcome round logged it (`uncovered`)."""
     assigned: asyncio.Event = field(default_factory=asyncio.Event)
     """Set by the first assignment since the start (step 12): the outcome round's first pass waits for it."""
 
@@ -487,7 +501,8 @@ class Covered:
     """GitHub's time of the merge or close (`covered_ended_at`), None while open, without such a time or while the
     hub serves nothing of the link (a merge excepted, which is final)."""
     served_until: datetime | None
-    """The hub's time until which the open state may be taken; None while it names none."""
+    """The hub's time until which the open state and a close may be taken (`covered_outcome`; a merge counts whatever
+    it says); None while it names none."""
     head_sha: str
     base: str
 
@@ -1218,10 +1233,13 @@ async def _hub_retell(deliverer: Any, session: LocalSession, link: Link, found: 
 
 async def _hub_text(deliverer: Any, session: LocalSession, link: Link, hub: HubPull, found: Found) -> None:
     """Step 10 for a link with the hub's state while the hub asks for it (`HubPull.text_due`): the pull request read at
-    GitHub with the task's identity (`_scope`), from the round's query (`run_once` names the link to the batch, ADR-809
-    section 3) and with REST only as its fallback, its title and text judged and reported with the hub's mark
-    (`Found.text_mark`). A skip of the identity, a low quota, no connection or a failed read ends only this step: the
-    state of the link stays the hub's, and the hub asks again."""
+    GitHub with the task's identity (`_scope`), from the round's query (ADR-809 section 3) and with REST only as its
+    fallback, its title and text judged and reported with the hub's mark (`Found.text_mark`). A skip of the identity, a
+    low quota, no connection or a failed read ends only this step: the state of the link stays the hub's, and the hub
+    asks again. Once the identity is picked and its client exists, the link names its pull request to the round's
+    query of that client's key alone (`pullbatch.want`; a skipped identity names nothing), so the pull request comes
+    from that query when it holds it and what `GET /pulls/{n}` gives the judgement (`pullbatch.pull` with `text`), else
+    with REST as before."""
     env: SessionEnv = deliverer.env
     kept = memory(env.context)
     try:
@@ -1234,7 +1252,8 @@ async def _hub_text(deliverer: Any, session: LocalSession, link: Link, hub: HubP
         async with ops.identity_client(env.context, scoped, data) as client:
             if client.low():  # steps a person waits for keep the account's quota (HOT-52)
                 return
-            read = await pulls.read_pull(client, link.repo, link.number, settled=False)
+            pullbatch.want(client, link.repo, link.number)  # for this identity's key alone, now that it may read
+            read = await pulls.read_pull(client, link.repo, link.number, settled=False, text=True)
             own = await _text_round(deliverer, client, session, link, pull=read, found=found)
             if own is not None:  # judged: the hub keeps the mark it asked under and asks again on a change
                 kept.text_own[link.candidate_key] = own
@@ -1900,17 +1919,35 @@ def served_outcome(context: Any, link: tuple[str, int, str], now: datetime) -> t
 
 def _keep_covered(kept: Memory, links: list[Link]) -> None:
     """Step 12: what the hub names of every link whose `pull` names `covered`; a link the hub names without it (the
-    switch off) is covered no more, and so is a link still assigned without the hub's state (its reader's state is no
-    longer served: the hub books nothing for it and takes the device's report again once its pass wrote that the link
-    left coverage), except a merge, which is final. A link that left the assignment keeps its entry (`keep_covered_of`
-    drops it)."""
+    switch off, `UNCOVERED`) is covered no more, and neither is a link still assigned without the hub's state (its
+    reader's state is no longer served: the hub books nothing for it and takes the device's report again once its pass
+    wrote that the link left coverage, `UNSERVED`) or a link that left the assignment (`UNASSIGNED`: the hub books its
+    end without this watch's report), except a merge, which is final. Why the coverage ended is kept for the outcome
+    round's line (`uncovered`)."""
+    named: set[tuple[str, int, str]] = set()
     for link in links:
         key, hub = link.report_key, link.hub
+        named.add(key)
         if hub is not None and hub.covered:
             kept.covered[key] = Covered(hub.state, hub.covered_ended_at, hub.served_until, hub.head_sha, hub.base)
+            kept.uncovered.pop(key, None)
         elif hub is not None or (key in kept.covered and kept.covered[key].state != MERGED):
-            kept.covered.pop(key, None)
+            _uncover(kept, key, UNSERVED if hub is None else UNCOVERED)
+    for key in [key for key, found in kept.covered.items() if key not in named and found.state != MERGED]:
+        _uncover(kept, key, UNASSIGNED)
     kept.assigned.set()
+
+
+def _uncover(kept: Memory, key: tuple[str, int, str], reason: str) -> None:
+    """End the coverage of the link `key` (step 12) and keep why, only when it was covered."""
+    if kept.covered.pop(key, None) is not None:
+        kept.uncovered[key] = reason
+
+
+def uncovered(context: Any, link: tuple[str, int, str]) -> str | None:
+    """Why the coverage of the link `(wg, epoch, tag)` ended since the outcome round last asked (step 12; `UNASSIGNED`,
+    `UNSERVED`, `UNCOVERED`), once; None otherwise."""
+    return memory(context).uncovered.pop(link, None)
 
 
 def covered_outcome(
@@ -1944,10 +1981,13 @@ def covered_pull(context: Any, link: tuple[str, int, str]) -> tuple[str, str] | 
 
 def keep_covered_of(context: Any, links: set[tuple[str, int, str]]) -> None:
     """Drop the covered links that are not in `links`, the outcome round's work (step 12), so the map never grows with
-    the links the daemon ever watched; the watch names a link it still assigns again at its next tick."""
-    covered = memory(context).covered
-    for key in [key for key in covered if key not in links]:
-        del covered[key]
+    the links the daemon ever watched; the watch names a link it still assigns again at its next tick. Why a dropped
+    link's coverage ended is dropped too (`uncovered`)."""
+    kept = memory(context)
+    for key in [key for key in kept.covered if key not in links]:
+        del kept.covered[key]
+    for key in [key for key in kept.uncovered if key not in links]:
+        del kept.uncovered[key]
 
 
 async def run_once(deliverer: Any) -> int:
@@ -1987,8 +2027,9 @@ async def run_once(deliverer: Any) -> int:
     batch = pullbatch.Batch()  # one GraphQL query per repository and key for the round's reads (ADR-809 section 3)
     for link in links:
         # the hub decides the state of a covered link: the round reads none of it (step 2), only its title and text
-        # while the hub asks for them (`_hub_text`, step 10), from the same query
-        if _reads_github(link, kept.core_repos) or (link.hub is not None and link.hub.text_due):
+        # while the hub asks for them (step 10), named to the same query once its identity is picked (`_hub_text`,
+        # `pullbatch.want`)
+        if _reads_github(link, kept.core_repos):
             batch.want(link.repo, link.number)
     kept.rules_asked = set()
     with pullbatch.running(batch):

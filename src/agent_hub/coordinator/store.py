@@ -65,6 +65,7 @@ and the machine no longer runs.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -82,6 +83,7 @@ from agent_hub.features import (
     COORDINATOR_LIGHT_ON_PUSH,
     COORDINATOR_REVIEW1_SCOPE,
     COORDINATOR_REVIEW_CARRY,
+    HUB_LEADS_PULLS,
     RECORDS_DECIDE,
     Switches,
 )
@@ -94,6 +96,7 @@ from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
 
 from . import basemerge, light, machine, texts
 
+LOG = logging.getLogger("agent_hub.coordinator")
 Connection = psycopg.Connection[Any]
 MODE = "coordinator"
 TURN_ENDED = ("idle", "suspended")
@@ -385,6 +388,46 @@ def operating(connection: Connection, task_id: UUID) -> bool:
     return bool(row is not None and row[0])
 
 
+def leads(switches: Switches | None) -> bool:
+    """The hub leads every pull request (the switch `hub_leads_pulls`, addendum of 2026-12-24 of ADR-1417)."""
+    return switches is not None and switches.enabled(HUB_LEADS_PULLS)
+
+
+_LEADING = (
+    "SELECT EXISTS (SELECT 1 FROM hub.task_mode tm JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    f" WHERE tm.task_id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND p.id = %s AND {_TASK_LINK}{UNHANDED})"
+)
+"""The task is in the mode and the machine drives exactly this pull request for it (`leading`)."""
+
+
+def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
+    """Whether the machine drives the pull request (`hub.core_pull.id`) for the task (`_LEADING`): auto-fix then leaves
+    its conflict to the machine while the hub leads (`agent_hub.autofix.store`)."""
+    row = connection.execute(_LEADING, (task_id, pull_id)).fetchone()
+    return bool(row is not None and row[0])
+
+
+_OPERATED = "SELECT max(finished_at) FROM hub.operation WHERE task_id = %s"
+"""When the newest operation of the task ended, through the index `operation_task` (`operated_at`)."""
+
+
+def operated_at(connection: Connection, task_id: UUID) -> datetime | None:
+    """When the newest operation of the task ended (`machine.Facts.operated_at`); None without one."""
+    row = connection.execute(_OPERATED, (task_id,)).fetchone()
+    return None if row is None else cast(datetime | None, row[0])
+
+
+def timed_out_of(
+    connection: Connection, repo_id: UUID, head: str, base: str, found: dict[str, Any] | None
+) -> tuple[int, ...]:
+    """The red check runs of the head that only their time limit ended (`machine.Facts.timed_out`), from the usable
+    facts of a red head (`agent_hub.prflow.facts.time_limited`); none without them."""
+    from agent_hub.prflow.facts import time_limited  # noqa: PLC0415 - the flow reads the coordinator's light checks
+
+    return () if found is None else time_limited(connection, repo_id, head, base, found)
+
+
 @dataclass(frozen=True)
 class Stepped:
     """One decision: the new step, and the device to tell of a new job (None: no new job, or no session runs)."""
@@ -566,8 +609,22 @@ def _facts_of(
         unchanged=pull[24] == 0 and pull[25] == head,
         change_read=pull[25] == head,
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
+        **(_led(connection, task_id, pull, kept if ci == "failure" else None) if leads(switches) else {}),
     )
     return found, device
+
+
+def _led(connection: Connection, task_id: UUID, pull: Any, red: dict[str, Any] | None) -> dict[str, Any]:
+    """What only a hub that leads reads of a pull request (a row of `_PULLS`; `machine.Facts.leads` and the three
+    fields after it); `red` the usable facts of a red head."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+
+    return {
+        "leads": True,
+        "operated_at": operated_at(connection, task_id),
+        "held": openpulls.person_wait(tuple(pull[6])) is not None,
+        "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), red),
+    }
 
 
 _WHY = (
@@ -1018,6 +1075,7 @@ def step(
         for key, state in left.items()
     ]
     ended += held
+    _log_silent(task_id, decisions)
     decisions = _one_wake(connection, task, decisions, now, wakes)
     after = decisions[0].after
     rows: list[dict[str, Any]] = []
@@ -1040,6 +1098,15 @@ def step(
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, main[2] if main is not None and told else None)
+
+
+def _log_silent(task_id: UUID, decisions: list[Decision]) -> None:
+    """An error in the hub's log for every pull request that began to wait without a named reason (`machine.SILENT`);
+    its audit row names the reason `silent` as well (`_rows`)."""
+    for item in decisions:
+        if item.after.wait_reason == machine.SILENT and item.before.wait_reason != machine.SILENT:
+            pull = f"{item.after.repo}#{item.after.number}"
+            LOG.error("coordinator task=%s pull=%s step=%s waits without a reason", task_id, pull, item.after.step)
 
 
 def _closing_records(
@@ -1129,26 +1196,44 @@ def _one_job(
     out). A kept pull request that is no longer open (closed, merged, or its link gone) is under the same rule (`busy`,
     decided by `step` before `_closed`). So a closing job delivered just before the merge is not cut short, a second
     prompt never reaches the session while the first job's turn runs, and no job waits behind another one long enough
-    to count as undelivered (`machine._unconfirmed`)."""
+    to count as undelivered (`machine._unconfirmed`).
+    While the hub leads, a new conflict job is taken before the task's other new jobs (`_conflict_first`), and a state
+    whose new job must wait names that (`machine.OTHER_JOB`); the answer keeps the order of `decisions`."""
     started = [running(item.before) for item in decisions]  # one read per delivered job (`_ENTERED`)
     held = {item.key for item, run in zip(decisions, started, strict=True) if run} | busy
-    found: list[Decision] = []
-    for item, run in zip(decisions, started, strict=True):
+    found: dict[int, Decision] = {}
+    for index in sorted(range(len(decisions)), key=lambda at: not _conflict_first(decisions[at])):
+        item, run = decisions[index], started[index]
         if run and _delivered(item.before) and not _keeps(item.before, item.after):
             # the decision drops or replaces a delivered job whose turn may still run - whatever `machine.decide`
             # decided (`_keeps`): it waits, the state stays as it was and holds (Reviews 1 of #2055 at 7dd5b13, 4d57f92)
-            found.append(replace(item, after=item.before))
+            found[index] = replace(item, after=item.before)
             continue
         if _new(item.before.order, item.after.order) and held - {item.key}:
             if item.key is None or item.key in kept:
-                found.append(replace(item, after=item.before))
+                found[index] = replace(item, after=_behind(item))
             continue
         if running(item.after):
             held.add(item.key)
         else:
             held.discard(item.key)
-        found.append(item)
-    return found
+        found[index] = item
+    return [found[index] for index in sorted(found)]
+
+
+def _conflict_first(item: Decision) -> bool:
+    """The decision's new job is a conflict the hub that leads orders ahead of the task's other work (`_one_job`)."""
+    order = item.after.order
+    return _new(item.before.order, order) and order is not None and order.leads and order.kind == machine.CONFLICT
+
+
+def _behind(item: Decision) -> machine.State:
+    """The state of a pull request whose new job waits for another one's (`_one_job`): as it was, with the reason
+    `other_job` while the hub leads."""
+    order = item.after.order
+    if order is None or not order.leads:
+        return item.before
+    return replace(item.before, wait_reason=machine.OTHER_JOB, wait_code=None, wait_read=(), silent_since=None)
 
 
 @dataclass(frozen=True)

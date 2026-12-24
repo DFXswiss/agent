@@ -16,7 +16,7 @@ from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import readying
-from agent_hub.prflow import facts, jobs, live, plan, store
+from agent_hub.prflow import facts, jobs, live, plan, start, store
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import handoff
 from tests.platform.hub.automerge.test_conditions import NOW, PASSING
@@ -507,14 +507,14 @@ def test_with_records_the_passes_plan_the_light_checks_again_by_themselves(owner
     (`ask`, `ci_lost`), then nothing more for the head and its cycle. A head reviewed only by a comment gets none."""
     comment_only, record_only = _record_only(owner)
     _facts_set(owner, [comment_only.repo_id, record_only.repo_id], {"checks": "pending", "light_missing": True})
-    planned, start = _planner(owner, (comment_only, record_only))
+    planned, begin = _planner(owner, (comment_only, record_only))
     wait = plan.CI_WAIT_SECONDS
     # the starts are marked and `live` (`plan.hub_starts`), and `prflow.dispatch` claims each when it runs it
     assert planned(record_only, 0, records=True) == [("ci_dispatch", None, "live", "true")]
-    _claim_all(owner, record_only, start)
+    _claim_all(owner, record_only, begin)
     assert planned(record_only, wait - 1, records=True) == []  # the start is waited for
     assert planned(record_only, wait, records=True) == [("ci_recover", None, "live", "true")]
-    _claim_all(owner, record_only, start + timedelta(seconds=wait))
+    _claim_all(owner, record_only, begin + timedelta(seconds=wait))
     assert planned(record_only, 2 * wait, records=True) == [("ask", "ci_lost", "shadow", None)]
     assert planned(record_only, 3 * wait, records=True) == []  # bounded: once per head and cycle
     assert planned(comment_only, 0, records=True) == []
@@ -524,13 +524,16 @@ def test_a_start_the_hub_never_ran_is_recovered_and_asked_about_after_the_live_w
     owner: psycopg.Connection[Any],
 ) -> None:
     """Limit 3 of the order of #2441: a marked start `prflow.dispatch` holds (no provider, another organization, the
-    scope unknown) is never claimed; once `store.LIVE_WINDOW` ends it counts as carried out at its record, so the
+    scope unknown) is never claimed; two minutes after it was planned the missing start is an error (`ask`,
+    `light_not_started`, `start.overdue`). Once `store.LIVE_WINDOW` ends it counts as carried out at its record, so the
     planner recovers it once and then asks a person (`ask`, `ci_lost`): held within bounds, never silent."""
     _comment_only, record_only = _record_only(owner)
     _facts_set(owner, [record_only.repo_id], {"checks": "pending", "light_missing": True})
     planned, _start = _planner(owner, (record_only,))
     window = int(store.LIVE_WINDOW.total_seconds())
     assert planned(record_only, 0, records=True) == [("ci_dispatch", None, "live", "true")]
+    assert planned(record_only, start.START_SECONDS - 1, records=True) == []
+    assert planned(record_only, start.START_SECONDS, records=True) == [("ask", start.NOT_STARTED, "shadow", None)]
     assert planned(record_only, window - 1, records=True) == []  # held: the job may still run it
     assert planned(record_only, window + 1, records=True) == [("ci_recover", None, "live", "true")]
     assert planned(record_only, 2 * window + 2, records=True) == [("ask", "ci_lost", "shadow", None)]
@@ -559,10 +562,10 @@ def _planner(owner: psycopg.Connection[Any], pulls: tuple[store.Pull, ...]) -> t
     `records_decide` as given (`jobs.sweep`: the assessor with the review columns and `records`), which answers the
     starts, recoveries and questions it recorded then, as (kind, reason, mode, mark); and the start."""
     known = {pull.full_name.lower(): Chain.of(["develop", "main"]) for pull in pulls}
-    start = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+    begin = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
 
     def planned(pull: store.Pull, waited: int, *, records: bool) -> list[tuple[str, str | None, str, str | None]]:
-        now = start + timedelta(seconds=waited)
+        now = begin + timedelta(seconds=waited)
         assessor = facts.FactsAssessor(records=True)
         jobs.decide(owner, pull.repo_id, 7, now=now, known=known, budget=10, assessor=assessor, records=records)
         rows = owner.execute(
@@ -572,7 +575,7 @@ def _planner(owner: psycopg.Connection[Any], pulls: tuple[store.Pull, ...]) -> t
         )
         return [(str(row[0]), row[1], str(row[2]), row[3]) for row in rows]
 
-    return planned, start
+    return planned, begin
 
 
 def _claim_all(owner: psycopg.Connection[Any], pull: store.Pull, at: Any) -> None:
@@ -651,3 +654,83 @@ def test_the_assessment_carries_the_holds_of_the_ready_rule() -> None:
     assert facts.assessment_of(CLASSED, NOW).review2_model_read is None
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: True}).review2_model_read is True
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: False}).review2_model_read is False
+
+
+def _red_check(
+    owner: psycopg.Connection[Any], pull: store.Pull, name: str, ident: int, kind: str = "check_run"
+) -> None:
+    status, conclusion = ("completed", "cancelled") if kind == "check_run" else ("failure", "failure")
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())",
+        (uuid7(), ORG, pull.repo_id, HEAD, kind, name, status, conclusion, ident),
+    )
+
+
+def test_a_head_is_timed_out_only_when_the_time_limit_ended_every_red_check(owner: psycopg.Connection[Any]) -> None:
+    """`facts.time_limited` on the kept fact `check_details`: every red run is one a time limit stopped; a helper job,
+    the hub's own status and a green check do not count, another red check or status does."""
+    pull = _seed(owner, built_ago=timedelta(minutes=1))
+    kept: dict[str, Any] = {
+        "check_details": {"not_started": [], "helpers": ["cancel older runs"], "time_limit": [41, 42]}
+    }
+
+    def limited(found: dict[str, Any] = kept) -> tuple[int, ...]:
+        return facts.time_limited(owner, pull.repo_id, HEAD, "develop", found)
+
+    assert limited() == ()  # nothing is red
+    _deliver(owner, pull, "check_run", "lint")
+    _red_check(owner, pull, "unit 1", 42)
+    _red_check(owner, pull, "unit 2", 41)
+    _red_check(owner, pull, "cancel older runs", 43)
+    _red_check(owner, pull, "agent/hub", 44, kind="status")
+    assert limited() == (41, 42)
+    assert limited({}) == ()  # a build that names none
+    assert limited({"check_details": {"time_limit": [41]}}) == ()  # another red run beside it
+    _red_check(owner, pull, "types", 45)
+    assert limited() == ()
+
+
+def test_the_passes_start_a_timed_out_light_run_once_more_and_then_order_the_fix(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """End to end on `jobs.decide` while the hub leads: one marked `ci_recover` with the reason `time_limit`, live;
+    nothing while it is waited for, no `ci_lost`, and the fix job once it had its time."""
+    _comment_only, record_only = _record_only(owner)
+    details = {"not_started": [], "helpers": [], "time_limit": [41]}
+    _facts_set(owner, [record_only.repo_id], {"checks": "failure", "red_checks": True, "check_details": details})
+    _red_check(owner, record_only, "unit", 41)
+    # the check's row is a change of the pull request: the facts are those of a build after it
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET built_at = now(), source_read_at = now() WHERE repo_id = %s",
+        (record_only.repo_id,),
+    )
+    known = {record_only.full_name.lower(): Chain.of(["develop", "main"])}
+    start = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+
+    def planned(waited: int, *, leads: bool = True) -> list[tuple[str, str | None, str]]:
+        now = start + timedelta(seconds=waited)
+        assessor = facts.FactsAssessor(records=True)
+        jobs.decide(
+            owner, record_only.repo_id, 7, now=now, known=known, budget=10, assessor=assessor, records=True, leads=leads
+        )
+        rows = owner.execute(
+            "SELECT kind, detail->>'reason', mode FROM hub.core_pull_intent WHERE repo_id = %s"
+            " AND kind <> 'status' AND recorded_at = %s ORDER BY kind",
+            (record_only.repo_id, now),
+        )
+        return [(str(row[0]), row[1], str(row[2])) for row in rows]
+
+    assert planned(0) == [("ci_recover", "time_limit", "live")]
+    _claim_all(owner, record_only, start)
+    assert planned(plan.RERUN_WAIT_SECONDS - 1) == []
+    assert [kind for kind, _reason, _mode in planned(plan.RERUN_WAIT_SECONDS)] == ["fix_checks"]
+
+
+def test_a_review_2_that_follows_the_merge_holds_neither_ready_nor_the_merge() -> None:
+    """ADR-1153, amendment of 2026-12-24: without the flag the same head misses its Review 2."""
+    unreviewed = replace(CLASSED, review2="missing")
+    after = facts.assessment_of(unreviewed, NOW, review2_after=True)
+    assert (after.review2, after.review2_after, after.merge_allowed) == ("missing", True, True)
+    assert facts.assessment_of(replace(unreviewed, draft=True), NOW, review2_after=True).ready_allowed
+    assert not facts.assessment_of(unreviewed, NOW).merge_allowed

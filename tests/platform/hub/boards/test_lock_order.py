@@ -150,8 +150,9 @@ def test_a_move_beside_an_insert_that_names_its_task_never_deadlocks(desk: Desk)
     """Review 2 of #1554: a move in the rank writes a key of the task (`task_rank_unique`), so its update takes the row
     `FOR UPDATE`. Three transactions: X holds the audit lock; I holds the task's row `FOR KEY SHARE` (an insert that
     names the task, as `POST /v1/device/pr-involvement`) and waits for the audit lock; F, the move, then starts; X
-    last locks the task as a writer (`taskstate.lock_task`). The move takes the row `FOR UPDATE` from the start
-    (`taskstate.KEY_LOCK`), so it waits for I's share holding no lock of the row, and X locks the task at once; had the
+    last locks the task as a writer (`taskstate.lock_task`). The move takes the audit lock before the task's row (the
+    one lock order of `agent_hub.sessions.taskstate`), so it queues behind I holding no lock of the row, and X locks the
+    task at once; then I commits and the move takes the row `FOR UPDATE` (`taskstate.KEY_ROWS`), free by then. Had the
     move taken a writer's lock and upgraded it at its update, X would wait for the move, the move for I and I for X.
     Bounded: X's statements have a `statement_timeout`, its wait is asserted below 0.5 s, every thread is joined."""
     from agent_hub.sessions import taskstate  # noqa: PLC0415
@@ -174,7 +175,7 @@ def test_a_move_beside_an_insert_that_names_its_task_never_deadlocks(desk: Desk)
             time.sleep(0.02)
         moved = _Run(lambda: move(desk, second, before=first))
         while _waiting(desk) < 2:
-            assert time.monotonic() < deadline, "the move never waited for the insert's share"
+            assert time.monotonic() < deadline, "the move never waited for the audit lock"
             time.sleep(0.02)
         started = time.monotonic()
         assert taskstate.lock_task(holder, second) is not None
@@ -188,31 +189,30 @@ def test_a_move_beside_an_insert_that_names_its_task_never_deadlocks(desk: Desk)
 
 def test_a_drop_with_a_spread_beside_an_insert_that_names_a_neighbour_never_deadlocks(desk: Desk) -> None:
     """Review 1 of #1554 on 5e041ba: a drop (`rank` with `status`) into a gap too narrow for a midpoint shifts a
-    neighbour, whose `rank` is a key too, and its status takes the audit lock (the attention refresh) before the
-    neighbours are written. I, an insert that names the neighbour, holds its row `FOR KEY SHARE`; F, the drop, starts
-    and waits; I then takes the audit lock, as `append_audit` after such an insert does. The drop locks the neighbours
-    `FOR UPDATE` when it plans the spread (`ranks.lock_neighbours`), before any audit lock, so it waits for I holding
-    no audit lock and I takes the audit lock at once; locked only where they are written, the drop would hold the audit
-    lock and wait for I, and I for it (`DeadlockDetected` after `deadlock_timeout`). Bounded: I's statements have a
-    `statement_timeout`, its wait for the audit lock is asserted below 0.5 s, the drop's thread is joined."""
+    neighbour, whose `rank` is a key too. I, an insert that names the neighbour, holds its row `FOR KEY SHARE` and
+    takes the audit lock next, as `append_audit` after such an insert does. The drop takes the audit lock before every
+    task row (the one lock order of `agent_hub.sessions.taskstate`) and locks the neighbours when it plans the spread
+    without waiting (`ranks.lock_neighbours`, `taskstate.KEY_ROWS`): it answers `409 conflict` (`rank`) at once and
+    moves nothing, and I takes the audit lock at once; waited for under the audit lock, the neighbour's row would make
+    the drop wait for I and I for it (`DeadlockDetected` after `deadlock_timeout`). Once I committed, the same drop goes
+    through. Bounded: I's statements have a `statement_timeout`, its wait for the audit lock is asserted below 0.5 s,
+    the drop's thread is joined."""
     first, neighbour = capture(desk), capture(desk)
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "1", first)
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "2", neighbour)
     mover = capture(desk)
-    shifted_from = rank_of(desk, neighbour)
+    shifted_from, moved_from = rank_of(desk, neighbour), rank_of(desk, mover)
     with desk.hub.pool.connection() as inserter, inserter.transaction():
         inserter.execute("SET LOCAL statement_timeout = '5s'")
         inserter.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (neighbour,))
-        dropped = _Run(lambda: move(desk, mover, after=first, status="inProgress"))
-        deadline = time.monotonic() + WAIT
-        while _waiting(desk) < 1:
-            assert time.monotonic() < deadline, "the drop never waited for the insert's share"
-            time.sleep(0.02)
+        refused = _Run(lambda: move(desk, mover, after=first, status="inProgress")).done()
+        assert isinstance(refused, httpx.Response), refused
+        assert refusal(refused) == (409, "conflict", {"reason": "rank"})
         started = time.monotonic()
         inserter.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-        assert time.monotonic() - started < 0.5  # the drop holds no audit lock while it waits for the share
-    answer = dropped.done()
-    assert isinstance(answer, httpx.Response), answer
+        assert time.monotonic() - started < 0.5  # the drop holds no audit lock and waits for nothing
+    assert (rank_of(desk, neighbour), rank_of(desk, mover)) == (shifted_from, moved_from)  # nothing moved
+    answer = move(desk, mover, after=first, status="inProgress")
     assert answer.status_code == 200, answer.text
     assert rank_of(desk, first) < rank_of(desk, mover) < rank_of(desk, neighbour)
     assert rank_of(desk, neighbour) != shifted_from  # the spread shifted the neighbour

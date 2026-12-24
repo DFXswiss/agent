@@ -11,7 +11,10 @@
     ["read_at", "timestamp with time zone"]
   ],
   "closed": [
-    ["kind", ["whiteboard.entry", "task.idle", "task.failed", "task.attention", "invite.accepted", "rotation.required", "agent.account_change", "org.admitted", "operator.request", "device.needed", "model.switched", "prompt.waiting_for_device", "support.release", "support.access", "support.people", "subscription.attention", "task.reply", "skills.failed", "monitor.alert", "host.waiting", "task.assigned", "task.status", "task.changed", "task.mentioned", "task.due", "sprint.state", "task.agent_offer", "automation.notice", "message.direct", "milestone.at_risk", "milestone.overdue", "milestone.reached", "pr.conflict_unfixable", "model.access_none"]]
+    ["kind", ["whiteboard.entry", "task.idle", "task.failed", "task.attention", "invite.accepted", "rotation.required", "agent.account_change", "org.admitted", "operator.request", "device.needed", "model.switched", "prompt.waiting_for_device", "support.release", "support.access", "support.people", "subscription.attention", "task.reply", "skills.failed", "monitor.alert", "host.waiting", "task.assigned", "task.status", "task.changed", "task.mentioned", "task.due", "sprint.state", "task.agent_offer", "automation.notice", "message.direct", "milestone.at_risk", "milestone.overdue", "milestone.reached", "pr.conflict_unfixable", "model.access_none", "deploy.attention"]]
+  ],
+  "indexes": [
+    "(recipient_id, ref) WHERE (kind = 'deploy.attention'::text)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -25,7 +28,11 @@
       "ADR-1050, migration 20261212154500_direct_messages",
       "ADR-1049, migration 20261212151830_milestones",
       "ADR-1088, migration 20261214082911_pr_auto_fix",
-      "2026-12-14, migration 20261214221240_model_access_none"
+      "2026-12-14, migration 20261214221240_model_access_none",
+      "ADR-849 section 7, migration 20261221150000_deploy_attention"
+    ],
+    "indexes": [
+      "ADR-849 section 7 (20261221150000_deploy_attention): a person's notice of a request"
     ]
   }
 }

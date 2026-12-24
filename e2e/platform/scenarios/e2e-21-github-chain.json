@@ -101,7 +101,8 @@
               "params": {
                 "repo": "octo-org/hello",
                 "branch": "e2e21/notes",
-                "message": "Add the notes."
+                "message": "Add the notes.",
+                "signing": "none"
               }
             }
           }

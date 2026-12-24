@@ -2,7 +2,7 @@
 // mode against the hub of this suite, and the request guard stops everything else against a local server, before it leaves.
 // The runs are processes of their own, as on the machine of the live check, and reach loopback addresses only.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -23,14 +23,25 @@ interface Configuration {
   readonly origin: string;
   readonly specs: readonly string[];
   readonly allowed?: readonly AllowedRequest[];
+  readonly timeoutMs?: number;
 }
 
-/** One run with a test-only configuration: its exit code and the lines of its log. */
-async function runOn(configuration: Configuration): Promise<{ code: number | null; log: Line[]; text: string }> {
+interface Outcome {
+  readonly code: number | null;
+  readonly log: Line[];
+  /** Everything the run printed, on stdout and stderr. */
+  readonly text: string;
+  /** The files it left behind. */
+  readonly kept: string[];
+}
+
+/** One run with a test-only configuration. */
+async function runOn(configuration: Configuration): Promise<Outcome> {
   const dir = mkdtempSync(join(tmpdir(), 'environment-run-'));
   try {
     const file = join(dir, 'run.json');
-    writeFileSync(file, JSON.stringify({ specsDir: E2E_DIR, outputDir: join(dir, 'results'), ...configuration }));
+    const outputDir = join(dir, 'results');
+    writeFileSync(file, JSON.stringify({ specsDir: E2E_DIR, outputDir, ...configuration }));
     const { PATH, HOME, PLAYWRIGHT_BROWSERS_PATH } = process.env;
     const child = spawn(
       process.execPath,
@@ -58,7 +69,10 @@ async function runOn(configuration: Configuration): Promise<{ code: number | nul
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as Line);
-    return { code, log, text };
+    // Playwright's own list of the failed tests holds their IDs only
+    const files = readdirSync(outputDir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+    const kept = files.map((entry) => entry.name).filter((name) => name !== '.last-run.json');
+    return { code, log, text: `${text}${errors}`, kept };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -108,8 +122,16 @@ test('the request guard stops everything else before it leaves, logs it and fail
   browserName: _browserName,
 }) => {
   const received: string[] = [];
+  const agents = new Set<string | undefined>();
   const server = createServer((request, response) => {
     received.push(`${request.method} ${request.url}`);
+    agents.add(request.headers['user-agent']);
+    if (request.url === '/loop') return void response.writeHead(302, { location: '/loop' }).end();
+    if (request.url === '/broken') return void request.socket.destroy();
+    if (request.url === '/drip') {
+      const drip = setInterval(() => response.write('.'), 200);
+      return void response.on('close', () => clearInterval(drip));
+    }
     if (request.url === '/moved') return void response.writeHead(302, { location: '/page' }).end();
     if (request.url === '/away') return void response.writeHead(302, { location: '/unlisted' }).end();
     if (request.url === '/v1/health') return void response.end('{"version":"1","commit":"abc"}');
@@ -119,10 +141,11 @@ test('the request guard stops everything else before it leaves, logs it and fail
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
-    const paths = ['/page', '/moved', '/away', '/v1/health', '/build-manifest.json'];
-    const { code, log, text } = await runOn({
+    const paths = ['/page', '/moved', '/away', '/loop', '/broken', '/drip', '/v1/health', '/build-manifest.json'];
+    const { code, log, text, kept } = await runOn({
       origin,
-      specs: ['environment-checks/guard.check.ts'],
+      timeoutMs: 3_000,
+      specs: ['before', 'guard', 'last'].map((name) => `environment-checks/${name}.check.ts`),
       allowed: paths.map((path) => ({ method: 'GET', path, why: 'a check of the guard' })),
     });
     expect(code).toBe(1);
@@ -130,6 +153,8 @@ test('the request guard stops everything else before it leaves, logs it and fail
     // why each check ends as it does: null for one that passes, the guard's own finding, or what a locked member says
     const guard = 'stopped by the request guard';
     const expected: Record<string, string | null> = {
+      'a browser of its own before the first page': 'launch() is not allowed in a run',
+      'a context before the test': 'only inside a test',
       'reads and follows a listed redirect': null,
       'another host': guard,
       'a write': guard,
@@ -141,10 +166,21 @@ test('the request guard stops everything else before it leaves, logs it and fail
       'a connection of its own': guard,
       'a write of a shared worker': guard,
       'a WebSocket of a worker': guard,
+      'a page that opens a RTCPeerConnection': guard,
+      'a page that opens a WebTransport': guard,
+      'WebRTC that may send no UDP of its own': null,
+      'a redirect without an end': guard,
+      'an answer without an end': guard,
+      'an error of the page': null,
+      'a read that fails': null,
+      'a failure with a secret on the page': 'toHaveText',
       'reads still open at the end': null,
       'routing of its own': 'route() is not allowed in a run',
       'a browser of its own': 'launch() is not allowed in a run',
+      'a stored session': 'without a stored session',
+      'a proxy of its own': 'keeps the proxy of the request guard',
       'a request with options': 'takes no options in a run',
+      'a connection after the last test': null,
     };
     const tests = new Map(of(log, 'test').map((line) => [String(line.test).split(' > ').at(-1)!, line]));
     expect([...tests.keys()]).toEqual(Object.keys(expected));
@@ -170,11 +206,31 @@ test('the request guard stops everything else before it leaves, logs it and fail
         `node null ${origin.replace('http://', '')}`,
         'browser POST /page',
         `browser CONNECT ${origin.replace('http://', '')}`,
+        'browser null null',
+        'browser null null',
+        'browser GET /loop',
       ]);
-    // nothing else reached the server, and the secret stands nowhere in the log
+    const others = of(log, 'request').filter((line) => ['failed', 'unfinished'].includes(String(line.outcome)));
+    expect
+      .soft(others.map((line) => `${line.outcome} ${line.source} ${String(line.url).replace(origin, '')}`))
+      .toEqual(['unfinished request /drip', 'failed browser /broken', 'failed request /broken']);
+    // a connection after the last test has no test to fail: it is an error of the run
+    expect
+      .soft(
+        of(log, 'error')
+          .map((line) => String(line.message))
+          .join(),
+      )
+      .toContain('after the last test: blocked');
+    // the `request` fixture and the reporter name the same browser as the pages
+    expect.soft([...agents]).toEqual([expect.stringMatching(/^Mozilla.* Chrome/)]);
+    // nothing else reached the server, and the secret stands nowhere in what the run printed or left behind
+    expect.soft(kept).toEqual([]);
     expect(received.filter((line) => !paths.some((path) => line === `GET ${path}`))).toEqual([]);
-    expect(text).not.toContain('hidden-value');
-    expect(of(log, 'console').map((line) => line.text)).toContain('said on the page');
+    expect(text).not.toMatch(/hidden-value|printed by a test/);
+    expect(of(log, 'console').map((line) => line.text)).toEqual(
+      expect.arrayContaining(['said on the page', 'Error: thrown on the page']),
+    );
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

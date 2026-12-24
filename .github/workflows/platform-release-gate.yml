@@ -22,7 +22,7 @@
 # waiting or in progress is `pending` ("running (attempt N)"), a newest run that succeeded with every job of its
 # latest attempt succeeded is `success`, anything else (failure, cancelled, timed out, skipped, a job that did not
 # succeed) is `failure` ("failed: <conclusion>; start a new run by hand"). The item `heavy results` is `success` when
-# every heavy test passed and none of its last runs reaches 72 hours within the next 12 hours, `failure` with the counts
+# every heavy test passed and each last run is younger than 72 hours at the moment of judging, `failure` with the counts
 # and the first tests when one failed, is missing, is too old, was skipped or lies in the future, and `pending` when
 # the head could not be read. A record kind without any entry is `pending` ("not recorded yet"), one that passes the
 # record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall `release
@@ -56,19 +56,20 @@
 # person orders a run of the heavy suites on a commit of develop (heavy-results.yml), whose results enter
 # docs/platform/test-results.csv with a pull request and reach staging with the release. The gate only reads that
 # file, at exactly the head, so no heavy suite runs on a staging head. Without an order the results get too old, and
-# after 60 hours no release into main passes: that is wanted. The item `heavy results` comes from
+# after 72 hours no release into main passes: that is wanted. The item `heavy results` comes from
 # scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head as data and runs nothing of
 # them, and which finds each heavy test in the source of the head, so a test without a result holds the release. The
 # script itself is checked out from the commit of this workflow file (`github.workflow_sha`), never from the head. The
-# 72 hours hold at the merge: the check counts a run as too old 12 hours before they end, and the schedule below judges
-# each open head again, so a green status turns to `failure` within those 12 hours. The cron line asks for four runs an
-# hour, but GitHub starts far fewer: a gap of 479 minutes was measured, which the 12 hours cover with a reserve
-# (ADR-2559 point 10). Residual: a gap longer than 12 hours would leave the status green for longer; its description
-# names the time until which it is valid. Which file runs: the `pull_request` run of the
-# release pull request runs the file and the script of its merge ref `refs/pull/<n>/merge`, whose tree for a release
-# pull request is the tree of staging (run 50496656518 of #1805: event `pull_request`, merge ref 5fe54c59 with the
-# tree of staging ce2eb13e, `actions: read`); comment, `workflow_run` and schedule runs use the file and the script of
-# the default branch, develop; a dispatch on main uses those of main.
+# limit is exactly 72 hours at the moment of judging, without a reserve (ADR-2559 point 10): the first judgement after
+# they ended turns a green status to `failure`, on every event listed below. Residual: between two of these events
+# nothing ends a green status. The cron line asks for four runs an hour, but GitHub starts far fewer: a gap of 479
+# minutes was measured, so a merge can pass with results about 80 hours old, and with older ones after a longer gap
+# (ADR-2559 point 14). The description names the time until which the status is valid, and a dispatch on main judges at
+# once. Which file runs: the `pull_request` run of the release pull request runs the file and the script of its merge
+# ref `refs/pull/<n>/merge`, whose tree for a release pull request is the tree of staging (run 50496656518 of #1805:
+# event `pull_request`, merge ref 5fe54c59 with the tree of staging ce2eb13e, `actions: read`); comment,
+# `workflow_run` and schedule runs use the file and the script of the default branch, develop; a dispatch on main uses
+# those of main.
 #
 # Every judging run also ends a green status `heavy results check` on the head of the release pull request develop ->
 # staging once its time is reached. A person starts that check by hand (platform-heavy-results-check.yml); this gate
@@ -216,7 +217,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           import hashlib, json, os, re, subprocess, sys, tempfile, time
-          from datetime import datetime, timedelta, timezone
+          from datetime import datetime, timezone
 
           CONTEXT = "release gate"
           # The light workflows of the agent row of stage 3 (file -> workflow name); every job of each must succeed.
@@ -229,10 +230,6 @@ jobs:
           # develop -> staging, with the time in its description until which it holds; this gate only ends it
           STAGING_CONTEXT = "heavy results check"
           VALID_UNTIL = re.compile(r"valid until (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$")
-          # a result counts as too old this long before its 72 hours end (`margin_minutes` of
-          # tests/platform/heavy-suites.json): longer than the measured gaps of the schedule, whatever its cron line
-          # says, so a green status ends before the results are 72 hours old (ADR-2559 point 10)
-          MARGIN = timedelta(minutes=720)
           KINDS = {"release-review": "release review", "cloudflare-security-review": "Cloudflare security review"}
           RESULTS = ("pass", "fail")
           MARKER = "<!-- A38-RELEASE-RECORD:v1 "
@@ -580,13 +577,13 @@ jobs:
 
 
           def outdated(text):
-              """Whether the time a green text of the heavy results check names is reached, its margin included; None
-              for a text without such a time."""
+              """Whether the time a green text of the heavy results check names, the end of the 72 hours, is reached;
+              None for a text without such a time."""
               found = VALID_UNTIL.search(text)
               if found is None:
                   return None
               end = datetime.strptime(found[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-              return datetime.now(timezone.utc) >= end - MARGIN
+              return datetime.now(timezone.utc) >= end
 
 
           def expire(repo):

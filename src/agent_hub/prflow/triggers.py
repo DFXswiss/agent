@@ -205,6 +205,7 @@ TRIGGERS: tuple[Trigger, ...] = (
                 "platform-hub-volume.yml",
                 "platform-pr-check.yml",
                 "platform-release-gate.yml",
+                "platform-release-source.yml",
                 "platform-runner.yml",
                 "platform-static.yml",
                 "platform-web-e2e.yml",
@@ -212,7 +213,8 @@ TRIGGERS: tuple[Trigger, ...] = (
                 "test.yml",
             )
         ),
-        "a person, the CI gate or the CI controller starts a workflow by hand (ADR-902, ADR-1145)",
+        "a person, the CI gate, the release automation or the CI controller starts a workflow by hand"
+        " (ADR-902, ADR-1145, ADR-758)",
         "hub",
     ),
     Trigger(

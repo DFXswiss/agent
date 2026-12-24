@@ -6,7 +6,7 @@
 // `other`.
 
 export const VIEW_PATTERNS = {
-  home: ['/o/:org', '/o/:org/situation', '/o/:org/people'],
+  home: ['/o/:org', '/o/:org/situation', '/o/:org/people', '/o/:org/deploys'],
   tasks: ['/o/:org/w/:wg', '/o/:org/w/:wg/all'],
   'tasks.overview': ['/o/:org/tasks', '/o/:org/tasks/all'],
   'task.details': ['/o/:org/t/:task#details'],
@@ -135,6 +135,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/t/:task/children',
     '/o/:org/t/:task/watchers',
     '/o/:org/t/:task/worklogs',
+    // the full list of the runs of the rules on a task (WM-15b, behind the switch `work_management`)
+    '/o/:org/t/:task/rule-runs',
     // the full to-do list of a task (pull request records, behind the switch `task_todos`)
     '/o/:org/t/:task/todos',
     // the navigation of work management (WM-18): the list of topics and the shell of a topic

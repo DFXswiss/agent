@@ -1,5 +1,5 @@
 """Who started whom (ADR-715; 03-api.md section 4.6): the start tree of the sessions of an organization in one read,
-and the tasks a person pinned to its top.
+and the pins of a person (a pinned task is listed first).
 
 - `starts` (`GET /v1/orgs/{org}/session-starts`, `org:member`): the tasks of the workgroups the caller reads (the rule
   of the situation view, `agent_hub.attention.read.readable_workgroups`) that have a session - the open ones, those
@@ -7,14 +7,20 @@ and the tasks a person pinned to its top.
   caller pinned - pinned first (the newest pin first), then the newest activity first (`last_activity_at DESC, id
   DESC`, the list rule of CONTRIBUTING.md), at most `TASKS_MAX`; `more` counts the tasks the limit left out. With
   `task` only that task, whatever its state and age (the agent tool's view of one task; `404 not_found` for a task
-  the caller cannot read, an unknown one and one of another organization alike). Every task comes with its row
-  (`task_row`), the caller's pin (`pinned_at`, null without one) and its `creator`; `sessions` lists the sessions of
+  the caller cannot read, an unknown one, one of another organization and one without a session alike). Every task
+  comes with its row (`task_row`, with the task's `attention` record as in the rows of a task list - `with_attention`,
+  one read for the answer, null without a record; only listed tasks, so only of workgroups the caller reads), the
+  caller's pin (`pinned_at`, null without one), its `creator` and its `group` on the page (`GROUP_OF_STATE` of the
+  record's `work_state`, null without one); `creators` counts per creator (`creator_key`, the key of the clients'
+  card) its listed tasks - distinct task IDs, never main sessions - and per group its tasks (`groups` null while a
+  task of the creator has no group), null in a cut read (`more` or `sessions_cut`); `sessions` lists the sessions of
   the listed tasks oldest first (`created_at, id`) with what the tree needs and nothing else: ID, task, parent, model
   and start time (`start_session`), at most `SESSIONS_MAX`, taken task by task in the order of the list, so a cut
   (`sessions_cut`) leaves out the sessions of the last tasks, never of the pinned or most active ones.
-  `generated_at` is the time of the data. `totals` are the figures of the page's head, counted by the database over
-  every session of the listed tasks, the cut ones included (owner rule 2026-12-10: the client counts nothing): the
-  number of sessions and per model (`model` null: none known) its number, most used first, then by model.
+  `generated_at` is the time of the data. `totals` are the figures of the page's head, counted by the hub over every
+  session of the listed tasks, the cut ones included (owner rule 2026-12-10: the client counts nothing): the number of
+  sessions and per model (`model` null: none known) its number, most used first, then by model. An uncut read counts
+  them from the sessions it took; only a cut read asks the database for them (one statement more).
 - The creator of a task: a task a session captured with `person.request` (`task.request_operation_id`,
   `agent_hub.tasks.requests`) was created by that session for the person it acts for, the task's owner - `kind`
   `user`, the owner's ID, and the asking session (`hub.operation.session_id`) as `session`. Every other task's
@@ -37,13 +43,16 @@ Rows hold metadata only; the titles stay in the tasks' sealed `task.meta` events
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
+from agent_hub.attention.derive import WORK_DONE, WORK_MERGE, WORK_NO_AGENT, WORK_WAITING, WORK_WORKING
 from agent_hub.attention.read import DONE_WINDOW, readable_workgroups
+from agent_hub.attention.store import with_attention
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -60,6 +69,18 @@ TASKS_MAX = 200
 SESSIONS_MAX = 5000
 """The most sessions one answer lists (`contracts/api/session-starts.response.json`)."""
 USER, AGENT = "user", "agent"
+GROUPS = ("waiting", "running", "noagent", "finished")
+"""The groups of a creator's tasks on the page (06-web.md section 5.3a), in their order."""
+GROUP_OF_STATE = {
+    WORK_MERGE: "waiting",
+    WORK_WAITING: "waiting",
+    WORK_WORKING: "running",
+    WORK_NO_AGENT: "noagent",
+    WORK_DONE: "finished",
+}
+"""The group of each task state of the design DFX Work (`agent_hub.attention.derive.WORK_STATES`), every one named:
+"Waiting" what needs somebody, "Running", "No agent" (also a paused, a stuck task and one with a result, the words of
+the row's ring) and "Finished"."""
 _SESSION_COLUMNS = "s.id, s.task_id, s.parent_session_id, s.model_id, s.created_at"
 _REQUEST = "LEFT JOIN hub.operation o ON o.id = t.request_operation_id"
 """The `person.request` that captured a task, with the asking session (module docstring)."""
@@ -72,10 +93,12 @@ _CREATOR = (
 workgroup (`scope_seq` counts per scope, so another scope's events never decide it); not looked up for a captured
 task."""
 _SESSIONS = (
-    f"SELECT {_SESSION_COLUMNS} FROM unnest(%s::uuid[]) WITH ORDINALITY AS l(task_id, rank)"
+    "SELECT s.id::text, s.task_id::text, s.parent_session_id::text, s.model_id, s.created_at"
+    " FROM unnest(%s::uuid[]) WITH ORDINALITY AS l(task_id, rank)"
     " JOIN hub.session s ON s.task_id = l.task_id ORDER BY l.rank, s.created_at, s.id LIMIT %s"
 )
-"""The sessions of the listed tasks task by task in the order of the list (a cut leaves out the last tasks')."""
+"""The sessions of the listed tasks task by task in the order of the list (a cut leaves out the last tasks'); the IDs
+as text, as the answer carries them (the text of a UUID sorts like the UUID)."""
 _LISTED = (
     "t.org_id = %(org)s AND t.wg_id = ANY(%(wgs)s) AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
     " AND {scope}"
@@ -158,31 +181,79 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
     listed = [row[4] for row in found]
     taken = connection.execute(_SESSIONS, (listed, SESSIONS_MAX + 1)).fetchall()
     sessions = sorted(taken[:SESSIONS_MAX], key=lambda row: (row[4], row[0]))
-    # the figures of the page's head, counted by the database over every session of the listed tasks (also those the
-    # cut left out of `sessions`): the client counts nothing (owner rule 2026-12-10)
-    by_model = connection.execute(
-        "SELECT s.model_id, count(*) FROM hub.session s WHERE s.task_id = ANY(%s::uuid[]) GROUP BY s.model_id",
-        (listed,),
-    ).fetchall()
+    # each listed task's row carries its attention record as the rows of a task list do (`with_attention`: one read
+    # for the page, null without a record), so the page shows the hub's state of every task from this read alone
+    task_rows = with_attention(connection, [rows.task_row_json(row[4:]) for row in found])
+    # the figures of the page's head, counted by the hub over every session of the listed tasks (also those the cut
+    # left out of `sessions`): the client counts nothing (owner rule 2026-12-10). Uncut, `taken` holds every one of
+    # them and the hub counts them here; only a cut read asks the database
+    cut = len(taken) > SESSIONS_MAX
+    by_model: list[Any]
+    if cut:
+        by_model = connection.execute(
+            "SELECT s.model_id, count(*) FROM hub.session s WHERE s.task_id = ANY(%s::uuid[]) GROUP BY s.model_id",
+            (listed,),
+        ).fetchall()
+    else:
+        by_model = list(Counter(row[3] for row in taken).items())
     models = sorted(
         ({"model": model, "count": int(count)} for model, count in by_model),
         key=lambda item: (-item["count"], item["model"] or ""),
     )
+    tasks = [
+        {
+            "task": task_row,
+            "pinned_at": None if row[0] is None else format_time(row[0]),
+            "creator": None if row[1] is None else creators[(row[1], row[2], row[3])],
+            "group": group_of(task_row["attention"]),
+        }
+        for row, task_row in zip(found, task_rows, strict=True)
+    ]
+    more = total - len(found)
     return {
         "generated_at": format_time(now),
-        "tasks": [
-            {
-                "task": rows.task_row_json(row[4:]),
-                "pinned_at": None if row[0] is None else format_time(row[0]),
-                "creator": None if row[1] is None else creators[(row[1], row[2], row[3])],
-            }
-            for row in found
-        ],
-        "more": total - len(found),
+        "tasks": tasks,
+        "more": more,
         "sessions": [start_session(row) for row in sessions],
-        "sessions_cut": len(taken) > SESSIONS_MAX,
+        "sessions_cut": cut,
         "totals": {"sessions": sum(item["count"] for item in models), "models": models},
+        # a cut read counts nothing per creator (rule E-58: never a figure that undercounts)
+        "creators": None if more > 0 or cut else creator_counts(tasks),
     }
+
+
+def group_of(attention: dict[str, Any] | None) -> str | None:
+    """The group of a task on the page (`GROUPS`) by its record's `work_state`; None without a record or state."""
+    state = None if attention is None else attention.get("work_state")
+    return GROUP_OF_STATE.get(state) if isinstance(state, str) else None
+
+
+def creator_key(creator: dict[str, Any] | None) -> str:
+    """The key of a creator's card: its session where the caller reads it, else its kind and ID, else `unknown` (the
+    key of the clients' top node, `originKey` of the web client)."""
+    if creator is None:
+        return "unknown"
+    session = creator["session"]
+    return f"session:{session['session_id']}" if session is not None else f"{creator['kind']}:{creator['id']}"
+
+
+def creator_counts(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per creator (in the order of its first listed task) the number of its listed tasks - distinct tasks, never main
+    sessions, as a continuation adds a main session to the same task - and per group (`GROUPS`) its tasks; `groups`
+    null while a task of the creator has no group (module docstring)."""
+    found: dict[str, dict[str, Any]] = {}
+    for item in tasks:
+        entry = found.setdefault(creator_key(item["creator"]), {"creator": item["creator"], "tasks": set(), "of": []})
+        entry["tasks"].add(item["task"]["task_id"])
+        entry["of"].append(item["group"])
+    return [
+        {
+            "creator": entry["creator"],
+            "tasks": len(entry["tasks"]),
+            "groups": None if None in entry["of"] else {group: entry["of"].count(group) for group in GROUPS},
+        }
+        for entry in found.values()
+    ]
 
 
 def pin(context: HubContext, user: UUID, task_id: UUID) -> dict[str, Any]:

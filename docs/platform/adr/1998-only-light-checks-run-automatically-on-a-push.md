@@ -125,6 +125,10 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
    What the check reads: `launcher/`, `scripts/launcher/`, `images/launcher/` (a Go test reads the hub roots there), `tests/platform/launcher/` (the guard of decision 3), `scripts/light_consistency.py` (it runs that guard), the `Makefile` and the workflow file.
    It fails closed: a fetch or a comparison that does not succeed runs the check.
    The merge queue of `develop` always runs it on the merge result, and so does a dispatch on `develop` or `main`, so no launcher change reaches `develop` unchecked.
+   Corrected on 2026-12-24: no merge queue of `develop` is applied (the owner's correction of [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), so no run starts in a queue while none is applied.
+   What holds: a pull request that changes what the check reads gets the check in its own run, at its own head.
+   The merge result of two launcher changes on `develop` is checked in the release suites at the latest (decision 4).
+   Earlier it is checked by the next pull request that changes what the check reads, whose head holds `develop` up to its merge base, and by a dispatch on `develop`.
    When it runs, it runs in the lane beside the platform tests, after the web part and before the release build part, in the copy of the checkout the web parts use, so its build never appears in the checkout while the platform tests run there.
    It never runs beside the web part: in a lane of its own at the normal priority it took the processor from the web and UI tests, and a hook of `web/tests/ui/setup.ts` ran into its 10 s.
    That was run 51547383463 on `cf1ec199`: the web part red after 68 s, the launcher check 120 s, the release build part 111 s, the platform tests 357 s, and the job 402 s of its 420 s.
@@ -150,15 +154,34 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 7. The platform consistency tests of the push run are sped up where a measurement names the work, with every assertion kept.
    Measured on one idle core (the same test run): the whole list is 180 s of processor time, and `test_hygiene.py::test_new_paths_are_clean` is 30.11 s of it, the longest test by a factor of five.
    That scan now runs a pattern only on a text that holds a literal part of it, computes one name digest per candidate of a text instead of two per token, and remembers up to 400 000 candidates it showed to be no name.
-   It takes 15.8 s instead of 27.9 s, and its findings equal those of the scan without these steps on each of the 27 419 scanned files; `reference_findings` keeps that scan in the test, which compares the two.
+   In the test run of the merged head (`tr-3e4a799c56f2`, one idle core) it took 17.80 s instead of the 30.11 s above.
+   Corrected on 2026-12-24: this decision named 15.8 s instead of 27.9 s, figures of no named measurement.
+   Its findings equal those of the scan without these steps on each of the 27 419 scanned files; `reference_findings` keeps that scan in the test, which compares the two.
    `test_prerequisites.py` parses the hub and the runner once for its three tests instead of three times (3 to 4 s each).
 
 ### Consequences
 
 - The push run of `check` is again what decision 5 describes: the JSON and Markdown checks and the platform consistency tests, without the 68 to 87 s of the launcher step.
 - A launcher that is not formatted, fails `go vet` or a Go test, or does not build shows on `develop` no earlier than in the release suites on `staging`, where the release gate holds the merge into `main`; each pull request still gets the check before its merge, in the merge queue and, when it changes what the check reads, in its own run.
+  Corrected on 2026-12-24: no run starts in a merge queue while none is applied, so a pull request gets the check only in its own run at its own head, when it changes what the check reads.
+  What two launcher changes break together on `develop` shows at the latest in the job `e2e static` of `platform-web` in the release suites, which the release gate requires at the release head.
+  It shows earlier at the next pull request that changes what the check reads, or at a dispatch on `develop`.
 - A feature run that changes nothing the launcher check reads spends a fetch and a comparison on it instead of the check.
 - A feature run that does change it runs the web part, the launcher check and the release build part one after the other beside the platform tests; whether that fits the 7 minutes of the job on GitHub's runner is not measured.
+  Measured since, on 2026-12-24: a person read the seconds of the parts from the pages of three green runs on GitHub.
+  Per run: the static web part / the launcher check / the release build part / the whole step / the whole job, and beside them the platform tests.
+  - run 51591654929 (head `a79d5475`): 302 / 82 / 25 / 410 / 457, platform tests 262;
+  - run 51586591460 (head `19730dea`): 298 / 83 / 25 / 408 / 453, platform tests 266;
+  - run 51598592910 (head `50ea1a7f`): 268 / 79 / 25 / 377 / 419, platform tests 233.
+
+  The three parts of the lane add up to 409, 406 and 372 s of a step of 410, 408 and 377 s, so they run one after the other and decide the time of the step; the platform tests took 142 to 148 s less than the step.
+  Two of the three jobs took more than 420 s by these figures (457 and 453 s).
+  The limit of the job is 7 minutes, or 8 with `extended`; which of the two these runs had, and whether the time the page shows for a job counts more than the limit does, was not read, so the figures show no margin and no breach.
+  Run 51598592910 is of the head of #2571, which changes the workflow file, a path of all three parts.
+  Since #2571 (merged, the amendment of [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)) the three parts compare with the merge base.
+  A pull request that changes nothing they read runs no launcher check and no release build check, and its web part runs only the Python checks of the E2E harness (`make platform-static-e2e-py`).
+  One that changes only `web/` runs no launcher check.
+  A run shortened that way is not measured here.
 - The release suites cost 68 to 87 s more in the job `e2e static`, whose limit is 9 minutes.
 - The push run on `develop` (run 51547106779, head `f73f4c87`) was cancelled at its 5 minutes with the platform tests at 87 %, after the launcher step.
   Counted from that: the tests had 183 to 202 s for 87 %, which is 210 to 232 s for all of them in proportion, and 240 to 262 s for the job without the launcher step.
@@ -266,7 +289,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 ### Decision
 
 1. The work of the longest tests is reduced where a measurement names it, with every assertion kept and no test removed, skipped or split.
-2. The hygiene scan and `test_prerequisites.py` are decisions 6 and 7 of the first amendment above.
+2. The hygiene scan and `test_prerequisites.py` are decision 7 of the first amendment above.
 3. `test_agent_person_parity.py` parses and walks a module once for its two rules instead of twice.
 4. `test_guide_source.py` walks the tree once for its two scans instead of twice and splits only a text that holds the name of a former copy into lines; a test shows that every pattern of a former path ends with that name.
 5. `hub/outbox/test_cut_transition_schema.py` no longer discovers the handler chains before and after each of its 690 tests: they compare a body model with a contract schema and read no chain.

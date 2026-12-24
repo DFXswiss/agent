@@ -40,6 +40,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the watchers of a task (work management, WM-17), below its task page: "Show all {n} watchers"',
   '/o/:org/t/:task/worklogs':
     'the full list of the work logs of a task (work management, WM-17), below its task page: "Show all work logs"',
+  '/o/:org/t/:task/rule-runs':
+    'the full list of the runs of the rules on a task (work management, WM-15b), below its task page: "Show all runs"',
   '/o/:org/t/:task/todos':
     'the full to-do list of a task (switch task_todos, pull-request-records.md), below its task page: "Show all {n}"',
   '/o/:org/s/:session': 'a session, below its task',
@@ -332,6 +334,19 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       "by the owner's order of 2026-12-15, open on the start page below the devices' course of net free (ADR-1291): " +
       'one component with the same read of `GET /v1/monitoring/runner-hours` and the same range switch',
   },
+  // the open deploy requests that wait for the user (ADR-849 section 7, `screens/home/DeployApprovals.tsx`)
+  DeployApprovalList: {
+    modules: [
+      'src/ui/screens/home/HomeScreen.tsx',
+      'src/ui/screens/home/NetFreeScreen.tsx',
+      'src/ui/screens/tasks/OverviewScreen.tsx',
+    ],
+    reason:
+      'the first ten open deploy requests of the user, shown like a decision of a task: on Home (in either form the ' +
+      'hub switch `start_net_free` chooses) and at the head of ' +
+      'the lists "Needs a decision" and "Waiting for me" (as `SubscriptionRequests` leads the first) - the beginning ' +
+      'of the one full list `/o/:org/deploys`, never a second form of it',
+  },
   // the organization card of Home in the DFX Work design (`screens/home/OrgCard.tsx`)
   OrgCard: {
     modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
@@ -573,6 +588,12 @@ const VIEW_NAME =
 
 /** The one places a link may lead to from elsewhere, and the modules that may link there. */
 const LINKS: Readonly<Record<string, readonly string[]>> = {
+  // the approval page of a production deploy request (ADR-849 section 7): from the open request of a deploy target in
+  // the workgroup's settings, and the way back from its sub-page /deploy/:target/:request/keys
+  '/deploy/:target/:request': [
+    'src/ui/release/DeployTargetsSection.tsx',
+    'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+  ],
   '/subscriptions': [
     // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
     // (ADR-1189): "Show all {n} subscriptions that need you"
@@ -839,6 +860,11 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   },
+  // every run of the rules on a task (WM-15b): the detail column shows the newest five
+  '/o/:org/t/:task/rule-runs': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/work/RuleRunsScreen.tsx',
+  },
   // every to-do of a task, page by page (switch task_todos): the card "To-dos" and the page of a pull request show ten
   '/o/:org/t/:task/todos': {
     landing: '/o/:org/t/:task',
@@ -904,6 +930,11 @@ const SUB_PAGES: Readonly<
     // the start page of net free is on (ADR-1189) its landing page links it from the number of the situation and its
     // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it)
     module: 'src/ui/screens/home/HomeScreen.tsx',
+  },
+  '/o/:org/deploys': {
+    landing: '/o/:org',
+    // every open deploy request that waits for the user (ADR-849 section 7): the rows Home shows the first ten of
+    module: 'src/ui/screens/home/DeploysScreen.tsx',
   },
   '/o/:org/people': {
     landing: '/o/:org',
@@ -1004,6 +1035,7 @@ const LINK_HELPERS: Readonly<Record<string, string>> = {
   startLoginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
   conversationPath: 'src/ui/screens/messages/paths.ts',
+  approvalPath: 'src/core/deploy/openRequest.ts',
 };
 
 /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section

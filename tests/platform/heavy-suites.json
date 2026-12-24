@@ -1,7 +1,6 @@
 {
   "schema": "heavy-suites/v1",
   "max_age_hours": 72,
-  "margin_minutes": 720,
   "suites": [
     {
       "name": "test",
@@ -70,7 +69,7 @@
   "outside": [
     {
       "rows": ["e2e/platform/"],
-      "reason": "the end-to-end suite of a whole installation: a person runs it with its orchestrator and may enter its report; no workflow runs it (`make platform-e2e` checks only its harness)"
+      "reason": "the end-to-end suite of a whole installation: a person runs it with its orchestrator and may enter its report; no heavy suite runs it, and `make platform-e2e` runs only the tests of its harness"
     },
     {
       "rows": ["deploy/monitoring/patch/"],

@@ -358,7 +358,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
         "digest": "f108ef764b671dc8",
     },
     "platform-release-source.yml": {**_cells("PR", "PR + CI dispatch", "CI dispatch"), "digest": "059e5365e0e3d83f"},
-    "platform-runner.yml": {**SUITE, "digest": "2fe2868e7be85cc1"},
+    "platform-runner.yml": {**SUITE, "digest": "af6478fba7e7c8f4"},
     "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "828e034239b08d7e"},
     "platform-web-e2e.yml": {**SUITE, "digest": "1947ff1e3026ad83"},
     "platform-web.yml": {**SUITE, "digest": "bef5403e4d5dc3f9"},

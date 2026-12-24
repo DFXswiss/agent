@@ -15,7 +15,7 @@
   "origin.unknown": "Ersteller nicht erfasst",
   "task.untitled": "Aufgabe #{number}",
   "task.unnamed": "Aufgabe ohne Titel",
-  "pin": "Oben anheften",
+  "pin": "Anheften",
   "unpin": "Nicht mehr anheften",
   "pin.failed": "Das Anheften wurde nicht gespeichert: {error}",
   "more": "{count} weitere Aufgaben sind nicht gezeigt; gezeigt sind die {max} angehefteten oder zuletzt aktiven.",
@@ -28,5 +28,11 @@
   "tasks": "hat {count} Aufgaben gestartet",
   "tasks.one": "hat 1 Aufgabe gestartet",
   "subagent": "Subagent",
-  "open-session": "Sitzung öffnen"
+  "open-session": "Sitzung öffnen",
+  "group.waiting": "Wartet",
+  "group.running": "Läuft",
+  "group.noagent": "Kein Agent",
+  "group.finished": "Fertig",
+  "head.waiting": "{count} wartend",
+  "head.running": "{count} laufend"
 }

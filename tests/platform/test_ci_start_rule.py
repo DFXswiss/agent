@@ -140,15 +140,15 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "14ea119217cc75a6cb51474acdd75842f7478de99b81a1ea9da9e07d06695825",
+    RELEASE_GATE_FILE: "df80bae5830ad7b7c08a1270dad5b74bd91372283b3f8ad3be3c377a0b4fbabf",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "dc2c1c14ea6db6e9ee0f363a5d9a1f853be110ed9d7db2b1c6d72e89f1e35420",
-    "scripts/heavy_tests.py": "0d6d5ed1c358d932624015b719878896468976cfd1e4ce951f59c29bdd67d35c",
-    "scripts/last_test_results.py": "995f6ce3c01b1f73a23ef87d76755c1ce7a2a7ecb1685718ac6b0cb3344f3a26",
+    "scripts/heavy_results_check.py": "b3ed9016c8a7f34a6c2d330eccaf083e14141be434e78115b048723f9427951d",
+    "scripts/heavy_tests.py": "b85a0b100343e6f1986469298954067f7d10b193fc95a351cc451409d7a7f5b4",
+    "scripts/last_test_results.py": "f29fbf130c6c6f869c495ab52f2505f6f3eb84c421c701e82a5dec277a6d6328",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
 the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so
@@ -172,8 +172,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "9405a18fd61431c0b3f19f03648bc45afc83288732244b5a5958cb84c777b4dc",
-    f"{WF}{HEAVY_CHECK_FILE}": "7dc9a6dc92cc03f102fd604cbf2e93710e1553e12011443b938775f7c0c500a5",
+    f"{WF}{RELEASE_GATE_FILE}": "65c2f9479c7d873f9d3e5c7fdfc9ef814f45a2c2f75d07492533250a4decd42f",
+    f"{WF}{HEAVY_CHECK_FILE}": "f4be0238e034458fcae06dd14c39c713959724d31e2daa5368d049eb1c48c492",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -624,7 +624,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     },
     # by hand only: the heavy results check of the release pull request develop -> staging (ADR-2559)
     HEAVY_CHECK_FILE: {"workflow_dispatch": {}},
-    "platform-runner.yml": HEAVY_TRIGGER_SET,
+    # by hand also with the test files of a storage comparison
+    "platform-runner.yml": HEAVY_TRIGGER_SET | {"workflow_dispatch": {"inputs": ["storage_comparison"]}},
     "platform-static.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-web-e2e.yml": HEAVY_TRIGGER_SET,
     "platform-web.yml": HEAVY_TRIGGER_SET,

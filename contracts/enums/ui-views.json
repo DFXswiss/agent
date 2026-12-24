@@ -59,7 +59,12 @@
   ],
   "fallback": "other",
   "patterns": {
-    "home": ["/o/:org", "/o/:org/situation", "/o/:org/people"],
+    "home": [
+      "/o/:org",
+      "/o/:org/situation",
+      "/o/:org/people",
+      "/o/:org/deploys"
+    ],
     "tasks": ["/o/:org/w/:wg", "/o/:org/w/:wg/all"],
     "tasks.overview": ["/o/:org/tasks", "/o/:org/tasks/all"],
     "task.details": ["/o/:org/t/:task#details"],
@@ -181,6 +186,7 @@
       "/o/:org/t/:task/children",
       "/o/:org/t/:task/watchers",
       "/o/:org/t/:task/worklogs",
+      "/o/:org/t/:task/rule-runs",
       "/o/:org/t/:task/todos",
       "/o/:org/topics",
       "/o/:org/topics/all",

@@ -1104,18 +1104,18 @@ def test_a_check_that_breaks_never_passes(tmp_path: Path, heavy: dict[str, Any])
         {**heavy_passed(), "code": 1},
         {"code": 0, "verdict": heavy_failed()["verdict"]},
         {"code": 0, "verdict": {"verdict": "passed", "message": "All 5 heavy tests passed within 72 h"}},
-        heavy_passed(11.98),
+        heavy_passed(-0.01),
         heavy_passed(-1),
     ],
-    ids=["code", "verdict", "no-time", "inside-the-margin", "past"],
+    ids=["code", "verdict", "no-time", "just-reached", "past"],
 )
 def test_a_green_verdict_needs_code_verdict_and_a_time_ahead(tmp_path: Path, heavy: dict[str, Any]) -> None:
     assert run_release_gate(tmp_path, heavy=heavy).final() == "failure"
 
 
 def test_a_green_gate_turns_red_once_the_results_are_too_old(tmp_path: Path) -> None:
-    """The 72 hours hold at the merge: the schedule judges the same head again, and the older `success` is replaced."""
-    first = run_release_gate(tmp_path, heavy=heavy_passed(12.1))
+    """The next judgement of the same head, here the schedule's, replaces the older `success`."""
+    first = run_release_gate(tmp_path, heavy=heavy_passed(0.1))
     assert first.final() == "success"
     text = "Heavy tests: 5 too old: test_one"
     later = run_release_gate(tmp_path / "later", heavy=heavy_failed(text), existing=_existing(first), event="schedule")
@@ -1138,18 +1138,17 @@ def test_the_report_of_red_results_is_in_the_summary(tmp_path: Path) -> None:
         (1, "1.000,4,fail", "failure", "1 failed: test_two"),
         (1, "", "failure", "1 without a result: test_two"),
         (72, "1.000,4,pass", "failure", "1 too old: test_two"),
-        (60.1, "1.000,4,pass", "failure", "1 too old: test_two"),
-        (59.9, "1.000,4,pass", "success", "All 5 heavy tests passed within 72 h"),
+        (71.9, "1.000,4,pass", "success", "All 5 heavy tests passed within 72 h"),
         (-1, "1.000,4,pass", "failure", "1 run in the future: test_two"),
         (1, "missing", "failure", "1 not in the file: test_two"),
     ],
-    ids=["fresh", "failed", "skipped", "72-hours", "inside-the-margin", "outside-the-margin", "future", "missing"],
+    ids=["fresh", "failed", "skipped", "72-hours", "just-below-72-hours", "future", "missing"],
 )
 def test_the_gate_with_the_real_check_on_a_real_commit(
     tmp_path: Path, hours: float, row: str | None, state: str, text: str
 ) -> None:
     """The gate, the committed `scripts/heavy_results_check.py` and a repository whose commit holds the result file."""
-    source = Repository(tmp_path / "DFXswiss" / "agent.git")
+    source = Repository(tmp_path / "DFXswiss" / "agent.git", tmp_path)
     run_at = f"{datetime.now(UTC) - timedelta(hours=hours):%Y-%m-%dT%H:%M:%SZ}"
     fresh = in_hours(-1)
     source.rows = {name: f"{fresh},1.000,4,pass" if run != ",,," else run for name, run in ROWS.items()}
@@ -1181,7 +1180,7 @@ def staging_posts(run: Run) -> list[dict[str, str]]:
 
 
 @pytest.mark.parametrize("event", EVENTS_OF_THE_GATE)
-@pytest.mark.parametrize("hours", [11.98, -1])
+@pytest.mark.parametrize("hours", [-0.01, -1])
 def test_a_green_check_of_develop_to_staging_ends_with_its_time(tmp_path: Path, event: str, hours: float) -> None:
     """Also while no release pull request staging -> main is open."""
     run = run_release_gate(
@@ -1214,14 +1213,14 @@ def test_a_green_check_of_develop_to_staging_ends_with_its_time(tmp_path: Path, 
     [
         [],
         [staging_status()],
-        [staging_status(hours=12.1)],
+        [staging_status(hours=0.1)],
         [staging_status("failure", None)],
         [staging_status("error", -1)],
         [staging_status("pending", -1)],
         [staging_status(hours=-1, sha=HEAD)],
         [staging_status(hours=-1, context="another check")],
     ],
-    ids=["none", "fresh", "outside-the-margin", "red", "error", "pending", "older-head", "other-context"],
+    ids=["none", "fresh", "just-before-its-time", "red", "error", "pending", "older-head", "other-context"],
 )
 def test_no_event_judges_develop_to_staging_or_sets_it_green(tmp_path: Path, existing: list[dict[str, str]]) -> None:
     """A person starts that check by hand; a head without a green one gets no status from the gate."""
@@ -1326,18 +1325,18 @@ minutes, about 32 scheduled runs were due and one gate run started. ADR-1065 sec
 day."""
 
 
-def test_the_margin_covers_the_measured_gap_of_the_schedule_and_is_the_one_of_the_definition() -> None:
-    """Only the schedule ends a green status when no other event judges, and GitHub starts far fewer runs than the cron
-    line asks for. So the margin covers the measured gap with a reserve of half of it, and leaves a window of 60
-    hours."""
+def test_the_limit_is_exactly_72_hours_and_the_remaining_gap_is_written_down() -> None:
+    """Neither the definition nor the gate holds a reserve before the 72 hours end, and the decision names the gap in
+    which nothing ends a green status."""
     definition = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))
-    margin = definition["margin_minutes"]
-    assert f"\nMARGIN = timedelta(minutes={margin})\n" in committed_script()
-    assert margin >= 1.5 * MEASURED_GAP_MINUTES
-    assert definition["max_age_hours"] * 60 - margin == 60 * 60
+    assert {key for key in definition if key.endswith(("_hours", "_minutes"))} == {"max_age_hours"}
+    assert definition["max_age_hours"] == 72
+    assert "\n    return datetime.now(timezone.utc) >= end\n" in committed_script()
+    assert "timedelta" not in committed_script()
     decision = (ROOT / "docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md").read_text("utf-8")
-    assert f"(`margin_minutes` {margin})" in decision
     assert f"for {MEASURED_GAP_MINUTES} minutes" in decision
+    oldest = 72 + round(MEASURED_GAP_MINUTES / 60)
+    assert f"results about {oldest} hours old" in decision
 
 
 @pytest.mark.parametrize(
@@ -1453,6 +1452,25 @@ def test_a_rerun_of_the_newest_failed_run_is_pending_not_the_older_green_one(tmp
     run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
     assert run.final(SUITE_CONTEXTS["platform-static.yml"]) == "pending"
     assert run.description(SUITE_CONTEXTS["platform-static.yml"]) == "running (attempt 2)"
+
+
+COMPARISON = "platform-runner storage comparison"
+
+
+def test_a_storage_comparison_is_no_run_of_the_suite(tmp_path: Path) -> None:
+    """A manual run with the input `storage_comparison` carries its own title. The gate reads no run of a heavy suite
+    (ADR-2559), so a comparison neither fails nor holds it, and never passes it without results."""
+    workflow = yaml.safe_load((WORKFLOWS / "platform-runner.yml").read_text(encoding="utf-8"))
+    named = f"${{{{ inputs.storage_comparison && '{COMPARISON}' || 'platform-runner' }}}}"
+    assert workflow["run-name"] == named
+    assert "platform-runner" not in committed_script()
+    runs, jobs = green_runs()
+    for conclusion in ("success", "failure"):
+        ended = {**run_of(2000, conclusion, "workflow_dispatch"), "display_title": COMPARISON}
+        given = {**runs, "platform-runner.yml": [ended]}
+        assert run_release_gate(tmp_path / conclusion, runs=given, jobs=jobs).final() == "success"
+        red = run_release_gate(tmp_path / f"{conclusion}-red", runs=given, jobs=jobs, heavy=heavy_failed())
+        assert red.final() == "failure"
 
 
 def test_a_newer_green_run_after_a_failed_one_passes(tmp_path: Path) -> None:
@@ -2350,7 +2368,8 @@ MUTATIONS = (
     ("time-of-the-results-ignored", ' and outdated(verdict["message"]) is False', ""),
     ("broken-check-judged", "if done.returncode not in (0, 1, 2) or", "if False and"),
     ("results-of-another-commit", '"--commit", head,', '"--commit", "HEAD",'),
-    ("no-margin", ">= end - MARGIN", ">= end"),
+    ("end-ignored", ">= end\n", ">= end.replace(year=end.year + 1)\n"),
+    ("reserve-before-the-end", "(timezone.utc) >= end\n", "(timezone.utc).timestamp() >= end.timestamp() - 43200\n"),
     ("fresh-check-ended", "outdated(description) is not False", "True"),
     ("red-check-ended", 'if state == "success" and outdated', "if outdated"),
     ("broken-judgement-skips-the-end", "broken.append(error)", "raise"),
@@ -2519,7 +2538,7 @@ def unread_results_are_pending(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def results_past_their_time_fail(tmp_path: Path, script: str) -> bool:
-    return _gate(tmp_path, script, heavy=heavy_passed(11.98)).final() == "failure"
+    return _gate(tmp_path, script, heavy=heavy_passed(-0.01)).final() == "failure"
 
 
 @scenario
@@ -2539,12 +2558,12 @@ def _staging(tmp_path: Path, script: str, status: dict[str, str], **kwargs: Any)
 
 @scenario
 def old_green_check_is_ended(tmp_path: Path, script: str) -> bool:
-    return _staging(tmp_path, script, staging_status(hours=11.98)) == ["failure"]
+    return _staging(tmp_path, script, staging_status(hours=-0.01)) == ["failure"]
 
 
 @scenario
 def fresh_green_check_stays(tmp_path: Path, script: str) -> bool:
-    return _staging(tmp_path, script, staging_status()) == []
+    return _staging(tmp_path, script, staging_status(hours=0.1)) == []
 
 
 @scenario
@@ -2942,7 +2961,8 @@ MUTATION_SCENARIO = {
     "time-of-the-results-ignored": "results_past_their_time_fail",
     "broken-check-judged": "broken_check_is_red",
     "results-of-another-commit": "results_are_read_at_the_head",
-    "no-margin": "old_green_check_is_ended",
+    "end-ignored": "old_green_check_is_ended",
+    "reserve-before-the-end": "fresh_green_check_stays",
     "fresh-check-ended": "fresh_green_check_stays",
     "red-check-ended": "red_check_stays",
     "broken-judgement-skips-the-end": "old_green_check_is_ended_after_a_broken_judgement",

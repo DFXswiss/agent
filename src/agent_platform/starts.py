@@ -6,16 +6,25 @@
   `models` (sessions per model, most used first), `more` (tasks the hub left out), `sessions_cut`, and `nodes` depth
   first, each with its `level`. A node is the creator of tasks at the top (`kind` `creator`: `creator` `user`,
   `agent` or `unknown` with `id` and `name`, the verified name of the member) or a session (`kind` `session`:
-  `session_id`, `short_id`, `model_id`, `model`, `started_at` and `started`, how many sessions or tasks it started);
+  `session_id`, `short_id`, `model_id`, `model`, `started_at` and `started`, the rows directly below it: its subagents
+  and the main sessions of tasks it created). A node
+  at the top names the hub's figures of its card (`creators` of the read): `started` its distinct tasks and `groups`
+  its tasks per group (`waiting`, `running`, `noagent`, `finished`; null while a task has no group) - both null in a
+  cut read and from an older hub, never counted here. On a node at the top `started` meant the number of rows below it
+  before the ADR-715 addendum of 2026-12-23; it is now the hub's number of distinct tasks or null;
   a task's main session also names `task_id`, `number`, `title` (the verified title, read once per workgroup with
   `sessions.metas`) and `pinned`. A session the hub names as creator (the asking session of a task captured with
   `person.request`, `role` `asking`, or an orchestrator, `role` `orchestrator`) is the session node itself: the tasks
-  it created hang below it; one whose own task no top node reaches (a cycle of creators) names its tasks at the top in
-  a node `creator` `orchestrator` or `asking` (`id` and `short_id` of the session), so it is never counted twice, as
-  the web client shows it. The order is the hub's (pinned tasks first, then the newest activity); the creators in the
-  order of their first task, the children of a node oldest first.
+  it created hang below it; each one whose own task no top node reaches (a cycle of creators) names its tasks at the
+  top in a node `creator` `orchestrator` or `asking` (`id` and `short_id` of the session), its tasks directly below it,
+  so no session is shown or counted twice, as the web client shows it. The order is the hub's (pinned tasks first,
+  then the newest activity); the creators in the order of their best placed task, the children of a node oldest
+  first.
 - `task pin --task TASK` / `task unpin --task TASK`: the pin of the user, stored on the hub (`PUT` / `DELETE
-  /v1/tasks/{task}/pin`): the task comes first in every browser and here.
+  /v1/tasks/{task}/pin`): pinned tasks come first, the newest pin first (pinning again keeps the time), so a pinned
+  task stands first among its creator's tasks and the node at the top that holds it comes first - its creator, or, for
+  a creator inside another task's tree, that tree; in every browser and here (the web client: first in the task's
+  group, or in its creator's one list while that card is ungrouped).
 
 Rows the hub sends that do not fit the API shape are left out and counted (`unverified`).
 A node of a task's main session, the answer of `--task` and the answers of pin and unpin carry the task's link `url`
@@ -35,6 +44,8 @@ from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.sessions import metas
 from agent_platform.weblinks import of_task, task_url
+from agent_runner.crypto.encoding import parse_time
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 
 MODEL = re.compile(r"^claude-([a-z]+)-(\d+)-(\d+)$")
@@ -53,23 +64,46 @@ def short_id(session: str) -> str:
     return "-".join(session.split("-")[:2])
 
 
+MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
+"""A model ID as the contracts have it (`common.json#/$defs/model_id`)."""
+
+
+def _time(value: object) -> bool:
+    """A time of the API form (`common.json#/$defs/time`, the strict parser of the encoding)."""
+    if not isinstance(value, str):
+        return False
+    try:
+        parse_time(value)
+    except CryptoError:
+        return False
+    return True
+
+
 def _session(value: object) -> dict[str, Any] | None:
-    """A `start_session` as the API form has it, else None."""
+    """A `start_session` as the API form has it, else None; every key the contract requires is present (a missing
+    `parent_session_id` or `model_id` is no explicit null), the model ID and the start time in their forms."""
     if not isinstance(value, dict) or not is_uuid7(str(value.get("session_id"))):
         return None
-    parent, model, started = value.get("parent_session_id"), value.get("model_id"), value.get("created_at")
+    if "parent_session_id" not in value or "model_id" not in value:
+        return None
+    parent, model = value["parent_session_id"], value["model_id"]
     if not is_uuid7(str(value.get("task_id"))) or not (parent is None or is_uuid7(str(parent))):
         return None
-    if not (model is None or isinstance(model, str)) or not isinstance(started, str):
+    if not (model is None or (isinstance(model, str) and MODEL_ID.fullmatch(model))):
+        return None
+    if not _time(value.get("created_at")):
         return None
     return value
 
 
 def _creator(value: object) -> tuple[str, dict[str, Any] | None] | None:
-    """`(origin key, orchestrator session or None)` of a creator; None for a creator outside the API form."""
+    """`(origin key, orchestrator session or None)` of a creator; None for a creator outside the API form, also one
+    without its key `session` (required; a missing key is no explicit null)."""
     if value is None:
         return "unknown", None
     if not isinstance(value, dict) or value.get("kind") not in ("user", "agent") or not is_uuid7(str(value.get("id"))):
+        return None
+    if "session" not in value:
         return None
     if value.get("session") is None:
         return f"{value['kind']}:{value['id']}", None
@@ -77,17 +111,71 @@ def _creator(value: object) -> tuple[str, dict[str, Any] | None] | None:
     return None if session is None else (f"session:{session['session_id']}", session)
 
 
+GROUPS = ("waiting", "running", "noagent", "finished")
+"""The groups of a creator's tasks the hub counts (`start_count.groups`)."""
+
+
+def _figure(value: object, least: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= least
+
+
+def _counts(value: object) -> tuple[dict[str, dict[str, Any]] | None, int]:
+    """The hub's figures per creator's card by its key (`start_count`), None in a cut read, from an older hub or for an
+    answer outside the API form, and how many rows were left out (`unverified`): an entry outside the form, also one
+    without its key `creator` or `groups` (the contract requires both; a missing key is no explicit null), or a
+    `creators` that is no list (one)."""
+    if not isinstance(value, list):
+        return None, 0 if value is None else 1
+    found: dict[str, dict[str, Any]] = {}
+    rejected = 0
+    for item in value:
+        if (
+            not isinstance(item, dict)
+            or "creator" not in item
+            or "groups" not in item
+            or not _figure(item.get("tasks"), 1)
+        ):
+            rejected += 1
+            continue
+        creator, groups = _creator(item["creator"]), item["groups"]
+        valid = groups is None or (
+            isinstance(groups, dict) and set(groups) == set(GROUPS) and all(_figure(n, 0) for n in groups.values())
+        )
+        if creator is not None and valid:
+            found[creator[0]] = {"tasks": item["tasks"], "groups": groups}
+        else:
+            rejected += 1
+    return found, rejected
+
+
+def _figures_of(counts: dict[str, dict[str, Any]] | None, key: str) -> dict[str, Any]:
+    """The hub's figures of a creator's card (its distinct tasks and its tasks per group), never counted here; none in a
+    cut read, from an older hub or for a card the hub does not name."""
+    figures = (counts or {}).get(key)
+    if figures is None:
+        return {"started": None, "groups": None}
+    return {"started": figures["tasks"], "groups": figures["groups"]}
+
+
 Listed = tuple[dict[str, Any], bool, str, Any, "dict[str, Any] | None"]
 """`(task row, pinned, origin key, creator, the creator's orchestrator session)` of one task."""
 
 
 def _tasks(org: str, task: str | None, listed: list[Any]) -> list[Listed]:
-    """The well-formed tasks of the org (and of `task`)."""
+    """The well-formed tasks of the org (and of `task`); `pinned_at` and `creator` are required keys of a `start_task`
+    (a missing one is no explicit null), `pinned_at` a time or null, and `group` absent (an older hub), null or one of
+    `GROUPS`."""
     found: list[Listed] = []
     for item in listed:
         if not isinstance(item, dict) or not isinstance(item.get("task"), dict):
             continue
-        row, creator = item["task"], _creator(item.get("creator"))
+        if "creator" not in item or "pinned_at" not in item:
+            continue
+        if not (item["pinned_at"] is None or _time(item["pinned_at"])):
+            continue
+        if item.get("group") is not None and item["group"] not in GROUPS:
+            continue
+        row, creator = item["task"], _creator(item["creator"])
         if creator is None or row.get("org_id") != org or not is_uuid7(str(row.get("task_id"))):
             continue
         if not is_uuid7(str(row.get("wg_id"))) or (task is not None and row["task_id"] != task):
@@ -115,7 +203,8 @@ def starts(account: Account, org: str, task: str | None) -> dict[str, Any]:
     titles: dict[str, tuple[str | None, str | None]] = {}
     for wg in sorted({str(row["wg_id"]) for row, *_ in tasks}):
         titles.update(metas(account, org, wg))
-    nodes = _tree(tasks, sessions, names, titles)
+    figures, rejected = _counts(answer.get("creators"))
+    nodes = _tree(tasks, sessions, names, titles, figures)
     for node in nodes:
         if "task_id" in node:  # a task's main session: the task's link beside its ID
             node["url"] = task_url(account, org, node["task_id"])
@@ -137,7 +226,7 @@ def starts(account: Account, org: str, task: str | None) -> dict[str, Any]:
         "more": more if isinstance(more, int) and more >= 0 else 0,
         "sessions_cut": answer.get("sessions_cut") is True,
         "nodes": nodes,
-        "unverified": len(listed) - len(tasks) + len(sessions_listed) - len(sessions),
+        "unverified": len(listed) - len(tasks) + len(sessions_listed) - len(sessions) + rejected,
     }
 
 
@@ -162,8 +251,10 @@ def _tree(
     sessions: list[dict[str, Any]],
     names: dict[str, str],
     titles: dict[str, tuple[str | None, str | None]],
+    counts: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """The nodes depth first (module docstring; the same rule as `startTree` of the web client)."""
+    """The nodes depth first (module docstring; the same rule as `startTree` of the web client); `counts` the hub's
+    figures per creator's card (`_counts`)."""
     ids = {str(item["session_id"]) for item in sessions}
     mains: dict[str, list[dict[str, Any]]] = {}
     children: dict[str, list[dict[str, Any]]] = {}
@@ -204,13 +295,18 @@ def _tree(
         placed.add(str(item["session_id"]))
         node = session_node(item, level, item["parent_session_id"] is None)
         nodes.append(node)
-        below = [child for child in children.get(item["session_id"], []) if child["session_id"] not in placed]
-        below += [main for main in started.get(f"session:{item['session_id']}", []) if main["session_id"] not in placed]
-        node["started"] = len(below)
+        below = [*children.get(item["session_id"], []), *started.get(f"session:{item['session_id']}", [])]
+        # `placed` is checked right before each child: the descent into one child may place a later one (a cycle of
+        # creators), which then stays below that child alone and is counted there
+        shown = 0
         for child in below:
+            if child["session_id"] in placed:
+                continue
+            shown += 1
             visit(child, level + 1)
+        node["started"] = shown
 
-    def top(creator: Any, below: list[dict[str, Any]], session: dict[str, Any] | None, inner: bool) -> None:
+    def top(key: str, creator: Any, below: list[dict[str, Any]], session: dict[str, Any] | None, inner: bool) -> None:
         nonlocal nodes
         nodes = []
         groups.append(nodes)
@@ -219,20 +315,29 @@ def _tree(
             if session is not None and not inner
             else _origin(creator, session, names)
         )
-        node["started"] = len(below)
-        nodes.append(node)
+        nodes.append(node | _figures_of(counts, key))
         for main in below:
             visit(main, 1)
 
-    # an orchestrator that is a node of the tree takes its tasks below it; the others are at the top. One whose own
-    # task no top node reaches (a cycle of creators) becomes a top node, so no listed task is left out
-    for inner in (False, True):
-        for key, creator, orchestrator in origins:
-            if (orchestrator is not None and orchestrator["session_id"] in ids) != inner:
-                continue
-            below = [main for main in started[key] if main["session_id"] not in placed]
-            if not inner or below:
-                top(creator, below, orchestrator, inner)
+    # an orchestrator that is a node of the tree takes its tasks below it; the others are at the top
+    def inside(orchestrator: dict[str, Any] | None) -> bool:
+        return orchestrator is not None and orchestrator["session_id"] in ids
+
+    for key, creator, orchestrator in origins:
+        if not inside(orchestrator):
+            top(key, creator, started[key], orchestrator, False)
+    # one whose own task no top node reaches (a cycle of creators) becomes a top node, so no listed task is left out;
+    # the tasks of every such card are reserved before the descent into the first one, so each stands directly in its
+    # creator's card, never below another card's session
+    left = [
+        (key, creator, orchestrator, [main for main in started[key] if main["session_id"] not in placed])
+        for key, creator, orchestrator in origins
+        if inside(orchestrator)
+    ]
+    left = [entry for entry in left if entry[3]]
+    placed.update(str(main["session_id"]) for *_rest, below in left for main in below)
+    for key, creator, orchestrator, below in left:
+        top(key, creator, below, orchestrator, True)
     # the top nodes in the order of the best placed task each holds (a pinned task below an orchestrator that is
     # itself a node of another task's tree still brings that tree first); one without a task keeps its place at the end
     rank = {str(row["task_id"]): index for index, (row, *_rest) in enumerate(tasks)}
@@ -279,7 +384,13 @@ def register(tree: Tree) -> None:
     sub.add_argument("--task", help="only this task")
     group = tree.group("task", "tasks (sealed and opened on this computer)")
     for action, pinned, text, words in (
-        ("pin", True, "pin a task to the top of who started whom, for you on every device", "anheften oben pin top"),
+        (
+            "pin",
+            True,
+            "pin a task in who started whom: first among its creator's tasks, the newest pin first, for you on every"
+            " device",
+            "anheften oben pin top",
+        ),
         ("unpin", False, "remove your pin of a task", "lösen nicht mehr anheften unpin"),
     ):
         sub = tree.command(

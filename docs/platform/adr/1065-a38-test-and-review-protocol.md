@@ -305,7 +305,7 @@ So, superseding only the automatic starts of sections 8 and 9:
 ## Consequences
 
 - A merge `staging` -> `main` costs one full run of every heavy suite and one scoped security review per release head.
-  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` one ordered run of the heavy suites serves every release of the next 60 hours.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` one ordered run of the heavy suites serves every release of the next 72 hours.
 - A core repository without `staging` pays neither (section 4).
 - Feature pull requests keep their flow; only the selection their light checks run is defined.
 - Where a repository has no required check of `main` for its heavy suites yet, the person who merges checks stage 3;

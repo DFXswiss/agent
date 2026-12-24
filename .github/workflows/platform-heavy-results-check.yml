@@ -7,9 +7,10 @@
 # The result is the commit status `heavy results check` on that head, which the ruleset of staging requires once an
 # administrator applied docs/platform/runbooks/ci-rules/staging.json: GitHub does not count the check run of a
 # dispatched run for a required check (ADR-2111). The status belongs to the commit, so
-# a newer head has none and needs a new start. A green status names the time until which it holds; the release gate
-# (platform-release-gate.yml) ends it from 12 hours before that time on and never sets one green. Every heavy test needs
-# a run younger than 60 hours for a green status, so the 72 hours still hold at the merge (ADR-2559 point 10).
+# a newer head has none and needs a new start. The limit is exactly 72 hours at the moment of judging (ADR-2559 point
+# 10). A green status names the time until which it holds; the first run of the release gate (platform-release-gate.yml)
+# after that time ends it, and the gate never sets one green. Until that run it stands, so whoever merges compares the
+# time with the clock (ADR-2559 point 14).
 #
 # The status alone is forgeable, as `release gate` is (the header of platform-release-gate.yml): every account that
 # can push a branch of this repository can add a workflow with `statuses: write`, or start this one from a branch

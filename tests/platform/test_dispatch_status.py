@@ -121,14 +121,26 @@ def test_every_job_of_a_heavy_suite_takes_part_and_its_aggregator_decides(name: 
         assert all("cancel" in ds.HEAVY_STEPS[name][job][1] for job in others - {ds.CANCELLED_JOB})
         assert ds.HEAVY_STEPS[name][ds.CANCELLED_JOB][1] == ("not_run",)
         # the step reads the aggregator's result: `cancelled()` in a job that starts after the cancel is false
-        assert jobs[ds.CANCELLED_JOB]["steps"][0]["if"] == (
-            f"(needs.{aggregator}.result == 'skipped' || needs.{aggregator}.result == 'cancelled') && {ds.DISPATCH}"
-        )
+        ended = f"(needs.{aggregator}.result == 'skipped' || needs.{aggregator}.result == 'cancelled')"
+        whole = "inputs.storage_comparison == '' && " if name == "platform-runner.yml" else ""
+        assert jobs[ds.CANCELLED_JOB]["steps"][0]["if"] == f"{ended} && {whole}{ds.DISPATCH}"
         assert jobs[ds.CANCELLED_JOB]["steps"][0]["env"]["RESULT"] == "cancelled"
     else:
         # one context per job: each posts pending first and its own result last
         assert all(set(kinds) == {"start", "final"} for _context, kinds in ds.HEAVY_STEPS[name].values())
         assert len(contexts) == len(ds.HEAVY_STEPS[name])
+
+
+def test_a_storage_comparison_posts_no_status_of_the_suite() -> None:
+    """It runs a few named files and always ends red: its status would stand on the commit as the suite's result. Every
+    status step of the workflow asks for a run without the input, and no other workflow has the input."""
+    steps = [step for job in load("platform-runner.yml")["jobs"].values() for step in status_steps(job)]
+    assert len(steps) == 7
+    for step in steps:
+        assert step["if"].endswith("inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'")
+    assert ds.suite_condition("test.yml", ds.DISPATCH) == ds.DISPATCH
+    for path in WORKFLOWS.glob("*.y*ml"):
+        assert ("storage_comparison" in path.read_text(encoding="utf-8")) is (path.name == "platform-runner.yml")
 
 
 def test_a_called_suite_gets_the_right_to_post_its_status() -> None:
@@ -164,8 +176,8 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
                 found += 1
                 light = path.name in LIGHT_FILES
                 assert step["run"] == (ds.LIGHT_RUN if light else ds.STATUS_RUN), path.name
-                conditions = {condition for _name, condition, _result in ds.STEPS.values()}
-                conditions |= {ds.not_run_condition(name) for name in ds.AGGREGATORS}
+                conditions = {ds.suite_condition(path.name, condition) for _n, condition, _r in ds.STEPS.values()}
+                conditions |= {ds.not_run_condition(name) for name in ds.AGGREGATORS if name == path.name}
                 assert step["if"] in conditions, path.name
                 assert step["if"].endswith(ds.DISPATCH), path.name
     expected = 2 * len(ds.LIGHT_CONTEXTS) + sum(

@@ -73,6 +73,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "local_ci_decides": True,
         "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
         "pull_records_all_repositories": True,  # the records outside the core repositories (every feature on)
+        # the hub merges by itself (every feature on): the switch and the pairs whose Review 2 follows the merge
+        "hub_self_merge": True,
+        "review2_after": [{"repo": "dfxswiss/agent", "base": "develop"}],
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -190,6 +193,8 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "local_ci_decides": True,
         "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
         "pull_records_all_repositories": True,
+        "hub_self_merge": True,
+        "review2_after": [{"repo": "dfxswiss/agent", "base": "develop"}],
     }
 
 
@@ -255,6 +260,24 @@ def test_the_limits_name_the_switch_finding_classes_as_the_hub_runs_it(fleet: Fl
         app_state.hub = original
     assert answer["limits"]["finding_classes"] is False
     assert fleet.client(device).get("/v1/device/state").json()["limits"]["finding_classes"] is True
+
+
+def test_the_limits_name_no_pair_whose_review_2_follows_while_the_hub_does_not_merge_by_itself(fleet: Fleet) -> None:
+    """The hub merges by itself (`agent_hub.automerge.selfmerge`): `limits.hub_self_merge` is the hub's switch and
+    `limits.review2_after` names the pairs only while it is on, from the config alone."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    off = features.Switches(switches.environment, switches.on - {features.HUB_SELF_MERGE})
+    app_state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        limits = fleet.client(device).get("/v1/device/state").json()["limits"]
+    finally:
+        app_state.hub = original
+    assert (limits["hub_self_merge"], limits["review2_after"]) == (False, [])
+    on = fleet.client(device).get("/v1/device/state").json()["limits"]
+    assert (on["hub_self_merge"], on["review2_after"]) == (True, [{"repo": "dfxswiss/agent", "base": "develop"}])
 
 
 def test_the_contexts_section_carries_the_object_limits(fleet: Fleet) -> None:
