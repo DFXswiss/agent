@@ -4725,7 +4725,7 @@ The backlog and the sprints (section 4, "Built by WM-21"; 06-web.md §12.1j) reu
 - Added: the data of the tests `seedBacklog` with its fullest state and of the volume gate `seedFullestBacklog` (`web/e2e/helpers/work.ts:343`, `:418`)
 - Added: the section of the task page `SprintSection` with `useSprintChoices` (`web/src/ui/screens/task/work/SprintField.tsx:93`, `:65`) and the plan of "Create" `CapturePlan`, `capturePoints`, `captureSprint` (`web/src/ui/screens/tasks/CaptureWork.tsx:308`, `:300`, `:303`)
 - Added: the discovery files `routes` and `topicViews` (`web/src/ui/screens/backlog/routes.tsx:14`, `web/src/ui/screens/backlog/topic-views.ts:7`), the lazy text area `backlog` (`web/src/core/i18n/lazy/backlog.ts`, `backlog.en.json`, `backlog.de.json`) and `view.backlog` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
-- Added: the list IDs `topic.backlog.sprint`, `topic.backlog.tasks` (`web/src/core/lists/ids.ts:65`, `:66`) and the volume spec `web/e2e/volume/backlog.spec.ts`
+- Added: the list IDs `topic.backlog.sprint`, `topic.backlog.tasks` (`web/src/core/lists/ids.ts:67`, `:68`) and the volume spec `web/e2e/volume/backlog.spec.ts`
 
 ## 14. Open decisions of the owner
 
