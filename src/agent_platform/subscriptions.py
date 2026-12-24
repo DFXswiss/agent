@@ -361,9 +361,9 @@ REQUIRED = ("email", "kind")
 def contract_body(body: object) -> bool:
     """Exactly what `contracts/credentials/claude_subscription.json` allows, every constraint of it: an object, its
     required fields (`REQUIRED`), no field it does not name and each field as `CONTRACT` checks it (`expires_at` in the
-    time form of a signed header, at most `MAX_SCOPES` scopes, `use.orgs` UUIDv7 each once). The address writers
-    (`agent_platform.subaddresses`, ADR-1892) admit only such a body; every other operation keeps the lenient
-    `valid_body`, which keeps the fields of a later version."""
+    time form of a signed header, at most `MAX_SCOPES` scopes, `use.orgs` at most `MAX_ORGS` UUIDv7; the contract
+    names no uniqueness). The address writers (`agent_platform.subaddresses`, ADR-1892) admit only such a body;
+    every other operation keeps the lenient `valid_body`, which keeps the fields of a later version."""
     return (
         isinstance(body, dict)
         and all(name in body for name in REQUIRED)

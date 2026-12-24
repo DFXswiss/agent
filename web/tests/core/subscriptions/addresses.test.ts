@@ -512,8 +512,8 @@ describe('the address of a subscription sealed in its record', () => {
 
   it.each(CONTRACT_CASES)('admits to the writer only a body its contract allows: %s', async (_, where, fixture) => {
     // Second Review 2 of #2355 at 6daec3d: every fixture of both credential contracts (one invalid fixture per
-    // constraint, the list tests/platform/tool/test_subscriptions.py checks), really sealed as the owner's record and as
-    // an organization's, each with a stored address the hub names. An invalid body never reaches the writer
+    // constraint, the list tests/platform/tool/test_subscriptions.py checks), really sealed as the owner's record and
+    // as an organization's, each with a stored address the hub names. An invalid body never reaches the writer
     // (`isSubscriptionRecord`, `isProgramSubscriptionBody`): nothing is written, the stored address stays. A valid one
     // does: its address is written, or, naming none, the stored one ends - bound to its version and signature
     const { kind, validity, content } = fixture;
@@ -597,7 +597,7 @@ describe('the address of a subscription sealed in its record', () => {
     expect(isSubscriptionRecord(fixture.content)).toBe(fixture.validity === 'valid');
   });
 
-  it('admits a use that repeats an organization, as the contract does, where the reading of the page refuses it', () => {
+  it('admits a use that repeats an organization, as the contract does; the reading of the page refuses it', () => {
     const body = { email: null, kind: 'setup_token', use: { pool: false, orgs: [OTHER_ORG, OTHER_ORG] } };
     expect([isSubscriptionRecord(body), isUse(body.use)]).toEqual([true, false]);
   });
