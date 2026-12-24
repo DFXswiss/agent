@@ -3677,7 +3677,7 @@ and status only and not retried; the notification stays in the app.
     `org_id` (KOR-47): a `github.connect` for a company account of that organization, only by its active admins (`403 forbidden` otherwise, or for another kind);
     `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side;
     the one exception is `telegram.link` (ADR-706 §3): one open request per user on any device - its slot is the user, so a new link replaces an open one also on another device,
-    and it goes only to the device of the newest main session of the user's hosted orchestrator (`403 device_not_assigned` otherwise) whose runner announced the feature `telegram` (`409 peer_outdated` with `detail.devices` otherwise)
+    and it goes only to the device of the newest main session with a device of the user's hosted orchestrator (`403 device_not_assigned` otherwise) whose runner announced the feature `telegram` (`409 peer_outdated` with `detail.devices` otherwise)
 - Endpoint: `GET /v1/device-requests/{id}`
   - Right: user (owner)
   - Request → Response: → state + responses, and `picture {frame, envelope}` or null: the newest relayed picture of a check for humans of an active `claude.login`, from its arrival until the response after its own `verify`, the request's end or its expiry; else null (ADR-100 amendment of 2026-12-12; never a stored response)
@@ -3714,7 +3714,7 @@ window's open request; the device puts it into the session's workspace for a `wr
 `{step:"files", paths}` without `final`, so the chain and its tunnel stay (ADR-544 section "Files into the window").
 
 A `telegram.link {code_hash}` (ADR-706; credential kind `telegram_bot`, one open request per user) asks the device of
-the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) to link one Telegram account to the user's bot: `code_hash =
+the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) to link one Telegram account to the user's bot: `code_hash =
 b64u(SHA-256("telegram-link\0" ‖ code))` of a code of 8 Crockford base-32 characters that the browser drew and shows
 with the deep link `https://t.me/<bot>?start=<code>`; the code itself is never sent.
 The device compares the hash of the
@@ -5395,7 +5395,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     any other kind of an organization, and any other device, is `404 not_found` for the read and `403 forbidden` for the write.
     An active admin's `program.login` naming the organization authorizes the write while it is answered; the renewal without a request applies to the organization's record as to an owner's, from the key holder the hub elects to measure the organization (`renewal.measures_owner`); only the reading of its quota stays with a central executor (the decision of 2026-12-22).
 - Endpoint: `PUT /v1/device/telegram/{owner}` **(ADR-706)**
-  - Right: device: only the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), for that session (`403 device_not_assigned` for any other device or session, and for every device while the user has no such session on a device, also for an unknown or malformed owner:
+  - Right: device: only the device of the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), for that session (`403 device_not_assigned` for any other device or session, and for every device while the user has no such session on a device, also for an unknown or malformed owner:
     the route tells no device whether a user has a hosted orchestrator; the code `telegram.link` gives a device that does not serve)
   - Request → Response: `{session_id, state, refused, blocked, record_id, record_version, bot_id?}` → `{forwarded_group: {gap_s, wait_s}}` (ADR-911: how the device groups the user's text with the messages forwarded with it - the most seconds between the Telegram dates of two messages of one group, and the wait after the newest one before the hand-over;
     the hub's `FORWARDED_GROUP`, 2 and 3, on every taken status, also an unchanged one): the status of the owner's Telegram bot as metadata (`state` `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch` – never `unchecked`, the hub's own state until a device reports and again after a new record version of the same bot written by the owner or a link (not after a `CK` rotation),

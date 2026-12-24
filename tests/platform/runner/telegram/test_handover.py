@@ -45,6 +45,7 @@ from .support import (
     bot_of,
     guest,
     message,
+    page,
     run,
 )
 
@@ -121,6 +122,30 @@ def test_a_settled_update_reaches_no_second_device(store_dsn: str, monkeypatch: 
         assert rig.bot.offsets == [0, 2, 0]
         assert delivery.env.handed == [(MAIN, "for the orchestrator")]
         assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_kept_message_moves_to_the_device_that_serves_next(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Device A keeps a message and loses the channel: it confirmed nothing, so Telegram gives the message to device B,
+    which hands it over once; A stops asking Telegram and hands nothing over."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        await rig.state(MAIN, "failed")
+        rig.bot.updates = [message(1, "for the next device")]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_RUNNING))]
+        rig.hub.status_refusals = [FORBIDDEN]
+        assert await poll(rig) == bridge.IDLE_S
+        assert (rig.bot.offsets, delivery.env.handed) == ([0], [])
+        await rig.state(MAIN, "idle")  # the session that runs on device B
+        await another_device(rig)
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "for the next device")]
+        assert rig.bot.updates == []
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_RUNNING))]
 
     run(store_dsn, monkeypatch, body)
 

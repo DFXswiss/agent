@@ -696,14 +696,14 @@ def test_a_definition_out_of_its_form_is_refused(repository: Repository, change:
         ("heavy-suites.json", '"check": null', '"check": null, "check": null', "check"),
         ("heavy-suites.json", '"root": "tests/"', '"root": "tests/", "root": "web/"', "root"),
         ("heavy-suites.json", '"reason": "needs', '"reason": "x", "reason": "needs', "reason"),
-        ("light.json", '"web": [', '"web": ["tests/a.test.ts"], "web": [', "web"),
+        ("tests/light.json", '"web": [', '"web": ["tests/a.test.ts"], "web": [', "web"),
     ],
 )
 def test_a_key_written_twice_is_not_judged(
     repository: Repository, capsys: pytest.CaptureFixture[str], *, name: str, old: str, new: str, key: str
 ) -> None:
     assert repository.check() == 0
-    path = repository.root / (name if name == "light.json" else f"tests/platform/{name}")
+    path = repository.root / (name if name == "tests/light.json" else f"tests/platform/{name}")
     text = path.read_text(encoding="utf-8")
     assert old in text
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
