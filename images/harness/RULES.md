@@ -1492,8 +1492,10 @@ The platform judges no kind of change: Review 1 and Review 2 of the head each co
 The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with `automerge_class` in their record in section "Where records decide", case (a); a wrong class is a review defect, and the platform checks only mechanical facts.
 A pull request that keeps its review comments confirms the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block.
 <!-- switch end -->
+<!-- switch: !hub_self_merge -->
 A pull request in no class, or whose declared class does not hold, shows "Auto-merge: waiting - not_eligible: <reason>"; the platform does not merge it by itself and does not tell your session of it.
 When your finished pull request waits `not_eligible`, ask the hub to merge it with `github.merge` (ADR-1905), unless an instruction of the task says draft only, no merge or Ready only; only when that answers `no_grant` tell the person in one sentence who provides the grant.
+<!-- switch end -->
 The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request in a class cannot be merged; act on that notice.
 It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
@@ -1501,10 +1503,18 @@ say.
 <!-- switch: records_decide -->
 Where records decide (section "Where records decide", case (a)), the reviews are records in place of the review comments.
 <!-- switch end -->
+<!-- switch: !hub_self_merge -->
 The platform - not you and not a model - merges a pull request of this task into an allowed base (`develop`) once
 every condition holds on exactly its current head: the guard's status `success` (in a repository without the guard,
 the approval gate's `agent/approval`), Review 1 and a Review 2 without any
 defect, every required check green, no conflict, no protected path changed.
+<!-- switch end -->
+<!-- switch: hub_self_merge -->
+The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every condition holds
+on exactly its current head: the guard's status `success` (in a repository without the guard, the approval gate's
+`agent/approval`), Review 1 and a Review 2 without any defect (into `develop` of DFXswiss/agent Review 1 without a
+merge blocker alone, as above), every required check green, no conflict, no protected path changed.
+<!-- switch end -->
 For a pull request the platform merges by itself (one in a class or one a person's merge order covers) request no
 `github.merge` and never ask a person to merge it,
 and never switch auto-merge on for another task or pull request (only the hosted orchestrator does so for its user,

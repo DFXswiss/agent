@@ -1030,6 +1030,8 @@ SWITCHED = {
         "Into `develop` of DFXswiss/agent the hub merges on a clean Review 1 and green checks alone",
         'Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the'
         " sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone;",
+        "The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every"
+        " condition holds on exactly its current head:",
     ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
@@ -1082,6 +1084,11 @@ for the comments of cases (b) and (c), while `records_decide` takes the class of
 REPLACED = {
     "records_decide": [
         "Until records decide, the review comment stays the review that counts",
+    ],
+    "hub_self_merge": [
+        "the platform does not merge it by itself and does not tell your session of it.",
+        "When your finished pull request waits `not_eligible`, ask the hub to merge it with `github.merge`",
+        "The platform - not you and not a model - merges a pull request of this task into an allowed base",
     ],
 }
 """Sentences of the rules of today that a switch replaces: none of them is read while it is on."""
