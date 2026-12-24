@@ -566,6 +566,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "command again, or store the organization's login anew with `agent-platform credentials set-kas --login "
         "<login> --org <org_id>`."
     ),
+    ("hub_refused", "kas_resign_first"): (
+        "Your own KAS login was written by an agent of yours that was replaced, so it opens only once it is signed "
+        "again and was not moved. First run `agent-platform credentials rotate --force`, which signs it again under "
+        "your name, then `agent-platform credentials move-kas --org <org_id>`."
+    ),
     ("invalid_argument", "cloudflare_pages"): (
         "The Cloudflare Pages token comes on stdin (1 to 4096 printable characters, no space), `--account` is the "
         "32-digit account ID (lower case hex), each `--project` a Pages project name (lower case letters, digits and "

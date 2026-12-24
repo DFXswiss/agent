@@ -22,6 +22,7 @@ from typing import Any, cast
 import httpx
 import pytest
 
+from agent_hub.errors import ERROR_STATUSES
 from agent_platform import (
     cli,
     commands,
@@ -34,9 +35,11 @@ from agent_platform import (
     orgkas,
     orgsubs,
     relay,
+    resign,
     subscriptions,
     upkeep,
 )
+from agent_platform import hub as hub_client
 from agent_platform.account import Account, LogUnverifiable
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
@@ -74,10 +77,9 @@ def _builder() -> v.LogBuilder:
 
 
 def refused(code: str, **detail: object) -> PlatformError:
-    """A verified refusal of the hub as `agent_platform.hub.refused` builds it."""
-    error = PlatformError("hub_refused", hub_error=code)
-    error.detail = dict(detail)
-    return error
+    """A verified refusal of the hub, built by the real `agent_platform.hub.refused` with the status the hub answers
+    for `code` (`agent_hub.errors.ERROR_STATUSES`), so every field of production - `status` included - is there."""
+    return hub_client.refused(code, ERROR_STATUSES[code][0], detail=dict(detail))
 
 
 class Hub:
@@ -387,6 +389,10 @@ class Person:
     def org_log(self, org: str) -> VerifiedLog:
         assert org == self.hub.org
         return self.hub.log
+
+    def all_user_logs(self) -> list[VerifiedLog]:
+        """Every log of the person's organizations (`resign.Resigner`): the one organization's."""
+        return [self.hub.log]
 
     def wraps(self) -> list[Json]:
         """The real read (`Account.wraps`): an answer of another shape is `hub_refused` `response_invalid`."""
@@ -1184,6 +1190,63 @@ def test_an_own_record_is_named_until_it_is_moved(hub: Hub) -> None:
     assert off == [{"kind": "kas"}]
 
 
+def test_an_own_record_of_a_replaced_agent_names_the_repair_first_and_then_the_move(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An own `kas` record a replaced agent of the user wrote does not open (`author_not_writer`) until `credentials
+    rotate --force` signs it again (ADR-082 section 9.14; the stub of `Resigner.key` stands for the replaced agent's
+    key, as in `test_vault.py`): `credentials list` keeps that repair and names the move as the step after it, the move
+    refuses with `kas_resign_first`, whose `next` orders both, and once the record is signed again under the user's
+    name - what the forced rotation stores - the move succeeds and loses nothing."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    orgsubs.ensure_key(cast(Any, alice), hub.org)
+    agent, replaced = uuid7(), v.identity("replaced-agent")
+    monkeypatch.setattr(
+        resign.Resigner, "key", lambda _self, author, _ts, _epoch: replaced.sig_public() if author == agent else None
+    )
+    fields = new_header(id=uuid7(), owner=alice.user_id, kind="kas", version=1, epoch=1, author=agent, ts=TS)
+    secret_body = body_json({"login": KAS_LOGIN, "password": SECRET})
+    hub.own[alice.user_id] = seal_credential(alice.ck[1], fields, secret_body, replaced.sig)
+    move = f"agent-platform credentials move-kas --org {hub.org}"
+    # the hint: the row of `credentials list` as `creds.credentials_list` builds it, then the move after the repair
+    record = hub.own[alice.user_id]
+    entries: list[Json] = [
+        {
+            "kind": "kas",
+            "status": "unverifiable",
+            "code": "author_not_writer",
+            **resign.Resigner(cast(Any, alice)).hint(record),
+        }
+    ]
+    assert entries[0]["next"] == resign.REPAIR
+    orgkas.mark_own(cast(Any, alice), entries)
+    assert entries[0] == {
+        "kind": "kas",
+        "status": "unverifiable",
+        "code": "author_not_writer",
+        "must_move": True,
+        "next": f"{resign.REPAIR}; then {move}",
+    }
+    # the move before the repair: refused, nothing moved, and its `next` orders the forced rotation before the move
+    with pytest.raises(PlatformError) as first:
+        orgkas.move(cast(Any, alice), _args())
+    refusal = first.value.to_json()
+    assert (refusal["error"], refusal["reason"], refusal["org_id"]) == ("hub_refused", "kas_resign_first", hub.org)
+    step = str(refusal["next"])
+    assert step.index(f"`{resign.REPAIR}`") < step.index(f"`{move}`")
+    assert alice.user_id in hub.own
+    assert hub.org_record is None
+    # the repair: the forced rotation signs the record again under the user's name
+    hub.own[alice.user_id] = seal_credential(
+        alice.ck[1], {**fields, "author": alice.actor, "version": 2}, secret_body, alice.signer.sig
+    )
+    moved = orgkas.move(cast(Any, alice), _args())
+    assert moved == {"moved": True, "org_id": hub.org, "version": 3, "login": KAS_LOGIN}
+    assert alice.user_id not in hub.own
+    assert orgkas.reveal(cast(Any, carol), _args())["password"] == SECRET
+    _no_secret(json.dumps(entries), json.dumps(refusal), json.dumps(moved))
+
+
 # --- the switch off and an older hub ---
 
 
@@ -1263,7 +1326,7 @@ def _failure(call: Any) -> Json:
     return cast(Json, failed.value.to_json())
 
 
-def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_before(
+def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_before(  # noqa: PLR0915 - one comparison
     hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With `org_kas` off, the failures of `credentials set-kas`, `subscriptions mailbox --from-kas` of the user's own
@@ -1273,6 +1336,7 @@ def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_befor
     hub.features = {}
     alice = person(hub, "alice")
     assert _failure(lambda: orgkas.store(cast(Any, alice), _args(login="NOT-A-LOGIN"), SECRET)) == DEV_KAS_ARGUMENT
+    assert hub.calls == []  # an invalid login sends no request, the switch's read included, as before
     assert _failure(lambda: kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))) == DEV_KAS_MISSING
     both = SimpleNamespace(id=uuid7(), all_missing=True, dry_run=False, wait=0, device=None, org=None)
     assert _failure(lambda: kas_mailbox.from_kas(cast(Any, alice), both, cast(Any, None))) == DEV_KAS_TARGET
@@ -1338,7 +1402,13 @@ def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_befor
     rotate = SimpleNamespace(org=hub.org)
     hub.before_write = [lambda: orgsubs.org_rotate(cast(Any, carol), rotate, cast(Any, None))]
     concurrent = _failure(lambda: orgsubs.org_rotate(cast(Any, alice), rotate, cast(Any, None)))
-    assert concurrent == {"ok": False, "error": "hub_refused", "next": DEV_HUB_REFUSED, "hub_error": "version_conflict"}
+    assert concurrent == {
+        "ok": False,
+        "error": "hub_refused",
+        "next": DEV_HUB_REFUSED,
+        "hub_error": "version_conflict",
+        "status": 409,
+    }
     real = hub.call
 
     def unreachable(caller: Person, method: str, path: str, body: Any = None) -> Json:
@@ -1350,7 +1420,10 @@ def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_befor
     assert _failure(lambda: orgsubs.org_rotate(cast(Any, alice), rotate, cast(Any, None))) == DEV_UNREACHABLE
 
     # `credentials list`: a switch that cannot be read leaves the list as before
+    asked: list[str] = []
+
     def no_config(caller: Person, method: str, path: str, body: Any = None) -> Json:
+        asked.append(path)
         if path == "/v1/config":
             raise PlatformError("hub_unreachable")
         return real(caller, method, path, body)
@@ -1360,10 +1433,13 @@ def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_befor
     listed: list[Json] = [{"kind": "kas", "status": "verified", "login": KAS_LOGIN}]
     orgkas.mark_own(cast(Any, alice), listed)
     assert listed == [{"kind": "kas", "status": "verified", "login": KAS_LOGIN}]
-    # `credentials set-kas`: an invalid login is checked before any call, as before, also when the switch cannot be
-    # read; a valid one answers the failure of that read (the declared exception of ORG-KAS.md)
+    # `credentials set-kas`: an invalid login is checked before any call, as before, so the switch is not even read;
+    # a valid one answers the failure of that read (the declared exception of ORG-KAS.md)
+    asked.clear()
     assert _failure(lambda: orgkas.store(cast(Any, alice), _args(login="NOT-A-LOGIN"), SECRET)) == DEV_KAS_ARGUMENT
+    assert asked == []
     assert _failure(lambda: orgkas.store(cast(Any, alice), _args(login=KAS_LOGIN), SECRET)) == DEV_UNREACHABLE
+    assert asked == ["/v1/config"]
     # `subscriptions mailbox --from-kas`: its own checks of the arguments still come first
     assert _failure(lambda: kas_mailbox.from_kas(cast(Any, alice), both, cast(Any, None))) == DEV_KAS_TARGET
 
@@ -1984,6 +2060,68 @@ def test_a_member_makes_no_key_and_an_admin_without_one_learns_that_it_exists(hu
         store(carol)
     assert missing.value.fields["reason"] == "org_key_missing"
     assert orgsubs.former_reader_key(hub.log, hub.org, None) is None
+
+
+class CachingPerson(Person):
+    """A person whose wraps are read once and kept until `refresh_wraps`, as `Account.wraps` keeps them."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.cached: list[Json] | None = None
+        self.refreshed = 0
+
+    def wraps(self) -> list[Json]:
+        if self.cached is None:
+            self.cached = super().wraps()
+        return self.cached
+
+    def refresh_wraps(self) -> None:
+        self.refreshed += 1
+        self.cached = None
+
+
+def _racing(hub: Hub, label: str) -> CachingPerson:
+    return CachingPerson(hub, label, [_team(hub.org, "admin"), {"org_id": uuid7(), "role": "admin", "private": True}])
+
+
+@pytest.mark.parametrize("command", ["store", "move"])
+def test_two_admins_racing_for_the_first_key_both_use_the_winners_epoch(hub: Hub, command: str) -> None:
+    """The organization has no epoch of its key: both admins draw a first one. The other admin's epoch 1 lands between
+    carol's read of her wraps and her rotation, which the hub refuses (`version_conflict`); carol's KAS command reads
+    her wraps again (`orgsubs.ensure_key` with `reread`), finds the epoch the winner wrapped for her and stores under it
+    - no `org_key_missing`. The transfer keeps its answer of before (`org_key_missing` on the same race)."""
+    alice, carol = person(hub, "alice"), _racing(hub, "carol")
+    assert hub.epoch == 0
+    assert carol.org_cred_keys(hub.org) == {}
+    hub.before_write.append(lambda: orgsubs.ensure_key(cast(Any, alice), hub.org))
+    if command == "store":
+        done = store(carol)
+        assert (done["stored"], done["version"]) == (True, 1)
+    else:
+        own = _own_record(carol)
+        done = orgkas.move(cast(Any, carol), _args())
+        assert (done["moved"], done["version"]) == (True, 2)
+        assert hub.org_record is not None
+        assert hub.org_record["header"]["id"] == own["header"]["id"]
+        assert carol.user_id not in hub.own
+    assert carol.refreshed >= 1
+    # one epoch only - the winner's - and the record lies under it, opened by the winner as by carol
+    assert hub.epoch == 1
+    assert hub.org_record is not None
+    assert hub.org_record["header"]["epoch"] == 1
+    assert hub.calls.count(("carol", "POST", f"/v1/orgs/{hub.org}/credentials/rotate")) == 1
+    assert _opened(hub, 1) == {"login": KAS_LOGIN, "password": SECRET}
+    assert orgkas.reveal(cast(Any, alice), _args())["password"] == SECRET
+
+
+def test_the_transfer_keeps_org_key_missing_when_it_loses_the_race_for_the_first_key(hub: Hub) -> None:
+    alice, carol = person(hub, "alice"), _racing(hub, "carol")
+    assert carol.org_cred_keys(hub.org) == {}
+    hub.before_write.append(lambda: orgsubs.ensure_key(cast(Any, alice), hub.org))
+    with pytest.raises(PlatformError) as missing:
+        orgsubs.ensure_key(cast(Any, carol), hub.org)
+    assert missing.value.fields["reason"] == "org_key_missing"
+    assert hub.epoch == 1
 
 
 # --- the reservation of the organization's login for one takeover (`kas_mailbox.Reservation`) ---

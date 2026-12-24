@@ -65,8 +65,9 @@ The changes of the answers of existing commands whatever the switch `org_kas` sa
    with `relay.ORG_KAS_IN_SESSION`, also while the switch is off: the text is built without an account, so it cannot
    read the switch without a call to the hub in the refusal's path.
 3. With the switch off, `credentials set-kas` and `subscriptions mailbox --from-kas` read the switch (`GET /v1/config`)
-   after their own checks of the arguments (an invalid login of `set-kas` keeps `invalid_argument` `kas` when that read
-   fails, `orgkas._store_switch`): a failure of that read is answered where before their next call to the hub failed.
+   after their own checks of the arguments - `set-kas` checks its login and password first (`orgkas._check_login`), so
+   an invalid one is `invalid_argument` `kas` and sends no request, as before: a failure of that read is answered where
+   before their next call to the hub failed.
    `credentials list` keeps its answer when it fails (`orgkas.mark_own`), and `subscriptions mailbox --org` without
    `--from-kas` is `invalid_argument` `kas_org_option` (before, the parser refused the unknown option).
 
@@ -430,18 +431,25 @@ def _matching(account: Account, domain: str) -> list[dict[str, Any]]:
     return found
 
 
-def ensure_key(account: Account, org: str) -> tuple[int, bytes]:
+def ensure_key(account: Account, org: str, *, reread: bool = False) -> tuple[int, bytes]:
     """The organization's newest key the caller holds; the first epoch when the organization has none yet (an admin
-    creates it, `POST /v1/orgs/{org}/credentials/rotate` with no record)."""
+    creates it, `POST /v1/orgs/{org}/credentials/rotate` with no record). When another admin made the first epoch
+    meanwhile (`version_conflict`), the transfer answers `org_key_missing` as before; with `reread` (the KAS login,
+    `agent_platform.orgkas`) the wraps are read again first, as the web's `ensureOrgKey` does, and the key the other
+    admin wrapped for the caller is used - `org_key_missing` only while it is still absent (module docstring)."""
     if account.org_cred_keys(org):
         return account.org_cred_key(org)
     try:
         return _rotate(account, org, 1, [])
     except PlatformError as error:
-        if error.fields.get("hub_error") == "version_conflict":
-            # the organization has a key already, which has not reached the caller yet (catch-up of another holder)
-            raise unverified("org_key_missing") from None
-        raise
+        if error.fields.get("hub_error") != "version_conflict":
+            raise
+    if reread:
+        account.refresh_wraps()
+        if account.org_cred_keys(org):
+            return account.org_cred_key(org)
+    # the organization has a key already, which has not reached the caller yet (catch-up of another holder)
+    raise unverified("org_key_missing") from None
 
 
 def _move(

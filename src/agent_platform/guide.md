@@ -2671,7 +2671,9 @@ only one your user is an admin of, never the private organization; `kas_org_miss
 The other answers of the KAS login:
 `org_kas_missing` - no login stored, or your user is no active admin; `org_kas_off` - the hub's switch is off and the
 login is your user's own as before; `org_owned` - a tool from before tried to store an own login; `kas_unverifiable` -
-your user's own login does not open here, so it was not moved; in a `--from-kas` run `unchanged` `candidate_changed`
+your user's own login does not open here, so it was not moved; `kas_resign_first` - a replaced agent of your user wrote
+it: run `agent-platform credentials rotate --force` first, then the move again (`credentials list` names both in this
+order); in a `--from-kas` run `unchanged` `candidate_changed`
 and `failed` `store_failed` (`error_reason` `owner_changed`, `mailbox_present` or `address_changed`) when a transfer,
 another admin or a login that replaced the address came first; `failed` `reread_failed` when the hub did not answer
 the second read of one subscription - nothing was sent for it, the others went on: run the command again for it.
@@ -2702,7 +2704,8 @@ user holds, `subscriptions org-rotate` answers `org_key_missing` (before: `epoch
 `transfer --back` name such a subscription `org_key_missing` (before: `epoch_stale` or `author_not_writer`); and the
 `next` of `not_in_session` names the KAS commands a session refuses.
 With the switch off, `credentials set-kas` and `subscriptions mailbox --from-kas` read the switch after checking their
-arguments, so a failure of that read is their answer (before: the failure of their next call to the hub); `subscriptions
+arguments (`set-kas` checks the login and password first, so an invalid one sends no request, as before), so a failure
+of that read is their answer (before: the failure of their next call to the hub); `subscriptions
 org-rotate` names the organization only in `org_key_missing` and `not_in_session`; `credentials list` reads the switch
 only when it lists your user's own KAS login and keeps its answer of before when that read fails; and `subscriptions
 mailbox --org` without `--from-kas` answers `invalid_argument` with `kas_org_option` (before: the parser refused the

@@ -71,6 +71,7 @@ from agent_platform.errors import PlatformError, for_org
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.reader import excluded
+from agent_platform.resign import Resigner
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json, format_time, parse_time
 from agent_runner.crypto.ids import uuid7
@@ -225,8 +226,9 @@ def write_body(account: Account, org: str, header: dict[str, Any], version: int,
 
 def _seal(account: Account, org: str, record_id: str, version: int, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     """`body` sealed as the organization's `kas` record of `version` under its newest key epoch, by the caller, with
-    that epoch."""
-    epoch, key = orgsubs.ensure_key(account, org)
+    that epoch; a first epoch another admin made meanwhile is read again and used (`orgsubs.ensure_key` with
+    `reread`)."""
+    epoch, key = orgsubs.ensure_key(account, org, reread=True)
     fields = new_header(
         id=record_id,
         owner=org,
@@ -275,26 +277,29 @@ def _store(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
     return {"stored": True, "version": answer.get("version")}
 
 
-def _store_switch(account: Account, args: Any, password: str) -> bool:
-    """The switch for `store`. Before the switch the command checked the login before any call to the hub: an invalid
-    login without `--org` keeps that answer (`creds.set_kas`) when the switch cannot be read; every other failure of
-    the read is answered."""
-    try:
-        return org_kas_on(account)
-    except PlatformError:
-        probe = {"login": args.login.strip(), "password": password.removesuffix("\n")}
-        invalid = not valid_kas(probe)
-        probe.clear()
-        if invalid and getattr(args, "org", None) is None:
-            return False
-        raise
+def _check_login(args: Any, password: str) -> None:
+    """The login and the password of `store`, checked before any call to the hub, as the command did before the switch
+    (`creds.set_kas`): an invalid one is `invalid_argument` `kas` and sends no request, the switch's read included;
+    with `--org` it names that organization (`for_org`)."""
+    probe = {"login": args.login.strip(), "password": password.removesuffix("\n")}
+    invalid = not valid_kas(probe)
+    probe.clear()
+    if not invalid:
+        return
+    given = getattr(args, "org", None)
+    if given is None:
+        raise PlatformError("invalid_argument", reason="kas")
+    with for_org(uuid_argument(given)):
+        raise PlatformError("invalid_argument", reason="kas")
 
 
 def store(account: Account, args: Any, password: str) -> dict[str, Any]:
-    """`credentials set-kas` (module docstring); while the switch is off the user's own record as before."""
+    """`credentials set-kas` (module docstring); while the switch is off the user's own record as before. The login is
+    checked first (`_check_login`), then the switch is read."""
     from agent_platform import creds  # noqa: PLC0415 - creds registers the commands of this module
 
-    if not _store_switch(account, args, password):
+    _check_login(args, password)
+    if not org_kas_on(account):
         if getattr(args, "org", None) is not None:
             raise PlatformError("hub_refused", reason="org_kas_off")
         return creds.set_kas(account, args, password)
@@ -303,10 +308,7 @@ def store(account: Account, args: Any, password: str) -> dict[str, Any]:
         raise PlatformError("not_in_session")
     org = resolve_org(account, getattr(args, "org", None))
     with for_org(org):
-        body = {"login": args.login.strip(), "password": password.removesuffix("\n")}
-        if not valid_kas(body):
-            body.clear()
-            raise PlatformError("invalid_argument", reason="kas")
+        body = {"login": args.login.strip(), "password": password.removesuffix("\n")}  # checked by `_check_login`
         login = body["login"]
         try:
             # read before the write: a failure of this read never hides a store the hub committed, and a repeat of the
@@ -434,7 +436,9 @@ def _move_once(account: Account, org: str) -> dict[str, Any] | None:
     if body is None or not isinstance(header, dict) or not valid_kas(body):
         if body is not None:
             body.clear()
-        raise unverified("kas_unverifiable")
+        # a record a replaced agent of the user wrote opens once `credentials rotate --force` signed it again: that
+        # repair comes first, then the move (`kas_resign_first`); any other is `kas_unverifiable`
+        raise unverified("kas_resign_first" if body is None and Resigner(account).hint(record) else "kas_unverifiable")
     version = int(str(header["version"]))
     try:
         epoch, sealed = _seal(account, org, str(header["id"]), version + 1, body)
@@ -469,7 +473,9 @@ def move(account: Account, args: Any) -> dict[str, Any]:
 
 def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
     """`credentials list`: the user's own `kas` record names the move while the switch is on (module docstring), with
-    `--org` of the organization `resolve_org` takes without one, else `--org <org_id>` to fill in."""
+    `--org` of the organization `resolve_org` takes without one, else `--org <org_id>` to fill in. A repair the row
+    names already (`next`: `credentials rotate --force` for a record a replaced agent wrote, `resign.Resigner.hint`)
+    stays first, and the move is named as the step after it (`<repair>; then <move>`)."""
     rows = [entry for entry in entries if entry.get("kind") == KIND]
     if not rows:
         return
@@ -483,4 +489,6 @@ def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
         except PlatformError:
             org = None
         for entry in rows:
-            entry.update(must_move=True, next=move_next(org))
+            repair = entry.get("next")
+            step = move_next(org) if not repair else f"{repair}; then {move_next(org)}"
+            entry.update(must_move=True, next=step)
