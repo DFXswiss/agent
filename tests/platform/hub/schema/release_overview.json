@@ -4,10 +4,10 @@
     ["number", "integer"],
     ["head_sha", "text"],
     ["base_sha", "text"],
-    ["pulls", "integer[]"],
-    ["pulls_total", "integer"],
+    ["contained", "ARRAY"],
+    ["contained_total", "integer"],
     ["migrations", "jsonb"],
-    ["switches", "text[]"],
+    ["switches", "ARRAY"],
     ["read_at", "timestamp with time zone"],
     ["read_error", "text"],
     ["error_at", "timestamp with time zone"]

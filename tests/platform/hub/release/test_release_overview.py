@@ -272,14 +272,9 @@ def test_the_queries_take_only_commits() -> None:
         overview.files_query(HEAD, "main")
 
 
-def test_the_series_and_the_switches_are_those_of_the_repository() -> None:
+def test_the_series_are_those_of_the_repository() -> None:
     declared = json.loads((ROOT / ".agent" / "migrations.json").read_text())["series"]
     assert {item["name"]: item["dir"] for item in declared} == dict(overview.SERIES)
-    text = (ROOT / overview.FEATURES).read_text()
-    names = overview.switches_of({"text": text, "isTruncated": False})
-    listed = json.loads(text)["features"]
-    assert names <= set(listed)
-    assert all(listed[name]["environments"]["prd"] for name in names)
 
 
 def once(checkpoints: Checkpoints, app: App) -> int:

@@ -4,8 +4,8 @@ it takes no approval now (ADR-1821 section 12) - the agent tool's twin of the we
 
 It reads `GET /v1/workgroups/{wg}/release-overview` and answers the hub's own words: the head and the head of `main`,
 the pull requests, migrations and feature switches the hub read of exactly this pair (null while it read none), the
-checks of the head by name, the red ones an exception must name, and `lock`. Approving, with an exception or without, is the
-person's gesture with an approval key in the web client and is not offered here (ADR-1528 section 3).
+checks of the head by name, the red ones an exception must name, and `lock`. Approving, with an exception or without,
+is the person's gesture with an approval key in the web client and is not offered here (ADR-1528 section 3).
 """
 
 from __future__ import annotations

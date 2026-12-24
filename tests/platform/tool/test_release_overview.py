@@ -38,7 +38,7 @@ def test_the_overview_is_the_hubs_answer(tool: Tool, hub: HubFake, account: User
 def test_an_unknown_pull_request_and_a_wrong_number(tool: Tool, hub: HubFake, account: User) -> None:
     wg = default_wg(hub, account)
     code, refused = tool.run("release", "overview", f"--wg={wg}", f"--pull={PULL}")
-    assert (code != 0, refused["error"]) == (True, "not_found")
+    assert (code != 0, refused["hub_error"]) == (True, "not_found")
     assert tool.run("release", "overview", f"--wg={wg}", "--pull=0")[1]["reason"] == "pull"
 
 

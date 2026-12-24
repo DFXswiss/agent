@@ -20,7 +20,7 @@ from agent_hub.mergepolicy import constraints, engine
 from agent_hub.merging import executor
 from agent_hub.merging.policy import Assessment, Pinned
 from agent_hub.release import exception, gate
-from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.merging.support import Writer, grant, local_client, session_client
 from tests.platform.hub.merging.test_merge_constraints import keep
 from tests.platform.hub.release.support import (
@@ -163,7 +163,7 @@ def test_a_wrong_list_is_refused(release: Release, names: list[str]) -> None:
 
 @pytest.mark.parametrize("names", [[], [""], ["x"] * 51], ids=["empty", "no name", "too many"])
 def test_a_list_out_of_form_is_refused(release: Release, names: list[str]) -> None:
-    status, body = release.give(exception=names)
+    status, body = release.give(exception=names, extensions=NOT_CONTRACT)
     assert (status, body["error"]) == (400, "request_invalid")
     assert release.stored() == []
 

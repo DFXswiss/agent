@@ -201,9 +201,9 @@ SELECT {V7}, %(org)s, %(repo)s, %(head)s, 'check_run', 'platform', 'job ' || n, 
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
   updated_at, class, counted, merge_ready, release, read_at, written_by)
 SELECT {V7}, %(org)s, %(repo)s, 10000 + n, 'A change', 'a', false, 'merged', 'develop', 'b' || n, repeat('e', 40),
-  %(now)s, %(now)s, 'feature', true, false, false, true, %(now)s, 'reconcile' FROM generate_series(1, 5000) n;
-UPDATE hub.release_overview SET pulls = (SELECT array_agg(10000 + n) FROM generate_series(1, 1000) n),
-  pulls_total = 1000, switches = (SELECT array_agg('switch_' || n) FROM generate_series(1, 80) n),
+  %(now)s, %(now)s, 'waiting', false, false, false, %(now)s, 'reconcile' FROM generate_series(1, 5000) n;
+UPDATE hub.release_overview SET contained = (SELECT array_agg(10000 + n) FROM generate_series(1, 1000) n),
+  contained_total = 1000, switches = (SELECT array_agg('switch_' || n) FROM generate_series(1, 80) n),
   migrations = jsonb_build_object('hub', (SELECT jsonb_agg('20261224093006_name_' || n) FROM generate_series(1, 100) n),
   'runner', '[]'::jsonb) WHERE number = %(number)s;
 ANALYZE hub.core_check, hub.core_pull, hub.release_overview

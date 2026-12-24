@@ -1,0 +1,8 @@
+{
+  "pull": 2274,
+  "head": "2222222222222222222222222222222222222222",
+  "count": 2,
+  "checks": "[\"platform / unit\",\"release gate\"]",
+  "part": 1,
+  "parts": 1
+}

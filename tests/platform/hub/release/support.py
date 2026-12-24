@@ -360,8 +360,8 @@ def check(checkpoints: Checkpoints, name: str, conclusion: str | None, **row: An
     values = {"kind": "check_run", "workflow": "platform", "status": "completed", "head": HEAD, "id": 7, **row}
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-        " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()) ON CONFLICT (repo_id, head_sha, kind,"
-        " workflow, name) DO UPDATE SET status = EXCLUDED.status, conclusion = EXCLUDED.conclusion",
+        " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()) ON CONFLICT (repo_id, head_sha,"
+        " kind, workflow, name) DO UPDATE SET status = EXCLUDED.status, conclusion = EXCLUDED.conclusion",
         uuid7(),
         checkpoints.outbox.desk.org,
         repo_id(checkpoints),
@@ -387,8 +387,8 @@ def overview_row(checkpoints: Checkpoints, *, head: str = HEAD, base: str = BASE
     """What the job `release.overview` kept of the release pull request for exactly `head` and `base`."""
     desk = checkpoints.outbox.desk
     desk.execute(
-        "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, pulls, pulls_total, migrations,"
-        " switches, read_at) VALUES (%s, %s, %s, %s, ARRAY[1829, 1828], 2,"
+        "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total,"
+        " migrations, switches, read_at) VALUES (%s, %s, %s, %s, ARRAY[1829, 1828], 2,"
         ' \'{"hub": ["20261224093006_release_page"], "runner": []}\', ARRAY[\'merge_requests\'], %s)'
         " ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_sha = EXCLUDED.base_sha",
         desk.org,
@@ -420,6 +420,7 @@ def approve(
     wg: Any = None,
     deliver: bool = True,
     exception: list[str] | None = None,
+    extensions: dict[str, Any] | None = None,
 ) -> tuple[int, Any]:
     """`POST .../release-approvals` by `actor` (an actor of the scene or an agent client): the device proposes
     `release` first unless `seq` and `proposal_sig` are given, and the key's sealed signature entry goes into the
@@ -440,7 +441,7 @@ def approve(
     if exception is not None:
         body["exception"] = exception
     client = getattr(actor, "browser", actor)
-    return error(client.post(path(checkpoints, wg), json=body))
+    return error(client.post(path(checkpoints, wg), json=body, extensions=extensions))
 
 
 def _parses(release: str) -> bool:

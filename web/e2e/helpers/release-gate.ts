@@ -371,7 +371,7 @@ export function releasePull(target: string, org: string, head: string, tree: str
   );
   sql(
     target,
-    `INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, pulls, pulls_total, migrations, switches, ` +
+    `INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total, migrations, switches, ` +
       `read_at) VALUES (${q(org)}, ${PULL}, ${q(head)}, ${q(BASE)}, ARRAY[2270], 1, '{"hub": [], "runner": []}', ` +
       `ARRAY[]::text[], now()) ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, read_at = now()`,
   );

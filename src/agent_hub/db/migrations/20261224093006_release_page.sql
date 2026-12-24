@@ -3,7 +3,7 @@
 --
 -- `release_overview` is the hub's background read of what one release pull request `staging` -> `main` of
 -- `dfxswiss/agent` brings, for exactly one pair of its head and the head of `main` (ADR-1821 section 12): the numbers of
--- the pull requests it contains (`pulls`, the newest first and at most 1000; `pulls_total` all of them), the migrations
+-- the pull requests it contains (`contained`, the newest first and at most 1000; `contained_total` all of them), the migrations
 -- `main` does not have yet by series (`migrations`, names only) and the names of the feature switches whose production
 -- value goes on with it (`switches`). It holds no code and no title: titles come from `hub.core_pull`. A failed read
 -- keeps its code (`read_error`). Overwritten by the job `release.overview`; `read_at` and `error_at` are bump columns.
@@ -19,8 +19,8 @@ CREATE TABLE hub.release_overview (
   number       integer     NOT NULL CHECK (number > 0),
   head_sha     text        CHECK (head_sha ~ '^[0-9a-f]{{40}}$'),
   base_sha     text        CHECK (base_sha ~ '^[0-9a-f]{{40}}$'),
-  pulls        integer[]   CHECK (cardinality(pulls) <= 1000),
-  pulls_total  integer     CHECK (pulls_total >= cardinality(pulls)),
+  contained        integer[]  CHECK (cardinality(contained) <= 1000),
+  contained_total  integer    CHECK (contained_total >= cardinality(contained)),
   migrations   jsonb       CHECK (jsonb_typeof(migrations) = 'object'),
   switches     text[],
   read_at      timestamptz,
@@ -28,8 +28,8 @@ CREATE TABLE hub.release_overview (
   error_at     timestamptz,
   PRIMARY KEY (org_id, number),
   CHECK ((read_error IS NULL) = (error_at IS NULL)),
-  CHECK ((head_sha IS NULL) = (base_sha IS NULL) AND (head_sha IS NULL) = (pulls IS NULL)
-         AND (head_sha IS NULL) = (pulls_total IS NULL) AND (head_sha IS NULL) = (migrations IS NULL)
+  CHECK ((head_sha IS NULL) = (base_sha IS NULL) AND (head_sha IS NULL) = (contained IS NULL)
+         AND (head_sha IS NULL) = (contained_total IS NULL) AND (head_sha IS NULL) = (migrations IS NULL)
          AND (head_sha IS NULL) = (switches IS NULL) AND (head_sha IS NULL) = (read_at IS NULL))
 );
 

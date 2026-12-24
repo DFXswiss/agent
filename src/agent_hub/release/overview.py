@@ -65,10 +65,10 @@ _DUE = (
     " AND (o.error_at IS NULL OR o.error_at <= %(retry)s)"
 )
 _KEEP = (
-    "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, pulls, pulls_total, migrations, switches,"
-    " read_at) VALUES (%(org)s, %(number)s, %(head)s, %(base)s, %(pulls)s, %(total)s, %(migrations)s::jsonb,"
+    "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total, migrations,"
+    " switches, read_at) VALUES (%(org)s, %(number)s, %(head)s, %(base)s, %(pulls)s, %(total)s, %(migrations)s::jsonb,"
     " %(switches)s, %(now)s) ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha,"
-    " base_sha = EXCLUDED.base_sha, pulls = EXCLUDED.pulls, pulls_total = EXCLUDED.pulls_total,"
+    " base_sha = EXCLUDED.base_sha, contained = EXCLUDED.contained, contained_total = EXCLUDED.contained_total,"
     " migrations = EXCLUDED.migrations, switches = EXCLUDED.switches, read_at = EXCLUDED.read_at, read_error = NULL,"
     " error_at = NULL"
 )
@@ -79,7 +79,7 @@ _FAILED = (
 )
 STATE = (
     "SELECT r.id, p.state, p.base, p.head, p.head_sha, f.head_sha, f.main_sha, f.merge_sha, f.read_at, o.head_sha,"
-    " o.base_sha, o.pulls[1:%(shown)s], o.pulls_total, o.migrations, o.switches, o.read_at"
+    " o.base_sha, o.contained[1:%(shown)s], o.contained_total, o.migrations, o.switches, o.read_at"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.release_fact f ON f.org_id = r.org_id AND f.number = p.number"
     " LEFT JOIN hub.release_overview o ON o.org_id = r.org_id AND o.number = p.number"

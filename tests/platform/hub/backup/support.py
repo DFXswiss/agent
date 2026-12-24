@@ -1087,8 +1087,9 @@ class Estate:
                 (new_id(), approval_id, release_id, org, wg, writer.id, now),
             ),
             (
-                "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, pulls, pulls_total, migrations,"
-                " switches, read_at, read_error, error_at) VALUES (%s, 1830, repeat('c', 40), repeat('b', 40),"
+                "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total,"
+                " migrations, switches, read_at, read_error, error_at) VALUES (%s, 1830, repeat('c', 40),"
+                " repeat('b', 40),"
                 ' ARRAY[1829], 1, \'{"hub": ["20261224093006_release_page"], "runner": []}\'::jsonb,'
                 " ARRAY['merge_requests'], %s, 'moved', %s)",
                 (org, now, now),
