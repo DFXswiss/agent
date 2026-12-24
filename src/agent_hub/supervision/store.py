@@ -122,18 +122,25 @@ def _append(
 
 
 def step(
-    connection: Connection, task_id: UUID, now: datetime, effects: Effects, *, guard: bool = False
+    connection: Connection,
+    task_id: UUID,
+    now: datetime,
+    effects: Effects,
+    *,
+    guard: bool = False,
+    records: bool = False,
 ) -> Stepped | None:
     """One decision of the task (module docstring); None when nothing changed or another transaction holds the task.
     The frames of a changed attention record go to `effects`, which the caller sends after the commit. `guard` is
-    whether the switch `open_pull_guard` is on: then a head the guard ordered for is its own (`facts.read`)."""
+    whether the switch `open_pull_guard` is on: then a head the guard ordered for is its own (`facts.read`); `records`
+    whether the switch `records_decide` is on: then the reviews of the head are its review records (`facts.read`)."""
     tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"
     if connection.execute(tried, (task_id,)).fetchone() is None:
         return None
     task = cast(TaskRow, lock_task(connection, task_id))
     if guard and not reading.lock_pulls(connection, task_id):
         return None  # the guard decides one of the task's pull requests now: decided on the next pass
-    found = reading.read(connection, task_id, now, guard=guard)
+    found = reading.read(connection, task_id, now, guard=guard, records=records)
     rows = rows_of(connection, task_id)
     decision = None if found is None else decide(found, rows, now)
     if found is None or decision is None:
