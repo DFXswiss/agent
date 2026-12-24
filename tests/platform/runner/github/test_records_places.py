@@ -22,7 +22,7 @@ import pytest
 
 from agent_cli import a38_guard, a38_review
 from agent_runner.ci.area import NOT_READY, Area
-from agent_runner.ci.controller import BY_COMMENT, BY_RECORD, BY_RELEASE, HELD
+from agent_runner.ci.controller import BY_COMMENT, BY_RECORD, BY_RELEASE, HELD, Controller
 from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.contexts import obligations
@@ -33,6 +33,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from tests.platform.runner.ci.kit import SHA
 from tests.platform.runner.ci.test_controller import (
     NEW,
+    SINCE,
     _by_hand,
     _controller,
     _head,
@@ -279,7 +280,12 @@ def gate_round(
     current = SimpleNamespace(head_sha=HEAD, base_sha=EARLIER)
     monkeypatch.setattr(approval_gate, "reviews_sync", reviews_sync)
     monkeypatch.setattr(approval_gate, "current_pull", lambda _api, _repo, _number: current)
-    monkeypatch.setattr(a38_guard, "assess_pull", lambda *_args, **_kwargs: assessed)
+
+    def assess(*_args: Any, **named: Any) -> Any:
+        ASSESSED.append(named)
+        return assessed
+
+    monkeypatch.setattr(a38_guard, "assess_pull", assess)
     seen: list[approval_gate.Facts] = []
     evaluate = approval_gate.evaluate
 
@@ -299,6 +305,30 @@ def gate_round(
 
 
 UNREAD_REASON = approval_gate.RECORDS_UNREAD
+ASSESSED: list[dict[str, Any]] = []
+"""The named arguments of each call of the guard's assessment in `gate_round`."""
+NOT_CLEAN = {**CLEAN_RUN, "defects": 1, "clean": False}
+
+
+@pytest.mark.parametrize(
+    ("answers", "switch", "review_at"),
+    [
+        ({HEAD: record(5, review1=CLEAN_RUN)}, True, AT),
+        ({HEAD: record(5)}, True, ""),
+        ({HEAD: record(5, review1=NOT_CLEAN)}, True, ""),
+        ({HEAD: record(5, review1=CLEAN_RUN)}, False, None),
+    ],
+    ids=["clean-record", "no-record", "record-with-defects", "comments-decide"],
+)
+def test_the_guard_orders_the_report_after_the_review_1_record_while_the_records_decide(
+    monkeypatch: pytest.MonkeyPatch, answers: Any, switch: bool, review_at: str | None
+) -> None:
+    """While the review records decide, the gate hands the guard the time of the clean, counting Review 1 record of
+    the head (`Reviews.review1_at` -> `read_facts` -> `assess_sync` -> `assess_pull` `review_at`), '' without one, so
+    the guard fails closed with its own reason; while the comments decide it names none."""
+    ASSESSED.clear()
+    gate_round(monkeypatch, answers, switch=switch)
+    assert [named.get("review_at") for named in ASSESSED] == [review_at]
 
 
 @pytest.mark.parametrize(
@@ -491,6 +521,23 @@ def held_why(source: str, found: str) -> str:
     return "runner" if source == COMMENT else HELD_WHY[found]
 
 
+def _round(control: Controller) -> None:
+    """One round of the service (`serve`): the poll, then exactly one tick. The poll's own tick between heads
+    (`_between`) is not due, since the last tick is set to now before it; `_tick` would run it once the clock moved by
+    `TICK_S`, and its second read of `review` would count twice or use up a failure meant for the tick."""
+
+    async def main_() -> None:
+        control.advanced_at = control.clock()
+        await control.poll()
+        await control.advance()
+
+    asyncio.run(main_())
+
+
+RUNNER_WAIT = f"queued: runner not reachable since {SINCE}"
+"""The status of a held check while the runner is away for its Review 1 read (`WAIT_RUNNER`, `Controller._hold`)."""
+
+
 @pytest.mark.parametrize("found", [CLEAN, ABSENT, NO_LONGER, UNREADABLE])
 @pytest.mark.parametrize("source", [COMMENT, RECORD])
 def test_a_queued_check_starts_only_on_the_fresh_answer_of_the_deciding_source(
@@ -505,7 +552,7 @@ def test_a_queued_check_starts_only_on_the_fresh_answer_of_the_deciding_source(
     _by_hand(control, github)
     link.records, link.fits[4] = source == RECORD, False
     answer(link, github, source, CLEAN, SHA)
-    _tick(control)
+    _round(control)
     assert started(link) == ["lint"]
     asked, reads = len(link.ops("review")), list(github.reviews)
     answer(link, github, source, found, SHA)
@@ -520,7 +567,8 @@ def test_a_queued_check_starts_only_on_the_fresh_answer_of_the_deciding_source(
         assert not any(line.startswith("ci.review_revoked") for line in logs)
         return
     assert f"ci.review_revoked number=7 by={by} why={held_why(source, found)}" in logs
-    assert _statuses(github, "agent/unit")[-1] == ("pending", HELD)
+    # the comments hold here only for a runner away, which the held check names; the records name their hold `HELD`
+    assert _statuses(github, "agent/unit")[-1] == ("pending", RUNNER_WAIT if source == COMMENT else HELD)
     answer(link, github, source, CLEAN, SHA)
     _tick(control, poll=False)  # asked again: the clean answer starts the held check
     assert started(link) == ["lint", "unit"]
@@ -539,7 +587,7 @@ def test_the_gate_of_a_head_without_a_queued_check_asks_the_deciding_source(
     _by_hand(control, github)
     link.records, github.due = source == RECORD, False  # the gate starts nothing in the first poll
     answer(link, github, source, CLEAN, SHA)
-    _tick(control)
+    _round(control)
     assert started(link) == ["lint", "unit"]
     link.finish("ck-000000000001")
     _tick(control, poll=False)
@@ -547,7 +595,7 @@ def test_the_gate_of_a_head_without_a_queued_check_asks_the_deciding_source(
     answer(link, github, source, found, SHA)
     github.due = True
     clock[0] += control.config.poll_seconds
-    _tick(control)
+    _round(control)
     by, counts = BY_OF[source], counted(source, found)
     dispatched = [(7, "develop")] if source == COMMENT else []
     assert len(link.ops("review")) - asked == 1
@@ -558,7 +606,7 @@ def test_the_gate_of_a_head_without_a_queued_check_asks_the_deciding_source(
     assert f"ci.review_revoked number=7 by={by} why={held_why(source, found)}" in logs
     answer(link, github, source, CLEAN, SHA)
     clock[0] += control.config.poll_seconds
-    _tick(control)  # the next poll asks again, without a queued check
+    _round(control)  # the next poll asks again, without a queued check
     assert _head(control).reviewed_by == by
     assert (len(link.ops("review")) - asked, github.gates) == (2, dispatched)
 
@@ -576,7 +624,7 @@ def test_the_gate_of_a_head_the_controller_does_not_follow_asks_the_deciding_sou
     link.records = source == RECORD
     github.open = [Pull(9, NEW, "develop")]
     answer(link, github, source, found, NEW)
-    _tick(control)
+    _round(control)
     assert control.heads == {}
     asked: list[dict[str, Any]] = [{"repo": control.config.repositories[0].repo, "sha": NEW, "number": 9}]
     assert link.ops("review") == asked
@@ -588,7 +636,7 @@ def test_the_gate_of_a_head_the_controller_does_not_follow_asks_the_deciding_sou
         return
     answer(link, github, source, CLEAN, NEW)
     clock[0] += control.config.poll_seconds
-    _tick(control)  # the next poll asks again
+    _round(control)  # the next poll asks again
     assert link.ops("review") == asked * 2
     assert github.gates == ([(9, "develop")] if source == COMMENT else [])
 
@@ -606,14 +654,14 @@ def test_a_change_of_the_deciding_source_holds_the_head_until_the_new_source_cou
     _by_hand(control, github)
     link.records, link.fits[4], github.due = before == RECORD, head == RUNNING, False
     answer(link, github, before, CLEAN, SHA)
-    _tick(control)
+    _round(control)
     assert started(link) == (["lint"] if head == QUEUED else ["lint", "unit"])
     assert _head(control).reviewed_by == before
     link.records, link.fits[4], github.due = after == RECORD, True, True
     answer(link, github, after, ABSENT, SHA)
     clock[0] += control.config.poll_seconds
     asked = len(link.ops("review"))
-    _tick(control)  # the poll's gate asks the runner first, then the tick asks for the queued check
+    _round(control)  # the poll's gate asks the runner first, then the tick asks for the queued check
     why = "missing" if after == RECORD else "no_comment"
     assert f"ci.review_revoked number=7 by={before} why={why}" in logs
     assert len(link.ops("review")) - asked == (2 if head == QUEUED else 1)
@@ -622,7 +670,7 @@ def test_a_change_of_the_deciding_source_holds_the_head_until_the_new_source_cou
     answer(link, github, after, CLEAN, SHA)
     for _ in range(2):  # a held check is the tick's to read, and the next poll's gate dispatches
         clock[0] += control.config.poll_seconds
-        _tick(control)
+        _round(control)
     assert _head(control).reviewed_by == after
     assert started(link) == ["lint", "unit"]
     assert github.gates == ([(7, "develop")] if after == COMMENT else [])
@@ -636,7 +684,7 @@ def test_while_the_switch_stays_off_the_controller_reads_dispatches_and_starts_a
     control, link, github, clock, logs = _controller(tmp_path)
     _by_hand(control, github)
     link.first[SHA], link.fits[4] = False, False
-    _tick(control)
+    _round(control)
     assert (link.ops("check"), github.reviews, github.gates) == ([], [(7, SHA)], [])  # held; GitHub read once
     github.reviewed.add(SHA)  # the Review 1 comment, posted on another device
     _tick(control, poll=False)
@@ -659,7 +707,7 @@ def test_a_release_head_is_not_asked_while_the_records_decide(tmp_path: Path) ->
     control, link, github, _clock, _logs = _release_controller(tmp_path)
     link.records, link.first = True, {SHA: False}
     github.open = [Pull(9, SHA, "main", head_ref="develop", same_repository=True)]
-    _tick(control)
+    _round(control)
     assert (link.ops("review"), github.reviews, github.gates) == ([], [], [])
     assert started(link) == ["lint", "unit"]
     assert control.heads[(control.config.repositories[0].key, 9)].reviewed_by == BY_RELEASE
@@ -672,17 +720,23 @@ def test_a_switch_turned_on_right_before_a_poll_dispatches_no_gate_on_a_comment(
     control, link, github, clock, logs = _controller(tmp_path)
     _by_hand(control, github)
     github.due = False
-    _tick(control)
+    _round(control)
     assert (started(link), _head(control).reviewed_by) == (["lint", "unit"], BY_COMMENT)
     link.records, link.first[SHA], github.due = True, False, True
     clock[0] += control.config.poll_seconds
-    _tick(control)
+    _round(control)
     assert github.gates == []
     assert f"ci.review_revoked number=7 by={BY_COMMENT} why=missing" in logs
 
 
 DOWN = {"away": LinkDown("x"), "not_ready": LinkRefused(NOT_READY), "internal": LinkRefused("internal")}
 """A runner that does not answer `review`: away, without its device state, or any refusal but `unknown_op`."""
+DOWN_WHY = {
+    "away": "runner not reachable",
+    "not_ready": f"runner refused review ({NOT_READY})",
+    "internal": "runner refused review (internal)",
+}
+"""What the status of a check held by such a runner names (`WAIT_RUNNER`, `controller.runner_text`)."""
 
 
 @pytest.mark.parametrize("head", [QUEUED, RUNNING, GATE])
@@ -705,27 +759,62 @@ def test_a_runner_that_does_not_answer_holds_whatever_decides(
     else:
         _by_hand(control, github)
         link.fits[4], github.due = head == RUNNING, False
-        _tick(control)
+        _round(control)
         assert _head(control).reviewed_by == BY_OF[source]
     link.fail["review"] = [DOWN[failure]] * 2
     link.fits[4], github.due = True, True
     reads = list(github.reviews)
     clock[0] += control.config.poll_seconds
-    _tick(control)
+    _round(control)
     assert (github.gates, github.reviews) == ([], reads)
     assert started(link) == ([] if head == GATE else ["lint"] if head == QUEUED else ["lint", "unit"])
     assert f"ci.review_unknown number={number} error={type(DOWN[failure]).__name__}" in logs
+    assert link.fail["review"] == ([] if head == QUEUED else [DOWN[failure]])  # the gate's read, one tick's read
     if head != GATE:
         assert f"ci.review_revoked number=7 by={BY_OF[source]} why=runner" in logs
         assert _head(control).reviewed_by is None
+    if head == QUEUED:
+        assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: {DOWN_WHY[failure]} since {SINCE}")
     link.fail.clear()
     for _ in range(2):  # a held check is the tick's to read, and the gate reads at the next poll
         clock[0] += control.config.poll_seconds
-        _tick(control)
+        _round(control)
     assert github.gates == ([(number, "develop")] if source == COMMENT else [])
     if head != GATE:
         assert _head(control).reviewed_by == BY_OF[source]
         assert started(link) == ["lint", "unit"]
+
+
+@pytest.mark.parametrize("source", [COMMENT, RECORD])
+def test_a_held_check_names_the_runner_while_it_does_not_answer_and_its_hold_once_it_does(
+    tmp_path: Path, source: str
+) -> None:
+    """In real rounds: a head without its Review 1 whose `review` the runner does not answer - each held check names
+    the runner's reason (`WAIT_RUNNER`) instead of the general hold, one status per change, and `agent/ci` names it
+    behind its hold; once the runner answers that the source has no Review 1, the checks show `HELD` again, and a
+    clean answer starts them."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    _by_hand(control, github)
+    link.records = source == RECORD
+    answer(link, github, source, ABSENT, SHA)
+    link.fail["review"] = [LinkDown("x")]
+    _round(control)
+    assert (started(link), link.fail["review"]) == ([], [])  # the gate leaves a held head to the tick
+    shown = [("pending", "queued"), ("pending", RUNNER_WAIT)]
+    assert (_statuses(github, "agent/lint"), _statuses(github, "agent/unit")) == (shown, shown)
+    assert _statuses(github, "agent/ci")[-1] == ("pending", f"{HELD}: runner not reachable since {SINCE}")
+    link.fail["review"] = [LinkDown("x")]
+    clock[0] += control.config.poll_seconds
+    _round(control)  # the same reason again: no new status
+    assert (link.fail["review"], _statuses(github, "agent/unit")) == ([], shown)
+    clock[0] += control.config.poll_seconds
+    _round(control)  # the runner answers: no Review 1 of the head
+    assert (started(link), _statuses(github, "agent/unit")) == ([], [*shown, ("pending", HELD)])
+    assert (_statuses(github, "agent/lint")[-1], _statuses(github, "agent/ci")[-1]) == (("pending", HELD),) * 2
+    answer(link, github, source, CLEAN, SHA)
+    clock[0] += control.config.poll_seconds
+    _round(control)
+    assert started(link) == ["lint", "unit"]
 
 
 def test_an_older_runner_without_review_means_the_comment_rule(tmp_path: Path) -> None:
@@ -735,12 +824,12 @@ def test_an_older_runner_without_review_means_the_comment_rule(tmp_path: Path) -
     _by_hand(control, github)
     link.fail["review"] = [LinkRefused("unknown_op")]
     github.reviewed.add(SHA)
-    _tick(control)
+    _round(control)
     assert "ci.review_unknown number=7 error=LinkRefused" in logs
     assert (github.reviews, _head(control).reviewed_by, started(link)) == ([(7, SHA)], BY_COMMENT, ["lint", "unit"])
     link.fail["review"] = [LinkRefused("unknown_op")]
     clock[0] += control.config.poll_seconds
-    _tick(control)
+    _round(control)
     assert (github.reviews, github.gates) == ([(7, SHA)], [(7, "develop")])
 
 
@@ -751,17 +840,17 @@ def test_a_head_held_while_its_checks_all_started_is_read_by_the_gate_again(tmp_
     control, link, github, clock, logs = _controller(tmp_path)
     _by_hand(control, github)
     github.due = False
-    _tick(control)
+    _round(control)
     assert (started(link), _head(control).reviewed_by) == (["lint", "unit"], BY_COMMENT)
     link.records, github.due = True, True
     link.fail["review"] = [LinkDown("x")]
     clock[0] += control.config.poll_seconds
-    _tick(control)
+    _round(control)
     assert f"ci.review_revoked number=7 by={BY_COMMENT} why=runner" in logs
     assert (_head(control).reviewed_by, github.gates) == (None, [])
     link.records = False  # the switch is off again
     clock[0] += control.config.poll_seconds
-    _tick(control)
+    _round(control)
     assert (_head(control).reviewed_by, github.gates) == (BY_COMMENT, [(7, "develop")])
 
 
@@ -770,7 +859,7 @@ def test_the_controller_logs_why_the_runner_could_not_read_the_record(tmp_path: 
     control, link, github, _clock, logs = _controller(tmp_path)
     _by_hand(control, github)
     link.records, link.unread = True, unread
-    _tick(control)
+    _round(control)
     assert f"ci.review_unread number=7 why={why}" in logs
     assert (link.ops("check"), github.reviews) == ([], [])
     assert _statuses(github, "agent/unit")[-1] == ("pending", HELD)

@@ -132,14 +132,22 @@ def _one(connection: Connection, task: TaskRow, todo: store.Todo) -> dict[str, A
     return {"todo": todos.shown(connection, [todo])[0], "open_todos": _count(connection, task)}
 
 
-def listed(connection: Connection, task: TaskRow, after: int) -> dict[str, Any]:
-    """A page of the task's to-dos by position, from after `after` (the answer of `task.todo_list` and of the route)."""
+def listed(connection: Connection, task: TaskRow, after: int, *, runs: bool = False) -> dict[str, Any]:
+    """A page of the task's to-dos by position, from after `after` (the answer of `task.todo_list` and of the route).
+    With `runs` (the route, `contracts/api/task-todos.response.json`) also `review_runs`: the run of each review record
+    the page's to-dos came from, by the record's ID, as the page's statement read it (`store.TODOS_OF_TASK`); the
+    result of `task.todo_list` never carries it (its contract is the guest's, `contracts/ops/objects.json`)."""
     page = store.todos_of_task(connection, task.org_id, task.id, after)
-    return {
+    answer: dict[str, Any] = {
         "todos": todos.shown(connection, page.rows),
         "next_after": page.next,
         "open_todos": _count(connection, task),
     }
+    if runs:
+        answer["review_runs"] = {
+            str(todo.record): todo.run for todo in page.rows if todo.record is not None and todo.run is not None
+        }
+    return answer
 
 
 def perform(
@@ -151,10 +159,12 @@ def perform(
     operation: UUID,
     now: datetime,
     beyond: bool = False,
+    count_contained: bool = False,
 ) -> dict[str, Any]:
     """The work of an accepted to-do operation (module docstring; `refusal` passed before): the answer. `beyond`
     (switch `pull_records_all_repositories` on): a `task.todo_done` may name a pull request outside the core
-    repositories (`todos.done_pull`)."""
+    repositories (`todos.done_pull`). `count_contained` (switch `task_todos` on): the write queues the count of the
+    release pull requests last (`agent_hub.records.store`)."""
     task = session.task
     try:
         with connection.transaction():  # a savepoint: a refused work writes nothing
@@ -170,6 +180,7 @@ def perform(
                     now=now,
                     session=session.session_id,
                     todo_id=operation,
+                    count_contained=count_contained,
                 )
                 action = todos.ADD
             else:
@@ -186,6 +197,7 @@ def perform(
                     head=head,
                     now=now,
                     session=session.session_id,
+                    count_contained=count_contained,
                 )
                 action = todos.DONE
             todos.record(

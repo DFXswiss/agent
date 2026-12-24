@@ -49,8 +49,10 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # `github.merge`, answered with the hub's own merge request (8); WP-29b of ADR-1932: `ready_target` in a
         # registration of `github.update_pull_request`, decided and written by the hub (9); the
         # `task_todo` of `task.complete` (10); PR-2279: `pull_page` in a registration of a pull request write (11);
-        # pull request records: `review_record` in a registration of `review.verdict` (12)
-        "api": 12,
+        # pull request records: `review_record` in a registration of `review.verdict` (12); `local_ci_record` in a
+        # registration of a local CI report, `notice_record` in a registration of `github.update_issue` and
+        # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13)
+        "api": 13,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -64,6 +66,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "pull_records": True,
         "task_todos": True,
         "records_decide": True,
+        "local_ci_record": True,  # pull request records: the flags of the kind (`agent_hub.records.kinds`)
+        "local_ci_decides": True,
+        "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -140,7 +145,7 @@ PLATFORM_DECISIONS: dict[str, Any] = {
     "log_max_mib": 256,
     "browser": {"live_max_kbps": 3000, "search_url": ""},
     "guest_operator_root": True,
-    "default_models": {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"},
+    "default_models": {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-5"},
     "model_guest_changes": {
         "claude-opus-5-6": "CLI-355-default-models",
         "claude-sonnet-5-6": "CLI-355-default-models",
@@ -163,7 +168,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 12,
+        "api": 13,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -175,7 +180,38 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "pull_records": True,
         "task_todos": True,
         "records_decide": True,
+        "local_ci_record": True,
+        "local_ci_decides": True,
+        "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
     }
+
+
+@pytest.mark.parametrize(
+    ("off", "flags"),
+    [
+        ({features.PULL_RECORDS_LOCAL_CI}, (False, False)),
+        ({features.PULL_RECORDS}, (False, False)),
+        ({features.RECORDS_DECIDE}, (True, False)),
+        (set(), (True, True)),
+    ],
+    ids=["kind-off", "no-pull-records", "records-in-addition", "records-decide"],
+)
+def test_the_limits_name_the_flags_of_the_local_ci_record_as_the_hub_runs_it(
+    fleet: Fleet, off: set[str], flags: tuple[bool, bool]
+) -> None:
+    """pull request records: `local_ci_record` is true exactly while `pull_records` and `pull_records_local_ci` are
+    on, `local_ci_decides` while `records_decide` is on as well, from the config alone."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    changed = features.Switches(switches.environment, switches.on - off)
+    app_state.hub = replace(original, config=replace(original.config, features=changed))
+    try:
+        limits = fleet.client(device).get("/v1/device/state").json()["limits"]
+    finally:
+        app_state.hub = original
+    assert (limits["local_ci_record"], limits["local_ci_decides"]) == flags
 
 
 @pytest.mark.parametrize(

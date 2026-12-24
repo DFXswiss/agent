@@ -37,6 +37,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`public_ci_on_github`), whether the head changes no workflow, action or `.github/pr-guard.json` and whether the
   guard enforces A38 on the base (`evaluate_a38_scope`). The pull request orchestration approves the held runs of the
   head on it (`agent_hub.prflow.facts`); auto-merge's decision does not read it.
+- **Visual carry by records** (docs/platform/pull-request-records.md, the kind `visual_review`): while the switch
+  `records_decide` is on, `build_due` reads the visual review records of the due heads in one statement and the build
+  of a head that has some adds the fact `visual_carried` (`agent_hub.automerge.visual_carry`), which the review
+  columns count (`review_columns`).
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
@@ -93,7 +97,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import declared, review_columns
+from agent_hub.automerge import declared, review_columns, visual_carry
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
@@ -105,6 +109,7 @@ from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.sync import new_id
+from agent_hub.records import store as record_store
 
 Connection = psycopg.Connection[Any]
 PAGE = 100
@@ -1070,6 +1075,13 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         )
         # ADR-1882 amendment of 2026-12-23: the due pull requests one of whose tasks fell back, in one statement
         fell_back = review2_fallback.for_pulls(connection, [(pull.repo_id, pull.number) for pull in found])
+        # the visual review records of their heads, for the carry of ADR-1525 while the visual records decide
+        # (`visual_carry.on`), in one statement
+        visual = (
+            record_store.visual_of_heads(connection, [(pull.repo_id, pull.number) for pull in found])
+            if visual_carry.on(context.config.features)
+            else {}
+        )
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
@@ -1100,6 +1112,9 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                 built = await basemerge.with_overlap(read, pull.full_name, built)
             if assessed:  # ADR-1688: the inputs of the merge assessment, only while the executor is on
                 built = await merge_inputs.with_inputs(read, pull.full_name, built)
+            # the carry by the records (`visual_carry`): unchanged, and no read, without a visual record of the head
+            records = visual.get((pull.repo_id, pull.number), ())
+            built = await visual_carry.with_carry(read, pull.full_name, pull.number, built, records)
         except GitHubAppError as error:
             if is_holding(error):
                 raise

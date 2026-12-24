@@ -176,23 +176,69 @@ def list_rules(
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/rules?topic&archived&before&limit`: the rules of the organization, newest ID first - those
     of one topic and those of the whole organization when `topic` is named -, the archived ones only with `archived`;
-    at most `limit`, with the cursor of the next page."""
+    at most `limit`, with the cursor of the next page.
+
+    Every page names the figures of its scope (`figures`: the rules switched on, switched off and archived - the
+    organization's, or the topic's with the organization's -, and `live`, those of the scope not archived) and
+    whether the organization holds as many rules as it may (`full`: a new rule is refused, as `_quota` counts), and
+    which bound refuses it (`full_reason`: `live`, the `LIVE_MAX` rules not archived, which archiving one frees;
+    `stored`, the `STORED_MAX` rules in all, which archiving cannot free - also when both are reached; null while
+    neither is). The figures and the rows are one statement, so they count the same state of the rules (ADR-906
+    invariant 7); the count reads at most `STORED_MAX` + 1 rows of the organization, which the bound of a new rule keeps
+    it below (invariant 8)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     clauses = ["org_id = %(org)s", "state <> 'archived'" if not archived else "state = 'archived'"]
-    values: dict[str, Any] = {"org": org, "limit": limit + 1}
+    values: dict[str, Any] = {"org": org, "limit": limit + 1, "bound": STORED_MAX + 1}
+    scoped = "true"
     if topic is not None:
         clauses.append("(topic_id = %(topic)s OR topic_id IS NULL)")
+        scoped = "(topic_id = %(topic)s OR topic_id IS NULL)"
         values["topic"] = topic
     if before is not None:
         clauses.append("id < %(before)s")
         values["before"] = before
+    columns = ", ".join(f"r.{name.strip()}" for name in _RULE.split(","))
     rows = connection.execute(
-        f"SELECT {_RULE} FROM hub.automation_rule WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT %(limit)s",
+        "SELECT f.enabled, f.disabled, f.archived, f.scope_live, f.live, f.stored, "
+        + columns
+        + " FROM (SELECT count(*) FILTER (WHERE state = 'enabled' AND "
+        + scoped
+        + ") AS enabled, count(*) FILTER (WHERE state = 'disabled' AND "
+        + scoped
+        + ") AS disabled, count(*) FILTER (WHERE state = 'archived' AND "
+        + scoped
+        + ") AS archived, count(*) FILTER (WHERE state <> 'archived' AND "
+        + scoped
+        + ") AS scope_live, count(*) FILTER (WHERE state <> 'archived') AS live, count(*) AS stored"
+        " FROM (SELECT state, topic_id FROM hub.automation_rule WHERE org_id = %(org)s LIMIT %(bound)s) AS s) AS f"
+        f" LEFT JOIN LATERAL (SELECT {_RULE} FROM hub.automation_rule WHERE {' AND '.join(clauses)}"
+        " ORDER BY id DESC LIMIT %(limit)s) AS r ON true ORDER BY r.id DESC",
         values,
     ).fetchall()
-    page = rows[:limit]
-    more = len(rows) > limit
-    return {"rules": [rule_json(row) for row in page], "next_before": str(page[-1][0]) if more else None}
+    enabled, disabled, archived_count, scope_live, live, stored = (int(value) for value in rows[0][:6])
+    found = [row[6:] for row in rows if row[6] is not None]
+    page = found[:limit]
+    more = len(found) > limit
+    bound = _bound(live, stored)
+    return {
+        "rules": [rule_json(row) for row in page],
+        "next_before": str(page[-1][0]) if more else None,
+        # `live`: the scope's rules that are not archived, the total of its list of live rules - counted here, so a
+        # reader never adds the two figures up (ADR-906 invariant 7)
+        "figures": {"enabled": enabled, "disabled": disabled, "archived": archived_count, "live": scope_live},
+        "full": bound is not None,
+        "full_reason": bound[0] if bound is not None else None,
+    }
+
+
+def _bound(live: int, stored: int) -> tuple[str, int, int] | None:
+    """The bound that refuses a new rule, as its name, limit and usage - the one decision of `full_reason` and of
+    `_quota`: `stored` before `live`, since archiving a rule frees no place among all; null while neither is reached."""
+    if stored >= STORED_MAX:
+        return "stored", STORED_MAX, stored
+    if live >= LIVE_MAX:
+        return "live", LIVE_MAX, live
+    return None
 
 
 def get_rule(connection: Connection, user: UUID, org: UUID, rule: UUID) -> dict[str, Any]:
@@ -214,7 +260,8 @@ def _check_names(connection: Connection, org: UUID, topic: UUID | None, spec: ca
 
 
 def _quota(connection: Connection, org: UUID) -> None:
-    """`LIVE_MAX` and `STORED_MAX` for a new rule (module docstring)."""
+    """`LIVE_MAX` and `STORED_MAX` for a new rule (module docstring): refused with the bound `_bound` names, the same
+    the list names as `full_reason`."""
     live, stored = cast(
         tuple[int, int],
         connection.execute(
@@ -223,9 +270,10 @@ def _quota(connection: Connection, org: UUID) -> None:
             (org, STORED_MAX + 1),
         ).fetchone(),
     )
-    for scope_used, limit in ((live, LIVE_MAX), (stored, STORED_MAX)):
-        if scope_used >= limit:
-            raise HubError("quota_exceeded", detail={"quota": {"scope": "object", "limit": limit, "used": scope_used}})
+    bound = _bound(live, stored)
+    if bound is not None:
+        _reason, limit, used = bound
+        raise HubError("quota_exceeded", detail={"quota": {"scope": "object", "limit": limit, "used": used}})
 
 
 def put_rule(

@@ -141,17 +141,20 @@ def test_an_idle_task_told_before_is_told_at_once_of_the_new_review2(ops: Ops) -
     _session(ops, session, "idle", now)
     assert _sweep(ops, now + LATER) == {"notice": 1}
     [first] = _notices(ops)
-    assert first["text"] == pull.text("notice", SERVED, NUMBER, HEAD)
+    assert first["text"] == pull.text("notice", SERVED, NUMBER, HEAD, recorded=True)  # the test hub: records decide
     assert _post(ops, first["id"], session).json() == {"state": "delivered"}
     _review2(ops, repo, now, model=OTHER)
     assert _due(ops, repo) == PREFERRED
     assert _sweep(ops, now + LATER) == {"notice": 1}  # at once, not an hour after the first notice
     assert _orders(ops, repo) == [("notice", session, HEAD, None), ("notice", session, HEAD, PREFERRED)]
     [told] = _notices(ops)
-    # the test hub runs with `records_decide` on: the new Review 2 is a record, no comment
-    assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED, records=True)
+    # the test hub runs with `records_decide` on: the new Review 2 is a record, no comment, and with the notice record
+    # on the session gives its notice record
+    assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED, records=True, recorded=True)
     assert pull.RECORD_GIVEN in told["text"]
     assert pull.COMMENT_POSTED not in told["text"]
+    codes = ops.desk.rows("SELECT codes FROM hub.pull_record WHERE kind = 'notice'")
+    assert sorted(row[0] for row in codes) == [["told"], ["told", "review2_model"]]  # both at the fixed clock
     assert f"model_id `{PREFERRED}`" in told["text"]
     assert "new Review 2" in told["text"]
     assert told["text"].endswith(pull.RULE)
@@ -184,7 +187,7 @@ def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, third[0])
     _session(ops, third[0], "idle", later)
     [notice] = _notices(ops)
-    assert notice["text"] == pull.text("start", SERVED, NUMBER, HEAD, PREFERRED, records=True)
+    assert notice["text"] == pull.text("start", SERVED, NUMBER, HEAD, PREFERRED, records=True, recorded=True)
     assert "started this session" in notice["text"]
     _session(ops, third[0], "failed", later)
     assert _sweep(ops, later + LATER) == {"gave_up": 1}  # told once: the guard's own rule goes on
