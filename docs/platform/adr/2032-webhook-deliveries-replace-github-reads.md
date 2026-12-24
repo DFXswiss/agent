@@ -270,15 +270,17 @@ S3b-2 (#2258) is finished as it is and not extended: ordinary reviews and review
 
 Amended on 2026-12-24 (#2403), the order of the packages: the order of the plan's section 8 ("Order and dependencies") is replaced by the order below.
 
-The plan's section 8 names the code of each step; the load named below is an estimate derived from a six-hour count of the requests per type, not a measurement.
+The plan's section 8 names the code of each step.
 
 0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub`; no new change, only its review facts end with the records (B-033 and B-035, B-034 in part).
 1. The first read of `github.update_pull_request` is already answered from the hub's facts through the existing switch `hub_pull_facts`, for the first attempt of an update that sets no draft state and writes its labels, if any, as one replacement; no new change.
-2. A round of the keeper's conflict watch woken by a `push` or `pull_request` event reads only the links of the repositories the events named, while the tick of 120 seconds still reads every uncovered link.
-   Planned switch: `keeper_event_scope` (#2405); this is the largest remaining load.
-3. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
-4. The installation scope from deliveries (#2251), after S5b.
-5. The session reads from the mirror, S9b to S9e, on the routes of #2255.
+   It needs first the correction of the hub's hand-off after a push to a base branch, which marks the rows of the pull requests on that base as read without reading them, so the facts it serves are not proven fresh until then.
+2. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
+3. The installation scope from deliveries (#2251), after S5b.
+4. The session reads from the mirror, S9b to S9e, on the routes of #2255.
+
+A round of the conflict watch woken by an event that reads only the repositories the events named (switch `keeper_event_scope`) is not built: a link the hub's reader covers is read nowhere already, so a round reads at GitHub only links no delivery covers.
+Which of those a round reads would be a choice of the device, which the hub cannot prescribe while the uncovered links stay sealed to it.
 
 `github.update_pull_request` without the first read R-062 of an update that names neither `draft` nor `labels` is not built: it saves at most one request per executed update.
 How many updates name neither `draft` nor `labels` cannot be counted, because the meter books the pre-check's read, the first read and the read after the writes under the same labels, so the gain is not shown.

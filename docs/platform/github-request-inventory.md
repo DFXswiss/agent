@@ -945,19 +945,18 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; th
 - Every package from S1 on has a switch of its own, so each is rolled back alone by one line; a package that only adds a table is rolled back by its switch too, and its table stays (E-66).
 - S0 is a measurement without a switch and is rolled back by a revert.
 - Amended on 2026-12-24 (#2403): the order above is replaced by the order below (ADR section 9, amendment of 2026-12-24).
-  The load named below is an estimate derived from a six-hour count of the requests per type, not a measurement.
 
   0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub` (`src/agent_runner/contexts/outcomes.py:228` to `:236`).
      This step needs no new change; only its review facts end with the records, B-033 and B-035 wholly and B-034 in part ([runner-background.md](github-request-inventory/runner-background.md)).
   1. The first read of `github.update_pull_request` is already answered from the hub's facts through the existing switch `hub_pull_facts`, for the first attempt of an update that sets no draft state and writes its labels, if any, as one replacement (`src/agent_runner/github/pull_update.py:106`, `:142` to `:148`; `src/agent_runner/github/hubpull.py:31`).
-     This step needs no new change.
-  2. The keeper's conflict watch: a round woken by a `push` or `pull_request` event reads only the links of the repositories the events named.
-     The tick of 120 seconds still reads every uncovered link (`src/agent_runner/github/events.py:133` to `:144`, `:255` to `:257`, `:341` to `:347`; `src/agent_runner/github/tasks.py:33` to `:39`; `src/agent_runner/github/watch.py:1860` to `:1906`).
-     Planned switch: `keeper_event_scope` (#2405); this is the largest remaining load.
-  3. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
-  4. The installation scope from deliveries (#2251), after S5b.
-  5. The session reads from the mirror, S9b to S9e, on the routes of #2255.
+     This step needs no new change in itself.
+     It needs first the correction of the hub's hand-off after a push to a base branch, which marks the rows of the pull requests on that base as read without reading them, so the facts it serves are not proven fresh until then; that correction is a pull request of its own.
+  2. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
+  3. The installation scope from deliveries (#2251), after S5b.
+  4. The session reads from the mirror, S9b to S9e, on the routes of #2255.
 
+  - A round of the conflict watch woken by an event that reads only the repositories the events named (switch `keeper_event_scope`) is not built: a link the hub's reader covers is read nowhere already, so a round reads at GitHub only links no delivery covers (`src/agent_runner/github/watch.py:1457` to `:1462`).
+    Which of those a round reads would be a choice of the device, which the hub cannot prescribe while the uncovered links stay sealed to it.
   - `github.update_pull_request` without the first read R-062 of an update that names neither `draft` nor `labels` is not built (`src/agent_runner/github/pull_update.py:104` to `:125`, `:239` to `:247`): it saves at most one request per executed update.
     How many updates name neither `draft` nor `labels` cannot be counted, because the meter books the pre-check's read, the first read and the read after the writes under the same labels, so the gain is not shown.
     The labels are the type the pre-check and the executor set alike (`src/agent_runner/operations/pipeline.py:686`, `:1299`) and the endpoint without the number (`src/agent_runner/github/quota.py:262` to `:268`).
