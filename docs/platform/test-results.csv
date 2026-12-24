@@ -143,7 +143,7 @@ repository/ci rules,2026-12-24T21:47:25Z,317.464,4,pass
 repository/contracts,2026-12-24T18:11:27Z,167.782,4,fail
 repository/images and migrations,2026-12-24T18:07:33Z,70.354,4,pass
 runner/assignments and catch-up,2026-12-24T13:54:04Z,66.618,4,pass
-runner/basics,2026-12-24T13:45:13Z,69.785,4,fail
+runner/basics,2026-12-24T23:01:35Z,62.061,1,fail
 runner/central,2026-12-24T13:40:12Z,112.806,4,pass
 runner/ci,2026-12-24T13:40:37Z,351.241,4,fail
 runner/contexts,2026-12-24T13:38:41Z,210.420,4,pass
@@ -165,7 +165,7 @@ runner/logs and mail,2026-12-24T13:34:30Z,87.100,4,pass
 runner/mac,2026-12-24T14:06:05Z,53.033,4,pass
 runner/model,2026-12-24T13:45:13Z,294.000,4,pass
 runner/modes and profiles,2026-12-24T13:34:17Z,106.562,4,fail
-runner/operations,2026-12-24T13:40:10Z,151.995,4,fail
+runner/operations,2026-12-24T22:55:09Z,141.614,1,fail
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass
 runner/prompts,2026-12-24T13:34:30Z,212.640,4,fail
 runner/queries,2026-12-24T13:50:48Z,100.944,4,pass

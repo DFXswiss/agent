@@ -182,7 +182,7 @@ def test_a_result_keeps_only_its_references_in_plaintext() -> None:
     branch = {"branch": "work", "sha": "b" * 40, "fork": "me/r"}
     assert records.references("github.create_branch", branch) == branch
     # of a push only the commit SHA (`contexts.involvement.head_of`); the rest of its result stays sealed
-    push = {"branch": "work", "sha": "c" * 40, "url": "https://github.com/o/r/tree/work", "commits": [{"sha": "c" * 40}]}
+    push = {"branch": "work", "sha": "c" * 40, "url": "https://github.com/o/r", "commits": [{"sha": "c" * 40}]}
     assert records.references("github.push", push) == {"sha": "c" * 40}
 
 
