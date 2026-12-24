@@ -374,7 +374,7 @@ def test_a_moved_canary_fails(checkpoints: Checkpoints) -> None:
     assert release.stored() == ("failed", "moved")
 
 
-# ------------------------------------------------------------------------------------------------- the end without a run
+# ----------------------------------------------------------------------------------------------- the end without a run
 
 
 def _refuse(release: Release) -> None:
