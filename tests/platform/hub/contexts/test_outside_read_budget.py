@@ -25,8 +25,6 @@ from agent_hub.records import outside_read, outside_write
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
-    HEAD,
-    NEWER,
     OWN,
     Installation,
     Lifecycle,
@@ -42,6 +40,7 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     read,
     writer,
 )
+from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER
 from tests.platform.hub.operations.support import Ops
 
 ON = features.Switches("local", frozenset(features.FEATURES))
