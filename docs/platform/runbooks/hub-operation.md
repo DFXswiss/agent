@@ -106,6 +106,7 @@ host of `PUBLIC_URL`).
 ### 2.1 The reader of the core repositories' pull requests (ADR-1137, rule E-83)
 
 The hub reads the pull requests of the core repositories of `docs/a38.md` itself with a read-only GitHub App of its own.
+With the same installation the job `pulls.linked` reads only whether a named linked pull request of any other repository it reaches ended (ADR-1316 D-2).
 Since the owner's decision of 2026-12-19 no new App is created for it: an operator sets up no further reader App, the existing reader runs as it is, and the single-App work replaces it by "DFX Agent" ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md)).
 Which repositories the hub reads and writes is the organization's decision ([ADR-1778](../adr/1778-github-access-is-the-organizations-decision.md)): the installation belongs to the organization `AGENT_HUB_CORE_REPOS_ORG`.
 Its scope is what the installation reaches as GitHub reports it (`/installation/repositories`, read every five minutes) and the organization lists (its core list and overview setting), never another organization's.

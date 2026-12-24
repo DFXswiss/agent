@@ -70,6 +70,8 @@ SEEN: dict[tuple[str, str], str] = {
         'connection.execute(f"SELECT 1 FROM {table} WHERE id = %s FOR UPDATE", (owner,))',
     ): "org",
     ("credentials/records.py", _SUFFIX): "credential",
+    # the organization's `kas` record (`orgkas.stored(..., lock=True)`), a row of `hub.credential`
+    ("credentials/orgkas.py", _SUFFIX): "credential",
     (
         "macbooking/store.py",
         'return _booking(connection.execute(query + (" FOR UPDATE" if lock else ""), (wg_id,)).fetchone())',

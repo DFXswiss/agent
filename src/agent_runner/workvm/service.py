@@ -35,6 +35,7 @@ the base of an image `image build` retired (`WorkVms._delete_orphans`, HOT-60).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import json
 import math
@@ -616,7 +617,7 @@ def boundary_status(
     problem = firewall.state_problem(watcher_state())
     if problem is None:
         return status
-    return firewall.Status((problem, *status.problems), status.egress, status.table_missing)
+    return dataclasses.replace(status, problems=(problem, *status.problems))
 
 
 class Boundary:
@@ -627,7 +628,10 @@ class Boundary:
     loaded without the watcher). While only the watcher is missing the check is repeated after `WATCHER_RECHECK`.
     When it stops holding the alarm goes up once: log line `runner.alert workvm_boundary problems=<codes>` and `alert`
     (`BoundaryAlarm`: audit row); `runner.workvm boundary_restored` when it is `ok` again. `problems` keeps the codes of
-    the last check (`unreadable`: no status could be read)."""
+    the last check (`unreadable`: no status could be read). With `anchor_mismatch` the line also names what deviates,
+    `missing=<count>*<kind>,…` and `additional=…` (`-`: none; `firewall.Status`), without addresses, accounts or
+    interface numbers. A listing of the rules cut off by a load of the filter is no failure: `firewall.check` reads it
+    again before it answers."""
 
     def __init__(
         self,
@@ -649,6 +653,8 @@ class Boundary:
         self.ok = False
         self.internet = False
         self.problems: tuple[str, ...] = ()
+        self.deviation = ""
+        """What deviates with `anchor_mismatch`, as the alarm's log line names it."""
         self.alerted = False
         self.held = False
         self.down_since: float | None = None
@@ -673,6 +679,12 @@ class Boundary:
             return
         status = await asyncio.to_thread(boundary_status, self.slots, self.run, self.watcher_state, self.uids)
         self.problems = ("unreadable",) if status is None else status.problems
+        self.deviation = ""
+        if status is not None and "anchor_mismatch" in status.problems:
+            missing, additional = (
+                ",".join(kinds) or "-" for kinds in (status.anchor_missing, status.anchor_additional)
+            )
+            self.deviation = f" missing={missing} additional={additional}"
         self.ok, self.internet = not self.problems, status is not None and status.internet
         self.checked_at = now = time.monotonic()
         if self.problems == ("watcher_down",):
@@ -685,7 +697,7 @@ class Boundary:
     async def _alarm(self) -> None:
         if not self.held and not self.alerted:
             self.alerted = True
-            self.log(f"runner.alert {BOUNDARY_ALERT} problems={','.join(self.problems)}")
+            self.log(f"runner.alert {BOUNDARY_ALERT} problems={','.join(self.problems)}{self.deviation}")
             try:
                 await self.alert(self.problems)
             except Exception as error:  # the alarm is best effort; the log line above keeps it
@@ -1420,6 +1432,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         warm_pool_unreadable=lambda: warm_pool_unreadable(service.env.desired),
         work_max_cpus=lambda: work_cap.of(service.env.desired),
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
+        reports_assignment=lambda: work_cap.reports_assignment(service.env.desired),
         run_lifetime=lambda: lifetime.of(service.env.desired),
         run_files=lambda: resultfiles.of(service.env.desired),
         volume_ok=volume_check,

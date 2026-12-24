@@ -1305,6 +1305,7 @@ agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
+agent-platform pr name --wg <wg_id>                    # name the open links' pull requests to the hub, so ended ones leave the list (write access)
 agent-platform pr same --wg <wg_id>                     # count each open pull request once: one linked again after a key rotation is one row with the age of its first open link; --dry-run lists them
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
 agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it shown: the platform's own fix order (persons only)
@@ -1357,7 +1358,7 @@ The CI controller takes the start on its next poll, at most once.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
 
 ```
-agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <name>   # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
+agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
 agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
 ```
 
@@ -1475,8 +1476,9 @@ was never read).
 `watch` and `untold` are shown as the hub serves them; they decide no state.
 The state of a pull request (`merge_state`, `pull`) comes from the hub alone, never from a device (ADR-1316): the row the hub keeps of every pull request of its organization's core repositories (ADR-1137), read from GitHub by the hub's own reader.
 Every answer says `state_source: hub`, carries the hub's reader as `hub` (`reader` `ok`, `throttled` with `reset_at`, or `not_configured`; the repository's `read_error`) and one `state_line` that names it, for example `state_source: hub, reader: throttled until 2026-12-15T11:00:00.000Z, read at ...`.
-`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` (the hub keeps the repository, but no row of that number yet), `not_kept` (the hub does not keep the repository yet).
-The hub reads only the core repositories until decision D-2 of ADR-1316 (every repository its Apps are installed on) is built, and no device reads a repository instead.
+`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` (the hub keeps the repository, but no row of that number yet), `not_kept` (the hub keeps no state row of the repository: only the core repositories have one, see below).
+The row behind `merge_state` exists only for the core repositories, and no device reads a repository instead.
+For a closed task's link of any other repository its installation reaches, the hub reads only whether the pull request ended (job `pulls.linked`, the first part of decision D-2 of ADR-1316) and shows that end as the link's `watch`; a link stored before names its pull request to the hub with `agent-platform pr name --wg <wg>`.
 `--fresh` reads nothing more: the hub reads every webhook at once and reconciles every repository every 60 seconds, so the answer is its current row with `pull.read_at` and the note `fresh`.
 A link the platform already knows as merged or closed is not read: its `outcome` (with `outcome_at`, GitHub's time of it) is then the `merge_state`, and `pr fix-conflicts` refuses it with that `reason`.
 `merge_state` is `conflict`, `clean`, `checking` (the hub holds no merge state of GitHub yet: ask again in a few seconds), `closed` or `merged`; `state_current` is false while GitHub computes it again for a new head or base.
@@ -2473,6 +2475,10 @@ agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
+agent-platform credentials show-kas   # with org_kas: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
+agent-platform credentials reveal-kas   # its password, for your user's own identity only (audited; never a session)
+agent-platform credentials move-kas   # your user's own KAS login from before moves to the organization (no password typed)
+agent-platform credentials delete-kas   # removes the organization's KAS login (never a session)
 agent-platform subscriptions mailbox --from-kas --all-missing --dry-run   # which subscription takes which mail account
 agent-platform subscriptions mailbox --from-kas --all-missing   # REPLACES each matched mailbox password at the provider
 agent-platform subscriptions mailbox --from-kas --id <subscription_id>   # one subscription only
@@ -2521,6 +2527,7 @@ agent-platform passkey add                                       # opens the set
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
+agent-platform release rollout --wg <wg_id> --pull <n>           # the ordered release's rollout steps as the target signed them
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
@@ -2576,7 +2583,7 @@ an hour before `complete_from` and an hour not begun by the hub clock (the end o
 window) have null figures.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
-since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
+since when, which operator or production release and why it is closed for new sessions: `device pause`), and a `summary` of the whole
 platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 
@@ -2637,6 +2644,26 @@ it up with `--job`); a new transfer while an earlier job's item is pending is
 login to another organization - then a new transfer releases it.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
+It seals every record of the organization again - its KAS login too, and then the answer counts them by kind
+(`kinds`).
+In a session the rotation of an organization that holds its KAS login is refused (`not_in_session`): the hub never
+gives a session that login, so your user rotates.
+A KAS login whose author was an admin who left still opens, only under the newest key epoch (ADR-418 as amended), so it
+does not block the rotation - but only while the current epoch of the organization's key was made by an admin who
+stays; a tool from before blocks on it, which is why `org_kas` is switched on only after every admin's tool is updated.
+A company GitHub account (`github connect --org`) makes a new key epoch without sealing the KAS login again, so while
+the login's author has left, the hub refuses it with `org_rotate_first` and stores nothing: an admin who stays runs
+`agent-platform subscriptions org-rotate --org <org>` first, then connects the account again.
+The admin who makes an epoch (`org-rotate`, or the first `set-kas`, `move-kas` or transfer of a new organization)
+signs every admin's key of it, and those keys count only while that admin is an admin.
+When that admin is removed or demoted, no remaining admin holds the current epoch any more, also one that still holds
+an older epoch: `credentials show-kas`, `reveal-kas`, `set-kas`, `move-kas`, `subscriptions mailbox --from-kas` and
+`subscriptions org-rotate` answer `org_key_missing` (the tool reads its keys once more first, so an epoch an admin who
+stays made meanwhile is used instead), every record of the organization stays closed and the rotation cannot start
+(ADR-1892, open questions); `subscriptions org` lists such a subscription as `unverifiable` `org_key_missing`.
+So the safe order is: before the admin who made the current epoch is removed or demoted, an admin who stays runs
+`agent-platform subscriptions org-rotate --org <org>`, so the new epoch is made by an admin who stays; only then
+remove or demote that admin.
 A member that is no admin sees none of it.
 
 **Own mailboxes from the KAS account.**
@@ -2646,6 +2673,81 @@ When the subscriptions' addresses are mail accounts of one KAS account at the ma
 `subscriptions mailbox --from-kas` sets them up at once, with this tool signed in as your user (an agent identity of its
 own is refused, `owner_only`): your user stores the KAS login once with `credentials set-kas` (password on stdin,
 sealed like every credential; `credentials list` shows the login only).
+On a hub whose `GET /v1/config` names both `org_kas` and `org_subscriptions` on, the KAS login belongs to the
+organization instead (ADR-418 as amended on 2026-12-23; with either switch off everything is as with `org_kas` off,
+and "with `org_kas` on" below means both): an admin stores it once with `credentials set-kas` (password on stdin, sealed under the organization's
+key; `--org <org_id>` names the organization, see below), and every active admin reads it alike -
+`credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
+panel (only with this tool signed in as your user, never as an agent of its own or in a session; each reveal is in the
+organization's audit, never the value), `credentials delete-kas` removes the login it read (`version_conflict` when
+another admin stored one meanwhile: look with `show-kas`, then delete again; `kas_takeover_running` while a
+`--from-kas` run holds it).
+None of it runs in a session: the hub never gives an agent paired to a session the organization's KAS login (`403
+forbidden`, `human_only`), and the tool refuses `show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `--from-kas` and,
+with `org_kas` on, `set-kas` there (`not_in_session`).
+Before an admin leaves the organization or loses the admin role, an admin who stays runs `agent-platform subscriptions
+org-rotate --org <org>` first (in a new organization the admin's first `set-kas` makes the key's first epoch): if the
+admin who made the current epoch goes first, `show-kas`, `reveal-kas`, `set-kas`, `move-kas`, `--from-kas` and
+`org-rotate` answer `org_key_missing` for every remaining admin and the KAS login opens for nobody (see "Subscriptions
+of an organization" above).
+A KAS login your user stored for itself before stays until it is moved: `credentials list` marks it (`must_move`,
+`next`), the answers of `set-kas`, `show-kas` and `--from-kas` name it (`own_kas`), and `credentials move-kas` moves it to the organization without the password being typed again
+(`org_kas_exists` when the organization holds one already: compare, then delete one of them).
+Only an admin of the organization moves it (for a user who is none, `move-kas` is `kas_not_admin`), and every `next` of
+it, the row's and `own_kas`'s, follows one rule: for an admin `move-kas --org <org>`, for a user who is none an admin's
+`set-kas` and then `credentials delete --kind kas`, in either case after `credentials rotate --force` when a replaced
+agent of your user wrote it.
+With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else your only team
+organization); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
+Without the organization's login it is `org_kas_login_missing`, and `--org` without `--from-kas` is `kas_org_option`.
+Without `--org` the commands take your user's only team organization (whatever its role there), among several the
+only one your user is an admin of, never the private organization; `kas_org_missing` - no team organization,
+`kas_org_ambiguous` - several and an admin of several of them or of none: name the organization with `--org`.
+The other answers of the KAS login:
+`org_kas_missing` - no login stored, or your user is no active admin; `org_kas_off` - the hub's switch is off and the
+login is your user's own as before; `org_owned` - a tool from before tried to store an own login; `kas_unverifiable` -
+your user's own login does not open here, so it was not moved; `kas_resign_first` - a replaced agent of your user wrote
+it: run `agent-platform credentials rotate --force` first, then the move again (`credentials list` names both in this
+order); in a `--from-kas` run `unchanged` `candidate_changed`
+and `failed` `store_failed` (`error_reason` `owner_changed`, `mailbox_present` or `address_changed`) when a transfer,
+another admin or a login that replaced the address came first; `failed` `reread_failed` when the hub did not answer
+the second read of one subscription - nothing was sent for it, the others went on: run the command again for it.
+A `--from-kas` run reserves the organization's KAS login while it changes passwords, so two admins never replace one
+mailbox's password one after the other: `kas_takeover_running` (with `until`) - another run holds it, nothing changed,
+run the command again once it ended (`credentials show-kas --org <org_id>` names it as `takeover`; one that stopped
+without ending frees the login at `until`); `failed` `takeover_lost` - the run checks before every subscription that
+the reservation is still its own, and the login was deleted, stored anew or taken over by another run meanwhile: nothing
+was sent for that subscription or any after it; run the command again.
+`failed` `reservation_check_failed` (with `error` and `hub_error`) - that check or the renewal itself failed (the hub
+did not answer, or the record did not open): the run stopped before that subscription, nothing was sent for it or any
+after it, and the subscriptions before keep their results in the report (`store_failed` included); run the command
+again.
+The run works at the provider with the login it reserved: one another admin replaced or stored anew before the
+reservation is the one it uses.
+The reservation lasts thirty minutes and is extended before a subscription once less than twenty-five are left; the
+computers compare its time with their own clocks, so keep them synchronised.
+A refusal of a command of one organization names it (`org_id`) and puts `--org` with it into every command of its
+`next` (also `kas_refused`, `kas_incomplete` and the `org_key_missing` of `subscriptions org-rotate`): run the
+follow-up exactly so, never without `--org`, which would take another organization of your user.
+On a hub without `org_kas` (or without `org_subscriptions`) nothing of the organization's is stored, moved or shown.
+An organization's KAS login stored while the switch was on stays stored all the same: every rotation seals it again, a
+session gets none of it (and its rotation of that organization stays refused), `github connect --org` answers
+`org_rotate_first` while its author has left, and `subscriptions org` names it.
+Two answers changed whatever the hub's switch says: when an epoch of an organization's key lies above every epoch your
+user holds, `subscriptions org-rotate` answers `org_key_missing` (before: `epoch_stale`, `author_not_writer` or
+`version_conflict`), and `subscriptions org`, `login`, `mailbox`, `rename`, `note`, `logout` and `use` with `--id` and
+`transfer --back` name such a subscription `org_key_missing` (before: `epoch_stale` or `author_not_writer`); and the
+`next` of `not_in_session` names the KAS commands a session refuses.
+With the switch off, `credentials set-kas` and `subscriptions mailbox --from-kas` read the switch after checking their
+arguments (`set-kas` checks the login and password first, so for an invalid one it sends no switch or credential
+request, as before; the account preparation of every writing command runs as before), so a failure
+of that read is their answer (before: the failure of their next call to the hub); `subscriptions
+org-rotate` names the organization only in `org_key_missing` and `not_in_session`; `credentials list` reads the switch
+only when it lists your user's own KAS login and keeps its answer of before when that read fails (with the switch on
+also when its one read of your profile fails); and `subscriptions
+mailbox --org` without `--from-kas` answers `invalid_argument` with `kas_org_option` (before: the parser refused the
+unknown option).
+Every other answer is as before.
 The command lists the provider's mail accounts
 and matches every subscription without an own mailbox by its address, exactly and ignoring case; one that matches no
 mail account, or two, stays `unchanged`, and so does one whose mail account already serves a stored own mailbox

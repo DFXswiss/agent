@@ -1,7 +1,7 @@
 // U-WEB-ui-messages (ADR-1050 C8): the screens of the direct messages in jsdom against the world of
 // tests/core/direct/world.ts (a verified log, real sealed messages) and a scripted hub - the routes behind the switch
 // `direct_messages` and the hidden navigation entry, the landing page of the conversations (figures, rows, "Show all",
-// "Write to"), their full list, a conversation (figures, the newest ten messages, unverifiable messages, replies, the
+// "Write to"), their full list, a conversation (figures, the newest five messages, unverifiable messages, replies, the
 // read position, the composer with its refusals and the repeat of the same sealed message) and its full list with
 // "Load more", the reads again on the live frame and after a reconnect, and the link of the member list.
 import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
@@ -21,6 +21,7 @@ import { preloadScreens } from '../../src/ui/lazy/screen';
 import { servedRoutes } from '../../src/ui/router';
 import {
   ConversationScreen,
+  MESSAGES_SHOWN,
   PREVIEW_CHARS,
   previewOf,
   quote,
@@ -447,25 +448,27 @@ describe('a conversation', () => {
     expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(2);
   });
 
-  it('moves no read position without an unread message of the other person among the ten shown', async () => {
+  it('moves no read position without an unread message of the other person among those shown', async () => {
     const w = await setup();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     conversations(w, []);
     const own = await Promise.all(
-      Array.from({ length: 10 }, (_, n) => w.seal(w.ada, w.bob, `mine ${n}`, { minutes: 20 - n })),
+      Array.from({ length: MESSAGES_SHOWN }, (_, n) => w.seal(w.ada, w.bob, `mine ${n}`, { minutes: 20 - n })),
     );
     const old = await w.seal(w.bob, w.ada, 'unread and not shown', { minutes: 1 });
     w.client.on('GET /v1/direct-messages', () => ({
       org: w.org,
       with: w.bob.id,
       unread: 1,
-      total: 11,
+      total: MESSAGES_SHOWN + 1,
       next_before: null,
       messages: [...own.map((m) => w.row(m, w.ada, w.ada, w.bob)), w.row(old, w.bob, w.bob, w.ada)],
     }));
     w.client.on('PUT /v1/direct-messages/read', () => ({ unread: 0 }));
     open(w, `/o/${w.org}/messages/${w.bob.id}`);
-    expect(await screen.findAllByTestId('direct.message')).toHaveLength(10);
+    expect(await screen.findAllByTestId('direct.message')).toHaveLength(MESSAGES_SHOWN);
+    // the one more message is one link away
+    expect(screen.getByTestId('direct.thread.show-all')).toHaveTextContent(`Show all ${MESSAGES_SHOWN + 1}`);
     expect(screen.queryByText('unread and not shown')).toBeNull();
     expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(0);
   });
@@ -474,7 +477,7 @@ describe('a conversation', () => {
     const w = await setup();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     conversations(w, []);
-    // 15 unread messages of bob, newest first as the hub pages them; the page shows the newest ten
+    // 15 unread messages of bob, newest first as the hub pages them; the page shows the newest `MESSAGES_SHOWN`
     const sealed = await Promise.all(
       Array.from({ length: 15 }, (_, n) => w.seal(w.bob, w.ada, `unread ${n}`, { minutes: 30 - n })),
     );
@@ -488,10 +491,10 @@ describe('a conversation', () => {
     }));
     w.client.on('PUT /v1/direct-messages/read', () => ({ unread: 0 }));
     open(w, `/o/${w.org}/messages/${w.bob.id}`);
-    expect(await screen.findAllByTestId('direct.message')).toHaveLength(10);
+    expect(await screen.findAllByTestId('direct.message')).toHaveLength(MESSAGES_SHOWN);
     await waitFor(() => expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(1));
     // one call with the newest shown message as `until`: the hub marks it and every older message of bob (a read
-    // position); the client sends nothing per message and nothing for the five it does not show
+    // position); the client sends nothing per message and nothing for those it does not show
     expect(w.client.of('PUT /v1/direct-messages/read')[0]!.body).toEqual({
       org: w.org,
       with: w.bob.id,
@@ -1019,22 +1022,28 @@ describe('the landing page of a long conversation (ADR-796 C2, C6)', () => {
     }));
     open(w, `/o/${w.org}/messages/${w.bob.id}`);
     const messages = await screen.findAllByTestId('direct.message');
-    expect(messages).toHaveLength(10);
+    expect(MESSAGES_SHOWN).toBe(5);
+    expect(messages).toHaveLength(MESSAGES_SHOWN);
+    expect(screen.getByTestId('direct.thread.show-all')).toHaveTextContent('Show all 40');
     // a short line is shown as it is; every long one as its first line, the whole text closed
     expect(within(messages[0]!).getByTestId('community.message.text')).toHaveTextContent('kurz');
     const previews = screen.getAllByTestId('direct.message.more');
-    expect(previews).toHaveLength(9);
+    expect(previews).toHaveLength(MESSAGES_SHOWN - 1);
     expect(previews.every((preview) => preview.dataset.open === 'false')).toBe(true);
     expect(screen.queryByText(/Das Ende\./)).toBeNull();
-    const first = within(messages[9]!).getByTestId('direct.message.more.toggle');
-    expect(first).toHaveTextContent(`8 ${'Ein langer Absatz. '.repeat(5)}`.slice(0, 40));
+    const last = messages[MESSAGES_SHOWN - 1]!;
+    const first = within(last).getByTestId('direct.message.more.toggle');
+    expect(first).toHaveTextContent(`3 ${'Ein langer Absatz. '.repeat(5)}`.slice(0, 40));
     expect(first).toHaveTextContent('…');
+    // the preview breaks into lines inside the row on a narrow phone, never wider than it (ADR-796 C12)
+    expect(first).toHaveClass('max-w-full');
+    expect(first.querySelector('span.underline')).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
     // the preview stands in the line of the sender; no text below it while it is closed
-    expect(first.closest('header')).toBe(within(messages[9]!).getByTestId('direct.message.from').closest('header'));
-    expect(within(messages[9]!).queryByTestId('community.message.text')).toBeNull();
+    expect(first.closest('header')).toBe(within(last).getByTestId('direct.message.from').closest('header'));
+    expect(within(last).queryByTestId('community.message.text')).toBeNull();
     fireEvent.click(first);
-    expect(within(messages[9]!).getByTestId('community.message.text')).toHaveTextContent('Das Ende.');
-    expect(within(messages[9]!).getByTestId('direct.message.reply')).toBeInTheDocument();
+    expect(within(last).getByTestId('community.message.text')).toHaveTextContent('Das Ende.');
+    expect(within(last).getByTestId('direct.message.reply')).toBeInTheDocument();
     cleanup();
     // the full list shows every text whole
     open(w, `/o/${w.org}/messages/${w.bob.id}/all`);

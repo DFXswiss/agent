@@ -647,6 +647,8 @@ ADR1516_AUDIT = "org.pull_overview"
 overview."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
+PR_LINK_PULLS_AUDIT = "pr.named"
+"""contracts/changes/PR-LINK-PULLS.md: a member named the pull request of a link to the hub (ADR-1316 D-2)."""
 PR_LINK_SAME_AUDIT = "pr.same"
 """contracts/changes/PR-LINK-SAME.md: a device or a member named the tags of one pull request under several epochs, and
 the hub marked a link with the oldest link of that pull request."""
@@ -698,6 +700,9 @@ ADR1914_AUDIT = "github.quota_wait"
 contracts/changes/ADR-1914.md)."""
 # ADR-1892: the transfer of subscriptions between a user and an organization
 ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
+ORG_KAS_AUDIT = "credential.reveal"
+"""An active admin's client showed the person the password of the organization's KAS login (ADR-418 as amended on
+2026-12-23, contracts/changes/ORG-KAS.md)."""
 ADR940_TAKEOVER_AUDIT = "agent.takeover"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
 FOLLOW_RETRY_AUDIT = "task.follow_retry"

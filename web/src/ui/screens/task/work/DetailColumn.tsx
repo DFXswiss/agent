@@ -20,6 +20,7 @@ import { Avatar } from '../../../work/Avatar';
 import { PriorityIcon } from '../../../work/TypeIcon';
 import { useOwner } from '../../tasks/hooks';
 import { topicLabel, useTopics } from '../../tasks/tickets';
+import { AutomationSection } from './AutomationField';
 import { DatesSection } from './DatesField';
 import { EpicField, KeyField, TypeField } from './fields';
 import { ParentField } from './ParentField';
@@ -137,6 +138,8 @@ export const DETAIL_SECTIONS: readonly DetailSection[] = [
   { id: 'time', Component: TimeSection },
   // WM-22 (ADR-906 section 5): the start and the due date with the hub's overdue state
   { id: 'dates', Component: DatesSection },
+  // WM-15b (ADR-906 section 8): the offer of a rule to start an agent and the runs of the rules on the task
+  { id: 'automation', Component: AutomationSection },
 ];
 
 /** The facts grid of "About this task" (the prototype's `task-facts`): one fact below the other on a phone, two from

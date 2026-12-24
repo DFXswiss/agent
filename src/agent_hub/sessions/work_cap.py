@@ -37,6 +37,9 @@ WORK_MAX_CPUS = max(vm_size.WORK_CPUS)
 """The cores of a work VM while a switch of the cap is on: the work-VM view of the catalogue (`work_vm.cpus`), 1."""
 REPORT_VM_PURPOSE = True
 """The value of `report_vm_purpose` in every device state of this hub."""
+REPORT_VM_ASSIGNMENT = True
+"""The value of `report_vm_assignment` in every device state of this hub: it takes the `assignment` of a work VM
+sample (contracts/changes/FLEET-ASSIGNMENT.md); the runner names it only while the field is there."""
 
 
 WORK_CAP_SCOPES = ("task", "session", "browser")

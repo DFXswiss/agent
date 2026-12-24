@@ -79,7 +79,9 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 ## Consequences
 
 - The push run of `static` takes about the time of a feature dispatch, about 1.5 minutes, so its 3 minutes leave about half as headroom.
+  Changed by the amendment of 2026-12-24 on the job limits (below): it has 2 minutes.
 - The push run of `check` on `staging` loses about 20 to 25 s, so its slowest expected run is about 205 s of 240 s.
+  Changed by the same amendment: the push run of `check` has 300 s on `staging`.
 - A web or E2E static finding, a failing web consistency or UI test, or a release build that fails its checks (for example two pull requests that each fit the first-load budget but exceed it together) shows on `develop` no earlier than in the release suites on `staging`, where the release gate holds the merge into `main`.
 - A release build that fails its checks also fails the deploy of an environment, which then keeps its running version.
 - `develop` and `staging` may stay red on such a finding until the release suites run; each pull request still gets these checks before its merge.
@@ -107,6 +109,7 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - In the owner's words: „die 10 minuten regel darf nicht verletzt werden“.
 - In English: "the 10 minute rule must not be broken".
 - So no limit is raised on any branch and no job is added to a push: the budget of 10 runner-minutes per push is fully used (decision 6).
+  Changed by the amendment on the job limits (below): the push run of `check` got a minute that `static` gave up, and the budget stays.
 
 ### Decision
 
@@ -115,6 +118,7 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 2. A feature pull request and the merge queue of `develop` keep the check in the job `check`, with the same command, as a part of the step that runs the parts side by side: its result is required there, its output has a group of its own, and a part that fails, is cancelled or never started fails the step.
    The part decides as the release build part does.
    A dispatch on a feature branch runs the check only when the head differs from the tip of `develop` in what the check reads; otherwise the part says so in one line and passes.
+   Changed by the amendment of [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): the part compares with the merge base, not with the tip.
    What the check reads: `launcher/`, `scripts/launcher/`, `images/launcher/` (a Go test reads the hub roots there), `tests/platform/launcher/` (the guard of decision 3), `scripts/light_consistency.py` (it runs that guard), the `Makefile` and the workflow file.
    It fails closed: a fetch or a comparison that does not succeed runs the check.
    The merge queue of `develop` always runs it on the merge result, and so does a dispatch on `develop` or `main`, so no launcher change reaches `develop` unchecked.
@@ -180,7 +184,7 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - Counted from that in proportion, with about 35 s of setup, that job needed about 270 s.
 - The complete push runs without the launcher check took 225 s on `develop` (run 51555578349) and 231 s on `staging` (run 51555144266).
 - `static` runs the same work on every event since decision 1.
-  Its feature runs have a limit of 2 minutes: the last run of each of eight feature pull requests of 2026-12-24 (#2472, #2507, #2509, #2520, #2521, #2523, #2525 and #2529) passed within it.
+  Its feature runs have a limit of 2 minutes: the last run of each of ten feature pull requests of 2026-12-24 (#2472, #2507, #2509, #2511, #2516, #2520, #2521, #2523, #2525 and #2529) passed within it.
 - Its push runs held a third minute, which dates from the time when they also ran the web part.
 - The three short jobs of a push took at most 12 s (opening release pull requests), 25 s (release source) and 17 s (release gate on a pull request event) in the samples of `tests/platform/ci_workflows.py`; a limit is a whole minute, so none of them has a minute to give.
 

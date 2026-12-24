@@ -40,6 +40,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the watchers of a task (work management, WM-17), below its task page: "Show all {n} watchers"',
   '/o/:org/t/:task/worklogs':
     'the full list of the work logs of a task (work management, WM-17), below its task page: "Show all work logs"',
+  '/o/:org/t/:task/rule-runs':
+    'the full list of the runs of the rules on a task (work management, WM-15b), below its task page: "Show all runs"',
   '/o/:org/t/:task/todos':
     'the full to-do list of a task (switch task_todos, pull-request-records.md), below its task page: "Show all {n}"',
   '/o/:org/s/:session': 'a session, below its task',
@@ -111,7 +113,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
-  // ADR-1660: asking the hub to merge one pull request, on that pull request's page only, and the merge grants, the
+  // ADR-1660: the merge of one pull request by the hub, on that pull request's page only, and the merge grants, the
   // merge freeze and the merge managers (the owner's decision of 2026-12-18) in the settings of a workgroup only
   MergeRequestSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   // docs/platform/pull-request-records.md, "The comments end": starting checks of one pull request head and its newest
@@ -173,6 +175,13 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the owner decision of 2026-12-14: the second agent program's subscription login, a record under CK in the section
   // "Credentials" like the first program's
   ProgramSubscription: 'src/ui/settings/sections/credentials/index.tsx',
+  // ADR-418 as amended on 2026-12-23: the KAS login of each organization the user is an active admin of (a row that
+  // opens its card, `OrgKasCard`), only in the section "Credentials", below the list; every organization on the full
+  // list `/subscriptions/access/kas` (`SUB_PAGES`)
+  OrgKasLogins: 'src/ui/settings/sections/credentials/index.tsx',
+  // ADR-418 as amended on 2026-12-23: the notice and the move of the user's own KAS login from before, only in its row
+  // of the credentials list
+  KasMove: 'src/ui/settings/sections/credentials/CredentialList.tsx',
   // a task's monitor (ADR-940 P4): its block on the task's tab "Details"; the monitors of the user on the page
   // "Monitors" and its full list (their rows, `MonitorRow`, are rendered by these two pages of one module only); the
   // task list shows at most the chip with the state word
@@ -566,6 +575,12 @@ const VIEW_NAME =
 
 /** The one places a link may lead to from elsewhere, and the modules that may link there. */
 const LINKS: Readonly<Record<string, readonly string[]>> = {
+  // the approval page of a production deploy request (ADR-849 section 7): from the open request of a deploy target in
+  // the workgroup's settings, and the way back from its sub-page /deploy/:target/:request/keys
+  '/deploy/:target/:request': [
+    'src/ui/release/DeployTargetsSection.tsx',
+    'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+  ],
   '/subscriptions': [
     // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
     // (ADR-1189): "Show all {n} subscriptions that need you"
@@ -608,6 +623,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the way back of the full list of the organizations' KAS logins
+    'src/ui/settings/sections/credentials/OrgKas.tsx',
   ],
   // the attention action "Connect", and the stored-credentials list's link of the Telegram bot to its one place, the
   // section "Telegram" (through the settings pages' `pagePath` and `sectionAnchor`, resolved by `pageLinks`)
@@ -748,6 +765,12 @@ const SUB_PAGES: Readonly<
     landing: '/subscriptions/manage',
     module: 'src/ui/subscriptions/SubscriptionManager.tsx',
   },
+  // the KAS login of every organization the user is an active admin of (ADR-418 as amended on 2026-12-23); the section
+  // "Credentials" of the landing page shows the first ten
+  '/subscriptions/access/kas': {
+    landing: '/subscriptions/access',
+    module: 'src/ui/settings/sections/credentials/OrgKas.tsx',
+  },
   // the full list of a collection of the agent vault (`?collection=`), below the address of the category's pages; it
   // shares its address with the vault's page, the tab "Vault"
   '/settings/connections/vault': {
@@ -823,6 +846,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/worklogs': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
+  },
+  // every run of the rules on a task (WM-15b): the detail column shows the newest five
+  '/o/:org/t/:task/rule-runs': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/work/RuleRunsScreen.tsx',
   },
   // every to-do of a task, page by page (switch task_todos): the card "To-dos" and the page of a pull request show ten
   '/o/:org/t/:task/todos': {
@@ -989,6 +1017,7 @@ const LINK_HELPERS: Readonly<Record<string, string>> = {
   startLoginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
   conversationPath: 'src/ui/screens/messages/paths.ts',
+  approvalPath: 'src/core/deploy/openRequest.ts',
 };
 
 /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section

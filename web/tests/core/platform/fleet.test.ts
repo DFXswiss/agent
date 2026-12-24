@@ -8,6 +8,9 @@ import { pairKey } from '../../../src/core/log/state';
 import { netRates } from '../../../src/core/monitoring/overview';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
+  assignmentOf,
+  ciPullsOf,
+  fleetQueueOf,
   groupsOf,
   isPlatformAdmin,
   type KnownNames,
@@ -17,6 +20,8 @@ import {
   parseFleet,
   readFleet,
   runnerOutdated,
+  sharedOf,
+  workStateOf,
 } from '../../../src/core/platform/fleet';
 import { selectKnownNames } from '../../../src/core/platform/fleet-names';
 import { putEvents } from '../../../src/core/store/slices/events';
@@ -314,6 +319,7 @@ describe('parseFleet', () => {
       cpus_devices: 1,
       memory_total_mib: null,
       memory_devices: 0,
+      pool_ready: 0,
       // FLEET-HARDWARE: the size and free space of its disk (8000 - 2000 of its sample)
       disk_total_bytes: 8000,
       disk_free_bytes: 6000,
@@ -331,7 +337,14 @@ describe('parseFleet', () => {
   });
 
   it('takes the hub’s disk sums as they came, and none from an older hub or a malformed part', () => {
-    const total = { devices: 9, cpus: 212, cpus_devices: 9, memory_total_mib: 1376 * 1024, memory_devices: 9 };
+    const total = {
+      devices: 9,
+      cpus: 212,
+      cpus_devices: 9,
+      memory_total_mib: 1376 * 1024,
+      memory_devices: 9,
+      pool_ready: 3,
+    };
     const disk = { disk_total_bytes: 4 * 2 ** 40, disk_free_bytes: 2 ** 40, disk_devices: 8 };
     expect(parseFleet({ ...body(), hardware_total: { ...total, ...disk } }).hardware_total).toEqual({
       ...total,
@@ -358,12 +371,14 @@ describe('parseFleet', () => {
 
   it('takes the hub’s hardware total as it came, and none from an older hub or a malformed one', () => {
     const total = { devices: 9, cpus: 212, cpus_devices: 9, memory_total_mib: 1376 * 1024, memory_devices: 9 };
-    // an older hub without the disk sums: they are not known
-    expect(parseFleet({ ...body(), hardware_total: total }).hardware_total).toEqual({
-      ...total,
-      disk_total_bytes: null,
-      disk_free_bytes: null,
-      disk_devices: null,
+    // an older hub sends neither the warm pool total nor the disk sums: not known, never zero
+    const unknown = { pool_ready: null, disk_total_bytes: null, disk_free_bytes: null, disk_devices: null };
+    expect(parseFleet({ ...body(), hardware_total: total }).hardware_total).toEqual({ ...total, ...unknown });
+    const warm = { ...total, pool_ready: 4 };
+    expect(parseFleet({ ...body(), hardware_total: warm }).hardware_total).toEqual({
+      ...warm,
+      ...unknown,
+      pool_ready: 4,
     });
     expect(parseFleet(body()).hardware_total).toBeNull();
     for (const bad of [
@@ -377,6 +392,103 @@ describe('parseFleet', () => {
     ]) {
       expect(parseFleet({ ...body(), hardware_total: bad }).hardware_total, JSON.stringify(bad)).toBeNull();
     }
+  });
+
+  it('reads what each VM carries, why work waits and the work state; "not known" where an older hub sends none', () => {
+    // as the hub sends it: the image an index into `images`, the cap stated once in `assignment_cap`
+    const assignment = {
+      role: 'ci',
+      image: 1,
+      activity: 'executing',
+      reported_at: '2026-12-21T09:00:00.000Z',
+      ci: { check: 'light', check_id: 'ck-0123456789ab' },
+    };
+    const images = ['work-2026.12.19', 'work-2026.12.20'];
+    const cap = { cpus_max: 1, roles: ['browser', 'session', 'task'] };
+    // as the client reads it: every detail resolved
+    const read = { ...assignment, image: 'work-2026.12.20', cpus_max: null };
+    const pull = { vm_id: 'wvm-c1000001', sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 };
+    const queue = {
+      waiting: { session: 0, work: 2, ci: 1 },
+      reasons: { memory: 1, cpu: 1, none: 1 },
+      oldest_since: '2026-12-21T08:57:00.000Z',
+      reported_at: '2026-12-21T09:00:00.000Z',
+    };
+    const counts = { starting: 0, executing: 1, idle: 0, unknown: 0 };
+    const workState = {
+      queued: 3,
+      waiting_for_vm: { session: 0, work: 2, ci: 1 },
+      queues_unknown: 1,
+      vms: { work: { ...counts, idle: 2 }, ci: counts, test_run: counts },
+    };
+    const fleet = parseFleet({
+      ...body(),
+      devices: [deviceJson({ vm_queue: queue }), deviceJson({ device_id: OTHER_DEVICE, vm_queue: null })],
+      vms: [
+        vmJson('wvm-c1000001', { kind: 'ci', group: 'ci', task_id: OWNER, assignment }),
+        vmJson('vm-1'),
+        vmJson('wvm-c1000003', {
+          kind: 'work',
+          group: 'work',
+          task_id: OWNER,
+          // reported with the newest sample: the hub sends no time of its own
+          assignment: { ...assignment, role: 'task', ci: null, image: 0, reported_at: null, activity: 'idle' },
+        }),
+      ],
+      work_state: workState,
+      images,
+      assignment_cap: cap,
+      ci_pulls: [pull, { ...pull, vm_id: 'wvm-c1000009', number: 0 }, null],
+    });
+    expect(fleet.vms[0]).toMatchObject({ task_id: OWNER, assignment: read });
+    expect(fleet.vms[1]).toMatchObject({ task_id: null, assignment: null });
+    // the cap holds for the task VM's role; its report time is its newest sample's
+    expect(fleet.vms[2]!.assignment).toMatchObject({
+      role: 'task',
+      image: 'work-2026.12.19',
+      cpus_max: 1,
+      reported_at: fleet.vms[2]!.latest?.ts ?? null,
+    });
+    expect(fleet.devices.map((item) => item.vm_queue)).toEqual([queue, null]);
+    expect(fleet.work_state).toEqual(workState);
+    // the pull requests of the reader's own organizations, by VM; a malformed entry is left out
+    expect([...fleet.ci_pulls.values()]).toEqual([pull]);
+    // an older hub: none of them, read as not known
+    const older = parseFleet(body());
+    expect([older.work_state, older.devices[0]!.vm_queue, older.vms[0]!.assignment]).toEqual([null, null, null]);
+    expect(older.ci_pulls.size).toBe(0);
+    expect(ciPullsOf([{ ...pull, repo: null, number: null }]).get(pull.vm_id)).toEqual({
+      ...pull,
+      repo: null,
+      number: null,
+    });
+    // a malformed one is not known, never a guess
+    const shared = sharedOf(images, cap);
+    for (const bad of [
+      { ...assignment, activity: 'busy' },
+      { ...assignment, role: 'other' },
+      { ...assignment, image: 2 }, // no such image
+      { ...assignment, image: 'work-2026.12.20' }, // a name instead of its index
+      { ...assignment, ci: { check: 'light' } },
+      { ...assignment, reported_at: 5 }, // a time that is no text
+    ]) {
+      expect(assignmentOf(bad, shared), JSON.stringify(bad)).toBeNull();
+    }
+    // no image named; an older runner that reported no assignment: no role, and no report time either, whatever the
+    // sample's time
+    expect(assignmentOf({ ...assignment, image: null }, shared)?.image).toBeNull();
+    expect(
+      assignmentOf(
+        { ...assignment, role: null, image: null, reported_at: null, ci: null },
+        shared,
+        '2026-12-22T10:00:00.000Z',
+      ),
+    ).toEqual({ role: null, image: null, activity: assignment.activity, reported_at: null, ci: null, cpus_max: null });
+    // a malformed cap or image list counts as none sent
+    expect(sharedOf([1], { cpus_max: 0, roles: ['task'] })).toEqual({ images: [], cap: null });
+    expect(fleetQueueOf({ ...queue, reasons: { other: 1 } })).toBeNull();
+    expect(fleetQueueOf({ ...queue, waiting: { work: 1 } })).toBeNull();
+    expect(workStateOf({ ...workState, vms: { work: counts, ci: counts } })).toBeNull();
   });
 
   it('is read with GET /v1/platform/fleet', async () => {

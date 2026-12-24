@@ -6,10 +6,10 @@ workflow and every heavy suite reports a dispatched run as a commit status: the 
 `final` the job's result, the step `cancel` of a job before a suite's aggregator posts `error` when the run is
 cancelled, and the step `not_run` of the job `cancelled` after the aggregator posts the same `error` when the
 aggregator ended `skipped` or `cancelled` (ADR-2111, amendment of 2026-12-23). Each step is pinned whole here; only its
-context, its `RESULT`, the input `head` of a light workflow, a `working-directory` (in a job whose default directory
-does not exist before the checkout) and the condition of the step `not_run` (`not_run_condition`) differ. The two steps
-of each light job run `LIGHT_RUN` instead of `STATUS_RUN`, so their description says what is happening (#2526); the
-heavy suites keep `STATUS_RUN`.
+context, its `RESULT`, the input `head` of a light workflow, the input `commit` of a heavy suite, a
+`working-directory` (in a job whose default directory does not exist before the checkout) and the condition of the step
+`not_run` (`not_run_condition`) differ. The two steps of each light job run `LIGHT_RUN` instead of `STATUS_RUN`, so
+their description says what is happening (#2526); the heavy suites keep `STATUS_RUN`.
 """
 
 from __future__ import annotations
@@ -176,6 +176,7 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     },
     "platform-guest-linux.yml": {
         "guest-linux": ("platform-guest-linux / guest-linux (workflow_dispatch)", ("start", "final")),
+        "linux-root": ("platform-guest-linux / linux-root (workflow_dispatch)", ("start", "final")),
     },
     "platform-web.yml": {
         "web": ("platform-web / web (workflow_dispatch)", ("start", "final")),
@@ -193,8 +194,8 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
 `merge`, which runs unless the run was cancelled and fails when a job before it did not pass) has one context, posted
 `pending` by its first jobs and set by the aggregator; each job before the aggregator posts `error` when the run is
 cancelled, and the job `cancelled` after the aggregator posts it when the run was cancelled before the aggregator
-started (`CANCELLED_JOB`). `platform-web` has no aggregator, so each of its jobs has a context of its own. A `start`
-step is a job's first step and a `cancel`, `final` or `not_run` step its last."""
+started (`CANCELLED_JOB`). `platform-web` and `platform-guest-linux` have no aggregator, so each of their jobs has a
+context of its own. A `start` step is a job's first step and a `cancel`, `final` or `not_run` step its last."""
 
 CALLERS = {
     ("platform-runner.yml", "guest-linux"): "./.github/workflows/platform-guest-linux.yml",
@@ -231,8 +232,8 @@ def heavy_step(name: str, job_name: str, kind: str, *, workdir: bool = False) ->
     `cancel` step on the condition `not_run_condition`."""
     context = HEAVY_STEPS[name][job_name][0]
     if kind != "not_run":
-        return status_step(kind, context, workdir=workdir)
-    step = status_step("cancel", context, workdir=workdir)
+        return status_step(kind, context, workdir=workdir, called=True)
+    step = status_step("cancel", context, workdir=workdir, called=True)
     return {**step, "if": not_run_condition(name)}
 
 
@@ -267,8 +268,11 @@ def release_source_final() -> dict[str, Any]:
     return status_step("final", RELEASE_SOURCE_CONTEXT)
 
 
-def status_step(kind: str, context: str, *, head_input: bool = False, workdir: bool = False) -> dict[str, Any]:
-    """The exact status step of `kind` for `context`, as the YAML loads it."""
+def status_step(
+    kind: str, context: str, *, head_input: bool = False, workdir: bool = False, called: bool = False
+) -> dict[str, Any]:
+    """The exact status step of `kind` for `context`, as the YAML loads it. A heavy suite (`called`) posts on the commit
+    its caller names (`heavy-results.yml`), which is the one it tests, else on the run's own."""
     name, condition, result = STEPS[kind]
     step: dict[str, Any] = {"name": name, "if": condition}
     if workdir:
@@ -276,7 +280,7 @@ def status_step(kind: str, context: str, *, head_input: bool = False, workdir: b
     env = {"GH_TOKEN": "${{ github.token }}", "CONTEXT": context, "RESULT": result}
     if head_input:
         env["HEAD_INPUT"] = "${{ inputs.head }}"
-    step["env"] = env | {"COMMIT": "${{ github.sha }}"}
+    step["env"] = env | {"COMMIT": "${{ inputs.commit || github.sha }}" if called else "${{ github.sha }}"}
     step["run"] = STATUS_RUN
     return step
 

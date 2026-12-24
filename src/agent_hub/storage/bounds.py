@@ -202,6 +202,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " kept by decision (E-66); written once by the metrics handler, read by its key (the fleet, the rollup)"
             " and by the rollup pass through the index test_vm_recorded",
         ),
+        "workvm_assignment": (
+            "entity",
+            "one row per work VM and session whose samples named an assignment (20261221090000_workvm_assignment),"
+            " kept by decision (E-66); replaced only by a newer sample of the metrics handler, read by its key for the"
+            " work VMs the fleet lists",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -442,6 +448,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one notice per owner and credential, taken from the live table when read (kept in row_history)",
         ),
+        "model_retry_due": (
+            "latest",
+            "one per owner: the newest model credential write that left tasks for after its answer (ADR-2431,"
+            " 20261224160512_model_retry_due)",
+        ),
         "session_ping": ("record", "one per ping of a session, kept with delivered_at once delivered"),
         "notification": ("entity", "one per notification of a person, removed with its subject"),
         # --- entities: grow with use ---
@@ -519,6 +530,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # the pull requests of the core repositories (ADR-1137 section 4): bound by the list of docs/a38.md and by
         # what GitHub holds; an unlisted repository or branch is kept (E-66)
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
+        "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
         "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
         "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
@@ -658,6 +670,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " it held for the owner's confirmation (stage S2a)",
         ),
         "pr_link": ("entity", "one per pull request of a task"),
+        "pr_link_pull": ("entity", "at most one per pull-request tag of a workgroup epoch (ADR-1316 D-2)"),
         "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_outcome_compare": ("entity", "at most one per pull-request link (cascade, ADR-1316 P8)"),

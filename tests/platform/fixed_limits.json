@@ -171,7 +171,8 @@
    "MAX_WAKES": "retry"
   },
   "src/agent_hub/coordinator/checks.py": {
-   "MAX_ATTEMPT": "retry"
+   "MAX_ATTEMPT": "retry",
+   "TIME_LIMIT": "external"
   },
   "src/agent_hub/pulls/core_repos.py": {
    "MAX_FILE_BYTES": "size",
@@ -925,6 +926,10 @@
   },
   "src/agent_hub/sessions/recovery.py": {
    "MAX_ATTEMPTS": "retry"
+  },
+  "src/agent_hub/sessions/model_retry.py": {
+   "MAX_RETRIES": "retry",
+   "RAISED_MAX": "page"
   },
   "src/agent_hub/sessions/starts.py": {
    "SESSIONS_MAX": "page",
@@ -2515,6 +2520,9 @@
   "src/agent_hub/evaluation/decide.py": {
    "MAX_BLOCKERS": "answer"
   },
+  "src/agent_hub/evaluation/cli.py": {
+   "DAYS_MAX": "time"
+  },
   "src/agent_hub/pulls/handoff.py": {
    "BRANCH_MAX": "external",
    "GITHUB_ID_MAX": "integer",
@@ -2526,6 +2534,15 @@
   "src/agent_hub/pulls/read.py": {
    "CHANGES_MAX": "answer",
    "PULLS_MAX": "answer"
+  },
+  "src/agent_hub/pulls/linked.py": {
+   "NAMES_MAX": "answer",
+   "NUMBER_MAX": "integer",
+   "SETTLE_MAX": "page",
+   "UNREAD_MAX": "page"
+  },
+  "src/agent_hub/pulls/tasks.py": {
+   "DEVICE_LIST_MAX": "answer"
   },
   "src/agent_hub/pulls/a38_reviews.py": {
    "DEFECTS_MAX": "integer"
@@ -2689,6 +2706,9 @@
   "src/agent_hub/mergepolicy/constraints.py": {
    "MAX_PATTERNS": "answer"
   },
+  "src/agent_hub/mergepolicy/tree.py": {
+   "time_limit": "external"
+  },
   "src/agent_hub/mergepolicy/models.py": {
    "COUNT_MAX": "integer",
    "SEQ_MAX": "integer"
@@ -2715,9 +2735,19 @@
    "LIMIT": "page"
   },
   "src/agent_hub/records/outside_read.py": {
-   "EVENTS_MAX": "answer"
+   "EVENTS_MAX": "answer",
+   "HOUR_MAX": "rate",
+   "LIGHT_MAX": "answer",
+   "LIGHT_PATH_MAX": "size"
   },
   "src/agent_hub/records/outside_write.py": {
+   "LIMIT": "page"
+  },
+  "src/agent_hub/records/outside_light.py": {
+   "LIMIT": "page"
+  },
+  "src/agent_hub/records/outside_merge.py": {
+   "HOUR_MAX": "rate",
    "LIMIT": "page"
   },
   "src/agent_hub/prflow/store.py": {
@@ -2905,6 +2935,13 @@
   "src/agent_hub/records/outside_write.py": {
    "f'refused:revert_{refused.code}'[:64]": "size"
   },
+  "src/agent_hub/records/outside_light.py": {
+   "f'refused:{refused.code}'[:64]": "size"
+  },
+  "src/agent_hub/records/outside_merge.py": {
+   "head[:20]": "size",
+   "str(text).lower()[:64]": "size"
+  },
   "src/agent_runner/ci/central_build.py": {
    "hashlib.sha256(str(order['build_id']).encode()).hexdigest()[:24]": "integer"
   },
@@ -3086,6 +3123,9 @@
   }
  },
  "sql": {
+  "src/agent_hub/merging/conditions.py": {
+   "LIMIT 10": "answer"
+  },
   "src/agent_hub/autofix/delivery.py": {
    "LIMIT 100": "page"
   },
@@ -3996,9 +4036,11 @@
    "/properties/log/maxItems": "answer"
   },
   "contracts/api/platform-fleet.response.json": {
+   "/properties/ci_pulls/maxItems": "page",
    "/properties/devices/items/properties/cpu_share/anyOf/0/maximum": "integer",
    "/properties/devices/items/properties/org_ids/maxItems": "page",
    "/properties/devices/maxItems": "page",
+   "/properties/images/maxItems": "page",
    "/properties/orgs/maxItems": "page",
    "/properties/vms/maxItems": "page"
   },
@@ -5535,10 +5577,15 @@
    "/$defs/revert/properties/number/maximum": "integer"
   },
   "contracts/api/device-core-repos.response.json": {
+   "/properties/reached/maxItems": "answer",
    "/properties/repositories/maxItems": "answer"
   },
   "contracts/api/device-pr-involvement-post.request.json": {
    "/$defs/pull/properties/number/maximum": "integer"
+  },
+  "contracts/api/workgroup-pr-link-pulls-post.request.json": {
+   "/properties/items/maxItems": "answer",
+   "/properties/items/items/properties/number/maximum": "integer"
   },
   "contracts/api/device-notice-post.request.json": {
    "/properties/covers/maxItems": "answer"
@@ -5647,6 +5694,13 @@
   "contracts/api/org-pr-intents.response.json": {
    "/properties/intents/maxItems": "page",
    "/properties/intents/items/properties/number/maximum": "integer"
+  },
+  "contracts/api/workgroup-merge-conditions.response.json": {
+   "/$defs/entry/properties/children/maxItems": "answer",
+   "/$defs/entry/properties/link/anyOf/0/properties/id/maximum": "integer",
+   "/properties/done/maximum": "answer",
+   "/properties/number/maximum": "integer",
+   "/properties/points/maxItems": "answer"
   },
   "contracts/api/workgroup-merge-constraints.response.json": {
    "/properties/newest_seq/maximum": "integer"

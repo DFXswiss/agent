@@ -180,6 +180,8 @@ DEVICE_WATCHED = (
     "placement_paused_at",
     "placement_paused_by",
     "placement_pause_reason",
+    "placement_paused_release",
+    "runner_commit",
 )
 """Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at`/`free_milli`/
 `free_binding` (a copy of the newest row of the append-only `device_load`, written with it on every heartbeat: the
@@ -247,6 +249,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
         "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
+        # FLEET-ASSIGNMENT: what a work VM carries, kept when it changes (a newer `ts` alone keeps nothing)
+        "workvm_assignment": (
+            Kept(
+                DEVICE,
+                ("vm_id", "session_id"),
+                watched=("role", "image", "executing", "check_id", "check_name", "head_sha"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # the former device settings the hub decides (ADR-820, 20261221211500_device_decision): every value kept
         # updates only: the writer deletes no row, and the restore's replacement of the seeded defaults keeps nothing
         "device_decision": (Kept(DEVICE, ("id",), watched=("value",), events="UPDATE"),),
@@ -668,6 +680,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
         "prompt_withdrawal": (Kept(TASK, ("event_id",)),),
         "pr_link": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2, migration
+        # 20261222193000_pr_link_pull): a member's new name or a new state overwrites the row; a read that only moves
+        # the times of the read or the mark of a claim keeps nothing (bump columns)
+        "pr_link_pull": (Kept(WG, ("wg_id", "epoch", "tag"), bumped=("read_at", "tried_at", "claim_id")),),
         "pr_link_watch": (
             Kept(
                 WG,
@@ -680,7 +696,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "told_at",
                     "told_session_id",
                     # columns a write of the hub (`watch.reader_ended` clears `reason` and `conflict_at`) or a device's
-                    # report overwrites, kept since migration 20261222225014_pr_link_watch_reader (E-66)
+                    # report overwrites, kept since migration 20261222225014_pr_link_watch_reader (E-66); also the
+                    # columns `agent_hub.pulls.linked` clears (ADR-1316 D-2, migration 20261222193000_pr_link_pull,
+                    # the same trigger: whichever of the two ran first)
                     "reason",
                     "conflict_at",
                     "repo_id",
@@ -764,6 +782,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # `core_pull_change` and `core_pull_task` are append-only
         # `reconciled_at` moves with every completed reconciliation (ADR-1490, 20261217214854_core_repo_reconciled)
         "core_repo": (Kept(ORG, ("id",), bumped=("read_at", "reconciled_at")),),
+        # the repositories an organization's installation reaches as GitHub last answered (ADR-1316 D-2, migration
+        # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
+        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
@@ -800,8 +821,26 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the pull requests outside the core repositories (docs/platform/pull-request-records.md, last step,
         # 20261223213000_pull_record_pull): overwritten by the next registration and by a stored review record, never
         # deleted; a change of `updated_at` alone keeps nothing, nor one of the time of the hub's own read
-        # (`read_at`, 20261224101011_pull_record_pull_hub)
-        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at", "read_at")),),
+        # (`read_at`, 20261224101011_pull_record_pull_hub) or of the time it names for the next one (`read_due_at`,
+        # 20261224111500_pull_record_pull_light), nor one of the hub's build of its facts of auto-merge or of the head
+        # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none
+        "pull_record_pull": (
+            Kept(
+                ORG,
+                ("id",),
+                bumped=(
+                    "updated_at",
+                    "read_at",
+                    "read_due_at",
+                    "merge_head",
+                    "merge_base",
+                    "merge_facts",
+                    "merge_failure",
+                    "merge_built_at",
+                    "merge_asked",
+                ),
+            ),
+        ),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
@@ -996,6 +1035,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the open request of the count of a repository's release pull requests, overwritten by every new request"
             " and marked by the job records.contained; the count is a kept column of the release pull request's row"
             " of core_pull, whose changes core_pull keeps (20261224090000_release_todos_due)",
+        ),
+        "model_retry_due": (
+            "3c",
+            "the open mark of a model credential write that left tasks of its owner for after its answer, overwritten"
+            " by every such write and marked done by the scheduler's worker or the job scheduler.reschedule; the"
+            " attempts are in session, its transitions and the audit chain (20261224160512_model_retry_due)",
         ),
         "task_count_job": (
             "3c",
