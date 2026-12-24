@@ -23,7 +23,7 @@ import pytest
 
 from agent_hub.workflows import moves
 from tests.platform.hub.tasks.support import Desk
-from tests.platform.hub.workflows.support import assign, audited, topic
+from tests.platform.hub.workflows.support import assign, audited, refusal, topic
 from tests.platform.hub.workflows.test_topic_move import (
     _changed,
     _context,
@@ -294,6 +294,29 @@ def test_the_read_tells_whether_a_round_has_looked_at_the_topic_since_its_move(d
     _settle(desk)
     found = _read(desk, subject)["move"]
     assert (found["state"], found["reconciled"]) == ("done", True)
+
+
+def test_an_archive_no_move_names_is_taken_back_only_after_the_round_looked_at_it(desk: Desk) -> None:
+    """The previous code archives A1 of the topic's workflow and records no move: a task that holds A1 waits for a
+    move no row names yet. Taking the archive back reads the moves (`store._waiting`), which name no task of A1, so it
+    is refused `409 moving` as long as no round of the reconciliation that began after that archive went over every
+    topic. The round records the move, the job moves the task to A2, and then the take-back is accepted: A1 is live
+    again and the task keeps A2. An archive of this code records its moves itself and is taken back at once
+    (`test_topic_move.test_a_status_whose_archive_is_taken_back_leaves_the_move`)."""
+    flow, (a1, a2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, flow.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 1)
+    _archive(desk, a1, a2)
+    assert _moves(desk) == []
+    # the workflow as it was before the archive: A1 live again
+    back = flow.put()
+    assert refusal(back) == (409, "conflict", {"reason": "moving"}), back.text
+    _settle(desk)
+    assert _held(desk, tasks) == [a2]
+    back = flow.put()
+    assert back.status_code == 200, back.text
+    assert _held(desk, tasks) == [a2]
 
 
 # -------------------------------------- the previous code's changes: found by the reconciliation, no trigger needed
