@@ -241,8 +241,9 @@ def test_every_rank_of_the_builds(scene: Scene) -> None:
     """`hubfacts._RANK` (incidents of 2026-12-22 and 2026-12-24, Review 1 of #2043): a pull request taken out of draft
     whose facts are not current (1), then any other change - here none built yet, and a change since the build - (2);
     only then a finished one whose facts merely aged (3), aged facts (4), and last the aged facts of one that cannot be
-    merged and a build that failed after the last change (5), however finished it is. The changes are urgent. Red on
-    the order of 2026-12-22: the finished one whose facts merely aged came before every change."""
+    merged (5). A build that failed after the last change is not due for `FAILED_RETRY_S` at all, however finished it
+    is (before: due at once again, last). The changes are urgent. Red on the order of 2026-12-22: the finished one whose
+    facts merely aged came before every change."""
     _many(scene, 6)
     now = scene.desk.hub.clock()
     first, readied, changed, aged, red, failed = (support.NUMBER + n for n in range(1, 7))
@@ -260,7 +261,13 @@ def test_every_rank_of_the_builds(scene: Scene) -> None:
     with scene.desk.hub.pool.connection() as connection:
         order = [pull.number for pull in hubfacts.due(connection, now, limit=20)]
         urgent = [pull.number for pull in hubfacts.due(connection, now, limit=20, urgent=True)]
-    assert order == [readied, support.NUMBER, changed, first, aged, red, failed]
+    assert order == [readied, support.NUMBER, changed, first, aged, red]
+    [(failed_at,)] = scene.desk.rows(
+        "SELECT built_at FROM hub.core_pull_facts WHERE repo_id = %s AND number = %s", str(scene.repo.id), failed
+    )
+    later = failed_at + timedelta(seconds=hubfacts.FAILED_RETRY_S + 1)
+    with scene.desk.hub.pool.connection() as connection:  # the failed build is due again once it is old enough
+        assert failed in [pull.number for pull in hubfacts.due(connection, later, limit=20)]
     assert urgent == [readied, support.NUMBER, changed]
 
 

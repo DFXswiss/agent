@@ -425,6 +425,7 @@ Amendment of 2026-12-24 (#2576): every change comes before every rebuild of fact
 The order is now: a live merge request; a finished or readied pull request whose facts are not current; any other change, also a pull request without a build; a finished one whose facts merely aged; aged facts; and last the aged facts of a pull request that cannot be merged and a build that failed after the last change.
 Each pass builds the changes first, then up to 24 of all after its reads, four at once, and each build takes the next due pull request when it starts.
 A pull request that cannot be merged as it is is built again after eight minutes instead of five.
+A build that failed after the last change is not built again for a minute (`hubfacts.FAILED_RETRY_S`), so the second call of a pass does not read it again.
 The reader measures what waits and logs an error for a head whose change waits longer than two minutes (`hubfacts.LATE_S`).
 Such a change is one of the pull request, of a check run or status of its head or of an A38 review comment, by any writer (`hub.core_pull.changed_at`); a reconciliation that changes nothing is none.
 The decision takes the kept facts only while they are fresh: built for exactly the current head without a failure since, at most ten minutes ago, after the reader's newest change of the pull request, and while the reader reads the repository (not throttled, no read error, no failed read but GitHub's rate limit).

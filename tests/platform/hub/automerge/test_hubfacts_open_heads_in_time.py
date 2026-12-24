@@ -21,7 +21,7 @@ import logging
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -30,6 +30,7 @@ from agent_hub.pulls import metrics
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, scene
 from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _kept, _many, _row
+from tests.platform.hub.conftest import FIXED_NOW
 
 __all__ = ["scene"]
 
@@ -64,6 +65,8 @@ class Replay:
     passes: int = 0
     peak: int = 0
     """The most builds that read at once in any pass."""
+    pass_start: datetime = FIXED_NOW
+    """The hub's time the current pass started (`run`)."""
 
     async def build(self, _read: Any, _repo: str, number: int, **_named: Any) -> hubfacts.Built:
         self.started[self.phase].append(number)
@@ -132,6 +135,11 @@ def replay(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> Replay:
     getattr(hubfacts, "_LOOKED", {}).clear()  # the measurement of what waits starts anew (`hubfacts.look`)
     found = Replay(scene)
     _many(scene, FINISHED_OPEN + 2)
+    # the hub's time after the seeded rows' times, so every change of the replay is later than them
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    ahead = (seeded - scene.desk.hub.clock()).total_seconds()
+    if ahead > 0:
+        scene.desk.hub.clock.advance(ahead + 60)
     now = scene.desk.hub.clock()
     finished = [support.NUMBER, *(support.NUMBER + n for n in range(1, FINISHED_OPEN))]
     for number in finished:
@@ -207,7 +215,8 @@ def test_a_late_head_is_measured_and_named_as_an_error(replay: Replay, caplog: p
 def test_while_the_guard_is_slow_one_build_reads_at_a_time_and_only_changes_are_built(replay: Replay) -> None:
     """Fewer than `SLOW_BELOW` points remain (the guard's reconciliation stretches to 300 seconds): the builds of a pass
     are the changes alone, one after another; the rebuilds of facts that merely aged wait for the budget."""
-    replay.scene.reader.app.guard.reconcile_seconds = lambda _at: 300  # type: ignore[union-attr]
+    guard = cast(Any, replay.scene.reader.app).guard
+    setattr(guard, "reconcile_seconds", lambda _at: 300)  # noqa: B010 - the stand-in's guard
     changed = set(replay.changes)
     replay.run()
     assert set(replay.started["urgent"]) == changed

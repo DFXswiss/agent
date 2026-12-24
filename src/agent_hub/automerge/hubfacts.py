@@ -1019,6 +1019,15 @@ decide no merge, and its facts stay fresh for its decision (`MAX_AGE_S`) with on
 one in five - fewer counted reads of the budget a central executor's background lane waits for (2026-12-24)."""
 _STALE = f"(CASE WHEN {_UNMERGEABLE} THEN %(stale_unmergeable)s ELSE %(stale)s END)"
 """The time before which a kept build is aged (`REBUILD_S`, `REBUILD_UNMERGEABLE_S`)."""
+FAILED_RETRY_S = 60
+"""A build that failed after the reader's newest change of the pull request is not due again for this long
+(`_RETRYING`): before, it was due at once again - its failure keeps the old head, so it looks changed - and the second
+call of the same pass read it a second time."""
+_RETRYING = (
+    "(f.failure IS NOT NULL AND f.built_at >= %(retry)s AND f.source_read_at >= coalesce(p.changed_at, p.read_at))"
+)
+"""The last build failed less than `FAILED_RETRY_S` ago and was built after the reader's newest change of the pull
+request (its `source_read_at`, the reader's time it read, not the hub's clock): not due (`_DUE_BODY`)."""
 _DUE_BODY = (
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -1027,6 +1036,7 @@ _DUE_BODY = (
     f" AND ({_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_RECORDED})"
     " AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     f" OR f.source_read_at < p.changed_at OR f.built_at < {_STALE})"
+    f" AND NOT coalesce({_RETRYING}, false)"
 )
 """The due pull requests (module docstring, "Due"), the body `_DUE` and `_WAITING` share."""
 _DUE = (
@@ -1083,10 +1093,11 @@ class Due:
 
 
 def _params(now: datetime) -> dict[str, Any]:
-    """The times of `_STALE` and `_FAILED`."""
+    """The times of `_STALE`, `_FAILED` and `_RETRYING`."""
     return {
         "stale": now - timedelta(seconds=REBUILD_S),
         "stale_unmergeable": now - timedelta(seconds=REBUILD_UNMERGEABLE_S),
+        "retry": now - timedelta(seconds=FAILED_RETRY_S),
     }
 
 
