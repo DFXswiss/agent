@@ -4106,8 +4106,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule, retry-policy
-  - Where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (762), `PERIOD_S` (102), `RETRY_FIRST_S` (103), `Inbox._wait_after` (753), `Inbox._settle` (293)
-  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint, a reconnect, a stored key, a new scope or a pull cut at its round limit asks for, and that a failed pull or one that left a scope blocked by a failing consumer or begin, whoever started it, is tried again after 1 s, doubling up to that period, until a pull ends without either (ADR-1191).
+  - Where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (765), `PERIOD_S` (103), `RETRY_FIRST_S` (104), `Inbox._wait_after` (756), `Inbox._settle` (294)
+  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint (also `reconcile` after lost hints), a reconnect, a stored key, a new scope or a pull cut at its round limit asks for, and that a failed pull or one that left a scope blocked by a failing consumer or begin, whoever started it, is tried again after 1 s, doubling up to that period (ADR-1191).
   - Package: -
 - ID: CR-35
   - Risk: low
@@ -6240,7 +6240,7 @@ covers that.
 - Module: `src/agent_runner/reconcile/engine.py`
   - Items: SE-63
 - Module: `src/agent_runner/reconcile/hints.py`
-  - Items: none - wakes engine only
+  - Items: none - wakes engine and inbox only
 - Module: `src/agent_runner/reconcile/logs.py`
   - Items: SE-62
 - Module: `src/agent_runner/reconcile/reconcile.py`

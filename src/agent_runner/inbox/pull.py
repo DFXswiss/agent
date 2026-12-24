@@ -57,17 +57,18 @@ for it itself. A key a wraps run stored wakes the loop (`keys_stored`, called by
 scope held for it goes on at once. A scope that became pullable - a workgroup the device got during a pull, or one a
 reconcile run's verified logs added or gave back (`scopes_added`, called by `reconcile.engine.Engine.run_once`) - wakes
 it too; a scope a pull that raised set out to cover counts as covered, so it waits for the retry below instead. A pull
-that ended at `MAX_ROUNDS` while the hub still had more, every round having moved, wakes it for the rest. A pull
-that raised, or that left a scope blocked by a failing consumer or begin, is tried again after `RETRY_FIRST_S`, then
+that ended at `MAX_ROUNDS` while the hub still had more, every round having moved, wakes it for the rest. The hub's
+`reconcile` hint, which it also sends after hints of the device it lost, wakes it as well (`hints_lost`, called by
+`reconcile.hints`), since a lost `events` hint is not sent again. A pull that raised, or that left a scope blocked by a failing consumer or begin, is tried again after `RETRY_FIRST_S`, then
 after twice the wait before, up to `PERIOD_S` (`sync.backoff.Backoff` without jitter); a pull without either forgets
 the wait. That holds for every pull, whoever started it (the loop, the connect hook, a start or refresh that pulls for
 itself): each pull sets the loop's next wait from its end (`Inbox.next_wait`) and ends the wait the loop is in
 (`Inbox.rearm`). A held scope (`_Held`, a key the hub has no wrap of yet) and a stopped org do not count: a stored key
-or a reconcile run wakes them. So a failure that lasts is asked about at most once a second at first and then ever more
-rarely, never faster than the `events` hints of a busy workgroup (one pull per 0.6 to 0.75 s before ADR-1191), and the
-added wait after the cause ended is never more than `PERIOD_S`. While only the loop pulls, it is also less than the time
-the failure lasted plus one second; a failing pull of another caller moves the same series on, so then only the bound
-of `PERIOD_S` holds.
+or a reconcile run wakes them. So the loop asks about a failure that lasts at most once a second at first and then ever
+more rarely, never faster than the `events` hints of a busy workgroup (one pull per 0.6 to 0.75 s before ADR-1191);
+other callers pull when they need to, not on this series. The added wait after the cause ended is never more than
+`PERIOD_S`. While only the loop pulls, it is also less than the time the failure lasted plus one second; a failing pull
+of another caller moves the same series on, so then only the bound of `PERIOD_S` holds.
 """
 
 from __future__ import annotations
@@ -321,7 +322,9 @@ class Inbox:
                     handled += await self._begin(run, conn, scope_id, refreshed=keys_refreshed)
                 except (_Stopped, _Held):
                     # nothing moved: the scope waits for its key or its org as in `_page` (`key_waiting` said by
-                    # `_verify`); no failure - a stored key or a reconcile run wakes it (module docstring)
+                    # `_verify`); no failure - a stored key or a reconcile run wakes it (module docstring), so a
+                    # `begin_failed` said before ends here
+                    self.repeats.end(failing, f"begin_failed_ended scope={scope_id}")
                     blocked.add(scope_id)
                 except Exception as exc:
                     # nothing moved: the scope waits and the next pull begins it again (module docstring); said once
@@ -777,6 +780,14 @@ class Inbox:
 def keys_stored(context: Any) -> None:
     """A wraps run stored at least one key (`reconcile.wraps.sync_wraps`): the inbox of this daemon, if it has one,
     pulls at once (module docstring)."""
+    inbox = getattr(context, ATTRIBUTE, None)
+    if isinstance(inbox, Inbox):
+        inbox.request()
+
+
+def hints_lost(context: Any) -> None:
+    """The hub's `reconcile` hint, which it also sends for hints of the device it lost (`reconcile.hints`): the inbox of
+    this daemon, if it has one, pulls at once, since a lost `events` hint is not sent again (module docstring)."""
     inbox = getattr(context, ATTRIBUTE, None)
     if isinstance(inbox, Inbox):
         inbox.request()

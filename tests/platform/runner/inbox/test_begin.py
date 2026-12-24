@@ -4,6 +4,7 @@ loads no history (ADR-538 section 6a); what lies below the position is fetched o
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -44,6 +45,23 @@ async def begun(env: Env) -> tuple[Inbox, Recorder]:
     inbox = await ready(env, recorder)
     await inbox.pull_all()
     return inbox, recorder
+
+
+def fail_begins(env: Env) -> Callable[[], None]:
+    """The hub answers every begin (`heads=true`) with 503 until the returned function is called."""
+    original = env.hub.route
+
+    def unavailable(method: str, target: str, body: Any) -> Any:
+        if "heads=true" in target:
+            return 503, {"error": "unavailable"}
+        return original(method, target, body)
+
+    env.hub.route = unavailable  # type: ignore[method-assign]
+
+    def restore() -> None:
+        env.hub.route = original  # type: ignore[method-assign]
+
+    return restore
 
 
 async def start_rows(env: Env) -> dict[str, int]:
@@ -484,7 +502,8 @@ def test_a_workgroup_the_verified_logs_add_wakes_the_inbox_and_is_begun(rig: Rig
 def test_a_begin_held_for_its_key_starts_no_retry_series_and_a_stored_key_wakes_it(rig: Rig) -> None:
     """ADR-1191: a begin that meets a state event of an epoch whose key the device is entitled to but does not hold
     waits like a held scope of the pull (`_Held`): no `begin_failed`, no retry series (`Inbox.failing`), the loop's wait
-    stays `PERIOD_S`; the reconcile run that stores the key wakes the inbox, and the next pull begins the scope."""
+    stays `PERIOD_S`; a `begin_failed` said before ends with its line; the reconcile run that stores the key wakes the
+    inbox, and the next pull begins the scope."""
 
     async def body() -> None:
         world = standard_world("a")
@@ -496,10 +515,16 @@ def test_a_begin_held_for_its_key_starts_no_retry_series_and_a_stored_key_wakes_
         async with rig.env(world) as env:
             recorder = Recorder(KINDS)
             inbox = await ready(env, recorder)
+            restore = fail_begins(env)
+            await inbox.pull_all()  # the begin fails first: `begin_failed`, the retry series starts
+            assert env.log().count(f"runner.inbox begin_failed scope={wg}") == 1
+            assert inbox.failing
+            restore()
             await inbox.pull_all()
             assert wg not in await cursors(env)  # nothing moved
             assert f"runner.inbox key_waiting scope={wg} seq=1 epoch=2" in env.log()
-            assert "runner.inbox begin_failed" not in env.log()
+            assert env.log().count(f"runner.inbox begin_failed scope={wg}") == 1  # held is no failure
+            assert f"runner.inbox begin_failed_ended scope={wg} repeated=0" in env.log()
             assert not inbox.failing
             assert (inbox.next_wait, inbox.retry.failures) == (pull.PERIOD_S, 0)
             world.wraps.append(wrap_for("alice", "wg", wg, 2))
@@ -516,7 +541,8 @@ def test_a_begin_held_for_its_key_starts_no_retry_series_and_a_stored_key_wakes_
 def test_a_begin_that_stops_its_org_starts_no_retry_series_and_the_org_acting_again_wakes_it(rig: Rig) -> None:
     """ADR-1191: a begin whose state event names a log head the hub rolls back stops the org (`_Stopped`) and waits like
     a stopped org of the pull: no `begin_failed`, no retry series (`Inbox.failing`), the loop's wait stays `PERIOD_S`;
-    once the org acts again, a reconcile run's `scopes_added` wakes the inbox and the next pull begins the scope."""
+    a `begin_failed` said before ends with its line; once the org acts again, a reconcile run's `scopes_added` wakes
+    the inbox and the next pull begins the scope."""
 
     async def body() -> None:
         world = standard_world("a")
@@ -527,12 +553,18 @@ def test_a_begin_that_stops_its_org_starts_no_retry_series_and_the_org_acting_ag
         async with rig.env(world) as env:
             recorder = Recorder(KINDS)
             inbox = await ready(env, recorder)
+            restore = fail_begins(env)
+            await inbox.pull_all()  # the begin fails first: `begin_failed`, the retry series starts
+            assert env.log().count(f"runner.inbox begin_failed scope={wg}") == 1
+            assert inbox.failing
+            restore()
             world.served[spec.org] = spec.log.entries[:2]
             await inbox.pull_all()
             book = env.context.org_book
             assert book.stopped == {spec.org: "log_rollback"}
             assert wg not in await cursors(env)  # nothing moved
-            assert "runner.inbox begin_failed" not in env.log()
+            assert env.log().count(f"runner.inbox begin_failed scope={wg}") == 1  # stopped is no failure
+            assert f"runner.inbox begin_failed_ended scope={wg} repeated=0" in env.log()
             assert not inbox.failing
             assert (inbox.next_wait, inbox.retry.failures) == (pull.PERIOD_S, 0)
             assert wg not in inbox.pulled
