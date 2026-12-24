@@ -117,13 +117,13 @@ NEXT: dict[str, str] = {
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
         "task, none, or an orchestrator that is ended, stopping or closed): nothing was sent to the hub. A "
         "text sent while the orchestrator is starting or waiting is kept (`orchestrator_starting`), not refused: by "
-        "the device that serves its session for about five minutes, then the chat is told it was not delivered; while "
-        "no device serves the session, nothing reads the bot and Telegram keeps the text (up to 24 hours)."
+        "the device that serves its session for up to 23 hours, handed over by itself once the orchestrator runs; "
+        "while no device serves the session, nothing reads the bot and Telegram keeps the text (up to 24 hours)."
     ),
     "orchestrator_starting": (
         "The hub names this session as the hosted orchestrator of this task, but its main session is still starting "
         "(or continued after a device failure): nothing was sent; the device that serves the session hands the "
-        "message over again every few seconds for about five minutes, then the chat is told it was not delivered."
+        "message over by itself once it runs and keeps it for up to 23 hours, so it need not be sent again."
     ),
     "prompt_taken": (
         "The hub holds another prompt with this Telegram message's ID: the message was handed over before (by this "

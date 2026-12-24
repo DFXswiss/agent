@@ -2998,14 +2998,14 @@ names the `devices` of the hosted orchestrator whose runner has no Telegram brid
 update, and until then the state stays `unchecked` (no device checks the bot).
 A Telegram text reaches the
 orchestrator only while it is running, connecting or paused; a paused one is resumed for it, except while the
-organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept like the one of
-a starting orchestrator below.
-A text sent while it is `starting` or `waiting` is kept by
-the device that serves its session for about five minutes and handed over once it runs, after that the chat is told it
-was not delivered; while no device serves the session (for example before its main session is placed on one), nothing
+organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept as below.
+A text it cannot take now - it is `starting`, `waiting`, paused as above, not running or not connected - is kept for up
+to 23 hours and handed over by itself, once and in order, as soon as it can take it.
+The chat is told once that the text is kept and what helps, so nobody sends it again; after 23 hours the chat is told
+that it was not passed on.
+While no device serves the session (for example before its main session is placed on one), nothing
 reads the bot and Telegram itself keeps the text (up to 24 hours) until a device serves it again.
-Otherwise the chat
-gets a fixed text that it is not running, and nothing restarts it: the hub itself refuses a Telegram prompt that would
+Nothing restarts an orchestrator that is not running for a kept text: the hub itself refuses a Telegram prompt that would
 start a new main session or reopen the closed task, also when the orchestrator ended just before the text came.
 The commands (the token on stdin: through the connector as the `stdin` of `run`, on a command line from a variable,
 never as an argument):

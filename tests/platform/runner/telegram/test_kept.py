@@ -240,6 +240,38 @@ def test_another_chat_gets_only_the_reason_that_holds_now(
     run(store_dsn, monkeypatch, body)
 
 
+@pytest.mark.parametrize("code", [429, 401])
+def test_another_chat_whose_reason_was_refused_is_told_later_that_its_message_is_kept(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    """Telegram refuses the reason for the second account, and at the next pass there is none any more: the chat still
+    gets the "kept" text."""
+
+    async def body(rig: Rig) -> None:
+        accounts = [{"user_id": who, "chat_id": who, "linked_at": LINKED_AT} for who in (USER, SECOND)]
+        await rig.record(bot_body(accounts=accounts))
+        await rig.session()
+        assert await bridge.targets(rig.context) == [ALICE]
+        guest(rig, monkeypatch)
+        await rig.state(MAIN, "stopped")
+        rig.bot.updates = [message(1, "first", user=USER, chat=USER)]
+        await poll(rig)
+        rig.bot.updates.append(message(2, "second", user=SECOND, chat=SECOND))
+        rig.bot.scripted["sendMessage"] = [refusal(code, retry_after=3 if code == 429 else None)]
+        await poll(rig)
+        assert rig.bot.sent == [(USER, page(texts.NOT_RUNNING))]
+        assert await told(rig, 2) == set()
+        if code == 401:  # the bot waits for a new token
+            assert await rig.rows("SELECT state FROM runner.telegram_poll") == [("token_revoked",)]
+            return
+        rig.env.clock.now += bridge.IDLE_S
+        await rig.state(MAIN, "suspended")
+        await poll(rig)
+        assert rig.bot.sent == [(USER, page(texts.NOT_RUNNING)), (SECOND, texts.KEPT)]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_paused_session_is_not_woken_for_a_revoked_orchestrator(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

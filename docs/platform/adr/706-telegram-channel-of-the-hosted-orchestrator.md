@@ -300,8 +300,9 @@ The legacy
   `resuming` and every text to a paused orchestrator ended "not delivered").
   It never resumes while `billing.pause.deferred`
   holds the session (the organization's credit is used up, or a model pause holds it), as a prompt delivery and a wake
-  do not: the session stays paused, the update is held, and after `MAX_HOLDS` passes the chat is told that the
-  message is kept (amendment of 2026-12-24 below).
+  do not: the session stays paused and the message is kept.
+  Used-up credit is told at once (`texts.NO_CREDIT`), a model pause after `MAX_HOLDS` passes (`texts.KEPT`;
+  amendment of 2026-12-24 below).
   **Amended 2026-12-11 (not connected):** only the owner's browser connects a session's orchestrator
   (the request, the keys, the approval and the handover of the page "Orchestrator", ADR-082 §6, ADR-320 §2), so a main
   session of the hosted orchestrator that started without that page has no orchestrator, and no text can become its
@@ -344,8 +345,8 @@ The legacy
   Where the hub names the row's own pairing `active` with its claim stored as `missing`
   (`pairing.claim` of its device view: the hub's own measurement that the session's VM lost the claim after a move,
   which it restores, ADR-320 §4), the chat gets at once the fixed text that the orchestrator is reconnecting after a
-  change of its machine and that the message should be sent again in a moment (reason `pairing_claim_missing`, log
-  word `reconnecting`), instead of a silent hold that ended "not delivered" after 60 passes.
+  change of its machine and that the message is kept (until 2026-12-24: should be sent again in a moment;
+  reason `pairing_claim_missing`, log word `reconnecting`), instead of a silent hold that ended "not delivered" after 60 passes.
   Any other answer of the
   hub - also an `active` pairing whose claim the hub does not store as `missing` - keeps the earlier behaviour: an
   expired pairing or one that is not the row's gets the not-connected text at once, everything else is held; the
@@ -746,6 +747,7 @@ This section takes over the parts that need no new right and no hub change:
   with a row whose keys are only registered, it asks the hub once and answers the text a message would get where
   waiting cannot connect its orchestrator - not connected, or waiting for the approval -, and for a main session
   waiting in its terminal the first-message text of §6 (§4, amendments of 2026-12-11).
+  A session paused while its organization has no credit left gets the text of a message then (`texts.NO_CREDIT`, §6).
   With more text, or addressed to another bot, they are prompts like any text.
   Strangers stay refused silently (§6).
 - **Receipt** (nanobot's `react_emoji`): a prompt or voice message, and since ADR-908 a picture or a file, the

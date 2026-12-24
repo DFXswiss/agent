@@ -1361,13 +1361,14 @@ def _too_old(item: _Item) -> bool:
     return float(sync.wall()) - item.date >= KEPT_MAX_S
 
 
-async def _tell(item: _Item, text: str) -> None:
+async def _tell(item: _Item, text: str) -> bool:
     """Send the text of a kept update as a reply to its message: each text once per message, and one that only says it
     is kept (`QUIET`) not after any other. Recorded first, then sent, and taken back when Telegram did not take it (the
-    bot's pause, a refused token), so it goes at a later pass; while the pause holds nothing is tried."""
+    bot's pause, a refused token), so it goes at a later pass; while the pause holds nothing is tried. Whether the text
+    went now."""
     word = OUTCOMES[text]
     if word in item.told or (text in QUIET and item.told) or item.client.paused() > 0:
-        return
+        return False
     context, owner, verdict = item.context, item.owner, item.verdict
     await _told(item, word, sent=True)
     try:
@@ -1377,6 +1378,7 @@ async def _tell(item: _Item, text: str) -> None:
         raise
     if outcome == LATER:
         await _told(item, word, sent=False)
+    return outcome != LATER
 
 
 async def _told(item: _Item, word: str, *, sent: bool) -> None:
@@ -1388,21 +1390,20 @@ async def _keep_behind(item: _Item, behind: Behind) -> bool:
     """Keep a message that waits behind a kept one (`handle`): never handed over before it, told once that it is kept,
     and recorded with the reasons its chat got already (`Behind.chats`), so the same one is not told again for each. A
     chat of another linked account that did not get the reason of now (`Behind.reason`) gets it, with its link, instead
-    of the "kept" text: it says that the message is kept as well."""
+    of the "kept" text: it says that the message is kept as well, so that text is recorded with it once it went."""
     quiet = {OUTCOMES[text] for text in QUIET}
     chat = behind.chats.setdefault(item.verdict.chat_id, set())
     chat.update(item.told)
     words = sorted(chat - quiet)
-    missing = behind.reason is not None and behind.reason not in chat
-    if missing:
-        words.append(OUTCOMES[texts.KEPT])
     if item.kept is None or not set(words) <= set(item.told):
         async with session(item.context.pool) as conn:
             await store.park(conn, item.owner, item.update_id, told=words)
     _kept_line(item, "behind_kept")
-    if missing:
-        await _tell(replace(item, told=()), next(text for text, word in OUTCOMES.items() if word == behind.reason))
-        chat.add(str(behind.reason))
+    if behind.reason is not None and behind.reason not in chat:
+        reason = next(text for text, word in OUTCOMES.items() if word == behind.reason)
+        if await _tell(replace(item, told=()), reason):
+            await _told(item, OUTCOMES[texts.KEPT], sent=True)
+            chat.add(behind.reason)
     elif not quiet & set(item.told):
         await _tell(replace(item, told=()), texts.KEPT_LAST if behind.last else texts.KEPT)
     return False

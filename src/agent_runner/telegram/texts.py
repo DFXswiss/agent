@@ -109,11 +109,12 @@ prompt on its way, KONZEPT E-56): its orchestrator cannot be connected before it
 client makes it run (`inbound._first_prompt`)."""
 NO_CREDIT = (
     "Your orchestrator is paused: the credit of your private organization is used up. What you write here is kept for"
-    ' up to 23 hours and passed on by itself once credit is added. The page "Billing" shows the credit.'
+    ' up to 23 hours and passed on by itself once credit is added. The page "Billing" shows the credit: choose your'
+    " private organization there."
     "\n\n"
     "Dein Orchestrator ist pausiert: Das Guthaben deiner privaten Organisation ist aufgebraucht. Was du hier schreibst,"
     " wird bis zu 23 Stunden aufbewahrt und von selbst weitergegeben, sobald wieder Guthaben da ist. Die Seite"
-    ' "Abrechnung" zeigt das Guthaben.'
+    ' "Abrechnung" zeigt das Guthaben: Wähle dort deine private Organisation.'
 )
 """The orchestrator's session is paused and may not be resumed, because the credit of its organization is used up
 (`billing.pause.no_credit`): only new credit helps, so it goes with the link of the page "Billing" (`BILLING`)."""
