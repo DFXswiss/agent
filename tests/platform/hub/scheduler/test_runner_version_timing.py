@@ -15,7 +15,8 @@ device state of the old device (`GET /v1/device/state`, also announcing `run.pla
 follow-up prompt to a resting main session on the old device (`POST /v1/tasks/{task}/prompts`) and the pass of the
 failover sweep that continues it (`failover.sweep.sweep` with `failover.outdated.sweep`); since RUNNER-NOT-UPDATED also
 the version stored on a connection (`runner_version.record`, with `runner_below_since`), the session rows of a task
-(`rows.task_sessions`, with `runner_not_updated`) and the cut-off of an event (`events.store.session_device`).
+(`rows.task_sessions`, with `runner_not_updated`) and the cut-off of an event (`events.store.session_device`); and what a production rollout runs on the devices
+(`release.rollout`, `_rollout_figures`).
 
 With `E87_BASE=1` the same estate is measured on a hub from before the rule (the figures "before" of the pull
 request): the parts the rule adds are left out there.
@@ -76,6 +77,9 @@ BOUNDED = frozenset(
         "runner_version.record (connect)",
         "rows.task_sessions",
         "events.store.session_device",
+        "release.rollout pause and reopen",
+        "release.rollout runs",
+        "release.rollout devices",
     }
 )
 """The calls held to the bound here: those the rule adds or whose figure its change decides, and the scheduler's
@@ -314,6 +318,29 @@ def _estate(desk: Desk, owner: psycopg.Connection[Any]) -> tuple[str, str]:
     return task, session
 
 
+def _rollout_figures(desk: Desk, now: Any, online: int, figures: dict[str, list[float]]) -> None:
+    """What a production rollout runs on the devices (`agent_hub.release.rollout`, ADR-075 addendum 12), each command
+    with its statements and its audit row in a transaction of its own that is rolled back, so the estate stays."""
+    rollout = importlib.import_module("agent_hub.release.rollout")
+    device, commit, request = UUID(desk.scene.device.id), "0" * 40, "0" * 64
+
+    def rolled_back(work: Callable[[Any], object]) -> None:
+        with desk.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+            work(connection)
+
+    def pause_and_reopen(connection: Any) -> None:
+        assert rollout.pause(connection, device, commit, request, now).done
+        assert rollout.reopen(connection, device, commit, request, now).done
+
+    figures["release.rollout pause and reopen"] = _slowest(lambda: rolled_back(pause_and_reopen))
+    figures["release.rollout runs"] = _slowest(
+        lambda: rolled_back(lambda connection: rollout.runs(connection, device, commit, now, online))
+    )
+    figures["release.rollout devices"] = _slowest(
+        lambda: rolled_back(lambda connection: rollout.devices(connection, now, online))
+    )
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
@@ -392,6 +419,8 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
             figures["failover.outdated.monitor_work"] = _slowest(
                 lambda: outdated.monitor_work(connection, resting, now)
             )
+    if not BASE:
+        _rollout_figures(desk, now, online, figures)
     client = _http_figures(desk, fleet, task, monkeypatch, figures)
     started = time.perf_counter()
     failover_sweep.sweep(hub.app.state.hub)
