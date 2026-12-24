@@ -119,3 +119,10 @@ the whole tree at about a minute and a half - the checkout is the next to send o
   2), and the keeper's import (#389) wrote the whole merged tree until the keeper left with ADR-1316 P9a - both can use `changes=true` once the
   runner knows the workspace's state there.
   Why the control process uses 1.6 cores is HOT-51's and HOT-55's question.
+
+## Addendum (2026-12-24): the served hub switches every 0.2 ms as well
+
+The hub is the third long-running process with this convoy: a worker thread gives the interpreter lock up at every round trip to the database and waits for it while another thread computes, with its connection lent all the while.
+`agent_hub.cli.serve` therefore sets decision 1's interval for as long as the server runs (`agent_hub.cli.SWITCH_INTERVAL_S`, 0.2 ms).
+The value is the one of the runner and the guest; no measurement of the hub speaks for another one.
+The figures at both intervals, the CPU they cost and what is not known for production are in [F-PR2708](../hub-call-inventory/F-PR2708.md).
