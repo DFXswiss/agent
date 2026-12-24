@@ -5,9 +5,11 @@ P8 moves the outcomes and obligations of merged pull requests from the device's 
 outcomes`, a `GET /pulls/{n}` per pull request every 15 minutes, and `obligations`) to the hub's state. Before the hub
 books anything from its own state, it compares: while the switch `pr_outcomes_compare` of `src/agent_hub/features.json`
 is on, the job `contexts.pr_outcomes_compare` (`sweep`, every `INTERVAL_SECONDS`) derives the outcome of every covered
-link and keeps it beside the outcome the link has booked, with the kind of their difference. It books, closes, notifies
-and answers nothing and reads no GitHub; the device's reports (`agent_hub.tasks.completion.report`) and the watch's
-bookings (`completion.settle_watched`) stay exactly as they are.
+link and keeps it beside the outcome the link has booked, with the kind of their difference. The comparison itself
+books, closes, notifies and answers nothing and reads no GitHub; the device's reports
+(`agent_hub.tasks.completion.report`) and the watch's bookings (`completion.settle_watched`) stay as they are. Only
+while the switch `pr_outcomes_book` is on does a pass also book (second slice, "Booking" below); that switch alone
+runs the pass, with or without `pr_outcomes_compare`.
 
 **Covered** (`_ROWS`): a link for which the watch serves its reader's state (ADR-1316 P3), built from the watch's own
 parts, with no second copy of its conditions: the link's own task is open or an open task watches the adopted link
@@ -60,8 +62,45 @@ keys (`_KEYS`, the one ordered read), a read of their rows (`_ROWS`, index probe
 windows per pass, the next pass going on where the last one stopped (`CURSORS`, per hub process; after the last watch
 row it starts over). It takes no row lock a request waits for. Only one hub process walks at a time: a pass takes a
 session advisory lock with a try (`LOCK_KEY`) and, when another process holds it, ends at once without a write. Each
-pass logs the watch rows walked, the links compared, the rows written, those that left coverage, whether it was cut,
-and the kinds of the links it compared.
+pass logs the watch rows walked, the links compared, the rows written, those that left coverage, the links it booked,
+whether it was cut, and the kinds of the links it compared.
+
+**Window size** (second slice): a window holds `PAGE` 250 watch rows. With 500 the pass in which every task closes at
+once - every covered row written, each with its history row - took up to 49.5 ms per window transaction on the work VM
+of the first slice and up to 83.5 ms in a reviewer's run; the write and the row read grow with the rows of the window,
+so half the rows is expected to take about half that (some 25 to 45 ms), leaving room below 100 ms. That is an
+expectation from the measured figures, to be confirmed by a person's heavy run of the timing test. `MAX_PAGES` grows
+to 2000, so one pass still reaches as many watch rows.
+
+**Booking** (`agent_hub.tasks.hub_booking`, ADR-1316 P8 second slice): while the switch `pr_outcomes_book` of
+`src/agent_hub/features.json` is on - it runs the pass by itself, whatever `pr_outcomes_compare` says -, a pass also
+books the hub's outcome of every covered link of an open task (its own task: an adopted link of a closed task is not
+booked) whose kind is not `same` and whose end has GitHub's time (`Decision.book`, `bookable`), each in a transaction
+of its own after its window's, at most `BOOK_MAX` tried per pass. A booked `merged` is never replaced by an outcome
+other than `merged`: a merge is final at GitHub, and a reader that shows the pull request otherwise is behind (the
+comparison still counts that kind). A pass books an end the link has not booked only once the link's watch row shows
+that end (`Seen.watched`, the device's last report of the hub's own state, `agent_hub.contexts.watch`): a booked end
+takes the link out of the watch's assignment, and the device whose outcome round reads nothing of a covered link at
+GitHub (ADR-2032) learns the end only from that assignment, so it must have seen the end first - else it never reports
+the merge, and the review facts the merge waits for never arrive. A reopen and a new time of the same outcome wait for
+nothing: they keep the link in the assignment or change nothing there. Nor waits an end no device's watch can report
+(`unwatched`): the device the assignment names reported last that it cannot open the link (`UNOPENED`: the task's
+newest main session moved to a device that holds no record of the link's session), or no device reported the link for
+more than `watch.BOUND_S` (no device asks for it). The device that opened the pull request then reads it at GitHub
+itself (`agent_runner.contexts.outcomes`), and its report of a booked link stays counted (`completion._HELD`), so the
+pass books the end alone instead of holding that report without bound. A missing time of the newest report waits.
+
+**Current** (`current`): a pass books only from a reader's row that is current and newer than what is booked. A row can
+be behind GitHub while its reader is `ok` (a lost entry of the queue waits for the reconciliation, `agent_hub.pulls.
+queue`), and a device may have reported the link's outcome from its own read of GitHub before the link was covered. So
+the row's time (`watch.END_COLUMNS`: the newer of its read and the repository's last complete reconciliation, ADR-1490)
+must be at most `pulls.device_pull.FRESH_S` old and not older than the booked outcome: for a booked end the time the
+hub first saw it (`hub.pr_link.outcome_seen_at`), for a booked open state the pass that last wrote the link's comparison
+with it (`Prior.changed_at`; an open state other than the one the comparison keeps changed at a time unknown to the
+pass, which then books nothing for the link). A link without a kept comparison (its first pass) has no such time: its
+open state is taken as never ended, and its row only has to be current by `FRESH_S`. A link whose row is not current is
+compared as before and booked by a later pass, once its reader read it again. The booking reads the link again under
+its task's lock and books only over the booked outcome the pass decided over (`Decision.over`, `hub_booking.book`).
 """
 
 from __future__ import annotations
@@ -76,17 +115,21 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.contexts.watch import PULL_STATE, WATCHED_OPEN, WATCHER, WATCHING_TASK
-from agent_hub.features import PR_OUTCOMES_COMPARE
+from agent_hub.contexts.watch import BOUND_S, END_COLUMNS, PULL_STATE, WATCHED_OPEN, WATCHER, WATCHING_TASK
+from agent_hub.features import PR_OUTCOMES_BOOK, PR_OUTCOMES_COMPARE
+from agent_hub.pulls.device_pull import FRESH_S
+from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.contexts")
 INTERVAL_SECONDS = 300.0
 """The interval of the job: the round of the device's outcome reads (`agent_runner.contexts.outcomes.ROUND_S`)."""
-PAGE = 500
-"""The watch rows one window reads at most."""
-MAX_PAGES = 1000
+PAGE = 250
+"""The watch rows one window reads at most (module docstring, "Window size")."""
+MAX_PAGES = 2000
 """The windows of one pass at most; the next pass goes on after the last window (module docstring, "Bounded")."""
+BOOK_MAX = 200
+"""The bookings one pass tries at most (module docstring, "Booking"); the rest wait for the next pass."""
 LOCK_KEY = 1316_0008
 """The session advisory lock of a pass (`pg_try_advisory_lock`): one hub process walks at a time."""
 SAME, HUB_AHEAD, BOOKED_ENDED, DIFFERS, TIME = "same", "hub_ahead", "booked_ended", "differs", "time"
@@ -94,6 +137,9 @@ KINDS = (SAME, HUB_AHEAD, BOOKED_ENDED, DIFFERS, TIME)
 """The kinds of a comparison (module docstring, "The kinds"); the check of `kind` in both tables."""
 CLOSED, READER = "closed", "reader"
 """Why a link left coverage (`left_reason`, module docstring "Leaving coverage")."""
+UNOPENED = "unopened"
+"""The reason of a device's report that it cannot open the link (`hub.pr_link_watch.reason`; module docstring,
+"Booking", `unwatched`)."""
 Key = tuple[UUID, int, str]
 START: Key = (UUID(int=0), -(2**31), "")
 """The cursor before the first watch row: no row has a smaller primary key (`epoch` is an `integer`)."""
@@ -114,7 +160,7 @@ _ROWS = (
     f"SELECT w.wg_id, w.epoch, w.tag, {WATCHING_TASK}, {WATCHED_OPEN}, cp.state, cp.merged_at, cp.closed_at,"
     " cp.changed_at, l.outcome, l.outcome_at, l.outcome_seen_at, c.task_id, c.kind, c.covered, c.left_reason,"
     " c.hub_outcome, c.hub_at, c.booked_outcome, c.booked_at, c.booked_seen_at, c.hub_changed_at, c.hub_since,"
-    " c.kind_since, c.changed_at"
+    f" c.kind_since, c.changed_at, t.state <> 'closed', w.state, {END_COLUMNS}, w.reason, w.polled_at"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) AS k(wg_id, epoch, tag)"
     " JOIN hub.pr_link_watch w ON w.wg_id = k.wg_id AND w.epoch = k.epoch AND w.tag = k.tag"
     " JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag AND l.session_id IS NOT NULL"
@@ -123,7 +169,10 @@ _ROWS = (
 )
 """The rows of a window's links a session made (module docstring, "Covered"): the watching task, whether the link is
 watched for an open task, the reader's row when it is served (`cp.state` NULL otherwise), the booked outcome and the
-link's kept comparison (`c.covered` NULL without one)."""
+link's kept comparison (`c.covered` NULL without one), whether the link's own task is open, the state the link's
+watch row shows, the reader's `END_COLUMNS`, of which the last is how current its row is, and the reason and time of
+the watch row's newest report (the booking's conditions, module docstring "Booking" and "Current"); all of rows the
+statement joins already."""
 _COLUMNS = (
     "wg_id, epoch, tag, task_id, kind, covered, left_reason, hub_outcome, hub_at, booked_outcome, booked_at,"
     " booked_seen_at, hub_changed_at, hub_since, kind_since, changed_at"
@@ -190,6 +239,19 @@ class Seen:
     booked: Outcome
     booked_seen_at: datetime | None
     prior: Prior | None
+    own_open: bool = True
+    """The link's own task is open (an adopted link's own task may be closed while its watching task is open)."""
+    watched: str | None = None
+    """The state the link's watch row shows (`hub.pr_link_watch.state`, the device's last report; module docstring,
+    "Booking"), None before its first report."""
+    as_of: datetime | None = None
+    """How current the reader's row is (the last of `END_COLUMNS`; module docstring, "Current"), None while it is not
+    served."""
+    watch_reason: str | None = None
+    """The reason of the watch row's newest report (`hub.pr_link_watch.reason`; `UNOPENED`: the device the assignment
+    names cannot open the link; module docstring, "Booking"), None without one."""
+    polled_at: datetime | None = None
+    """The time of the watch row's newest report at all (`hub.pr_link_watch.polled_at`), None without one."""
 
 
 @dataclass(frozen=True)
@@ -218,6 +280,11 @@ class Decision:
 
     kind: str | None
     row: Row | None
+    book: tuple[Key, Outcome] | None = None
+    """The link and the hub's outcome to book while the switch `pr_outcomes_book` is on: a covered link of an open task
+    whose outcome the hub may book (`bookable`, module docstring "Booking"); None otherwise."""
+    over: Outcome | None = None
+    """The booked outcome the booking was decided over (module docstring, "Current"), with `book`."""
 
 
 NOTHING = Decision(None, None)
@@ -249,6 +316,44 @@ def kind_of(hub: Outcome, booked: Outcome) -> str:
     return SAME if same_second else TIME
 
 
+def bookable(hub: Outcome, booked: Outcome) -> bool:
+    """The hub books its outcome over the booked one (module docstring, "Booking"): they differ, the hub's end has
+    GitHub's time (a reader row without it books nothing), and the booked one is no merge the hub does not show - a
+    merge is final at GitHub, so a reader that shows it otherwise is behind."""
+    if kind_of(hub, booked) == SAME or (hub[0] is not None and hub[1] is None):
+        return False
+    return booked[0] != "merged" or hub[0] == "merged"
+
+
+def seen_end(item: Seen, hub: Outcome, now: datetime) -> bool:
+    """Whether the hub may book the end `hub` (module docstring, "Booking"): always for a reopen and for a new time of
+    the booked outcome, else once the device's last report named that end or no device's watch can report it
+    (`unwatched`)."""
+    return hub[0] is None or hub[0] == item.booked[0] or item.watched == hub[0] or unwatched(item, now)
+
+
+def unwatched(item: Seen, now: datetime) -> bool:
+    """No device's watch can report the link's end (module docstring, "Booking"): the device the assignment names
+    reported last that it cannot open the link (`UNOPENED`), or the newest report is more than `BOUND_S` old at `now`; a
+    missing time of the newest report waits."""
+    stale = item.polled_at is not None and (now - item.polled_at).total_seconds() > BOUND_S
+    return item.watch_reason == UNOPENED or stale
+
+
+def current(item: Seen, now: datetime) -> bool:
+    """Whether the reader's row is current enough to book over the booked outcome (module docstring, "Current"): at most
+    `FRESH_S` old at `now` and not older than the booked outcome - a booked end's `booked_seen_at`, a booked open
+    state's `Prior.changed_at` while the comparison keeps that state (another kept state: nothing is booked; no kept
+    comparison: no bound)."""
+    as_of = item.as_of
+    if as_of is None or (now - as_of).total_seconds() > FRESH_S:
+        return False
+    if item.booked[0] is not None:
+        return item.booked_seen_at is None or as_of >= item.booked_seen_at
+    prior = item.prior
+    return prior is None or (prior.booked == item.booked and as_of >= prior.changed_at)
+
+
 def seen(row: Sequence[Any]) -> Seen:
     """A row of `_ROWS`."""
     prior = None
@@ -277,6 +382,11 @@ def seen(row: Sequence[Any]) -> Seen:
         (row[9], row[10]),
         row[11],
         prior,
+        bool(row[25]),
+        None if row[26] is None else str(row[26]),
+        row[29],
+        None if row[30] is None else str(row[30]),
+        row[31],
     )
 
 
@@ -317,8 +427,12 @@ def decide(item: Seen, now: datetime) -> Decision:
     kind = kind_of(hub, item.booked)
     left = None if covered else CLOSED
     values = (item.task_id, kind, covered, left, hub, item.booked, item.booked_seen_at)
+    book: tuple[Key, Outcome] | None = None
+    over: Outcome | None = None
+    if covered and item.own_open and bookable(hub, item.booked) and seen_end(item, hub, now) and current(item, now):
+        book, over = (item.key, hub), item.booked
     if prior is None:
-        return Decision(kind, Row(item.key, *values, item.changed_at, now, now, now, True))
+        return Decision(kind, Row(item.key, *values, item.changed_at, now, now, now, True), book, over)
     same_hub = prior.hub == hub
     before = (
         prior.task_id,
@@ -330,7 +444,7 @@ def decide(item: Seen, now: datetime) -> Decision:
         prior.booked_seen_at,
     )
     if before == values:
-        return Decision(kind, None)
+        return Decision(kind, None, book, over)
     row = Row(
         item.key,
         *values,
@@ -340,7 +454,7 @@ def decide(item: Seen, now: datetime) -> Decision:
         now,
         prior.kind != kind,
     )
-    return Decision(kind, row)
+    return Decision(kind, row, book, over)
 
 
 def window_keys(connection: Connection, cursor: Key) -> list[Key]:
@@ -394,21 +508,42 @@ class Pass:
     compared: int = 0
     written: int = 0
     left: int = 0
+    booked: int = 0
     cut: bool = True
     kinds: Counter[str] = field(default_factory=Counter)
+    tried: int = 0
+    """The bookings tried (`BOOK_MAX`), booked or not."""
 
     def line(self) -> str:
         figures = " ".join(f"{kind}={self.kinds[kind]}" for kind in KINDS)
         return (
             f"{JOB} walked={self.walked} compared={self.compared} written={self.written} left={self.left}"
-            f" cut={int(self.cut)} {figures}"
+            f" booked={self.booked} cut={int(self.cut)} {figures}"
         )
 
 
-def walk(connection: Connection, cursor: Key, started: datetime, now: datetime) -> tuple[Pass, Key]:
+def _book(connection: Connection, decisions: Sequence[Decision], now: datetime, done: Pass) -> None:
+    """Book the hub's outcome of each decision that asks for it (module docstring, "Booking"), each in a transaction
+    of its own whose effects are sent after its commit, until the pass tried `BOOK_MAX`."""
+    from agent_hub.tasks import hub_booking  # noqa: PLC0415 - the booking imports this module
+
+    for decision in decisions:
+        if decision.book is None or done.tried >= BOOK_MAX:
+            continue
+        done.tried += 1
+        effects = Effects()
+        with connection.transaction():
+            booked = hub_booking.book(connection, *decision.book, now, effects, over=decision.over)
+        effects.flush()
+        done.booked += booked
+
+
+def walk(
+    connection: Connection, cursor: Key, started: datetime, now: datetime, *, booking: bool = False
+) -> tuple[Pass, Key]:
     """The windows of one pass from `cursor` of the cycle that began at `started`, each in a transaction of its own;
-    the window that reaches the last watch row records the complete cycle (`_CYCLE`). The pass and where the next one
-    goes on."""
+    the window that reaches the last watch row records the complete cycle (`_CYCLE`); while `booking`, the bookings of
+    each window follow its commit (`_book`). The pass and where the next one goes on."""
     done = Pass()
     for _ in range(MAX_PAGES):
         with connection.transaction():
@@ -424,6 +559,8 @@ def walk(connection: Connection, cursor: Key, started: datetime, now: datetime) 
         done.written += len(rows)
         done.left += sum(not row.covered for row in rows)
         done.kinds.update(compared)
+        if booking:
+            _book(connection, decisions, now, done)
         if len(keys) < PAGE:
             done.cut = False
             return done, START
@@ -432,9 +569,12 @@ def walk(connection: Connection, cursor: Key, started: datetime, now: datetime) 
 
 
 def sweep(context: Any) -> Pass | None:
-    """One pass of the job `contexts.pr_outcomes_compare` (module docstring), logged; None while the switch is off or
-    another hub process walks (then logged as skipped, with no write)."""
-    if not context.config.features.enabled(PR_OUTCOMES_COMPARE):
+    """One pass of the job `contexts.pr_outcomes_compare` (module docstring), logged; None while both switches are off
+    (`pr_outcomes_book` alone runs the pass, "Booking") or another hub process walks (then logged as skipped, with no
+    write)."""
+    switches = context.config.features
+    booking = switches.enabled(PR_OUTCOMES_BOOK)
+    if not booking and not switches.enabled(PR_OUTCOMES_COMPARE):
         return None
     now = context.clock()
     with context.pool.connection() as connection:
@@ -447,7 +587,7 @@ def sweep(context: Any) -> Pass | None:
             cursor, started = CURSORS.get(id(context.pool), (START, now))
             if cursor == START:
                 started = now  # a new cycle begins with this pass
-            done, cursor = walk(connection, cursor, started, now)
+            done, cursor = walk(connection, cursor, started, now, booking=booking)
             CURSORS[id(context.pool)] = (cursor, started)
         finally:
             with connection.transaction():

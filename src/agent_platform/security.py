@@ -125,8 +125,8 @@ def passkey_list(account: Account) -> dict[str, Any]:
     return {"passkeys": passkeys, "recovery_code": recovery_code_exists(account)}
 
 
-RELEASE_KEYS_REQUIRED = 2
-"""The approval keys a release needs: two distinct ones (ADR-1821)."""
+RELEASE_KEYS_REQUIRED = 1
+"""The approval keys a release needs: one (ADR-1821)."""
 APPROVAL_KEYS_MAX = 20
 SK_ECDSA = b"sk-ecdsa-sha2-nistp256@openssh.com"
 NS_PRD = "dfx-deploy-prd"
@@ -162,8 +162,8 @@ def _approval_key(item: object, rp_id: str) -> dict[str, Any]:
 
 def release_keys(account: Account) -> dict[str, Any]:
     """`release keys`: the user's registered approval keys of the one-step release (ADR-1821), each with its public
-    fingerprint and allowed-signers line for the operators, and how many distinct keys count towards the two a release
-    needs. Registering a key needs the person's authenticator (the web client's two steps); registered is not
+    fingerprint and allowed-signers line for the operators, and how many distinct keys count towards the number a
+    release needs. Registering a key needs the person's authenticator (the web client's key step); registered is not
     allowlisted: an operator adds the line on the target by hand."""
     body = account.call("GET", "/v1/me/approval-passkeys")
     if not isinstance(body, dict) or set(body) != {"rp_id", "approval_passkeys"}:

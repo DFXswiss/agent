@@ -26,12 +26,35 @@ instead of the comments. The hub decides; the device applies the answer (KONZEPT
 A device that cannot read this answer, or reads one outside the contract, while the records decide holds what waits
 for the review (fail closed, `agent_runner.github.review_records`): no failed read counts as a clean review.
 
-**Statements** (ADR-1191): the device's view (`_device_work`), and nothing else while the switch is off; else the
-repository by the key `core_repo_listed_name`, the pull request by the key `core_pull_repo_id_number_key` or, without
-a number, at most `SAME_HEAD` rows of the index `core_pull_head_sha`, the review rows of the head
-(`store.HEAD_REVIEWS`: at most two rows by the unique indexes `pull_record_review` and `core_review_record`), and only
-for a Review 2 of another model than the policy's the fallback of the pull request (`store.fallback_of`, one statement
-of the index `core_pull_task_pull`). Nothing is written, no GitHub request is made.
+**Outside the core list** (docs/platform/pull-request-records.md, step "All other repositories"; switch
+`pull_records_all_repositories`, acting with `pull_records`, `agent_hub.records.outside.on`): while that switch is on
+as well, a repository that is no listed coordinated core repository answers from the rows of `hub.pull_record_pull`
+of the asking task's organization only. The route names no task, so that organization is known only for a device of
+exactly one organization (`_asking_org`: every session of the device runs in a workgroup of it); a device of several
+answers `not_core`, so no row of another organization decides for the asking task. An organization that lists the
+repository, also for the overview only, keeps its comments: `not_core`, and none of its rows is read. With `number`,
+the row of that pull request; without it, the rows whose head is `head`. No row is `not_core`, as before: the comments
+decide for such a pull request - also, read without a number, for a head that is no current head of a row, so a pull
+request of the repository without a row keeps the comment procedure. One row answers `records` true with `pull` its
+number and head, and `review1` and `review2` from the review records of exactly the row's head (`hub.pull_record`),
+null at another head; two rows (two pull requests at one head, read without a number) answer `pull` null. A run
+names `at` (the time of the record), `defects` (its merge blockers), `model` (of a Review 2 whose lanes name one
+alike, else null), `counts` true (the hub keeps no base of such a pull request, so no approval policy names a model
+for it, as `store.counted_review` counts a run without one) and `clean` (no merge blocker). So the hold of the full
+suite and the facts of the label `ci` follow the Review 1 record there as they follow it in a core repository. With
+that switch off the answer stays `not_core`, and nothing more is read.
+
+**Statements** (ADR-1191): the device's view in one statement (`contexts.routes._device_read`), and nothing else while
+the switch is off; else one statement of the facts (`BY_NUMBER`, or `BY_HEAD` without a number): the repository by the
+key `core_repo_listed_name`, the pull request by the key `core_pull_repo_id_number_key` or, without a number, at most
+`SAME_HEAD` rows of the index `core_pull_head_sha`, and the review rows of the head (`store.HEAD_REVIEWS` in the same
+words: at most two rows by the unique indexes `pull_record_review` and `core_review_record`); only for a Review 2 of
+another model than the policy's the fallback of the pull request (`store.fallback_of`, one statement of the index
+`core_pull_task_pull`). Each statement stands on its own (no transaction): the facts are one snapshot of one
+statement. Outside the core list, for a device of one organization, the statements of `agent_hub.records.outside`:
+`LISTED` (key `core_repo_listed_name`), `BY_NUMBER` (key `pull_record_pull_key`) or
+`BY_HEAD` (one range of `pull_record_pull_head`, at most `SAME_HEAD` rows), and `REVIEWS` (unique index
+`pull_record_outside_review`). Nothing is written, no GitHub request is made.
 """
 
 from __future__ import annotations
@@ -47,6 +70,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.features import RECORDS_DECIDE
 from agent_hub.pulls import a38_reviews, store
+from agent_hub.records import outside
 
 Connection = psycopg.Connection[Any]
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -54,26 +78,40 @@ SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 SAME_HEAD = 2
 """Pull requests read for a head named without a number: exactly one counts, so two say that it is not one."""
 REASONS = ("switch", "not_core")
-_REPO = (
-    "SELECT id, full_name FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL"
-    " AND coordinated"
+_FACTS = (
+    "SELECT r.id, r.full_name, p.number, p.head_sha, p.base, v.run, v.head_sha, v.result, v.defects, v.model, v.at"
+    " FROM hub.core_repo r {pull}"
+    f" LEFT JOIN LATERAL ({store.HEAD_REVIEWS_OF_ROW}) v ON true"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(name)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""The listed coordinated core repository of the organization by its name in lower case (`core_repo_listed_name`)."""
-_BY_NUMBER = "SELECT number, head_sha, base FROM hub.core_pull WHERE repo_id = %s AND number = %s"
-"""The pull request by its key (`core_pull_repo_id_number_key`)."""
-_BY_HEAD = "SELECT number, head_sha, base FROM hub.core_pull WHERE head_sha = %s AND repo_id = %s LIMIT %s"
-"""The pull requests whose current head is the head (`core_pull_head_sha`), at most `SAME_HEAD`."""
+BY_NUMBER = _FACTS.format(pull="LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s")
+"""The facts of the pull request named by its number, in one statement (ADR-1191): the listed coordinated core
+repository of the organization by its name in lower case (`core_repo_listed_name`), the pull request by its key
+(`core_pull_repo_id_number_key`) and the review rows of the review records of the head (`store.HEAD_REVIEWS` in the same
+words: at most two rows, by the unique indexes `pull_record_review` and `core_review_record`). One row with a null pull
+request when the hub keeps none, no row when the repository is no listed coordinated core repository."""
+BY_HEAD = _FACTS.format(
+    pull="LEFT JOIN LATERAL (SELECT q.number, q.head_sha, q.base FROM hub.core_pull q WHERE q.head_sha = %(head)s"
+    " AND q.repo_id = r.id LIMIT %(same)s) p ON true"
+)
+"""`BY_NUMBER` for the pull requests whose current head is the head (`core_pull_head_sha`), at most `SAME_HEAD`, each
+with its review rows of that head."""
 
 
-def _pull_of(connection: Connection, repo_id: UUID, head: str, number: int | None) -> tuple[int, str, str] | None:
-    """`(number, current head, base)` of the pull request the answer is for (module docstring), None without one."""
-    if number is not None:
-        row = connection.execute(_BY_NUMBER, (repo_id, number)).fetchone()
-        return None if row is None else (int(row[0]), str(row[1]), str(row[2]))
-    rows = connection.execute(_BY_HEAD, (head, repo_id, SAME_HEAD)).fetchall()
-    if len(rows) != 1:
-        return None
-    return int(rows[0][0]), str(rows[0][1]), str(rows[0][2])
+def _facts(connection: Connection, core_org: str, name: str, asked: tuple[str, int | None]) -> list[Any] | None:
+    """The rows of `BY_NUMBER` or `BY_HEAD` for `asked` (`head`, number or None); None when the repository is no
+    listed coordinated core repository of the organization."""
+    head, number = asked
+    values = {"org": core_org, "name": name, "head": head, "number": number, "same": SAME_HEAD}
+    rows = connection.execute(BY_HEAD if number is None else BY_NUMBER, values).fetchall()
+    return rows or None
+
+
+def _pull_of(rows: Sequence[Any]) -> tuple[int, str, str] | None:
+    """`(number, current head, base)` of the pull request the answer is for (module docstring) from the rows of
+    `_facts`: the one pull request they name, None for none or two (two that share the head, read without a number)."""
+    pulls = {(int(row[2]), str(row[3]), str(row[4])) for row in rows if row[2] is not None}
+    return next(iter(pulls)) if len(pulls) == 1 else None
 
 
 def _counts(connection: Connection, repo: tuple[UUID, str], pull: tuple[int, str, str], row: Sequence[Any]) -> bool:
@@ -100,6 +138,61 @@ def _run(row: Sequence[Any], *, counts: bool) -> dict[str, Any]:
     }
 
 
+def _asking_org(view: DeviceView) -> UUID | None:
+    """The organization of the asking task: the one organization of the device's workgroups (every session of the
+    device runs in one of them); None for a device of several, whose asking task the route cannot tell apart, so the
+    comments decide (module docstring)."""
+    orgs = [item.org_id for item in view.orgs if item.wgs]
+    return UUID(orgs[0]) if len(orgs) == 1 else None
+
+
+def _outside_rows(connection: Connection, org: UUID, name: str, asked: tuple[str, int | None]) -> list[Any] | None:
+    """`(id, number, head)` of the rows of the organization `org` the answer outside the core list is for, at most
+    `SAME_HEAD` (module docstring); `asked` is `(head, number or None)`. None: the comments decide - the organization
+    lists the repository (`outside.LISTED`, also for the overview only), or no row is the asked pull request or has
+    the asked head."""
+    head, number = asked
+    if outside.listed(connection, org, name) is not None:
+        return None
+    if number is None:
+        rows = connection.execute(outside.BY_HEAD, (org, name, head, SAME_HEAD)).fetchall()
+    else:
+        rows = connection.execute(outside.BY_NUMBER, (org, name, number)).fetchall()
+    return rows or None
+
+
+def _outside_run(run: int, blockers: int, models: Sequence[str], at: Any) -> dict[str, Any]:
+    """One run of the answer outside the core list (module docstring) from its review record (`outside.REVIEWS`)."""
+    named = set(models)
+    return {
+        "at": format_time(at),
+        "defects": int(blockers),
+        "model": next(iter(named)) if run == 2 and len(named) == 1 else None,
+        "counts": True,
+        "clean": int(blockers) == 0,
+    }
+
+
+def _outside(connection: Connection, view: DeviceView, asked: tuple[str, str, int | None]) -> dict[str, Any]:
+    """The answer for a repository that is no listed coordinated core repository while the hub keeps the pull requests
+    outside the core list (module docstring, "Outside the core list")."""
+    full_name, head, number = asked
+    org = _asking_org(view)
+    rows = None if org is None else _outside_rows(connection, org, full_name.lower(), (head, number))
+    if rows is None:
+        return {"records": False, "reason": "not_core"}
+    answer: dict[str, Any] = {"records": True, "head_sha": head, "pull": None, "review1": None, "review2": None}
+    if len(rows) != 1:
+        return answer
+    pull_id, found, current = rows[0]
+    answer["pull"] = {"number": int(found), "head_sha": str(current)}
+    if current != head:
+        return answer
+    for run, blockers, models, at in connection.execute(outside.REVIEWS, (pull_id, head)).fetchall():
+        answer[f"review{int(run)}"] = _outside_run(int(run), blockers, models, at)
+    return answer
+
+
 def device_reviews(
     connection: Connection,
     view: DeviceView,
@@ -114,18 +207,21 @@ def device_reviews(
     if not switches.enabled(RECORDS_DECIDE):
         return {"records": False, "reason": "switch"}
     org = None if core_org is None else view.org(core_org)
-    found = None
-    if org is not None and org.wgs:
-        found = connection.execute(_REPO, (core_org, full_name.lower())).fetchone()
-    if found is None:
-        return {"records": False, "reason": "not_core"}
-    repo = (found[0], str(found[1]))
-    pull = _pull_of(connection, repo[0], head, number)
+    rows = None
+    if core_org is not None and org is not None and org.wgs:
+        rows = _facts(connection, core_org, full_name.lower(), (head, number))
+    if rows is None:
+        return _outside(connection, view, asked) if outside.on(switches) else {"records": False, "reason": "not_core"}
+    repo = (rows[0][0], str(rows[0][1]))
+    pull = _pull_of(rows)
     answer: dict[str, Any] = {"records": True, "head_sha": head, "pull": None, "review1": None, "review2": None}
     if pull is None:
         return answer
     answer["pull"] = {"number": pull[0], "head_sha": pull[1]}
-    for row in connection.execute(store.HEAD_REVIEWS, (repo[0], pull[0], head)).fetchall():
+    for found in rows:
+        if found[5] is None:  # the pull request has no review record of the head
+            continue
+        row = found[5:11]
         run = int(row[0])
         answer[f"review{run}"] = _run(row, counts=run == 1 or _counts(connection, repo, pull, row))
     return answer

@@ -35,10 +35,12 @@ the base of an image `image build` retired (`WorkVms._delete_orphans`, HOT-60).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -51,10 +53,16 @@ from typing import Any
 
 from agent_runner import admission, bulkio, spawner, vm_size
 from agent_runner.billing import state as billing_state
+from agent_runner.crypto.encoding import parse_time
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import is_uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.github import review_records
+from agent_runner.github.app_form import TIME_RE
 from agent_runner.metrics.device import lima_home
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.queries.analysis_api import ENTITY_ID_RES
+from agent_runner.relay.grants import TOKEN_RE
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.moving import moves_of
 from agent_runner.sessions.records import LocalSession
@@ -67,12 +75,14 @@ from agent_runner.vm.capacity import (
     Usage,
     allocated_bytes,
     compute,
+    host_reserve_mib,
     measured_used_mib,
     physical_memory_mib,
+    vm_footprint_mib,
 )
 from agent_runner.vm.lima import LimaError, blocking
 from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
-from agent_runner.workvm import accounts, firewall, image, lifetime, records, test_rule, volume, work_cap
+from agent_runner.workvm import accounts, firewall, image, lifetime, records, resultfiles, test_rule, volume, work_cap
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
@@ -82,6 +92,7 @@ from agent_runner.workvm.manager import (
     NO_ANSWER,
     VOLUME_POLL,
     Deps,
+    GuestGrant,
     GuestState,
     Identity,
     Settings,
@@ -140,6 +151,13 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
         placed=_placed_source,
         served=_placed_served,
         cancel_placement=_placement_cancel(context),
+        files=resultfiles.Kept(
+            directory=resultfiles.directory(context.config.tmp_dir),
+            db=deps.db,
+            now=deps.now,
+            log=deps.log,
+            policy=deps.run_files,
+        ),
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
     return runs
@@ -213,6 +231,23 @@ OWN_ASK_FORM = range(1, 3601)
 """The values the contract allows for `own_ask_max_s` of `GET /v1/device/guest-links` (its `minimum` and `maximum`,
 `contracts/api/device-guest-links.response.json`): the form of the hub's figure, which `own_ask_of` checks; it decides
 nothing, the figure itself is the hub's."""
+GUEST_STATES = frozenset({"live", "pending", "silent"})
+"""The states of a guest link the contract allows in an entry of `GET /v1/device/guest-links` (its `state` enum,
+`contracts/api/device-guest-links.response.json`, which the hub's `store.LinkState.state` answers): the device's copy of
+the contract's form, tied to the contract by `tests/platform/runner/workvm/test_guest_hub_link.py`; the hub decides
+which state a link has."""
+GUEST_ENTRY_FIELDS = frozenset({"vm_id", "link", "state", "enrolled"})
+"""The fields of an entry of `GET /v1/device/guest-links`: all required, no other (the contract closes the object)."""
+GUEST_LINKS_MAX = 128
+"""The entries of `links` the contract allows in one answer (its `maxItems`, the hub's `store.LINKS_MAX`)."""
+GUEST_VM_ID = ENTITY_ID_RES["workvm"]
+"""The form of a work VM's ID (`contracts/common.json#/$defs/workvm_id`), matched whole: the analysis reads' form."""
+GUEST_GRANT_FIELDS = frozenset({"link", "code", "expires_at", "hub"})
+"""The fields of an answer of `POST /v1/device/guest-links`: all required, no other (the contract closes the object)."""
+GUEST_HUB = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
+"""The form of the hub's origin of the answer (its `pattern`, matched whole; `GUEST_HUB_LENGTH` its `maxLength`)."""
+GUEST_HUB_LENGTH = 256
+"""The most characters of the hub's origin the contract allows (`maxLength`)."""
 IMPOSSIBLE = "impossible"
 """The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
 IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
@@ -256,15 +291,68 @@ def own_ask_fault(answer: Mapping[str, Any]) -> str | None:
 
 
 def guest_entry_valid(item: object) -> bool:
-    """Whether one entry of the `links` of `GET /v1/device/guest-links` has the form its contract requires
-    (`contracts/api/device-guest-links.response.json`): an object with the text `vm_id` and `state` and the boolean
-    `enrolled`. The route is new with ML-06, so no hub answers without `enrolled`."""
+    """Whether one entry of the `links` of `GET /v1/device/guest-links` has exactly the form its contract requires
+    (`contracts/api/device-guest-links.response.json`, Review 2 of #2235 at 94bde651): an object of exactly the fields
+    `GUEST_ENTRY_FIELDS` (the contract closes it), a work VM ID (`wvm-<8 hex>`), a UUIDv7 `link`, a `state` of
+    `GUEST_STATES` and the boolean `enrolled`. The route is new with ML-06, so no hub answers another form. A `live`
+    entry whose VM did not sign in (`enrolled` false) is no answer of the hub either, which reads `live` only from the
+    reports of a signed-in guest (`agent_hub.guestlink.store.LinkState.state`): its VM would be spared its ask and need
+    a code at once, so such an entry fails the read like any other (Review 2 of #2336 at 245e78c6)."""
     return (
         isinstance(item, dict)
-        and isinstance(item.get("vm_id"), str)
-        and isinstance(item.get("state"), str)
-        and isinstance(item.get("enrolled"), bool)
+        and set(item) == GUEST_ENTRY_FIELDS
+        and isinstance(item["vm_id"], str)
+        and GUEST_VM_ID.fullmatch(item["vm_id"]) is not None
+        and is_uuid7(item["link"])
+        and isinstance(item["state"], str)
+        and item["state"] in GUEST_STATES
+        and isinstance(item["enrolled"], bool)
+        and (item["enrolled"] is True or item["state"] != "live")
     )
+
+
+def guest_grant_valid(answer: object) -> bool:
+    """Whether an answer of `POST /v1/device/guest-links` has exactly the form its contract requires
+    (`contracts/api/device-guest-link.response.json`, Review 2 of #2235 at 94bde651): the fields `GUEST_GRANT_FIELDS`
+    and no other, a UUIDv7 `link`, the code as b64u of 32 bytes, the time `expires_at` and the hub's origin. Any other
+    answer raises in `HubLink.guest_link`, so no VM is handed a code or an address outside the contract."""
+    return (
+        isinstance(answer, Mapping)
+        and set(answer) == GUEST_GRANT_FIELDS
+        and is_uuid7(answer["link"])
+        and all(isinstance(answer[name], str) for name in ("code", "expires_at", "hub"))
+        and TOKEN_RE.fullmatch(answer["code"]) is not None  # b64u of 32 bytes, `common.json#/$defs/b64u_32`
+        and TIME_RE.fullmatch(answer["expires_at"]) is not None
+        and len(answer["hub"]) <= GUEST_HUB_LENGTH
+        and GUEST_HUB.fullmatch(answer["hub"]) is not None
+    )
+
+
+def guest_grant_expiry(answer: object) -> datetime | None:
+    """The end of the code's lifetime an answer of `POST /v1/device/guest-links` names (`expires_at`, UTC), when the
+    whole answer has its contract's form (`guest_grant_valid`) and the time is a real one; None otherwise, so the caller
+    hands no code (Review 1 of #2336 at aa314625: the device keeps the hub's lifetime of a code it handed and chooses
+    none of its own). The time is read by the protocol's one reader of that form (`crypto.encoding.parse_time`, the
+    inverse of `format_time`); its refusal is this answer's None (Review 2 of #2336 at 245e78c6)."""
+    if not isinstance(answer, Mapping) or not guest_grant_valid(answer):
+        return None
+    try:
+        return parse_time(answer["expires_at"])
+    except CryptoError:  # the form of a time, but no date of the calendar (`2026-02-31`)
+        return None
+
+
+def guest_links_of(answer: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """The `links` of an answer of `GET /v1/device/guest-links` when the list and every entry have the contract's form
+    (a list of at most `GUEST_LINKS_MAX` entries, each `guest_entry_valid`, and one entry per work VM, as the hub names
+    one link per VM: 03-api.md section 6.1); None for any other form, so two entries of one VM - the hub's decisions
+    contradicting each other - are never resolved here by keeping one (Review 2 of #2336 at 5bf70206)."""
+    links = answer.get("links")
+    if not isinstance(links, list) or len(links) > GUEST_LINKS_MAX:
+        return None
+    if not all(guest_entry_valid(item) for item in links):
+        return None
+    return links if len({item["vm_id"] for item in links}) == len(links) else None
 
 
 class HubLink:
@@ -319,18 +407,23 @@ class HubLink:
             )
         return state
 
-    async def guest_link(self, vm: WorkVm) -> bytes | None:
-        """The hub's link of the work VM's guest (ML-06, `POST /v1/device/guest-links`) as the stdin of
-        `jobs.link_argv`: the single-use code and the hub's address, kept nowhere else. None while the hub has no such
-        route (`404`: the switch `guest_hub_link` is off, or an older hub); any other refusal or failure raises, and the
-        caller logs it (`WorkVms._guest_link`)."""
+    async def guest_link(self, vm: WorkVm) -> GuestGrant | None:
+        """The hub's link of the work VM's guest (ML-06, `POST /v1/device/guest-links`): the stdin of `jobs.link_argv`
+        - the single-use code and the hub's address, kept nowhere else - and the end of the code's lifetime the hub
+        named (`expires_at`, `GuestGrant`). None while the hub has no such route (`404`: the switch `guest_hub_link` is
+        off, or an older hub); any other refusal or failure raises, and the caller logs it (`WorkVms._guest_link`), also
+        an answer without a valid `expires_at`: the device then hands no code rather than choose a lifetime itself."""
         try:
             found = await self.post(GUEST_LINKS, {"vm_kind": "work", "vm_id": vm.id})
         except HubRefusal as exc:
             if exc.status == 404:
                 return None
             raise
-        return json.dumps({"hub": found["hub"], "code": found["code"]}, separators=(",", ":")).encode("ascii")
+        expires = guest_grant_expiry(found)
+        if expires is None:  # never hand a VM a code or an address outside the contract
+            raise HubTransportError("guest_link_invalid")
+        stdin = json.dumps({"hub": found["hub"], "code": found["code"]}, separators=(",", ":")).encode("ascii")
+        return GuestGrant(stdin=stdin, expires_at=expires)
 
     async def guest_end(self, vm: WorkVm) -> None:
         """The device deleted `vm`: the hub ends its guest links (ML-06, `POST /v1/device/guest-links/end`). A hub
@@ -346,7 +439,8 @@ class HubLink:
         """The hub's state of the device's guest links per work VM ID (ML-06, `GET /v1/device/guest-links`): the state,
         whether the VM's guest signed in, and the answer's `own_ask_max_s` (`own_ask_of`); empty while the hub has no
         such route (`404`). The hub decides the state and the bound; this only reads them. An answer whose `links` is
-        no list or holds an entry outside its form (`guest_entry_valid`) raises, so the caller logs the read as failed
+        no list, holds an entry outside its form (`guest_entry_valid`) or names one VM twice raises (`guest_links_of`),
+        so the caller logs the read as failed
         (`guest_states_unread`) and asks for no link in that pass, never leaving a VM out silently."""
         try:
             answer = await self._env().hub.request("GET", GUEST_LINKS)
@@ -354,8 +448,8 @@ class HubLink:
             if exc.status == 404:
                 return {}
             raise
-        links = answer.get("links")
-        if not isinstance(links, list) or not all(guest_entry_valid(item) for item in links):
+        links = guest_links_of(answer)
+        if links is None:
             raise HubTransportError("guest_links_invalid")
         own_ask, fault = own_ask_of(answer), own_ask_fault(answer)
         return {
@@ -523,7 +617,7 @@ def boundary_status(
     problem = firewall.state_problem(watcher_state())
     if problem is None:
         return status
-    return firewall.Status((problem, *status.problems), status.egress, status.table_missing)
+    return dataclasses.replace(status, problems=(problem, *status.problems))
 
 
 class Boundary:
@@ -534,7 +628,10 @@ class Boundary:
     loaded without the watcher). While only the watcher is missing the check is repeated after `WATCHER_RECHECK`.
     When it stops holding the alarm goes up once: log line `runner.alert workvm_boundary problems=<codes>` and `alert`
     (`BoundaryAlarm`: audit row); `runner.workvm boundary_restored` when it is `ok` again. `problems` keeps the codes of
-    the last check (`unreadable`: no status could be read)."""
+    the last check (`unreadable`: no status could be read). With `anchor_mismatch` the line also names what deviates,
+    `missing=<count>*<kind>,…` and `additional=…` (`-`: none; `firewall.Status`), without addresses, accounts or
+    interface numbers. A listing of the rules cut off by a load of the filter is no failure: `firewall.check` reads it
+    again before it answers."""
 
     def __init__(
         self,
@@ -556,6 +653,8 @@ class Boundary:
         self.ok = False
         self.internet = False
         self.problems: tuple[str, ...] = ()
+        self.deviation = ""
+        """What deviates with `anchor_mismatch`, as the alarm's log line names it."""
         self.alerted = False
         self.held = False
         self.down_since: float | None = None
@@ -580,6 +679,12 @@ class Boundary:
             return
         status = await asyncio.to_thread(boundary_status, self.slots, self.run, self.watcher_state, self.uids)
         self.problems = ("unreadable",) if status is None else status.problems
+        self.deviation = ""
+        if status is not None and "anchor_mismatch" in status.problems:
+            missing, additional = (
+                ",".join(kinds) or "-" for kinds in (status.anchor_missing, status.anchor_additional)
+            )
+            self.deviation = f" missing={missing} additional={additional}"
         self.ok, self.internet = not self.problems, status is not None and status.internet
         self.checked_at = now = time.monotonic()
         if self.problems == ("watcher_down",):
@@ -592,7 +697,7 @@ class Boundary:
     async def _alarm(self) -> None:
         if not self.held and not self.alerted:
             self.alerted = True
-            self.log(f"runner.alert {BOUNDARY_ALERT} problems={','.join(self.problems)}")
+            self.log(f"runner.alert {BOUNDARY_ALERT} problems={','.join(self.problems)}{self.deviation}")
             try:
                 await self.alert(self.problems)
             except Exception as error:  # the alarm is best effort; the log line above keeps it
@@ -1159,6 +1264,23 @@ async def room_mib(db: Any, config: Any, device_admission: admission.Admission, 
     return found.balance_mib - device_admission.pending()
 
 
+def run_max_cpus(config: Any) -> int:
+    """The cores of the largest test VM of a `test.run` on this device (ADR-2054 as corrected on 2026-12-24): the
+    largest size of the table of its class whose cores the machine physically has and whose RAM fits beside the host's
+    base need, at least the smallest size; less only where a person limited this one device
+    (`Config.workvm_run_limit`), never for the hub's default. What is free now is the admission's (`WorkVms._fits`)."""
+    cores = os.cpu_count() or 1
+    room = int(physical_memory_mib()) - host_reserve_mib(config.memory_reserve_mib)
+    fitting = [
+        cpus
+        for cpus in vm_size.offered(config.vm_class)
+        if cpus <= cores and vm_footprint_mib(vm_size.memory_mib(cpus, config.vm_class)) <= room
+    ]
+    physical = max(fitting, default=vm_size.MIN_CPUS)
+    limit = config.workvm_run_limit
+    return physical if limit is None else min(physical, limit)
+
+
 def workvms_for(context: Any) -> WorkVms | None:
     """The daemon's work VMs; None on a device without slots or before enrollment."""
     found = existing(context)
@@ -1199,6 +1321,7 @@ def workvms_for(context: Any) -> WorkVms | None:
     settings = Settings(
         slots=count,
         max_cpus=config.workvm_max_cpus,
+        run_max_cpus=run_max_cpus(config),
         idle_seconds=config.workvm_idle_seconds,
         queue_seconds=config.workvm_queue_seconds,
         ssh_port_base=config.workvm_ssh_port_base,
@@ -1309,7 +1432,9 @@ def workvms_for(context: Any) -> WorkVms | None:
         warm_pool_unreadable=lambda: warm_pool_unreadable(service.env.desired),
         work_max_cpus=lambda: work_cap.of(service.env.desired),
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
+        reports_assignment=lambda: work_cap.reports_assignment(service.env.desired),
         run_lifetime=lambda: lifetime.of(service.env.desired),
+        run_files=lambda: resultfiles.of(service.env.desired),
         volume_ok=volume_check,
         volume_look=volume_check.fresh,
         volume_away_at=volume_check.last_away,

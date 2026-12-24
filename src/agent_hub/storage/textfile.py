@@ -33,6 +33,10 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
 | `agent_hub_pulls_read_seconds` | histogram | `route` (a read of the core pull requests, ADR-1137 section 7) |
 | `agent_hub_pulls_read_failures_total` | counter | `code` (a failed read of the hub's pull reader, ADR-1316 P5) |
+| `agent_hub_pull_facts_waiting` | gauge | - (open heads whose facts of auto-merge are older than their change) |
+| `agent_hub_pull_facts_wait_seconds` | gauge | - (how long the oldest of them waits, `agent_hub.pulls.metrics.Facts`) |
+| `agent_hub_pull_facts_lag_seconds` | histogram | - (from a change of an open head to the build of its facts) |
+| `agent_hub_pull_facts_late_total` | counter | - (builds taken more than 120 s after the change) |
 | `agent_hub_request_duration_seconds` | histogram | `method`, `route` (template), `kind` (`agent_hub.http.timing`) |
 | `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over 100 ms) |
 | `agent_hub_request_duration_seconds_max` | gauge | `method`, `route`, `kind` (longest since the copy before) |
@@ -495,7 +499,11 @@ def write(
             ),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
-            pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
+            pulls_reads=[
+                *pull_metrics.READ_SECONDS.lines(),
+                *pull_metrics.READ_FAILURES.lines(),
+                *pull_metrics.FACTS.lines(),
+            ],
             timings=taken,
             holds=urgency_holds(connection),
             github_counts=[

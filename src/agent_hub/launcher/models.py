@@ -8,9 +8,9 @@ the hub queues and a body it stores never leave the contract (`tests/platform/hu
 models against the schema's fixtures).
 
 - An order names only the hub's identifiers: the VM by the hub's ID (`vm-<8 hex>`), the image by its SHA-256 and size
-  (the launcher fetches it from the hub by its digest, ML-05), a size of the class table (cores, memory, disk, E-84)
-  and the one network of the installation (`platform`, O-2020-2 decides its mechanism, L8). The boot data of a start
-  pass through unread (D-2020-9).
+  and the address the launcher fetches it from (`StartImage`, ML-05), a size of the class table (cores, memory, disk,
+  E-84) and the one network of the installation (`platform`, O-2020-2 decides its mechanism, L8). The boot data of a
+  start pass through unread (D-2020-9).
 - A result is `done`, or `failed` with one fault of `FAULTS` and the bounded tail of `limactl`'s error.
 - A report carries what section 3 point 4 names and the launcher measures by system calls only: the instances with the
   state Lima writes, the images it holds, the capacity with the disk terms of D-2020-15, its health with the counters of
@@ -49,7 +49,8 @@ volume, `limactl` any other failure of `limactl` (its tail says which)."""
 TAIL_MAX = 2048
 """The bounded tail of `limactl`'s error in a result (section 4): characters."""
 BOOT_MAX = 16384
-"""The boot data of a start (cloud-init user data, D-2020-9): bytes."""
+"""The boot data of a start, which reach the VM unchanged as the order's b64u text in the file
+`/var/lib/agent/boot.b64u` (D-2020-9 as amended on 2026-12-23): bytes."""
 INSTANCES_MAX = 64
 """Instances in one report: the VMs of the largest class table with room to spare (E-84)."""
 IMAGES_MAX = 16
@@ -60,6 +61,20 @@ EVIDENCE_PROCESSES_MAX = 200
 """Processes in one evidence snapshot, the largest first, the rest counted (D-2020-17)."""
 EVIDENCE_GROUPS_MAX = 32
 """Groups per user and per parent in one evidence snapshot, the largest first (D-2020-17)."""
+ADDRESS_MAX = 2048
+"""The one bound of an image's address in characters (ML-05), `https://` included: `ADDRESS_PATTERN` is the form of
+`$defs/start_image/address` (`StartImage`) and of the addresses and channels of `GET /v1/device/images` and
+`GET /v1/platform/images` (`agent_hub.images.store`, which reads both from here)."""
+ADDRESS_CHARS = r"A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-"
+"""The characters of an address (the class of `ADDRESS_PATTERN`): those RFC 3986 lets a URI carry unescaped - the
+unreserved ones, the delimiters and `%` of a percent-encoding - and no other printable ASCII (not the quotation mark,
+the backslash, `<`, `>`, `^`, the backquote, `{`, `|` or `}`). Each is one byte of UTF-8 and is written unescaped in
+JSON, where the quotation mark and the backslash would take two, so an address of `ADDRESS_MAX` characters takes
+exactly `ADDRESS_MAX` bytes in a stored order: a start order's parameters (`hub.launcher_order.spec`, at most 4,096
+bytes as text, migration `20261222201830_launcher_orders`) hold its 2,048 bytes beside the fixed rest of the largest
+start order, under 300 bytes, so the stored bound holds by construction (the largest start order is queued by
+`orders.enqueue` in `tests/platform/hub/launcher/test_launcher.py`)."""
+ADDRESS_PATTERN = rf"^https://[{ADDRESS_CHARS}]{{1,{ADDRESS_MAX - len('https://')}}}$"
 
 Uuid7 = Annotated[
     str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -114,17 +129,38 @@ class Image(BaseModel):
     size_bytes: Annotated[int, Field(ge=1, le=1_099_511_627_776)]
 
 
+class StartImage(BaseModel):
+    """The image of a start order (`contracts/launcher/objects.json#/$defs/start_image`): its digest and size and the
+    address the launcher fetches it from (ADR-2020 section 3 point 1, ML-05: `agent_hub.images.store.start_image`; the
+    order's signature covers it). Only a start order names an address; a report's image is `Image`."""
+
+    model_config = STRICT
+    sha256: Sha256
+    size_bytes: Annotated[int, Field(ge=1, le=1_099_511_627_776)]
+    address: Annotated[str, Field(pattern=ADDRESS_PATTERN)] | None = None
+
+    @model_validator(mode="after")
+    def _absent_not_null(self) -> StartImage:
+        """`address` is left out or a string (the contract): an explicit null is refused, never dropped."""
+        if "address" in self.model_fields_set and self.address is None:
+            raise ValueError("the address of a start order's image is left out, never null")
+        return self
+
+
 class StartParams(BaseModel):
     """`start`: create the VM from the image with exactly these values and start it (section 3 point 1)."""
 
     model_config = STRICT
     vm_id: VmId
-    image: Image
+    image: StartImage
     cpus: Cpus
     memory_mib: Annotated[int, Field(ge=1024, le=1_048_576)]
     disk_gib: Annotated[int, Field(ge=1, le=4096)]
     network: Literal["platform"]
     boot: B64u
+    reserve_gib: Annotated[int, Field(ge=1, le=4096)]
+    """The room in GiB that stays free on the VM volume after the image's fetch; the hub names it
+    (`orders.RESERVE_GIB`), a producer of orders never does (`orders.checked_params`)."""
 
 
 class StopParams(BaseModel):

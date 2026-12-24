@@ -341,6 +341,8 @@ WM09_AUDIT = "task.due"
 # ADR-906 section 8 (contracts/changes/WM-14.md): an admin saved or archived a rule, a rule's action offered to start
 # an agent on a task, a person answered the offer; the reads come from INDEX.json.
 WM14_AUDIT = "rule.put rule.archive task.offer task.offer_answer"
+# contracts/changes/work-put-versions.md: an admin switched a rule on or off alone
+RULE_SWITCH_AUDIT = "rule.switch"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -645,6 +647,8 @@ ADR1516_AUDIT = "org.pull_overview"
 overview."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
+PR_LINK_PULLS_AUDIT = "pr.named"
+"""contracts/changes/PR-LINK-PULLS.md: a member named the pull request of a link to the hub (ADR-1316 D-2)."""
 PR_LINK_SAME_AUDIT = "pr.same"
 """contracts/changes/PR-LINK-SAME.md: a device or a member named the tags of one pull request under several epochs, and
 the hub marked a link with the oldest link of that pull request."""
@@ -696,16 +700,22 @@ ADR1914_AUDIT = "github.quota_wait"
 contracts/changes/ADR-1914.md)."""
 # ADR-1892: the transfer of subscriptions between a user and an organization
 ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
+ORG_KAS_AUDIT = "credential.reveal"
+"""An active admin's client showed the person the password of the organization's KAS login (ADR-418 as amended on
+2026-12-23, contracts/changes/ORG-KAS.md)."""
 ADR940_TAKEOVER_AUDIT = "agent.takeover"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
 FOLLOW_RETRY_AUDIT = "task.follow_retry"
 """A person took a task's failed sub-task follow up again (ADR-906 section 2, contracts/changes/FOLLOW-RETRY.md)."""
+TOPIC_MOVE_AUDIT = "topic.move_retry"
+"""An admin took a topic's failed move of its tasks up again (ADR-906 section 1, contracts/changes/TOPIC-MOVE.md)."""
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
-TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop"
-"""A person or a session added a to-do to a task or marked it done, or a person dropped it (pull-request-records.md,
-"The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from INDEX.json."""
+TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop task.todo_reopen"
+"""A person or a session added a to-do to a task or marked it done, or a person dropped it or opened it again
+(pull-request-records.md, "The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from
+INDEX.json."""
 CI_START_AUDIT = "pr.ci_start"
 """A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
 (pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""

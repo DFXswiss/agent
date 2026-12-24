@@ -40,6 +40,7 @@ import psycopg
 from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import decisions
+from agent_hub.device import row as device_row
 from agent_hub.device.access import DeviceView, device_view
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
 
@@ -94,7 +95,9 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "work_max_cpus": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "work_cap_scopes": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "report_vm_purpose": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
+    "report_vm_assignment": lambda: OMIT,  # FLEET-ASSIGNMENT: always provided by the sessions area (`work_cap`)
     "run_vm_lifetime": lambda: OMIT,  # ADR-1849: always provided by the sessions area (`sessions.run_lifetime`)
+    "test_run_files": lambda: OMIT,  # ADR-2488: always provided by the sessions area (`sessions.run_files`)
     "review2_models": lambda: OMIT,  # ADR-1882: always provided by the sessions area (`sessions.review2`)
     "review2_fallbacks": lambda: OMIT,  # ADR-1882 amendment of 2026-12-23: by the sessions area (`sessions.review2`)
     "review2_task_models": lambda: OMIT,  # ADR-1882 second amendment of 2026-12-23: by `sessions.review2`
@@ -121,6 +124,25 @@ class StateRequest:
     device_kind: str | None = None
     """The device's kind (`platform` or `org`) as the signature gate read it with the device's key
     (`keys.resolve_device`), so a section needs no statement for it; None where the caller did not pass it."""
+
+    def device(self) -> device_row.DeviceRow | None:
+        """The requesting device's row: the one `active_state` read once and keeps for the request
+        (`agent_hub.device.row`, ADR-1191, V1), read again only for a section called on its own. None for a device
+        without a row (the signature gate admits none)."""
+        return device_row.of(self.connection, self.device_id)
+
+    def announced(self, feature: str) -> bool:
+        """The device announced `feature` on its last connection (`agent_hub.device.features.announced`), from the kept
+        row: no statement of its own."""
+        found = self.device()
+        return found is not None and feature in found.features
+
+    def runner_below(self) -> bool:
+        """Its stored runner is below the minimum or unknown (`agent_hub.device.runner_version.device_below`, from the
+        kept row)."""
+        from agent_hub.device import runner_version  # noqa: PLC0415 - the runner rule imports this module's area
+
+        return runner_version.device_below(self.connection, self.device_id)
 
 
 @dataclass(frozen=True)
@@ -181,7 +203,16 @@ def active_state(
     connection: Connection, device: UUID, config: HubConfig, now: datetime, *, device_kind: str | None
 ) -> dict[str, Any]:
     """The desired state of an active device (module docstring); `device_kind` is the kind its key names (None for a
-    key without one), required, so no caller leaves a section such as `guest_links` without it."""
+    key without one), required, so no caller leaves a section such as `guest_links` without it. The device's own row is
+    read once and kept for every section (`agent_hub.device.row`: about twelve probes of it per request before,
+    #2290)."""
+    with device_row.kept(device_row.read(connection, device)):
+        return _active_state(connection, device, config, now, device_kind=device_kind)
+
+
+def _active_state(
+    connection: Connection, device: UUID, config: HubConfig, now: datetime, *, device_kind: str | None
+) -> dict[str, Any]:
     view = device_view(connection, device, config.platform_root_key)
     answer: dict[str, Any] = {
         "state": "active",

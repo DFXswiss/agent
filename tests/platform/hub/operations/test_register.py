@@ -477,6 +477,9 @@ CORE_REPO_REFERRERS = (
     # of its origin and the one that did it, each bound to a listed core repository; their texts are sealed events
     "pull_record",
     "task_todo_item",
+    # docs/platform/pull-request-records.md, "Releases" (migration `20261224090000_release_todos_due`): the queue of the
+    # count of open to-dos of a release, one row per listed core repository of one organization, no pull request state
+    "release_todos_due",
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
 pull request only of a listed core repository of one organization (`org_id`)."""
@@ -490,6 +493,13 @@ LINK_PULLS = {
 }
 """The link tables that keep beside a sealed link the core pull request it names - the row ID of a listed core
 repository (`hub.core_repo`) and the number - and no other name of a pull request."""
+NAMED_PULLS = {
+    # ADR-1316 D-2 (migration `20261222193000_pr_link_pull`, ADR-014 amendment of 2026-12-22): the pull request of a
+    # linked tag of any repository in the clear - `owner/name` and number - and the hub's own read of whether it ended
+    "pr_link_pull": ("repo", "number"),
+}
+"""The link tables that name the pull request of a tag of any repository in the clear: exactly these columns name it,
+no title, head, path or address."""
 CORE_SETTINGS = {
     # ADR-1516 section 1 (migration `20261217195912_pull_overview`): an organization's setting of the open pull request
     # overview, at most one row per organization with the ordered `owner/name` of its repositories as an admin wrote
@@ -573,12 +583,14 @@ def test_no_pull_request_table(ops: Ops) -> None:
     only the organization settings of `CORE_SETTINGS` (ADR-1516) carry the prefix, each with exactly its columns and no
     reference, so no pull request state. Of the outcome comparison of ADR-1316 P8, `pr_link_outcome_compare` keys its
     rows by a link's opaque tag, `pr_link_outcome_compare_day` by day and kind and `pr_link_outcome_compare_cycle` by
-    the job's name. Everywhere else ADR-014 still holds, with one declared exception: the GitHub mirror of ADR-2032
+    the job's name. ADR-1316 D-2 (ADR-014 amendment of 2026-12-22) names one link table of any repository,
+    `pr_link_pull`, with exactly its repository and number in the clear (`NAMED_PULLS`). Everywhere else ADR-014 still
+    holds, with two declared exceptions: `pr_link_pull` and the GitHub mirror of ADR-2032
     (`ADR_2032_MIRROR_DEVIATION`), which keeps plaintext pull request data while the owner's decision O-2 of ADR-2032 is
     open. The records of docs/platform/pull-request-records.md (`pull_record`, `pull_finding`, and `task_todo_item`
-    outside the name filter) keep clear facts of a pull request of a listed core repository only
-    (`CORE_REPO_REFERRERS`). Beside these there is no other pull request table, and the link tables of other
-    repositories hold no plaintext pull request data."""
+    outside the name filter) keep clear facts of a pull request of a listed core repository (`CORE_REPO_REFERRERS`),
+    and from the concept's last step also of a pull request outside them, by its row of `pull_record_pull`. Beside
+    these there is no other pull request table, and the other link tables hold no plaintext pull request data."""
     tables = ops.desk.rows(
         HUB_RELATIONS + " AND (c.relname LIKE '%%pull%%' OR c.relname LIKE 'pr\\_%%' OR c.relname LIKE '%%\\_pr')"
         " AND c.relname NOT LIKE 'core\\_%%'"
@@ -594,7 +606,11 @@ def test_no_pull_request_table(ops: Ops) -> None:
     # `pr_link_watch`) and holds task_id, kind, covered, left_reason, the hub's and the booked outcome with their times,
     # hub_since, kind_since and changed_at - no repository, number, branch, title or URL; `pr_link_outcome_compare_day`
     # holds counts per UTC day and kind, `pr_link_outcome_compare_cycle` the job's name and the start and end of its
-    # newest complete cycle (ADR-1316 P8, migration `20261223040233_pr_outcome_compare`)
+    # newest complete cycle (ADR-1316 P8, migration `20261223040233_pr_outcome_compare`); `pr_link_outcome_booking`
+    # holds a link's workgroup, epoch and tag (a foreign key to `pr_link`) with the outcome the hub booked and its
+    # times, `pr_link_outcome_report_day` counts per UTC day and kind - no repository, number, branch or URL (ADR-1316
+    # P8, second slice, migration `20261223171153_pr_outcome_booking`);
+    # `pr_link_pull` the repository and number of a tag in the clear (ADR-1316 D-2, `NAMED_PULLS`, ADR-014 amendment)
     allowed = [
         ("milestone_pr",),
         ("pr_fix",),
@@ -604,15 +620,23 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pr_link",),
         ("pr_link_auto_merge",),
         ("pr_link_notice",),
+        ("pr_link_outcome_booking",),
         ("pr_link_outcome_compare",),
         ("pr_link_outcome_compare_cycle",),
         ("pr_link_outcome_compare_day",),
+        ("pr_link_outcome_report_day",),
+        ("pr_link_pull",),
         ("pr_link_watch",),
         # the records of a core pull request and their findings in the clear facts of
         # docs/platform/pull-request-records.md (`pull_record.repo_id` references `hub.core_repo`,
         # `CORE_REPO_REFERRERS`), their texts sealed
         ("pull_finding",),
         ("pull_record",),
+        # the last step of docs/platform/pull-request-records.md (migration `20261223213000_pull_record_pull`): one row
+        # per pull request outside the core repositories a task created, pushed to or rebased through the platform, with
+        # repository, number, head and task in the clear, of one organization and behind the switch
+        # `pull_records_all_repositories`; its records and to-dos name that row instead of a core repository
+        ("pull_record_pull",),
     ]
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])
@@ -676,6 +700,15 @@ def test_no_pull_request_table(ops: Ops) -> None:
         if name not in LINK_PULLS.get(table, ())
         for word in ("url", "title", "repo", "path", "number")
     )
+    named = ops.desk.rows(HUB_COLUMNS + " AND c.relname = ANY(%s)", list(NAMED_PULLS))
+    assert {table for (table, _) in named} == set(NAMED_PULLS)
+    assert [
+        (table, name)
+        for (table, name) in named
+        for word in ("url", "title", "repo", "path", "number", "head", "branch")
+        if word in name and name not in NAMED_PULLS[table]
+    ] == []
+    assert all(name in {column for (_, column) in named} for names in NAMED_PULLS.values() for name in names)
     operation = ops.desk.rows(HUB_COLUMNS + " AND c.relname = 'operation'")
     assert operation
     assert not any("pull" in name or "url" in name or "title" in name for (_, name) in operation)

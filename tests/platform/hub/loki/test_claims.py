@@ -5,9 +5,12 @@ and sends `outside_claims` in the desired state only while that can matter."""
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.device.state import OMIT
@@ -196,23 +199,67 @@ def test_a_session_that_is_not_the_devices_unknown_or_ended_is_not_found(logs: L
     ("login", "moves", "sent"), [(True, True, True), (False, True, False), (True, False, False), (False, False, False)]
 )
 def test_the_desired_state_asks_for_claims_only_with_a_login_and_a_runner_of_moves(
-    login: bool, moves: bool, sent: bool, monkeypatch: pytest.MonkeyPatch
+    login: bool, moves: bool, sent: bool
 ) -> None:
     """The hub places sessions of one task on several devices (ADR-631, no gate since ADR-1284): the claims are asked
     for whenever the hub holds a login at the log store and the device's runner announced `capacity.move` (ADR-1284
-    decision 6: an older runner does not claim, and no task of it is moved or has a child elsewhere)."""
-    seen: list[tuple[object, str]] = []
+    decision 6: an older runner does not claim, and no task of it is moved or has a child elsewhere). The feature comes
+    from the request's one read of the device's row (`StateRequest.announced`)."""
+    seen: list[str] = []
 
-    def announced(_connection: object, device: object, feature: str) -> bool:
-        seen.append((device, feature))
+    def announced(feature: str) -> bool:
+        seen.append(feature)
         return moves
 
-    monkeypatch.setattr(device_state, "announced", announced)
     config = SimpleNamespace(loki=object() if login else None)
-    request = SimpleNamespace(config=config, connection=None, device_id="device")
+    request = SimpleNamespace(config=config, announced=announced)
     found = device_state.provide(request)  # type: ignore[arg-type]
     assert found["outside_claims"] == ({"api": device_state.API} if sent else OMIT)
-    assert seen == ([("device", "capacity.move")] if login else [])
+    assert seen == (["capacity.move"] if login else [])
+
+
+WAITING = "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE %s = ANY(pg_catalog.pg_blocking_pids(pid))"
+"""The backends that wait for a lock the given backend holds (the test's writer): only the claim can, so no unrelated
+waiter of the database lets the writer go on early."""
+
+
+def test_a_claim_never_waits_for_a_session_row_under_the_audit_lock(logs: Logs, store: LogStore) -> None:
+    """The production cycle of 2026-12-24, step by step (`claims`, "Locks"): a transition of the session holds its task
+    and session rows (`transitions.apply`); the claim of the same session arrives; the transition then takes the audit
+    lock for its audit row. Before, the claim held the audit lock and waited for the session row, and PostgreSQL broke
+    the cycle (`DeadlockDetected`, the claim answered `500`). Now the claim finds the row held and answers `busy` at
+    once, the transition takes the audit lock without waiting, and the same claim is granted after its commit. The
+    order of the steps never depends on timing: the transition takes the audit lock only once the claim answered or
+    waits for a lock the transition holds, so a regression deadlocks on every run."""
+    from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
+    from agent_hub.sessions import taskstate  # noqa: PLC0415
+
+    logs.released()
+    _task, session = logs.session()
+    other = logs.scene.other_device
+    remote = child(logs, session, other, state="working")
+    [(task,)] = logs.desk.rows("SELECT task_id FROM hub.session WHERE id = %s", remote)
+    with ThreadPoolExecutor(max_workers=1) as worker, logs.ops.hub.pool.connection() as writer:
+        with writer.transaction():
+            writer.execute("SET LOCAL lock_timeout = '5s'")  # a regression fails here, it never hangs
+            assert taskstate.lock_task(writer, task) is not None
+            writer.execute(f"SELECT id FROM hub.session WHERE id = %s {taskstate.ROW_LOCK}", (remote,))
+            claiming = worker.submit(claim, logs, remote, other, 1)
+            deadline = time.monotonic() + 10
+            held = writer.info.backend_pid
+            while not claiming.done() and logs.desk.rows(WAITING, held) == [(0,)] and time.monotonic() < deadline:
+                time.sleep(0.02)
+            try:
+                writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as exc:
+                pytest.fail(f"the claim held the audit lock while it waited for the session row: {exc!r}")
+        answer = claiming.result(timeout=20)
+    assert answer.status_code == 503, answer.text
+    assert answer.headers["Retry-After"] == "1"
+    assert claimed(logs, remote) == (None, None)  # nothing changed
+    again = claim(logs, remote, other, position=1)
+    assert (again.status_code, again.json()) == (200, {"granted": True})
+    assert claimed(logs, remote)[1] == 1
 
 
 def test_a_claim_and_an_admission_take_the_two_locks_in_one_order(

@@ -16,45 +16,161 @@ counted from a comment before the switch. `COLUMNS` therefore reads a run as on 
 exactly that head and run has a review row of the same result (`pull_record_review` and `core_review_record`, two
 unique keys per run): a run without such a record reads as `missing`, whatever the columns say.
 
-Only a review of exactly the head counts, and nothing stands for a missing Review 2: `one_review_authors` waives no
-Review 2 for a merge (ADR-1153, `agent_hub.automerge.conditions`); the Ready rule's waiver of a listed author stays
-where it is (`prflow.facts.fork_approval_allowed`, the kept fact `one_review_author`).
+The one carry is the visual baseline carry of ADR-1525 by the visual review records (`_CARRIED`,
+`agent_hub.automerge.visual_carry`): a run without defects of a reviewed head counts for the head while the kept facts
+of exactly the head name that reviewed head with the visual record that decided it and that record is still the newest
+of the two heads, so a later rejection withdraws it at once.
+
+Apart from that carry only a review of exactly the head counts, and nothing stands for a missing Review 2:
+`one_review_authors` waives no Review 2 for a merge (ADR-1153, `agent_hub.automerge.conditions`); the Ready rule's
+waiver of a listed author stays where it is (`prflow.facts.fork_approval_allowed`, the kept fact `one_review_author`).
+
+The same records confirm the auto-merge class (`_CLASS1`, `_CLASS2`, `confirmed_class`;
+docs/platform/pull-request-records.md, "With the record deciding"): while the switch is on no review comment is
+posted, so the class a declared pull request needs from both reviews of the head (ADR-1276, `declared.check`) comes
+from the clear `automerge_class` of exactly the review record that decides each run - the record of exactly the head,
+or the carried record of the reviewed head while the carry counts the run -, never from a comment. A record without a
+class confirms none. The facts build keeps a declared class whose mechanical checks hold as unconfirmed with the class
+it owes (`hubfacts.head_class`, the kept fact `class_owed`), and the class holds only when both columns name it.
+
+Auto-merge's draft hold of a person ends the same way (`_RECORD1_AT`, `released`): the newer Review 1 comment of the
+head that ended it before is no longer posted, so the build keeps a hold that holds with its time
+(`rules.draft_hold.held_since`, the kept fact `draft_held_at`), and every decision ends it when the Review 1 record of
+exactly the head is newer than the hold (`rules.draft_hold.released`) - never a carried record.
+
+Kept facts stay fresh for `hubfacts.MAX_AGE_S`, and the switch is bound at each hub's start, so facts a build of the
+switch off made (on the first start with the switch, or by a process of a rolling deploy) can still be fresh: a build
+of the switch marks its facts (`BUILT`, `mark`), and while the switch is on facts without the mark that may carry a
+class a comment confirmed, or no draft hold beside a Review 1 a comment gave, are not fresh (`comment_decided`,
+`hubfacts.fresh` with `records`), as stale facts are not: the decision waits for the next build (`hubfacts.REBUILD_S`).
+That holds where the records decide, in a listed coordinated repository (`hubfacts.Kept.in_scope`); out of scope the
+comments decide, and such facts stay fresh as before.
 
 `COLUMNS` are the expressions each of them reads in its own statement by the pull request's key (`p` the pull request),
-in the order `words` takes them; only the statements picked while the switch is on read them, the statements of the
-switch off are those from before it. `bind` keeps the switch for the parts that have no switches of their own at hand
-(auto-merge's decision), set at the hub's start (`agent_hub.app`); `records` reads it, from memory.
+in the order `words` and `confirmations` take them; only the statements picked while the switch is on read them, the
+statements of the switch off are those from before it. `bind` keeps the switch for the parts that have no switches of
+their own at hand (auto-merge's decision and the facts build), set at the hub's start (`agent_hub.app`); `records`
+reads it, from memory.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 from agent_hub.automerge.conditions import Facts
+from agent_hub.automerge.rules import draft_hold
 from agent_hub.features import RECORDS_DECIDE
+from agent_hub.records.lists import AUTOMERGE_CLASSES
 
 _RECORD_OF_HEAD = (
     " EXISTS (SELECT 1 FROM hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id WHERE x.repo_id = p.repo_id"
     " AND x.number = p.number AND x.head_sha = p.head_sha AND x.kind = 'review'"
 )
 """The start of the test whether a review record of exactly the head of `p` carries a run (module docstring)."""
+RECORDED = (
+    "(SELECT true FROM hub.pull_record x WHERE x.repo_id = p.repo_id AND x.number = p.number"
+    " AND x.head_sha = p.head_sha AND x.kind = 'review' LIMIT 1) IS NOT NULL"
+)
+"""A review record of exactly the head of `p` exists (docs/platform/pull-request-records.md; at most two rows of the
+unique index `pull_record_review`), a scalar probe of that head: an `EXISTS` beside the other conditions of an `OR`
+became a hashed subplan that read every review record of the hub (ADR-1191). The due facts builds take it only while
+the switch is on (`agent_hub.automerge.hubfacts._RECORDED`, DFXswiss/agent#2501)."""
 _ON_HEAD1 = "(p.review1_on_head AND" + _RECORD_OF_HEAD + " AND x.run = 1 AND v.result = p.review1_result))"
 _ON_HEAD2 = "(p.review2_on_head AND" + _RECORD_OF_HEAD + " AND x.run = 2 AND v.result = p.review2_result))"
-COLUMNS = "p.review1_result, " + _ON_HEAD1 + ", p.review2_result, " + _ON_HEAD2
-"""The four values `words` takes, in its order: each run's result, and its `on_head` only while a review record of
-exactly the head and run has a review row of that result."""
+_CARRIED = (
+    " EXISTS (SELECT 1 FROM hub.core_pull_facts f CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN"
+    " jsonb_typeof(f.facts -> 'visual_carried') = 'array' THEN f.facts -> 'visual_carried' ELSE '[]'::jsonb END) c"
+    " JOIN hub.pull_record x ON x.repo_id = f.repo_id AND x.number = f.number AND x.head_sha = c ->> 'base'"
+    " AND x.kind = 'review' JOIN hub.core_review v ON v.record_id = x.id WHERE f.repo_id = p.repo_id"
+    " AND f.number = p.number AND f.head_sha = p.head_sha AND f.failure IS NULL AND v.result = 'no_defect'"
+    " AND (SELECT r.id::text FROM hub.pull_record r WHERE r.repo_id = p.repo_id AND r.number = p.number"
+    " AND r.head_sha = p.head_sha AND r.kind = 'visual_review' AND r.visual_base_sha = x.head_sha"
+    " ORDER BY r.at DESC, r.id DESC LIMIT 1) = c ->> 'record'"
+)
+"""The start of the test whether the visual baseline carry by the records keeps a run of a reviewed head for the head
+of `p` (`agent_hub.automerge.visual_carry`): the kept facts of exactly the head name the reviewed head with the visual
+record that decided it, that record is still the newest of the head and the reviewed head, and the review record of
+the reviewed head and run has a review row without defects."""
+_CARRIED1 = "(" + _CARRIED + " AND x.run = 1))"
+_CARRIED2 = "(" + _CARRIED + " AND x.run = 2))"
+_RESULT1 = "CASE WHEN " + _ON_HEAD1 + " THEN p.review1_result WHEN " + _CARRIED1 + " THEN 'no_defect'"
+_RESULT1 = _RESULT1 + " ELSE p.review1_result END"
+_RESULT2 = "CASE WHEN " + _ON_HEAD2 + " THEN p.review2_result WHEN " + _CARRIED2 + " THEN 'no_defect'"
+_RESULT2 = _RESULT2 + " ELSE p.review2_result END"
+_HELD1 = "(" + _ON_HEAD1 + " OR " + _CARRIED1 + ")"
+_HELD2 = "(" + _ON_HEAD2 + " OR " + _CARRIED2 + ")"
+_OWN_CLASS = (
+    "(SELECT x.automerge_class FROM hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id"
+    " WHERE x.repo_id = p.repo_id AND x.number = p.number AND x.head_sha = p.head_sha AND x.kind = 'review'"
+)
+"""The start of the class of the review record of exactly the head of `p` that `_ON_HEAD1` or `_ON_HEAD2` counts: one
+row at most (`pull_record_review` on `repo_id, number, head_sha, run` where `kind = 'review'`, and `core_review_record`
+by the record)."""
+_OWN_CLASS1 = _OWN_CLASS + " AND x.run = 1 AND v.result = p.review1_result)"
+_OWN_CLASS2 = _OWN_CLASS + " AND x.run = 2 AND v.result = p.review2_result)"
+_ONE_CLASS = (
+    "CASE WHEN min(x.automerge_class) = max(x.automerge_class) AND count(*) = count(x.automerge_class)"
+    " THEN min(x.automerge_class) END"
+)
+"""The class every carried review record of a run names, NULL when one of them names none or two name different
+classes: deterministic without an order, whatever the number of carried heads."""
+_CARRIED_CLASS = _CARRIED.replace(" EXISTS (SELECT 1 FROM", " (SELECT " + _ONE_CLASS + " FROM", 1)
+_CARRIED_CLASS1 = "(" + _CARRIED_CLASS + " AND x.run = 1))"
+_CARRIED_CLASS2 = "(" + _CARRIED_CLASS + " AND x.run = 2))"
+_CLASS1 = "CASE WHEN " + _ON_HEAD1 + " THEN " + _OWN_CLASS1
+_CLASS1 = _CLASS1 + " WHEN " + _CARRIED1 + " THEN " + _CARRIED_CLASS1 + " END"
+_CLASS2 = "CASE WHEN " + _ON_HEAD2 + " THEN " + _OWN_CLASS2
+_CLASS2 = _CLASS2 + " WHEN " + _CARRIED2 + " THEN " + _CARRIED_CLASS2 + " END"
+"""The auto-merge class each run's counted record confirms (module docstring): of the record of exactly the head while
+it counts the run (`_ON_HEAD1`, `_ON_HEAD2`), else of the carried records while the carry counts it (`_CARRIED1`,
+`_CARRIED2`), else NULL - the same records, in the same order, as `_HELD1` and `_HELD2`."""
+_RECORD1_AT = "CASE WHEN p.review1_on_head THEN " + _OWN_CLASS.replace("SELECT x.automerge_class", "SELECT x.at", 1)
+_RECORD1_AT = _RECORD1_AT + " AND x.run = 1 AND v.result = p.review1_result) END"
+"""The time of the Review 1 record of exactly the head while it counts the run (the test of `_ON_HEAD1`, one row at
+most by the same two unique keys), else NULL; never a carried record: it ends a person's draft hold as the newer
+Review 1 comment of the head did (`released`)."""
+COLUMNS = _RESULT1 + ", " + _HELD1 + ", " + _RESULT2 + ", " + _HELD2 + ", " + _CLASS1 + ", " + _CLASS2
+COLUMNS = COLUMNS + ", " + _RECORD1_AT
+"""The seven values `words`, `confirmations` and `released` take, in their order: each run's result, and its `on_head`
+only while a review record of exactly the head and run has a review row of that result, or while the visual baseline
+carry by the records keeps a run without defects of a reviewed head for it (`_CARRIED`, ADR-1525); then the class each
+run's counted record confirms (`_CLASS1`, `_CLASS2`); then the time of the Review 1 record of exactly the head
+(`_RECORD1_AT`)."""
 NAMED = (
-    "p.review1_result AS review1_result, "
-    + _ON_HEAD1
-    + " AS review1_on_head, p.review2_result AS review2_result, "
-    + _ON_HEAD2
-    + " AS review2_on_head"
+    _RESULT1
+    + " AS review1_result, "
+    + _HELD1
+    + " AS review1_on_head, "
+    + _RESULT2
+    + " AS review2_result, "
+    + _HELD2
+    + " AS review2_on_head, "
+    + _CLASS1
+    + " AS review1_class, "
+    + _CLASS2
+    + " AS review2_class, "
+    + _RECORD1_AT
+    + " AS review1_at"
 )
 """`COLUMNS` with the names of the columns, for a subquery whose caller reads them by name
 (`agent_hub.automerge.hubfacts`)."""
-COUNT = 4
+COUNT = 7
+CLASS_OWED = "class_owed"
+"""The kept fact of a build while the switch is on (`hubfacts.head_class`): the declared class whose mechanical checks
+hold, kept as `none` with `class_unconfirmed` until both records confirm it (`confirmed_class`)."""
+BUILT = "records_built"
+"""The kept fact of every build while the switch is on (`mark`): the build read no review comment for the class and the
+draft hold, so the decision may take both from the records (`comment_decided`)."""
+COMMENT_CLASSES = frozenset({"bugfix", "feature_off"})
+"""The classes only a review comment confirmed before the switch (`declared.check`; a declared `tests` never holds,
+the class `tests` is the paths')."""
+HELD_AT = "draft_held_at"
+"""The kept fact of a build while the switch is on (`rules.draft_hold.held_since`): the time a person set the pull
+request to draft, for a hold that holds, kept as `held` until the Review 1 record of exactly the head is newer
+(`released`)."""
 
 _BOUND = [False]
 """The switch `records_decide` of this process (`bind`)."""
@@ -70,6 +186,26 @@ def records() -> bool:
     return _BOUND[0]
 
 
+def mark() -> dict[str, bool]:
+    """The kept fact a build adds while the switch is on (`BUILT`); none while it is off, so a build of the switch off
+    keeps exactly the facts from before it."""
+    return {BUILT: True} if records() else {}
+
+
+def comment_decided(facts: object) -> bool:
+    """Whether kept facts built without the switch (no `BUILT`) may carry what only a review comment decided: a class
+    the comments confirmed (`COMMENT_CLASSES`), or no draft hold that a comment may have ended. Only a counted
+    first-run comment that names exactly the head ended a person's hold (`rules.draft_hold.hold_state`), and the build
+    kept Review 1 `missing` exactly when no counted first run names the head (`rules.guard_reviews.judged`); so no
+    draft hold holds as comment-free only beside a missing Review 1, never by the Ready rule's own reading of the
+    timeline (`ready_hold`), which reads incomplete events otherwise (Review 2 of cbf135fb). While the switch is on such
+    facts are not fresh (`hubfacts.fresh`): the decision waits for the next build, which reads no comment."""
+    if not isinstance(facts, Mapping) or facts.get(BUILT) is True:
+        return False
+    unheld = facts.get("draft_hold") == "none" and facts.get("review1") != "missing"
+    return facts.get("change_class") in COMMENT_CLASSES or unheld
+
+
 def _kept(result: object, on_head: object) -> str:
     """A run of the review columns as a review fact: `clean` or `defects` of exactly the head, else `missing`."""
     if on_head is not True:
@@ -78,14 +214,59 @@ def _kept(result: object, on_head: object) -> str:
 
 
 def words(columns: Sequence[Any]) -> tuple[str, str]:
-    """Review 1 and Review 2 of the review columns (`COLUMNS`) in the words of the facts: `clean` or `defects` of
-    exactly the head, else `missing`. No waiver: a missing Review 2 stays missing."""
-    result1, on_head1, result2, on_head2 = columns
+    """Review 1 and Review 2 of the review columns (`COLUMNS`, its first four values) in the words of the facts:
+    `clean` or `defects` of exactly the head, else `missing`. No waiver: a missing Review 2 stays missing."""
+    result1, on_head1, result2, on_head2 = tuple(columns)[:4]
     return _kept(result1, on_head1), _kept(result2, on_head2)
 
 
+def _class(value: object) -> str | None:
+    return value if isinstance(value, str) and value in AUTOMERGE_CLASSES else None
+
+
+def confirmations(columns: Sequence[Any]) -> tuple[str | None, str | None]:
+    """The auto-merge class the counted Review 1 and Review 2 record confirm (`COLUMNS`, its fifth and sixth value),
+    each only while its run counts for the head (its `on_head`): None for a run without a counted record, a record
+    without a class and columns that carry none."""
+    found = tuple(columns)
+    if len(found) < COUNT:
+        return None, None
+    first = _class(found[4]) if found[1] is True else None
+    second = _class(found[5]) if found[3] is True else None
+    return first, second
+
+
+def confirmed_class(owed: object, columns: Sequence[Any] | None) -> str | None:
+    """The class the records confirm (module docstring): the class the build owes (`CLASS_OWED`) once both counted
+    records name it, which then holds without a reason; else None and nothing changes - the build kept it as `none`
+    with `class_unconfirmed`, so a class without its confirmations, also in a decision without the switch, fails
+    closed."""
+    if not isinstance(owed, str) or columns is None or confirmations(columns) != (owed, owed):
+        return None
+    return owed
+
+
+def released(held_at: object, columns: Sequence[Any] | None) -> bool:
+    """Whether the Review 1 record of exactly the head ends a person's draft hold the build kept with its time
+    (`HELD_AT`): its time (`COLUMNS`, the seventh value) is newer than the hold (`rules.draft_hold.released`, the rule
+    of the Review 1 comment before the switch); never without the hold's time, columns that carry the value or a
+    counted record of the head."""
+    if not isinstance(held_at, str) or columns is None:
+        return False
+    found = tuple(columns)
+    named = found[6] if len(found) >= COUNT else None
+    return isinstance(named, datetime) and draft_hold.released(held_at, named)
+
+
 def reviews_of(facts: Facts, columns: Sequence[Any]) -> Facts:
-    """`facts` with Review 1 and Review 2 taken from the review columns (`words`): the record decides, not the comment
-    the build read."""
+    """`facts` with Review 1 and Review 2 taken from the review columns (`words`), the class the build owes confirmed
+    by the same records (`confirmed_class`) and a person's draft hold ended by the Review 1 record of exactly the head
+    (`released`): the record decides, not the comment the build read."""
     first, second = words(columns)
-    return replace(facts, review1=first, review2=second)
+    found = replace(facts, review1=first, review2=second)
+    confirmed = confirmed_class(facts.class_owed, columns)
+    if confirmed is not None:
+        found = replace(found, change_class=confirmed, class_check=None)
+    if facts.draft_hold == "held" and released(facts.draft_held_at, columns):
+        found = replace(found, draft_hold="none")
+    return found

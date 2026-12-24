@@ -1,0 +1,114 @@
+"""ADR-1191: the statements of a push of `usage` items. The handlers of one item - the usage area's base handler and
+the extensions of billing, models and subscriptions - read the session row once (`agent_hub.outbox.base.session_facts`),
+the pushing device's row is read once per push (`PushContext.device_row`), and the `session` frames are built once per
+push after its commit, for every session of it at once (`agent_hub.usage.outbox.frame_later`)."""
+
+from __future__ import annotations
+
+import collections
+from typing import Any
+
+import pytest
+
+from agent_hub.device import row as device_row
+from agent_hub.http import timing
+from agent_hub.outbox import base
+from agent_hub.sessions import rows
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.tasks.support import frames
+
+ROUTE = "/v1/device/outbox"
+PER_ITEM = 10
+"""The statements one more `usage` item adds to a push (8 measured; develop before this change: 17)."""
+
+
+class Statements:
+    """The statement shapes of the pushes (`POST /v1/device/outbox`) while `on`."""
+
+    def __init__(self) -> None:
+        self.shapes: list[timing.Shape] = []
+        self.on = False
+
+    def count(self, query: str) -> int:
+        digest = timing.shape_of(query).digest
+        return sum(shape.digest == digest for shape in self.shapes)
+
+
+@pytest.fixture
+def statements(monkeypatch: pytest.MonkeyPatch) -> Statements:
+    found = Statements()
+    done = timing.statement_done
+
+    def measured(query: Any, seconds: float, **options: Any) -> None:
+        done(query, seconds, **options)
+        owner = timing.CURRENT.get()
+        if found.on and owner is not None and owner.route == ROUTE:
+            if options.get("fixed") is not None:
+                shape = options["fixed"]
+            elif options.get("command"):
+                shape = timing.command_shape(query)
+            else:
+                shape = timing.shape_of(query)
+            found.shapes.append(shape)
+
+    monkeypatch.setattr(timing, "statement_done", measured)
+    return found
+
+
+def counted(outbox: Outbox, statements: Statements, *items: Any) -> collections.Counter[str]:
+    statements.shapes.clear()
+    statements.on = True
+    answer = outbox.ok(*items)
+    statements.on = False
+    return collections.Counter(result["status"] for result in answer["results"])
+
+
+def test_a_usage_item_adds_a_fixed_few_statements_and_the_frames_are_read_once(
+    outbox: Outbox, statements: Statements
+) -> None:
+    sessions = [outbox.session()[1] for _ in range(3)]
+    seq = iter(range(1, 100))
+    outbox.ok(outbox.usage(next(seq), sessions[0]))  # the first push creates the device's stream row
+    totals = {}
+    for size in (1, 12):
+        assert counted(outbox, statements, *[outbox.usage(next(seq), sessions[i % 3]) for i in range(size)]) == {
+            "ok": size
+        }
+        # the session row once per item for all four handlers, the device's row at most once per push
+        assert statements.count(base.SESSION_FACTS) == size
+        assert statements.count(device_row.READ) <= 1
+        # the frames once per push, for every session of it
+        assert statements.count(rows.USAGE_OF) == 1
+        totals[size] = len(statements.shapes)
+    assert totals[12] - totals[1] <= 11 * PER_ITEM, [shape.text for shape in statements.shapes]
+
+
+def test_the_frames_of_a_usage_push_carry_its_final_counters(
+    outbox: Outbox, statements: Statements, published: MemoryPublisher
+) -> None:
+    (_task, first), (_other, second) = outbox.session(), outbox.session()
+    published.clear()
+    items = [outbox.usage(1, first), outbox.usage(2, second), outbox.usage(3, first), outbox.usage(4, first)]
+    assert counted(outbox, statements, *items) == {"ok": 4}
+    sent = {frame["session"]["session_id"]: frame for frame in frames(published, "session")}
+    assert len(frames(published, "session")) == 2  # one frame per session, not one per item
+    assert (sent[first]["usage"]["requests"], sent[first]["task_usage"]["value_micro_usd"]) == (3, 4500)
+    assert (sent[second]["usage"]["requests"], sent[second]["task_usage"]["value_micro_usd"]) == (1, 1500)
+
+
+def test_a_refused_usage_item_keeps_the_frames_of_the_others(outbox: Outbox, published: MemoryPublisher) -> None:
+    _task, session = outbox.session()
+    published.clear()
+    answer = outbox.ok(outbox.usage(1, session), outbox.usage(2, new_id()))
+    assert [(result["status"], result.get("error")) for result in answer["results"]] == [
+        ("ok", None),
+        ("rejected", "not_found"),
+    ]
+    [frame] = frames(published, "session")
+    assert (frame["session"]["session_id"], frame["usage"]["requests"]) == (session, 1)
+    published.clear()
+    answer = outbox.ok(outbox.usage(3, new_id()))
+    assert [result["status"] for result in answer["results"]] == ["rejected"]
+    assert frames(published, "session") == []

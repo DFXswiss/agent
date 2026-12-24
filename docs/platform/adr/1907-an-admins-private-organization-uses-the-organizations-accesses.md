@@ -32,7 +32,8 @@ The runner's and the relay's check of such an order against their own verified l
 
 ## The organization's own subscription of the second program
 
-The organization's own subscription of the second program (ADR-1882 as amended) is one primary `openai_subscription` record held under the organization's credential key.
+The organization's own subscription of the second program (ADR-1882 as amended) is one primary `openai_subscription` record held under the organization's credential key, and any further ones beside it.
+On a device that announced `model.program_records` a session of P takes the further records of P and of every X as a session of X does, each organization's own in the order of the choice among them (`access._further_steps`, `shared.ADMIN_FURTHER`); they count toward the volume bound of section 7a.
 It is released and opened like the organization's first-program subscriptions: to a session whose device holds the organization's credential key (`access.released_owners`), opened there by its runner (`agent_runner.model.ordered._program_org`).
 Its readers are the decision's step `agent_hub.models.access.org_program_step` (`org_record`), the model picker's `agent_hub.models.choice._family_access` and the opening of the record (the device's `agent_runner.model.ordered._program_org`, the relay's `agent_runner.relay.resolver.ExecutorResolver._organization`).
 They read the session's own organization; for a session of P they also read the organizations X, as the scope above requires.
@@ -81,7 +82,48 @@ They read the session's own organization; for a session of P they also read the 
   Such a device must be one the placement could put a session of P on: active, and named by no central certificate (`shared.RUNS_SESSIONS`, as `agent_hub.scheduler.load` places sessions; a central executor runs no session VM).
   So no view promises what no decision can keep: while no device of P can serve X, the picker of P does not offer X's pool, the default of a workgroup of P does not switch to `subscription` because of X, P's quotas and figure count nothing of X, and no occasion of X wakes a session of P.
   The decision itself still asks the session's own device: a device of P that does not serve X while another device of P does gets no order on X's records.
-- Every reader takes the switch from its own configuration and passes it on: a route the request's (`config.features`), a job the job's, the decision the configuration it is bound with (`agent_hub.scheduler.settings`, `Facts.admin_on`), without which no decision is made; so right after a start the views answer by their configuration and no decision is made before the binding.
+- The placement of a new session of P asks the decision's reading for every candidate device at once (#2397, `agent_hub.scheduler.reach.admin_subscriptions`): `shared.admin_orgs_by_device` is `ADMIN_ORGS` with the same `ON_DEVICE` (`shared.on_device`) over all candidates in one statement, with the volume bound of section 7a over each device's set (`shared.withheld_sets`, fail closed).
+  Each candidate then opens what the decision there may take: the releases of P and of the X served on that device, or for the second program's subscription P's own record, the records of those X and the owner's own one.
+  A candidate that opens none is not taken while another usable candidate opens one (`agent_hub.scheduler.reach.lacking`); without such a candidate the candidates stay as they are.
+  So a session of P whose owner holds no own subscription is no longer placed on a device of P only, where its decision finds none of X's accesses (`combination_unavailable`, detail `credential`).
+  The served records are read once for all candidates together: `released_in` with `private` (and for the second program's subscription `shared.admin_records`) reads them over P and the union of the X served on any candidate and holds the volume bound of section 7a over that union.
+  So when each candidate's set is under `ADMIN_PRIVATE_LIMIT` but the union is over it, the placement falls back to P's own releases (fail closed, the former placement), while the decision on a device whose own set is under the bound would serve them; such a session may then be placed as before, on a device where its decision finds no access.
+  The placement reads the switch from the configuration the hub bound (`agent_hub.scheduler.settings.access`), as the decision does, never from the configuration of the route or job that places.
+  Only while the switch is off does the placement make the statements it made before (`load.ORG_OF`).
+  While the switch is on, every session of any organization reads its workgroup's organization with whether it is private (`load.PRIVATE_ORG_OF`, a join with `hub.org`) instead of `ORG_OF`.
+  A session pinned to the second program's subscription in an organization that is not private then makes one statement more than before (`PRIVATE_ORG_OF`, where before the placement stopped after reading the access preference).
+  A session of a private organization on whose candidates the rule serves no X also reads `shared.ADMIN_ORGS_BY_DEVICE` (and the count of `shared.withheld_sets` when that finds a set) before it is judged as before.
+  This placement runs wherever the hub places a new main session, in one of two forms: `load.decide` and `load.choose_reaching` judge the device chosen first and all usable candidates only when it opens none; `load.elsewhere` (through `capacity.room.plan`) judges every usable candidate but the device a task leaves (`load.with_reach`).
+  The routes that run it inside the request (#2397, each named with its entry of the hub-call inventory):
+  - `POST /v1/tasks` (`tasks.service._placed`, V7);
+  - `POST /v1/tasks/{task}/prompts`: the new main session of a follow-up (`_follow_up_placement`), before the locks the room of a task waiting on a short device (`capacity.rebalance.prepare`, `room.plan`) and after the end of a session a move released (`prompts.task_move_plan`, `room.plan`), then the placement like that end (`prompts.moved_to`) (V6);
+  - `PUT /v1/tasks/{task}/model`: the successor of a start taken back from a device without `task.model` (`models.choice.replace_outdated`, V25);
+  - `POST /v1/device/outbox` with a session transition: the attempt after a capacity refusal (`sessions.retry.start`), the successor of an interrupted session (`transitions._continue`) and the next session after an end (`prompts.carry_over`) (V2);
+  - the same route before the locks: the room of a released session's end (`prompts.move_plan`) and of a turn's end with `move_after_turn` (`rebalance.prepare_after_turn`) (V2);
+  - `POST /v1/device/work-start`: the plan of a move the admission weighs (`capacity.starts._move`, `room.plan`, V23);
+  - `POST /v1/me/telegram/test`: the owner's ended orchestrator session placed again (`monitorops.orchestrator.place`, V42).
+  The routes whose sessions the scheduler's worker places right after the answer since #2431 (ADR-2431; the rule is judged on the worker, by the same `load.choose_reaching`, not in the request):
+  - `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` with a model credential of a user: the attempt of each of the owner's tasks that failed for want of model access, at most `model_retry.IN_REQUEST` (5) created in the request and the others by `model_retry.continue_later` (`sessions.model_retry`, V48, M54);
+  - `POST /v1/device/pr-watch`: a session started for a conflict, at most `watch.STARTS_PER_REPORT` (5) per report (`contexts.watch._start`, V17);
+  - `PUT /v1/tasks/{task}/placement`: the waiting sessions of the workgroup (the signal `sessions.waiting`, `scheduler.reschedule`, V-PR2431).
+  The jobs that run it (no request path):
+  - `scheduler.jobs.sweep` and `scheduler.signals.run` (`reschedule`), the scheduler's worker among them;
+  - `capacity.balance`, `capacity.rebalance` and `capacity.stuck` (`room.plan`);
+  - `failover.sweep`, `failover.outdated`, `failover.keyless` (`load.monitor_holder`) and `failover.watchdog`;
+  - `sessions.overflow`, `monitor.jobs.sweep` and `heal_orchestrators`;
+  - the coordinator's and the open pulls' steps (`openpulls.store.start_main`) and the auto-fix sweep (`contexts.watch._start`).
+  Measured with the switch on at the volume bound of 180 candidates, with a private-only device online beside a serving one and every placement judging both by the one rule: every request that places one session below 100 ms by the hub's measure.
+  The figures are in the entries named above, in `tests/platform/hub/models/test_admin_private_access_timing.py` and in `tests/platform/hub/models/test_admin_private_placement_timing.py`.
+  A whole placement of such a session took at most 10.6 ms (`load.decide`) and 6.1 ms (`load.elsewhere`) in the first file.
+  Before #2431 a route that placed several sessions in one request (`model_retry.after_credential`, `contexts.watch`, `scheduler.reschedule`) paid a placement per session in the request, as it paid the placement without the switch, and bounded their number only by the report's items (`contexts.watch.ITEMS_MAX`).
+  Driven in the second file on heads of #2397 before #2431 was merged, `PUT /v1/tasks/{task}/placement`, `PUT /v1/me/credentials/{kind}` and `POST /v1/device/pr-watch` crossed 100 ms from about four sessions in one request on; #2431 records those cells (V-PR2431, V48 and V17 of the hub-call inventory).
+  Those figures stay as the state before #2431 (ADR-1191 section 6), the switch off making exactly the statements before #2397; one session per request, slowest of 20 (develop 6b89102 / switch off / switch on): the placement choice 29.3 / 14.9 / 35.3 ms, the credential write 23.5 / 19.2 / 31.0 ms, the conflict report 28.1 / 15.7 / 32.2 ms.
+  The heavy series crossed 100 ms on develop and with the switch off as well (at most 293.3, 259.4 and 1,469.4 ms on develop), so the overrun was older than #2397; in the same run the rule added about 10 to 14 ms per session placed (22.4, 21.1 and 21.1 against 12.6, 6.8 and 7.9 ms).
+  The merged repair is #2431 (ADR-2431): these routes leave every placement to the scheduler's worker right after the answer, the credential write creates at most `model_retry.IN_REQUEST` (5) attempts in the request and the worker the others, and a report starts at most `watch.STARTS_PER_REPORT` (5).
+  Since that merge the second file measures each request by the hub's measure, drains the worker outside the measure and asserts that every waiting session is placed there by the rule, every request and every statement of the worker within 100 ms.
+  On 9049aa0's code (test run tr-c44c600ebce5), slowest request with the switch on / off: the placement choice 25.5 / 12.3 ms, the credential write 38.9 / 78.9 ms (20 failed tasks), the conflict report 81.6 / 91.6 ms (100 items, 5 started); the worker's statements at most 3.6, 16.3 and 5.6 ms with the switch on (V-PR2431, V48, V17).
+- Every reader takes the switch from its own configuration and passes it on: a route the request's (`config.features`), a job the job's, the decision and the placement the configuration the hub bound (`agent_hub.scheduler.settings`, `Facts.admin_on`).
+  Without that binding no decision is made and the placement judges as with the switch off; so right after a start the views answer by their configuration and no decision is made before the binding.
 
 ### 3. The list
 
@@ -302,7 +344,6 @@ WITH pairs AS (
   SELECT s.private_org, c.id
   FROM served s
   JOIN hub.credential c ON c.owner_id = s.org AND c.kind = 'openai_subscription' AND c.owner_kind = 'org'
-    AND c.is_primary
 )
 SELECT private_org, count(DISTINCT id) AS candidates
 FROM (SELECT * FROM released UNION ALL SELECT * FROM program) found

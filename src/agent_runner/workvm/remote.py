@@ -11,8 +11,9 @@ difference (one device or two makes none, rule E-92).
 
 **Transport.** The module is independent of the transport: one paired stream of the placement, an abstract `Link`
 that sends and receives whole records, carries the calls of both directions, multiplexed by a call ID. The stream
-between two devices that implements it (the stream of #1776 on the device sockets) and the runner's wiring follow
-after #1776; until then nothing here is called by the manager, and no runner behaviour changes.
+between two devices that implements it is `agent_runner.workvm.calls`: the phase `calls` of the frames `run.*` on the
+device sockets, opened on demand and closed `IDLE_SECONDS` after the last answer. The runner's wiring follows; until
+then nothing here is called by the manager, and no runner behaviour changes.
 
 **Records.** A record is sealed for the placement (`RecordSeal`) and, inside, one kind byte, a JSON header line and a
 body:
@@ -96,6 +97,9 @@ LIMIT_MAX = 8 * 1024 * 1024 * 1024
 """The most output bytes a call may ask for (a `pack` of `workvm_sync` names `SYNC_LIMIT`)."""
 MARGIN = 30.0
 """What the source waits beyond a call's own timeout for its `call.close` before it counts the stream as broken."""
+IDLE_SECONDS = 30.0
+"""How long the source keeps the stream open after the last open call answered: the calls of one tool call (an exec and
+its waits, a sync's apply) share one stream, and a session that calls nothing holds no place of a device socket."""
 CALL_ID = re.compile(r"[0-9a-f]{32}")
 JOB_ID = jobs.JOB_ID_RE
 _DIGITS = re.compile(r"(0|[1-9][0-9]{0,15})")
@@ -154,6 +158,7 @@ def _job_shape(args: Sequence[str]) -> str | None:
         "apply": lambda a: len(a) == 1 and _root(a[0]),
         "pack": lambda a: len(a) == 1 and _root(a[0]),
         "packfile": lambda a: len(a) == 2 and _absolute(a[0]) and _name(a[1]),
+        "collect": lambda a: len(a) == 2 and all(_DIGITS.fullmatch(item) is not None for item in a),
     }
     check = checks.get(command)
     return command if check is not None and check(rest) else None
@@ -170,6 +175,7 @@ KINDS = (
     "apply",
     "pack",
     "packfile",
+    "collect",
     "browser.call",
     "browser.selftest",
 )
@@ -319,12 +325,17 @@ class RemoteShell:
     the placement's stream and answered by the target's `RemoteServer`. A call outside `KINDS` is refused here already
     with `EXIT_REFUSED` (the target would refuse it as well). Calls run side by side over one stream (a `wait` of 30 s
     holds no `kill`); a broken stream - a send or a receive that fails, a record out of its number or count - fails
-    every open call on it at once, and each is repeated under its ID on a new stream, which the target runs once."""
+    every open call on it at once, and each is repeated under its ID on a new stream, which the target runs once. The
+    stream closes `idle` seconds after the last open call answered (None: it stays until `close`)."""
 
-    def __init__(self, opener: Opener, seal: RecordSeal, *, refused: int = 125) -> None:
+    def __init__(
+        self, opener: Opener, seal: RecordSeal, *, refused: int = 125, idle: float | None = IDLE_SECONDS
+    ) -> None:
         self.opener = opener
         self.seal = seal
         self.refused = refused
+        self.idle = idle
+        self._idle: asyncio.TimerHandle | None = None
         self._link: Link | None = None
         self._manager: contextlib.AbstractAsyncContextManager[Link] | None = None
         self._reader: asyncio.Task[None] | None = None
@@ -361,6 +372,7 @@ class RemoteShell:
         attempt = 0
         while True:  # each attempt returns its answer or fails; the last failure is raised (`ATTEMPTS`)
             attempt += 1
+            self._rest()
             if attempt > 1 and start is not None and out is not None and not isinstance(out, Path):
                 out.seek(start)  # the repetition answers the whole output again: what the broken one wrote goes
                 out.truncate()
@@ -385,6 +397,25 @@ class RemoteShell:
                     found.sink.close()
                 if found is not None and found.done is not None and found.done.done() and not found.done.cancelled():
                     found.done.exception()  # retrieved: a failure that ended this attempt is no unhandled error
+                self._arm()
+
+    def _rest(self) -> None:
+        """A call begins: the stream stays open (no idle close while it runs)."""
+        if self._idle is not None:
+            self._idle.cancel()
+            self._idle = None
+
+    def _arm(self) -> None:
+        """No call is open any more: the stream closes after `idle` seconds unless another call comes first."""
+        self._rest()
+        if self.idle is None or self._pending or self._link is None:
+            return
+        self._idle = asyncio.get_running_loop().call_later(self.idle, self._idle_close, self._link)
+
+    def _idle_close(self, link: Link) -> None:
+        self._idle = None
+        if not self._pending and self._link is link:
+            self._closing = asyncio.ensure_future(self._drop(link))
 
     async def _connected(self) -> Link:
         async with self._lock:
@@ -427,6 +458,7 @@ class RemoteShell:
 
     async def close(self) -> None:
         """End the stream (the VM's release or the end of its session)."""
+        self._rest()
         await self._drop()
 
     async def _put(self, link: Link, call: str, number: int, plain: bytes) -> None:

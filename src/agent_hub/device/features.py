@@ -140,6 +140,14 @@ announced it a refused child ends as before.
 subscription of an organization its owner is an active admin of (`ADMIN_PRIVATE`). While the switch
 `admin_private_accesses` is on, the hub places such a session on such a subscription only on a device that announced
 it; a device without it gets the orders it got before.
+
+`model.program_records` (ADR-1882): the runner keeps an organization's subscriptions of the second agent program by
+their record ID and opens each of them (`PROGRAM_RECORDS`). The hub orders a further one only on such a device; every
+other device gets the organization's primary record, as before.
+
+`wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
+`events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
+every hint as before.
 """
 
 from __future__ import annotations
@@ -149,6 +157,8 @@ from collections.abc import Iterable
 from typing import Any
 
 import psycopg
+
+from agent_hub.device import row as device_row
 
 Connection = psycopg.Connection[Any]
 HEADER = "agent-features"
@@ -248,6 +258,14 @@ of the relay announced it as well (`agent_hub.subscriptions.shared.RELAY_ADMITS`
 organization only while one of its devices did (`agent_hub.subscriptions.shared.ON_DEVICE`, `ON_ORG_DEVICE`): an
 older runner or executor would refuse the order, and its refusal would bar the record for every session
 (`runner_refused`, `agent_hub.models.limits`)."""
+PROGRAM_RECORDS = "model.program_records"
+"""The runner keeps the subscriptions of the second agent program an organization holds by their record ID, renews and
+opens each of them (ADR-1882, "One organization holds several subscriptions of the second program"). An older runner
+keeps one per organization, the primary one, so the hub judges and orders a further record only for a session on a
+device that announced this (`agent_hub.models.access.org_program_steps`), counts one for a view or a reviewer only
+while a device of the organization did (`agent_hub.subscriptions.shared.takes_further`), and places a reviewer that
+needs one only there (`agent_hub.operations.placement.device_for`). No runner announces it yet: the runner's part of
+ADR-1882 does."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
@@ -266,6 +284,12 @@ target and sent as `run.*` frames on the device socket, which the hub hands on a
 a run only on a device that announced it - a certified platform device or an own device of the task's organization,
 the session's own device by the same path (`agent_hub.runplace.store.PARTICIPANT_SQL`) - and never grants such a
 runner a run's VM locally; a runner without it obtains its test runs' VMs as before."""
+SELF_PULL = "wait.self_pull"
+"""The runner asks for its own pull wherever it waits for one (`agent_runner.subagents.remote`, `_settled` and `_late`),
+so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub leaves those hints out only for a
+connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
+`agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
+older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
 MAX_FEATURES = 56
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
@@ -302,7 +326,11 @@ hub of 48 cuts the last three sorted tokens, `vm.choice`, `vm.cpus` and `vnc`.
 Since `review.ended` (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md) `agent_runner.sync.ws.FEATURES` holds 36, so the
 largest valid announcement is 52 tokens and 56 still leaves room for four; a hub of 52 keeps all 52 whole as well, and
 a hub of 48 cuts the last four sorted tokens (`test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole`
-names them)."""
+names them).
+
+Since `wait.self_pull` (ADR-1191) `agent_runner.sync.ws.FEATURES` holds 37, so the largest valid announcement is 53
+tokens and 56 still leaves room for three; the token sorts last, so a hub of 52 cuts only it and a hub of 48 cuts it and
+the same four as before - neither reads it."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
@@ -332,15 +360,38 @@ def outdated_devices(connection: Connection, devices: Iterable[str], feature: st
 
 
 def announced(connection: Connection, device_id: object, feature: str) -> bool:
-    """The device announced `feature` on its last connection."""
+    """The device announced `feature` on its last connection (the row `agent_hub.device.row` keeps, when kept)."""
+    kept = device_row.kept_for(device_id)
+    if kept is not None:
+        return feature in kept.features
     row = connection.execute("SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (feature, device_id)).fetchone()
     return row is not None and bool(row[0])
+
+
+OTHER_ANNOUNCED = (
+    "SELECT EXISTS (SELECT 1 FROM hub.wg_device a JOIN hub.device d ON d.id = a.device_id"
+    " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND a.device_id <> %s AND d.state = 'active'"
+    " AND %s = ANY(d.features))"
+)
+"""The statement of `other_announced`, with the workgroup, the device to leave out and the feature as parameters."""
+
+
+def other_announced(connection: Connection, wg_id: object, device_id: object, feature: str) -> bool:
+    """Whether another active device assigned to the workgroup than `device_id` announced `feature` - online or not,
+    with room or not: whether an attempt after a refusal could ever start somewhere (`subagent.retry`,
+    `agent_hub.sessions.child_retry.other_device`). A first child that waits asks more of such a device
+    (`agent_hub.operations.placement.other_mover`, `agent_hub.scheduler.load.other_structural`)."""
+    row = connection.execute(OTHER_ANNOUNCED, (wg_id, device_id, feature)).fetchone()
+    return bool(row is not None and row[0])
 
 
 def features_of(connection: Connection, device_id: object) -> frozenset[str]:
     """Every feature the device announced on its last connection, in one statement (a probe of the primary key): a
     route that needs several flags of the same device reads them here once instead of one `announced` per flag
-    (ADR-1191)."""
+    (ADR-1191); the row `agent_hub.device.row` keeps, when kept."""
+    kept = device_row.kept_for(device_id)
+    if kept is not None:
+        return kept.features
     row = connection.execute("SELECT features FROM hub.device WHERE id = %s", (device_id,)).fetchone()
     return frozenset() if row is None or row[0] is None else frozenset(str(token) for token in row[0])
 

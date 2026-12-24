@@ -1,0 +1,426 @@
+"""U-HUB-operations-timing (rule E-87, ADR-1191 sections 2 and 6): `remote_children` of `GET /v1/device/state`
+(`agent_hub.operations.remote.listing`, ADR-631 section 7) and the whole request answer within 100 ms each, every single
+call, the cold first one included, for a device that ran `ENDED` sessions before (most of them main sessions, every
+third a child its parent placed on another device, all ended hours ago), while `LIVE_ELSEWHERE` children of other
+devices' parents run and as many ended within the hour on the whole hub. The device itself lists its one live child
+placed elsewhere and `OWN_RECENT` children that ended within the hour (`remote.RECENT`).
+
+The statement is measured on one connection of the hub's pool, so psycopg prepares it after its first runs, and once
+more on a connection with `plan_cache_mode = force_generic_plan`: the generic plan a prepared statement may keep. Its
+plan reads `session_remote_child`, no table scan of `hub.session` and no parallel workers. The request is measured at
+the hub (`Timer` around the app's whole ASGI stack, ADR-1191 section 2). The answer is held to the join the statement
+ran before (`FORMER`): the same children, in the same order, with the same parents and states.
+
+The device's session list of the device state (`agent_hub.sessions.device_state.provide`, V1 of
+`docs/platform/hub-call-inventory.md`) is held the same way: its two reads (`LIVE_SQL`, `SESSIONS_SQL`) on every call in
+the prepared and in the generic plan, no parallel workers and no compilation (JIT) in their executed plans, the live
+sessions read by `session_device_open`, and its rows equal to the one statement it ran before, which took 90 to 150 ms
+here for one row (a parallel plan and its JIT, from an estimate of the device's history). The former statements and the
+counts of the volume are the test's own (`_reference`): only their rows count, so they run without parallel workers
+and JIT; every statement of the hub runs as the served hub runs it.
+
+`CLIENTS` clients of the device ask for its state at the same time from the hub's first request on, on the pools of the
+served hub (`hub_pool`): every single request within 100 ms, the cold first ones included. Nothing here hides a call.
+
+The "before" figures of ADR-1191 section 6 come from this same file on the base branch's source, run with
+`AGENT_HUB_E87_BEFORE=1` (`BEFORE`): only the check of the plan, which names the index of this change, is left out
+there. CI never sets the variable. The figures are printed (`pytest -s`)."""
+
+from __future__ import annotations
+
+import gc
+import json
+import os
+import threading
+import time
+from collections.abc import Callable, Iterator
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+import pytest
+from psycopg_pool import ConnectionPool
+
+from agent_core.record.connection import parse_connection_string
+from agent_hub.db.pool import open_served_pool
+from agent_hub.operations import remote
+from agent_hub.sessions import device_state
+from tests.platform.hub import statement_budget
+from tests.platform.hub.autofix.test_autofix_timing import Timer
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.models.test_program_limits_timing import clone
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_remote_children import _remote_child, _third
+from tests.platform.hub.quiet import quiet
+
+CLIENTS = 8
+"""Devices' clients that ask for the device state at the same time (`test_the_device_state_answers_within_100_ms_for_
+concurrent_clients`), each with its own connection, signature and nonces."""
+
+
+@pytest.fixture
+def hub_pool(migrated_db: HubDatabase) -> Iterator[ConnectionPool[psycopg.Connection[Any]]]:
+    """The served hub's pools as `agent_hub.app` opens them (`open_served_pool`), not the smaller pool of the other hub
+    tests, so the requests here wait as they do in production."""
+    pool = open_served_pool(parse_connection_string(migrated_db.writer_url))
+    try:
+        yield pool
+    finally:
+        pool.close()
+
+
+BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
+"""The run on the base branch's source (module docstring); never set in CI."""
+BOUND = 0.1
+"""ADR-1191 section 1: every call within 100 ms, each single one."""
+TRIES = 20
+ENDED = 300_000
+"""Sessions the measured device ran before, all ended two hours ago or earlier (E-66: never deleted); every third one a
+child of the session before it, placed on the other device."""
+TASKS = 30_000
+"""Their tasks."""
+LIVE_ELSEWHERE = 2_000
+"""Running children on the whole hub whose parents run on the other device (none of the measured device's); as many
+children of such parents ended within the hour."""
+LIVE_INDEXES = frozenset({"session_device_open"})
+"""The partial index of `hub.session` over the device's sessions that have not ended (`WHERE state NOT IN ('stopped',
+'failed')`, hub migration `20261221143853_session_device_open`): the first read of the device's session list uses it,
+never the index of every live session of the hub."""
+OWN_RECENT = 50
+"""Children of the measured device's ended sessions, placed on the other device, that ended within the hour: listed."""
+
+
+def _v7(text: str) -> str:
+    """The SQL of a UUIDv7-shaped ID derived from the SQL text expression `text` (its md5 with the version nibble 7 and
+    the variant 8): the contracts of the device state take only UUIDv7 IDs."""
+    digest = f"md5({text})"
+    return f"(substr({digest}, 1, 12) || '7' || substr({digest}, 14, 3) || '8' || substr({digest}, 18, 15))::uuid"
+
+
+_TASK = {"id": _v7("'task' || i"), "number": "NULL", "rank": "NULL"}
+"""A task of its own; the hub's triggers number and rank it."""
+_ENDED = {
+    "id": _v7("'ended' || i"),
+    "task_id": _v7("'task' || (1 + ((i + 2) / 3) %% %(tasks)s)"),
+    "depth": "CASE WHEN i %% 3 = 0 THEN 1 ELSE 0 END",
+    "parent_session_id": "CASE WHEN i %% 3 = 0 THEN " + _v7("'ended' || (i - 1)") + " END",
+    "device_id": "CASE WHEN i %% 3 = 0 THEN %(other)s::uuid ELSE t.device_id END",
+    "vm_id": "NULL",
+    "state": "'stopped'",
+    "created_at": "%(now)s - interval '2 hours' - i * interval '1 second'",
+    "ended_at": "%(now)s - interval '2 hours' - i * interval '1 second' + interval '1 minute'",
+}
+"""The device's history: a main session on it, or (every third) a child of the session before, on the other device."""
+_ELSEWHERE = {
+    "id": _v7("'elsewhere' || i"),
+    "task_id": _v7("'task' || (1 + ((i + 1) / 2) %% %(tasks)s)"),
+    "depth": "CASE WHEN i %% 2 = 0 THEN 1 ELSE 0 END",
+    "parent_session_id": "CASE WHEN i %% 2 = 0 THEN " + _v7("'elsewhere' || (i - 1)") + " END",
+    "device_id": "CASE WHEN i %% 2 = 0 THEN %(third)s::uuid ELSE %(other)s::uuid END",
+    "vm_id": "NULL",
+    "state": "CASE WHEN i %% 4 = 2 THEN 'stopped' ELSE 'working' END",
+    "created_at": "%(now)s - interval '50 minutes' - i * interval '1 millisecond'",
+    "ended_at": "CASE WHEN i %% 4 = 2 THEN %(now)s - interval '30 minutes' + i * interval '1 millisecond' END",
+}
+"""Other devices' work: a running main session on the other device and its child on the third device, every second
+child ended within the hour."""
+_OWN = {
+    "id": _v7("'own' || i"),
+    "task_id": _v7("'task' || (1 + ((i + 1) / 2) %% %(tasks)s)"),
+    "depth": "CASE WHEN i %% 2 = 0 THEN 1 ELSE 0 END",
+    "parent_session_id": "CASE WHEN i %% 2 = 0 THEN " + _v7("'own' || (i - 1)") + " END",
+    "device_id": "CASE WHEN i %% 2 = 0 THEN %(other)s::uuid ELSE t.device_id END",
+    "vm_id": "NULL",
+    "state": "'stopped'",
+    "created_at": "%(now)s - interval '3 hours' + i * interval '1 second'",
+    "ended_at": "CASE WHEN i %% 2 = 0 THEN %(now)s - interval '40 minutes' + i * interval '1 second'"
+    " ELSE %(now)s - interval '2 hours' END",
+}
+"""The measured device's recent children: an ended main session on the device and its child on the other device that
+ended within the hour."""
+FORMER = (
+    "SELECT c.id::text, c.parent_session_id::text, c.state"
+    " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+    f" WHERE p.device_id = %s AND {remote.ELSEWHERE} AND (c.ended_at IS NULL OR c.ended_at > %s)"
+    " ORDER BY c.created_at, c.id"
+)
+"""The children the statement listed before this change (the join over the device's sessions), with their parents and
+states, the reference of the answer."""
+
+
+@pytest.fixture
+def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
+    """The volume of the module docstring around a parent on the measured device whose live child runs on the other
+    device, quieted; its bulk inserts are the test's own SQL, reported with the test
+    (`tests/platform/hub/statement_budget.py`). Returns the scene and the live child."""
+    with statement_budget.fixture_setup("seeded"):
+        task, parent, _request, child = _remote_child(ops)
+        third = _third(ops)
+        values = {
+            "now": ops.hub.clock(),
+            "tasks": TASKS,
+            "other": ops.scene.other_device.id,
+            "third": third.id,
+        }
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            clone(connection, "task", task, TASKS, _TASK)
+            clone(connection, "session", parent, ENDED, _ENDED, **values)
+            clone(connection, "session", parent, 4 * LIVE_ELSEWHERE, _ELSEWHERE, **values)
+            clone(connection, "session", parent, 2 * OWN_RECENT, _OWN, **values)
+        quiet(migrated_db, "hub.task", "hub.session")
+    return ops, child
+
+
+@pytest.fixture
+def former_session_list(seeded: tuple[Ops, str]) -> list[float]:
+    """For the record, outside the pass condition: the former one statement of the device's session list at the
+    hub's normal settings (the plan with parallel workers and JIT it chooses from its estimate), five calls, timed in
+    this fixture's setup, where the statement budget reports a statement over 100 ms instead of failing the test.
+    Empty on the base branch's source (`BEFORE`), which runs that statement in the route itself."""
+    ops, _child = seeded
+    if BEFORE:
+        return []
+    former = device_state.SESSIONS_SQL.replace("s.id = ANY(%s::uuid[]) AND ", "")
+    found = []
+    with statement_budget.fixture_setup("former_session_list"), ops.hub.pool.connection() as connection:
+        for _ in range(5):
+            started = time.perf_counter()
+            connection.execute(former, (device_state.LOGS_READ_OUTCOME, UUID(ops.device.id))).fetchall()
+            found.append(time.perf_counter() - started)
+    return found
+
+
+def _calls(call: Callable[[], object]) -> list[float]:
+    """The duration of each of `TRIES` calls in seconds, each on its own (ADR-1191 section 2: every single call)."""
+    found = []
+    for _ in range(TRIES):
+        started = time.perf_counter()
+        call()
+        found.append(time.perf_counter() - started)
+    return found
+
+
+def _nodes(node: dict[str, Any]) -> list[dict[str, Any]]:
+    """`node` of a JSON plan and every node below it."""
+    return [node, *(found for child in node.get("Plans", []) for found in _nodes(child))]
+
+
+def _reference(ops: Ops, sql: str, *params: Any) -> list[tuple[Any, ...]]:
+    """The rows of a statement of the test itself - a count of the volume, or a former statement whose result the
+    answers are compared with - never one of the hub's: only its result counts, not its plan, so it runs without
+    parallel workers and compilation (JIT), which made the former statements take over 100 ms on their own."""
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL jit = off")
+        connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
+        return [tuple(row) for row in connection.execute(sql, params).fetchall()]
+
+
+def _analyzed(connection: Any, sql: str, params: tuple[Any, ...]) -> dict[str, Any]:
+    """The executed plan of `sql` (`EXPLAIN (ANALYZE, FORMAT JSON)`): its top object, with `JIT` when it compiled."""
+    [(plan,)] = connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", params).fetchall()
+    return cast(dict[str, Any], (json.loads(plan) if isinstance(plan, str) else plan)[0])
+
+
+def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> None:
+    """The device's session list of the device state (`device_state.provide`, V1): its two reads timed on every call,
+    in the plan psycopg prepares and in the generic plan, no parallel workers and no compilation (JIT) in either read,
+    the live sessions read by `session_device_open`, and the rows equal to the one statement it ran before."""
+    outcome = device_state.LOGS_READ_OUTCOME
+    former = device_state.SESSIONS_SQL.replace("s.id = ANY(%s::uuid[]) AND ", "")
+    assert former != device_state.SESSIONS_SQL
+    expected = _reference(ops, former, outcome, device)
+    with ops.hub.pool.connection() as connection:
+        assert expected, "the device lists its live session"
+        for mode in ("auto", "force_generic_plan"):
+            connection.execute(f"SET plan_cache_mode = {mode}")
+            suffix = "" if mode == "auto" else " (generic plan)"
+            live: list[list[Any]] = []
+            rows: list[list[Any]] = []
+
+            def read_live(into: list[list[Any]] = live) -> None:
+                into.append([row[0] for row in connection.execute(device_state.LIVE_SQL, (device,)).fetchall()])
+
+            def read_rows(into: list[list[Any]] = rows, ids: list[list[Any]] = live) -> None:
+                into.append(connection.execute(device_state.SESSIONS_SQL, (outcome, ids[-1], device)).fetchall())
+
+            figures[f"device_state live sessions{suffix}"] = _calls(read_live)
+            figures[f"device_state session rows{suffix}"] = _calls(read_rows)
+            assert all(found == expected for found in rows), (rows[0], expected)
+        connection.execute("RESET plan_cache_mode")
+        for sql, params in (
+            (device_state.LIVE_SQL, (device,)),
+            (device_state.SESSIONS_SQL, (outcome, live[-1], device)),
+        ):
+            top = _analyzed(connection, sql, params)
+            nodes = _nodes(top["Plan"])
+            assert not any(node["Node Type"].startswith("Gather") for node in nodes), nodes
+            assert "JIT" not in top, top["JIT"]
+            scans = [node for node in nodes if node.get("Relation Name") == "session" and "Seq" in node["Node Type"]]
+            assert scans == [], nodes  # no table scan of `hub.session`, parallel or not
+        live_plan = _nodes(_analyzed(connection, device_state.LIVE_SQL, (device,))["Plan"])
+        # by a partial index of the sessions that have not ended: bounded by live sessions, never the device's history
+        assert any(node.get("Index Name") in LIVE_INDEXES for node in live_plan), live_plan
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long_history(
+    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch, former_session_list: list[float]
+) -> None:
+    ops, child = seeded
+    print(
+        "\nE-87 the former session list (for the record, not held): every call ms"
+        f" {[round(value * 1000, 1) for value in former_session_list]}"
+    )
+    device, now = UUID(ops.device.id), ops.hub.clock()
+    [(sessions,)] = _reference(ops, "SELECT count(*) FROM hub.session")
+    [(on_device,)] = _reference(
+        ops,
+        "SELECT count(*) FROM hub.session c LEFT JOIN hub.session p ON p.id = c.parent_session_id"
+        " WHERE c.device_id = %s OR p.device_id = %s",
+        device,
+        device,
+    )
+    expected = _reference(ops, FORMER, device, now - remote.RECENT)
+    assert len(expected) == 1 + OWN_RECENT, expected
+    assert child in {row[0] for row in expected}
+    figures: dict[str, list[float]] = {}
+    with ops.hub.pool.connection() as connection:
+        found: list[list[dict[str, Any]]] = []
+        figures["remote.listing"] = _calls(lambda: found.append(remote.listing(connection, device, now)))
+        if not BEFORE:  # the plan names the index of this change
+            params = {
+                "instruct": remote.INSTRUCT,
+                "max": remote.LIST_MAX,
+                "since": now - remote.RECENT,
+                "until": remote.UNTIL,
+                "device": device,
+            }
+            [(plan,)] = connection.execute(f"EXPLAIN (FORMAT JSON) {remote.LISTING_SQL}", params).fetchall()
+            nodes = _nodes((json.loads(plan) if isinstance(plan, str) else plan)[0]["Plan"])
+            scans = [
+                node for node in nodes if node["Node Type"] == "Seq Scan" and node.get("Relation Name") == "session"
+            ]
+            assert scans == [], nodes
+            assert not any(node["Node Type"].startswith("Gather") for node in nodes), nodes  # no worker start
+            assert any(node.get("Index Name") == "session_remote_child" for node in nodes), nodes
+    with ops.hub.pool.connection() as generic:
+        generic.execute("SET plan_cache_mode = force_generic_plan")
+        figures["remote.listing (generic plan)"] = _calls(lambda: found.append(remote.listing(generic, device, now)))
+        generic.execute("RESET plan_cache_mode")
+    if not BEFORE:  # the two reads of the device's session list (`device_state.provide`) are of this change
+        _session_list(ops, device, figures)
+    for answer in found:
+        assert [(item["session_id"], item["parent_session_id"], item["state"]) for item in answer] == expected
+    timer = Timer(ops.hub.app.middleware_stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
+    client = ops.fleet.client(ops.device)
+    listed: list[Any] = []
+
+    def state() -> None:
+        response = client.get("/v1/device/state")
+        assert response.status_code == 200, response.text
+        listed.append(response.json()["remote_children"])
+
+    gc.collect()
+    for _ in range(TRIES):
+        state()
+    figures["GET /v1/device/state"] = list(timer.seen)
+    assert len(figures["GET /v1/device/state"]) == TRIES, figures  # every call, the cold first one included
+    assert all([item["session_id"] for item in answer] == [row[0] for row in expected] for answer in listed)
+    print(
+        f"\nV1 remote_children: {sessions} sessions, {on_device} of them on the device or children of its sessions,"
+        f" {len(expected)} listed"
+        + "".join(
+            f"\nE-87 {name}: {max(values) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in values]}"
+            for name, values in figures.items()
+        )
+    )
+    assert all(max(values) < BOUND for values in figures.values()), figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
+    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`CLIENTS` clients of the device ask for its state at the same time, `TRIES` times each, from the hub's first
+    request on: every single request at the hub (ADR-1191 section 2: its wait for a worker thread, a pool connection
+    and the database included) within 100 ms, the cold first ones included, and every answer the same."""
+    ops, _child = seeded
+    timer = Timer(ops.hub.app.middleware_stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
+    clients = [ops.fleet.client(ops.device) for _ in range(CLIENTS)]
+    answers: list[Any] = []
+    failures: list[str] = []
+    start = threading.Barrier(CLIENTS)
+
+    def run(client: Any) -> None:
+        start.wait()
+        for _ in range(TRIES):
+            response = client.get("/v1/device/state")
+            if response.status_code != 200:
+                failures.append(response.text)
+                return
+            body = response.json()
+            answers.append((body["sessions"], body["remote_children"]))
+
+    threads = [threading.Thread(target=run, args=(client,)) for client in clients]
+    gc.collect()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    seen = list(timer.seen)
+    print(
+        f"\nE-87 GET /v1/device/state, {CLIENTS} clients at once: worst {max(seen) * 1000:.1f} ms,"
+        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over 100 ms;"
+        f" every call ms {[round(value * 1000, 1) for value in seen]}"
+    )
+    assert failures == [], failures
+    assert len(seen) == CLIENTS * TRIES, len(seen)  # every request, the cold first ones included
+    assert all(answer == answers[0] for answer in answers)
+    assert max(seen) < BOUND, sorted(seen)[-10:]
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
+    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`CLIENTS` distinct devices of the workgroup - the measured one with its history and `CLIENTS - 1` enrolled
+    devices of their own identity - ask for their state at the same time, `TRIES` times each, from the hub's first
+    request on: no two requests share a read (`agent_hub.device.routes._coalesced_state` joins only one device's
+    requests), and every single request at the hub stays within 100 ms, the cold first ones included."""
+    ops, _child = seeded
+    devices = [ops.device, *(_third(ops) for _ in range(CLIENTS - 1))]
+    assert len({device.id for device in devices}) == CLIENTS
+    timer = Timer(ops.hub.app.middleware_stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
+    clients = [ops.fleet.client(device) for device in devices]
+    failures: list[str] = []
+    start = threading.Barrier(CLIENTS)
+
+    def run(client: Any) -> None:
+        start.wait()
+        for _ in range(TRIES):
+            response = client.get("/v1/device/state")
+            if response.status_code != 200:
+                failures.append(response.text)
+                return
+
+    threads = [threading.Thread(target=run, args=(client,)) for client in clients]
+    gc.collect()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    seen = list(timer.seen)
+    print(
+        f"\nE-87 GET /v1/device/state, {CLIENTS} devices at once: worst {max(seen) * 1000:.1f} ms,"
+        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over 100 ms;"
+        f" every call ms {[round(value * 1000, 1) for value in seen]}"
+    )
+    assert failures == [], failures
+    assert len(seen) == CLIENTS * TRIES, len(seen)
+    assert max(seen) < BOUND, sorted(seen)[-10:]

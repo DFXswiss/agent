@@ -80,10 +80,10 @@ def _measure(timer: Timer, call: Any, reset: Any = None) -> list[float]:
     return found
 
 
-@pytest.mark.timing
-def test_every_route_and_the_executor_check_stay_below_100_ms(
+def _volume(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[Any, Any, Timer]:
+    """The scene with the volume: the writer with a release grant, the device and the timer of the hub's answers."""
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene = checkpoints.outbox.hub, checkpoints.scene
@@ -100,6 +100,25 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
                 | {"org": checkpoints.outbox.desk.org, "repo": repo_id(checkpoints)},
             )
     quiet(migrated_db, *SEEDED)
+    timer = Timer(hub.app.middleware_stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    return writer, device, timer
+
+
+def _judge(measured: dict[str, list[float]]) -> None:
+    for name, durations in measured.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    over = {name: [round(v * 1000, 1) for v in found if v >= BOUND_SECONDS] for name, found in measured.items()}
+    assert not any(over.values()), {name: found for name, found in over.items() if found}
+
+
+@pytest.mark.timing
+@pytest.mark.usefixtures("two_keys")
+def test_every_route_and_the_executor_check_stay_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer, device, timer = _volume(checkpoints, owner, migrated_db, monkeypatch)
+    hub = checkpoints.outbox.hub
     first, second = enroll(checkpoints, writer.id), enroll(checkpoints, writer.id)
     release = release_text(hub.clock())
     seq, signed = device.propose(release)
@@ -135,8 +154,6 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
             " idempotency_key = 'old-' || replace(id::text, '-', '') WHERE state = 'queued'"
         )
 
-    timer = Timer(hub.app.middleware_stack)
-    monkeypatch.setattr(hub.app, "middleware_stack", timer)
     browser = writer.browser
     assert ok(browser.post(path(checkpoints), json=body(first, one)))["count"] == 1
     measured = {
@@ -178,11 +195,47 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
                 assert len(stale.sweep_once(connection, hub.clock())) == 1
                 sweeps.append(time.perf_counter() - started)
     measured["background void"] = sweeps
-    for name, durations in measured.items():
-        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    over = {name: [round(v * 1000, 1) for v in found if v >= BOUND_SECONDS] for name, found in measured.items()}
-    assert not any(over.values()), {name: found for name, found in over.items() if found}
+    _judge(measured)
 
 
 def _rid(release: str) -> str:
     return text.request_id(release)
+
+
+@pytest.mark.timing
+def test_the_one_approval_that_stores_and_orders_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live threshold: one call stores the request and its approval and creates the merge request."""
+    assert gate.REQUIRED == 1
+    writer, device, timer = _volume(checkpoints, owner, migrated_db, monkeypatch)
+    key = enroll(checkpoints, writer.id)
+    release = release_text(checkpoints.outbox.hub.clock())
+    seq, signed = device.propose(release)
+    device.deliver(release, fingerprint_of(key), writer.id)
+    body = {
+        "target": str(device.target),
+        "seq": seq,
+        "text": release,
+        "proposal_sig": signed,
+        "credential_id": key.credential_id,
+        "signature": key.approve(release),
+    }
+
+    def reset() -> None:
+        """No request of this text and no live merge request (outside the timer, the owner's connection)."""
+        found = "(SELECT id FROM hub.release_request WHERE request_id = %s)"
+        owner.execute("ALTER TABLE hub.release_approval DISABLE TRIGGER release_approval_no_change")
+        owner.execute(f"DELETE FROM hub.release_approval WHERE release_id IN {found}", (_rid(release),))
+        owner.execute("ALTER TABLE hub.release_approval ENABLE TRIGGER release_approval_no_change")
+        owner.execute("DELETE FROM hub.release_request WHERE request_id = %s", (_rid(release),))
+        owner.execute(
+            "UPDATE hub.merge_request SET state = 'cancelled', ended_at = now(),"
+            " idempotency_key = 'old-' || replace(id::text, '-', '') WHERE state = 'queued'"
+        )
+
+    def order() -> None:
+        answer = ok(writer.browser.post(path(checkpoints), json=body, extensions=NOT_CONTRACT))
+        assert (answer["state"], answer["count"]) == ("ordered", 1)
+
+    _judge({"POST release-approvals (one, stores and orders)": _measure(timer, order, reset)})

@@ -172,6 +172,9 @@ COUNTS: dict[str, int] = {
     "timeline_links": 100,
     "issue_types": 100,
     "resolutions": 100,
+    "rules": 2_000,
+    "rules_live": 200,
+    "rule_runs": 500,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -638,8 +641,8 @@ class Seeder:
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
         topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
-        self.todos(founder, org, tasks[1], counts["todos"])
-        lap("children, watchers, work logs, topics and to-dos")
+        rule = self.rules_and_todos(founder, org, topic, tasks, counts)
+        lap("children, watchers, work logs, topics, automation rules and to-dos")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -660,6 +663,7 @@ class Seeder:
             # the deploy target and its open request (`deploy_target`, `deploy_request`)
             **self.deploy(founder, org, counts["deploy_signatures"]),
             "topic": topic,
+            "rule": rule,
             "members": len(members),
             "unseedable": self.unseedable,
             "counts": counts,
@@ -1584,6 +1588,109 @@ class Seeder:
         self.timeline(org, founder.id, topic, tasks[2_000 : 2_000 + counts["timeline_epics"]], counts["timeline_links"])
         self.topic_types(org, topic)
         return topic
+
+    def rules_and_todos(
+        self, founder: Actor, org: Org, topic: str, tasks: Sequence[str], counts: dict[str, int]
+    ) -> str:
+        """The automation rules (`automation`) and the to-dos of the second task (`todos`), in this order; returns the
+        newest rule."""
+        rule = self.automation(founder, org, topic, tasks, counts)
+        self.todos(founder, org, tasks[1], counts["todos"])
+        return rule
+
+    def automation(self, founder: Actor, org: Org, topic: str, tasks: Sequence[str], counts: dict[str, int]) -> str:
+        """The automation rules of the organization (work management, WM-15a; `rules`, `rules_live` and `rule_runs` of
+        `COUNTS`): the stored bound (2 000) with the live bound (200) not archived - every fourth live one switched off,
+        every tenth of the first topic -, each live one named by its sealed `rule.profile`, so the landing pages show
+        ten of many and the full lists read the archived ones page by page; and `rule_runs` runs of the newest rule on
+        the tasks of the organization's workgroup in every outcome, more than the rule's page shows (ten) and than one
+        page of its full list, the first half of them on the big task with an open offer of its newest run (WM-15b: the
+        task page shows five runs and the offer, the task's full list reads more than one page of 200). Rows inserted
+        directly like the tasks themselves. Returns the newest rule."""
+        start = now() - timedelta(days=2)
+        live = counts["rules_live"]
+        rules = [str(uuid7()) for _ in range(counts["rules"])]
+        newest = rules[-1]
+        actions = Jsonb([{"kind": "status", "status": "completed"}])
+        rows = []
+        for index, ref in enumerate(rules):
+            # the newest IDs are the live ones: the list reads newest first
+            alive = index >= len(rules) - live
+            state = ("disabled" if index % 4 == 1 else "enabled") if alive else "archived"
+            gone = None if alive else start
+            on_topic = topic if alive and index % 10 == 3 else None
+            rows.append(
+                (
+                    ref,
+                    org.id,
+                    on_topic,
+                    Jsonb({}),
+                    actions,
+                    state,
+                    founder.id,
+                    start,
+                    founder.id,
+                    start,
+                    founder.id if gone else None,
+                    gone,
+                )
+            )
+        outcomes = ("done", "unchanged", "not_matched", "skipped", "no_access", "failed", "depth", "loop", "throttled")
+        runs = [
+            (
+                str(uuid7()),
+                newest,
+                org.id,
+                org.wg,
+                # the first half on the big task, more than one page of its full list (WM-15b: 200 a page)
+                tasks[0] if index < counts["rule_runs"] // 2 else tasks[2 + index % 400],
+                f"task:{index}",
+                str(uuid7()),
+                index % 3,
+                outcomes[index % len(outcomes)],
+                founder.id,
+                start + timedelta(minutes=index),
+            )
+            for index in range(counts["rule_runs"])
+        ]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.automation_rule (id, org_id, topic_id, trigger, trigger_field, condition, actions,"
+                " state, version, saved_by, saved_at, created_by, created_at, archived_by, archived_at, since_seq)"
+                " VALUES (%s, %s, %s, 'children_done', NULL, %s, %s, %s, 1, %s, %s, %s, %s, %s, %s, 0)",
+                rows,
+            )
+            cursor.executemany(
+                "INSERT INTO hub.automation_run (id, rule_id, rule_version, org_id, wg_id, task_id, trigger, seq,"
+                " event_key, chain_id, depth, outcome, acted_as, at)"
+                " VALUES (%s, %s, 1, %s, %s, %s, 'children_done', 1, %s, %s, %s, %s, %s, %s)",
+                runs,
+            )
+            # the open offer of the newest run on the big task, to any writer (WM-15b: its task page shows it)
+            offered = runs[counts["rule_runs"] // 2 - 1]
+            cursor.execute(
+                "INSERT INTO hub.automation_offer (id, rule_id, run_id, org_id, wg_id, task_id, offered_to, created_at,"
+                " state) VALUES (%s, %s, %s, %s, %s, %s, NULL, %s, 'open')",
+                (str(uuid7()), newest, offered[0], org.id, org.wg, tasks[0], offered[-1]),
+            )
+        # the newest rule - the one whose page is measured - has the longest description the contract takes in the most
+        # lines (1,000 lines of one character, 1,999 characters), so the calm guard measures its preview (ADR-796 C2)
+        longest = "\n".join(str(index % 10) for index in range(1000))
+        self.store(
+            founder,
+            [
+                org.seal(
+                    founder,
+                    "rule.profile",
+                    {"name": f"Rule {index:04d}", **({"description": longest} if ref == newest else {})},
+                    scope="org",
+                    ref=ref,
+                )
+                for index, ref in enumerate(rules)
+                if index >= len(rules) - live
+            ],
+        )
+        return newest
 
     def topic_types(self, org: Org, topic: str) -> None:
         """The list of types of `topic` (work management, WM-19b): the five built-in types, then every live own type of

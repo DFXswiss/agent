@@ -3,7 +3,8 @@ hub's process, on a real PostgreSQL, at a volume far above the real one, and so 
 
 The estate is the core pull requests' timing seed (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50
 repositories with 1,000 pull requests each and their task links), the measured pull request `REPO#NUMBER` of it open
-at `HEAD` with a defect-free Review 1 of that head and linked to the scene's task, and `hub.ci_start` with:
+at `HEAD` with a defect-free Review 1 record of that head (`RECORDED`) and linked to the scene's task, and
+`hub.ci_start` with:
 
 - `HISTORY` ended starts of the scene's workgroup spread over 1,000 pull requests, and `MINE` of the measured one (the
   hub keeps every start, E-66), so the person's read takes the newest `store.SHOWN` of many;
@@ -82,6 +83,17 @@ WHERE = (
     " AND repo_id = (SELECT id FROM hub.core_repo WHERE org_id = %(org)s AND full_name = %(repo)s)"
 )
 """The measured pull request in `hub.core_pull`, with the parameters `seed` answers."""
+RECORDED = (
+    "WITH r AS (INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id,"
+    " at, run, passes, models, blockers, todos, hints) SELECT gen_random_uuid(), org_id, gen_random_uuid(), repo_id,"
+    " number, 'review', %(head)s, gen_random_uuid(), gen_random_uuid(), %(now)s, 1, 1, ARRAY['model-one'], 0, 0, 0"
+    " FROM hub.core_pull WHERE {where} RETURNING id, org_id, repo_id, number)"
+    " INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author, at,"
+    " read_at) SELECT gen_random_uuid(), org_id, repo_id, number, id, 1, %(head)s, 'no_defect', 0, 'dev-one', %(now)s,"
+    " %(now)s FROM r"
+)
+"""The defect-free Review 1 record of the measured head with its review row: the source that counts while
+`records_decide` is on, as in the test hub (`agent_hub.pulls.review_source.held`)."""
 BODY = {"repo": REPO, "number": NUMBER, "head_sha": HEAD, "checks": ["e2e"]}
 """The start the writer asks for the measured head."""
 ROUTES = {
@@ -112,6 +124,7 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> dict[str, 
         f" review1_head_sha = %(head)s WHERE {WHERE}",
         values,
     )
+    owner.execute(RECORDED.format(where=WHERE), values)
     owner.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) SELECT gen_random_uuid(),"
         f" org_id, repo_id, number, %(task)s, 'title', %(now)s FROM hub.core_pull WHERE {WHERE}",

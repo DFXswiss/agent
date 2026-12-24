@@ -1,7 +1,9 @@
 """U-HUB-glance-timing (TASK-GLANCE): with 50 core repositories of 1,000 pull requests each, 150 of them the task's (by
-operation and by title, merged ones with their stages, release pull requests and reverts), the p95 of 200 reads of a
+operation and by title, merged ones with their stages, release pull requests and reverts), each of 200 reads of a
 task's glance (`agent_hub.glance.read.glance`, everything `GET /v1/tasks/{task}/glance` reads) stays below 100 ms in
-the hub's process, on a real PostgreSQL."""
+the hub's process, on a real PostgreSQL, with the switch `records_decide` on and off. Every pull request holds a
+defect-free Review 1 and Review 2 of its head, by review rows only of the source the switch does not count in the
+seeded state (`SOURCES`), so each read takes both lookups of `agent_hub.pulls.review_source.hidden` per run."""
 
 from __future__ import annotations
 
@@ -21,22 +23,26 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 REPOS, PULLS, CALLS = 50, 1000, 200
-P95_SECONDS = 0.100
+BOUND_SECONDS = 0.100
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
 INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reader, reconcile_seconds)
 SELECT {V7}, %(org)s, 'dfxswiss/repo-' || r, %(now)s, %(now)s, 'ok', 60 FROM generate_series(1, %(repos)s) r;
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
-  updated_at, merged_at, closed_at, ci, class, counted, merge_ready, release, read_at, written_by)
+  updated_at, changed_at, merged_at, closed_at, ci, class, counted, merge_ready, release, read_at, written_by,
+  review1_count, review1_result, review1_head_sha, review1_on_head, review2_count, review2_result, review2_head_sha,
+  review2_on_head)
 SELECT {V7}, %(org)s, r.id, n,
   CASE WHEN n %% 100 = 1 THEN %(prefix)s || 'Pull ' || n ELSE 'Pull ' || n END, 'author', false,
   CASE WHEN n %% 3 = 0 THEN 'merged' ELSE 'open' END,
   CASE WHEN n %% 50 = 0 THEN 'staging' ELSE 'develop' END,
   CASE WHEN n %% 50 = 0 THEN 'develop' ELSE 'feature-' || n END, repeat('b', 40),
-  %(now)s - n * interval '1 minute', %(now)s,
+  %(now)s - n * interval '1 minute', %(now)s, %(now)s,
   CASE WHEN n %% 3 = 0 THEN %(now)s - n * interval '1 second' END,
   CASE WHEN n %% 3 = 0 THEN %(now)s - n * interval '1 second' END,
-  'success', CASE WHEN n %% 50 = 0 THEN 'release' ELSE 'waiting' END, true, false, n %% 50 = 0, %(now)s, 'reconcile'
+  'success', CASE WHEN n %% 50 = 0 THEN 'release' WHEN n %% 3 = 1 THEN 'merge_ready' ELSE 'waiting' END, true,
+  n %% 3 = 1 AND n %% 50 <> 0, n %% 50 = 0, %(now)s, 'reconcile', 1, 'no_defect', repeat('b', 40), true, 1,
+  'no_defect', repeat('b', 40), true
 FROM hub.core_repo r CROSS JOIN generate_series(1, %(pulls)s) n WHERE r.org_id = %(org)s;
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
 SELECT {V7}, %(org)s, r.id, n, %(task)s, {V7}, 'created', 'operation', %(now)s
@@ -52,16 +58,54 @@ FROM hub.core_pull p CROSS JOIN unnest(ARRAY['staging', 'main']) b WHERE p.org_i
 INSERT INTO hub.core_pull_revert (id, org_id, repo_id, number, by_number, found_at)
 SELECT {V7}, %(org)s, p.repo_id, p.number, p.number + 1, %(now)s
 FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.state = 'merged' AND p.number %% 9 = 0;
-ANALYZE hub.core_repo, hub.core_pull, hub.core_pull_task, hub.core_pull_stage, hub.core_pull_revert
 """
-SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_task", "hub.core_pull_stage", "hub.core_pull_revert")
-"""The tables `SEED` fills, quieted before the first timed read (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
+COMMENTS = f"""
+INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author, at,
+  read_at)
+SELECT {V7}, %(org)s, p.repo_id, p.number, p.number * 10 + k, k, p.head_sha, 'no_defect', 0, p.author, %(now)s, %(now)s
+FROM hub.core_pull p CROSS JOIN generate_series(1, 2) k WHERE p.org_id = %(org)s;
+"""
+"""A defect-free review comment of each run at the head of every pull request."""
+RECORDS = f"""
+INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes,
+  models, blockers, todos, hints)
+SELECT {V7}, %(org)s, %(org)s, p.repo_id, p.number, 'review', p.head_sha, {V7}, {V7}, %(now)s, k, 1,
+  ARRAY['model-a'], 0, 0, 0
+FROM hub.core_pull p CROSS JOIN generate_series(1, 2) k WHERE p.org_id = %(org)s;
+INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author, at,
+  read_at)
+SELECT {V7}, x.org_id, x.repo_id, x.number, x.id, x.run, x.head_sha, 'no_defect', 0, p.author, x.at, x.at
+FROM hub.pull_record x JOIN hub.core_pull p ON p.repo_id = x.repo_id AND p.number = x.number
+WHERE x.org_id = %(org)s AND x.kind = 'review';
+"""
+"""A defect-free review record of each run at the head of every pull request with its review row, as
+`agent_hub.records.store.decide_review` writes it."""
+SOURCES = {True: COMMENTS, False: RECORDS}
+"""The review rows of the source the switch `records_decide` does not count, by its state: every run of the review
+columns is held by them only, so each pull request of the glance takes both lookups of
+`agent_hub.pulls.review_source.hidden` per run, the most the glance reads for its reviews."""
+ANALYZE = (
+    "ANALYZE hub.core_repo, hub.core_pull, hub.core_pull_task, hub.core_pull_stage, hub.core_pull_revert,"
+    " hub.core_review, hub.pull_record"
+)
+SEEDED = (
+    "hub.core_repo",
+    "hub.core_pull",
+    "hub.core_pull_task",
+    "hub.core_pull_stage",
+    "hub.core_pull_revert",
+    "hub.core_review",
+    "hub.pull_record",
+)
+"""The tables `SEED` and `SOURCES` fill, quieted before the first timed read (`tests/platform/hub/quiet.py`,
+CONTRIBUTING)."""
 
 
-def seeded(ops: Ops, migrated_db: HubDatabase, repos: int, pulls: int) -> UUID:
-    """The task of the module docstring with `repos` repositories of `pulls` pull requests each, loaded as the
-    fixture's setup (`statement_budget.fixture_setup`): its bulk inserts are the test's own SQL, reported with the test;
-    the requests of the hub that make the task stay counted."""
+def seeded(ops: Ops, migrated_db: HubDatabase, repos: int, pulls: int, records: bool = True) -> UUID:
+    """The task of the module docstring with `repos` repositories of `pulls` pull requests each and the review rows of
+    the source `records_decide` does not count while it is `records` (`SOURCES`), loaded as the fixture's setup
+    (`statement_budget.fixture_setup`): its bulk inserts are the test's own SQL, reported with the test; the requests of
+    the hub that make the task stay counted."""
     with statement_budget.fixture_setup("glance_volume"):
         created, _session = ops.session()
         task = UUID(created)
@@ -94,7 +138,7 @@ def seeded(ops: Ops, migrated_db: HubDatabase, repos: int, pulls: int) -> UUID:
             "pulls": pulls,
         }
         with ops.hub.pool.connection() as connection, connection.transaction():
-            for statement in SEED.split(";"):
+            for statement in (SEED + SOURCES[records] + ANALYZE).split(";"):
                 if statement.strip():
                     connection.execute(statement, params if "%(" in statement else None)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
@@ -102,8 +146,14 @@ def seeded(ops: Ops, migrated_db: HubDatabase, repos: int, pulls: int) -> UUID:
 
 
 @pytest.fixture
-def glance_volume(ops: Ops, migrated_db: HubDatabase) -> UUID:
-    return seeded(ops, migrated_db, REPOS, PULLS)
+def records() -> bool:
+    """The state of the switch `records_decide` the glance reads with; the timing test names both."""
+    return True
+
+
+@pytest.fixture
+def glance_volume(ops: Ops, migrated_db: HubDatabase, records: bool) -> UUID:
+    return seeded(ops, migrated_db, REPOS, PULLS, records)
 
 
 @pytest.fixture
@@ -131,24 +181,32 @@ def test_the_seed_is_fixture_setup_and_the_hub_stays_counted(
 
 
 @pytest.mark.timing
-def test_a_glance_stays_below_100_ms_at_the_95th_percentile(ops: Ops, glance_volume: UUID) -> None:
+@pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
+def test_a_glance_stays_below_100_ms_in_each_read(ops: Ops, glance_volume: UUID, records: bool) -> None:
     task = glance_volume
     with ops.hub.pool.connection() as connection:
-        found = read.glance(connection, task)
+        found = read.glance(connection, task, records=records)
         # by operation: 4 in each of the 23 repositories named up to repo-3; by title: 7 in each repository
         assert found["pulls_total"] == 23 * 4 + REPOS * 7
         assert len(found["pulls"]) == read.LIMIT
         assert any(pull["stages"] for pull in found["pulls"])
-        durations = []
-        for _ in range(CALLS):
-            started = time.perf_counter()
-            with connection.transaction():
-                read.glance(connection, task)
-            durations.append(time.perf_counter() - started)
-    p95 = statistics.quantiles(durations, n=100)[94]
-    print("p95 seconds:", round(p95, 4))
+        # the rows of the source that does not count authorize nothing; in the other state they do
+        assert not any(pull["merge_ready"] for pull in found["pulls"])
+        assert any(pull["merge_ready"] for pull in read.glance(connection, task, records=not records)["pulls"])
+        durations: dict[bool, list[float]] = {records: [], not records: []}
+        for state, kept in durations.items():
+            for _ in range(CALLS):
+                started = time.perf_counter()
+                with connection.transaction():
+                    read.glance(connection, task, records=state)
+                kept.append(time.perf_counter() - started)
+    print("p95 seconds:", {state: round(statistics.quantiles(kept, n=100)[94], 4) for state, kept in durations.items()})
     # the measure of ADR-1191 section 2 is each read: its maximum, also in the job summary of the run
-    slowest = round(max(durations) * 1000, 1)
+    slowest = {
+        f"records_decide {'on' if state else 'off'}": round(max(kept) * 1000, 1) for state, kept in durations.items()
+    }
     print("per read, the maximum in ms:", slowest)
-    job_summary(f"`glance/test_glance_timing.py` (the task glance), per read the maximum in ms: {slowest}")
-    assert p95 < P95_SECONDS
+    rows = "comments" if records else "records"
+    job_summary(f"`glance/test_glance_timing.py` (the task glance, review rows of {rows}), per read the maximum in ms:")
+    job_summary(str(slowest))
+    assert all(max(kept) < BOUND_SECONDS for kept in durations.values()), slowest

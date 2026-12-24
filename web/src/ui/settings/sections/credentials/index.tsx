@@ -3,7 +3,8 @@
 // mailbox of the automation. For an expired subscription token the one control of the login reads "Log in
 // again"; `?renew=1` (`RENEW_PARAM`) opens the login at once. All records are encrypted and opened in the browser
 // under the user's `CK` (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own
-// section (WEB-09).
+// section (WEB-09). While the hub has `org_kas` and `org_subscriptions` on, an active admin also finds the KAS login of each of its
+// organizations here, below the list (`OrgKas.tsx`, ADR-418 and ADR-1892 as amended on 2026-12-23).
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { MULTI_AGENT } from '../../../../core/credentials/central';
@@ -26,6 +27,7 @@ import { BUTTON, PRIMARY } from './DevicePicker';
 import { LoginFlow } from './LoginFlow';
 import { Mailbox } from './Mailbox';
 import { ModelAccess } from './ModelAccess';
+import { OrgKasLogins } from './OrgKas';
 import { ProgramSubscription } from './ProgramSubscription';
 import '../../../../core/i18n/lazy/credentials';
 
@@ -40,6 +42,8 @@ export function CredentialsSection() {
   const [logging, setLogging] = useState(false);
   const [connected, setConnected] = useState<{ readonly email: string | null } | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  // the organizations' KAS logins are read again after the user moved its own one to an organization
+  const [kasRound, setKasRound] = useState(0);
   const load = useCallback(() => {
     loadCredentials(app.tasks).then(
       () => setLoadError(null),
@@ -55,6 +59,8 @@ export function CredentialsSection() {
   // list reads the user's records. A failed re-read says so above the section and clears with the next answer; it
   // never closes a login, the key field or the mailbox the user is working in
   const refresh = useCallback(() => {
+    // the organizations' KAS logins join the same refresh: each shown card reads its record again (`OrgKas.tsx`)
+    setKasRound((value) => value + 1);
     loadCredentials(app.tasks).then(
       // an answer ends every failure shown, also one of the first read
       () => {
@@ -128,7 +134,16 @@ export function CredentialsSection() {
           {t('credentials.load-failed', { reason: reason(refreshError) })}
         </p>
       )}
-      <CredentialList entries={entries} onChanged={load} now={now} />
+      <CredentialList
+        entries={entries}
+        onChanged={load}
+        onMoved={() => {
+          load();
+          setKasRound((value) => value + 1);
+        }}
+        now={now}
+      />
+      <OrgKasLogins round={kasRound} now={now} />
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
       <div className="flex flex-col gap-2" data-testid="claude">
         <h3 className="font-semibold">{t('credentials.claude.title')}</h3>

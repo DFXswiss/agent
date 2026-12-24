@@ -17,6 +17,7 @@ The mapping:
   exactly true) failed, a required workflow without any run of the head (`light_missing` exactly true) missing, every
   check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
   (`hubfacts.HUB_STATUS`), so the orchestration's explanation never counts against the head it explains.
+  `light_read` is false where the build could not read them (`hubfacts.LIGHT_UNREAD`).
 - `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default
@@ -124,6 +125,7 @@ def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any
         review1=_review(facts.review1),
         review2=_review(facts.review2),
         light=_light(facts),
+        light_read=(kept or {}).get(hubfacts.LIGHT_UNREAD) is not True,
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
         merge_allowed=missing is None,
         holds=holds,
@@ -161,10 +163,12 @@ class FactsAssessor:
         if row is None:
             return None
         now = cast(datetime, row[11])
-        if not hubfacts.fresh(row[:10], now) or row[12] != pull.view.base:
+        # with the records, facts of a build without the switch that may carry what a comment decided wait
+        recorded = records and row[_IN_SCOPE] is True
+        if not hubfacts.fresh(row[:10], now, records=recorded) or row[12] != pull.view.base:
             return None
         kept = hubfacts.Kept(pull.repo_id, pull.view.number, str(row[1]), dict(row[2]), bool(row[10]), ())
         facts = hubfacts.facts_of(kept, conditions.Conditions())
-        if records and row[_IN_SCOPE] is True:
+        if recorded:
             facts = from_records(facts, row)
         return assessment_of(facts, now, kept.facts)

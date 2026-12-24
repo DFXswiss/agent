@@ -14,8 +14,10 @@
 | `POST /v1/workgroups/{wg}/pr-links`, `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | `wg:write` |
 | `POST /v1/workgroups/{wg}/pr-links/same` (`agent_hub.contexts.same`) | `wg:write` |
 | `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` (`store.set_assignee`) | `task:write` |
+| `POST /v1/workgroups/{wg}/pr-links/pulls` (ADR-1316 D-2, `agent_hub.pulls.linked.named_by_member`) | `wg:write` |
 | `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
-| `GET /v1/device/core-repos` (ADR-1137 section 6, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
+| `GET /v1/device/core-local-ci/{owner}/{name}/{number}` (records, `agent_hub.records.device_local_ci`) | `device:wg` |
+| `GET /v1/device/core-repos` (ADR-1137 section 6, ADR-1316 D-2, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
 | `GET /v1/device/core-pulls/{owner}/{name}/{number}` (ADR-1417 addendum, `agent_hub.pulls.device_pull`) | `device:wg` |
 | `GET /v1/device/core-reviews/{owner}/{name}/{head}` (records, `agent_hub.pulls.device_reviews`) | `device:wg` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
@@ -54,7 +56,7 @@ from agent_hub.contexts import involvement, same, store, watch, who
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
-from agent_hub.device.access import DeviceView, device_view
+from agent_hub.device.access import DeviceView, device_view, device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
@@ -62,9 +64,11 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
-from agent_hub.pulls import core_repos, device_pull, device_reviews, tasks
+from agent_hub.pulls import core_repos, device_pull, device_reviews, linked, tasks
 from agent_hub.pulls import routes as pull_routes
-from agent_hub.records import outside
+from agent_hub.records import contained, device_local_ci, outside
+from agent_hub.scheduler import settings as scheduler_settings
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 from agent_hub.workgroups.routes import path_id
@@ -212,6 +216,23 @@ class AssigneeRequest(BaseModel):
     assignee_id: Uuid7 | None
 
 
+class NamingItem(BaseModel):
+    """One item of `POST /v1/workgroups/{wg}/pr-links/pulls`: a link's key and its pull request in the clear."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    epoch: int = Field(ge=1, le=MAX_EPOCH)
+    tag: Tag
+    repo: Annotated[str, StringConstraints(pattern=f"^{core_repos.REPO_RE.pattern}$")]
+    number: int = Field(ge=1, le=MAX_EPOCH)
+
+
+class NamingRequest(BaseModel):
+    """Body of `POST /v1/workgroups/{wg}/pr-links/pulls` (ADR-1316 D-2, `agent_hub.pulls.linked.named_by_member`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    items: list[NamingItem] = Field(min_length=1, max_length=linked.NAMES_MAX)
+
+
 DeviceRole = Literal[
     "created",
     "adopted",
@@ -293,6 +314,27 @@ async def _device_work[T](
             if read:
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             return work(connection, device_view(connection, device, root), device)
+
+    return await asyncio.to_thread(run)
+
+
+async def _device_read[T](context: HubContext, principal: Any, work: Callable[[Any, DeviceView, UUID], T]) -> T:
+    """`work(connection, view, device)` of a device's read of the pull request records (core-pulls, core-reviews) in one
+    worker thread, each statement on its own (autocommit), ADR-1191: no `BEGIN`, isolation level and `COMMIT` around
+    statements that each read one consistent snapshot - the view in one statement (`access.device_view_read`), then the
+    work's own, which reads its facts in one statement. Three round trips fewer than `_device_work`, each of which
+    waited for the database and then for the process's interpreter again under the hub's load."""
+    device = device_id(principal)
+    root = context.config.platform_root_key
+
+    def run() -> T:
+        with context.pool.connection() as connection:
+            connection.autocommit = True
+            try:
+                return work(connection, device_view_read(connection, device, root), device)
+            finally:
+                if not connection.closed:
+                    connection.autocommit = False
 
     return await asyncio.to_thread(run)
 
@@ -464,6 +506,10 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/state"]})
         if item.reason is not None and item.state not in ("conflict", "checking"):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/reason"]})
+    # the sessions the report starts are placed by the scheduler's worker right after the answer (`watch._start` with
+    # `later`, ADR-2431), with this hub's context as `PUT /v1/tasks/{task}/placement` binds it
+    scheduler_signals.bind(context)
+    scheduler_settings.bind(context.config)
     answer = await _device_work(
         context,
         principal,
@@ -763,6 +809,28 @@ async def put_pr_link_assignee(
     return await asyncio.to_thread(_assign, context, user, _link_path(wg, epoch, tag), assignee, context.clock())
 
 
+def _name_pulls(context: HubContext, user: UUID, wg: UUID, body: NamingRequest, now: datetime) -> dict[str, int]:
+    items = [linked.Naming(item.epoch, item.tag, item.repo, item.number) for item in body.items]
+    effects, online = Effects(), context.config.device_online_seconds
+    with transaction(context.pool) as connection:
+        rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+        found = linked.named_by_member(connection, user, wg, items, now=now, effects=effects, online_seconds=online)
+        if found["named"] == 0:
+            unchanged()
+    effects.flush()  # the frames of renamed links, after the commit
+    return found
+
+
+@router.post("/v1/workgroups/{wg}/pr-links/pulls", auth="browser", right="wg:write")
+async def post_pr_link_pulls(
+    context: Context, principal: CurrentPrincipal, wg: str, body: NamingRequest
+) -> dict[str, int]:
+    """A member names the pull requests of the workgroup's links in the clear (ADR-1316 D-2,
+    `agent_hub.pulls.linked.named_by_member`): `{named, unchanged, kept, no_link}`."""
+    user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
+    return await asyncio.to_thread(_name_pulls, context, user, wg_id, body, context.clock())
+
+
 # --- who took part in a pull request (ADR-650, `agent_hub.contexts.involvement`) -----------------------------------
 
 
@@ -776,6 +844,7 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
         raise HubError("request_invalid", detail={"pointers": ["/pull/head_sha"]})
     if head is not None and not outside.on(context.config.features):
         pull = head = None  # switched off since the device read `all_repositories`: the row stays opaque, as before
+    counted = contained.on(context.config.features)
     replayed = await _device_work(
         context,
         principal,
@@ -795,6 +864,7 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             core_org=core_org,
             aliases=aliases,
             head=head,
+            count_contained=counted,
         ),
     )
     effects.flush()  # the frames of a link the row made (`store.new_link`)
@@ -803,12 +873,46 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
 
 @router.get("/v1/device/core-repos", auth="device", right="device:wg", read_resource="device.core_repos")
 async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str, Any]:
-    """The core repositories whose involvement rows carry `pull` (ADR-1137 section 6, `pulls.tasks.device_list`)."""
+    """The core repositories whose involvement rows carry `pull` (ADR-1137 section 6, `pulls.tasks.device_list`), and
+    every repository the core organization's installation reaches (ADR-1316 D-2, as the hub's synchronizer last kept
+    it in `hub.installation_reach`), all from the database."""
     core_org, every = context.config.core_repos_org, outside.on(context.config.features)
+    now = context.clock()
     return await _device_work(
         context,
         principal,
-        lambda connection, view, _device: tasks.device_list(connection, view, core_org, all_repositories=every),
+        lambda connection, view, _device: tasks.device_list(connection, view, core_org, now, all_repositories=every),
+        read=True,
+    )
+
+
+@router.get(
+    "/v1/device/core-local-ci/{owner}/{name}/{number}",
+    auth="device",
+    right="device:wg",
+    read_resource="device.core_local_ci",
+)
+async def get_core_local_ci(
+    context: Context, principal: ActiveDevice, owner: str, name: str, number: str, *, head: str | None = None
+) -> dict[str, Any]:
+    """The local CI records of the head `head` of a pull request of a core repository, the one read of a device that
+    judges the local CI report while the records decide (`records.device_local_ci`, switch `records_decide`): a
+    malformed owner, name or number names nothing (`404 not_found`), as for the device's pull route; a missing or
+    malformed `head` is `400 request_invalid`."""
+    if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
+        raise HubError("not_found")
+    if not pull_routes.NUMBER_RE.fullmatch(number) or int(number) > pull_routes.NUMBER_MAX:
+        raise HubError("not_found")
+    if head is None or device_local_ci.SHA_RE.fullmatch(head) is None:
+        raise HubError("request_invalid", detail={"pointers": ["/head"]})
+    core_org, switches = context.config.core_repos_org, context.config.features
+    asked = (f"{owner}/{name}", int(number), head)
+    return await _device_work(
+        context,
+        principal,
+        lambda connection, view, _device: device_local_ci.device_local_ci(
+            connection, view, core_org, asked, switches=switches
+        ),
         read=True,
     )
 
@@ -846,13 +950,12 @@ async def get_core_pull(
     core_org, now = context.config.core_repos_org, context.clock()
     pull = (f"{owner}/{name}", int(number), UUID(session))
     asking = None if operation is None else UUID(operation)
-    return await _device_work(
+    return await _device_read(
         context,
         principal,
         lambda connection, view, device: device_pull.device_pull(
             connection, view, device, core_org, pull, now=now, operation=asking
         ),
-        read=True,
     )
 
 
@@ -865,7 +968,8 @@ async def get_core_pull(
 async def get_core_reviews(
     context: Context, principal: ActiveDevice, owner: str, name: str, head: str, *, number: str | None = None
 ) -> dict[str, Any]:
-    """The review facts of the head `head` of a pull request of a core repository as the hub counts them, the one read
+    """The review facts of the head `head` of a pull request of a core repository as the hub counts them - while
+    `pull_records_all_repositories` is on also of one outside the core list the hub keeps a row of -, the one read
     of every place of a device that waits for Review 1 or Review 2 (`pulls.device_reviews`, switch `records_decide`):
     a malformed owner, name or head names nothing (`404 not_found`), as for the device's pull route; a malformed
     `number` is `400 request_invalid`; without `number` the pull request whose current head is `head`."""
@@ -879,13 +983,12 @@ async def get_core_reviews(
             raise HubError("request_invalid", detail={"pointers": ["/number"]})
         asked = int(number)
     core_org, switches = context.config.core_repos_org, context.config.features
-    return await _device_work(
+    return await _device_read(
         context,
         principal,
         lambda connection, view, _device: device_reviews.device_reviews(
             connection, view, core_org, (f"{owner}/{name}", head, asked), switches=switches
         ),
-        read=True,
     )
 
 

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-kas-get.response.json",
+  "title": "GET /v1/orgs/{org}/kas response",
+  "description": "The organization's KAS login (ADR-418 as amended on 2026-12-23), for every active admin and an admin's agent that is not paired to a platform session: the record sealed under the organization's credential key (body kas {login, password}, credentials/kas.json), which the admin's client opens with the organization's key, and the time of its last change. The client shows the login; it shows the password only on the person's explicit request and only after POST /v1/orgs/{org}/kas/reveal answered. 404 not_found without a record, for anybody who is no active admin of the organization, and for an unknown or malformed organization. An admin's agent paired to a platform session (the hosted orchestrator's or a session's agent) gets 403 forbidden with reason human_only after the 404 rule: the KAS login never reaches a session (the owner's order of 2026-12-23).",
+  "type": "object",
+  "properties": {
+    "record": {
+      "$ref": "../common.json#/$defs/credential_record_kas"
+    },
+    "updated_at": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "record",
+    "updated_at"
+  ],
+  "additionalProperties": false
+}

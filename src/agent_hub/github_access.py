@@ -17,6 +17,10 @@ this module, with the organization it acts for.
   rows of `hub.core_repo`, `AUTHORIZED`, one statement keyed by `org_id` per pass). `core_repos.json` and the merge
   mandate name candidates only (inventory): a name in them is in no scope unless the organization's installation
   reaches it and the organization lists it. Before GitHub has answered once the scope is empty.
+- **The linked pull requests** (ADR-1316 D-2, `agent_hub.pulls.linked`): the hub's coordination covers every
+  repository its installation reaches, so the state of a pull request the organization's own links name is read in
+  any repository the installation reaches (`Scope.reaches`, `linked_client_for`), with the same token of exactly the
+  reads; that client serves only that read, and every other path keeps the scope above.
 - **The organization of every call**: `Scope.permits(org_id, repo)` holds only for the installation's organization;
   every path checks the organization it acts for (the reader's row, the build rule's task, the coordinator's task,
   the merge request) before it calls, and the scoped client (`client_of`, `GitHubApp(scope=...)`) refuses a
@@ -243,16 +247,28 @@ class Scope:
         installed: Callable[[], frozenset[str] | None] | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
+        wall: Callable[[], float] = time.time,
     ) -> None:
         self.org_id = org_id
         self._source = installed
         self._clock = clock
+        self._wall = wall
+        self.answered_on: float | None = None
+        """The wall time (seconds since the epoch) of GitHub's last answer on the installation's repositories, the time
+        the synchronizer keeps with it (`agent_hub.pulls.linked.keep_installed`); None before the first."""
+        self.failed_on: float | None = None
+        """The wall time of the newest failed ask after that answer (None: the last ask answered)."""
         self._listed: frozenset[str] = frozenset()
         self._installed: frozenset[str] = frozenset()
         self._installed_at: float | None = None
         """When GitHub last answered which repositories the installation reaches (None: never)."""
         self._failed_at: float | None = None
         """When the last read failed (None: the last read answered); the next is due after `INSTALLED_RETRY_SECONDS`."""
+        self.answers = 0
+        """How often GitHub answered which repositories the installation reaches (the synchronizer keeps each new
+        answer in `hub.installation_reach`, `agent_hub.pulls.linked.keep_installed`)."""
+        self.failures = 0
+        """How often that ask failed."""
 
     def refresh(self, connection: Any) -> frozenset[str]:
         """Read what the organization lists (`AUTHORIZED`, one keyed statement); the scope after it."""
@@ -273,15 +289,20 @@ class Scope:
         if self._source is not None and self._due(now):
             found = self._source()
             if found is None:
-                self._failed_at = now
+                self._failed_at, self.failed_on = now, self._wall()
+                self.failures += 1
             else:
                 self._installed, self._installed_at, self._failed_at = found, now, None
+                self.answered_on, self.failed_on = self._wall(), None
+                self.answers += 1
         return self.repos
 
     def set_installed(self, repos: frozenset[str]) -> None:
         """Take the installation's repositories as read elsewhere (a caller that read them itself, and tests)."""
         self._installed = frozenset(repo.lower() for repo in repos)
         self._installed_at, self._failed_at = self._clock(), None
+        self.answered_on, self.failed_on = self._wall(), None
+        self.answers += 1
 
     @property
     def known(self) -> bool:
@@ -298,6 +319,21 @@ class Scope:
         """Whether `repo` (`owner/name`, any case) is in the scope."""
         name = repo.lower()
         return name in self._listed and name in self._installed
+
+    @property
+    def installed(self) -> frozenset[str]:
+        """What the installation reaches as GitHub last answered (`owner/name` in lower case; empty before its first
+        answer): the repositories of ADR-1316 D-2, whose linked pull requests the hub names and reads
+        (`agent_hub.pulls.linked`), never a grant of anything else."""
+        return self._installed
+
+    def reaches(self, repo: str) -> bool:
+        """Whether the installation reaches `repo` (`owner/name`, any case) as GitHub last reported it, listed or not:
+        only the hub's read and Ready of the pull requests outside the core repositories take it
+        (`agent_hub.records.outside_read`, switch `pull_records_outside_hub`), and the read of linked pull requests
+        (ADR-1316 D-2, `linked_client_for`), which reads only their state; it widens neither `covers` nor
+        `permits`, and the provider still refuses a repository outside the installation's account."""
+        return repo.lower() in self._installed
 
     def permits(self, org_id: Any, repo: str | None) -> bool:
         """Whether organization `org_id` may have `repo` read or written through this installation."""
@@ -637,29 +673,52 @@ def scope_of(context: Any) -> Scope | None:
     return scope_for(context.config)
 
 
-def client_for(config: Any) -> GitHubApp | None:
+def process_scope() -> Scope | None:
+    """The scope this hub process made for its configuration (`scope_for`), from memory: for the request path, which
+    gets no configuration (`agent_hub.operations.readying.outside_decision`). None before a job made it and without an
+    installation."""
+    return _Process.scope
+
+
+def client_for(config: Any, *, outside: bool = False) -> GitHubApp | None:
     """A scoped read client of the installation this hub reads with (module docstring), None without one: every job of
     the hub that reads GitHub takes its client here and nowhere else (`agent_hub.pulls.reader.app_of`). With the one
     App of DFX Agent it is the provider's role `reader` (`dfx_app.scoped_reader.ScopedReaderApp`, ADR-1759 section 7),
     None until the key arrived from the secrets socket, so the caller asks again at its next pass; else the reader App
     of the provisioning record at its API. Each job keeps its own (one per event loop), and all share the one scope;
-    each job checks the organization it acts for with `Scope.permits` before it calls."""
+    each job checks the organization it acts for with `Scope.permits` before it calls. With `outside` (only the read of
+    the pull requests outside the core repositories, `agent_hub.records.outside_read`) the client is bound to what the
+    installation reaches (`Scope.reaches`) instead of the listed scope, with the same read permissions."""
     _made(config)
-    installation, scope = _Process.installation, _Process.scope
-    if scope is None:
-        return None
+    scope = _Process.scope
+    return None if scope is None else _client(scope.reaches if outside else scope.covers)
+
+
+def linked_client_for(config: Any) -> GitHubApp | None:
+    """The read client of the linked pull requests of ADR-1316 D-2 (`agent_hub.pulls.linked`): the client of
+    `client_for`, of the same installation and with the same token of exactly the reads, bound to every repository the
+    installation reaches (`Scope.reaches`) instead of the listed ones - D-2's coverage. Only the job `pulls.linked`
+    takes it, and only to read whether a pull request a link names is open, merged or closed; None as `client_for`."""
+    _made(config)
+    scope = _Process.scope
+    return None if scope is None else _client(scope.reaches)
+
+
+def _client(covered: Callable[[str], bool]) -> GitHubApp | None:
+    """A read client of the process's installation bound to `covered` (`client_for`, `linked_client_for`)."""
+    installation = _Process.installation
     if installation is None:
         from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
         from agent_hub.dfx_app.scoped_reader import ScopedReaderApp  # noqa: PLC0415
 
         provider = shared.current()
-        return None if provider is None else ScopedReaderApp(provider, scope.covers)
+        return None if provider is None else ScopedReaderApp(provider, covered)
     from agent_hub.pulls.github_app import READ_PERMISSIONS, GitHubApp  # noqa: PLC0415 - imports the configuration
 
     # a token of exactly the reads, never the installation's own permissions: also a `writer=yes` installation lends
     # the reader no token that can write, and an answer that is not exactly that is never used (`_minted`)
     return GitHubApp(
-        installation.credentials, api_url=installation.api_url, scope=scope.covers, permissions=READ_PERMISSIONS
+        installation.credentials, api_url=installation.api_url, scope=covered, permissions=READ_PERMISSIONS
     )
 
 

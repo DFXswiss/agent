@@ -205,7 +205,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
                 "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,ready.hub,"
-                "review.ended,central.requests,central.measurement,central.revocation"
+                "review.ended,wait.self_pull,central.requests,central.measurement,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -481,6 +481,49 @@ def test_every_upgrade_names_the_runner_version_of_this_release(harness: Harness
             assert VERSION_HEADER == "Agent-Runner-Version"
 
     run(body)
+
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.mark.parametrize("commit", [COMMIT, None])
+def test_every_upgrade_names_the_release_commit(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, commit: str | None
+) -> None:
+    """ADR-075 addendum 12: every upgrade request, also a repeated one, names the commit of the release the daemon runs;
+    a runner outside a release directory sends no such header."""
+    monkeypatch.setattr(ws_module, "RELEASE_COMMIT", commit)
+
+    async def body() -> None:
+        async with harness.env() as env:
+            env.hub.refuse_ws = 1
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+            assert env.hub.ws_commits == [commit, commit]
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    ("directory", "expected"),
+    [
+        (f"releases/{COMMIT}", COMMIT),
+        (f"checkouts/{COMMIT}", None),
+        ("releases/0123456789ab", None),
+        (f"releases/{COMMIT.upper()}", None),
+        ("releases/next", None),
+    ],
+)
+def test_the_release_commit_is_the_name_of_the_release_directory(
+    tmp_path: Path, directory: str, expected: str | None
+) -> None:
+    """The release layout of `scripts/release/runner_update.py`; also through the link `current` to it."""
+    package = tmp_path / directory / "src" / "agent_runner" / "sync"
+    package.mkdir(parents=True)
+    (package / "ws.py").touch()
+    assert ws_module.release_commit(package / "ws.py") == expected
+    (tmp_path / "current").symlink_to(tmp_path / directory)
+    assert ws_module.release_commit(tmp_path / "current/src/agent_runner/sync/ws.py") == expected
 
 
 @pytest.mark.parametrize("outcome", ["none", "error"])

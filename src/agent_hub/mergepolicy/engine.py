@@ -20,6 +20,10 @@
   which the executor checks again). A request of the hub's automatic paths passes only with `merge`; a merge order
   (`origin` `merge_order`) lifts the class as ADR-1433 says. The method is the one the facts allow
   (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
+- A request of the origin `OUTSIDE` (a pull request outside the core repositories, switch `pull_records_outside_hub`)
+  is assessed by the same `assess.assess` on the hub's own build of its row of `hub.pull_record_pull`
+  (`agent_hub.records.outside_merge.assessed`), with the workgroup's kept criteria checked first as here; it has no
+  stored decision.
 - The stored decision (ADR-2363): while the switches `records_decide` and `e93_agent_db_authority` are both on, the
   assessor keeps its read by the request's key (the origin and the pull request's key) and the check of the workgroup's
   kept constraints, and then takes the verdict from the stored decision of the pull request, decided and stored in the
@@ -68,7 +72,7 @@ from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
-from agent_hub.merging.policy import FACTS_PENDING, FROZEN, Assessment, Pinned
+from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment, Pinned
 
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
@@ -197,10 +201,13 @@ def inputs_of(
     (ADR-2294), which adds the open merge blockers of the head (`_blockers`) as a condition; with `records`
     (the switch `records_decide`) Review 1 and Review 2 come from the review columns of the row's last
     `review_columns.COUNT` columns (from `reviews_at` on), not from the comments the kept facts were built from
-    (`review_columns.reviews_of`). The row is that of `row_statement` for the same switches."""
+    (`review_columns.reviews_of`), and kept facts of a build without the switch that may carry what only a comment
+    decided are not fresh (`hubfacts.fresh` with `records`). The row is that of `row_statement` for the same
+    switches."""
     origin, default, head_ref, pull_head, built_head, facts, checks_read = row[:7]
     reads = (pull_head, built_head, facts, *row[7:14])
-    fresh = hubfacts.fresh(reads, now)
+    # with the records, facts of a build without the switch that may carry what a comment decided wait for the next
+    fresh = hubfacts.fresh(reads, now, records=records)
     conditions = Conditions(merge_order=origin == ORDER)
     found = None
     if fresh:
@@ -318,6 +325,12 @@ class HubAssessor:
             # ADR-1316 D-7: until the owner switched `merge_criteria_hub` on, no request of any stage passes
             # (ADR-1660 section 5)
             return Assessment(False, "", VERSION, None, (CRITERIA,))
+        if request.origin == OUTSIDE:
+            # a pull request outside the core repositories (switch `pull_records_outside_hub`): the same assessment
+            # on the hub's own build of its row, never a stored decision of a core pull request
+            from agent_hub.records import outside_merge  # noqa: PLC0415 - the records area imports the merging area
+
+            return outside_merge.assessed(self.pool, request, self.clock(), self.criteria, self.switches)
         return self._decided(request) if self.decided else self._assessed(request)
 
     def _assessed(self, request: Pinned) -> Assessment:

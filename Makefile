@@ -24,7 +24,7 @@ TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \
 	platform-test-hub platform-test-runner platform-test-affected platform-volume platform-web-check platform-static-web \
 	platform-static-web-lint platform-static-web-format platform-static-web-types platform-static-e2e-js platform-static-e2e-py contracts-version runner-crypto-copy \
-	runner-crypto-copy-check native-opaque
+	runner-crypto-copy-check native-opaque launcher-check
 
 platform-ci: $(PLATFORM_CI_STEPS)
 
@@ -107,7 +107,8 @@ platform-web-check:
 
 # The static checks of the web client and of the E2E harness (lint, format, types) without the rest of platform-web and
 # platform-e2e: no build, test, service or browser, so the required light job `check` of platform-pr-check runs them for
-# every pull request (ADR-902, addendum of #1489). It needs the installed web/node_modules (`npm ci --prefix web`).
+# a pull request that changes what they read, and platform-static-e2e-py alone for every other (ADR-902, addendum of
+# #1489, amended by ADR-2546). It needs the installed web/node_modules (`npm ci --prefix web`).
 # Keep ESLint and Prettier independent so make -j4 can schedule both immediately.
 platform-static-web: platform-static-web-lint platform-static-web-format platform-static-web-types platform-static-e2e-js platform-static-e2e-py
 
@@ -130,6 +131,12 @@ platform-static-e2e-py:
 
 platform-contracts:
 	$(PYTHON) -m pytest $(PYTEST_ARGS) -q tests/platform/test_contracts_version.py tests/platform/test_derived_files.py
+
+# The launcher of ADR-2020 (launcher/, Go): format, vet, its tests, the identity test as root where possible and the
+# darwin/arm64 build the guards of tests/platform/launcher read; the pinned toolchain of scripts/launcher/go.sh. A light
+# check, run by the job `check` of platform-pr-check.yml.
+launcher-check:
+	scripts/launcher/check.sh
 
 # The hub calls at a volume like production's (ADR-1191 section 7, marker volume, tests/platform/hub/volume): alone, in
 # one process, without the coverage tracer; it prints the figures of every call and the scene. A heavy test: started by
