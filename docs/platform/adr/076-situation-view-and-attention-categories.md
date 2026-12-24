@@ -8,6 +8,7 @@ Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is co
 Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the start page `/o/:org` shows net free of DFX Workspace instead of the situation view; the situations are reached from its numbers and their sub-pages, and the badge of `needs_decision_mine` stands on "Tasks".
 Of the situation view that start page shows the numbers of the situations without their tasks (ADR-1189 §9).
 Amended 2026-12-17 by [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) §4: rule 6 gets the reason `blocked/pulls_unfinished` (ref: the main session), after `conflict_untold` and before `needs_decision/merge`, for an idle task whose newest supervision row is an escalation under the newest input of a person.
+Amended 2026-12-22 by [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) §7: an open deploy request has one attention record per person to ask (`hub.deploy_attention`, `needs_decision/approval`, notified once as `deploy.attention`), shown in the situation view and "Waiting for me" like a task's record and counted in `needs_decision` and `needs_decision_mine` (section 6).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no
@@ -186,7 +187,8 @@ A turn that ends with a question in plain text, an announced next step or open w
 ### 6. Who sees what
 - Rights: `org:member`, and only tasks of the workgroups the caller reads (the rule of `wg:read`); a workgroup the user
   cannot read never appears, not even in a counter.
-  "Waiting for me" counts the `needs_decision` tasks the caller owns.
+  "Waiting for me" counts the `needs_decision` tasks the caller owns; since ADR-849 section 7 both `needs_decision`
+  and `needs_decision_mine` also count the caller's own records of open deploy requests.
 - New plaintext at the hub (added to `04-crypto.md` §7): the attention record (category, reason code, ref, times,
   counters) – a function of metadata the hub already holds – and the two operation types.
   Titles, questions and answers stay sealed and are opened in the client.

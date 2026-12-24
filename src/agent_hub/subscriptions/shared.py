@@ -82,7 +82,7 @@ import itertools
 import json
 import logging
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -220,8 +220,8 @@ ORG_PROGRAM_FAMILIES = {"openai_subscription": "openai"}
 ones (`agent_hub.credentials.records.ORG_PRIMARY_KINDS`) -> the family (`agent_hub.subscriptions.store.FAMILY_KINDS`; a
 test keeps them equal; this module imports nothing of the subscriptions area)."""
 ORG_PROGRAM = (
-    "SELECT id, owner_id, kind FROM hub.credential WHERE owner_id = ANY(%s::uuid[]) AND kind = ANY(%s::text[])"
-    " AND owner_kind = 'org' ORDER BY owner_id, kind, is_primary DESC, id"
+    "SELECT id, owner_id, kind, is_primary FROM hub.credential WHERE owner_id = ANY(%s::uuid[])"
+    " AND kind = ANY(%s::text[]) AND owner_kind = 'org' ORDER BY owner_id, kind, is_primary DESC, id"
 )
 """The organizations' subscription logins of a further program (`usable_by`), of each organization and kind the
 primary one first, then the further ones by ID: one probe of the index `credential_owner_kinds` per organization and
@@ -246,6 +246,10 @@ class Shared:
     family: str | None = None
     """The family of a further program whose subscription login of an organization this is (`ORG_PROGRAM`); None for
     a further subscription of the first program."""
+    opened: bool = True
+    """False for a further login of a further program (not the organization's primary one) while no device of the
+    organization runs sessions on it (`taking_further`, ADR-1882): the lists show it, because it exists, as not usable
+    (`agent_hub.models.quotas.unopened`)."""
 
     def via(self) -> dict[str, Any]:
         return {"pool": self.pool, "orgs": list(self.orgs)}
@@ -273,9 +277,18 @@ def usable_by(connection: Connection, user: UUID, platform: PlatformState | None
     # the organization's subscription login of a further program's family (ADR-1882 as amended on 2026-12-23): held,
     # released and shown like its first-program subscriptions, so it is one of the organization's for every member
     if orgs:
+        held = connection.execute(ORG_PROGRAM, (orgs, sorted(ORG_PROGRAM_FAMILIES))).fetchall()
+        opening = taking_further(connection, {str(org) for _record, org, _kind, primary in held if not primary})
         found += [
-            Shared(UUID(str(record)), UUID(str(org)), False, (str(org),), family=ORG_PROGRAM_FAMILIES[str(kind)])
-            for record, org, kind in connection.execute(ORG_PROGRAM, (orgs, sorted(ORG_PROGRAM_FAMILIES))).fetchall()
+            Shared(
+                UUID(str(record)),
+                UUID(str(org)),
+                False,
+                (str(org),),
+                family=ORG_PROGRAM_FAMILIES[str(kind)],
+                opened=bool(primary) or str(org) in opening,
+            )
+            for record, org, kind, primary in held
         ]
     if len(found) > SHARED_ANSWER:
         LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)
@@ -388,12 +401,17 @@ RUNS_SESSIONS = " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate cc0 WHER
 placement puts no session on it (`agent_hub.scheduler.load`, ADR-538 section 1) and it carries no session of the
 private organization (`ON_ORG_DEVICE`, with its `dv.state = 'active'`, the placement's other device condition)."""
 TAKES_FURTHER = (
-    "SELECT EXISTS (SELECT 1 FROM hub.wg g JOIN hub.wg_device w ON w.wg_id = g.id AND w.unassigned_seq IS NULL"
-    " JOIN hub.device dv ON dv.id = w.device_id AND dv.state = 'active' AND %(records)s = ANY(dv.features)"
-    " WHERE g.org_id = %(org)s" + RUNS_SESSIONS + ")"
+    "SELECT o.id::text FROM unnest(%(orgs)s::uuid[]) o(id) WHERE EXISTS (SELECT 1 FROM hub.org_member fd"
+    " JOIN hub.device dv ON dv.id = fd.principal_id AND dv.state = 'active' AND %(records)s = ANY(dv.features)"
+    " WHERE fd.org_id = o.id AND fd.kind = 'device' AND fd.removed_seq IS NULL"
+    + RUNS_SESSIONS
+    + ASSIGNED_IN.format(w="fw", g="fg", org="o.id")
+    + ")"
 )
-"""An active device that runs sessions is assigned to a workgroup of the organization and announced
-`model.program_records` (`takes_further`)."""
+"""The organizations of `orgs` with an active device that runs sessions, is assigned to a workgroup of the organization
+and announced `model.program_records` (`taking_further`). It starts from the organization's devices
+(`hub.org_member`, as `ON_ORG_DEVICE`), so each device is read once however many workgroups it is assigned to, and its
+certificate and its assignments are probed only once it announced the feature (ADR-1191)."""
 ON_ORG_DEVICE = (
     " AND EXISTS (SELECT 1 FROM hub.org_member pd JOIN hub.org_member xd ON xd.principal_id = pd.principal_id"
     " AND xd.org_id = a.org_id AND xd.kind = 'device' AND xd.removed_seq IS NULL"
@@ -648,12 +666,23 @@ def _admin_held(
     return [(str(owner), UUID(str(record))) for _counted, owner, record in rows if owner is not None]
 
 
+def taking_further(connection: Connection, orgs: Iterable[UUID | str]) -> set[str]:
+    """The organizations of `orgs` one of whose devices can run a session on a further record of the second program
+    (ADR-1882): an active one assigned to a workgroup of the organization whose runner keeps those records by ID
+    (`TAKES_FURTHER`, one statement for all of them, none without an organization). Without such a device no decision
+    could order the record (`access.org_program_steps`), so nothing that says what can start counts it - the reviewer,
+    the live read of a task that cannot start the preferred model, the model picker -, and a list of the
+    organization's subscriptions shows it as not usable (`Shared.opened`). Every caller asks only for an organization
+    it already found a further record of."""
+    wanted = sorted({str(org) for org in orgs})
+    if not wanted:
+        return set()
+    return {str(row[0]) for row in connection.execute(TAKES_FURTHER, {"orgs": wanted, "records": PROGRAM_RECORDS})}
+
+
 def takes_further(connection: Connection, org: UUID | str) -> bool:
-    """A device of the organization can run a session on a further record of the second program (ADR-1882): an active
-    one assigned to a workgroup of `org` whose runner keeps those records by ID (`TAKES_FURTHER`). Without one no view
-    and no reviewer counts a further record, because no decision could order it (`access.org_program_steps`)."""
-    row = connection.execute(TAKES_FURTHER, {"org": str(org), "records": PROGRAM_RECORDS}).fetchone()
-    return bool(row is not None and row[0])
+    """`taking_further` of the one organization `org`."""
+    return bool(taking_further(connection, [org]))
 
 
 def withheld(

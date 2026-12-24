@@ -620,6 +620,42 @@ describe('the start of an agent from an offer, and the section kept fresh', () =
     await waitFor(() => expect(screen.getByTestId('task.automation.offer')).toHaveAttribute('data-state', 'open'));
   });
 
+  it('offers no answer again after "taken" while the read of the section is still on its way', async () => {
+    const { t, row } = await world();
+    const reads: { resolve: (value: unknown) => void }[] = [];
+    let hold = false;
+    let released: unknown = null;
+    t.client.on(`GET /v1/tasks/${TASK}/offers`, () => {
+      if (released !== null) return released;
+      if (!hold) return { offers: [offer()], next_before: null };
+      const answer = held<unknown>();
+      reads.push(answer);
+      return answer.promise;
+    });
+    t.client.on(`GET /v1/tasks/${TASK}/rule-runs`, () => ({ runs: [run(0)], next_before: null }));
+    t.client.on(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`, () => {
+      // the reads after the answer wait: the section still holds the offer open
+      hold = true;
+      return { offer: offer({ state: 'taken', answered_by: t.me.id, answered_at: AT }) };
+    });
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    fireEvent.click(screen.getByTestId('task.automation.offer.submit'));
+    await waitFor(() => expect(reads.length).toBeGreaterThan(0));
+    expect(screen.getByTestId('task.automation.offer')).toHaveAttribute('data-state', 'open');
+    expect(screen.queryByTestId('task.automation.offer.start')).toBeNull();
+    expect(screen.queryByTestId('task.automation.offer.dismiss')).toBeNull();
+    expect(screen.queryByTestId('task.automation.offer.answer-taken')).toBeNull();
+    expect(screen.queryByTestId('task.automation.offer.answer-retry')).toBeNull();
+    expect(starts.sent).toHaveLength(1);
+    // the read arrives: the offer as the hub holds it, taken
+    released = { offers: [offer({ state: 'taken', answered_by: t.me.id, answered_at: AT })], next_before: null };
+    await act(async () => {
+      for (const read of reads) read.resolve(released);
+    });
+    await waitFor(() => expect(screen.getByTestId('task.automation.offer')).toHaveAttribute('data-state', 'taken'));
+  });
+
   it('runs at most one read at a time: live changes meanwhile ask for one more read after it', async () => {
     const { t, row } = await world();
     const answers: { resolve: (value: unknown) => void }[] = [];

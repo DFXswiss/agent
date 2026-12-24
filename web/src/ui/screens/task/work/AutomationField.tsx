@@ -25,8 +25,9 @@
 //   total of a task's runs, so the link carries no number and the page counts none (invariant 7).
 // - **The reads**: the offer and the runs side by side at every visit, again after every answer, with every live
 //   change of the task's row, on every notification of the reader about the task's automation (an offer or a run
-//   changes no field of the row), when the reader comes back to the page and every minute while it is visible (a rule
-//   acts after the change that triggered it); one read at a time per task; what was read stays while it is read again,
+//   changes no field of the row), after every reconnect or resync of the live channel, when the page is visible again
+//   or the window gets the focus again, and every minute while it is visible (a rule acts after the change that
+//   triggered it); one read at a time per task; what was read stays while it is read again,
 //   and a failed read is said with "Read again", above what was read before. The names of the rules are read to the
 //   start once the section shows a rule; a failed read of them is said once, the rules then stand as "Rule without a
 //   name". Every answer is followed by a read of the section, and a refusal is said in words and read again, since the
@@ -72,7 +73,7 @@ const LINK = 'min-h-11 text-sm text-theme-accent-text underline [overflow-wrap:a
 /** The check before a start found the offer or the task changed: nothing is sent. */
 class OfferChanged extends Error {}
 
-/** The check before a start could not be read (`cause`): nothing is sent. */
+/** The check before a start could not be read (`failure`, the error of the read): nothing is sent. */
 class CheckFailed extends Error {
   readonly failure: unknown;
 
@@ -105,9 +106,11 @@ export const taskRunsPath = (org: string, task: string): string =>
 
 /**
  * The offer and the first runs of `task`, both read side by side, at once and again whenever `live`, the reader's
- * newest notification about the task's automation (`automationSignal`) or a round of `again` changes, when the reader
- * comes back to the page and every `GLANCE_REFRESH_MS` while it is visible (`useFreshReload`, as the task page's glance
- * reads: a rule acts after the change that triggered it, and an offer or a run changes no field of the task's row). At
+ * newest notification about the task's automation (`automationSignal`) or a round of `again` changes, after every
+ * reconnect or resync of the live channel, when the page is visible again or the window gets the focus again, and every
+ * `GLANCE_REFRESH_MS` while it is visible (`useFreshReload` with `focus`; the glance uses the same hook and interval
+ * without `focus`): a rule acts after the change that triggered it, and an offer or a run changes no field of the
+ * task's row. At
  * most one read runs per task; what changes meanwhile asks for one more, started when it answers (as the tab "History"
  * reads), so reads never pile up and each answer is the newest.
  */
@@ -366,6 +369,9 @@ function OfferPart({
   // the agent was started here and its offer is still to be answered `taken` (the answer failed): only that answer is
   // offered
   const [started, setStarted] = useState(false);
+  // the offer this view answered: while the section still shows it open (its read again is on the way), no answer is
+  // offered again
+  const [answered, setAnswered] = useState<string | null>(null);
   const [failure, setFailure] = useState<Refusal | null>(null);
   const [said, say] = useSaid();
   const opener = useRef<HTMLButtonElement>(null);
@@ -376,7 +382,8 @@ function OfferPart({
   const startedAfter = !started && agentStartedAfter(offer, row, sessions);
   // the start form stands only while the offer is open, this reader answers it and the hub offers a start: a read of the
   // section or of the task that says otherwise closes it (React's state adjusted while rendering, no effect)
-  const mayOpen = offer.state === 'open' && answers && canStart && !started && !startedAfter;
+  const done = answered === offer.id;
+  const mayOpen = offer.state === 'open' && answers && canStart && !started && !startedAfter && !done;
   if (prompt !== null && !mayOpen && pending === null) setPrompt(null);
 
   const rule = { name: ruleName };
@@ -418,6 +425,7 @@ function OfferPart({
   const answerTaken = async () => {
     try {
       await answerOffer(app.tasks, row.task_id, offer.id, 'taken');
+      setAnswered(offer.id);
       setStarted(false);
       say(t('automation.task.offer.taken-done'));
       onAnswered();
@@ -510,6 +518,7 @@ function OfferPart({
     say(t('automation.task.offer.dismissing'));
     try {
       await answerOffer(app.tasks, row.task_id, offer.id, 'dismissed');
+      setAnswered(offer.id);
       say(t('automation.task.offer.dismissed-done'));
     } catch (failed) {
       const found = await refused(failed, false);
@@ -545,7 +554,7 @@ function OfferPart({
             : t('automation.task.offer.to', { person: person(offer.offeredTo) })}
         </span>
       )}
-      {offer.state === 'open' && answers && !started && prompt === null && (
+      {offer.state === 'open' && answers && !started && !done && prompt === null && (
         <>
           {startedAfter && (
             <span className="text-sm text-theme-text-muted" data-testid="task.automation.offer.started-after">

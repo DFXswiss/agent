@@ -61,6 +61,8 @@ Zero defects means no such violation remains.
 A pull request of a listed, coordinated core repository of agent.dfx.swiss, whose Ready, CI and merge the hub decides, gets no review comment: its review is the record of the operation `review.verdict` ([pull request records](docs/platform/pull-request-records.md#how-a-review-is-recorded)).
 Each review run is its own review subagent, started with the profile `review` and an explicit `model_id`, and that subagent gives `review.verdict` with its record itself, at exactly the head it reviewed.
 The platform takes one verdict per session and head, so one session never gives both runs of a head.
+The Review 2 subagent is requested with the model the platform names (`review2_model`); when that model cannot be used, the platform starts it on the fallback model, and that Review 2 counts ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md#amendment-of-2026-12-23-review-2-falls-back-to-the-bases-model)).
+A finished Review 2 on the fallback model is a valid record: it names in `models` the model that really ran, and it is never withheld and never awaited on the preferred model.
 The record has two halves.
 The clear half, the parameter `record`, holds the facts the hub reads: `run` (1 or 2), `passes` (the complete passes, 1 to 5), `models` (the model number of each lane, in lane order) and `findings` in their order.
 Each finding names its `class`, the `harm` of a merge blocker and, for a to-do it finds not done, that to-do's ID in `reopens`.
