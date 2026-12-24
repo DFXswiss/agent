@@ -480,7 +480,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_request", "wg_id = ANY(%(wgs)s)"),
     TableRule("release_approval", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("release_fact", "org_id = %(org)s"),
-    # what the release brings and the exceptions for its red checks (append-only; ADR-1821, 20261224093006_release_page)
+    # what the release brings and the exceptions for its red checks (append-only; ADR-1821, 20261224111936_release_page)
     TableRule("release_overview", "org_id = %(org)s"),
     TableRule("release_exception", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)

@@ -389,7 +389,7 @@ def overview_row(checkpoints: Checkpoints, *, head: str = HEAD, base: str = BASE
     desk.execute(
         "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total,"
         " migrations, switches, read_at) VALUES (%s, %s, %s, %s, ARRAY[1829, 1828], 2,"
-        ' \'{"hub": ["20261224093006_release_page"], "runner": []}\', ARRAY[\'merge_requests\'], %s)'
+        ' \'{"hub": ["20261224111936_release_page"], "runner": []}\', ARRAY[\'merge_requests\'], %s)'
         " ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_sha = EXCLUDED.base_sha",
         desk.org,
         NUMBER,

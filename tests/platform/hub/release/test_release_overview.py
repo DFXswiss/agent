@@ -80,7 +80,7 @@ def test_the_overview_names_what_the_release_brings(checkpoints: Checkpoints) ->
     assert body["pulls"] == [{"number": 1829, "title": title}, {"number": 1828, "title": None}]
     assert body["pulls_total"] == 2
     assert body["migrations"] == [
-        {"series": "hub", "names": ["20261224093006_release_page"]},
+        {"series": "hub", "names": ["20261224111936_release_page"]},
         {"series": "runner", "names": []},
     ]
     assert body["switches"] == ["merge_requests"]

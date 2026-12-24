@@ -18,7 +18,7 @@ OVERVIEW: Json = {
     "read_at": "2026-12-24T09:00:00.000Z",
     "pulls": [{"number": 1800, "title": "A change"}],
     "pulls_total": 1,
-    "migrations": [{"series": "hub", "names": ["20261224093006_release_page"]}, {"series": "runner", "names": []}],
+    "migrations": [{"series": "hub", "names": ["20261224111936_release_page"]}, {"series": "runner", "names": []}],
     "switches": ["merge_requests"],
     "checks": [{"name": "platform / unit", "state": "failed", "run": 7}],
     "checks_state": "red",

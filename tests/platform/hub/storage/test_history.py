@@ -1003,7 +1003,7 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # ADR-1821 section 9: a re-read of a release pull request that changes nothing but its time
         # (20261219170459_release_approvals)
         "release_fact",
-        # ADR-1821 section 12: a read of the overview that changes nothing but its times (20261224093006_release_page)
+        # ADR-1821 section 12: a read of the overview that changes nothing but its times (20261224111936_release_page)
         "release_overview",
         # the pull requests outside the core repositories: overwritten by the next registration and by a stored review
         # record; a write that changes nothing but `updated_at` keeps nothing (20261223213000_pull_record_pull)

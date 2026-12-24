@@ -1,4 +1,4 @@
--- 20261224093006_release_page: what the release page shows of a release pull request and the logged exceptions for its red checks (ADR-1821)
+-- 20261224111936_release_page: what the release page shows of a release pull request and the logged exceptions for its red checks (ADR-1821)
 -- requires: 20261219170459_release_approvals
 --
 -- `release_overview` is the hub's background read of what one release pull request `staging` -> `main` of

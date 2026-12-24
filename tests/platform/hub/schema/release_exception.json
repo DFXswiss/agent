@@ -26,10 +26,10 @@
   "notes": {
     "append_only": [
       "the checks a person excepted with a verified release approval stay as they were given (ADR-1821, migration",
-      "20261224093006_release_page)"
+      "20261224111936_release_page)"
     ],
     "append_only_sample": [
-      "one exception for one red check (ADR-1821, migration 20261224093006_release_page)"
+      "one exception for one red check (ADR-1821, migration 20261224111936_release_page)"
     ]
   }
 }
