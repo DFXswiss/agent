@@ -246,6 +246,8 @@ Size limits from `04-crypto.md` E8.
 - Table: `task`
   - Column `count_xid` bigint NULL (ADR-108 section 1b, #2196, hub migration `20261223094944_task_counts_kept`): the transaction that last inserted the task or changed its `state`, `status` or `urgency`, set by the trigger `task_zcount_mark` after every other BEFORE trigger.
     The partial index `task_count_xid` (`count_xid`) WHERE `count_xid` IS NOT NULL (migration `20261223094946_task_counts_kept_index`) reads the tasks marked since the watermark of the kept counts.
+  - Partial index `task_model_access_failed` (`owner_id`, `state_at`, `id`) WHERE `state` = `failed` AND `state_reason` = `model_access_unavailable` (ADR-2431, hub migration `20261224160513_task_model_access_failed`, built concurrently): an owner's tasks that failed for want of model access, oldest failure first.
+    It serves the credential write, which reads at most six of them (`agent_hub.sessions.model_retry.FAILED_SQL`), and the scheduler's worker and the job `scheduler.reschedule`, which read those of a marked owner (`DUE_SQL`, table `model_retry_due`); both name the state and the reason as constants.
   - Columns: `id` PK, `org_id`, `wg_id`, `owner_id`, `github_identity` NULL (KOR-47), `state` CHECK in (`scheduling`,`starting`,`working`,`idle`,`failed`,`closed`), `state_reason` NULL, `created_at`, `state_at`, `last_activity_at`, `closed_at` NULL, `placement_device_id` NULL, `placement_vm_id` NULL (the chosen device and VM, ADR-075 §6), `number` bigint (KOR-52:
     1, 2, 3 … per organization, set by the trigger `task_number` from `task_counter`; UNIQUE (`org_id`,`number`)), `handling` text NOT NULL default `session` CHECK in (`todo`,`session`,`orchestrator`) (ADR-1012 §1, hub migration `20261212092241_task_handling`: how the task is handled;
     a task that never had a session was set `todo`), `model_by_role` boolean NOT NULL default false (the same migration: the hub stored the task's `model_id` as the role model of its handling, ADR-1012 §4; cleared by a person's `PUT /v1/tasks/{task}/model`; while set the model is a preference: neither
@@ -303,8 +305,6 @@ Size limits from `04-crypto.md` E8.
     It serves the count of a device's releases of the last round (`agent_hub.capacity.rebalance.requested_lately`); built concurrently, hub migration `20261218125813_admission_pending_and_release_marks`.
   - Partial index `session_overflowed` (`task_id`, `created_at` DESC, `id` DESC) WHERE `state` = `failed` AND `state_reason` = `context_overflow`: a task's sessions that failed for an overflowed context, newest first.
     It serves `overflowed_sessions` of the device state (`agent_hub.contexts.start_failures.OVERFLOWED_OF_SQL`, which names the state and the reason as constants), read from the index alone and never through the task's other sessions (V1, ADR-1191); built concurrently, hub migration `20261223025214_session_overflowed`.
-  - Partial index `session_model_access_failed` (`task_id`, `created_at` DESC, `id` DESC) WHERE `depth` = 0 AND `state` = `failed` AND `state_reason` = `model_access_unavailable`: the main sessions that failed for want of model access, by task.
-    It serves the job `scheduler.reschedule`, which creates the attempts after a stored model credential that no path created (`agent_hub.sessions.model_retry.catch_up`, `CATCH_UP_SQL`, which names the depth, the state and the reason as constants), without reading every task or session (ADR-2431); built concurrently, hub migration `20261224090002_session_model_access_failed`.
   - The sequence `placement_turn` (writer USAGE, hub migration `20261217120940_placement_turn`): the round of every placement decision, the tie key of equal devices (`agent_hub.scheduler.occupancy.next_turn`); it only grows.
   - Notes: `context_*`: how a main session continued the conversation (ADR-072 §7, KOR-33): `fallback` always with a fallback reason (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed` - the checkpoint's session was served across provider families, ADR-791, hub migration `0101_session_model_binding`;
     `context_overflow` - the checkpoint's session failed `context_overflow`, ADR-064 section 1a, hub migration `20261210234751_context_overflow_fallback`);
@@ -1343,6 +1343,14 @@ audit row.
     on disconnect the live row is deleted (only mutable content table);
     its metadata stays in `row_history` (E-66, §2.10) and `ct` is never kept, except for a `personal_rules` record (the user's own text, kept sealed); nothing reads the kept row, so the record stays unusable
   - Index `credential_owner_kinds` (`owner_id`, `kind`) (rule E-87, hub migration `20261217172331_quota_push_indexes`): an owner's subscription records by kind, which the election of the polling device joins (`agent_hub.usage.polling._ELIGIBLE_OWNERS`), not every stored record.
+- Table: `model_retry_due` **(new, [ADR-2431](../adr/2431-multi-session-routes-place-after-the-answer.md))**
+  - Columns: `owner_id` PK (a user, or an organization whose subscription was written), `written_at`, `done_at` NULL, `writes` bigint DEFAULT 0; writer grants SELECT, INSERT, UPDATE (no DELETE)
+  - Keys: index (`owner_id`) WHERE `done_at` IS NULL (`model_retry_due_open`)
+  - Notes: since hub migration `20261224160512_model_retry_due`: the open mark of a model credential write that left tasks of its owner that failed `model_access_unavailable` for after its answer (ADR-079 §4 as amended by ADR-2431), one row per owner.
+    The write (`agent_hub.sessions.model_retry.after_credential`) continues at most five such tasks itself and, under the owner's advisory lock in its own transaction, upserts the row exactly when a further task waits (`written_at` the newest write, `writes` one higher, `done_at` NULL); a write that leaves none marks an open row done.
+    The scheduler's worker (`continue_later`) and the job `scheduler.reschedule` (`catch_up`, at most 20 open rows per pass from the partial index) continue the owner's tasks whose newest main session failed before `written_at`, and set `done_at` only when every task was continued or refused and `writes` is still the one they read.
+    No other write of a credential (a key rotation, an org-owned subscription moving to a user, the re-seal of an org's key) writes it.
+    Never deleted (E-66).
 - Table: `github_default`
   - Columns: (`scope` CHECK in (`org`,`wg`), `scope_id`) PK, `identity_id` → `credential.id` ON DELETE CASCADE, `set_by`, `set_at`
   - Notes: default GitHub identity of an organization or workgroup (KOR-47); only company records of that organization, for a workgroup one enabled for it, never in a private organization (ADR-113)
@@ -2492,6 +2500,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)
   - Tables (ADR-108 section 1b): `task_count`, `task_count_closed`, `task_count_key`, `task_count_wg`, `task_count_job` (counted again by the job `tasks.counts` from `task` and `task_attention`)
   - Tables ([pull request records](../pull-request-records.md), section "Releases"): `release_todos_due` (the open request of a repository's count, overwritten by every request; the count is in `core_pull.contained_open_todos`, whose changes `core_pull` keeps)
+  - Tables ([ADR-2431](../adr/2431-multi-session-routes-place-after-the-answer.md)): `model_retry_due` (the open mark of a model credential write that left tasks, overwritten by every such write; the attempts are in `session`, their transitions and the audit chain)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)

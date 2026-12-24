@@ -3,7 +3,7 @@
 `scheduler.reschedule` binds the process's hub context for the signal subscribers (`agent_hub.scheduler.signals`) and
 the scheduler settings (`agent_hub.scheduler.settings`), creates the attempts after a stored model credential that no
 path created (`agent_hub.sessions.model_retry.catch_up`: those a credential write left for the scheduler's worker,
-which keeps them only in memory, ADR-2431), and
+which keeps them only in memory, read from at most 20 open marks of `hub.model_retry_due`, ADR-2431), and
 sweeps every waiting session: a safety net for signals that arrived before a context was bound or in another hub
 process. Every 15 s (the heartbeat interval of 03-api.md section 6.2).
 """

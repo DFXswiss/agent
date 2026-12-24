@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["owner_id", "uuid"],
+    ["written_at", "timestamp with time zone"],
+    ["done_at", "timestamp with time zone"],
+    ["writes", "bigint"]
+  ],
+  "indexes": [
+    "(owner_id) WHERE (done_at IS NULL)"
+  ],
+  "plaintext_allowed": [
+    "owner_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the open mark of a model credential write that left tasks of its owner for after its answer (ADR-2431, migration",
+      "20261224160512_model_retry_due): one row per owner, overwritten by every such write and marked done by the",
+      "scheduler's worker or the job scheduler.reschedule; writes counts the writes, so a write during their pass keeps",
+      "the row open"
+    ],
+    "indexes": [
+      "the open marks by owner, the job's bounded batch from its cursor (model_retry_due_open)"
+    ],
+    "plaintext_allowed": [
+      "the owner's ID (a user or an organization), its primary key"
+    ]
+  }
+}

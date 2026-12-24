@@ -409,6 +409,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one notice per owner and credential, taken from the live table when read (kept in row_history)",
         ),
+        "model_retry_due": (
+            "latest",
+            "one per owner: the newest model credential write that left tasks for after its answer (ADR-2431,"
+            " 20261224160512_model_retry_due)",
+        ),
         "session_ping": ("record", "one per ping of a session, kept with delivered_at once delivered"),
         "notification": ("entity", "one per notification of a person, removed with its subject"),
         # --- entities: grow with use ---

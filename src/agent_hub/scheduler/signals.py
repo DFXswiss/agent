@@ -13,7 +13,8 @@ that left the placement of waiting sessions of that workgroup for right after it
 ADR-2431): `PUT /v1/tasks/{task}/placement`, the attempts after a stored model credential and the starts of `POST
 /v1/device/pr-watch`; those routes bind the context themselves, as the tasks routes do. `sessions.model_retry`
 (`owner_id`) is the signal of a credential write that left attempts of the owner's tasks beyond the ones it created
-itself (`sessions.model_retry.IN_REQUEST`): the worker creates them (`continue_later`), then places them. Signals carry
+itself (`sessions.model_retry.IN_REQUEST`) and marked (`hub.model_retry_due`): the worker creates them
+(`continue_later`), then places them. Signals carry
 identifiers only and no app context: like the reconcile hints of the device area, the subscribers read with the pool
 of a bound hub context (bound by the tasks routes and by the job `scheduler.reschedule`, `agent_hub.scheduler.jobs`)
 and send nothing before one is bound - the job's sweep places those sessions at its next run. A subscriber only queues

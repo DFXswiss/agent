@@ -501,6 +501,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
     TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # the open mark of a model credential write that left tasks for after its answer (ADR-2431, migration
+    # 20261224160512_model_retry_due): a restored open mark is continued by the job scheduler.reschedule
+    TableRule("model_retry_due", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score

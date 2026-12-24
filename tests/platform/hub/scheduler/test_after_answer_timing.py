@@ -182,9 +182,9 @@ def test_model_credentials_answer_within_100_ms_and_leave_the_attempts_to_the_wo
     desk: Desk, caplog: pytest.LogCaptureFixture, statements: timing.Timings
 ) -> None:
     """`PUT /v1/me/credentials/anthropic_api_key`: the tasks' main sessions failed for want of model access before they
-    delivered their prompt (written as test data, the task left out of `model_retry._FAILED` until its request); before
-    each request its group's tasks become `failed` and the record is sealed. The request creates the group's attempts
-    waiting and answers; the worker places each afterwards."""
+    delivered their prompt (written as test data, the task left out of `model_retry.FAILED_SQL` until its request);
+    before each request its group's tasks become `failed` and the record is sealed. The request creates the group's
+    attempts waiting and answers; the worker places each afterwards."""
     # the first sessions on the scene's device, which reports their transitions; the attempts go to either device
     desk.online(desk.scene.device, ROOM)
     desk.offline(desk.scene.other_device)
