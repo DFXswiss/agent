@@ -29,8 +29,10 @@ closed).
 `read_facts` reads the hub's review facts of the current head (`reviews`, `review_records.read`). While the hub
 answers that the review records decide for the repository, `review1` is the hub's count of a defect-free Review 1
 record of exactly that head and no comment is read; a read of the hub that failed leaves `review1` unknown, so the
-hub's check refuses, and the message names the failed read (`_records_reason`). While the hub answers that the comments
-decide, the comments are read as above. The registration and the hub's check H3a stay as they are.
+hub's check refuses, and the message names the failed read (`_records_reason`). A pull request outside the core list
+the hub keeps a row of is answered the same way while its switch `pull_records_all_repositories` is on
+(`agent_hub.pulls.device_reviews`), so its message names review.verdict, never a comment. While the hub answers that
+the comments decide, the comments are read as above. The registration and the hub's check H3a stay as they are.
 """
 
 from __future__ import annotations

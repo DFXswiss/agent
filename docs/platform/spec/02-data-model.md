@@ -1787,7 +1787,7 @@ audit row.
     Unique (`pull_id`, `head_sha`, `run`) WHERE `kind` = `review` (`pull_record_outside_review`); index (`pull_id`, `head_sha`, `kind`, `at`, `id`) (`pull_record_outside_head`) and (`pull_id`, `at`, `id`) (`pull_record_outside_by_pull`), both WHERE `pull_id` IS NOT NULL.
 - Table: `pull_record_pull` **(new, [pull request records](../pull-request-records.md), last step)**
   - Columns: `id` PK, `org_id`, `wg_id`, `repo` (`owner/name` in lower case), `number`, `head_sha`, `task_id` → `task`, `head_at`, `open_blockers` and `todos_left` integer NOT NULL default 0 (each CHECK >= 0), `created_at`, `updated_at`
-  - Keys: unique (`org_id`, `repo`, `number`) (`pull_record_pull_key`)
+  - Keys: unique (`org_id`, `repo`, `number`) (`pull_record_pull_key`); index (`org_id`, `repo`, `head_sha`) (`pull_record_pull_head`, migration `20261224090004_pull_record_pull_head`), the read of a head without a number of `GET /v1/device/core-reviews/{owner}/{name}/{head}`
   - Notes: since migration `20261223213000_pull_record_pull`: one pull request outside the core repositories of one organization, behind the switch `pull_records_all_repositories`.
     Written only from the involvement rows of `github.create_pull_request`, `github.push` and `github.rebase` (role `rebased`, its new head) a device registers (`agent_hub.records.outside.note`), never from a review: head and task as the device names them, an older registration that arrives later changes nothing (`head_at`).
     The counts are changed by `agent_hub.records.store.insert_record` in the transaction of a review record, and by a new head; no read counts.
