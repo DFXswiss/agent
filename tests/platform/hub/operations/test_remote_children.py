@@ -1475,6 +1475,67 @@ def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops) ->
         assert placement.booked_mib(connection, other.id) == 3 * placement.CHILD_MIB
 
 
+# --- the parent's device kept on the child (hub migration 20261224133000_session_parent_device_kept) -----------------
+
+
+def _parent_device(ops: Ops, session: str) -> str | None:
+    """`parent_device_id` of the session, the column `remote.LISTING_SQL` reads the device's remote children by."""
+    [(found,)] = ops.desk.rows("SELECT parent_device_id::text FROM hub.session WHERE id = %s", session)
+    return None if found is None else str(found)
+
+
+def _remote_of(ops: Ops, device: Actor) -> list[str]:
+    """The children the device's state lists as its remote children (`remote_children`)."""
+    return [item["session_id"] for item in _state(ops, device)["remote_children"]]
+
+
+def test_a_child_keeps_its_parents_device_and_a_main_session_none(ops: Ops) -> None:
+    """The trigger `session_parent_device` writes the parent's device into a new child (ADR-1191, V1); a main session
+    has no parent and keeps NULL; the parent's device lists the child as its remote child."""
+    _task, parent, _operation, child = _remote_child(ops)
+    assert _parent_device(ops, parent) is None
+    assert _parent_device(ops, child) == ops.device.id
+    assert child in _remote_of(ops, ops.device)
+
+
+def test_a_parent_that_moves_takes_its_children_to_its_new_devices_list(ops: Ops) -> None:
+    """The trigger `session_children_device` follows a parent to its new device: the child leaves the old device's
+    remote children and appears in the new device's."""
+    _task, parent, _operation, child = _remote_child(ops)
+    third = _third(ops)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", third.id, parent)
+    assert _parent_device(ops, child) == third.id
+    assert child not in _remote_of(ops, ops.device)
+    assert child in _remote_of(ops, third)
+
+
+def test_a_parent_placed_after_its_child_gives_the_child_its_device(ops: Ops) -> None:
+    """A parent without a device (NULL) leaves its children's `parent_device_id` NULL - they are no device's remote
+    children -, and its placement writes its device into them."""
+    _task, parent, _operation, child = _remote_child(ops)
+    ops.desk.execute("UPDATE hub.session SET device_id = NULL WHERE id = %s", parent)
+    assert _parent_device(ops, child) is None
+    assert child not in _remote_of(ops, ops.device)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, parent)
+    assert _parent_device(ops, child) == ops.device.id
+    assert child in _remote_of(ops, ops.device)
+
+
+def test_a_written_parent_device_is_always_the_parents(ops: Ops) -> None:
+    """No statement can store another device than the parent's: the trigger replaces a written value, and a changed
+    `parent_session_id` takes the new parent's device."""
+    _task, parent, _operation, child = _remote_child(ops)
+    third = _third(ops)
+    ops.desk.execute("UPDATE hub.session SET parent_device_id = %s WHERE id = %s", third.id, child)
+    assert _parent_device(ops, child) == ops.device.id
+    _other_task, other_parent = ops.session()
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", third.id, other_parent)
+    ops.desk.execute("UPDATE hub.session SET parent_session_id = %s WHERE id = %s", other_parent, child)
+    assert _parent_device(ops, child) == third.id
+    ops.desk.execute("UPDATE hub.session SET parent_session_id = %s WHERE id = %s", parent, child)
+    assert _parent_device(ops, child) == ops.device.id
+
+
 @pytest.mark.usefixtures("child_anywhere_off")
 def test_without_room_on_another_device_the_child_stays_with_its_parent_switch_off(ops: Ops) -> None:
     _task, parent = ops.session()
@@ -1735,14 +1796,13 @@ def test_with_the_switch_off_the_remote_listing_sends_no_new_reason(ops: Ops, mo
 
 
 @pytest.mark.parametrize("anywhere", [False, True], ids=["off", "on"])
-def test_choosing_a_task_device_reruns_the_scheduler_in_the_request_only_while_the_switch_is_off(
+def test_choosing_a_task_device_never_reruns_the_scheduler_in_the_request(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, anywhere: bool
 ) -> None:
-    """`PUT /v1/tasks/{task}/placement`: off, the request re-runs the scheduler for the task's workgroup itself, as
-    `develop` does, except the first children left from a time the switch was on (`reschedule.FIRSTS_OUT`: the
-    background job ends them, `reschedule.end_leftovers`, which no request calls); on, it runs no pass and queues the
-    workgroup on the scheduler's background thread (`scheduler_signals.on_workgroup`, Review 2 of #2046 at 0420519e,
-    finding 4)."""
+    """`PUT /v1/tasks/{task}/placement`, with the switch on or off: the request runs no pass and queues the workgroup
+    on the scheduler's background thread after its commit (ADR-2431: its signal `sessions.waiting`, whose subscriber
+    `scheduler_signals.on_waiting` hands it to `on_workgroup`; with the switch on also Review 2 of #2046 at 0420519e,
+    finding 4); no request ends a leftover (`reschedule.end_leftovers` is the job's)."""
     task, _parent = ops.session()
     monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
     calls: list[list[UUID]] = []
@@ -1759,7 +1819,7 @@ def test_choosing_a_task_device_reruns_the_scheduler_in_the_request_only_while_t
     response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert response.status_code == 200, response.text
     wg = UUID(ops.desk.wg)
-    assert (calls, queued) == (([], [wg]) if anywhere else ([[wg]], []))
+    assert (calls, queued) == ([], [wg])
     assert ended == []
 
 
@@ -1867,22 +1927,24 @@ def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_pe
     assert not scheduler_signals._pending
 
 
-def test_with_the_switch_off_choosing_a_task_device_runs_the_pass_of_develop_inside_the_request(
+def test_with_the_switch_off_choosing_a_task_device_also_leaves_the_pass_to_the_signal_thread(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #2046 at 0420519e, finding 4: with the switch off the request keeps the pass of `develop` - it takes
-    the turn of another task's main session that waits in the workgroup before it answers, and queues no re-run of the
-    workgroup on the signal thread (whose queue records the signals here and runs none of them)."""
+    """ADR-2431: with the switch off as well the request runs no pass - it takes no turn of another task's main session
+    that waits in the workgroup - and queues one re-run of its workgroup on the signal thread (whose queue records the
+    entries here and runs none of them)."""
     task, _parent = ops.session()
-    waiting = _main_waiting(ops)
+    _main_waiting(ops)
     monkeypatch.setitem(load._bound, "child_anywhere", False)
     queued: list[tuple[Any, ...]] = []
     monkeypatch.setattr(scheduler_signals, "_queue", lambda *args: queued.append(args))
     turned = _turns(monkeypatch)
     response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert response.status_code == 200, response.text
-    assert waiting in turned
-    assert [args for args in queued if args[1] == scheduler_reschedule.BY_WG] == []
+    assert turned == []
+    assert [args[1:] for args in queued if args[1] == scheduler_reschedule.BY_WG] == [
+        (scheduler_reschedule.BY_WG, (UUID(ops.desk.wg),))
+    ]
 
 
 class _Counted:
@@ -1978,11 +2040,11 @@ def test_with_the_switch_off_a_request_reads_no_leftover_and_the_sweep_ends_them
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 (Review 2 of #2046 at b190312a, defect 1, and at a81f3c97, defects 1 and 2): with the switch off, the
-    re-run inside `PUT /v1/tasks/{task}/placement` reads no first child left from a time the switch was on - its one
-    statement leaves them out in its SQL (`reschedule.FIRSTS_OUT`) and reads the partial index
-    `session_waiting_ordinary`, which holds none of them (with the switch on that request runs no pass, Review 2 of
-    #2046 at 0420519e, finding 4); the job's read of the workgroups with waiting sessions (`reschedule.wgs_sql`) reads
-    `session_waiting_ordinary` too. Each examines as many rows of `hub.session` with three
+    re-run of a workgroup (`reschedule.reschedule`, which the signal thread runs after `PUT /v1/tasks/{task}/placement`,
+    ADR-2431) reads no first child left from a time the switch was on - its one statement leaves them out in its SQL
+    (`reschedule.FIRSTS_OUT`) and reads the partial index `session_waiting_ordinary`, which holds none of them (no
+    request runs a pass, with the switch on or off); the job's read of the workgroups with waiting sessions
+    (`reschedule.wgs_sql`) reads `session_waiting_ordinary` too. Each examines as many rows of `hub.session` with three
     leftovers as with one (the plan's rows, not the rows returned), and every leftover still waits after them. The job
     reads at most `LEFTOVERS_PER_PASS` of them per pass (here 2: `child_retry.LEFTOVER_SQL` returns 2 of 3 and its
     plan examines 2 entries of `session_waiting_first`), oldest first, and ends them `stopped` with
@@ -2327,7 +2389,13 @@ def test_a_first_child_waits_only_while_its_task_is_below_the_setting_and_the_co
     now = ops.hub.clock()
     with ops.hub.pool.connection() as connection:
         remote.listing(cast(Any, _Counted(connection, sent)), UUID(ops.device.id), now)
-    params = (remote.INSTRUCT, remote.LIST_MAX, remote.INSTRUCT, remote.LIST_MAX, ops.device.id, now - remote.RECENT)
+    params = {
+        "instruct": remote.INSTRUCT,
+        "max": remote.LIST_MAX,
+        "since": now - remote.RECENT,
+        "until": remote.UNTIL,
+        "device": ops.device.id,
+    }
     _indexes, read = _examined(ops, sent[0][0], params)
     # the sessions of the parent's device and their children - here two parents with two waiting children each and the
     # main session of the task below its bound - each at most once as a child and once as a parent, whatever join the

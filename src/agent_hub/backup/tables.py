@@ -333,6 +333,7 @@ RULES: tuple[TableRule, ...] = (
     # the pull requests of the core repositories the hub reads itself (ADR-1137 section 4): the repository first, its
     # branches, pull requests, checks, review comments, changes and task links after it (foreign keys)
     TableRule("core_repo", ORG_ROWS),
+    TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
@@ -513,6 +514,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
     TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # the open mark of a model credential write that left tasks for after its answer (ADR-2431, migration
+    # 20261224160512_model_retry_due): a restored open mark is continued by the job scheduler.reschedule
+    TableRule("model_retry_due", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
     # the binding of a login request to its record (migration 20261224005232_request_binding), with its request;
@@ -706,6 +710,8 @@ RULES: tuple[TableRule, ...] = (
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
+    # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2)
+    TableRule("pr_link_pull", WG_ROWS),
     # the merge state of a link and the conflict notice that waits for a session (ADR-608): after their link
     TableRule("pr_link_watch", WG_ROWS),
     TableRule("pr_link_notice", WG_ROWS),
