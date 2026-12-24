@@ -249,7 +249,7 @@ _PENDING_FURTHER = (
     " AND further_kind = %s"
 )
 """The pending items of further subscriptions of one program towards an owner (`start_transfer`'s bound), by the partial
-index `subscription_transfer_item_further_kind_pending` (the migration `20261224162500_transfer_item_program`), no join:
+index `subscription_transfer_item_further_kind_pending` (the migration `20261224204425_transfer_item_program`), no join:
 an item is marked `further` with its program (`further_kind`) when it is inserted, and a deleted record ends its pending
 items (the trigger `credential_ends_transfer_items`), so every row read counts, and a start keeps their number within
 `MAX_ITEMS`. A pending item of a primary record of `PROGRAM_KINDS` is no further subscription and is not read; the store

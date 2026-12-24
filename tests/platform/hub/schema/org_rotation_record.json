@@ -18,7 +18,7 @@
   "notes": {
     "columns": [
       "the records of a rotation of an organization's credential key uploaded in parts, sealed as credential stores them",
-      "(ADR-1882, migration 20261224203900_org_rotation_record)"
+      "(ADR-1882, migration 20261224204426_org_rotation_record)"
     ],
     "primary_key": [
       "one row per writer, rotation and record: a record given twice in a rotation is refused"

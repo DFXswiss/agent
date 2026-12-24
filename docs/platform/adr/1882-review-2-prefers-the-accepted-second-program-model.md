@@ -451,7 +451,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    - `credential_primary_check`: a record of this kind that is not primary belongs to an organization; a person keeps one login of it, the primary one.
 2. It writes no stored record: the organization's existing record keeps its ID, its bytes, its version and its primary mark, so it needs no new login, and the orders of running sessions, which name its ID, stay valid.
 3. The trigger function `subscription_transfer_item_further` marks a transfer item of a further record of either program; an item of a primary record stays unmarked.
-   The migration `20261224162500_transfer_item_program` keeps the program beside the mark, so the bound of a start counts one program (point 1 of "Design").
+   The migration `20261224204425_transfer_item_program` keeps the program beside the mark, so the bound of a start counts one program (point 1 of "Design").
    Its `EXISTS` probe stays one probe of the primary key of `hub.credential` per inserted item, with a filter that names one more kind.
 4. The migration creates no further record.
    The previous hub code runs on this schema unchanged: every reader that chooses a record reads the primary one only.
@@ -568,7 +568,7 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    It answers an admin's client, a `program.login` for a new record before anybody signs in, a login that ends after the limit was reached, and a transfer.
 3. **The transfer.**
    A start counts what the new owner holds of the program it moves and the pending items of that program (`orgowned._PENDING_FURTHER`); an item is judged again at its write.
-   The migration `20261224162500_transfer_item_program` adds `subscription_transfer_item.further_kind`, which the trigger `subscription_transfer_item_further` sets with the mark, and the partial index that starts with the target and the program.
+   The migration `20261224204425_transfer_item_program` adds `subscription_transfer_item.further_kind`, which the trigger `subscription_transfer_item_further` sets with the mark, and the partial index that starts with the target and the program.
    The previous hub code runs on this schema unchanged.
 4. **What relied on one limit over both programs.**
    - A rotation of the organization's key carries every record: 400 further subscriptions, 20 company GitHub records, the primary record of the second program and the KAS login, 422 in all.
@@ -582,7 +582,7 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    One request that checks 422 signatures and writes 422 records took up to 117.9 ms ([M73](../hub-call-inventory/M73.md)).
    So the client of an admin uploads the records sealed under the next epoch in parts of at most 100 (`POST /v1/orgs/{org}/credentials/rotations/{id}/records`, `orgowned.put_rotation_records`), and one request then switches the key (`.../finish`, `orgowned.finish_rotation`).
    - Every step passes the gate of the rotation in one request: an active admin, judged again under the organization's lock, the next epoch, and no session while the organization holds its KAS login.
-   - A part checks each signature, and that each record is the next version of one the organization holds, and stores it in `org_rotation_record` (migration `20261224203900_org_rotation_record`).
+   - A part checks each signature, and that each record is the next version of one the organization holds, and stores it in `org_rotation_record` (migration `20261224204426_org_rotation_record`).
      The key and the stored records stay as they are.
    - The end writes the epoch, its wraps and every record in one transaction, the records by one statement from the table.
      The upload must hold exactly the organization's records with their next versions, from the same author and under the signing key the author has now.

@@ -10,7 +10,7 @@ The primary record of the second program is not counted, and a person's limit is
 - `api/org-credentials-rotate.request.json`: `records` keeps its 222 (`maxItems`); more are `size_exceeded` with the new reason `rotation_in_parts` of `common.json`.
 - `api/org-subscriptions.response.json`: `addresses` names up to 401 subscriptions (`maxItems`, 201 before).
   `subscriptions`, `records` (200 each) and `program_records` (202) list one program each and stay.
-- `subscription_transfer_item.further_kind` (hub migration `20261224162500_transfer_item_program`) is no part of an answer, and neither is `org_rotation_record` (`20261224203900_org_rotation_record`), the table of the uploaded records.
+- `subscription_transfer_item.further_kind` (hub migration `20261224204425_transfer_item_program`) is no part of an answer, and neither is `org_rotation_record` (`20261224204426_org_rotation_record`), the table of the uploaded records.
 
 Roll-out: the hub first, then the agent tool and the web client; the switch `org_program_subscriptions` goes on in `stg` and `prd` only after both.
 It also waits until the runs with 422 records show every single request within 100 ms (ADR-1882, "Built: a limit per program").

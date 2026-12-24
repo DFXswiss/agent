@@ -1,4 +1,4 @@
--- 20261224203900_org_rotation_record: the records of a rotation of an organization's credential key uploaded in parts (ADR-1882, ADR-1892)
+-- 20261224204426_org_rotation_record: the records of a rotation of an organization's credential key uploaded in parts (ADR-1882, ADR-1892)
 --
 -- An organization with more than 222 records uploads them sealed again under the next epoch in parts
 -- (`agent_hub.subscriptions.orgowned.put_rotation_records`), so no request checks hundreds of signatures (ADR-1191).

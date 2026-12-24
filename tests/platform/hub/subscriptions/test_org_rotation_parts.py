@@ -152,13 +152,11 @@ def test_a_part_is_judged_as_a_record_of_a_rotation(desk: Any) -> None:
         ([record, record], 409, "version_conflict"),  # twice in one part
         ([_again(studio, second), foreign], 409, "version_conflict"),  # one the organization does not hold
         ([_again(studio, record_id, 3)], 409, "version_conflict"),  # not its next version
-        ([forged], 400, "signature_invalid"),
-        ([_again(studio, record_id, epoch=3)], 409, "epoch_stale"),
-        ([_again(studio, record_id, by=studio.scene.writer)], 400, None),
+        ([forged], 401, "signature_invalid"),
+        ([_again(studio, record_id, epoch=3)], 400, "epoch_stale"),
+        ([_again(studio, record_id, by=studio.scene.writer)], 401, "signature_invalid"),  # another author
     ):
-        answer = _upload(studio, rotation, records)
-        assert answer.status_code == code, answer.text
-        assert error is None or answer.json()["error"] == error
+        _refused(_upload(studio, rotation, records), code, error)
         assert _uploaded(studio) == 0
     wrong = _upload(studio, rotation, [_again(studio, record_id, epoch=3)], 3)
     assert (wrong.status_code, wrong.json()["detail"]) == (409, {"expected": 2})
