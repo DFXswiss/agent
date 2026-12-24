@@ -351,9 +351,9 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
     `runplace.ACCEPTED`), and no CI check is handed (ADR-631 addendum);
     `without` leaves one task's move out (the task that is being placed). Its statements are those of develop for its
     callers (the work-start moves, the capacity move, the balance, ADR-1191); `booked_many` gives the same sum for
-    several devices at once (`tests/platform/hub/capacity/test_run_placement.py` keeps both equal), and the placed run
-    and the child placement read that one (`agent_hub.operations.placement.with_room` adds the sum to its child's
-    size)."""
+    several devices at once (`tests/platform/hub/capacity/test_run_placement.py` keeps both equal), and the placed run,
+    the child placement (`agent_hub.operations.placement.with_room` adds the sum to its child's size) and a work start
+    beside an open grant (`agent_hub.capacity.starts._beside`) read that one."""
     tasks = connection.execute(
         "SELECT s.task_id FROM hub.session s WHERE s.release_target = %s AND s.release_requested_at IS NOT NULL"
         " AND s.release_closed_at IS NULL UNION ALL SELECT s.task_id FROM hub.session s WHERE s.device_id = %s"

@@ -649,6 +649,31 @@ def test_an_image_build_is_not_placed_beside_a_start_granted_since_the_last_hear
     assert placing.row(later)[2] == first.id
 
 
+@pytest.mark.parametrize(("over_mib", "placed"), [(0, 1), (1, 0)], ids=["room_for_both", "one_mib_short"])
+def test_an_image_build_is_placed_beside_an_open_grant_where_the_room_holds_both(
+    placing: Placing, over_mib: int, placed: int
+) -> None:
+    """ML-15 beside ADR-1774 section 1 point 3: a build device reports its measured disk and its free RAM, so it may
+    hold several starts at once (`starts.several`, `starts._offering`) and an open grant on it keeps a build off only by
+    its RAM. The grant leaves exactly the build VM's RAM free (`room.has_room` with `room.booked_many`): the build is
+    placed beside it; one MiB more and it is not. The other device refused the build a moment ago, so only the device
+    with the grant can take it."""
+    first, second = placing.devices
+    need = vm_size.memory_mib(4, "M6", CAPACITY["vm_memory_budget_mib"])
+    _task, session = placing.desk.started()
+    now = placing.hub.clock()
+    granted = HOST_FREE - need + over_mib
+    placing.world.rows(GRANT, session, first.id, f"{1:016x}", granted, now, now + timedelta(minutes=2), now, first.id)
+    build_id = _row(placing, store.WAITING, cpus=4)
+    placing.world.rows(REFUSAL, second.id, placing.hub.clock(), build_id)
+    assert placing.place() == placed
+    if placed:
+        assert placing.row(build_id)[2] == first.id
+        assert placing.world.rows("SELECT memory_mib FROM hub.vm_image_build WHERE id = %s", build_id) == [(need,)]
+    else:
+        assert placing.row(build_id)[0] == "waiting"
+
+
 def _figures(placing: Placing, free_mib: int) -> dict[str, Any]:
     """The capacity of a heartbeat that measures `free_mib` free in the container and no growth at the hub's clock
     (DISK-MEASURED.md), with the time of the measurement (`diskroom.MEASURED_AT`)."""

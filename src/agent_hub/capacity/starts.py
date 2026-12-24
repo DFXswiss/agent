@@ -59,7 +59,7 @@ knows - it reports its measured disk (`disk.CONTAINER_FREE`, DISK-MEASURED.md) a
 `several` - holds several open grants at once, each within its room: a further start there needs its disk to fit now
 with every grant counted (`disk.judge` with the reservations of `diskroom.RESERVED_SQL`, which hold every grant made
 since the device measured, read after the placement lock) and its reported RAM to cover it and everything booked there
-(`room.booked_mib`: the open grants, the moves to it and the children placed there; with the switch `central_images` on
+(`room.booked_many`: the open grants, the moves to it and the children placed there; with the switch `central_images` on
 also the RAM of the live image builds placed there that its report does not show yet, `Reserved.image_memory_mib`), by
 the RAM test of every other device's room (`room.covers`, which `room.has_room` applies). The placement lock
 serializes the judgements, so the second of two starts judged at once reads the first one's grant and never takes the
@@ -800,17 +800,19 @@ def _beside(
     """Whether the caller's own device takes this start beside the grants open there now (module docstring, "Several
     grants per device"): always without an open grant - its runner's physical check decides, as before -, and beside
     one only where the disk fits now with every grant counted (`local`, judged with the reservations) and the reported
-    RAM covers the start, everything booked there (`room.booked_mib`, which holds the open grants) and the RAM of the
+    RAM covers the start, everything booked there (`room.booked_many`, which holds the open grants) and the RAM of the
     live image builds placed there that the report does not show yet (`reserved`, the caller's reservations this
     judgement read after the placement lock), by the RAM test of every other device (`room.covers`, `room.has_room`).
     A device that may not hold several grants never comes here with one open (`_offering`). Its statements only on a
-    device that may hold several: one probe, and the bookings only when a grant is open; the reservations are those
-    the disk was judged with, read no second time."""
+    device that may hold several: one probe, and only when a grant is open the bookings in a fixed number of
+    statements however many moves book the device (`room.booked_many`: the moves, their tasks' needs in one batch, the
+    open grants, the unstarted children; `room.booked_mib` reads each moving task's need on its own, ADR-1191); the
+    reservations are those the disk was judged with, read no second time."""
     if not several(capacity) or db.execute(OPEN_GRANT_SQL, (device, now)).fetchone() is None:
         return True
     if local != disk.FITS:
         return False  # the ready agent pool's disk is given back for one start at a time (`GRANT_YIELD`)
-    return room.covers(capacity, reserved, need, room.booked_mib(db, device, now))
+    return room.covers(capacity, reserved, need, room.booked_many(db, [device], now)[device])
 
 
 LIVE = ("working", "idle", "prompt_delivering", "resuming")
