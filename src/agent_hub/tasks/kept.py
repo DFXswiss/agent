@@ -322,6 +322,14 @@ rows of `mine=1` they name by value (`m`): the owner in the set and the person i
 _PAIR_LOW, _PAIR_HIGH = "00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
 
+_BY_READ = {
+    "task_count_by": "c.dim, c.value, c.state, c.status, c.urgency, c.category, c.reason, c.tasks",
+    "task_count_by_closed": "c.dim, c.value, c.slot, c.state, c.status, c.urgency, c.tasks",
+}
+"""The columns of the kept rows per person and topic a part reads from `_mine_rows`, named (a part never depends on
+the position of a column, `tests/platform/migrations/test_positions.py`)."""
+
+
 def _mine_rows(table: str, more: str) -> str:
     """The rows of `table` that `mine=1` reads, as the source `c` of a part: the rows of the owners and persons in the
     set (`m`), read per pair of dimension and value along the table's key (an `OR` over the dimensions read every row
@@ -332,9 +340,10 @@ def _mine_rows(table: str, more: str) -> str:
     tasks of the workgroups actually store, never every pair of two members of the set - a caller with 1,000 agents
     named about a million of them, and one such statement took 20,271.8 ms (Review 2 of #2239 at b4948d6, finding 3).
     So the read is linear in the set and the rows it finds, as the rows of the owners and persons are."""
+    columns = _BY_READ[table]
     return (
-        f"FROM (SELECT c.* FROM hub.{table} c WHERE c.wg_id = ANY(%(wgs)s) AND (c.dim, c.value) IN"
-        f" (SELECT dim, v FROM m){more} AND c.tasks > 0 UNION ALL SELECT c.* FROM s o JOIN hub.{table} c"
+        f"FROM (SELECT {columns} FROM hub.{table} c WHERE c.wg_id = ANY(%(wgs)s) AND (c.dim, c.value) IN"
+        f" (SELECT dim, v FROM m){more} AND c.tasks > 0 UNION ALL SELECT {columns} FROM s o JOIN hub.{table} c"
         f" ON c.wg_id = ANY(%(wgs)s) AND c.dim = 'pair' AND c.value BETWEEN o.v || '/{_PAIR_LOW}'"
         f" AND o.v || '/{_PAIR_HIGH}' WHERE split_part(c.value, '/', 1) = o.v"
         f" AND split_part(c.value, '/', 2) IN (SELECT v FROM s){more} AND c.tasks > 0) c"
