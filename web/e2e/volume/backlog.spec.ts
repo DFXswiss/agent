@@ -1,9 +1,12 @@
-// Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the backlog of a topic (work management, WM-21) with the data
-// set's tasks of the first topic on the topic's default board, which has no sprints: the backlog, a view of the topic
-// shell (`topic-views.ts`) that shows the first ten tasks not yet begun, and the full list of the backlog proper, every
-// task by rank in pages of 50. The full list of a sprint is the same list of another part (`BacklogPartScreen.tsx`); the
-// default board has no sprint, so its page is measured with a sprint the board does not hold, which the hub refuses
-// (`400` at `/sprint`) and the page shows as its failed read.
+// Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the backlog of a topic (work management, WM-21) in its fullest
+// state, which the volume user writes once per project before the views are measured (`seedFullestBacklog` of
+// `helpers/work.ts`: a topic of its own with a stored Scrum board holding the hub's twenty open sprints, six tasks in
+// the active sprint and eleven in the backlog proper). The backlog shows its first sprint, one further sprint through
+// its choice and the first three tasks of a sprint; the full list of the active sprint reads its every task. The full
+// list of the backlog proper is measured with the data set's tasks of the first topic on its default board, every task
+// not yet begun by rank in pages of 50.
+import { PageUser } from '../helpers/user.ts';
+import { type FullestBacklog, seedFullestBacklog } from '../helpers/work.ts';
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
@@ -15,15 +18,20 @@ export const COVERS = [
   'list:topic.backlog.sprint',
 ];
 
-/** A sprint ID no board holds (a UUIDv7 of the year 2020). */
-const NO_SPRINT = '01700000-0000-7000-8000-000000000000';
+let fullest: FullestBacklog | null = null;
+
+test.beforeAll(async ({ volumeUser: volume }) => {
+  test.setTimeout(600_000);
+  await volume.open('/settings');
+  const user = await PageUser.open(volume.page, volume.recoveryCode);
+  fullest = await seedFullestBacklog(user, volume.data.org);
+});
 
 test('route:/o/:org/topics/:topic/backlog', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/topics/:topic/backlog',
-    path: orgPath(volume.data, `/topics/${volume.data.topic}/backlog`),
-    ready: (page) =>
-      page.locator('[data-testid="backlog.body"][data-read="true"] [data-testid="backlog.part"]').first(),
+    path: orgPath(volume.data, `/topics/${fullest!.topic}/backlog`),
+    ready: (page) => page.locator('[data-testid="backlog.body"][data-read="true"] [data-testid="backlog.further"]'),
     primary: (page) => page.getByTestId('backlog.part').first(),
   });
 });
@@ -46,12 +54,8 @@ test('route:/o/:org/topics/:topic/backlog/tasks', async ({ volume }, info) => {
 test('route:/o/:org/topics/:topic/backlog/sprints/:sprint', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/topics/:topic/backlog/sprints/:sprint',
-    path: orgPath(volume.data, `/topics/${volume.data.topic}/backlog/sprints/${NO_SPRINT}`),
-    ready: (page) =>
-      page
-        .getByTestId('backlog.page.failed')
-        .first()
-        .or(page.locator('[data-testid="backlog.page.empty"][data-state="ready"]')),
+    path: orgPath(volume.data, `/topics/${fullest!.topic}/backlog/sprints/${fullest!.active}`),
+    ready: (page) => page.getByTestId('backlog.page.rows').getByTestId('backlog.page.item').first(),
     primary: (page) => page.getByTestId('backlog.page.back'),
     also: ['list:topic.backlog.sprint'],
   });

@@ -326,15 +326,25 @@ export interface BacklogSeed extends WorkSeed {
   readonly unnamed: string;
   /** The tasks captured into the backlog proper beyond its first ten. */
   readonly more: readonly string[];
+  /** With `fullest`: the two tasks captured into the active sprint beyond the hub's first five, and the further planned
+   *  sprints without a name, so the board holds the hub's twenty open sprints; else empty. */
+  readonly fuller: readonly string[];
+  readonly further: readonly string[];
 }
 
 /**
  * The data of the backlog and the sprints (ADR-906 sections 4 and 10; WM-21): the data of the shared parts, the stored
  * Scrum board "Sprints" of the topic in story points, its active sprint "Checkout sprint" with a goal, the story and
  * the bug, its planned sprints "Fraud checks" with the research task and a third one without a name, and eleven more
- * tasks in the backlog proper, so it holds more than the page shows.
+ * tasks in the backlog proper, so it holds more than the page shows. With `fullest` the fullest backlog the page can
+ * show (calm page C2): two more tasks in the active sprint (six, more than the hub's first five) and seventeen more
+ * planned sprints without a name, the hub's twenty open sprints of a board.
  */
-export async function seedBacklog(user: PageUser, org: string): Promise<BacklogSeed> {
+export async function seedBacklog(
+  user: PageUser,
+  org: string,
+  { fullest = false }: { readonly fullest?: boolean } = {},
+): Promise<BacklogSeed> {
   const seed = await seedWork(user, org);
   const today = new Date().toISOString().slice(0, 10);
   const board = uuid7();
@@ -379,7 +389,69 @@ export async function seedBacklog(user: PageUser, org: string): Promise<BacklogS
     if (at % 3 === 1) await putFields(user, task, { points: at });
     more.push(task);
   }
-  return { ...seed, today, board, active, planned, unnamed, more };
+  const fuller: string[] = [];
+  const further: string[] = [];
+  if (fullest) {
+    for (const title of ['Card tokens', 'Payout report']) {
+      const task = await captureTask(user, org, seed.wg, { title }, { topic_id: seed.topic });
+      await putFields(user, task, { sprint_id: active, points: 2 });
+      fuller.push(task);
+    }
+    while (further.length < 17) further.push(await sprint(null));
+  }
+  return { ...seed, today, board, active, planned, unnamed, more, fuller, further };
+}
+
+/** What `seedFullestBacklog` wrote. */
+export interface FullestBacklog {
+  readonly topic: string;
+  readonly board: string;
+  readonly active: string;
+}
+
+/**
+ * The fullest backlog the page can show (calm page C2; WM-21) in an organization of its own data, for the volume gate:
+ * a topic "Sprint planning" of its own (key prefix SPR), its stored Scrum board in story points with the hub's twenty open sprints (the
+ * first one active, the others planned, without names), six tasks of the default workgroup in the active sprint (more
+ * than the hub's first five) and eleven in the backlog proper (more than its first ten).
+ */
+export async function seedFullestBacklog(user: PageUser, org: string): Promise<FullestBacklog> {
+  const log = await user.log(org);
+  const wg = log.state.defaultWg;
+  const topic = uuid7();
+  await writeOrgEvent(user, org, 'topic.profile', topic, { name: 'Sprint planning' });
+  await writeOrgEvent(user, org, 'topic.key', topic, { key: 'SPR', former_keys: [] });
+  await user.request('POST', `/v1/orgs/${org}/topics/${topic}/keys/start`, {});
+  const board = uuid7();
+  await user.request('PUT', `/v1/orgs/${org}/boards/${board}`, {
+    expected_version: 0,
+    topic_id: topic,
+    mode: 'scrum',
+    swimlane: 'none',
+    estimate_unit: 'points',
+    columns: [
+      { column_id: uuid7(), statuses: ['todo'] },
+      { column_id: uuid7(), statuses: ['inProgress'] },
+      { column_id: uuid7(), statuses: ['completed'] },
+    ],
+  });
+  const sprints: string[] = [];
+  while (sprints.length < 20) {
+    const id = uuid7();
+    await user.request('PUT', `/v1/orgs/${org}/sprints/${id}`, { board_id: board });
+    sprints.push(id);
+  }
+  const active = sprints[0]!;
+  const today = new Date().toISOString().slice(0, 10);
+  await user.request('POST', `/v1/orgs/${org}/sprints/${active}/start`, {
+    start_date: today,
+    end_date: addDays(today, 13),
+  });
+  for (let at = 1; at <= 17; at += 1) {
+    const task = await captureTask(user, org, wg, { title: `Planned task ${at}` }, { topic_id: topic });
+    await putFields(user, task, at <= 6 ? { sprint_id: active, points: at } : { points: at });
+  }
+  return { topic, board, active };
 }
 
 /** What `seedTaskPage` added to `seedWork`. */

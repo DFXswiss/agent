@@ -2,11 +2,14 @@
 // which runs with every feature on (`scripts/hub_test_server.py`), on the desktop and both phones, with the data of
 // `helpers/work.ts` (`seedBacklog`: the Scrum board "Sprints" in story points with the active sprint "Checkout sprint",
 // the planned sprint "Fraud checks", a planned sprint without a name, and more tasks in the backlog than it shows):
-// - the backlog as a calm page: the sprints by name, state, days, the hub's figures and goal, the active and the first
-//   planned one open, the backlog proper with its first ten tasks and "Show all", and its full list;
+// - the backlog as a calm page: the sprints by name, state, days, the hub's figures and goal, the active one open (else
+//   the first planned one) and the further ones one at a time through their choice, the backlog proper with its first
+//   ten tasks and "Show all", and the full lists of the backlog and of a sprint;
+// - the fullest backlog the page can show (`seedBacklog` fullest: six tasks in the active sprint, the hub's twenty open
+//   sprints): calm on every device;
 // - a task planned by its menu: the pending mark at its drop place until the hub answers, then the hub's parts; a full
 //   sprint at its old place with the refusal in words;
-// - the acts on a sprint: "Create sprint", "Complete sprint" into the backlog, "Start sprint";
+// - the acts on a sprint: "Create sprint", "Complete sprint" into the backlog, "Start sprint", "Archive";
 // - the board's sprint choice and sprint health, the sprint and points of a task on its page and in "Create";
 // - with the switch off none of it is a page or a read.
 //
@@ -56,12 +59,16 @@ async function checks(page: Page): Promise<void> {
   );
 }
 
-async function setUp(page: Page, baseURL: string): Promise<BacklogSeed> {
+async function setUp(page: Page, baseURL: string, fullest = false): Promise<BacklogSeed> {
   await addAuthenticator(page);
   const ada = await onboard(page, { origin: baseURL });
   const user = await PageUser.open(page, ada.recoveryCode);
-  return seedBacklog(user, ada.org);
+  return seedBacklog(user, ada.org, { fullest });
 }
+
+/** The texts of the choice of the further sprints. */
+const further = (page: Page): Promise<string[]> =>
+  page.getByTestId('backlog.further.choice').locator('option').allTextContents();
 
 /** A part of the backlog: a sprint by its ID, or the backlog proper. */
 const part = (page: Page, id: string): Locator => page.locator(`[data-testid="backlog.part"][data-part="${id}"]`);
@@ -122,12 +129,12 @@ test('the backlog: its sprints and the backlog proper, and the full list of the 
   await expect(active.getByTestId('backlog.sprint.toggle')).toHaveAttribute('aria-expanded', 'true');
   await expect(item(page, seed.bug)).toBeVisible();
   await expect(item(page, seed.bug).getByTestId('backlog.task.points')).toHaveText('3 story points');
+  // the further sprints one at a time through their choice, the first of them shown closed
+  expect(await further(page)).toEqual(['Fraud checks (Planned)', 'Sprint 3 (Planned)']);
   const planned = part(page, seed.planned);
   await expect(planned.getByTestId('backlog.sprint.name')).toHaveText('Fraud checks');
   await expect(planned.getByTestId('backlog.sprint.toggle')).toHaveAttribute('aria-expanded', 'false');
-  const unnamed = part(page, seed.unnamed);
-  await expect(unnamed.getByTestId('backlog.sprint.name')).toHaveText('Sprint 3');
-  await expect(unnamed.getByTestId('backlog.sprint.toggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(part(page, seed.unnamed)).toHaveCount(0);
   // the backlog proper: its first ten of eleven, and "Show all"
   const backlog = part(page, 'backlog');
   await expect(backlog.getByTestId('backlog.task')).toHaveCount(10);
@@ -149,8 +156,38 @@ test('the backlog: its sprints and the backlog proper, and the full list of the 
   await expect(page.getByTestId('backlog.page')).not.toContainText('backlog.');
   await checks(page);
   expect(await calmCheck(page, info, 'route:/o/:org/topics/:topic/backlog/sprints/:sprint')).toEqual([]);
+  await picture(page, info, '12-sprint-all');
   await page.getByTestId('backlog.page.back').click();
   await expect(page.getByTestId('backlog.body')).toHaveAttribute('data-read', 'true');
+});
+
+test('the fullest backlog the page can show stays calm: one further sprint at a time, three tasks of a sprint', async ({
+  page,
+  baseURL,
+}, info) => {
+  const seed = await setUp(page, baseURL!, true);
+  await openBacklog(page, seed);
+  // the hub's twenty open sprints: the active one and one further one, never twenty headings
+  await expect(page.getByTestId('backlog.part')).toHaveCount(3);
+  expect(await further(page)).toHaveLength(19);
+  await expect(page.getByTestId('backlog.further')).toContainText('Further sprints (19)');
+  await expect(page.getByTestId('backlog.create.full')).toBeVisible();
+  // six tasks in the active sprint, the hub's first five answered, three shown and "Show all"
+  const active = part(page, seed.active);
+  await expect(active.getByTestId('backlog.task')).toHaveCount(3);
+  await expect(active.getByTestId('backlog.part.all')).toHaveText('Show all 6');
+  await expect(part(page, 'backlog').getByTestId('backlog.task')).toHaveCount(10);
+  await checks(page);
+  expect(await calmCheck(page, info, 'route:/o/:org/topics/:topic/backlog')).toEqual([]);
+  await picture(page, info, '13-backlog-fullest');
+  // a further sprint chosen: it shows open instead of the first further one
+  await page.getByTestId('backlog.further.choice').selectOption(seed.further.at(-1)!);
+  await expect(part(page, seed.further.at(-1)!).getByTestId('backlog.sprint.toggle')).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await expect(part(page, seed.planned)).toHaveCount(0);
+  await expect(page.getByTestId('backlog.part')).toHaveCount(3);
 });
 
 test('a task planned by its menu waits for the hub, then shows its answer; a full sprint at the old place in words', async ({
@@ -215,7 +252,7 @@ test('the acts on a sprint: create, complete into the backlog and start, each sa
   await picture(page, info, '05-create');
   await create.getByTestId('backlog.create.dialog.save').click();
   await expect(page.getByTestId('backlog.done')).toHaveText('Release sprint was created.');
-  await expect(page.getByTestId('backlog.sprint.name').filter({ hasText: 'Release sprint' })).toHaveCount(1);
+  await expect.poll(() => further(page)).toContain('Release sprint (Planned)');
   // "Complete sprint" of the active sprint: its open tasks to the backlog
   await part(page, seed.active).getByTestId('backlog.sprint.complete').click();
   const complete = page.getByTestId('backlog.complete.dialog');
@@ -226,15 +263,27 @@ test('the acts on a sprint: create, complete into the backlog and start, each sa
   await expect(page.getByTestId('backlog.done')).toContainText('Checkout sprint was completed');
   await expect(part(page, seed.active)).toHaveCount(0);
   await expect(part(page, 'backlog').locator(`[data-task="${seed.bug}"]`)).toHaveCount(1);
+  await checks(page);
+  await picture(page, info, '07-completed', page.getByTestId('backlog.done'));
   // "Start sprint" of "Fraud checks", two weeks from today as proposed
   await part(page, seed.planned).getByTestId('backlog.sprint.start').click();
   const start = page.getByTestId('backlog.start.dialog');
   await expect(start.getByTestId('backlog.start.first')).toHaveValue(seed.today);
   await checks(page);
-  await picture(page, info, '07-start');
+  await picture(page, info, '08-start');
   await start.getByTestId('backlog.start.dialog.save').click();
   await expect(page.getByTestId('backlog.done')).toHaveText('Fraud checks was started.');
   await expect(part(page, seed.planned)).toHaveAttribute('data-state', 'active');
+  // "Archive" of the sprint without a name, chosen among the further sprints: its tasks would go to the backlog
+  await page.getByTestId('backlog.further.choice').selectOption(seed.unnamed);
+  await part(page, seed.unnamed).getByTestId('backlog.sprint.archive').click();
+  const archive = page.getByTestId('backlog.archive.dialog');
+  await expect(archive).toContainText('Nothing is deleted.');
+  await checks(page);
+  await picture(page, info, '14-archive');
+  await archive.getByTestId('backlog.archive.dialog.save').click();
+  await expect(page.getByTestId('backlog.done')).toHaveText('Sprint 3 was archived: 0 tasks to the backlog.');
+  await expect(part(page, seed.unnamed)).toHaveCount(0);
 });
 
 test("the board's sprint choice and health, and the sprint and points of a task on its page and in Create", async ({
@@ -251,7 +300,7 @@ test("the board's sprint choice and health, and the sprint and points of a task 
   await expect(page.getByTestId('board.backlog')).toBeVisible();
   await checks(page);
   expect(await calmCheck(page, info, 'route:/o/:org/topics/:topic/board')).toEqual([]);
-  await picture(page, info, '08-board-sprint', health);
+  await picture(page, info, '09-board-sprint', health);
   // a planned sprint chosen: the address keeps it, the health is that sprint's
   await page.getByTestId('board.sprint.choice').selectOption(seed.planned);
   await expect(page).toHaveURL(new RegExp(`sprint=${seed.planned}`));
@@ -265,7 +314,7 @@ test("the board's sprint choice and health, and the sprint and points of a task 
   await field.getByTestId('task.sprint.input').selectOption(seed.active);
   await field.getByTestId('task.sprint.points.input').fill('8');
   await checks(page);
-  await picture(page, info, '09-task-sprint', field);
+  await picture(page, info, '10-task-sprint', field);
   await field.getByTestId('task.sprint.save').click();
   await expect(field.getByTestId('task.sprint.value')).toContainText('Checkout sprint');
   await expect(field.getByTestId('task.sprint.points')).toContainText('8');
@@ -279,5 +328,5 @@ test("the board's sprint choice and health, and the sprint and points of a task 
   await form.getByTestId('tickets.capture.sprint').selectOption(seed.active);
   await form.getByTestId('tickets.capture.points').fill('5');
   await checks(page);
-  await picture(page, info, '10-capture-plan', form.getByTestId('tickets.capture.points'));
+  await picture(page, info, '11-capture-plan', form.getByTestId('tickets.capture.points'));
 });
