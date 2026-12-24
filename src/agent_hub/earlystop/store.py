@@ -176,9 +176,7 @@ class Report:
 _CASE_COLUMNS = (
     "f.id, f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.cause, f.turn_at, f.at, f.turn_seq, f.device_id"
 )
-_IS_DECIDED = (
-    "EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = f.id AND d.event IN ('final', 'ordered'))"
-)
+_IS_DECIDED = "EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = f.id AND d.event IN ('final', 'ordered'))"
 """Whether the case `f` is decided, by the unique index `early_stop_event_decided`."""
 _UNDECIDED = (
     f"SELECT {_CASE_COLUMNS}, {_IS_DECIDED} FROM (SELECT * FROM hub.early_stop_event c WHERE c.event = 'found'"
