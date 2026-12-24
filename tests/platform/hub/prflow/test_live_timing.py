@@ -7,7 +7,9 @@ facts of their heads and `LINKS` task links each; `OLD` live intents recorded be
 pending read must not walk them), `RUN` of the window that already ran and `PENDING` that did not, all on the heads of
 the pull requests; every intent that ran has its claim and its outcome in `hub.core_pull_intent_run`. Measured, every
 call and never an average: the pending read (its plan uses the index `core_pull_intent_recorded`), the claim check
-`live._RAN`, a claim and an outcome (`live._RUN`), the view the revalidation reads (`store.read_pull`), what was
+`live._RAN`, a claim and an outcome (`live._RUN`), the pending read of `prflow.dispatch` (`dispatch._PENDING`, on the
+partial index `core_pull_intent_start`) and its read of the trusted light workflows (`dispatch._TRUSTED`),
+the view the revalidation reads (`store.read_pull`), what was
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
 switch `records_decide`) and the workgroup of the merge handoff
 (`handoff._WORKGROUP`).
@@ -25,7 +27,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.prflow import facts, handoff, live, store
+from agent_hub.prflow import dispatch, facts, handoff, live, store
 from agent_hub.prflow.plan import WRITES
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -103,6 +105,13 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
         assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
 
 
+def _trusted(writer: psycopg.Connection[Any], repo: UUID) -> object:
+    """`dispatch._TRUSTED` of the head of the seeded pull request 1, which has facts."""
+    found = writer.execute(dispatch._TRUSTED, ("merge_policy", "light_workflows", repo, 1, "0" * 39 + "1")).fetchone()
+    assert found is not None
+    return found
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
@@ -153,6 +162,25 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     # the same statement with the review columns, read while the switch `records_decide` is on
     assert writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone() is not None
     _each_call("facts with records", lambda: writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone())
+
+    # the pending read of `prflow.dispatch` (the starts the hub carries out while the records decide): its page is found
+    # on the partial index `core_pull_intent_start` alone, beside every other live intent of the window
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, 1 + n %% %s, lpad(to_hex(1 + n %% %s), 40, '0'), 'ci_dispatch',"
+        " encode(sha256(('s' || n)::bytea), 'hex'), 'live', '{\"records\": \"true\", \"cycle\": \"0\"}',"
+        " CASE WHEN n <= %s THEN %s::timestamptz ELSE %s::timestamptz END"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, PULLS, PULLS, RUN, now - timedelta(days=3), now - timedelta(minutes=10), RUN + PENDING),
+    )
+    quiet(migrated_db, "hub.core_pull_intent")
+    starts = (start, start, UUID(int=0), dispatch.LIMIT)
+    assert len(writer.execute(dispatch._PENDING, starts).fetchall()) == dispatch.LIMIT
+    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + dispatch._PENDING, starts).fetchall())
+    assert "core_pull_intent_start" in plan
+    _each_call("dispatch pending read", lambda: writer.execute(dispatch._PENDING, starts).fetchall())
+    # the trusted light workflows of the head of the pull request 1, by the primary key of `hub.core_pull_facts`
+    _each_call("dispatch trusted light workflows", lambda: _trusted(writer, repo))
 
     # the links name tasks of no workgroup here: the read walks every link of the pull request, its worst case
     links = writer.execute(

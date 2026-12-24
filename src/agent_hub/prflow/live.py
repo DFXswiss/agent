@@ -8,7 +8,10 @@ mode `live` within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_ru
 intents got an outcome, at most `PAGES` pages, so intents deferred for want of an assessment (step 1) never starve
 newer ones. An intent recorded in the mode `shadow` is never carried out: the shadow job records `live` only while
 `hub_pr_live` is on and the pull request's own organization has a writer (`jobs.sweep`, `OrgWriters.writer_of`), so a
-head planned before keeps its shadow record and is written from its next change.
+head planned before keeps its shadow record and is written from its next change. The one exception is the start of the
+light checks while the review records decide (`plan.hub_starts`): it is always recorded `live`, and the job
+`prflow.dispatch` carries it out through this module's claim (`_one`) without `hub_pr_live`, so it runs at most once
+whichever of the two jobs claims it first.
 
 Which repositories the hub may write to is the decision of each organization, never of this module (the owner's
 clarification of 2026-12-19): the hub writes only through the writer its start registered for the intent's own
@@ -289,8 +292,9 @@ def _held(run: Mapping[str, Any]) -> bool:
 
 class GitHubWriter:
     """The writer over the agent's App installation (module docstring). `light` names the light workflow files of
-    each repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr`, as the CI gate
-    of ADR-902 dispatches them, and the only runs a re-run starts again; a repository it does not name refuses both
+    each repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr` (and `base`
+    where the workflow takes it, `_inputs`), as the CI gate of ADR-902 dispatches them, and the only runs a re-run
+    starts again; a repository it does not name refuses both
     (`no_light_workflows`). An approval (`ci_approve`) first reads the pull request: it must be open at exactly the
     write's head and branch (`head_moved`) and base (`base_moved`), name its fork (`no_head_repo`), and be the only
     open pull request of that fork's branch (`head_shared`); then it approves every initial `pull_request` run GitHub
@@ -525,8 +529,17 @@ class GitHubWriter:
 
     def _dispatch(self, write: Write) -> None:
         files = self._files(write)
-        body: dict[str, Any] = {"ref": write.head_ref, "inputs": {"head": write.head_sha, "pr": str(write.number)}}
-        self._each((f"/repos/{write.repo}/actions/workflows/{name}/dispatches", body) for name in files)
+        self._each((f"/repos/{write.repo}/actions/workflows/{name}/dispatches", _inputs(write, name)) for name in files)
+
+
+def _inputs(write: Write, name: str) -> dict[str, Any]:
+    """The dispatch of the light workflow `name` for `write`: on the head branch with the inputs `head` and `pr`, and
+    `base` - the base the reader's row names at the revalidation (`Write.base`) - where the workflow takes it as its
+    repository's gate passes it (`light.takes_base`: DFXswiss/app's `pr.yml` otherwise runs its whole suite)."""
+    inputs = {"head": write.head_sha, "pr": str(write.number)}
+    if write.base and light.takes_base(write.repo, name):
+        inputs["base"] = write.base
+    return {"ref": write.head_ref, "inputs": inputs}
 
 
 def _allowed(connection: Any, pull: store.Pull, kind: str, assessor: Assessor) -> bool | None:

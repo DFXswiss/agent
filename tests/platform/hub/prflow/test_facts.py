@@ -504,26 +504,88 @@ def test_with_records_the_passes_plan_the_light_checks_again_by_themselves(owner
     (`ask`, `ci_lost`), then nothing more for the head and its cycle. A head reviewed only by a comment gets none."""
     comment_only, record_only = _record_only(owner)
     _facts_set(owner, [comment_only.repo_id, record_only.repo_id], {"checks": "pending", "light_missing": True})
-    known = {pull.full_name.lower(): Chain.of(["develop", "main"]) for pull in (comment_only, record_only)}
+    planned, start = _planner(owner, (comment_only, record_only))
+    wait = plan.CI_WAIT_SECONDS
+    # the starts are marked and `live` (`plan.hub_starts`), and `prflow.dispatch` claims each when it runs it
+    assert planned(record_only, 0, records=True) == [("ci_dispatch", None, "live", "true")]
+    _claim_all(owner, record_only, start)
+    assert planned(record_only, wait - 1, records=True) == []  # the start is waited for
+    assert planned(record_only, wait, records=True) == [("ci_recover", None, "live", "true")]
+    _claim_all(owner, record_only, start + timedelta(seconds=wait))
+    assert planned(record_only, 2 * wait, records=True) == [("ask", "ci_lost", "shadow", None)]
+    assert planned(record_only, 3 * wait, records=True) == []  # bounded: once per head and cycle
+    assert planned(comment_only, 0, records=True) == []
+
+
+def test_a_start_the_hub_never_ran_is_recovered_and_asked_about_after_the_live_window(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """Limit 3 of the order of #2441: a marked start `prflow.dispatch` holds (no provider, another organization, the
+    scope unknown) is never claimed; once `store.LIVE_WINDOW` ends it counts as carried out at its record, so the
+    planner recovers it once and then asks a person (`ask`, `ci_lost`): held within bounds, never silent."""
+    _comment_only, record_only = _record_only(owner)
+    _facts_set(owner, [record_only.repo_id], {"checks": "pending", "light_missing": True})
+    planned, _start = _planner(owner, (record_only,))
+    window = int(store.LIVE_WINDOW.total_seconds())
+    assert planned(record_only, 0, records=True) == [("ci_dispatch", None, "live", "true")]
+    assert planned(record_only, window - 1, records=True) == []  # held: the job may still run it
+    assert planned(record_only, window + 1, records=True) == [("ci_recover", None, "live", "true")]
+    assert planned(record_only, 2 * window + 2, records=True) == [("ask", "ci_lost", "shadow", None)]
+
+
+def test_a_head_planned_in_the_shadow_before_the_switch_gets_its_start_after_it(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """Limit 2 of the order of #2441: a head whose start the passes recorded in the shadow before `records_decide` -
+    a record nothing carried out - gets the marked start after the switch on the next pass, without a new push, since
+    the start before the switch never stands for one after it (`store.read_done` with `records`); off again, the
+    passes plan as before and ignore the marked start."""
+    _comment_only, record_only = _record_only(owner)
+    _facts_set(owner, [record_only.repo_id], {"checks": "pending", "light_missing": True})
+    planned, _start = _planner(owner, (record_only,))
+    assert planned(record_only, 0, records=False) == [("ci_dispatch", None, "shadow", None)]
+    assert planned(record_only, 60, records=False) == []  # off: the shadow record stands for the start
+    assert planned(record_only, 120, records=True) == [("ci_dispatch", None, "live", "true")]
+    assert planned(record_only, 180, records=True) == []  # once
+    # off again: the shadow start of before is the one that counts, and its recovery follows its time as before
+    assert planned(record_only, plan.CI_WAIT_SECONDS, records=False) == [("ci_recover", None, "shadow", None)]
+
+
+def _planner(owner: psycopg.Connection[Any], pulls: tuple[store.Pull, ...]) -> tuple[Any, Any]:
+    """A pass of the shadow job over one pull request at `waited` seconds after the start, with the switch
+    `records_decide` as given (`jobs.sweep`: the assessor with the review columns and `records`), which answers the
+    starts, recoveries and questions it recorded then, as (kind, reason, mode, mark); and the start."""
+    known = {pull.full_name.lower(): Chain.of(["develop", "main"]) for pull in pulls}
     start = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
 
-    def planned(pull: store.Pull, waited: int) -> list[tuple[str, str | None]]:
+    def planned(pull: store.Pull, waited: int, *, records: bool) -> list[tuple[str, str | None, str, str | None]]:
         now = start + timedelta(seconds=waited)
-        jobs.decide(owner, pull.repo_id, 7, now=now, known=known, budget=10, assessor=facts.FactsAssessor(records=True))
+        assessor = facts.FactsAssessor(records=True)
+        jobs.decide(owner, pull.repo_id, 7, now=now, known=known, budget=10, assessor=assessor, records=records)
         rows = owner.execute(
-            "SELECT kind, detail->>'reason' FROM hub.core_pull_intent WHERE repo_id = %s"
+            "SELECT kind, detail->>'reason', mode, detail->>'records' FROM hub.core_pull_intent WHERE repo_id = %s"
             " AND kind IN ('ci_dispatch', 'ci_recover', 'ask') AND recorded_at = %s ORDER BY kind",
             (pull.repo_id, now),
         )
-        return [(str(row[0]), row[1]) for row in rows]
+        return [(str(row[0]), row[1], str(row[2]), row[3]) for row in rows]
 
-    wait = plan.CI_WAIT_SECONDS
-    assert planned(record_only, 0) == [("ci_dispatch", None)]
-    assert planned(record_only, wait - 1) == []  # the start is waited for
-    assert planned(record_only, wait) == [("ci_recover", None)]
-    assert planned(record_only, 2 * wait) == [("ask", "ci_lost")]
-    assert planned(record_only, 3 * wait) == []  # bounded: once per head and cycle
-    assert planned(comment_only, 0) == []
+    return planned, start
+
+
+def _claim_all(owner: psycopg.Connection[Any], pull: store.Pull, at: Any) -> None:
+    """The claim `prflow.dispatch` records at `at` for every `live` intent of the pull request it has not run
+    (`live._claim`)."""
+    rows = owner.execute(
+        "SELECT org_id, key FROM hub.core_pull_intent i WHERE repo_id = %s AND mode = 'live' AND NOT EXISTS"
+        " (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)",
+        (pull.repo_id,),
+    ).fetchall()
+    for org, key in rows:
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+            " VALUES (%s, %s, %s, 'claimed', %s)",
+            (uuid7(), org, key, at),
+        )
 
 
 def test_ready_follows_the_switch(owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> None:
