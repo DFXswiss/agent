@@ -86,6 +86,10 @@ MESSAGES = {
         " request #{number} is in {repo} itself: the merge commit would go to a fork of {login} and never reach the"
         " pull request."
     ),
+    "merge_here": (
+        "The GitHub account {login} may only read {repo} (its rights there: {rights}), and the merge commit {commit}"
+        " was made in {repo} itself: its push would go to a fork of {login} and never reach the pull request."
+    ),
     "lookup_failed": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), so the platform writes through"
         " its fork, and the search for that fork failed (GitHub's answer to {request}: {status}). Next step: request"

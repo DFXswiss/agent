@@ -6907,6 +6907,7 @@ GitHub signs its commits, ADR-681 section 4) and may write the repository itself
 the identities that human (the task owner, whoever instructs) may use (own records,
 company records of the task's organization, the operator's account for members of its organization).
 A `github.commit` with `merge: true` and the `github.push` of that merge commit act, right after their own parameter, with the identity the session's `github.merge_base` was made with, while that human may still use it (ADR-078, addendum of 2026-12-24).
+Without that preparation, the push of a merge commit made in the repository itself takes an identity that signs and writes the repository when the resolved one may only read it, or is `repo_read_only`; it never goes to a fork.
 An explicit
 choice (parameter, session, task) the human may not use is `identity_forbidden` (not held); one whose record is gone or
 does not open is `github_not_connected` and held below; without any usable identity the operation is held for the

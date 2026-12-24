@@ -15,8 +15,10 @@ from typing import Any
 
 import pytest
 
-from agent_runner.github import commit, identity, merge_prep
+from agent_runner.github import commit, identity, merge_base, merge_prep
+from agent_runner.operations import records, results
 from agent_runner.orgs.db import session as store_session
+from agent_runner.queries import device_api
 
 from ..credentials.identity_kit import choose, deliver, identity_body
 from ..credentials.kit import ALICE
@@ -200,9 +202,17 @@ def test_an_account_chosen_for_the_task_is_never_replaced_and_the_refusal_names_
         assert refused(op) == "merge_outdated"
         assert f"committed already as {sha}" in message(op)
         assert "push that commit with github.push" in message(op)
-        pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "feature", "commit_sha": sha})
+        push = {"repo": REPO, "branch": "feature", "commit_sha": sha}
+        op = await r.run(sid, "github.push", {**push, "github_identity": reader})
+        assert refused(op) == "repo_read_only"
+        assert f"the merge commit {sha} was made in {REPO} itself" in message(op)
+        assert message(op).endswith(identity.USE_WRITER.format(identity=company, login=BOT))
+        pushed = await r.run(sid, "github.push", push)
         ok(pushed, "github.push")
         assert (acted(pushed), refs(github, REPO)[BRANCH]) == (company, sha)
+        op = await r.run(sid, "github.commit", MERGE)  # pushed already: the next step is a new preparation
+        assert refused(op) == "merge_outdated"
+        assert f"committed already as {sha}. Next step: call github.merge_base" in message(op)
 
     run10(store_dsn, github, tmp_path, body, token=READER)
 
@@ -222,6 +232,100 @@ def test_without_an_account_that_may_write_the_repository_nothing_is_prepared(
         assert message(op).endswith(identity.NO_WRITER)
         assert not root_of(r, sid).exists()
         assert writes(github) == []
+
+    run10(store_dsn, github, tmp_path, body, token=READER)
+
+
+@pytest.mark.parametrize("case", ["preparation gone", "another session", "another device"])
+def test_the_push_of_a_merge_commit_reaches_the_pull_request_without_its_preparation(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """The session lost the preparation after the commit (a checkout, a move to another device), or another session of
+    the task pushes: the merge commit made in the repository goes to the pull request's branch there, never to the own
+    account's fork. On another device the commit's result is the attested one of the device that made it."""
+    github = start_github(world=forked_world())
+    moved_on(github)
+    stale = refs(github, FORK)[BRANCH]
+
+    async def body(r: R10) -> None:
+        kit, company, sid = await started(r)
+        ok(await r.run(sid, "github.merge_base", PREPARE), "github.merge_base")
+        (root_of(r, sid) / APP_FILE).write_text("x = 4\n")
+        made = await r.run(sid, "github.commit", MERGE)
+        result = ok(made, "github.commit")
+        sha = result["commit_sha"]
+        if case == "another session":
+            sid = await r.ok.session(2, depth=1)
+            await deliver(kit.env.pool, ALICE, 2, task_id=TASK, session_id=sid)
+            await choose(kit.env.pool, enabled=[(company, WG)], session_id=sid, task_id=TASK)
+        else:
+            async with kit.env.pool.connection() as conn:
+                await conn.execute("DELETE FROM runner.merge_prep WHERE session_id = %s", (sid,))
+        if case == "another device":  # this device has no row of the commit, only the attested result
+
+            async def unknown(*_args: Any) -> None:
+                return None
+
+            async def registered(*_args: Any) -> list[Any]:
+                return []
+
+            async def attested(*_args: Any, **_kwargs: Any) -> list[tuple[str, dict[str, Any]]]:
+                return [("github.commit", {**result, "commit_sha": "a" * 40}), ("github.commit", dict(result))]
+
+            monkeypatch.setattr(records, "commit_result", unknown)
+            monkeypatch.setattr(device_api, "succeeded_operations", registered)
+            monkeypatch.setattr(results, "_attested_results", attested)
+        pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "feature", "commit_sha": sha})
+        assert "fork" not in ok(pushed, "github.push")
+        assert acted(pushed) == company
+        assert (refs(github, REPO)[BRANCH], refs(github, FORK)[BRANCH]) == (sha, stale)
+
+    run10(store_dsn, github, tmp_path, body, token=READER)
+
+
+def test_a_writer_that_lost_its_right_meanwhile_is_refused(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The identity taken in place of the reader may not write either when the check runs again (its right ended since
+    it was read): `repo_read_only` with what a person can grant, no third attempt."""
+    github = start_github(world=forked_world())
+    moved_on(github)
+    asked: list[str] = []
+
+    async def reads_only(*_args: Any) -> None:
+        asked.append(identity.current().identity_id)
+        raise identity.WriterNeeded("It may only read.")
+
+    async def body(r: R10) -> None:
+        _kit, company, sid = await started(r)
+        monkeypatch.setattr(merge_base, "_writes_here", reads_only)
+        op = await r.run(sid, "github.merge_base", PREPARE)
+        assert refused(op) == "repo_read_only"
+        assert message(op) == "It may only read." + identity.NO_WRITER
+        assert len(asked) == 2
+        assert asked[1] == company != asked[0]
+        assert not root_of(r, sid).exists()
+
+    run10(store_dsn, github, tmp_path, body, token=READER)
+
+
+def test_a_preparation_whose_identity_the_hub_refuses_now_is_not_committed_in_the_fork(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The record of the preparation's identity is no longer cached and the hub refuses it: the order goes on with the
+    own account, whose fork is not at the prepared head."""
+    github = start_github(world=forked_world())
+    moved_on(github)
+
+    async def body(r: R10) -> None:
+        kit, company, sid = await started(r)
+        assert acted(await r.run(sid, "github.merge_base", PREPARE)) == company
+        async with kit.env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.github_identity_cache WHERE id = %s", (company,))
+        kit.hub.refusals[company] = (403, {"error": "forbidden"})
+        op = await r.run(sid, "github.commit", MERGE)
+        assert refused(op) == "merge_outdated"
+        assert f"in {FORK}, where this commit goes" in message(op)
 
     run10(store_dsn, github, tmp_path, body, token=READER)
 

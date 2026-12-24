@@ -338,7 +338,7 @@ Decisions:
 
 `github.merge_base` reads the head of the pull request where it is, while a commit and its push go where the acting identity writes: for an identity that may only read the repository that is its fork (HOT-33).
 For a pull request whose head is a branch of the repository itself, such an identity prepared the merge at the head in the repository and committed against the branch of the same name in its fork, so every merge commit was refused `merge_outdated`.
-Section 3 therefore changes in two points:
+Section 3 therefore changes in three points:
 
 1. `github.merge_base` of such a pull request needs an identity that writes the repository itself.
    When the resolved identity is H's own primary one or the operator's account and may only read the repository, the runner takes the identity of the FIX-03 step above that writes the repository itself.
@@ -346,6 +346,10 @@ Section 3 therefore changes in two points:
    Without such an identity it is `repo_read_only` too, and the message names what a person can grant.
 2. `github.commit` with `merge: true` and the `github.push` of that merge commit act with the identity the session's preparation was made with, right after their own parameter `github_identity` and before the session's and the task's choice and the defaults, while H may still use it and it opens; otherwise the order of section 3 goes on.
    The preparation is that of a `github.merge_base` whose identity was chosen by the same rules, so no identity acts here that H could not have named.
+3. The `github.push` of a merge commit that was made in the repository itself never goes to a fork.
+   The session may have no preparation of that commit: it moved to another device or checked out again after the commit, or another session of the task made it.
+   When the resolved identity may then only read the repository, the push takes the identity that writes it, or is refused `repo_read_only`, by the rules of point 1.
+   Where the commit was made is read from the signed result of its `github.commit`, on whichever device it ran.
 
 A pull request whose head is on the task's own branch of the identity's fork is prepared, committed and pushed in the fork as before.
 
