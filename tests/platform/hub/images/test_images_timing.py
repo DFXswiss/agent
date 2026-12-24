@@ -341,9 +341,13 @@ class Scene:
 
     def calls(self) -> dict[str, list[float]]:
         """Every call of the module docstring, by its name."""
+        bench, ok = self.bench, self.ok
         for kind in limits.PER_MINUTE:  # the routes are measured, not the rate limits of one client
             limits.PER_MINUTE[kind] = 10_000_000
-        bench, ok = self.bench, self.ok
+        # a raised limit fills a bucket that exists only with the time that passes (`RateLimiter._bucket`), and the
+        # bench's executor was certified through the root client: one second refills every bucket far beyond the calls
+        # below, well within the executor's verification (`store.FRESH_S`) and the heartbeats' window (30 s)
+        bench.hub.clock.advance(1)
         device, executor = bench.device.id, bench.executor.id
         measured: dict[str, list[float]] = {}
         self.reads(measured)
