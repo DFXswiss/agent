@@ -639,6 +639,13 @@ def scope_for(config: Any) -> Scope | None:
     return _Process.scope
 
 
+def process_scope() -> Scope | None:
+    """The scope this process made for its installation (`scope_for`), from memory only and without a configuration;
+    None before the hub's start or the reader made it. A request path that may not wait reads it here (check H3e
+    outside the core repositories, `agent_hub.records.outside_ready.kept`)."""
+    return _Process.scope
+
+
 def scope_of(context: Any) -> Scope | None:
     """`scope_for` of the context's configuration."""
     return scope_for(context.config)

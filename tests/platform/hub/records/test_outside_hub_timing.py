@@ -4,7 +4,8 @@ volume (the owner's rule for every Agent API endpoint and every statement, ADR-1
 (`agent_hub.http.timing`), from the client's call to its answer, and for the jobs' statements from the call to its rows.
 
 Volume: `PULLS` rows of `hub.pull_record_pull` of the organization, each read by the hub (`facts`, `read_at`), every
-`DUE_EVERY`-th not read for a while, every `PENDING_EVERY`-th with a Ready that waits for the writer, and two review
+`DUE_EVERY`-th not read for a while, every `UNREACHED_EVERY`-th found outside the installation's reach
+(`outside_read.UNREACHED`), every `PENDING_EVERY`-th with a Ready that waits for the writer, and two review
 records each; the measured pull request with a clean Review 1 and Review 2 record of its head.
 
 Measured, `ROUNDS` times each: a session's Ready of the measured pull request (`POST /v1/device/operations`, check H3e
@@ -50,7 +51,7 @@ from tests.platform.hub.operations.test_readying_register import EveryOrg
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
 from tests.platform.hub.quiet import quiet
 
-PULLS, DUE_EVERY, PENDING_EVERY = 20_000, 10, 50
+PULLS, DUE_EVERY, PENDING_EVERY, UNREACHED_EVERY = 20_000, 10, 50, 7
 ROUNDS = 20
 BOUND_MS = 100.0
 REPO = "example-org/measured"
@@ -70,7 +71,8 @@ INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, tas
   updated_at, state, facts, read_at, ready_head, ready_operation, ready_at)
 SELECT {V7}, %(org)s, %(wg)s, 'example-org/repo-' || (n %% 50), n, lpad(to_hex(n), 40, '0'), %(task)s,
   %(now)s - interval '1 day', %(now)s - interval '1 day', %(now)s - interval '1 day',
-  CASE WHEN n %% 3 = 0 THEN 'merged' ELSE 'open' END, %(facts)s,
+  CASE WHEN n %% 3 = 0 THEN 'merged' ELSE 'open' END,
+  CASE WHEN n %% {UNREACHED_EVERY} = 0 THEN '{{"unreached": true}}'::jsonb ELSE %(facts)s END,
   %(now)s - CASE WHEN n %% {DUE_EVERY} = 0 THEN interval '10 minutes' ELSE interval '10 seconds' END,
   CASE WHEN n %% {PENDING_EVERY} = 0 THEN lpad(to_hex(n), 40, '0') END,
   CASE WHEN n %% {PENDING_EVERY} = 0 THEN gen_random_uuid() END,
@@ -117,6 +119,23 @@ def fresh_budget() -> Iterator[None]:
 @pytest.fixture
 def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
     return Ops(checkpoints.outbox, fleet)
+
+
+class _Reach:
+    """The installation's scope of this process (`outside_ready.SCOPE`): it acts for the desk's organization and
+    reaches every repository."""
+
+    def __init__(self, org: Any) -> None:
+        self.org_id = org
+
+    def reaches(self, _repo: str) -> bool:
+        return True
+
+
+@pytest.fixture(autouse=True)
+def reach(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    found = _Reach(ops.desk.org)
+    monkeypatch.setattr(outside_ready, "SCOPE", [lambda: found])
 
 
 def _timed[T](call: Callable[[], T]) -> tuple[T, float]:

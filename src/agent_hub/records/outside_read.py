@@ -3,7 +3,8 @@ hub acts outside the core repositories"; migration `20261224101011_pull_record_p
 `pull_records_outside_hub`, which acts only while `pull_records` and `pull_records_all_repositories` are on too
 (`acting`).
 
-The reader `pulls.read` calls `read_due` at the end of each of its passes, on its own event loop and rate guard, as it
+The reader `pulls.read` calls `read_due` at the end of each of its passes, on its event loop and with its client sharing
+the reader's one rate guard of the installation (`agent_hub.pulls.reader.Reader._outside`), as it
 builds the facts of auto-merge (`agent_hub.pulls.reader`); no device and no request reads GitHub for it (KONZEPT E-88,
 E-93). A pass reads at most `PER_PASS` rows of `hub.pull_record_pull` of the organization whose installation the hub
 reads with (`github_access.Scope.org_id`) that are open or not read yet (or got a new head after the last read) and
@@ -18,8 +19,9 @@ sets `lifecycle.auto_ready` (null when it does not read), a person's draft hold 
 newest `EVENTS_MAX` draft events; a timeline with more does not read), the head branch when it is one of the
 repository itself (null for a fork's) and the paths of the trusted file's `lifecycle.light_workflows` (at most
 `LIGHT_MAX`), which the hub's start of the light checks dispatches (`agent_hub.records.outside_light`). A repository
-outside the installation, one the organization lists, a refusal of GitHub other than a rate limit and an answer
-without the pull request write the row's read time with no facts, so such a row never holds the others up. A rate
+outside the installation or one the organization lists writes the row's read time with the facts `UNREACHED`, which end
+its due state until a new head is registered; a refusal of GitHub other than a rate limit and an answer without the
+pull request write the read time with no facts, so such a row never holds the others up. A rate
 limit ends the pass as the reader's own reads do (`GitHubAppError` with `throttled` or `rate_limited`), and the row
 stays due.
 
@@ -70,12 +72,16 @@ QUERY = (
 """The one read of a pull request outside the core repositories (module docstring); `rateLimit` as every query of the
 reader asks it (ADR-1137 section 3). Only a person's (`User`) draft event can hold, so the ID of no other actor is
 asked."""
+UNREACHED: dict[str, Any] = {"unreached": True}
+"""The facts of a row whose repository the installation does not reach or the organization lists: its due state ends
+(`DUE`) until a new head is registered, so such a row is not read again every `READ_SECONDS`."""
 DUE: LiteralString = (
     "SELECT id, repo, number FROM hub.pull_record_pull WHERE org_id = %s"
-    " AND (state IS NULL OR state = 'open' OR head_at > read_at) AND (read_at IS NULL OR read_at < %s)"
-    " ORDER BY read_at NULLS FIRST, id LIMIT %s"
+    " AND (head_at > read_at OR ((state IS NULL OR state = 'open') AND (facts IS NULL OR NOT facts ? 'unreached')))"
+    " AND (read_at IS NULL OR read_at < %s) ORDER BY read_at NULLS FIRST, id LIMIT %s"
 )
-"""The rows due for a read of one organization, the oldest read first (one range of `pull_record_pull_due`)."""
+"""The rows due for a read of one organization, the oldest read first (one range of `pull_record_pull_due`): open or
+not read yet and not `UNREACHED`, or with a head newer than the last read."""
 WRITE: LiteralString = (
     "UPDATE hub.pull_record_pull SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
     " updated_at = CASE WHEN state IS DISTINCT FROM COALESCE(%(state)s, state) OR facts IS DISTINCT FROM %(facts)s"
@@ -122,12 +128,17 @@ def _get(value: object, key: str) -> Any:
 
 
 def _checks(pull: Mapping[str, Any], head: str) -> str:
-    """The state of the checks of exactly `head` (`statusCheckRollup` of the newest commit); `none` without any."""
+    """The state of the checks of exactly `head` (`statusCheckRollup` of the newest commit): `none` when GitHub names
+    no rollup there - no check run and no status at the head, which is never green (`outside_ready`, `no_checks`) -
+    and `unknown` when the newest commit is not the head or the state is out of form."""
     nodes = _get(pull.get("commits"), "nodes")
     commit = _get(nodes[-1], "commit") if isinstance(nodes, list) and nodes else None
     if _get(commit, "oid") != head:
+        return "unknown"
+    rollup = _get(commit, "statusCheckRollup")
+    if rollup is None:
         return "none"
-    return _CHECKS.get(str(_get(_get(commit, "statusCheckRollup"), "state")), "none")
+    return _CHECKS.get(str(_get(rollup, "state")), "unknown")
 
 
 def _lifecycle(guard: object) -> Mapping[str, Any] | None:
@@ -213,10 +224,10 @@ def _light(lifecycle: Mapping[str, Any] | None) -> list[str]:
 
 
 async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | None, dict[str, Any] | None]:
-    """The state and facts of one row (module docstring); (None, None) for a repository the hub does not read here or a
-    refusal other than a rate limit, which ends the pass (`HOLDING`)."""
+    """The state and facts of one row (module docstring); (None, `UNREACHED`) for a repository the hub does not read
+    here, (None, None) for a refusal other than a rate limit, which ends the pass (`HOLDING`)."""
     if not scope.reaches(repo) or scope.lists(scope.org_id, repo):
-        return None, None
+        return None, UNREACHED
     owner, _, name = repo.partition("/")
     variables = {"owner": owner, "name": name, "number": number, "guardPath": f"HEAD:{GUARD_FILE}"}
     try:

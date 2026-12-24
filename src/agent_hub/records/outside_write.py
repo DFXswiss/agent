@@ -9,11 +9,11 @@ hub's Ready of the core repositories:
 
 1. In a first transaction the row is held by its primary key without waiting (`outside_ready.HELD`, `SKIP LOCKED`: a
    row another process holds is left to it) and revalidated: still the Ready the pass read (its operation) without an
-   outcome. A Ready older than `store.LIVE_WINDOW` is `expired`; one of a repository the organization lists now is
-   `stale`. While the organization's writer is not available (`live.WRITER`, registered by the hub's start,
-   `prflow.ready_writer`) it waits. The hub's newest read and the records are asked again (`outside_ready.reason`, for
-   the account the session acted as): a read that is not fresh or does not read waits for the reader's next one, any
-   other refusal is `stale`. Then it is claimed (`claimed`) with the node ID of that read.
+   outcome. A Ready older than `store.LIVE_WINDOW` is `expired`; one of a repository the organization lists now, or one
+   the installation no longer reaches (`outside_ready.reached`, from memory), is `stale`. While the organization's
+   writer is not available (`live.WRITER`, registered by the hub's start, `prflow.ready_writer`) it waits. The hub's
+   newest read and the records are asked again (`outside_ready.reason`, for the account the session acted as): a read
+   that is not fresh or does not read waits for the reader's next one, any other refusal is `stale`. Then it is claimed (`claimed`) with the node ID of that read.
 2. Outside every transaction the organization's writer marks it ready (`live.Write` of kind `ready`), so no call holds a
    row or a lock a request waits for (ADR-1191 section 3). GitHub's answer names the head it marked: when that is
    another head than the decided one, a push came between the read and the write, and the writer puts the pull request
@@ -57,8 +57,8 @@ def _decided(connection: Any, row: outside_ready.Kept, now: datetime, writer: li
     """Step 1 of the module docstring for a held row: `EXPIRED`, `STALE`, `DEFERRED` or `CLAIMED`."""
     if row.ready_at is None or row.ready_at <= now - store.LIVE_WINDOW:
         return EXPIRED
-    if outside.listed(connection, row.org_id, row.repo) is not None:
-        return STALE  # listed since: the core repositories' path decides it
+    if not outside_ready.reached(row.org_id, row.repo) or outside.listed(connection, row.org_id, row.repo) is not None:
+        return STALE  # out of the installation's reach, or listed since: the core repositories' path decides it
     if writer.writer_of(row.org_id) is None:
         return DEFERRED
     head, task = str(row.ready_head), row.task_id

@@ -11,7 +11,10 @@ repositories"; contracts/changes/PULL-RECORDS-OUTSIDE-HUB.md), check H3e through
   account the operation acts as hold nothing), `review1_missing`, `review2_defects`, `review2_missing`,
   `merge_blockers`, `checks_not_green`, `conflict`, `mergeability_unknown`, and `hub_writer_unavailable` without a
   writer for the organization; a refusal stays one on a repetition (`replayed`);
-- a pull request without a row and one of a repository listed for the overview stay `not_coordinated`;
+- a pull request without a row and one of a repository listed for the overview stay `not_coordinated`, as does one
+  whose organization is not the installation's or whose repository it does not reach (#2549), and the writer drops
+  such a Ready `stale`; the read marks such a row `UNREACHED`, which is due again only with a new head;
+- a head without any check is `no_checks`, never green (#2549);
 - with `pull_records_outside_hub` or `pull_records_all_repositories` off the answer is `not_coordinated` exactly as
   before, also for a pull request with a row and a fresh read, and the row is not marked."""
 
@@ -77,6 +80,15 @@ def writer(monkeypatch: pytest.MonkeyPatch) -> EveryOrg:
 @pytest.fixture
 def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
     return Ops(checkpoints.outbox, fleet)
+
+
+@pytest.fixture(autouse=True)
+def reach(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The installation's scope of this process (`outside_ready.SCOPE`): it acts for the desk's organization and
+    reaches `REPO`; a test replaces `reach[0]`."""
+    found: list[Any] = [Installation(ops.desk.org)]
+    monkeypatch.setattr(outside_ready, "SCOPE", [lambda: found[0]])
+    return found
 
 
 def target(*, head: str = HEAD) -> dict[str, Any]:
@@ -164,7 +176,8 @@ def test_the_draft_events_of_the_account_the_operation_acts_as_hold_nothing(ops:
         ({**CLEAN, "ready_hold": None}, "facts_unavailable"),
         ({**CLEAN, "checks": "pending"}, "checks_not_green"),
         ({**CLEAN, "checks": "failure"}, "checks_not_green"),
-        ({**CLEAN, "checks": "none"}, "checks_not_green"),
+        ({**CLEAN, "checks": "none"}, "no_checks"),
+        ({**CLEAN, "checks": "unknown"}, "checks_not_green"),
         ({**CLEAN, "mergeable": "unknown"}, "mergeability_unknown"),
         ({**CLEAN, "mergeable": "conflict"}, "conflict"),
     ],
@@ -333,6 +346,32 @@ class Installation:
         return False
 
 
+class Elsewhere(Installation):
+    """An installation that reaches no repository."""
+
+    def reaches(self, repo: str) -> bool:
+        return False
+
+
+@pytest.mark.parametrize("scope", ["none", "other-org", "unreached"])
+def test_a_row_outside_the_installations_reach_stays_not_coordinated(ops: Ops, reach: list[Any], scope: str) -> None:
+    _task, session = kept(ops)
+    read(ops)
+    reach[0] = {"none": None, "other-org": Installation(UUID(int=7)), "unreached": Elsewhere(ops.desk.org)}[scope]
+    request = ops.request(session, TYPE, ready_target=target())
+    assert ops.register(request).json() == refusal("not_coordinated")
+    assert marks(ops) == [(None, None, None, False)]
+    assert intents(ops) == []
+
+
+def test_the_writer_drops_a_ready_outside_the_installations_reach(ops: Ops, reach: list[Any]) -> None:
+    accepted(ops)
+    reach[0] = Elsewhere(ops.desk.org)
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"stale": 1}
+    assert lifecycle.written == []
+
+
 class Reader:
     """The reader's client (`GitHubApp.graphql`): answers `data` and keeps the variables of each query."""
 
@@ -374,6 +413,22 @@ def test_the_readers_pass_reads_the_row_and_a_ready_follows(ops: Ops) -> None:
     assert asked(ops, session, target())["state"] == "accepted"
     # read just now: not due again within `READ_SECONDS`
     assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 0
+
+
+def test_a_row_outside_the_installations_reach_is_no_longer_due_until_a_new_head(ops: Ops) -> None:
+    kept(ops)
+    reader, on = Reader(ANSWER), features.Switches("local", frozenset(features.FEATURES))
+    later = context(ops, on)
+    later.clock = lambda: ops.hub.clock() + timedelta(seconds=2 * outside_read.READ_SECONDS)
+    assert asyncio.run(outside_read.read_due(context(ops, on), reader, Elsewhere(ops.desk.org))) == 1
+    assert reader.asked == []
+    assert ops.desk.rows("SELECT state, facts FROM hub.pull_record_pull") == [(None, outside_read.UNREACHED)]
+    # a minute and more later it is not read again, also once the installation reaches it
+    assert asyncio.run(outside_read.read_due(later, reader, Installation(ops.desk.org))) == 0
+    # a head registered after that read makes it due again
+    ops.desk.execute("UPDATE hub.pull_record_pull SET head_at = read_at + interval '1 second'")
+    assert asyncio.run(outside_read.read_due(later, reader, Installation(ops.desk.org))) == 1
+    assert len(reader.asked) == 1
 
 
 @pytest.mark.parametrize("off", [HUB_OFF, OUTSIDE_OFF], ids=["hub-off", "outside-off"])

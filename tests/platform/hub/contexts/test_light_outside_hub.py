@@ -9,6 +9,7 @@ repositories"; `agent_hub.records.outside_light`), through the device API and th
 - it waits without an outcome for a fresh read of the head and for the provider of the row's organization, and records
   `stale`, `expired`, `no_branch`, `no_light_workflows` and GitHub's refusal without a further dispatch;
 - the read keeps the head branch of the repository itself (none for a fork's) and the trusted light workflows;
+- the reader's client of the read outside shares the reader's rate guard (`agent_hub.pulls.reader.Reader._outside`);
 - with `pull_records_outside_hub` or `pull_records_all_repositories` off nothing is marked and the job reads nothing."""
 
 from __future__ import annotations
@@ -16,11 +17,13 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+from agent_hub import features, github_access
 from agent_hub.operations import limits
+from agent_hub.pulls import reader
 from agent_hub.records import outside_light, outside_read, outside_ready
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_ready_outside_hub import (
@@ -190,6 +193,20 @@ def test_the_read_keeps_the_head_branch_of_the_repository_and_the_trusted_light_
     _state, facts = outside_read.facts_of({"repository": guarded})
     assert facts is not None
     assert facts["light_workflows"] == []
+
+
+@pytest.mark.parametrize("on", [True, False], ids=["on", "off"])
+def test_the_read_outside_shares_the_readers_rate_guard(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
+    made = SimpleNamespace(guard=object())
+    monkeypatch.setattr(github_access, "client_for", lambda _config, *, outside: made if outside else None)
+    shared = object()
+    switches = features.Switches("local", frozenset(features.FEATURES)) if on else HUB_OFF
+    found = reader.Reader(app=cast(Any, SimpleNamespace(guard=shared)))
+    try:
+        client = found._outside(SimpleNamespace(config=SimpleNamespace(features=switches)))
+    finally:
+        found.loop.close()
+    assert (cast(Any, client) is made, made.guard is shared) == (on, on)
 
 
 @pytest.mark.parametrize("switches", [HUB_OFF], ids=["hub-off"])

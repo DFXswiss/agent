@@ -29,7 +29,7 @@
   ],
   "indexes": [
     "(org_id, repo, head_sha)",
-    "(org_id, read_at NULLS FIRST, id) WHERE ((state IS NULL) OR (state = 'open'::text) OR (head_at > read_at))",
+    "(org_id, read_at NULLS FIRST, id) WHERE ((head_at > read_at) OR (((state IS NULL) OR (state = 'open'::text)) AND ((facts IS NULL) OR (NOT (facts ? 'unreached'::text)))))",
     "(ready_at, id) WHERE ((ready_head IS NOT NULL) AND (ready_outcome IS NULL))",
     "(light_at, id) WHERE ((light_head IS NOT NULL) AND (light_outcome IS NULL))"
   ],
@@ -53,7 +53,8 @@
       "outcome (light_head, light_at, light_outcome), migration 20261224111500_pull_record_pull_light"
     ],
     "indexes": [
-      "the rows the reader pass reads, of one organization, the oldest read first (pull_record_pull_due), the",
+      "the rows the reader pass reads, of one organization, the oldest read first, without the rows found outside the",
+      "installation's reach until a new head (pull_record_pull_due, made anew by 20261224111500_pull_record_pull_light), the",
       "accepted Readies that wait for the job records.outside_write (pull_record_pull_ready_due) and the starts of the",
       "light checks that wait for the job records.outside_light (pull_record_pull_light_due)"
     ],

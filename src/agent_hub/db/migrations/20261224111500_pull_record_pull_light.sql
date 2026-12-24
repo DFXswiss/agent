@@ -14,6 +14,9 @@
 --   waits.
 --
 -- One partial index keeps the job's read of one bounded range: `pull_record_pull_light_due` the starts that wait.
+-- The partial index `pull_record_pull_due` of the reader's read is made anew without the rows whose read found them
+-- outside the installation's reach (`facts` `{"unreached": true}`, `agent_hub.records.outside_read.UNREACHED`) until
+-- a new head, so such a row is no longer read every minute; the index holds no data of its own.
 -- Nothing is deleted, and the history trigger stays as it is.
 
 ALTER TABLE hub.pull_record_pull
@@ -26,3 +29,7 @@ ALTER TABLE hub.pull_record_pull
 
 CREATE INDEX pull_record_pull_light_due ON hub.pull_record_pull (light_at, id)
   WHERE light_head IS NOT NULL AND light_outcome IS NULL;
+
+DROP INDEX hub.pull_record_pull_due;
+CREATE INDEX pull_record_pull_due ON hub.pull_record_pull (org_id, read_at NULLS FIRST, id)
+  WHERE head_at > read_at OR ((state IS NULL OR state = 'open') AND (facts IS NULL OR NOT facts ? 'unreached'));
