@@ -9,7 +9,10 @@ verdict, and the hub checks and stores them (`agent_hub.operations.review_record
 
 - `field(op_type, params, enabled=...)`: `review_record` of the registration of a `review.verdict` whose parameters name
   a `record`, only towards a hub that takes it (`hub_takes`, `limits.api` `HUB_API`); empty otherwise. A hub before it
-  gets the registration it always got, and the verdict is given as before.
+  gets the registration it always got, and the verdict is given as before. The auto-merge class the review confirms
+  (`automerge_class` of `record`, one of `bugfix`, `feature_off` and `tests`) goes with the facts only towards a hub
+  of `limits.api` `HUB_CLASS` (`hub_takes_class`, the kind `review_class` of `operations.record_fields`); towards an
+  older hub the facts go without it.
 - `parse(value)` / `parse_refused(value)`: the hub's answer `review_record` - to an accepted registration
   `{accepted: true}` (the record is stored) or `{refused: <reason>}` (the verdict is accepted, but the hub stored no
   record: `not_core`, the review stays a comment; `not_kept`, the session rules say what follows), to a rejection
@@ -54,6 +57,10 @@ HUB_API = 12
 """`limits.api` of a hub that takes `review_record`."""
 HUB_VISUAL = 13
 """`limits.api` of a hub that takes `visual_record` and `visual_comment` and may answer `decides`."""
+HUB_CLASS = 14
+"""`limits.api` of a hub that takes `automerge_class` in `review_record`."""
+CLASS = "automerge_class"
+"""The key of the auto-merge class a review confirms, in `record` and in `review_record`."""
 PREFIX = "review_record="
 REASON_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
@@ -72,6 +79,11 @@ def hub_takes(desired: Mapping[str, Any] | None) -> bool:
 def hub_takes_visual(desired: Mapping[str, Any] | None) -> bool:
     """The hub takes `visual_record` and `visual_comment` in a registration (`limits.api` `HUB_VISUAL` or more)."""
     return _api(desired) >= HUB_VISUAL
+
+
+def hub_takes_class(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `automerge_class` in `review_record` (`limits.api` `HUB_CLASS` or more)."""
+    return _api(desired) >= HUB_CLASS
 
 
 def _changes(visual: Mapping[str, Any]) -> list[a38_visual.Change]:
@@ -110,11 +122,15 @@ def visual_field(op_type: str, params: Mapping[str, Any], *, enabled: bool) -> d
     }
 
 
-def field(op_type: str, params: Mapping[str, Any], *, enabled: bool, visual: bool = False) -> dict[str, Any]:
+def field(
+    op_type: str, params: Mapping[str, Any], *, enabled: bool, visual: bool = False, classes: bool = False
+) -> dict[str, Any]:
     """`review_record` of a checked `review.verdict` with `record` towards a hub that takes it (`enabled`; module
     docstring), or the facts of a visual review towards a hub that takes them (`visual`, `visual_field`); empty
     otherwise and for every other type. The facts are the checked parameters (`checks.TYPES`), carried in their order;
-    the head in lower case, as the hub keeps it."""
+    the head in lower case, as the hub keeps it. The auto-merge class the record names (`CLASS`) is carried only
+    towards a hub that takes it (`classes`, `hub_takes_class`); a record without one names none, and the hub stores
+    none."""
     found = visual_field(op_type, params, enabled=visual)
     if found:
         return found
@@ -128,17 +144,18 @@ def field(op_type: str, params: Mapping[str, Any], *, enabled: bool, visual: boo
             if name in finding:
                 item[name] = finding[name]
         findings.append(item)
-    return {
-        DATA: {
-            "repo": str(params["repo"]),
-            "number": int(params["number"]),
-            "head_sha": str(params["head_sha"]).lower(),
-            "run": int(record["run"]),
-            "passes": int(record["passes"]),
-            "models": [str(model) for model in record["models"]],
-            "findings": findings,
-        }
+    facts: dict[str, Any] = {
+        "repo": str(params["repo"]),
+        "number": int(params["number"]),
+        "head_sha": str(params["head_sha"]).lower(),
+        "run": int(record["run"]),
+        "passes": int(record["passes"]),
+        "models": [str(model) for model in record["models"]],
+        "findings": findings,
     }
+    if classes and CLASS in record:
+        facts[CLASS] = str(record[CLASS])
+    return {DATA: facts}
 
 
 REFUSED_SENTENCES: Mapping[str, str] = {

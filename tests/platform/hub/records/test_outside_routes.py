@@ -9,6 +9,7 @@ such route answers `404` as before. The storage's statements read by key or one 
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -18,6 +19,7 @@ import pytest
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.pulls import device_reviews
 from agent_hub.records import lists, outside, store
 from agent_hub.records.store import Finding, NewRecord
 from tests.platform.feature_switches import without
@@ -321,3 +323,80 @@ def test_every_statement_outside_reads_by_key_or_one_index_range(
         if query in expected:
             assert expected[query] in plan, plan
     assert "pull_record_outside_review" in plans[store.OUTSIDE_COUNTS]
+
+
+def test_the_device_reads_of_the_review_facts_outside_read_by_key_or_one_index_range(
+    desk: Desk, seed: Seed, owner: psycopg.Connection[Any]
+) -> None:
+    """ADR-1191: the statements of the device's review facts of a head outside the core list
+    (`agent_hub.pulls.device_reviews`, #2433) are each served by their index, no scan and no sort, with many rows of
+    other pull requests at the same head; `REVIEWS` may take either index of the row's head (the unique one of its
+    runs, or the range of the head's records)."""
+    pull = Outside(desk, seed)
+    pull.review(1)
+    owner.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+        " updated_at) SELECT gen_random_uuid(), %s, %s, 'example-org/other-' || n, n, %s, %s, now(), now(), now()"
+        " FROM generate_series(1, 400) AS n",
+        (pull.org, pull.wg, SHA_A, pull.task),
+    )
+    owner.execute("ANALYZE hub.pull_record_pull")
+    name = REPO.lower()
+    expected: dict[str, tuple[tuple[Any, ...], tuple[str, ...]]] = {
+        outside.LISTED: ((pull.org, name), ("core_repo_listed_name",)),
+        outside.BY_NUMBER: ((pull.org, name, 3), ("pull_record_pull_key",)),
+        outside.BY_HEAD: ((pull.org, name, SHA_A, 2), ("pull_record_pull_head",)),
+        outside.REVIEWS: ((pull.id, SHA_A), ("pull_record_outside_review", "pull_record_outside_head")),
+    }
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        for setting in ("enable_seqscan", "enable_bitmapscan"):
+            connection.execute(f"SET LOCAL {setting} = off")
+        explaining: Any = Explaining(connection)
+        for statement, (params, _indexes) in expected.items():
+            explaining.execute(statement, params)
+    plans = dict(explaining.plans)
+    for statement, (_params, indexes) in expected.items():
+        assert "Sort" not in plans[statement], plans[statement]
+        assert any(index in plans[statement] for index in indexes), plans[statement]
+
+
+def test_the_row_of_another_organization_never_decides_for_the_asking_one(
+    desk: Desk, seed: Seed, owner: psycopg.Connection[Any]
+) -> None:
+    """The device's review facts outside the core list (`agent_hub.pulls.device_reviews`, #2433) read only the rows of
+    the asking task's organization: organization A lists `REPO` for the overview only, organization B keeps a row of
+    the same pull request with a clean Review 1 record. A device of A alone keeps the comments (A lists it), a device of
+    A and B cannot tell the asking task's organization and keeps the comments as well, a device of B alone reads B's
+    row."""
+    listing, keeping = UUID(str(desk.scene.org)), UUID(uuid7())
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, coordinated) VALUES (%s, %s, %s, now(), false)",
+        (uuid7(), listing, REPO.lower()),
+    )
+    task = seed.task(str(desk.scene.wg), str(desk.scene.writer.id), session=None)
+    row = UUID(uuid7())
+    owner.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+        " updated_at) VALUES (%s, %s, %s, %s, 3, %s, %s, now(), now(), now())",
+        (row, keeping, uuid7(), REPO.lower(), SHA_A, task),
+    )
+    owner.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run,"
+        " passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, 3, 'review', %s, %s, %s, now(), 1, 1,"
+        " ARRAY['model-a'], 0, 0, 0)",
+        (uuid7(), keeping, uuid7(), row, SHA_A, uuid7(), task),
+    )
+    switches = features.Switches("local", frozenset(features.FEATURES))
+    comments = {"records": False, "reason": "not_core"}
+    for orgs, number in (((listing,), 3), ((listing,), None), ((listing, keeping), 3), ((listing, keeping), None)):
+        assert _reviews(desk, orgs, number, switches) == comments, orgs
+    found = _reviews(desk, (keeping,), 3, switches)
+    assert found["pull"] == {"number": 3, "head_sha": SHA_A}
+    assert found["review1"]["clean"] is True
+
+
+def _reviews(desk: Desk, orgs: tuple[UUID, ...], number: int | None, switches: features.Switches) -> Json:
+    """The answer of `device_reviews` for a device of the organizations `orgs`, each with a workgroup."""
+    view: Any = SimpleNamespace(orgs=tuple(SimpleNamespace(org_id=str(org), wgs=(str(org),)) for org in orgs))
+    with desk.hub.pool.connection() as connection:
+        return device_reviews.device_reviews(connection, view, None, (REPO, SHA_A, number), switches=switches)

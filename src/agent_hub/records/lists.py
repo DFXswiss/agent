@@ -75,6 +75,12 @@ MAX_PASSES: Final = 5
 """`hub.pull_record.passes`: the complete passes of a review, 1 to the limit of five complete passes."""
 MAX_LANES: Final = 8
 """`hub.pull_record.models`: one model number per lane of a review, at most this many lanes."""
+AutomergeClass = Literal["bugfix", "feature_off", "tests"]
+AUTOMERGE_CLASSES: Final = ("bugfix", "feature_off", "tests")
+"""`hub.pull_record.automerge_class`: the class of auto-merge a review record confirms, null for none (migration
+`20261224090002_pull_record_automerge_class`); the classes a pull request may declare and a review confirms with the
+line `Auto-merge class confirmed: <class>` (`agent_hub.automerge.declared.DECLARED`, which
+`tests/platform/hub/records/test_automerge_class.py` holds equal)."""
 MAX_FINDINGS: Final = 50
 """Findings of one record at most (`hub.pull_finding.position` 1 to 50)."""
 MAX_OPEN_TODOS: Final = 200
