@@ -49,8 +49,8 @@ incident on main 1d4513e: `combination_unavailable`, detail `credential`). Now, 
 decision reads it) and the workgroup's organization is private (`agent_hub.scheduler.load`, read with the workgroup's
 organization in one statement), the placement asks the same one
 rule for every candidate at once (`shared.admin_orgs_by_device`, `ON_DEVICE` in one statement; the volume bound counted
-once over the union of the devices' sets, `shared.withheld_sets`, fail closed: a union above it leaves every device with
-the private organization's own accesses). Each device then opens what the decision there may take:
+over each device's own set, every distinct set in one statement, `shared.withheld_sets`, fail closed: a device whose set
+is above it keeps the private organization's own accesses, the others keep their sets). Each device then opens what the decision there may take:
 
 - for a walk of the first program, the further subscriptions the rule releases for the private organization and for
   the organizations served on that device (one `released_in` with `private` over all of them, which holds the volume
@@ -64,8 +64,8 @@ the private organization's own accesses). Each device then opens what the decisi
 
 Whether the device opens one is judged by the same rule (`lacking`). When the rule serves no organization on any
 candidate - an owner who is no admin, a lost admin role, no candidate that acts in an admin organization - the session
-is judged as one of any organization (the first program as above, the second program not at all); with the union of the
-sets withheld it is judged with the private organization's own accesses on every device. Only while the switch is off
+is judged as one of any organization (the first program as above, the second program not at all); with every device's
+set withheld it is judged with the private organization's own accesses on every device. Only while the switch is off
 are the statements the ones before (`load.ORG_OF`). While it is on, a session of any organization with an owner and two
 or more candidates whose walk reaches a subscription reads its workgroup's organization with whether it is private
 (`load.PRIVATE_ORG_OF`, a join with `hub.org`) instead of `ORG_OF` (V6); a session pinned to the second program's
@@ -75,7 +75,7 @@ and a session of a private organization on whose candidates the rule serves no o
 `ADMIN_ORGS_BY_DEVICE` (and the one count of `shared.withheld_sets` when it finds a set) before it is judged as before.
 
 The served records are read once over the private organization and the union of the organizations served on any
-candidate (`released_in` with `private`, `shared.admin_records`), which hold the volume bound over that union: when each
+candidate whose set the bound did not withhold (`released_in` with `private`, `shared.admin_records`), which hold the volume bound over that union: when each
 device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the union is over it, the placement falls back to the private
 organization's own releases (fail closed, the former placement), while the decision on a device whose own set is under
 the bound would serve them.
@@ -331,9 +331,9 @@ def admin_subscriptions(
     "An admin's private organization"), for a walk of the first program (`Walk.first`) or of the second program's
     subscription (`Walk.further`); None when the one rule serves no organization on any of `devices`
     (`agent_hub.subscriptions.shared.admin_orgs_by_device`: an owner who is no admin, a lost admin role, or no
-    candidate that acts in an admin organization) - the session is then judged as one of any organization; with the
-    union of the devices' sets withheld by the volume bound every device serves no organization, so the session is
-    judged with the private organization's own accesses. The caller asks it only while the switch
+    candidate that acts in an admin organization) - the session is then judged as one of any organization; a device
+    whose own set the volume bound withholds serves no organization, so with every set withheld the session is judged
+    with the private organization's own accesses. The caller asks it only while the switch
     `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
     decision reads it), never by the configuration of the route or job that places, and only for a private
     organization."""

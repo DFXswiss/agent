@@ -258,15 +258,8 @@ def test_above_the_volume_bound_the_session_is_judged_as_with_the_switch_off(
     assert reaches(scene) == [True, True]
 
 
-def test_the_volume_bound_is_counted_once_over_the_union_of_the_sets(
-    scene: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review 2 of #2397 at 008f614: two devices serving different sets of admin organizations make one count of the
-    volume bound, over the union of their sets, not one per distinct set (`shared.withheld_sets`): the count grows with
-    the organizations, so a union within the bound holds each set within it."""
-    device = scene.scene.device.id
-    x = admin_org(scene)
-    y = admin_org(scene, device)
+def recorded_counts(monkeypatch: pytest.MonkeyPatch) -> list[list[tuple[str, ...]]]:
+    """The sets of every call of `shared.withheld_sets`, which still counts them."""
     counted: list[list[tuple[str, ...]]] = []
     original = shared.withheld_sets
 
@@ -275,11 +268,52 @@ def test_the_volume_bound_is_counted_once_over_the_union_of_the_sets(
         return original(connection, private, sets)
 
     monkeypatch.setattr(shared, "withheld_sets", recorded)
+    return counted
+
+
+def test_the_volume_bound_is_counted_over_each_devices_set_in_one_call(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two devices serving different sets of admin organizations make one call of the volume bound with each device's
+    own set (`shared.withheld_sets`, one statement for every distinct set), as the decision counts it on each device -
+    not one count over the union of the sets (Review 2 of #2672 at 7677f16)."""
+    device = scene.scene.device.id
+    x = admin_org(scene)
+    y = admin_org(scene, device)
+    counted = recorded_counts(monkeypatch)
     devices = [device, scene.scene.other_device.id]
     with scene.hub.pool.connection() as connection:
         found = shared.admin_orgs_by_device(connection, scene.org, scene.scene.writer.id, devices, on=True)
     assert found == {device: (y,), scene.scene.other_device.id: (x,)}
-    assert counted == [[tuple(sorted((x, y)))]]
+    assert len(counted) == 1
+    assert sorted(counted[0]) == sorted([(x,), (y,)])
+
+
+def test_a_device_whose_set_is_within_the_bound_keeps_it_when_the_union_is_above(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mixed case (Review 2 of #2672 at 7677f16, to-do 1): `other_device` serves X with one release, `device`
+    serves Y with two; with the bound at one, Y's set is above it and X's set within it, while the union of both sets
+    is above it. Only `device` is withheld: `other_device` keeps X, as the decision on it serves X's release
+    (`shared.admin_orgs` with that device), so the placement still takes it."""
+    device, other = scene.scene.device.id, scene.scene.other_device.id
+    x = admin_org(scene)
+    y = admin_org(scene, device)
+    released(scene, x)
+    released(scene, y)
+    released(scene, y)
+    monkeypatch.setattr(shared, "ADMIN_PRIVATE_LIMIT", 1)
+    writer = scene.scene.writer.id
+    with scene.hub.pool.connection() as connection:
+        assert shared.withheld_sets(connection, scene.org, [(x,), (y,), tuple(sorted((x, y)))]) == {
+            (y,),
+            tuple(sorted((x, y))),
+        }
+        found = shared.admin_orgs_by_device(connection, scene.org, writer, [device, other], on=True)
+        assert found == {device: (), other: (x,)}
+        for each in (device, other):
+            assert list(found[each]) == shared.admin_orgs(connection, scene.org, writer, on=True, device=each)
+    assert reaches(scene) == [False, True]
 
 
 def holds_key(desk: Desk, org: str, device: str) -> None:

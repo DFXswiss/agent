@@ -1562,9 +1562,9 @@ that reports token files counts as one that opens one; when no candidate opens o
 For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.admin_subscriptions`), while the
 switch `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
 access decision reads it) and the workgroup's organization is private, the placement judges each candidate by device, by the one rule of the access decision: `shared.admin_orgs_by_device`
-(`ON_DEVICE` over all candidates in one statement) with the volume bound counted once over the union of the devices'
-sets (`shared.withheld_sets`, fail closed: a union above it leaves every device with the private organization's own
-accesses; a union within it holds every device's set within it).
+(`ON_DEVICE` over all candidates in one statement) with the volume bound counted over each device's own set, every
+distinct set in one statement (`shared.withheld_sets`, fail closed: a device whose set is above it keeps the private
+organization's own accesses; a device whose set is within it keeps its set).
 Each candidate then opens what the decision there may take: for a walk of the first program the releases of the
 private organization and of the admin organizations served on that device, and the owner's own records as above; for
 a task pinned to the second program's subscription the private organization's own record of the pinned kind, the
@@ -1573,7 +1573,7 @@ the operator's token files, and on a device whose runner opens further records (
 also the further records of the private organization and of those admin organizations (`shared.org_further`,
 `shared.admin_further`).
 The served records are read once over the private organization and the union of the organizations served on any
-candidate, with the volume bound over that union: when each device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the
+candidate whose set the bound did not withhold, with the volume bound over that union: when each device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the
 union is over it, the placement falls back to the private organization's own releases (fail closed, the former
 placement).
 When the rule serves no organization on any candidate, the session is judged as one of any organization (the second
