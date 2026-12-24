@@ -147,8 +147,8 @@ runner or job fails until the owner's rule covers it and the pin is updated here
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "2555b83475f96a520792fe423afc1a531d7c35ace78d12fec69deb145f19e933",
-    "scripts/heavy_tests.py": "b46d9f86de5eae9be6753b619e102c5fc720f0b4ee1f8665c0ab7bb3138a7038",
-    "scripts/last_test_results.py": "3c3060d1871519168d72b9b6e775d271acbd1adf5ce9e0bdb6526bae292e1912",
+    "scripts/heavy_tests.py": "3d4ca7715268adb7d06bf59e84586a5b4f1a2a03c53dc1790f717b99884296c7",
+    "scripts/last_test_results.py": "f9c6f199530f4fd06404ec8670f35dced5f64f7973eaf9645f77fd5ff50f79a8",
     "scripts/measure_response_time.py": "06be5b8bfcdcc67d333f5aeed7784abb0dec0b4e6c7b9359437470fe7ffe8991",
     "scripts/response_times.py": "6ec8d271d72b8c75ff3fc64bb4f256d1ad32215a3a81e8cc8d8e026ccea0b239",
     "scripts/response_times_check.py": "38864f4e55a57183343f9d2fad9ee8aaa6c5cd4267eaf8de288dc51c4a9c6d98",
