@@ -1429,6 +1429,28 @@ def test_a_link_named_before_its_group_is_marked_same_ends_the_group_as_well(
     assert ops.desk.rows("SELECT epoch, number FROM hub.pr_link_pull ORDER BY epoch") == [(1, 4213), (2, 4213)]
 
 
+def test_a_group_whose_links_name_different_pull_requests_gives_no_name(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of 22b012f0: three links of a closed task marked same, two of them named with different numbers. The hub
+    cannot tell which name is right, so `linked.spread` leaves the third link unnamed; once both name one pull request
+    again, the third takes that name."""
+    task = one_pull_twice(ops, core_org, second_named=True)
+    [(session,)] = ops.desk.rows("SELECT session_id FROM hub.pr_link WHERE epoch = 1")
+    one_pull.rotate(ops, 3)
+    assert one_pull.resolve(ops, str(session), 3, aliases=one_pull.aliases(1, 2)) == (200, {"replayed": False})
+    root = (1, one_pull.tag(1))
+    assert [row[2:] for row in one_pull.stored(ops)] == [(None, None), root, root]
+    close(ops, task)
+    names = "SELECT epoch, number FROM hub.pr_link_pull ORDER BY epoch"
+    ops.desk.execute("UPDATE hub.pr_link_pull SET number = 4213 WHERE epoch = 2")
+    with transaction(ops.hub.pool) as connection:
+        assert linked.spread(connection, at(ops)) == 0
+    assert ops.desk.rows(names) == [(1, 4212), (2, 4213)]
+    ops.desk.execute("UPDATE hub.pr_link_pull SET number = 4212 WHERE epoch = 2")
+    with transaction(ops.hub.pool) as connection:
+        assert linked.spread(connection, at(ops)) == 1
+    assert ops.desk.rows(names) == [(1, 4212), (2, 4212), (3, 4212)]
+
+
 @pytest.mark.parametrize("ended", ["merged", "closed"])
 @pytest.mark.parametrize("first", ["reader_ended", "settle"])
 def test_both_jobs_settle_a_link_once_in_either_order(
