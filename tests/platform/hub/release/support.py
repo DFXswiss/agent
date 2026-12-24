@@ -25,7 +25,7 @@ from psycopg.types.json import Jsonb
 from agent_core.signing import b64url_encode
 from agent_hub.automerge import release_hold
 from agent_hub.automerge.hubfacts import GITHUB_MERGE
-from agent_hub.automerge.rules.checks import LIFECYCLE_OPEN
+from agent_hub.automerge.rules.checks import IGNORED, LIFECYCLE_OPEN
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import ed25519_public_raw
@@ -377,17 +377,19 @@ def pull_facts(
     head: str = HEAD,
     gate: str | None = "success",
     lifecycle: dict[str, Any] | None = None,
+    ignored: dict[str, Any] | None = None,
     github: tuple[bool | None, str] | None = None,
     approvals: int = 1,
     hold: str | None = None,
     **changes: Any,
 ) -> None:
     """The facts of the merge assessment the hub's reader keeps of the release pull request, green unless `changes`
-    (`conditions.Facts`), `gate` (the commit status `release gate`) or `lifecycle` (`rules.checks.lifecycle_open`) say
-    otherwise. `github`: GitHub's own two answers `mergeable` and `mergeable_state`; without it what GitHub answers
-    where it requires nothing on `main` (`draft`, `unstable` with an open check, else `clean`). Both facts are built
-    from them as the reader builds them (`hubfacts.build`, `hubfacts.GITHUB_MERGE`). `approvals`: the approving
-    reviews of the head; `hold`: what the reader keeps of a missing one (`release_hold.KEY`)."""
+    (`conditions.Facts`), `gate` (the commit status `release gate`), `lifecycle` (`rules.checks.lifecycle_open`) or
+    `ignored` (`rules.checks.ignored_checks`) say otherwise. `github`: GitHub's own two answers `mergeable` and
+    `mergeable_state`; without it what GitHub answers where it requires nothing on `main` (`draft`, `unstable` with an
+    open check, else `clean`). Both facts are built from them as the reader builds them (`hubfacts.build`,
+    `hubfacts.GITHUB_MERGE`). `approvals`: the approving reviews of the head; `hold`: what the reader keeps of a
+    missing one (`release_hold.KEY`)."""
     if github is None:
         waits = gate in ("failure", "pending") or changes.get("red_checks") is True
         github = (True, "draft" if changes.get("draft") else "unstable" if waits else "clean")
@@ -401,6 +403,8 @@ def pull_facts(
     data[KEY] = {"config": config_subset(repo.config()), "release_gate": gate}
     if lifecycle is not None:
         data[LIFECYCLE_OPEN] = lifecycle
+    if ignored is not None:
+        data[IGNORED] = ignored
     data[GITHUB_MERGE] = {"mergeable": github[0], "state": github[1]}
     if hold is not None:
         data[release_hold.KEY] = hold

@@ -5841,6 +5841,7 @@
    "/properties/seq/maximum": "integer"
   },
   "contracts/api/workgroup-release-approvals.response.json": {
+   "/properties/canary/properties/created/maxItems": "answer",
    "/properties/requests/maxItems": "page"
   },
   "contracts/api/workgroup-release-overview.response.json": {

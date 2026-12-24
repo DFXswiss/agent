@@ -2,7 +2,7 @@
 
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests` and `canary`,
   whether a canary task of the caller would have a model access (`canary.access`, section 13), so the page can say so
-  before the approval.
+  before the approval, and which of the answered requests have their canary (`canary.created`).
 - `GET /v1/workgroups/{wg}/release-overview?repo=&number=` (`wg:read`): `overview.view`.
 - `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. An approval needs
   the person's authenticator, so no agent - local or hosted - can give one (`agents.scope`).
@@ -41,7 +41,10 @@ def _list(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> 
     with context.pool.connection() as connection:
         found = approvals.list_requests(connection, user, wg, repo=repo, number=number, now=context.clock())
         org = cast(UUID, rights.wg_org(connection, wg))  # before the click: could the caller's canary run at all
-        found["canary"] = {"model_access": canary.access(connection, user, org, context.clock())}
+        found["canary"] = {
+            "model_access": canary.access(connection, user, org, context.clock()),
+            "created": canary.created(connection, wg, [item["request_id"] for item in found["requests"]]),
+        }
         return found
 
 

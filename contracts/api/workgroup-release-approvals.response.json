@@ -14,14 +14,24 @@
     },
     "canary": {
       "type": "object",
-      "description": "ADR-1821 section 13 (absent from an older hub): whether a canary task the caller creates now has a model access to run on, by the caller's access setting; it says nothing of a limit used up right now or of one device",
+      "description": "ADR-1821 section 13 (absent from an older hub): whether a canary task the caller creates now has a model access to run on, by the caller's access setting; it says nothing of a limit used up right now or of one device; and `created`: the answered requests that have their canary task, whatever became of it",
       "properties": {
         "model_access": {
           "type": "boolean"
+        },
+        "created": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "maxItems": 20,
+          "uniqueItems": true
         }
       },
       "required": [
-        "model_access"
+        "model_access",
+        "created"
       ],
       "additionalProperties": false
     },

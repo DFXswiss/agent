@@ -210,17 +210,34 @@ def test_the_page_learns_before_the_click_whether_the_person_has_a_model_access(
             hub.clock(),
         )
 
-    assert says() == {"model_access": True}  # without a setting the platform's access, while there is credit
+    assert says() == {"model_access": True, "created": []}  # no setting: the platform's access, while there is credit
     empty[0] = True
     for value in ("auto", "platform", "subscription", "api_key"):
         setting(value)
-        assert says() == {"model_access": False}, value
+        assert says() == {"model_access": False, "created": []}, value
     record("anthropic_api_key")
-    assert says() == {"model_access": True}  # api_key
+    assert says() == {"model_access": True, "created": []}  # api_key
     setting("subscription")
-    assert says() == {"model_access": False}
+    assert says() == {"model_access": False, "created": []}
     record("claude_subscription")
-    assert says() == {"model_access": True}
+    assert says() == {"model_access": True, "created": []}
+
+
+def test_the_page_learns_which_request_has_its_canary(checkpoints: Checkpoints) -> None:
+    """So a page that was loaded again offers no second one; also after the canary ended."""
+    release = Release.approved(checkpoints)
+    browser = release.desk.scene.writer.browser
+
+    def made() -> Any:
+        status, body = error(browser.get(path(checkpoints), params={"repo": "DFXswiss/agent", "number": NUMBER}))
+        assert status == 200, body
+        return body["canary"]["created"]
+
+    assert made() == []
+    release.create()
+    assert made() == [release.request]
+    release.desk.execute("UPDATE hub.release_canary SET state = 'ended', reason = 'request_void'")
+    assert made() == [release.request]
 
 
 # ------------------------------------------------------------------------------------------- the command and the hold

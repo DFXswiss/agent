@@ -1,5 +1,7 @@
 {
   "requests": [],
   "target": null,
-  "canary": {}
+  "canary": {
+    "created": []
+  }
 }

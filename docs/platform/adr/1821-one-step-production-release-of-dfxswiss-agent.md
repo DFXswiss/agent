@@ -98,7 +98,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
   - the signature verifies over exactly the request text with that key's P-256 point, the RP ID of the platform, the exact origin `https://agent.dfx.swiss`, user presence and user verification, no `crossOrigin` and no extension;
   - no approval with the same key fingerprint exists for the request (section 7 names the one exception).
 - The number of distinct counting keys a release needs is one, held in one constant at the hub (`gate.REQUIRED`), one in the web client and one in the agent tool.
-- The action shows whether the approval is given; there is no second round for the same request, except after a merge refused only for want of the GitHub approval (section 7).
+- The action shows whether the approval is given; there is no second round for the same request, except after a merge that was refused for a reason section 7 names.
 - With several registered keys the page names the one it asks for, and the person can use another one.
 - When the hub refuses a key as not allowlisted, the page offers the person's next registered key.
 - A login, an enrollment or a session's act is never an approval, and the platform never signs by itself.
@@ -356,6 +356,8 @@ A person may release with checks that did not pass where a GitHub admin could me
   - It asks again right before its write: a further check that failed, is missing or runs, one that got worse, a new head, an approver who is no admin any more, a check GitHub requires by then, and rules that no longer read refuse the merge.
 - For the release pull request alone the hub keeps GitHub's two answers on the merge apart: whether there is a conflict (`mergeable`) and its word (`mergeable_state`).
   The page, the approval route and the executor name the true reason (`agent_hub.release.merge_word`); auto-merge and every other pull request still ask for `clean`.
+  - The checks of a workflow the trusted lifecycle ignores (`ignored_workflows`) hold nothing, because the merge leaves them out: the build of the facts keeps their IDs (`ignored_checks`), and the page, the exception and the executor leave exactly those out.
+    A check whose name GitHub requires is never left out, and a run newer than that build counts until the next one.
   - `clean` and `unstable` hold nothing: `unstable` says that a check GitHub does not require did not pass, and the checks are judged as above.
   - A conflict is `not_mergeable`; no computed answer or a word the hub does not know is `github_unclear`; a head GitHub wants brought up to date with `main` is `github_behind`.
   - `blocked` is never called a conflict: the hub names a missing approving review (`review_missing`) or a check GitHub requires (`github_requires_checks`), and where it can prove neither `github_blocked`.
@@ -387,12 +389,16 @@ The hub starts none by itself: without a person's counting approval of the reque
 
 - **An ordinary task of the approving person.**
   The hub can neither seal an instruction nor sign a commit (ADR-003, ADR-538), so it creates no task.
-  The release page does not create it yet.
-  It will create it with `POST /v1/tasks` and `release_request`, in the same click as the person's approval, with a fixed instruction: one empty signed commit on the branch `release-canary` of DFXswiss/agent, a push, a look at GitHub's verification, then the end.
+  The release page creates it with `POST /v1/tasks` and `release_request` as soon as the hub stored the person's approval, without a further click, with a fixed instruction: one empty signed commit on the branch `release-canary` of DFXswiss/agent, a push, a look at GitHub's verification, then the end.
   It runs with the session, the commit path, the model access and the rules of every task; there is no new credential, no new right and no new job type.
 - **Who.**
   Only a person whose own stored approval of exactly this request counts now; no session, and one canary per request.
-  The hub already answers whether the person has a usable model access (`canary.model_access` of `GET .../release-approvals`); the page does not show a missing one before the click yet.
+  The hub already answers whether the person has a usable model access (`canary.model_access` of `GET .../release-approvals`), and the page says a missing one in one sentence before the click.
+- **Never a second one, and never a harm to the approval.**
+  The page keeps the prepared task and sends the same bytes again after a lost answer, so the hub answers the task it created.
+  After a reload the page reads from the same answer which requests have their canary (`canary.created`); a second creation in any other way is refused by the hub (`exists`), which the page takes as created.
+  Creating the canary is a step of its own after the approval: when it fails, the page says why and offers it again while the request is valid, and the approval stays as it is.
+  An older hub answers no `canary`, and the page then creates none.
 - **It waits without a device.**
   Until one of its sessions had a device or the canary ended, every device counts as offline for the task (`device_offline`), whatever is free.
 - **Bound by the rollout.**
@@ -410,7 +416,7 @@ The hub starts none by itself: without a person's counting approval of the reque
   The result of an operation is sealed, so the hub knows no commit ID of the session: the new head after the push stands for it, by record and time.
 - **The end without a run.**
   A canary that had no device yet ends, and its task is closed, when the request is void, its merge was refused, the rollout opened a device of the request again, its session was ended, no rollout named a device within 24 hours, or the named device took no session within one hour.
-  A merge refused for want of the GitHub approval ends it not, because the same request may be approved again (section 7) and has one canary only.
+  A merge refused for a reason after which section 7 takes a new approval ends it not, because the same request may be approved again (section 7) and has one canary only.
   The 24 hours end with the naming: a device named late has its full hour.
   The 24 hours are the longest validity of a release text (section 3), one constant in the code.
   The same step lifts the restriction to the named device: a task a person opens again is placed like every other, and the canary's record stays as it ended.

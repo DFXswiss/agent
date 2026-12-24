@@ -728,7 +728,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     While the hub's facts of the release itself are missing (none, older than 180 seconds, or no merge GitHub computed yet) and nothing else refuses it, it waits within the same limit with the reason `facts_pending`.
     Facts that did not come in that time refuse it with `review_facts_missing`, and a rule of `main` whose type the hub does not know with `rule_` and the type.
     The first approval that counts creates in the same transaction the one merge request of origin `release` (`ordered`), and an approval again after such a refusal the next one; audit `pr.release_approval {event, pull, state, reason, count}`; read audit `read.workgroup.release_approvals`.
-    `GET` also answers `canary: {model_access}`: whether a canary task of the caller would have a model access to run on (ADR-1821 section 13; the task itself is `release_request` of `POST /v1/tasks`, §4.6)
+    `GET` also answers `canary: {model_access, created}`: whether a canary task of the caller would have a model access to run on, and the answered requests that have their canary (ADR-1821 section 13; the task itself is `release_request` of `POST /v1/tasks`, §4.6)
 - Endpoint: `GET /v1/workgroups/{wg}/release-overview?repo=&number=` **(ADR-1821 section 12, only while the switch `merge_requests` is on)**
   - Right: wg:read
   - Request → Response: → `{pull, head, base, read_at, pulls, pulls_total, migrations, switches, checks, checks_state, open, exception, lock}`: what the release pull request `staging` -> `main` of `dfxswiss/agent` brings, from the hub's own tables only (another `repo` is `400 request_invalid` at `/repo`, a pull request that is not it `404 not_found`).
@@ -739,7 +739,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `exception` is null unless nothing but nameable checks holds the release; else `{reason, checks}`: `reason` null when the asking person may except them, or `exception_not_admin`, `github_rules_unread` or `github_requires_checks` with the names GitHub requires in `checks`.
     `lock` is the first reason that holds the release now, null for none: `not_open`, `frozen`, `facts_missing`, `not_mergeable` (a conflict),
     `github_unclear` (GitHub has not said whether it merges the head), `overview_missing`, `checks_unread`, `draft`, `changes_requested`, `migrations`,
-    `github_behind`, `github_blocked` (a rule of GitHub the hub cannot name), `release_blocked` (another rule), one of the workgroup's own merge constraints as the merge executor judges them
+    `github_behind`, `github_blocked` (a rule of GitHub the hub cannot name),
+    `release_reviews` (the approval policy asks for clean reviews of the head), `release_head` (the policy names another head of `main`), `fork`, `merge_method` (GitHub allows no merge method the hub orders), `release_blocked` (another rule), one of the workgroup's own merge constraints as the merge executor judges them
     (`merge_criteria`, `branch_protected`, `merge_verdicts_unread`, `separate_duties_unread`, `facts_unread`, `checks_not_green`; ADR-1316 D-7), `checks_running`, `checks_missing`, `checks_unclear` or `checks_red`; a missing approving review is none, since the approval gives it; read audit `read.workgroup.release_overview`
 - Endpoint: `GET /v1/orgs/{org}/merge-freeze` / `PUT /v1/orgs/{org}/merge-freeze` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: org:member / org:member and a live merge manager

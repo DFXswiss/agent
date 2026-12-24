@@ -611,7 +611,8 @@ def _cleared(
     ends it after every other check (`assessment_failed` is the last reason, ADR-1660 section 4), and the lease is
     renewed for the write. `assessed` is the assessor's own answer: where it failed and a release's exception let it
     pass or left only the missing review of it, the exception is judged again here (ADR-1821 section 12); one that
-    turned to passing only now waits for the next claim. Missing facts of a release (`release_gate.FACTS_MISSING`) never
+    turned to passing only now refuses nothing and writes nothing: the request goes back to `queued`, and its next
+    claim judges the head from the start. Missing facts of a release (`release_gate.FACTS_MISSING`) never
     let the write follow: the first check leaves them to the second, which waits for them once nothing else refuses
     (`_release_held`)."""
     with pool.connection() as connection, connection.transaction():
@@ -621,13 +622,15 @@ def _cleared(
             return "lost"  # the lease ran out: another pass may hold the request; this one writes nothing
         reason = revalidate(connection, fresh, now, assessor)
         reasons: tuple[str, ...] = ()
+        late = False  # the exception holds now and did not at the first look
         if assessment is not None and assessed is not None and not assessed.passes:
             again = release_exception.excepted(connection, pinned(fresh), assessed, now)
-            assessment = again if assessment.passes or not again.passes else assessment
+            late = again.passes and not assessment.passes
+            assessment = again
         unseen = reason == release_gate.FACTS_MISSING
         if unseen:
             reason = None
-        if reason is None and assessment is not None and _facts_pending(connection, assessment, fresh, now):
+        if reason is None and assessment is not None and (late or _facts_pending(connection, assessment, fresh, now)):
             _wait_queued(connection, fresh, now, policy.FACTS_PENDING)
             return policy.FACTS_PENDING
         held = None

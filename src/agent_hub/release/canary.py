@@ -2,9 +2,10 @@
 one named runner device, closed for the release, that a task still makes a signed commit there.
 
 **Created after the approval.** `POST /v1/tasks` with `release_request` creates the task (`require`, `attach`): only a
-person whose stored approval of this open or ordered request counts now, one canary per request. The release page does
-not send it yet and does not show a missing model access (`access`) yet. The hub never reads the task's instruction. It
-waits without a device; the hold of `agent_hub.scheduler.canary` keeps it off every device.
+person whose stored approval of this open or ordered request counts now, one canary per request. The release page
+sends it right after the approval, warns before it when no model access (`access`) is there, and reads which requests
+have a canary already (`created`). The hub never reads the task's instruction. It waits without a device; the hold of
+`agent_hub.scheduler.canary` keeps it off every device.
 
 **Bound by the rollout.** `agent-hub release canary <device> <commit> <request>` (`run`) names the device and the
 release commit, once the request's merge made exactly this commit and exactly this request closed the device, one of
@@ -82,6 +83,10 @@ _APPROVED = (
 _OF_REQUEST = (
     "SELECT c.task_id FROM hub.release_canary c JOIN hub.release_request r ON r.id = c.release_id"
     " WHERE r.request_id = %s ORDER BY c.created_at DESC LIMIT 1"
+)
+_CREATED = (
+    "SELECT r.request_id FROM hub.release_request r JOIN hub.release_canary c ON c.release_id = r.id"
+    " WHERE r.wg_id = %s AND r.request_id = ANY(%s) ORDER BY r.request_id"
 )
 _ROW = (
     "SELECT c.task_id, c.release_id, c.org_id, c.wg_id, c.state, c.reason, c.device_id, c.commit_sha, c.bound_at,"
@@ -259,6 +264,12 @@ def access(connection: Connection, user: UUID, org: UUID, now: datetime) -> bool
     ).fetchone():
         return connection.execute(OWN_KEY, (user, reach.OWN_API_KEY)).fetchone() is not None
     return not credit.exhausted(connection, org, now)
+
+
+def created(connection: Connection, wg: UUID, requests: list[str]) -> list[str]:
+    """Which of the release requests `requests` of the workgroup have their canary, whatever became of it."""
+    rows = connection.execute(_CREATED, (wg, requests)).fetchall()
+    return [str(row[0]) for row in rows]
 
 
 def stop(connection: Connection, request: str, now: datetime) -> None:
